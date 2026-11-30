@@ -18,29 +18,54 @@ Product features are not available yet.
 ## Requirements
 
 - Node.js 24 (see `.nvmrc`).
-- pnpm 10.34.9. Corepack installs the correct version from the `packageManager` field.
+- pnpm 10.34.9. Corepack installs this version from the `packageManager` field in `package.json`.
+- Network access during `pnpm install` and `pnpm build`.
 
 ## Local development
 
-1. Enable Corepack:
+1. Make sure that Corepack is available:
+
+   ```sh
+   corepack --version
+   ```
+
+2. If the command is not found, install Corepack with npm:
+
+   ```sh
+   npm install --global corepack@0.36.0
+   ```
+
+3. Enable pnpm through Corepack:
 
    ```sh
    corepack enable pnpm
    ```
 
-2. Install the dependencies:
+   If you cannot write to the global Node.js `bin` directory, use a directory that is on your `PATH`:
+
+   ```sh
+   corepack enable pnpm --install-directory ~/.local/bin
+   ```
+
+4. Make sure that the pnpm version is 10.34.9. Run this command in the repository root:
+
+   ```sh
+   pnpm --version
+   ```
+
+5. Install the dependencies:
 
    ```sh
    pnpm install --frozen-lockfile
    ```
 
-3. Start the development server:
+6. Start the development server:
 
    ```sh
    pnpm dev
    ```
 
-4. Open http://localhost:3000.
+7. Open http://localhost:3000.
 
 ## Commands
 
@@ -60,6 +85,16 @@ apps/web/    Next.js web app (user interface and REST API)
 ```
 
 Other packages (for example `packages/contracts` and `apps/cli`) are added when a version needs them.
+
+## Known limitations
+
+| Item                                    | Description                                                                                                                                                                                                              | Action                                                                                                         |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| No test commands                        | The repository has no automated tests yet. `pnpm test` and `pnpm test:e2e` do not exist.                                                                                                                                 | Unit and integration tests are added in v0.0.2. E2E tests are added in v0.0.5.                                 |
+| ESLint 9                                | ESLint 9 is not supported by the ESLint team. `eslint-plugin-react`, `eslint-plugin-import` and `eslint-plugin-jsx-a11y` (used by `eslint-config-next`) do not support ESLint 10 yet. ESLint is a development tool only. | Update to ESLint 10 when these plugins support it.                                                             |
+| Font download during build              | The app uses the Geist font through `next/font/google`. `pnpm build` downloads the font from Google Fonts. A build without network access fails.                                                                         | Decide in v0.0.5 if the project keeps the font files in the repository.                                        |
+| Advisory GHSA-g3hv-75wg-m249 (moderate) | `pnpm audit` reports `minimatch@10.2.6` through `shadcn → ts-morph → @ts-morph/common`. This path is in development tooling only. The application does not use it at runtime.                                            | Update `shadcn` when a release uses a fixed `minimatch` (11.0.1 or later). Do not force an override.           |
+| Turbopack in restricted sandboxes       | `next build` uses Turbopack. In some sandboxes, Turbopack cannot open its worker ports ("Operation not permitted").                                                                                                      | Use `pnpm --filter @devws/web exec next build --webpack` only to diagnose. The default build is the reference. |
 
 ## License
 
