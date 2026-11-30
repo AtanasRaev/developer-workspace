@@ -59,6 +59,9 @@ You do these steps in the Neon console. Do not paste connection strings into cha
    1. Turn on **Connection pooling**. Copy the string into `DATABASE_URL`.
    2. Turn off **Connection pooling**. Copy the string into `DIRECT_URL`.
 9. Open **Connect** for the `test` branch and the `devws_test` database. Turn off **Connection pooling**. Copy the string into `TEST_DATABASE_URL`.
+
+   In each of the three strings, change `sslmode=require` to `sslmode=verify-full`. The `pg` driver then checks the server certificate and host name. `pg` v9 will make `sslmode=require` weaker.
+
 10. Apply the migrations to the development database:
 
     ```sh
