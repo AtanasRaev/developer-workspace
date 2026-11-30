@@ -1,0 +1,92 @@
+import "server-only";
+import { Prisma, type PrismaClient } from "@/generated/prisma/client";
+import { getDb } from "@/lib/db";
+import { isUniqueViolation } from "@/lib/prisma-errors";
+import { uuidv7 } from "@/lib/uuidv7";
+
+/** Partial unique index: one PERSONAL workspace per owner (manual constraint, docs/database.md). */
+export const PERSONAL_WORKSPACE_INDEX = "workspace_one_personal_per_owner";
+
+/** Number of transaction attempts when concurrent calls create the personal workspace. */
+export const MAX_ATTEMPTS = 3;
+
+/**
+ * Makes sure that the user has a complete personal workspace setup:
+ * one PERSONAL workspace, an OWNER membership in it and a UserPreferences row.
+ * The function is idempotent and repairs missing rows.
+ *
+ * Each attempt is one interactive transaction. When a concurrent call creates the
+ * personal workspace first (unique violation on PERSONAL_WORKSPACE_INDEX), the function
+ * runs the complete transaction again. All other errors are thrown immediately.
+ */
+export async function ensurePersonalWorkspace(
+  userId: string,
+  db: PrismaClient = getDb(),
+): Promise<{ workspaceId: string }> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    try {
+      return await db.$transaction(async (tx) => {
+        const existing = await tx.workspace.findFirst({
+          where: { ownerId: userId, type: "PERSONAL" },
+          select: { id: true },
+        });
+        let workspaceId = existing?.id;
+        if (!workspaceId) {
+          const id = uuidv7();
+          await tx.workspace.create({
+            data: { id, name: "Personal", slug: `p-${id}`, type: "PERSONAL", ownerId: userId },
+          });
+          workspaceId = id;
+        }
+
+        // Ownership invariant: the owner always has an OWNER membership.
+        await tx.workspaceMember.createMany({
+          data: [{ workspaceId, userId, role: "OWNER" }],
+          skipDuplicates: true,
+        });
+        await tx.workspaceMember.updateMany({
+          where: { workspaceId, userId, role: { not: "OWNER" } },
+          data: { role: "OWNER" },
+        });
+
+        // The database defaults set the timezone (UTC) and the currency (EUR).
+        await tx.userPreferences.createMany({ data: [{ userId }], skipDuplicates: true });
+
+        return { workspaceId };
+      });
+    } catch (error) {
+      if (!isUniqueViolation(error, PERSONAL_WORKSPACE_INDEX)) {
+        throw error;
+      }
+      lastError = error;
+    }
+  }
+  throw lastError;
+}
+
+function errorCode(error: unknown): string {
+  if (error instanceof Prisma.PrismaClientKnownRequestError) {
+    return error.code;
+  }
+  if (error instanceof Error) {
+    return error.name;
+  }
+  return "UnknownError";
+}
+
+/**
+ * Runs the personal workspace bootstrap from an authentication hook. It never throws.
+ * On failure it logs one fixed message with the error code only (no message, no user data).
+ */
+export async function bootstrapInAuthHook(
+  userId: string,
+  ensure: (userId: string) => Promise<unknown> = ensurePersonalWorkspace,
+): Promise<void> {
+  try {
+    await ensure(userId);
+  } catch (error) {
+    // v0.0.4 replaces console with the pino logger.
+    console.error("Personal workspace bootstrap failed.", { code: errorCode(error) });
+  }
+}
