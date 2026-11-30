@@ -1,3 +1,3 @@
 packages:
   - apps/*
-  # packages/* is added in v0.0.4 together with @devws/contracts.
+  - packages/*

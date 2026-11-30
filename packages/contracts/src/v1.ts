@@ -1,0 +1,72 @@
+import { z } from "zod";
+
+/** Success envelope: `{ data }`. */
+export const dataEnvelope = <T extends z.ZodType>(data: T) => z.object({ data });
+
+export const Pagination = z.object({ nextCursor: z.string().nullable() });
+export type Pagination = z.infer<typeof Pagination>;
+
+/** List envelope: `{ data, pagination }`. */
+export const listEnvelope = <T extends z.ZodType>(item: T) =>
+  z.object({ data: z.array(item), pagination: Pagination });
+
+export const WorkspaceType = z.enum(["PERSONAL", "TEAM"]);
+export type WorkspaceType = z.infer<typeof WorkspaceType>;
+
+export const WorkspaceRole = z.enum(["OWNER", "ADMIN", "MEMBER", "VIEWER"]);
+export type WorkspaceRole = z.infer<typeof WorkspaceRole>;
+
+export const DEFAULT_PAGE_LIMIT = 20;
+export const MAX_PAGE_LIMIT = 100;
+
+export const WorkspaceIdParams = z.object({ id: z.uuid() });
+export type WorkspaceIdParams = z.infer<typeof WorkspaceIdParams>;
+
+/**
+ * Query of `GET /api/v1/workspaces`. `limit` is a decimal string from 1 to 100. The server uses
+ * `DEFAULT_PAGE_LIMIT` when it is missing. `cursor` is opaque; the server decodes it.
+ */
+export const ListWorkspacesQuery = z.object({
+  limit: z
+    .string()
+    .regex(/^\d{1,3}$/)
+    .transform(Number)
+    .pipe(z.int().min(1).max(MAX_PAGE_LIMIT))
+    .optional(),
+  cursor: z.base64url().max(64).optional(),
+});
+export type ListWorkspacesQuery = z.infer<typeof ListWorkspacesQuery>;
+
+export const WorkspaceListItem = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  slug: z.string(),
+  type: WorkspaceType,
+  role: WorkspaceRole,
+  createdAt: z.iso.datetime(),
+});
+export type WorkspaceListItem = z.infer<typeof WorkspaceListItem>;
+
+export const WorkspaceDetail = WorkspaceListItem.extend({ ownerId: z.uuid() });
+export type WorkspaceDetail = z.infer<typeof WorkspaceDetail>;
+
+export const MeResponse = z.object({
+  user: z.object({
+    id: z.uuid(),
+    name: z.string(),
+    email: z.string(),
+    image: z.string().nullable(),
+    createdAt: z.iso.datetime(),
+  }),
+  preferences: z.object({
+    timezone: z.string(),
+    currency: z.string(),
+  }),
+});
+export type MeResponse = z.infer<typeof MeResponse>;
+
+export const HealthResponse = z.object({ status: z.literal("ok") });
+export type HealthResponse = z.infer<typeof HealthResponse>;
+
+export const ReadyResponse = z.object({ status: z.literal("ready") });
+export type ReadyResponse = z.infer<typeof ReadyResponse>;
