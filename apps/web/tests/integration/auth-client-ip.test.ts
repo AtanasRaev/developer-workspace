@@ -10,6 +10,10 @@ const EMAIL = "owner@example.com";
 const PASSWORD = "correct-horse-battery-staple";
 
 /** All request headers that can carry a client IP. A client can set each of them. */
+function withoutHeader(headers: Record<string, string>, name: string): Record<string, string> {
+  return Object.fromEntries(Object.entries(headers).filter(([key]) => key !== name));
+}
+
 function spoofedHeaders(i: number): Record<string, string> {
   const ip = `198.18.0.${i}`;
   return {
@@ -100,7 +104,7 @@ describe("AUTH_TRUSTED_PROXY=vercel", () => {
   it("ignores all other client IP headers, also the internal header", async () => {
     const statuses: number[] = [];
     for (let i = 1; i <= 6; i++) {
-      const { "x-forwarded-for": _ignored, ...others } = spoofedHeaders(i);
+      const others = withoutHeader(spoofedHeaders(i), "x-forwarded-for");
       statuses.push((await wrongSignIn(auth, others, "203.0.113.72")).status);
     }
     expect(statuses).toEqual([401, 401, 401, 401, 401, 429]);
@@ -110,7 +114,7 @@ describe("AUTH_TRUSTED_PROXY=vercel", () => {
   it("uses the shared counter when X-Forwarded-For is missing", async () => {
     const statuses: number[] = [];
     for (let i = 1; i <= 6; i++) {
-      const { "x-forwarded-for": _ignored, ...others } = spoofedHeaders(i);
+      const others = withoutHeader(spoofedHeaders(i), "x-forwarded-for");
       statuses.push((await wrongSignIn(auth, others, null)).status);
     }
     expect(statuses).toEqual([401, 401, 401, 401, 401, 429]);
