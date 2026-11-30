@@ -94,15 +94,18 @@ You do these steps in the Neon console. Do not paste connection strings or passw
 
     In each of the three strings, change `sslmode=require` to `sslmode=verify-full`. The `pg` driver then checks the server certificate and host name. `pg` v9 will make `sslmode=require` weaker.
 
-11. Make sure that the test credentials cannot connect to the development database. Do this step before you apply migrations or run tests. You need `psql`. Replace `<DIRECT_URL host>` with the host from `DIRECT_URL`. Run this command:
+11. Make sure that the test credentials cannot connect to the development database. Do this step before you apply migrations or run tests. You need `psql` 16 or later (libpq 16 or later). Replace `<DIRECT_URL host>` with the host from `DIRECT_URL`. Run this command:
 
     ```sh
-    psql "postgresql://devws_test_owner@<DIRECT_URL host>/devws_dev?sslmode=verify-full" -c "SELECT 1"
+    psql "postgresql://devws_test_owner@<DIRECT_URL host>/devws_dev?sslmode=verify-full&sslrootcert=system" -c "SELECT 1"
     ```
+
+    `sslrootcert=system` tells `psql` to use the CA certificates of the operating system. Without it, `psql` can stop with `root certificate file ... does not exist` before it sends the password.
 
     When `psql` asks for the password, type the password from step 6. Do not put the password in the command.
 
-    Expected result: the connection fails with `password authentication failed for user "devws_test_owner"` (SQLSTATE `28P01`). If the connection succeeds, stop. Do not do the next steps until you correct the credentials.
+    - Expected result: the connection fails with `password authentication failed for user "devws_test_owner"` (SQLSTATE `28P01`). Continue with step 12.
+    - If the command connects and shows a result, stop. The test credentials work on the development database. Do steps 6 and 7 again, then do this step again.
 
 12. Apply the migrations to the development database:
 
