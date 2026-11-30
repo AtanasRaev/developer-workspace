@@ -1,0 +1,164 @@
+import "server-only";
+import { betterAuth } from "better-auth";
+import { prismaAdapter } from "better-auth/adapters/prisma";
+import { createAuthMiddleware, isAPIError } from "better-auth/api";
+import type { PrismaClient } from "@/generated/prisma/client";
+import { getDb } from "@/lib/db";
+import { type AuthEnv, getAuthEnv } from "@/lib/env/server";
+import { bootstrapInAuthHook, ensurePersonalWorkspace } from "@/modules/identity/bootstrap";
+import {
+  isSignupAllowed,
+  parseSignupAllowlist,
+  signupNotAllowedError,
+} from "@/modules/identity/signup-allowlist";
+
+type AuthLogLevel = "debug" | "info" | "warn" | "error";
+
+const EMAIL_PATTERN = /[a-z0-9._%+-]+(?:@|%40)[a-z0-9-]+(?:\.[a-z0-9-]+)+/gi;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+/** Keeps only the error name and code of a log argument. Never the message, the stack or data. */
+function reduceLogArg(arg: unknown): { name: string; code?: string | number } {
+  if (!isRecord(arg)) {
+    return { name: typeof arg };
+  }
+  const name = typeof arg.name === "string" ? arg.name : (arg.constructor?.name ?? "Object");
+  let code: string | number | undefined;
+  if (typeof arg.code === "string" || typeof arg.code === "number") {
+    code = arg.code;
+  } else if (isRecord(arg.body) && typeof arg.body.code === "string") {
+    code = arg.body.code;
+  }
+  return code === undefined ? { name } : { name, code };
+}
+
+/**
+ * Log handler for Better Auth. It writes only warnings and errors. It removes email addresses
+ * from the message and reduces each extra argument to `{ name, code }`.
+ * Thus passwords, tokens, cookies, secrets and emails do not go into the logs.
+ */
+export function safeAuthLog(level: AuthLogLevel, message: string, ...args: unknown[]): void {
+  if (level !== "warn" && level !== "error") {
+    return;
+  }
+  const text = `[better-auth] ${String(message).replace(EMAIL_PATTERN, "[email]")}`;
+  const reduced = args.map(reduceLogArg);
+  // v0.0.4 replaces console with the pino logger.
+  if (level === "error") {
+    console.error(text, ...reduced);
+  } else {
+    console.warn(text, ...reduced);
+  }
+}
+
+/**
+ * Replaces the default API error logging of Better Auth. The default writes the error message
+ * with the global Better Auth logger, which does not use `safeAuthLog`.
+ * Client errors (4xx) are warnings. Server errors and unexpected errors are errors.
+ */
+export function logAuthApiError(error: unknown): void {
+  if (isAPIError(error)) {
+    if (error.status === "FOUND") {
+      return;
+    }
+    const level = error.statusCode >= 500 ? "error" : "warn";
+    safeAuthLog(level, `API error ${error.statusCode}: ${error.message}`, error);
+    return;
+  }
+  safeAuthLog("error", "Unexpected error", error);
+}
+
+/** Creates a Better Auth instance. Call `getAuth()` in application code. */
+export function createAuth(env: AuthEnv, db: PrismaClient) {
+  const allowlist = parseSignupAllowlist(env.SIGNUP_ALLOWED_EMAILS);
+  const bootstrap = (userId: string) =>
+    bootstrapInAuthHook(userId, (id) => ensurePersonalWorkspace(id, db));
+
+  return betterAuth({
+    secret: env.BETTER_AUTH_SECRET,
+    baseURL: env.BETTER_AUTH_URL,
+    trustedOrigins: [env.BETTER_AUTH_URL],
+    database: prismaAdapter(db, { provider: "postgresql", transaction: true }),
+    emailAndPassword: {
+      enabled: true,
+      minPasswordLength: 15,
+      maxPasswordLength: 128,
+    },
+    session: {
+      expiresIn: 60 * 60 * 24 * 7,
+      updateAge: 60 * 60 * 24,
+    },
+    rateLimit: {
+      enabled: true,
+      storage: "database",
+      window: 60,
+      max: 30,
+      customRules: {
+        "/sign-in/email": { window: 60, max: 5 },
+        "/sign-up/email": { window: 60, max: 3 },
+      },
+    },
+    advanced: {
+      database: { generateId: "uuid" },
+      // Set explicitly: in the test environment Better Auth turns these checks off by default.
+      disableOriginCheck: false,
+      disableCSRFCheck: false,
+    },
+    telemetry: { enabled: false },
+    logger: { level: "warn", log: safeAuthLog },
+    onAPIError: { onError: logAuthApiError },
+    hooks: {
+      // Runs before the duplicate-email check of the endpoint, so a rejected email
+      // gets the same response whether it exists or not (no account enumeration).
+      before: createAuthMiddleware(async (ctx) => {
+        if (ctx.path !== "/sign-up/email") {
+          return;
+        }
+        const email: unknown = ctx.body?.email;
+        if (typeof email === "string" && !isSignupAllowed(email, allowlist)) {
+          throw signupNotAllowedError();
+        }
+      }),
+    },
+    databaseHooks: {
+      user: {
+        create: {
+          // The enforcement point for all user creation paths.
+          before: async (user) => {
+            if (!isSignupAllowed(user.email, allowlist)) {
+              throw signupNotAllowedError();
+            }
+          },
+          after: async (user) => {
+            await bootstrap(user.id);
+          },
+        },
+      },
+      session: {
+        create: {
+          // Repairs a missing personal setup on each sign-in.
+          after: async (session) => {
+            await bootstrap(session.userId);
+          },
+        },
+      },
+    },
+  });
+}
+
+export type Auth = ReturnType<typeof createAuth>;
+
+// One instance per server instance. The global reference also survives hot reload in development.
+const globalForAuth = globalThis as typeof globalThis & { auth?: Auth };
+
+/**
+ * Returns the Better Auth instance. The instance is created on first use, so `next build`
+ * does not need authentication or database variables.
+ */
+export function getAuth(): Auth {
+  globalForAuth.auth ??= createAuth(getAuthEnv(), getDb());
+  return globalForAuth.auth;
+}

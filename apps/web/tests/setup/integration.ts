@@ -14,3 +14,9 @@ const testUrl = assertTestDatabaseUrl(process.env.TEST_DATABASE_URL, [
 // Application code reads DATABASE_URL. During integration tests it must be the test database.
 process.env.DATABASE_URL = testUrl;
 delete process.env.DIRECT_URL;
+
+// Synthetic authentication values for tests. They are not secrets and are used only here.
+// The developer's .env does not need authentication values to run the tests.
+process.env.BETTER_AUTH_SECRET = "test-only-secret-not-for-production-use-0001";
+process.env.BETTER_AUTH_URL = "http://localhost:3000";
+process.env.SIGNUP_ALLOWED_EMAILS = "owner@example.com, Second@Example.COM ";
