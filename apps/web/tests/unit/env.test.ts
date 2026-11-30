@@ -135,4 +135,51 @@ describe("parseAuthEnv", () => {
     expect(message).not.toContain("HUNTER2-PASSWORD");
     expect(message).not.toContain("admin");
   });
+
+  it.each([
+    ["BETTER_AUTH_TRUSTED_ORIGINS", "https://evil.example.com,https://SECRET-ORIGIN.example.com"],
+    ["BETTER_AUTH_SECRETS", "1:BYPASS-SECRET-VALUE"],
+    ["BETTER_AUTH_TELEMETRY", "true"],
+    ["BETTER_AUTH_TELEMETRY", "1"],
+    ["BETTER_AUTH_TELEMETRY_ENDPOINT", "https://SECRET-TELEMETRY.example.com/ingest"],
+  ])("rejects %s=%s because it bypasses validation", (name, value) => {
+    const message = messageOf(() => parseAuthEnv({ ...valid, [name]: value }));
+    expect(message).toMatch(new RegExp(`${name}: must not`));
+    if (value.length > 1) {
+      expect(message).not.toContain(value);
+    }
+  });
+
+  it("does not include the value of a bypass variable in the error message", () => {
+    const message = messageOf(() =>
+      parseAuthEnv({
+        ...valid,
+        BETTER_AUTH_SECRETS: "2:LEAKED-ROTATION-SECRET,1:OLD-SECRET",
+        BETTER_AUTH_TRUSTED_ORIGINS: "https://attacker.example.com",
+      }),
+    );
+    expect(message).toMatch(/BETTER_AUTH_SECRETS: must not be set; use BETTER_AUTH_SECRET/);
+    expect(message).toMatch(/BETTER_AUTH_TRUSTED_ORIGINS: must not be set; use BETTER_AUTH_URL/);
+    expect(message).not.toContain("LEAKED-ROTATION-SECRET");
+    expect(message).not.toContain("OLD-SECRET");
+    expect(message).not.toContain("attacker.example.com");
+  });
+
+  it("accepts bypass variables that are unset or empty, and telemetry that is off", () => {
+    const expected = { BETTER_AUTH_SECRET: secret, BETTER_AUTH_URL: "http://localhost:3000" };
+    expect(parseAuthEnv(valid)).toEqual(expected);
+    const parsed = parseAuthEnv({
+      ...valid,
+      BETTER_AUTH_TRUSTED_ORIGINS: "",
+      BETTER_AUTH_SECRETS: "",
+      BETTER_AUTH_TELEMETRY: "",
+      BETTER_AUTH_TELEMETRY_ENDPOINT: "",
+    });
+    expect(parsed).toEqual(expected);
+    expect(Object.keys(parsed).sort()).toEqual(
+      ["BETTER_AUTH_SECRET", "BETTER_AUTH_URL", "SIGNUP_ALLOWED_EMAILS"].sort(),
+    );
+    expect(parseAuthEnv({ ...valid, BETTER_AUTH_TELEMETRY: "false" })).toEqual(expected);
+    expect(parseAuthEnv({ ...valid, BETTER_AUTH_TELEMETRY: "0" })).toEqual(expected);
+  });
 });

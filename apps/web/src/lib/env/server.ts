@@ -52,6 +52,44 @@ const authEnvSchema = z.object({
 
 export type AuthEnv = z.infer<typeof authEnvSchema>;
 
+/** Accepts only an unset or empty variable. */
+const unset = (message: string) =>
+  z
+    .string()
+    .optional()
+    .refine((value) => value === undefined || value === "", message);
+
+/**
+ * Better Auth also reads these variables from `process.env`, even when the auth
+ * config sets the corresponding option. They can bypass the checks above, so
+ * startup fails when they are set.
+ */
+const authBypassSchema = z.object({
+  // Appended to trustedOrigins (better-auth dist/context/helpers.mjs).
+  BETTER_AUTH_TRUSTED_ORIGINS: unset("must not be set; use BETTER_AUTH_URL"),
+  // Replaces `secret` and skips the length check (better-auth dist/context/create-context.mjs).
+  BETTER_AUTH_SECRETS: unset("must not be set; use BETTER_AUTH_SECRET"),
+  // Turns telemetry on even when the config sets `telemetry.enabled: false`
+  // (@better-auth/telemetry dist/node.mjs). Same truthy rule as Better Auth.
+  BETTER_AUTH_TELEMETRY: z
+    .string()
+    .optional()
+    .refine(
+      (value) => !value || value === "0" || value.toLowerCase() === "false",
+      "must not enable telemetry",
+    ),
+  // Destination of telemetry uploads (@better-auth/telemetry dist/node.mjs).
+  BETTER_AUTH_TELEMETRY_ENDPOINT: unset("must not be set; telemetry is disabled"),
+});
+
+const authEnvSourceSchema = authEnvSchema
+  .extend(authBypassSchema.shape)
+  .transform((env): AuthEnv => ({
+    BETTER_AUTH_SECRET: env.BETTER_AUTH_SECRET,
+    BETTER_AUTH_URL: env.BETTER_AUTH_URL,
+    SIGNUP_ALLOWED_EMAILS: env.SIGNUP_ALLOWED_EMAILS,
+  }));
+
 export class EnvValidationError extends Error {
   constructor(group: string, issues: z.core.$ZodIssue[]) {
     const details = issues
@@ -86,7 +124,7 @@ export function getDatabaseEnv(): DatabaseEnv {
 }
 
 export function parseAuthEnv(source: Record<string, string | undefined>): AuthEnv {
-  return parseGroup("auth", authEnvSchema, source);
+  return parseGroup("auth", authEnvSourceSchema, source);
 }
 
 let authEnv: AuthEnv | undefined;
