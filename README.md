@@ -6,13 +6,14 @@ Developer Workspace is an open-source workspace for developers. It will connect 
 
 **Version v0.0 (technical foundation). Work in progress.**
 
-| Area                                                         | Status                    |
-| ------------------------------------------------------------ | ------------------------- |
-| Repository, toolchain, web app shell                         | Implemented (v0.0.1)      |
-| Database connection, schema, migrations, test database guard | Implemented (v0.0.2)      |
-| Authentication, workspaces, API foundation                   | Planned (v0.0.3 – v0.0.4) |
-| Frontend foundation, tests, deployment, documentation        | Planned (v0.0.5 – v0.0.7) |
-| Projects, tasks, time tracking, earnings                     | Planned (v0.1)            |
+| Area                                                                                         | Status                    |
+| -------------------------------------------------------------------------------------------- | ------------------------- |
+| Repository, toolchain, web app shell                                                         | Implemented (v0.0.1)      |
+| Database connection, schema, migrations, test database guard                                 | Implemented (v0.0.2)      |
+| Authentication, restricted registration, sessions, rate limits, personal workspace bootstrap | Implemented (v0.0.3)      |
+| Workspace access checks, API foundation, logging                                             | Planned (v0.0.4)          |
+| Frontend foundation, tests, deployment, documentation                                        | Planned (v0.0.5 – v0.0.7) |
+| Projects, tasks, time tracking, earnings                                                     | Planned (v0.1)            |
 
 Product features are not available yet.
 
@@ -70,6 +71,28 @@ Product features are not available yet.
 
 The database setup (Neon branches, `.env`, migrations) is in [docs/database.md](docs/database.md).
 
+### Authentication variables (Implemented, v0.0.3)
+
+Authentication needs these variables in `apps/web/.env`. `apps/web/.env.example` shows the format.
+
+| Variable                | Value                                                                                        |
+| ----------------------- | -------------------------------------------------------------------------------------------- |
+| `BETTER_AUTH_SECRET`    | Random secret with at least 32 characters. Do not commit it.                                 |
+| `BETTER_AUTH_URL`       | Origin of the app, for example `http://localhost:3000`. Do not add a path.                   |
+| `SIGNUP_ALLOWED_EMAILS` | Comma-separated email addresses that can register. An empty value rejects all registrations. |
+
+To make a value for `BETTER_AUTH_SECRET`, run this command:
+
+```sh
+node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
+```
+
+To register, add your email address to `SIGNUP_ALLOWED_EMAILS`. Then restart the development server.
+
+The integration tests set their own synthetic authentication values. They do not use the values in `apps/web/.env`.
+
+The security rules for authentication are in [docs/security.md](docs/security.md).
+
 ## Commands
 
 | Command                 | Purpose                                                                   |
@@ -88,7 +111,9 @@ The database setup (Neon branches, `.env`, migrations) is in [docs/database.md](
 ```
 apps/web/              Next.js web app (user interface and REST API)
   prisma/              Prisma schema and migrations
-  src/lib/             Environment validation, database client
+  src/app/api/auth/    Authentication route (Better Auth)
+  src/lib/             Environment validation, database client, authentication configuration
+  src/modules/identity/ Registration allowlist, personal workspace bootstrap
   tests/               Unit and integration tests
 docs/                  Project documentation
 ```
@@ -104,6 +129,8 @@ Other packages (for example `packages/contracts` and `apps/cli`) are added when 
 | Font download during build              | The app uses the Geist font through `next/font/google`. `pnpm build` downloads the font from Google Fonts. A build without network access fails.                                                                                                    | Decide in v0.0.5 if the project keeps the font files in the repository.                                        |
 | Advisory GHSA-g3hv-75wg-m249 (moderate) | `pnpm audit` reports `minimatch@10.2.6` through `shadcn → ts-morph → @ts-morph/common`. This path is in development tooling only. The application does not use it at runtime.                                                                       | Update `shadcn` when a release uses a fixed `minimatch` (11.0.1 or later). Do not force an override.           |
 | Advisory GHSA-7589-6fvf-x4pw (high)     | `pnpm audit` reports `effect@3.20.0` through `prisma → @prisma/config`. `@prisma/config` pins this exact version. Only the Prisma CLI uses it, to read the project's own `prisma.config.ts`. The runtime client (`@prisma/client`) does not use it. | Update `prisma` when a release uses `effect` 3.22.1 or later. Do not force an override.                        |
+| Young transitive dependencies           | `better-auth@1.7.25` uses `jose@6.2.18` (published 2026-11-18) and, through `better-call`, `set-cookie-parser@3.2.3` (published 2026-11-16). These versions are younger than the 14-day preference. The project does not override them.             | Do not force an override. Update `better-auth` when a new release is available.                                |
+| Authentication limits                   | Registration uses an allowlist without email verification. Rate limits depend on the client IP header. Some error logs are not filtered yet.                                                                                                        | See [docs/security.md](docs/security.md).                                                                      |
 | Turbopack in restricted sandboxes       | `next build` uses Turbopack. In some sandboxes, Turbopack cannot open its worker ports ("Operation not permitted").                                                                                                                                 | Use `pnpm --filter @devws/web exec next build --webpack` only to diagnose. The default build is the reference. |
 
 ## License

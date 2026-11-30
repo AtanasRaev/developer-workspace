@@ -51,6 +51,8 @@ Automated tests and `DB_TARGET=test` Prisma CLI commands must not change develop
 6. `TEST_DATABASE_URL` must contain a user name. Without a user name, the driver uses `PGUSER` or the operating system user. The user name must be different from the user name in `DATABASE_URL` and `DIRECT_URL`. If `DATABASE_URL` or `DIRECT_URL` has no user name, the guard does not compare the user names for that URL.
 7. Before it deletes data, the test reads `current_database()` from the server. The name must end with `_test`.
 
+After check 7, `resetTestDatabase` (`apps/web/tests/setup/reset-db.ts`) truncates all application tables. This includes the authentication tables `Session`, `Account`, `Verification` and `RateLimit` (from v0.0.3).
+
 The error messages do not show URLs, hosts, user names or passwords.
 
 Known limit: the guard does not use DNS. It cannot find two different names for one server, for example `127.0.0.1` and `localhost`. Checks 4 and 7 give the primary protection.
@@ -149,18 +151,52 @@ Run these commands from the repository root with `pnpm --filter @devws/web <comm
 - Migrations are forward-only. Breaking changes use expand-and-contract over two releases.
 - (Planned, v0.0.7) A controlled CI job applies the migrations before deployment. The application never applies migrations at startup.
 
-## Schema (Implemented, v0.0.2)
+### Migrations (Implemented, v0.0.2 and v0.0.3)
 
-| Table             | Purpose                                                   | Keys and constraints                                                                                        |
-| ----------------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `User`            | Identity. Better Auth owns the core fields (from v0.0.3). | PK `id`; unique `email`                                                                                     |
-| `UserPreferences` | Timezone and currency of a user                           | PK and FK `userId` → `User` (cascade); currency check                                                       |
-| `Workspace`       | Personal or team environment                              | PK `id`; unique `slug`; FK `ownerId` → `User` (restrict); index `ownerId`; one PERSONAL workspace per owner |
-| `WorkspaceMember` | Membership and role of a user in a workspace              | PK `(workspaceId, userId)`; FK `workspaceId` (cascade), FK `userId` (cascade); index `userId`               |
+| Migration             | Version | Content                                                                                     |
+| --------------------- | ------- | ------------------------------------------------------------------------------------------- |
+| `20261130170000_init` | v0.0.2  | `User`, `UserPreferences`, `Workspace`, `WorkspaceMember`, enums and the manual constraints |
+| `20261130200000_auth` | v0.0.3  | `Session`, `Account`, `Verification`, `RateLimit`, their indexes and foreign keys           |
+
+### Make a migration without a database (Implemented, v0.0.3)
+
+This method does not need a database connection. v0.0.3 used it for `20261130200000_auth`. Do these steps in `apps/web`:
+
+1. Keep a copy of the previous `prisma/schema.prisma`.
+2. Change `prisma/schema.prisma`.
+3. Make the SQL:
+
+   ```sh
+   pnpm exec prisma migrate diff --from-schema <previous schema> --to-schema prisma/schema.prisma --script
+   ```
+
+4. Put the output into `prisma/migrations/<timestamp>_<name>/migration.sql`.
+5. Read the SQL. Make sure that it does not drop the manual constraints.
+6. Apply the migration with `db:deploy` and `db:test:deploy`.
+
+## Schema (Implemented, v0.0.2 and v0.0.3)
+
+| Table             | Purpose                                                                             | Keys and constraints                                                                                        |
+| ----------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `User`            | Identity. Better Auth owns the core fields (v0.0.3).                                | PK `id`; unique `email`                                                                                     |
+| `UserPreferences` | Timezone and currency of a user                                                     | PK and FK `userId` → `User` (cascade); currency check                                                       |
+| `Workspace`       | Personal or team environment                                                        | PK `id`; unique `slug`; FK `ownerId` → `User` (restrict); index `ownerId`; one PERSONAL workspace per owner |
+| `WorkspaceMember` | Membership and role of a user in a workspace                                        | PK `(workspaceId, userId)`; FK `workspaceId` (cascade), FK `userId` (cascade); index `userId`               |
+| `Session`         | Login session. Better Auth owns it (v0.0.3).                                        | PK `id`; unique `token`; FK `userId` → `User` (cascade); index `userId`                                     |
+| `Account`         | Credential account. Better Auth owns it (v0.0.3). `password` holds the scrypt hash. | PK `id`; FK `userId` → `User` (cascade); index `userId`                                                     |
+| `Verification`    | Verification tokens. Better Auth owns it (v0.0.3). No v0.0.3 flow writes to it.     | PK `id`; index `identifier`                                                                                 |
+| `RateLimit`       | Rate-limit counters. Better Auth owns it (v0.0.3). `key` is `<ip>\|<path>`.         | PK `id`; unique `key`                                                                                       |
 
 Enums: `WorkspaceType` (`PERSONAL`, `TEAM`), `WorkspaceRole` (`OWNER`, `ADMIN`, `MEMBER`, `VIEWER`).
 
-The authentication tables `Session`, `Account` and `Verification` are added in v0.0.3.
+### Authentication tables (Implemented, v0.0.3)
+
+- Better Auth reads and writes `User`, `Session`, `Account`, `Verification` and `RateLimit` through the Prisma adapter. Do not change these tables without a check against Better Auth 1.7.25.
+- Better Auth stores `User.email` in lower case.
+- Prisma makes the ids of the authentication tables with `@default(uuid(7))`. Better Auth does not make the ids (`generateId: "uuid"`).
+- `RateLimit.lastRequest` is a `BIGINT` with the time in epoch milliseconds. Better Auth uses this format. This column is an exception to the `timestamptz(3)` convention.
+- `RateLimit` has no foreign key. When a counter starts a new window, Better Auth deletes the rows that are older than the longest rate-limit window.
+- Refer to [docs/security.md](security.md) for the sessions, the rate limits and the registration rules.
 
 ### Manual constraints
 
@@ -174,7 +210,7 @@ The authentication tables `Session`, `Account` and `Verification` are added in v
 | Data                                | Representation                                                                                            | Status        |
 | ----------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------- |
 | Identifiers                         | UUIDv7, generated by the application (`@default(uuid(7)) @db.Uuid`)                                       | Implemented   |
-| Timestamps                          | `timestamptz(3)`, stored in UTC                                                                           | Implemented   |
+| Timestamps                          | `timestamptz(3)`, stored in UTC. Exception: `RateLimit.lastRequest` (epoch milliseconds).                 | Implemented   |
 | Foreign keys                        | Always declared, always indexed, `onDelete` always explicit                                               | Implemented   |
 | Timezone                            | IANA identifier (for example `Europe/Sofia`)                                                              | Implemented   |
 | Currency                            | ISO 4217 alphabetic code                                                                                  | Implemented   |
@@ -197,3 +233,20 @@ The owner is stored in `Workspace.ownerId`, and as a `WorkspaceMember` row with 
 4. The ownership of a personal workspace cannot be transferred.
 
 Status: v0.0 has no operation that changes ownership or removes members. The personal workspace bootstrap (v0.0.3) creates the workspace and the owner membership in one transaction.
+
+## Personal workspace bootstrap (Implemented, v0.0.3)
+
+`ensurePersonalWorkspace(userId)` in `apps/web/src/modules/identity/bootstrap.ts` makes sure that each user has a complete personal setup. Each attempt is one interactive transaction. The transaction does these steps:
+
+1. It finds the `PERSONAL` workspace of the user. If there is none, it creates a workspace with the name `Personal` and the slug `p-<workspace id>`.
+2. It creates the `OWNER` membership with `INSERT … ON CONFLICT DO NOTHING` (`createMany` with `skipDuplicates`).
+3. If the owner has a membership with a different role, it changes the role back to `OWNER`.
+4. It creates the `UserPreferences` row with `INSERT … ON CONFLICT DO NOTHING`. The database defaults set the timezone (`UTC`) and the currency (`EUR`).
+
+Rules:
+
+- The function is idempotent. A repeated call creates no rows. It creates missing rows again.
+- When a concurrent call creates the personal workspace first, the transaction fails with a conflict on `workspace_one_personal_per_owner`. The function then runs the complete transaction again. It does a maximum of 3 attempts (`MAX_ATTEMPTS`).
+- All other errors stop the function immediately. It does not try again.
+
+Authentication runs the bootstrap after each user creation and after each session creation (sign-up and sign-in). If the bootstrap fails, the server logs one fixed message with the error code only. Sign-up and sign-in do not fail. The next sign-in runs the bootstrap again.
