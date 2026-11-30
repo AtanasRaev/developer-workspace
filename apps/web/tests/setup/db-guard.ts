@@ -1,13 +1,107 @@
 /**
  * Protects development and production data from automated tests.
  * Tests may connect only to a database whose name ends with "_test".
+ *
+ * This file must run in Node with type stripping (prisma.config.ts imports it through jiti).
+ * Do not use enums, namespaces, path aliases or "server-only" here.
+ *
+ * Error messages must not contain URLs, hosts, user names, passwords or database names.
  */
 
 export const TEST_DATABASE_SUFFIX = "_test";
 
-function databaseIdentity(url: string): string {
-  const parsed = new URL(url);
-  return `${parsed.hostname}:${parsed.port || "5432"}/${parsed.pathname.slice(1)}`;
+const DEFAULT_PORT = "5432";
+const POSTGRES_PROTOCOLS = new Set(["postgres:", "postgresql:"]);
+
+/**
+ * Query parameters that change the server, port, user or database that the driver uses.
+ * pg-connection-string lets these parameters override the URL parts, so the guard cannot
+ * compare such a URL safely. Names are compared in lowercase.
+ */
+const FORBIDDEN_QUERY_PARAMETERS = new Set([
+  "host",
+  "hostaddr",
+  "port",
+  "user",
+  "dbname",
+  "database",
+]);
+
+/** Normalized connection target. Two URLs with the same identity use the same database. */
+export type DatabaseIdentity = {
+  host: string;
+  port: string;
+  database: string;
+  user: string;
+};
+
+function parseUrl(url: string, invalidMessage: string): URL {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    // Do not attach the original error: it can contain the input URL.
+    throw new Error(invalidMessage);
+  }
+  if (!POSTGRES_PROTOCOLS.has(parsed.protocol)) {
+    throw new Error(invalidMessage);
+  }
+  return parsed;
+}
+
+function decode(value: string, invalidMessage: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    throw new Error(invalidMessage);
+  }
+}
+
+/** Lowercase, remove IPv6 brackets and one trailing dot, and map a Neon pooler host to its endpoint. */
+function normalizeHost(rawHost: string, invalidMessage: string): string {
+  let host = decode(rawHost, invalidMessage).toLowerCase();
+  host = host.replace(/^\[(.+)\]$/, "$1");
+  if (host.endsWith(".")) {
+    host = host.slice(0, -1);
+  }
+  if (host.endsWith(".neon.tech")) {
+    const dot = host.indexOf(".");
+    const firstLabel = host.slice(0, dot).replace(/-pooler$/, "");
+    host = firstLabel + host.slice(dot);
+  }
+  return host;
+}
+
+function assertNoTargetOverrides(parsed: URL, message: string): void {
+  for (const [name, value] of parsed.searchParams) {
+    const key = name.toLowerCase();
+    if (FORBIDDEN_QUERY_PARAMETERS.has(key)) {
+      throw new Error(message);
+    }
+    if (key === "options" && /endpoint\s*=/i.test(value)) {
+      throw new Error(message);
+    }
+  }
+}
+
+/**
+ * Returns the normalized identity of a PostgreSQL URL.
+ * Throws when the URL cannot be parsed, is not a PostgreSQL URL, or has query parameters
+ * that select a different host, port, user, database or Neon endpoint.
+ */
+export function databaseIdentity(url: string, label = "Database URL"): DatabaseIdentity {
+  const invalidMessage = `${label} is not a valid PostgreSQL URL.`;
+  const parsed = parseUrl(url, invalidMessage);
+  assertNoTargetOverrides(
+    parsed,
+    `${label} must not set host, hostaddr, port, user, dbname, database or a Neon endpoint in the query string.`,
+  );
+  return {
+    host: normalizeHost(parsed.hostname, invalidMessage),
+    port: parsed.port || DEFAULT_PORT,
+    database: decode(parsed.pathname.slice(1), invalidMessage),
+    user: decode(parsed.username, invalidMessage),
+  };
 }
 
 export function databaseName(url: string): string {
@@ -26,15 +120,25 @@ export function assertTestDatabaseUrl(
   if (!testUrl) {
     throw new Error("TEST_DATABASE_URL is not set. Integration tests need a test database.");
   }
-  if (!databaseName(testUrl).endsWith(TEST_DATABASE_SUFFIX)) {
+  const test = databaseIdentity(testUrl, "TEST_DATABASE_URL");
+  if (!test.database.endsWith(TEST_DATABASE_SUFFIX)) {
     throw new Error(
       `TEST_DATABASE_URL must point to a database whose name ends with "${TEST_DATABASE_SUFFIX}".`,
     );
   }
-  const testIdentity = databaseIdentity(testUrl);
-  for (const other of otherUrls) {
-    if (other && databaseIdentity(other) === testIdentity) {
+  for (const otherUrl of otherUrls) {
+    if (!otherUrl) {
+      continue;
+    }
+    // A development URL that the guard cannot compare stops the tests (fail closed).
+    const other = databaseIdentity(otherUrl, "DATABASE_URL or DIRECT_URL");
+    if (other.host === test.host && other.port === test.port && other.database === test.database) {
       throw new Error("TEST_DATABASE_URL must not point to the development database.");
+    }
+    if (other.user && other.user === test.user) {
+      throw new Error(
+        "TEST_DATABASE_URL must use a different database user than DATABASE_URL and DIRECT_URL.",
+      );
     }
   }
   return testUrl;

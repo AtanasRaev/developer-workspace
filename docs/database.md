@@ -38,9 +38,20 @@ The server validates `DATABASE_URL` when `getDb()` runs for the first time (`app
 Automated tests must not change development or production data. `apps/web/tests/setup/db-guard.ts` does these checks:
 
 1. `TEST_DATABASE_URL` must be set.
-2. The database name in `TEST_DATABASE_URL` must end with `_test`.
-3. `TEST_DATABASE_URL` must not point to the same host, port and database as `DATABASE_URL` or `DIRECT_URL`.
-4. Before it deletes data, the test reads `current_database()` from the server. The name must end with `_test`.
+2. `TEST_DATABASE_URL`, `DATABASE_URL` and `DIRECT_URL` must be valid `postgres://` or `postgresql://` URLs.
+3. The query string of each URL must not contain `host`, `hostaddr`, `port`, `user`, `dbname` or `database`. The `options` parameter must not contain `endpoint=`. These parameters can change the server, user or database that the driver uses. Other parameters, for example `sslmode` and `channel_binding`, are permitted.
+4. The database name in `TEST_DATABASE_URL` must end with `_test`.
+5. `TEST_DATABASE_URL` must not point to the same host, port and database as `DATABASE_URL` or `DIRECT_URL`. Before the guard compares the URLs, it normalizes them:
+   - It decodes percent-encoded database names.
+   - It changes the host to lowercase and removes one trailing dot.
+   - For hosts that end with `.neon.tech`, it removes `-pooler` from the first part of the host. Thus the pooled and the direct host of one Neon endpoint are equal.
+   - It uses port `5432` when the URL has no port.
+6. The user name in `TEST_DATABASE_URL` must be different from the user name in `DATABASE_URL` and `DIRECT_URL`.
+7. Before it deletes data, the test reads `current_database()` from the server. The name must end with `_test`.
+
+The error messages do not show URLs, hosts, user names or passwords.
+
+Known limit: the guard does not use DNS. It cannot find two different names for one server, for example `127.0.0.1` and `localhost`. Checks 4 and 7 give the primary protection.
 
 If a check fails, the tests stop before they change data. Integration tests set `DATABASE_URL` to `TEST_DATABASE_URL`.
 
