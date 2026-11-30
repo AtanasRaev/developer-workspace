@@ -18,6 +18,23 @@ The password length follows the single-factor password rules of NIST SP 800-63B 
 
 A wrong password and an unknown email get the same response: `401 INVALID_EMAIL_OR_PASSWORD`.
 
+## Enabled endpoints (Implemented, v0.0.3)
+
+Only these four Better Auth endpoints are enabled (`ENABLED_AUTH_PATHS` in `apps/web/src/lib/auth.ts`):
+
+| Endpoint                      | Purpose                  |
+| ----------------------------- | ------------------------ |
+| `POST /sign-up/email`         | Registration             |
+| `POST /sign-in/email`         | Sign-in                  |
+| `POST /sign-out`              | Sign-out                 |
+| `GET` and `POST /get-session` | Read the current session |
+
+- All 26 other endpoints of Better Auth 1.7.25 return `404` (`DISABLED_AUTH_PATHS`). The static paths are in the Better Auth option `disabledPaths`. Better Auth compares `disabledPaths` with the exact path only. Thus a guard around the handler stops the two parameterized paths (`/callback/:id` and `/reset-password/:token`) before Better Auth runs.
+- A disabled endpoint returns `404` before the rate limiter. It does not write a `RateLimit` row.
+- `/get-session` accepts `GET` and `POST` (Better Auth design). It does not change user data. But it can write to the `Session` table: it extends the expiry of a session (see "Sessions") and it deletes an expired session. A `POST` request with a cookie must have a trusted `Origin` (see "Origin and CSRF checks").
+- `apps/web/tests/unit/auth-endpoints.test.ts` compares the Better Auth router with the two lists. The test fails when a Better Auth upgrade adds an endpoint that is in neither list.
+- `apps/web/tests/integration/auth-endpoints.test.ts` makes sure that the disabled endpoints return `404` and write no `RateLimit` row.
+
 ## Sessions (Implemented, v0.0.3)
 
 | Item         | Value                                                                                                                                |
@@ -31,7 +48,9 @@ A wrong password and an unknown email get the same response: `401 INVALID_EMAIL_
 
 Sign-out deletes the `Session` row. After sign-out, the old cookie does not give a session. A changed (tampered) cookie or an expired session also gives no session.
 
-Sign-up and sign-in also return the session token in the JSON response body. This is the design of Better Auth. The token is the same as the token in the cookie. Clients must keep the token secret.
+Sign-up, sign-in and `/get-session` also return the session token in the JSON response body (`token`, `session.token`). This is the design of Better Auth. The token is the same as the token in the cookie. Clients must keep the token secret.
+
+**Risk:** `HttpOnly` does not protect the token from a script on the same origin. A script that an attacker puts into the page (XSS) can read the token from `/get-session`. Content Security Policy and output encoding are thus important (Planned with the user interface, v0.0.5).
 
 ## Origin and CSRF checks (Implemented, v0.0.3)
 
@@ -65,15 +84,25 @@ The server checks the list at two points:
 
 An email that is on the list and has an account gets `422 USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL` (Better Auth default). Thus a person can find out if a listed email has an account.
 
+Two concurrent sign-up requests for the same listed email: one request creates the user. The other request fails at the unique `email` index and gets `422 FAILED_TO_CREATE_USER` (Better Auth `sign-up` route). No HTTP test covers this case.
+
 **Limit:** the list does not prove that the person owns the email address. There is no email verification in v0.0. Mitigation in v0.0: the deployed development environment is behind Vercel Deployment Protection (Planned, v0.0.7). Public registration stays off until email verification and password recovery exist (Planned, v0.8).
 
 ## Rate limits (Implemented, v0.0.3)
 
-| Path                    | Limit                     |
-| ----------------------- | ------------------------- |
-| `/sign-in/email`        | 5 requests in 60 seconds  |
-| `/sign-up/email`        | 3 requests in 60 seconds  |
-| Other `/api/auth` paths | 30 requests in 60 seconds |
+Better Auth selects the rule for each request from the path only (not from the method). The order is: the default rule (`window: 60`, `max: 30`), then the built-in special rules of Better Auth, then `customRules` (exact path). The last rule that matches is used.
+
+| Path (after `/api/auth`)                                                                                                      | Rule source                  | Limit                     |
+| ----------------------------------------------------------------------------------------------------------------------------- | ---------------------------- | ------------------------- |
+| `/sign-in/email`                                                                                                              | `customRules`                | 5 requests in 60 seconds  |
+| `/sign-up/email`                                                                                                              | `customRules`                | 3 requests in 60 seconds  |
+| `/sign-out`, `/get-session`                                                                                                   | Default rule                 | 30 requests in 60 seconds |
+| Disabled endpoints (see "Enabled endpoints")                                                                                  | None. `404` before the limit | Not counted               |
+| Unknown paths that start with `/sign-in`, `/sign-up`, `/change-password` or `/change-email` (for example `/sign-in/x`)        | Better Auth special rule     | 3 requests in 10 seconds  |
+| Unknown paths that start with `/forget-password`, and `/email-otp/send-verification-otp`, `/email-otp/request-password-reset` | Better Auth special rule     | 3 requests in 60 seconds  |
+| All other unknown paths                                                                                                       | Default rule                 | 30 requests in 60 seconds |
+
+Unknown paths go through the rate limiter first. Then the router returns `404`. A request with a wrong method to an enabled path (for example `GET /sign-out`) also goes through the rate limiter of that path, then gets `404`.
 
 - The counters are in the database (`RateLimit` table, `storage: "database"`). All server instances use the same counters.
 - Each counter is for one client IP and one path. The key is `<ip>|<path>`.
@@ -84,12 +113,15 @@ An email that is on the list and has an account gets `422 USER_ALREADY_EXISTS_US
 
 **Concurrency:** one guarded `UPDATE` decides if a request is permitted. The integration test sends 20 concurrent sign-in requests from one IP, five times. Each time, exactly 5 requests are permitted.
 
-**Risk:** each counted request uses an interactive database transaction. A large burst of requests can use all connections in the pool. Prisma then cannot start the transaction in time and stops the request with `P2028`.
+**Risk:** the first request for a key inserts a row. After that, each counted request for the key uses an interactive database transaction. A large burst of requests can use all connections in the pool. Prisma then cannot start the transaction in time and stops the request with `P2028`.
+
+**Risk:** a request to an unknown path also writes a `RateLimit` row (one row for each IP and path) before the router returns `404`. Thus requests to many different unknown paths add rows and transactions. Better Auth deletes old rows only when a counter starts a new window. Mitigation: Vercel Deployment Protection (Planned, v0.0.7). A path filter before Better Auth is possible later (not planned for a version yet).
 
 ### Client IP
 
 - Better Auth reads the client IP only from an `X-Forwarded-For` header with one value. No `trustedProxies` are set.
 - A proxy in front of the application must replace this header with the real client IP. Vercel does this. Verify this behavior in v0.0.7.
+- **Risk:** do not expose `next start` directly without a proxy. Next.js sets `X-Forwarded-For` only when the request does not have the header. Thus a client can send a different single value in each request. Each value gets a new counter, and the limits have no effect.
 - When the header has more than one value, or when there is no header:
   - In development and test, Better Auth uses `127.0.0.1`.
   - In production, Better Auth uses one shared counter per path (`no-trusted-ip`). **Risk:** all such clients share one limit. One client can lock out all other such clients.
@@ -104,6 +136,8 @@ An email that is on the list and has an account gets `422 USER_ALREADY_EXISTS_US
 - A failed personal workspace bootstrap writes one fixed message with the error code only.
 - Telemetry is off (`telemetry: { enabled: false }`).
 
+**Known gap:** Better Auth error messages can contain text from the request, for example `Invalid origin: <value>`. The filter removes email addresses, but it does not remove line breaks (CR and LF). Thus an attacker can add false lines to the log. Fix: pino JSON logs encode these characters (Planned, v0.0.4).
+
 **Known gap:** for an unexpected error, `better-call` (a Better Auth dependency) writes `# SERVER_ERROR` and the full error to the console. The filter does not stop this output. Fix: pino redaction (Planned, v0.0.4).
 
 ## Secrets (Implemented, v0.0.3)
@@ -111,6 +145,17 @@ An email that is on the list and has an account gets `422 USER_ALREADY_EXISTS_US
 - `BETTER_AUTH_SECRET` must have at least 32 characters.
 - The server validates the authentication variables when authentication starts for the first time (`getAuthEnv()`). `next build` does not need them.
 - The error message names the variable. It does not show the value.
+- Better Auth also reads some variables directly from `process.env`. These variables can go around the checks above. Thus the validation rejects them, and authentication does not start when one of them is set (`parseAuthEnv` in `apps/web/src/lib/env/server.ts`):
+
+  | Variable                         | Rejected value                          | Reason                                                                               |
+  | -------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------ |
+  | `BETTER_AUTH_TRUSTED_ORIGINS`    | Any value that is not empty             | Better Auth adds these origins to `trustedOrigins`.                                  |
+  | `BETTER_AUTH_SECRETS`            | Any value that is not empty             | Better Auth uses these secrets in place of `secret`, without the 32-character check. |
+  | `BETTER_AUTH_TELEMETRY`          | Any value except empty, `0` and `false` | Better Auth turns telemetry on, also when the configuration turns it off.            |
+  | `BETTER_AUTH_TELEMETRY_ENDPOINT` | Any value that is not empty             | It sets the destination of telemetry uploads.                                        |
+
+  `apps/web/tests/unit/env.test.ts` covers these rules.
+
 - Do not commit the secret. Only `apps/web/.env.example` with placeholder values goes into Git.
 - To make a secret, run this command:
 
@@ -124,11 +169,13 @@ The integration tests use only a separate test database and a test-only role (`d
 
 ## Planned
 
-| Item                                                            | Version |
-| --------------------------------------------------------------- | ------- |
-| pino logger with redaction                                      | v0.0.4  |
-| Vercel Deployment Protection, `X-Forwarded-For` check on Vercel | v0.0.7  |
-| Invitations                                                     | v0.4    |
-| Email verification and password recovery                        | v0.8    |
-| `trustedProxies` for self-hosting                               | v0.8    |
-| Runtime database role with minimum permissions                  | v0.8    |
+| Item                                                                           | Version |
+| ------------------------------------------------------------------------------ | ------- |
+| pino logger with redaction and JSON encoding of log text                       | v0.0.4  |
+| `requireAuth()` runs the personal workspace bootstrap when records are missing | v0.0.4  |
+| Content Security Policy and output encoding in the user interface              | v0.0.5  |
+| Vercel Deployment Protection, `X-Forwarded-For` check on Vercel                | v0.0.7  |
+| Invitations                                                                    | v0.4    |
+| Email verification and password recovery                                       | v0.8    |
+| `trustedProxies` for self-hosting                                              | v0.8    |
+| Runtime database role with minimum permissions                                 | v0.8    |

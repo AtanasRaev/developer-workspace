@@ -89,6 +89,8 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
 
 To register, add your email address to `SIGNUP_ALLOWED_EMAILS`. Then restart the development server.
 
+Do not set `BETTER_AUTH_TRUSTED_ORIGINS`, `BETTER_AUTH_SECRETS`, `BETTER_AUTH_TELEMETRY` or `BETTER_AUTH_TELEMETRY_ENDPOINT`. If one of them has a value, authentication does not start. Exception: `BETTER_AUTH_TELEMETRY` can be `0` or `false`. Refer to [docs/security.md](docs/security.md).
+
 The integration tests set their own synthetic authentication values. They do not use the values in `apps/web/.env`.
 
 The security rules for authentication are in [docs/security.md](docs/security.md).

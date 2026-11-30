@@ -250,3 +250,7 @@ Rules:
 - All other errors stop the function immediately. It does not try again.
 
 Authentication runs the bootstrap after each user creation and after each session creation (sign-up and sign-in). If the bootstrap fails, the server logs one fixed message with the error code only. Sign-up and sign-in do not fail. The next sign-in runs the bootstrap again.
+
+**Limit:** a user whose bootstrap failed keeps a valid session without a personal workspace until the next sign-in. (Planned, v0.0.4) `requireAuth()` runs `ensurePersonalWorkspace` when the records are missing.
+
+**Dependency on Prisma internals:** `isUniqueViolation` (`apps/web/src/lib/prisma-errors.ts`) finds the constraint name in internal Prisma error data (`meta.driverAdapterError.cause.constraint.index`). With a driver adapter, Prisma 7.10.1 does not set `meta.target`. A Prisma upgrade can change this data. `apps/web/tests/integration/prisma-errors.test.ts` finds such a change. If the detection fails, a concurrent bootstrap does not try again. The server logs the error, and the next sign-in repairs the setup.
