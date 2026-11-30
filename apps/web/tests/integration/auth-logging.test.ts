@@ -13,6 +13,7 @@ import { createAuth } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { getAuthEnv } from "@/lib/env/server";
 import { authRequest, BASE_URL, SESSION_COOKIE, sessionCookie } from "../setup/auth-request";
+import { withoutTime } from "../setup/logs";
 import { resetTestDatabase } from "../setup/reset-db";
 
 const db = getDb();
@@ -61,7 +62,33 @@ async function remember(res: Response): Promise<Response> {
   return res;
 }
 
+let stdoutSpy: MockInstance;
+
+/** The JSON log lines of the logger (it writes to stdout), without the timestamp. */
+function logLines(): Record<string, unknown>[] {
+  return stdoutSpy.mock.calls
+    .map((args) => text(args[0]))
+    .join("")
+    .split("\n")
+    .filter((line) => line.startsWith("{"))
+    .map((line) => withoutTime(JSON.parse(line) as Record<string, unknown>));
+}
+
+/** True if a log line has these fields. */
+function hasLine(fields: Record<string, unknown>): boolean {
+  return logLines().some((line) =>
+    Object.entries(fields).every(
+      ([key, value]) => JSON.stringify(line[key]) === JSON.stringify(value),
+    ),
+  );
+}
+
 function expectNoSensitiveOutput(): void {
+  // No log line has an error object or a stack.
+  for (const line of logLines()) {
+    expect(line).not.toHaveProperty("err");
+    expect(line).not.toHaveProperty("stack");
+  }
   const text = output();
   expect(text).not.toContain(PASSWORD);
   expect(text).not.toContain(WRONG_PASSWORD);
@@ -81,9 +108,10 @@ function expectNoSensitiveOutput(): void {
 beforeEach(async () => {
   await resetTestDatabase(db);
   secrets.length = 0;
+  stdoutSpy = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
   spies = [
     ...METHODS.map((method) => vi.spyOn(console, method).mockImplementation(() => {})),
-    vi.spyOn(process.stdout, "write").mockImplementation(() => true),
+    stdoutSpy,
     vi.spyOn(process.stderr, "write").mockImplementation(() => true),
   ];
 });
@@ -138,11 +166,16 @@ describe("authentication logs", () => {
     expect(secrets.length).toBeGreaterThan(0);
     const text = output();
     // The logs go through safeAuthLog: the hook rejection (onAPIError) and the sign-in failures.
-    expect(text).toContain('[better-auth] API error 403 {"code":"SIGNUP_NOT_ALLOWED"}');
-    expect(text).toContain('[better-auth] API error 401 {"code":"INVALID_EMAIL_OR_PASSWORD"}');
+    const auth = { level: "warn", component: "better-auth" };
+    expect(
+      hasLine({ ...auth, msg: "API error 403", details: [{ code: "SIGNUP_NOT_ALLOWED" }] }),
+    ).toBe(true);
+    expect(
+      hasLine({ ...auth, msg: "API error 401", details: [{ code: "INVALID_EMAIL_OR_PASSWORD" }] }),
+    ).toBe(true);
     expect(text).not.toContain("Registration is not allowed");
-    expect(text).toContain("[better-auth] Invalid password");
-    expect(text).toContain("[better-auth] User not found");
+    expect(hasLine({ ...auth, msg: "Invalid password" })).toBe(true);
+    expect(hasLine({ ...auth, msg: "User not found" })).toBe(true);
     // No output bypasses safeAuthLog (the default Better Auth logger writes "[Better Auth]:").
     expect(text).not.toContain("[Better Auth]");
     expect(text).not.toContain("stranger@example.com");
@@ -170,8 +203,14 @@ describe("authentication logs", () => {
     expect(await res.json()).toMatchObject({ code: "INVALID_CALLBACK_URL" });
 
     const text = output();
-    expect(text).toContain("[better-auth] Invalid callbackURL");
-    expect(text).toContain('[better-auth] API error 403 {"code":"INVALID_CALLBACK_URL"}');
+    expect(hasLine({ component: "better-auth", msg: "Invalid callbackURL" })).toBe(true);
+    expect(
+      hasLine({
+        component: "better-auth",
+        msg: "API error 403",
+        details: [{ code: "INVALID_CALLBACK_URL" }],
+      }),
+    ).toBe(true);
     expect(text).not.toContain("[Better Auth]");
     expectNoSensitiveOutput();
   });
@@ -228,8 +267,14 @@ describe("authentication logs", () => {
     expect(await db.workspace.count()).toBe(0);
 
     const text = output();
-    expect(text).toContain("Personal workspace bootstrap failed.");
-    expect(text).toContain('{"code":"Error"}');
+    expect(
+      hasLine({
+        level: "error",
+        event: "bootstrap_failed",
+        code: "Error",
+        msg: "Personal workspace bootstrap failed.",
+      }),
+    ).toBe(true);
     expect(text).not.toContain("bootstrap failed for");
     expectNoSensitiveOutput();
   });
@@ -269,7 +314,14 @@ describe("unexpected errors", () => {
     });
 
     const text = output();
-    expect(text).toContain('[better-auth] Unexpected error {"name":"Error"}');
+    expect(
+      hasLine({
+        level: "error",
+        component: "better-auth",
+        msg: "Unexpected error",
+        details: [{ name: "Error" }],
+      }),
+    ).toBe(true);
     expect(text).not.toContain("query failed");
     expectNoSensitiveOutput();
   });

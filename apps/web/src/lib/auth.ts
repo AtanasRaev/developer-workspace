@@ -5,12 +5,15 @@ import { createAuthMiddleware } from "better-auth/api";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { getDb } from "@/lib/db";
 import { type AuthEnv, getAuthEnv, type TrustedProxy } from "@/lib/env/server";
+import { getLogger, isRecord, reduceLogArg, safeErrorCode } from "@/lib/logger";
 import { bootstrapInAuthHook, ensurePersonalWorkspace } from "@/modules/identity/bootstrap";
 import {
   isSignupAllowed,
   parseSignupAllowlist,
   signupNotAllowedError,
 } from "@/modules/identity/signup-allowlist";
+
+export { safeErrorCode } from "@/lib/logger";
 
 type AuthLogLevel = "debug" | "info" | "warn" | "error";
 
@@ -48,15 +51,6 @@ const INVALID_URL_MESSAGE =
 /** The text for all other messages. */
 export const UNLISTED_LOG_MESSAGE = "Unlisted log message";
 
-/** Error class names, for example `PrismaClientKnownRequestError`. */
-const SAFE_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
-/** Error codes: Better Auth codes, Prisma codes (`P2002`) and Node.js codes (`ECONNREFUSED`). */
-const SAFE_CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
-
 /** Returns the message if it is fixed text. Otherwise it returns a fixed replacement. */
 export function safeLogMessage(message: unknown): string {
   if (typeof message !== "string") {
@@ -72,36 +66,11 @@ export function safeLogMessage(message: unknown): string {
   return UNLISTED_LOG_MESSAGE;
 }
 
-/** Returns the code if it has the format of an error code (no request data). */
-export function safeErrorCode(code: unknown): string | number | undefined {
-  if (typeof code === "number") {
-    return Number.isInteger(code) ? code : undefined;
-  }
-  return typeof code === "string" && SAFE_CODE.test(code) ? code : undefined;
-}
-
-/**
- * Keeps only the error class name and a safe error code of a log argument.
- * Never the message, the stack, the cause or other data.
- */
-function reduceLogArg(arg: unknown): { name: string; code?: string | number } {
-  if (!isRecord(arg)) {
-    return { name: typeof arg };
-  }
-  const rawName = typeof arg.name === "string" ? arg.name : arg.constructor?.name;
-  const name = typeof rawName === "string" && SAFE_NAME.test(rawName) ? rawName : "Object";
-  const code =
-    safeErrorCode(arg.code) ?? (isRecord(arg.body) ? safeErrorCode(arg.body.code) : undefined);
-  return code === undefined ? { name } : { name, code };
-}
-
 function writeAuthLog(level: "warn" | "error", text: string, ...details: object[]): void {
-  // v0.0.4 replaces console with the pino logger.
-  if (level === "error") {
-    console.error(`[better-auth] ${text}`, ...details);
-  } else {
-    console.warn(`[better-auth] ${text}`, ...details);
-  }
+  getLogger()[level](
+    { component: "better-auth", ...(details.length > 0 ? { details } : {}) },
+    text,
+  );
 }
 
 /**

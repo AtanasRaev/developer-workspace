@@ -1,6 +1,7 @@
 import "server-only";
 import { Prisma, type PrismaClient } from "@/generated/prisma/client";
 import { getDb } from "@/lib/db";
+import { getLogger } from "@/lib/logger";
 import { isUniqueViolation } from "@/lib/prisma-errors";
 import { uuidv7 } from "@/lib/uuidv7";
 
@@ -77,7 +78,8 @@ function errorCode(error: unknown): string {
 
 /**
  * Runs the personal workspace bootstrap from an authentication hook. It never throws.
- * On failure it logs one fixed message with the error code only (no message, no user data).
+ * On failure it logs one fixed message with the error code only (no error message, no stack).
+ * Inside a request, the log line also has the request ID and the opaque user ID.
  */
 export async function bootstrapInAuthHook(
   userId: string,
@@ -86,7 +88,9 @@ export async function bootstrapInAuthHook(
   try {
     await ensure(userId);
   } catch (error) {
-    // v0.0.4 replaces console with the pino logger.
-    console.error("Personal workspace bootstrap failed.", { code: errorCode(error) });
+    getLogger().error(
+      { event: "bootstrap_failed", code: errorCode(error) },
+      "Personal workspace bootstrap failed.",
+    );
   }
 }

@@ -7,17 +7,24 @@ import {
   safeErrorCode,
   safeLogMessage,
 } from "@/lib/auth";
+import { captureLogs, withoutTime } from "../setup/logs";
 
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function spyConsole() {
+/** Captures the logger output and the console. Auth logs must not use the console. */
+function capture() {
+  const logs = captureLogs();
+  const consoleSpies = (["log", "info", "warn", "error", "debug"] as const).map((method) =>
+    vi.spyOn(console, method).mockImplementation(() => {}),
+  );
   return {
-    warn: vi.spyOn(console, "warn").mockImplementation(() => {}),
-    error: vi.spyOn(console, "error").mockImplementation(() => {}),
-    log: vi.spyOn(console, "log").mockImplementation(() => {}),
-    info: vi.spyOn(console, "info").mockImplementation(() => {}),
+    /** The log lines without the timestamp. */
+    lines: () => logs.lines().map(withoutTime),
+    expectNoConsole: () => {
+      for (const spy of consoleSpies) expect(spy).not.toHaveBeenCalled();
+    },
   };
 }
 
@@ -72,91 +79,114 @@ describe("safeErrorCode", () => {
 });
 
 describe("safeAuthLog", () => {
-  it("writes warnings and errors with the [better-auth] prefix", () => {
-    const spy = spyConsole();
+  it("writes warnings and errors as JSON lines with the better-auth component", () => {
+    const out = capture();
     safeAuthLog("warn", "Invalid password");
     safeAuthLog("error", "Failed to create user");
-    expect(spy.warn).toHaveBeenCalledWith("[better-auth] Invalid password");
-    expect(spy.error).toHaveBeenCalledWith("[better-auth] Failed to create user");
+    expect(out.lines()).toEqual([
+      { level: "warn", component: "better-auth", msg: "Invalid password" },
+      { level: "error", component: "better-auth", msg: "Failed to create user" },
+    ]);
+    out.expectNoConsole();
   });
 
   it("drops debug and info messages", () => {
-    const spy = spyConsole();
+    const out = capture();
     safeAuthLog("info", "Sign-up attempt for existing email: owner@example.com");
     safeAuthLog("debug", "debug data");
-    for (const method of Object.values(spy)) {
-      expect(method).not.toHaveBeenCalled();
-    }
+    expect(out.lines()).toEqual([]);
+    out.expectNoConsole();
   });
 
   it("writes only the fixed start of a message with a URL", () => {
-    const spy = spyConsole();
+    const out = capture();
     safeAuthLog("error", "Invalid callbackURL: https://evil.example/?token=SYNTHETIC-TOKEN-0001");
-    expect(spy.error).toHaveBeenCalledWith("[better-auth] Invalid callbackURL");
+    expect(out.lines()).toEqual([
+      { level: "error", component: "better-auth", msg: "Invalid callbackURL" },
+    ]);
   });
 
   it("reduces each extra argument to its name and a safe code", () => {
-    const spy = spyConsole();
+    const out = capture();
     const error = Object.assign(new Error("failed for owner@example.com with secret-password"), {
       code: "P2002",
       meta: { target: "owner@example.com" },
     });
     const unsafe = Object.assign(new Error("x"), { name: "Bad name secret-token", code: "tok-1" });
     safeAuthLog("error", "Failed to create user", error, unsafe, "token-value", { password: "x" });
-    expect(spy.error).toHaveBeenCalledWith(
-      "[better-auth] Failed to create user",
-      { name: "Error", code: "P2002" },
-      { name: "Object" },
-      { name: "string" },
-      { name: "Object" },
-    );
+    expect(out.lines()).toEqual([
+      {
+        level: "error",
+        component: "better-auth",
+        msg: "Failed to create user",
+        details: [
+          { name: "Error", code: "P2002" },
+          { name: "Object" },
+          { name: "string" },
+          { name: "Object" },
+        ],
+      },
+    ]);
   });
 
   it("takes the code of an APIError from its body", () => {
-    const spy = spyConsole();
+    const out = capture();
     safeAuthLog(
       "warn",
       "Invalid password",
       new APIError("FORBIDDEN", { code: "SOME_CODE", message: "m" }),
     );
-    expect(spy.warn).toHaveBeenCalledWith("[better-auth] Invalid password", {
-      name: "APIError",
-      code: "SOME_CODE",
-    });
+    expect(out.lines()).toEqual([
+      {
+        level: "warn",
+        component: "better-auth",
+        msg: "Invalid password",
+        details: [{ name: "APIError", code: "SOME_CODE" }],
+      },
+    ]);
   });
 });
 
 describe("logAuthErrorResponse", () => {
   it("logs client errors as warnings with the status and the code", async () => {
-    const spy = spyConsole();
+    const out = capture();
     await logAuthErrorResponse(
       Response.json({ code: "SIGNUP_NOT_ALLOWED", message: "owner@example.com" }, { status: 403 }),
     );
-    expect(spy.warn).toHaveBeenCalledWith("[better-auth] API error 403", {
-      code: "SIGNUP_NOT_ALLOWED",
-    });
+    expect(out.lines()).toEqual([
+      {
+        level: "warn",
+        component: "better-auth",
+        msg: "API error 403",
+        details: [{ code: "SIGNUP_NOT_ALLOWED" }],
+      },
+    ]);
   });
 
   it("logs server errors as errors without the message", async () => {
-    const spy = spyConsole();
+    const out = capture();
     await logAuthErrorResponse(Response.json({ message: "secret detail" }, { status: 500 }));
-    expect(spy.error).toHaveBeenCalledWith("[better-auth] API error 500");
+    expect(out.lines()).toEqual([
+      { level: "error", component: "better-auth", msg: "API error 500" },
+    ]);
   });
 
   it("does not log a code with request data or a body that is not JSON", async () => {
-    const spy = spyConsole();
+    const out = capture();
     await logAuthErrorResponse(Response.json({ code: "token-abc" }, { status: 400 }));
     await logAuthErrorResponse(new Response("Not Found SECRET", { status: 404 }));
-    expect(spy.warn).toHaveBeenNthCalledWith(1, "[better-auth] API error 400");
-    expect(spy.warn).toHaveBeenNthCalledWith(2, "[better-auth] API error 404");
+    expect(out.lines()).toEqual([
+      { level: "warn", component: "better-auth", msg: "API error 400" },
+      { level: "warn", component: "better-auth", msg: "API error 404" },
+    ]);
   });
 
   it("does not log success and redirect responses", async () => {
-    const spy = spyConsole();
+    const out = capture();
     await logAuthErrorResponse(new Response(null, { status: 200 }));
     await logAuthErrorResponse(new Response(null, { status: 302 }));
-    expect(spy.warn).not.toHaveBeenCalled();
-    expect(spy.error).not.toHaveBeenCalled();
+    expect(out.lines()).toEqual([]);
+    out.expectNoConsole();
   });
 });
 

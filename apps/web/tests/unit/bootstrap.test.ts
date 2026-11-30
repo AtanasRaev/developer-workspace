@@ -6,6 +6,8 @@ import {
   bootstrapInAuthHook,
   ensurePersonalWorkspace,
 } from "@/modules/identity/bootstrap";
+import { runWithRequestContext } from "@/lib/request-context";
+import { captureLogs, withoutTime } from "../setup/logs";
 
 const USER_ID = "01890000-0000-7000-8000-000000000001";
 const EMAIL = "owner@example.com";
@@ -158,34 +160,60 @@ describe("bootstrapInAuthHook", () => {
     vi.restoreAllMocks();
   });
 
+  const REQUEST_ID = "01890000-0000-7000-8000-0000000000aa";
+
   it.each([
     ["a Prisma error", foreignKeyViolation(), "P2003"],
     ["a generic error", new TypeError(`secret details for ${EMAIL} ${USER_ID}`), "TypeError"],
     ["a non-Error value", `thrown ${EMAIL}`, "UnknownError"],
   ])("logs one fixed message with the code only for %s", async (_label, error, code) => {
-    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const logs = captureLogs();
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     const ensure = vi.fn(async () => {
       throw error;
     });
 
-    await expect(bootstrapInAuthHook(USER_ID, ensure)).resolves.toBeUndefined();
+    await runWithRequestContext({ requestId: REQUEST_ID, userId: USER_ID }, async () => {
+      await expect(bootstrapInAuthHook(USER_ID, ensure)).resolves.toBeUndefined();
+    });
 
     expect(ensure).toHaveBeenCalledWith(USER_ID);
-    expect(log).toHaveBeenCalledTimes(1);
-    expect(log).toHaveBeenCalledWith("Personal workspace bootstrap failed.", { code });
-    const logged = JSON.stringify(log.mock.calls);
-    expect(logged).not.toContain(USER_ID);
+    expect(consoleError).not.toHaveBeenCalled();
+    const lines = logs.lines();
+    expect(lines).toHaveLength(1);
+    const line = withoutTime(lines[0]!);
+    // Inside a request the line has the request ID and the opaque user ID (v0.0.4 decision).
+    expect(line).toEqual({
+      level: "error",
+      requestId: REQUEST_ID,
+      userId: USER_ID,
+      event: "bootstrap_failed",
+      code,
+      msg: "Personal workspace bootstrap failed.",
+    });
+    expect(line).not.toHaveProperty("err");
+    expect(line).not.toHaveProperty("stack");
+    const logged = logs.text();
     expect(logged).not.toContain(EMAIL);
     if (error instanceof Error) {
       expect(logged).not.toContain(error.message);
     }
   });
 
+  it("has no user ID outside a request", async () => {
+    const logs = captureLogs();
+    await bootstrapInAuthHook(USER_ID, async () => {
+      throw new Error(`failed for ${USER_ID}`);
+    });
+    expect(logs.text()).not.toContain(USER_ID);
+    expect(logs.lines()).toHaveLength(1);
+  });
+
   it("does not log when the bootstrap succeeds", async () => {
-    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const logs = captureLogs();
     const ensure = vi.fn(async () => ({ workspaceId: "w" }));
 
     await expect(bootstrapInAuthHook(USER_ID, ensure)).resolves.toBeUndefined();
-    expect(log).not.toHaveBeenCalled();
+    expect(logs.lines()).toEqual([]);
   });
 });
