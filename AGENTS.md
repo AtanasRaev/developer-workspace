@@ -1,0 +1,44 @@
+# Rules for AI coding agents
+
+These rules apply to all agents that change this repository. Read them before you make a change.
+
+## Scope
+
+- Do only the work of the current milestone. Do not start the next milestone without approval.
+- Build for the end goal architecturally. Build only for the next release functionally.
+- Do not make empty packages, empty modules or abstractions that nothing uses.
+- Do not create external resources (GitHub, Neon, Vercel) or deploy without approval.
+
+## Dependencies
+
+- Use pnpm only. Do not use npm or yarn to install packages.
+- Pin exact versions. Do not use `^` or `~` (`.npmrc` sets `save-exact=true`).
+- Before you install a package, check its latest version and its peer dependencies with `pnpm view <package> version peerDependencies`.
+- Prefer versions that are at least 14 days old.
+- Install only the packages that the current milestone needs.
+- Commit `pnpm-lock.yaml` with each dependency change.
+
+## Architecture
+
+- The application is a modular monolith. Each business domain has its own module in `apps/web/src/modules/<domain>/`.
+- All clients (web app, CLI, agents) use the same REST API (`/api/v1`). Do not duplicate business logic between clients.
+- Every workspace-owned record belongs to a workspace. (Implemented from v0.0.2.)
+- The server must check workspace membership for each workspace-scoped operation. Do not trust a workspace ID from a client. (Implemented from v0.0.4.)
+- The server and the database are the source of truth for time and money. Do not calculate them only in the frontend.
+
+## Security
+
+- Do not commit secrets. Only `.env.example` with placeholder values goes into Git.
+- Do not write passwords, tokens, cookies or secrets to logs.
+- Do not upload local paths, source code, AI prompts or credentials without explicit user consent.
+
+## Quality
+
+- Run `pnpm lint`, `pnpm typecheck` and `pnpm build` before each commit.
+- Add tests for each change to time tracking, finance or authorization.
+- Write documentation in ASD-STE100 Simplified Technical English. Mark each section **Implemented** or **Planned**.
+
+## Work process
+
+- Each milestone uses its own branch (`v0.0.N-<name>`) and one reviewed commit or pull request.
+- At the end of a milestone, report the changes, the checks and their results, the blockers and the deviations from the plan.
