@@ -46,39 +46,60 @@ If a check fails, the tests stop before they change data. Integration tests set 
 
 ## Neon setup (do this one time)
 
-You do these steps in the Neon console. Do not paste connection strings into chat or into files that Git tracks.
+You do these steps in the Neon console. Do not paste connection strings or passwords into chat or into files that Git tracks.
 
 1. Create a Neon project. Name: `developer-workspace`. Use PostgreSQL 17. Select a region near you (for example AWS Europe Central, Frankfurt).
 2. Do not use the default branch (`main` or `production`). Keep it empty. It is reserved for production (v0.8).
 3. Create a branch `development` from the default branch.
 4. Create a branch `test` from the default branch.
 5. On the `development` branch, create the database `devws_dev`.
-6. On the `test` branch, create the database `devws_test`.
-7. Copy `apps/web/.env.example` to `apps/web/.env`.
-8. In the Neon console, open **Connect** for the `development` branch and the `devws_dev` database.
+6. Make a strong password for the test role. Run this command on your computer:
+
+   ```sh
+   node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
+   ```
+
+   Do not use this password for a different role or branch.
+
+7. In the Neon console, open the **SQL Editor**. Select the `test` branch and the `neondb` database. Make sure that the branch is `test`. Run this SQL. Replace `<TEST_PASSWORD>` with the password from step 6:
+
+   ```sql
+   CREATE ROLE devws_test_owner LOGIN PASSWORD '<TEST_PASSWORD>';
+   GRANT devws_test_owner TO neondb_owner;
+   CREATE DATABASE devws_test OWNER devws_test_owner;
+   ```
+
+   The role `devws_test_owner` exists only on the `test` branch. It cannot connect to the `development` branch. Use SQL to create this role. A role that you create in the Neon console gets the `neon_superuser` role, and the test role must not have it. On PostgreSQL 16 and later, `neondb_owner` must be a member of the role before it can create a database for that role. If a database `devws_test` already exists, run `DROP DATABASE devws_test;` before `CREATE DATABASE`.
+
+8. Copy `apps/web/.env.example` to `apps/web/.env`.
+9. In the Neon console, open **Connect** for the `development` branch and the `devws_dev` database.
    1. Turn on **Connection pooling**. Copy the string into `DATABASE_URL`.
    2. Turn off **Connection pooling**. Copy the string into `DIRECT_URL`.
-9. Open **Connect** for the `test` branch and the `devws_test` database. Turn off **Connection pooling**. Copy the string into `TEST_DATABASE_URL`.
+10. Open **Connect** for the `test` branch and the `devws_test` database. Turn off **Connection pooling**. Copy the string into `TEST_DATABASE_URL`. Then change the user name in `TEST_DATABASE_URL` from `neondb_owner` to `devws_test_owner`. Change the password to the password from step 6. Do not put the `neondb_owner` credentials into `TEST_DATABASE_URL`.
 
-   In each of the three strings, change `sslmode=require` to `sslmode=verify-full`. The `pg` driver then checks the server certificate and host name. `pg` v9 will make `sslmode=require` weaker.
+    In each of the three strings, change `sslmode=require` to `sslmode=verify-full`. The `pg` driver then checks the server certificate and host name. `pg` v9 will make `sslmode=require` weaker.
 
-10. Apply the migrations to the development database:
+11. Apply the migrations to the development database:
 
     ```sh
     pnpm --filter @devws/web db:deploy
     ```
 
-11. Apply the migrations to the test database:
+12. Apply the migrations to the test database:
 
     ```sh
     pnpm --filter @devws/web db:test:deploy
     ```
 
-12. Run the integration tests:
+13. Run the integration tests:
 
     ```sh
     pnpm test:integration
     ```
+
+14. Make sure that the test credentials cannot connect to the development database. Use the user name and password from `TEST_DATABASE_URL` with the host and database from `DIRECT_URL`. The connection must fail with an authentication error (`28P01`). If the connection succeeds, stop. Do not run the tests until you correct the credentials.
+
+> **Warning:** Do not use **Reset from parent** on the `test` branch. Do not delete and create the `test` branch again. These actions remove the role `devws_test_owner` and the database `devws_test`. If you do one of these actions, do steps 6, 7, 10, 12, 13 and 14 again.
 
 ## Commands (Implemented, v0.0.2)
 
