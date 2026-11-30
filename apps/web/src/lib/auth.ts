@@ -71,13 +71,96 @@ export function logAuthApiError(error: unknown): void {
   safeAuthLog("error", "Unexpected error", error);
 }
 
+/** Base path of the Better Auth routes (Better Auth default, see the route `/api/auth/[...all]`). */
+const AUTH_BASE_PATH = "/api/auth";
+
+/** The Better Auth HTTP endpoints that v0.0.3 uses. */
+export const ENABLED_AUTH_PATHS: readonly string[] = [
+  "/sign-up/email",
+  "/sign-in/email",
+  "/sign-out",
+  "/get-session",
+];
+
+/**
+ * All other HTTP endpoints of Better Auth 1.7.25 with this configuration (the router endpoint
+ * map in `better-auth/dist/api/index.mjs`, `getEndpoints`). They return 404.
+ * `/ok` (health check) and `/error` (error page of the OAuth and password reset redirects)
+ * are not needed: v0.0.3 has no OAuth and no password reset.
+ * tests/unit/auth-endpoints.test.ts fails when a Better Auth upgrade adds an endpoint that is
+ * in neither list.
+ */
+export const DISABLED_AUTH_PATHS: readonly string[] = [
+  "/account-info",
+  "/callback/:id",
+  "/change-email",
+  "/change-password",
+  "/delete-user",
+  "/delete-user/callback",
+  "/error",
+  "/get-access-token",
+  "/link-social",
+  "/list-accounts",
+  "/list-sessions",
+  "/ok",
+  "/refresh-token",
+  "/request-password-reset",
+  "/reset-password",
+  "/reset-password/:token",
+  "/revoke-other-sessions",
+  "/revoke-session",
+  "/revoke-sessions",
+  "/send-verification-email",
+  "/sign-in/social",
+  "/unlink-account",
+  "/update-session",
+  "/update-user",
+  "/verify-email",
+  "/verify-password",
+];
+
+const isParameterized = (path: string) => path.split("/").some((part) => part.startsWith(":"));
+
+/**
+ * Better Auth compares `disabledPaths` with the exact request path, so the list can contain
+ * only static paths. Parameterized paths are matched with patterns (one segment per parameter).
+ */
+const STATIC_DISABLED_PATHS = DISABLED_AUTH_PATHS.filter((path) => !isParameterized(path));
+const PARAMETERIZED_DISABLED_PATTERNS = DISABLED_AUTH_PATHS.filter(isParameterized).map(
+  (path) =>
+    new RegExp(
+      `^${path
+        .split("/")
+        .map((part) => (part.startsWith(":") ? "[^/]+" : part))
+        .join("/")}$`,
+    ),
+);
+
+/**
+ * Returns true when the request goes to a disabled parameterized endpoint. The path is
+ * normalized as Better Auth does (`normalizePathname`): base path removed, trailing "/" removed.
+ */
+export function isDisabledParameterizedRequest(requestUrl: string): boolean {
+  let pathname: string;
+  try {
+    pathname = new URL(requestUrl).pathname.replace(/\/+$/, "");
+  } catch {
+    return false;
+  }
+  if (!pathname.startsWith(`${AUTH_BASE_PATH}/`)) {
+    return false;
+  }
+  const path = pathname.slice(AUTH_BASE_PATH.length);
+  return PARAMETERIZED_DISABLED_PATTERNS.some((pattern) => pattern.test(path));
+}
+
 /** Creates a Better Auth instance. Call `getAuth()` in application code. */
 export function createAuth(env: AuthEnv, db: PrismaClient) {
   const allowlist = parseSignupAllowlist(env.SIGNUP_ALLOWED_EMAILS);
   const bootstrap = (userId: string) =>
     bootstrapInAuthHook(userId, (id) => ensurePersonalWorkspace(id, db));
 
-  return betterAuth({
+  const auth = betterAuth({
     secret: env.BETTER_AUTH_SECRET,
     baseURL: env.BETTER_AUTH_URL,
     trustedOrigins: [env.BETTER_AUTH_URL],
@@ -107,6 +190,8 @@ export function createAuth(env: AuthEnv, db: PrismaClient) {
       disableOriginCheck: false,
       disableCSRFCheck: false,
     },
+    // Checked in the router `onRequest` before the rate limiter: no handler and no RateLimit row.
+    disabledPaths: [...STATIC_DISABLED_PATHS],
     telemetry: { enabled: false },
     logger: { level: "warn", log: safeAuthLog },
     onAPIError: { onError: logAuthApiError },
@@ -147,6 +232,15 @@ export function createAuth(env: AuthEnv, db: PrismaClient) {
       },
     },
   });
+
+  // Disabled parameterized endpoints get the same 404 as `disabledPaths`, before Better Auth
+  // runs (thus also before the rate limiter).
+  const handler = auth.handler;
+  const guardedHandler = async (request: Request): Promise<Response> =>
+    isDisabledParameterizedRequest(request.url)
+      ? new Response("Not Found", { status: 404 })
+      : handler(request);
+  return Object.assign(auth, { handler: guardedHandler, fetch: guardedHandler });
 }
 
 export type Auth = ReturnType<typeof createAuth>;
