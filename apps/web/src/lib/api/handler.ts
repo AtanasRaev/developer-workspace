@@ -1,0 +1,137 @@
+import "server-only";
+import type { Pagination } from "@devws/contracts";
+import type { z } from "zod";
+import { ApiError, errorResponse, validationError } from "@/lib/api/errors";
+import { getLogger, reduceLogArg } from "@/lib/logger";
+import {
+  REQUEST_ID_HEADER,
+  resolveRequestId,
+  runWithRequestContext,
+  setRequestUserId,
+} from "@/lib/request-context";
+import { type Principal, requireAuth } from "@/modules/workspaces/authorization";
+
+/** The second argument of a Next.js route handler. `params` is a Promise in Next.js 16. */
+export interface RouteContext {
+  params: Promise<unknown>;
+}
+
+export interface ApiHandlerInput<P, Q, A extends boolean> {
+  request: Request;
+  params: P;
+  query: Q;
+  requestId: string;
+  principal: A extends true ? Principal : undefined;
+}
+
+/** A result in the success envelope, or a complete response (for example the OpenAPI document). */
+export type ApiResult = { data: unknown; pagination?: Pagination } | Response;
+
+export interface ApiRouteConfig<P, Q, A extends boolean> {
+  /** Fixed route pattern for the request log, for example `/api/v1/workspaces/[id]`. */
+  route: string;
+  /** If true, the handler requires an authenticated principal (401 before validation). */
+  auth: A;
+  params?: z.ZodType<P>;
+  query?: z.ZodType<Q>;
+  /** Schema of `data`. Unknown keys are removed. A mismatch gives 500. */
+  response?: z.ZodType;
+  handle(input: ApiHandlerInput<P, Q, A>): Promise<ApiResult>;
+}
+
+function parseOrThrow<T>(schema: z.ZodType<T>, value: unknown): T {
+  const result = schema.safeParse(value);
+  if (!result.success) {
+    throw validationError(result.error.issues);
+  }
+  return result.data;
+}
+
+/**
+ * Makes a Next.js route handler for `/api/v1`. For each request it:
+ * 1. Makes a request context with the request ID.
+ * 2. Checks the session if `auth` is true (401 comes before 400).
+ * 3. Validates `params` and the query.
+ * 4. Returns `{ data }` (and `pagination`), or the error envelope with a fixed message.
+ * Each response has `x-request-id` and `Cache-Control: no-store`. A session refresh cookie is
+ * forwarded. One `api.request` log line is written per request. Unknown errors give 500
+ * INTERNAL_ERROR and are logged with the class name and safe code only.
+ */
+export function apiHandler<P = undefined, Q = undefined, A extends boolean = false>(
+  config: ApiRouteConfig<P, Q, A>,
+): (request: Request, context?: RouteContext) => Promise<Response> {
+  return async (request, context) => {
+    const start = performance.now();
+    const requestId = resolveRequestId(request.headers);
+    return runWithRequestContext({ requestId }, async () => {
+      const responseHeaders = new Headers();
+      let response: Response;
+      try {
+        let principal: Principal | undefined;
+        if (config.auth) {
+          principal = await requireAuth(request.headers, { responseHeaders });
+          setRequestUserId(principal.userId);
+        }
+        const params = config.params
+          ? parseOrThrow(config.params, await (context?.params ?? Promise.resolve({})))
+          : (undefined as P);
+        const query = config.query
+          ? parseOrThrow(config.query, Object.fromEntries(new URL(request.url).searchParams))
+          : (undefined as Q);
+        const result = await config.handle({
+          request,
+          params,
+          query,
+          requestId,
+          principal: principal as A extends true ? Principal : undefined,
+        });
+        if (result instanceof Response) {
+          response = result;
+        } else {
+          const data = config.response ? config.response.parse(result.data) : result.data;
+          response = Response.json(
+            result.pagination === undefined ? { data } : { data, pagination: result.pagination },
+          );
+        }
+      } catch (error) {
+        if (error instanceof ApiError) {
+          response = errorResponse(error.code, requestId, error.details);
+        } else {
+          getLogger().error(
+            { event: "api.unhandled_error", route: config.route, error: reduceLogArg(error) },
+            "Unhandled error",
+          );
+          response = errorResponse("INTERNAL_ERROR", requestId);
+        }
+      }
+      response = finalizeResponse(response, requestId, responseHeaders);
+      getLogger().info(
+        {
+          event: "api.request",
+          method: request.method,
+          route: config.route,
+          status: response.status,
+          durationMs: Math.round((performance.now() - start) * 10) / 10,
+        },
+        "API request",
+      );
+      return response;
+    });
+  };
+}
+
+function finalizeResponse(response: Response, requestId: string, extra: Headers): Response {
+  let target = response;
+  try {
+    target.headers.set(REQUEST_ID_HEADER, requestId);
+  } catch {
+    // Immutable headers (for example Response.redirect): copy the response.
+    target = new Response(response.body, response);
+    target.headers.set(REQUEST_ID_HEADER, requestId);
+  }
+  target.headers.set("cache-control", "no-store");
+  for (const cookie of extra.getSetCookie()) {
+    target.headers.append("set-cookie", cookie);
+  }
+  return target;
+}
