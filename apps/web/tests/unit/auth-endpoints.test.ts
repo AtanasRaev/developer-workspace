@@ -4,7 +4,8 @@ import {
   createAuth,
   DISABLED_AUTH_PATHS,
   ENABLED_AUTH_PATHS,
-  isDisabledParameterizedRequest,
+  ENABLED_AUTH_ROUTES,
+  rejectUnlistedAuthRequest,
 } from "@/lib/auth";
 
 // The instance is not used for requests. A client object is not necessary to read the endpoints.
@@ -20,7 +21,7 @@ const auth = createAuth(
 
 interface EndpointShape {
   path?: string;
-  options?: { metadata?: { SERVER_ONLY?: boolean } };
+  options?: { method?: string | string[]; metadata?: { SERVER_ONLY?: boolean } };
 }
 
 /** The paths that the Better Auth router serves (better-call skips SERVER_ONLY endpoints). */
@@ -58,25 +59,82 @@ describe("Better Auth endpoints", () => {
   });
 });
 
-describe("isDisabledParameterizedRequest", () => {
+describe("ENABLED_AUTH_ROUTES", () => {
+  it("use only HTTP methods of the Better Auth endpoints", () => {
+    const endpoints = Object.values(auth.api as Record<string, EndpointShape>);
+    for (const [path, methods] of Object.entries(ENABLED_AUTH_ROUTES)) {
+      const method = endpoints.find((candidate) => candidate.path === path)?.options?.method;
+      const allowed = Array.isArray(method) ? method : [method];
+      for (const enabled of methods) {
+        expect({ path, enabled, allowed }).toEqual({
+          path,
+          enabled,
+          allowed: expect.arrayContaining([enabled]),
+        });
+      }
+    }
+  });
+
+  it("enable these methods", () => {
+    expect(ENABLED_AUTH_ROUTES).toEqual({
+      "/sign-up/email": ["POST"],
+      "/sign-in/email": ["POST"],
+      "/sign-out": ["POST"],
+      "/get-session": ["GET"],
+    });
+  });
+});
+
+describe("rejectUnlistedAuthRequest", () => {
+  const request = (method: string, path: string) =>
+    new Request(`http://localhost:3000${path}`, { method });
+
   it.each([
-    "http://localhost:3000/api/auth/callback/google",
-    "http://localhost:3000/api/auth/callback/google/",
-    "http://localhost:3000/api/auth/callback/google?code=x&state=y",
-    "http://localhost:3000/api/auth/reset-password/some-token",
-    "http://localhost:3000/api/auth/reset-password/some-token?callbackURL=/",
-  ])("matches %s", (url) => {
-    expect(isDisabledParameterizedRequest(url)).toBe(true);
+    ["POST", "/api/auth/sign-up/email"],
+    ["POST", "/api/auth/sign-in/email"],
+    ["POST", "/api/auth/sign-in/email?callbackURL=/"],
+    ["POST", "/api/auth/sign-out"],
+    ["GET", "/api/auth/get-session"],
+    ["GET", "/api/auth/get-session?disableCookieCache=true"],
+  ])("lets %s %s through", (method, path) => {
+    expect(rejectUnlistedAuthRequest(request(method, path))).toBeNull();
   });
 
   it.each([
-    "http://localhost:3000/api/auth/sign-in/email",
-    "http://localhost:3000/api/auth/get-session",
-    "http://localhost:3000/api/auth/reset-password",
-    "http://localhost:3000/api/auth/callback",
-    "http://localhost:3000/other/callback/google",
-    "not a url",
-  ])("does not match %s", (url) => {
-    expect(isDisabledParameterizedRequest(url)).toBe(false);
+    "/api/auth/unknown",
+    "/api/auth/sign-in/x",
+    "/api/auth/sign-in/email/",
+    "/api/auth/sign-in/email//",
+    "/api/auth//sign-in/email",
+    "/api/auth/SIGN-IN/EMAIL",
+    "/api/auth/sign%2Din/email",
+    "/api/auth/x/../sign-in/email/x",
+    "/api/auth/",
+    "/api/auth",
+    "/api/authsign-in/email",
+    "/other/sign-in/email",
+    "/api/auth/constructor",
+    "/api/auth/__proto__",
+    "/api/auth/list-sessions",
+    "/api/auth/callback/google",
+    "/api/auth/reset-password/some-token",
+  ])("returns 404 for %s", async (path) => {
+    const res = rejectUnlistedAuthRequest(request("POST", path));
+    expect(res?.status).toBe(404);
+    expect(await res?.text()).toBe("Not Found");
+  });
+
+  it.each([
+    ["GET", "/api/auth/sign-in/email", "POST"],
+    ["GET", "/api/auth/sign-up/email", "POST"],
+    ["GET", "/api/auth/sign-out", "POST"],
+    ["POST", "/api/auth/get-session", "GET"],
+    ["HEAD", "/api/auth/get-session", "GET"],
+    ["PUT", "/api/auth/get-session", "GET"],
+    ["DELETE", "/api/auth/sign-out", "POST"],
+  ])("returns 405 for %s %s with Allow: %s", (method, path, allow) => {
+    const res = rejectUnlistedAuthRequest(request(method, path));
+    expect(res?.status).toBe(405);
+    expect(res?.headers.get("Allow")).toBe(allow);
   });
 });

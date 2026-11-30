@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getDb } from "@/lib/db";
-import { DISABLED_AUTH_PATHS } from "@/lib/auth";
+import { DISABLED_AUTH_PATHS, getAuth } from "@/lib/auth";
 import { authRequest, BASE_URL, sessionCookie } from "../setup/auth-request";
 import { resetTestDatabase } from "../setup/reset-db";
 
@@ -101,5 +101,65 @@ describe("enabled Better Auth endpoints", () => {
     const res = await authRequest("/get-session", { method: "GET", cookie, ip: "203.0.113.93" });
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ user: { email: EMAIL } });
+  });
+});
+
+describe("unknown paths and wrong methods", () => {
+  it("40 distinct unknown paths return 404 and write no RateLimit row", async () => {
+    await db.rateLimit.deleteMany();
+    const prefixes = ["", "/sign-in", "/sign-up", "/forget-password", "/change-password", "/x/y"];
+    for (let i = 0; i < 40; i++) {
+      const path = `${prefixes[i % prefixes.length]}/unknown-${i}`;
+      const method = i % 2 === 0 ? "POST" : "GET";
+      const res = await authRequest(path, {
+        method,
+        cookie,
+        origin: BASE_URL,
+        ip: `198.18.1.${i}`,
+        body: method === "POST" ? {} : undefined,
+      });
+      expect({ path, status: res.status }).toEqual({ path, status: 404 });
+    }
+    expect(await db.rateLimit.count()).toBe(0);
+  });
+
+  it.each([
+    ["GET", "/sign-in/email", "POST"],
+    ["GET", "/sign-up/email", "POST"],
+    ["GET", "/sign-out", "POST"],
+    ["POST", "/get-session", "GET"],
+    ["HEAD", "/get-session", "GET"],
+  ] as const)("%s %s returns 405 and writes no RateLimit row", async (method, path, allow) => {
+    await db.rateLimit.deleteMany();
+    const headers = new Headers({ "x-forwarded-for": "198.18.2.1" });
+    const res = await getAuth().handler(
+      new Request(`${BASE_URL}/api/auth${path}`, { method, headers }),
+    );
+    expect(res.status).toBe(405);
+    expect(res.headers.get("Allow")).toBe(allow);
+    expect(await db.rateLimit.count()).toBe(0);
+  });
+
+  it("enabled endpoints still work and count", async () => {
+    await db.rateLimit.deleteMany();
+    const signIn = await authRequest("/sign-in/email", {
+      body: { email: EMAIL, password: PASSWORD },
+      ip: "198.18.3.1",
+    });
+    expect(signIn.status).toBe(200);
+    const newCookie = sessionCookie(signIn)!;
+    const session = await authRequest("/get-session", {
+      method: "GET",
+      cookie: newCookie,
+      ip: "198.18.3.1",
+    });
+    expect(session.status).toBe(200);
+    const signOut = await authRequest("/sign-out", {
+      cookie: newCookie,
+      origin: BASE_URL,
+      ip: "198.18.3.1",
+    });
+    expect(signOut.status).toBe(200);
+    expect(await db.rateLimit.count()).toBe(3);
   });
 });

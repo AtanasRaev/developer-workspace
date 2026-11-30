@@ -148,13 +148,21 @@ export function internalServerError(): Response {
 /** Base path of the Better Auth routes (Better Auth default, see the route `/api/auth/[...all]`). */
 const AUTH_BASE_PATH = "/api/auth";
 
-/** The Better Auth HTTP endpoints that v0.0.3 uses. */
-export const ENABLED_AUTH_PATHS: readonly string[] = [
-  "/sign-up/email",
-  "/sign-in/email",
-  "/sign-out",
-  "/get-session",
-];
+/**
+ * The Better Auth HTTP endpoints that v0.0.3 uses, with their HTTP methods. The handler sends
+ * only these requests to Better Auth. Each method is one of the `method` option of the endpoint.
+ * `/get-session` also accepts POST in Better Auth, but Better Auth 1.7.25 rejects it with
+ * 405 METHOD_NOT_ALLOWED_DEFER_SESSION_REQUIRED when `session.deferSessionRefresh` is off
+ * (better-auth/dist/api/routes/session.mjs). Thus only GET is enabled.
+ */
+export const ENABLED_AUTH_ROUTES: Readonly<Record<string, readonly string[]>> = {
+  "/sign-up/email": ["POST"],
+  "/sign-in/email": ["POST"],
+  "/sign-out": ["POST"],
+  "/get-session": ["GET"],
+};
+
+export const ENABLED_AUTH_PATHS: readonly string[] = Object.keys(ENABLED_AUTH_ROUTES);
 
 /**
  * All other HTTP endpoints of Better Auth 1.7.25 with this configuration (the router endpoint
@@ -193,39 +201,45 @@ export const DISABLED_AUTH_PATHS: readonly string[] = [
   "/verify-password",
 ];
 
-const isParameterized = (path: string) => path.split("/").some((part) => part.startsWith(":"));
-
 /**
- * Better Auth compares `disabledPaths` with the exact request path, so the list can contain
- * only static paths. Parameterized paths are matched with patterns (one segment per parameter).
+ * Better Auth compares `disabledPaths` with the exact request path, so the list can contain only
+ * static paths. `rejectUnlistedAuthRequest` stops all disabled paths before Better Auth runs.
+ * `disabledPaths` is a second check in Better Auth.
  */
-const STATIC_DISABLED_PATHS = DISABLED_AUTH_PATHS.filter((path) => !isParameterized(path));
-const PARAMETERIZED_DISABLED_PATTERNS = DISABLED_AUTH_PATHS.filter(isParameterized).map(
-  (path) =>
-    new RegExp(
-      `^${path
-        .split("/")
-        .map((part) => (part.startsWith(":") ? "[^/]+" : part))
-        .join("/")}$`,
-    ),
+const STATIC_DISABLED_PATHS = DISABLED_AUTH_PATHS.filter(
+  (path) => !path.split("/").some((part) => part.startsWith(":")),
 );
 
 /**
- * Returns true when the request goes to a disabled parameterized endpoint. The path is
- * normalized as Better Auth does (`normalizePathname`): base path removed, trailing "/" removed.
+ * Returns a response for a request that is not for an enabled endpoint, or `null` for an enabled
+ * endpoint. The path must be exactly an entry of ENABLED_AUTH_ROUTES (no trailing "/", no other
+ * spelling). An unknown or disabled path gets 404. A wrong method on an enabled path gets 405.
+ * These requests do not go to Better Auth, so they do not write a RateLimit row.
  */
-export function isDisabledParameterizedRequest(requestUrl: string): boolean {
+export function rejectUnlistedAuthRequest(request: Request): Response | null {
   let pathname: string;
   try {
-    pathname = new URL(requestUrl).pathname.replace(/\/+$/, "");
+    pathname = new URL(request.url).pathname;
   } catch {
-    return false;
+    return new Response("Not Found", { status: 404 });
   }
-  if (!pathname.startsWith(`${AUTH_BASE_PATH}/`)) {
-    return false;
+  const path = pathname.startsWith(`${AUTH_BASE_PATH}/`)
+    ? pathname.slice(AUTH_BASE_PATH.length)
+    : undefined;
+  const methods =
+    path !== undefined && Object.hasOwn(ENABLED_AUTH_ROUTES, path)
+      ? ENABLED_AUTH_ROUTES[path]
+      : undefined;
+  if (methods === undefined) {
+    return new Response("Not Found", { status: 404 });
   }
-  const path = pathname.slice(AUTH_BASE_PATH.length);
-  return PARAMETERIZED_DISABLED_PATTERNS.some((pattern) => pattern.test(path));
+  if (!methods.includes(request.method)) {
+    return new Response("Method Not Allowed", {
+      status: 405,
+      headers: { Allow: methods.join(", ") },
+    });
+  }
+  return null;
 }
 
 /**
@@ -304,7 +318,7 @@ export function createAuth(env: AuthEnv, db: PrismaClient) {
       // The client IP for the rate limits comes only from CLIENT_IP_HEADER (see withTrustedClientIp).
       ipAddress: { ipAddressHeaders: [CLIENT_IP_HEADER] },
     },
-    // Checked in the router `onRequest` before the rate limiter: no handler and no RateLimit row.
+    // A second check after rejectUnlistedAuthRequest (router `onRequest`, before the rate limiter).
     disabledPaths: [...STATIC_DISABLED_PATHS],
     telemetry: { enabled: false },
     logger: { level: "warn", log: safeAuthLog },
@@ -350,12 +364,12 @@ export function createAuth(env: AuthEnv, db: PrismaClient) {
     },
   });
 
-  // Disabled parameterized endpoints get the same 404 as `disabledPaths`, before Better Auth
-  // runs (thus also before the rate limiter).
   const handler = auth.handler;
   const guardedHandler = async (request: Request): Promise<Response> => {
-    if (isDisabledParameterizedRequest(request.url)) {
-      return new Response("Not Found", { status: 404 });
+    // Only enabled endpoints go to Better Auth (and thus to its database rate limiter).
+    const rejected = rejectUnlistedAuthRequest(request);
+    if (rejected) {
+      return rejected;
     }
     let response: Response;
     try {
