@@ -20,7 +20,7 @@ Prisma 7 does not use `url` or `directUrl` in `schema.prisma`. The connection UR
 | `DIRECT_URL`        | Direct                            | Prisma CLI migrate commands (development database) |
 | `TEST_DATABASE_URL` | Direct                            | Integration tests and `pnpm db:test:deploy`        |
 
-`DB_TARGET=test` sets the Prisma CLI to `TEST_DATABASE_URL`. The default target is `development`.
+`DB_TARGET=test` sets the Prisma CLI to `TEST_DATABASE_URL`. The default target is `development`. Other values stop the Prisma CLI.
 
 The server validates `DATABASE_URL` when `getDb()` runs for the first time (`apps/web/src/lib/env/server.ts`). `prisma generate` and `next build` do not need database variables.
 
@@ -35,7 +35,7 @@ The server validates `DATABASE_URL` when `getDb()` runs for the first time (`app
 
 ### Test database guard
 
-Automated tests must not change development or production data. `apps/web/tests/setup/db-guard.ts` does these checks:
+Automated tests and `DB_TARGET=test` Prisma CLI commands must not change development or production data. `apps/web/prisma/db-target-guard.ts` does these checks:
 
 1. `TEST_DATABASE_URL` must be set.
 2. `TEST_DATABASE_URL`, `DATABASE_URL` and `DIRECT_URL` must be valid `postgres://` or `postgresql://` URLs.
@@ -54,6 +54,8 @@ The error messages do not show URLs, hosts, user names or passwords.
 Known limit: the guard does not use DNS. It cannot find two different names for one server, for example `127.0.0.1` and `localhost`. Checks 4 and 7 give the primary protection.
 
 If a check fails, the tests stop before they change data. Integration tests set `DATABASE_URL` to `TEST_DATABASE_URL`.
+
+The same guard (checks 1 to 6) runs in `apps/web/prisma.config.ts` when `DB_TARGET=test`. It runs before each Prisma CLI command, for example `pnpm --filter @devws/web db:test:deploy`. If a check fails, the command stops before it connects to a database.
 
 ## Neon setup (do this one time)
 

@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { assertTestDatabaseUrl } from "./db-guard";
+import { assertTestDatabaseUrl } from "../../prisma/db-target-guard";
 
 // Load apps/web/.env for local runs. Values that are already set (CI) are not overwritten.
 if (existsSync(".env")) {

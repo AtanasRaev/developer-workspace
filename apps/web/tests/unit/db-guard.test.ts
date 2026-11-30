@@ -4,7 +4,7 @@ import {
   assertTestDatabaseUrl,
   databaseIdentity,
   databaseName,
-} from "../setup/db-guard";
+} from "../../prisma/db-target-guard";
 
 // Synthetic URLs only. They do not point to real servers.
 const neonDev = "ep-dev-111.eu-central-1.aws.neon.tech";

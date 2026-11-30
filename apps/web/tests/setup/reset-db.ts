@@ -1,5 +1,5 @@
 import type { PrismaClient } from "@/generated/prisma/client";
-import { assertConnectedToTestDatabase } from "./db-guard";
+import { assertConnectedToTestDatabase } from "../../prisma/db-target-guard";
 
 /** Deletes all application data. Runs only after the connected database passes the guard. */
 export async function resetTestDatabase(db: PrismaClient): Promise<void> {

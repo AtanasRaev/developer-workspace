@@ -1,8 +1,8 @@
 /**
- * Protects development and production data from automated tests.
- * Tests may connect only to a database whose name ends with "_test".
+ * Protects development and production data from automated tests and from the Prisma CLI
+ * (prisma.config.ts with DB_TARGET=test). Both may use only a database whose name ends with "_test".
  *
- * This file must run in Node with type stripping (prisma.config.ts imports it through jiti).
+ * prisma.config.ts imports this file through jiti. Keep it free of imports.
  * Do not use enums, namespaces, path aliases or "server-only" here.
  *
  * Error messages must not contain URLs, hosts, user names, passwords or database names.
@@ -118,7 +118,9 @@ export function assertTestDatabaseUrl(
   otherUrls: (string | undefined)[] = [],
 ): string {
   if (!testUrl) {
-    throw new Error("TEST_DATABASE_URL is not set. Integration tests need a test database.");
+    throw new Error(
+      "TEST_DATABASE_URL is not set. Integration tests and DB_TARGET=test need a test database.",
+    );
   }
   const test = databaseIdentity(testUrl, "TEST_DATABASE_URL");
   if (!test.database.endsWith(TEST_DATABASE_SUFFIX)) {
@@ -151,4 +153,24 @@ export function assertConnectedToTestDatabase(currentDatabase: string): void {
       `Connected database "${currentDatabase}" is not a test database. Tests stopped.`,
     );
   }
+}
+
+export const DB_TARGETS = ["development", "test"] as const;
+export type DbTarget = (typeof DB_TARGETS)[number];
+
+/**
+ * Returns the URL for the Prisma CLI (prisma.config.ts).
+ * DB_TARGET=development (default): DIRECT_URL. It can be undefined, because `prisma generate` needs no URL.
+ * DB_TARGET=test: TEST_DATABASE_URL after the test database guard. Throws if the guard fails.
+ */
+export function resolveMigrationUrl(env: Record<string, string | undefined>): string | undefined {
+  const target = env.DB_TARGET ?? "development";
+  if (!(DB_TARGETS as readonly string[]).includes(target)) {
+    // Do not show the received value: it can be a URL that was put in the wrong variable.
+    throw new Error('DB_TARGET must be "development" or "test".');
+  }
+  if (target === "development") {
+    return env.DIRECT_URL;
+  }
+  return assertTestDatabaseUrl(env.TEST_DATABASE_URL, [env.DATABASE_URL, env.DIRECT_URL]);
 }
