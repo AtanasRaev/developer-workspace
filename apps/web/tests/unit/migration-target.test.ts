@@ -91,6 +91,27 @@ describe("resolveMigrationUrl", () => {
     expect(() => resolveMigrationUrl(env)).toThrow(DEV_DB);
   });
 
+  it.each(["/devws_dev/x_test", "/devws_dev//x_test", "/devws_dev/..%2Fx_test"])(
+    "rejects the multi-segment test path %s",
+    (path) => {
+      const env = {
+        ...devEnv,
+        DB_TARGET: "test",
+        TEST_DATABASE_URL: `postgresql://devws_test_owner:testpw@${neonDev}${path}`,
+      };
+      expect(() => resolveMigrationUrl(env)).toThrow(/is not a valid PostgreSQL URL/);
+    },
+  );
+
+  it("rejects a test URL without a user name", () => {
+    const env = {
+      ...devEnv,
+      DB_TARGET: "test",
+      TEST_DATABASE_URL: `postgresql://${neonTest}/devws_test`,
+    };
+    expect(() => resolveMigrationUrl(env)).toThrow(/must contain a user name/);
+  });
+
   it("rejects a test URL with the same user as the development URLs", () => {
     const env = {
       ...devEnv,

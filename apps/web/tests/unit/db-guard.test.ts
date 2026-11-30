@@ -3,7 +3,6 @@ import {
   assertConnectedToTestDatabase,
   assertTestDatabaseUrl,
   databaseIdentity,
-  databaseName,
 } from "../../prisma/db-target-guard";
 
 // Synthetic URLs only. They do not point to real servers.
@@ -16,7 +15,8 @@ const devDirectUrl = `postgresql://neondb_owner:devpw@${neonDev}/devws_dev?sslmo
 
 const devTestDb = `postgresql://neondb_owner:devpw@${neonDev}/devws_test`;
 const DEV_DB = /must not point to the development database/;
-const QUERY = /must not set host, hostaddr, port, user, dbname, database or a Neon endpoint/;
+const QUERY =
+  /must not set host, hostaddr, port, user, password, dbname, database, a Neon endpoint or a Neon project/;
 const INVALID = /is not a valid PostgreSQL URL/;
 const SAME_USER = /must use a different database user/;
 
@@ -38,9 +38,68 @@ describe("assertTestDatabaseUrl", () => {
   });
 
   it("rejects a trailing slash after the database name", () => {
-    expect(() => assertTestDatabaseUrl("postgres://u:p@localhost/devws_test/")).toThrow(
-      /ends with "_test"/,
+    expect(() => assertTestDatabaseUrl("postgres://u:p@localhost/devws_test/")).toThrow(INVALID);
+  });
+
+  describe("rejects a database path that is not exactly one segment", () => {
+    // The driver uses only the first segment. These URLs connect to devws_dev.
+    const paths = ["/devws_dev/x_test", "/devws_dev//x_test", "/devws_dev/..%2Fx_test"];
+    it.each(paths)("TEST_DATABASE_URL path %s", (path) => {
+      expect(() =>
+        assertTestDatabaseUrl(`postgresql://devws_test_owner:pw@${neonDev}${path}`, [devDirectUrl]),
+      ).toThrow(INVALID);
+    });
+
+    it.each(["", "/", "/%2Fx_test", "/devws%2Fx_test"])("path %j", (path) => {
+      expect(() => assertTestDatabaseUrl(`postgresql://t:pw@${neonTest}${path}`)).toThrow(INVALID);
+    });
+
+    it("in DATABASE_URL or DIRECT_URL", () => {
+      expect(() =>
+        assertTestDatabaseUrl(testUrl, [`postgresql://neondb_owner:devpw@${neonDev}/devws_dev/x`]),
+      ).toThrow(INVALID);
+    });
+  });
+
+  it("rejects a test URL without a user name", () => {
+    expect(() =>
+      assertTestDatabaseUrl(`postgresql://${neonTest}/devws_test`, [devDirectUrl]),
+    ).toThrow(/must contain a user name/);
+    expect(() =>
+      assertTestDatabaseUrl(`postgresql://:pw@${neonTest}/devws_test`, [devDirectUrl]),
+    ).toThrow(/must contain a user name/);
+  });
+
+  it("rejects a URL without a host", () => {
+    // The URL parser rejects credentials without a host.
+    expect(() => assertTestDatabaseUrl("postgresql://t:pw@/devws_test")).toThrow(INVALID);
+    expect(() => assertTestDatabaseUrl("postgresql:///devws_test")).toThrow(/must contain a host/);
+    expect(() => assertTestDatabaseUrl(testUrl, ["postgresql:///devws_dev"])).toThrow(
+      /must contain a host/,
     );
+  });
+
+  it("rejects a Neon endpoint in the password", () => {
+    const message = /must not select a Neon endpoint in the password/;
+    expect(() =>
+      assertTestDatabaseUrl(`postgresql://t:endpoint%3Dep-dev-111%3Bpw@${neonTest}/devws_test`),
+    ).toThrow(message);
+    expect(() =>
+      assertTestDatabaseUrl(`postgresql://t:ENDPOINT=ep-dev-111;pw@${neonTest}/devws_test`),
+    ).toThrow(message);
+  });
+
+  it("allows a password that only contains the word endpoint", () => {
+    const url = `postgresql://t:my-endpoint%3Dpw@${neonTest}/devws_test`;
+    expect(assertTestDatabaseUrl(url, [devDirectUrl])).toBe(url);
+  });
+
+  it("rejects [::1] and [::1]:5432 as the same database (IPv6 brackets)", () => {
+    expect(() =>
+      assertTestDatabaseUrl("postgresql://t:p@[::1]/devws_test", [
+        "postgresql://d:p@[::1]:5432/devws_test",
+      ]),
+    ).toThrow(DEV_DB);
   });
 
   it("rejects a test URL that is the same database as DATABASE_URL or DIRECT_URL", () => {
@@ -96,6 +155,15 @@ describe("assertTestDatabaseUrl", () => {
       ["port", "postgres://t:p@other.example.com/devws_test?port=6543"],
       ["user", "postgres://t:p@other.example.com/devws_test?user=neondb_owner"],
       ["dbname", "postgres://t:p@other.example.com/devws_test?dbname=devws_dev"],
+      ["password", "postgres://t:p@other.example.com/devws_test?password=endpoint%3Dep-dev-111"],
+      [
+        "Neon project option",
+        "postgres://t:p@other.example.com/devws_test?options=project%3Dother",
+      ],
+      [
+        "Neon project option with spaces in upper case",
+        "postgres://t:p@other.example.com/devws_test?options=PROJECT%20%3D%20other",
+      ],
       [
         "Neon endpoint option",
         "postgres://t:p@other.example.com/devws_test?options=endpoint%3Dep-dev-111",
@@ -210,11 +278,5 @@ describe("assertConnectedToTestDatabase", () => {
 
   it("rejects any other database", () => {
     expect(() => assertConnectedToTestDatabase("devws_dev")).toThrow(/Tests stopped/);
-  });
-});
-
-describe("databaseName", () => {
-  it("reads the database name from the URL path", () => {
-    expect(databaseName(testUrl)).toBe("devws_test");
   });
 });

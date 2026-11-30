@@ -14,7 +14,7 @@ const DEFAULT_PORT = "5432";
 const POSTGRES_PROTOCOLS = new Set(["postgres:", "postgresql:"]);
 
 /**
- * Query parameters that change the server, port, user or database that the driver uses.
+ * Query parameters that change the server, port, user, password or database that the driver uses.
  * pg-connection-string lets these parameters override the URL parts, so the guard cannot
  * compare such a URL safely. Names are compared in lowercase.
  */
@@ -23,9 +23,17 @@ const FORBIDDEN_QUERY_PARAMETERS = new Set([
   "hostaddr",
   "port",
   "user",
+  "password",
   "dbname",
   "database",
 ]);
+
+/** Neon selects an endpoint or a project with these values in `options` or in the password. */
+const NEON_OPTIONS_SELECTOR = /(endpoint|project)\s*=/i;
+const NEON_PASSWORD_SELECTOR = /^endpoint=/i;
+
+/** The driver uses only the first path segment as the database name. Permit exactly one segment. */
+const SINGLE_PATH_SEGMENT = /^\/[^/]+$/;
 
 /** Normalized connection target. Two URLs with the same identity use the same database. */
 export type DatabaseIdentity = {
@@ -78,7 +86,7 @@ function assertNoTargetOverrides(parsed: URL, message: string): void {
     if (FORBIDDEN_QUERY_PARAMETERS.has(key)) {
       throw new Error(message);
     }
-    if (key === "options" && /endpoint\s*=/i.test(value)) {
+    if (key === "options" && NEON_OPTIONS_SELECTOR.test(value)) {
       throw new Error(message);
     }
   }
@@ -86,26 +94,38 @@ function assertNoTargetOverrides(parsed: URL, message: string): void {
 
 /**
  * Returns the normalized identity of a PostgreSQL URL.
- * Throws when the URL cannot be parsed, is not a PostgreSQL URL, or has query parameters
- * that select a different host, port, user, database or Neon endpoint.
+ * Throws when the URL cannot be parsed, is not a PostgreSQL URL, has no host, does not have
+ * exactly one database path segment, or selects a different host, port, user, password,
+ * database, Neon endpoint or Neon project in the query string or the password.
  */
 export function databaseIdentity(url: string, label = "Database URL"): DatabaseIdentity {
   const invalidMessage = `${label} is not a valid PostgreSQL URL.`;
   const parsed = parseUrl(url, invalidMessage);
   assertNoTargetOverrides(
     parsed,
-    `${label} must not set host, hostaddr, port, user, dbname, database or a Neon endpoint in the query string.`,
+    `${label} must not set host, hostaddr, port, user, password, dbname, database, a Neon endpoint or a Neon project in the query string.`,
   );
+  if (NEON_PASSWORD_SELECTOR.test(decode(parsed.password, invalidMessage))) {
+    throw new Error(`${label} must not select a Neon endpoint in the password.`);
+  }
+  // Without a host, pg uses PGHOST or a local socket, which the guard cannot compare.
+  const host = normalizeHost(parsed.hostname, invalidMessage);
+  if (!host) {
+    throw new Error(`${label} must contain a host.`);
+  }
+  if (!SINGLE_PATH_SEGMENT.test(parsed.pathname)) {
+    throw new Error(invalidMessage);
+  }
+  const database = decode(parsed.pathname.slice(1), invalidMessage);
+  if (!database || database.includes("/")) {
+    throw new Error(invalidMessage);
+  }
   return {
-    host: normalizeHost(parsed.hostname, invalidMessage),
+    host,
     port: parsed.port || DEFAULT_PORT,
-    database: decode(parsed.pathname.slice(1), invalidMessage),
+    database,
     user: decode(parsed.username, invalidMessage),
   };
-}
-
-export function databaseName(url: string): string {
-  return decodeURIComponent(new URL(url).pathname.slice(1));
 }
 
 /**
@@ -123,6 +143,10 @@ export function assertTestDatabaseUrl(
     );
   }
   const test = databaseIdentity(testUrl, "TEST_DATABASE_URL");
+  // Without a user name, pg uses PGUSER or the OS user, which the guard cannot compare.
+  if (!test.user) {
+    throw new Error("TEST_DATABASE_URL must contain a user name.");
+  }
   if (!test.database.endsWith(TEST_DATABASE_SUFFIX)) {
     throw new Error(
       `TEST_DATABASE_URL must point to a database whose name ends with "${TEST_DATABASE_SUFFIX}".`,
@@ -149,9 +173,7 @@ export function assertTestDatabaseUrl(
 /** Checks the database that the server actually reports after connection. */
 export function assertConnectedToTestDatabase(currentDatabase: string): void {
   if (!currentDatabase.endsWith(TEST_DATABASE_SUFFIX)) {
-    throw new Error(
-      `Connected database "${currentDatabase}" is not a test database. Tests stopped.`,
-    );
+    throw new Error("The connected database is not a test database. Tests stopped.");
   }
 }
 

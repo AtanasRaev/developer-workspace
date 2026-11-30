@@ -38,15 +38,17 @@ The server validates `DATABASE_URL` when `getDb()` runs for the first time (`app
 Automated tests and `DB_TARGET=test` Prisma CLI commands must not change development or production data. `apps/web/prisma/db-target-guard.ts` does these checks:
 
 1. `TEST_DATABASE_URL` must be set.
-2. `TEST_DATABASE_URL`, `DATABASE_URL` and `DIRECT_URL` must be valid `postgres://` or `postgresql://` URLs.
-3. The query string of each URL must not contain `host`, `hostaddr`, `port`, `user`, `dbname` or `database`. The `options` parameter must not contain `endpoint=`. These parameters can change the server, user or database that the driver uses. Other parameters, for example `sslmode` and `channel_binding`, are permitted.
+2. `TEST_DATABASE_URL`, `DATABASE_URL` and `DIRECT_URL` must be valid `postgres://` or `postgresql://` URLs. Each URL must have these parts:
+   - A host. Without a host, the driver uses `PGHOST` or a local socket, and the guard cannot compare it.
+   - A path with exactly one segment, for example `/devws_test`. The driver uses only the first segment as the database name. Thus the guard rejects `/devws_dev/x_test`, `/devws_dev//x_test` and a name that contains an encoded `/` (`%2F`).
+3. The query string of each URL must not contain `host`, `hostaddr`, `port`, `user`, `password`, `dbname` or `database`. The `options` parameter must not contain `endpoint=` or `project=`. The password must not start with `endpoint=`. These values can change the server, user, database or Neon endpoint that the driver uses. Other parameters, for example `sslmode` and `channel_binding`, are permitted.
 4. The database name in `TEST_DATABASE_URL` must end with `_test`.
 5. `TEST_DATABASE_URL` must not point to the same host, port and database as `DATABASE_URL` or `DIRECT_URL`. Before the guard compares the URLs, it normalizes them:
    - It decodes percent-encoded database names.
    - It changes the host to lowercase and removes one trailing dot.
    - For hosts that end with `.neon.tech`, it removes `-pooler` from the first part of the host. Thus the pooled and the direct host of one Neon endpoint are equal.
    - It uses port `5432` when the URL has no port.
-6. The user name in `TEST_DATABASE_URL` must be different from the user name in `DATABASE_URL` and `DIRECT_URL`.
+6. `TEST_DATABASE_URL` must contain a user name. Without a user name, the driver uses `PGUSER` or the operating system user. The user name must be different from the user name in `DATABASE_URL` and `DIRECT_URL`. If `DATABASE_URL` or `DIRECT_URL` has no user name, the guard does not compare the user names for that URL.
 7. Before it deletes data, the test reads `current_database()` from the server. The name must end with `_test`.
 
 The error messages do not show URLs, hosts, user names or passwords.
@@ -92,27 +94,35 @@ You do these steps in the Neon console. Do not paste connection strings or passw
 
     In each of the three strings, change `sslmode=require` to `sslmode=verify-full`. The `pg` driver then checks the server certificate and host name. `pg` v9 will make `sslmode=require` weaker.
 
-11. Apply the migrations to the development database:
+11. Make sure that the test credentials cannot connect to the development database. Do this step before you apply migrations or run tests. You need `psql`. Replace `<DIRECT_URL host>` with the host from `DIRECT_URL`. Run this command:
+
+    ```sh
+    psql "postgresql://devws_test_owner@<DIRECT_URL host>/devws_dev?sslmode=verify-full" -c "SELECT 1"
+    ```
+
+    When `psql` asks for the password, type the password from step 6. Do not put the password in the command.
+
+    Expected result: the connection fails with `password authentication failed for user "devws_test_owner"` (SQLSTATE `28P01`). If the connection succeeds, stop. Do not do the next steps until you correct the credentials.
+
+12. Apply the migrations to the development database:
 
     ```sh
     pnpm --filter @devws/web db:deploy
     ```
 
-12. Apply the migrations to the test database:
+13. Apply the migrations to the test database:
 
     ```sh
     pnpm --filter @devws/web db:test:deploy
     ```
 
-13. Run the integration tests:
+14. Run the integration tests:
 
     ```sh
     pnpm test:integration
     ```
 
-14. Make sure that the test credentials cannot connect to the development database. Use the user name and password from `TEST_DATABASE_URL` with the host and database from `DIRECT_URL`. The connection must fail with an authentication error (`28P01`). If the connection succeeds, stop. Do not run the tests until you correct the credentials.
-
-> **Warning:** Do not use **Reset from parent** on the `test` branch. Do not delete and create the `test` branch again. These actions remove the role `devws_test_owner` and the database `devws_test`. If you do one of these actions, do steps 6, 7, 10, 12, 13 and 14 again.
+> **Warning:** Do not use **Reset from parent** on the `test` branch. Do not delete and create the `test` branch again. These actions remove the role `devws_test_owner` and the database `devws_test`. If you do one of these actions, do steps 6, 7, 10, 11, 13 and 14 again.
 
 ## Commands (Implemented, v0.0.2)
 
