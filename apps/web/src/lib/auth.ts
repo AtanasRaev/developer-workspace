@@ -256,7 +256,14 @@ export function withTrustedClientIp(request: Request, trustedProxy: TrustedProxy
       headers.set(CLIENT_IP_HEADER, ip);
     }
   }
-  return new Request(request, { headers });
+  // Build the copy from its parts. `new Request(request, init)` fails in `next start`: the route
+  // gets a wrapped request, and undici cannot read its internal state.
+  const init: RequestInit & { duplex?: "half" } = { method: request.method, headers };
+  if (request.body !== null) {
+    init.body = request.body;
+    init.duplex = "half";
+  }
+  return new Request(request.url, init);
 }
 
 /** Creates a Better Auth instance. Call `getAuth()` in application code. */

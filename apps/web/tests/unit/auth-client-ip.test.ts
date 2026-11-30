@@ -46,4 +46,26 @@ describe("withTrustedClientIp", () => {
     expect(result.headers.get("origin")).toBe("http://localhost:3000");
     expect(await result.json()).toEqual({ email: "owner@example.com" });
   });
+
+  it("accepts a wrapped request, as Next.js gives it to the route", async () => {
+    const original = request({ "x-forwarded-for": "203.0.113.2" });
+    const wrapped = new Proxy(original, {
+      get(target, property) {
+        const value: unknown = Reflect.get(target, property, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const result = withTrustedClientIp(wrapped, "vercel");
+    expect(result.headers.get(CLIENT_IP_HEADER)).toBe("203.0.113.2");
+    expect(await result.json()).toEqual({ email: "owner@example.com" });
+  });
+
+  it("keeps a GET request without a body", () => {
+    const result = withTrustedClientIp(
+      new Request("http://localhost:3000/api/auth/get-session", { method: "GET" }),
+      "none",
+    );
+    expect(result.method).toBe("GET");
+    expect(result.body).toBeNull();
+  });
 });
