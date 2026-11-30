@@ -12,11 +12,19 @@
     "build": "pnpm --filter @devws/web build",
     "lint": "pnpm -r lint",
     "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "test:integration": "pnpm --filter @devws/web test:integration",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },
   "devDependencies": {
     "prettier": "3.10.1",
     "prettier-plugin-tailwindcss": "0.8.1"
+  },
+  "pnpm": {
+    "ignoredBuiltDependencies": [
+      "@prisma/engines",
+      "prisma"
+    ]
   }
 }

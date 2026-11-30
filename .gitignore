@@ -25,3 +25,6 @@ test-results/
 # Logs and OS files
 *.log
 .DS_Store
+
+# Generated Prisma client
+apps/web/src/generated/

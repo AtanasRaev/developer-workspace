@@ -22,9 +22,11 @@ These rules apply to all agents that change this repository. Read them before yo
 
 - The application is a modular monolith. Each business domain has its own module in `apps/web/src/modules/<domain>/`.
 - All clients (web app, CLI, agents) use the same REST API (`/api/v1`). Do not duplicate business logic between clients.
-- Every workspace-owned record belongs to a workspace. (Implemented from v0.0.2.)
+- Every workspace-owned record has an indexed `workspaceId`. (Applies from v0.1, which adds the first workspace-owned tables.)
 - The server must check workspace membership for each workspace-scoped operation. Do not trust a workspace ID from a client. (Implemented from v0.0.4.)
 - The server and the database are the source of truth for time and money. Do not calculate them only in the frontend.
+- Read `docs/database.md` before you change the schema. Do not remove the manual constraints in the migrations.
+- Integration tests use only the test database (`TEST_DATABASE_URL`, name ends with `_test`). Do not weaken the test database guard.
 
 ## Security
 

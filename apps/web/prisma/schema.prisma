@@ -1,0 +1,82 @@
+// Database schema. See docs/database.md for conventions and invariants.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum WorkspaceType {
+  PERSONAL
+  TEAM
+}
+
+enum WorkspaceRole {
+  OWNER
+  ADMIN
+  MEMBER
+  VIEWER
+}
+
+/// Identity record. Better Auth (v0.0.3) owns the core fields.
+model User {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  name          String
+  email         String   @unique
+  emailVerified Boolean  @default(false)
+  image         String?
+  createdAt     DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @db.Timestamptz(3)
+
+  preferences     UserPreferences?
+  ownedWorkspaces Workspace[]
+  memberships     WorkspaceMember[]
+}
+
+/// Display and calculation settings of one user.
+/// The migration adds a CHECK constraint: currency is three upper-case letters (ISO 4217).
+model UserPreferences {
+  userId    String   @id @db.Uuid
+  timezone  String   @default("UTC")
+  currency  String   @default("EUR") @db.Char(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// Personal or team environment. All workspace-owned data references a workspace.
+/// Invariant: the owner always has an OWNER membership (see docs/database.md).
+/// The migration adds a partial unique index: one PERSONAL workspace per owner.
+model Workspace {
+  id        String        @id @default(uuid(7)) @db.Uuid
+  name      String
+  slug      String        @unique
+  type      WorkspaceType
+  ownerId   String        @db.Uuid
+  createdAt DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime      @updatedAt @db.Timestamptz(3)
+
+  owner   User              @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  members WorkspaceMember[]
+
+  @@index([ownerId])
+}
+
+/// Membership of one user in one workspace. The primary key prevents duplicate memberships.
+model WorkspaceMember {
+  workspaceId String        @db.Uuid
+  userId      String        @db.Uuid
+  role        WorkspaceRole
+  createdAt   DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime      @updatedAt @db.Timestamptz(3)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([workspaceId, userId])
+  @@index([userId])
+}

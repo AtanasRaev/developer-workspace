@@ -6,12 +6,13 @@ Developer Workspace is an open-source workspace for developers. It will connect 
 
 **Version v0.0 (technical foundation). Work in progress.**
 
-| Area                                                  | Status                    |
-| ----------------------------------------------------- | ------------------------- |
-| Repository, toolchain, web app shell                  | Implemented (v0.0.1)      |
-| Database, authentication, workspaces, API foundation  | Planned (v0.0.2 – v0.0.4) |
-| Frontend foundation, tests, deployment, documentation | Planned (v0.0.5 – v0.0.7) |
-| Projects, tasks, time tracking, earnings              | Planned (v0.1)            |
+| Area                                                         | Status                    |
+| ------------------------------------------------------------ | ------------------------- |
+| Repository, toolchain, web app shell                         | Implemented (v0.0.1)      |
+| Database connection, schema, migrations, test database guard | Implemented (v0.0.2)      |
+| Authentication, workspaces, API foundation                   | Planned (v0.0.3 – v0.0.4) |
+| Frontend foundation, tests, deployment, documentation        | Planned (v0.0.5 – v0.0.7) |
+| Projects, tasks, time tracking, earnings                     | Planned (v0.1)            |
 
 Product features are not available yet.
 
@@ -67,21 +68,29 @@ Product features are not available yet.
 
 7. Open http://localhost:3000.
 
+The database setup (Neon branches, `.env`, migrations) is in [docs/database.md](docs/database.md).
+
 ## Commands
 
-| Command             | Purpose                                 |
-| ------------------- | --------------------------------------- |
-| `pnpm dev`          | Start the web app in development mode   |
-| `pnpm build`        | Make a production build of the web app  |
-| `pnpm lint`         | Run ESLint in all packages              |
-| `pnpm typecheck`    | Run the TypeScript compiler (no output) |
-| `pnpm format`       | Format all files with Prettier          |
-| `pnpm format:check` | Check the format of all files           |
+| Command                 | Purpose                                                                   |
+| ----------------------- | ------------------------------------------------------------------------- |
+| `pnpm dev`              | Start the web app in development mode                                     |
+| `pnpm build`            | Make a production build of the web app                                    |
+| `pnpm lint`             | Run ESLint in all packages                                                |
+| `pnpm typecheck`        | Run the TypeScript compiler (no output)                                   |
+| `pnpm test`             | Run the unit tests (no database)                                          |
+| `pnpm test:integration` | Run the integration tests against the test database (`TEST_DATABASE_URL`) |
+| `pnpm format`           | Format all files with Prettier                                            |
+| `pnpm format:check`     | Check the format of all files                                             |
 
 ## Repository structure
 
 ```
-apps/web/    Next.js web app (user interface and REST API)
+apps/web/              Next.js web app (user interface and REST API)
+  prisma/              Prisma schema and migrations
+  src/lib/             Environment validation, database client
+  tests/               Unit and integration tests
+docs/                  Project documentation
 ```
 
 Other packages (for example `packages/contracts` and `apps/cli`) are added when a version needs them.
@@ -90,7 +99,7 @@ Other packages (for example `packages/contracts` and `apps/cli`) are added when 
 
 | Item                                    | Description                                                                                                                                                                                                              | Action                                                                                                         |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
-| No test commands                        | The repository has no automated tests yet. `pnpm test` and `pnpm test:e2e` do not exist.                                                                                                                                 | Unit and integration tests are added in v0.0.2. E2E tests are added in v0.0.5.                                 |
+| No E2E tests                            | `pnpm test:e2e` does not exist yet.                                                                                                                                                                                      | E2E tests are added in v0.0.5.                                                                                 |
 | ESLint 9                                | ESLint 9 is not supported by the ESLint team. `eslint-plugin-react`, `eslint-plugin-import` and `eslint-plugin-jsx-a11y` (used by `eslint-config-next`) do not support ESLint 10 yet. ESLint is a development tool only. | Update to ESLint 10 when these plugins support it.                                                             |
 | Font download during build              | The app uses the Geist font through `next/font/google`. `pnpm build` downloads the font from Google Fonts. A build without network access fails.                                                                         | Decide in v0.0.5 if the project keeps the font files in the repository.                                        |
 | Advisory GHSA-g3hv-75wg-m249 (moderate) | `pnpm audit` reports `minimatch@10.2.6` through `shadcn → ts-morph → @ts-morph/common`. This path is in development tooling only. The application does not use it at runtime.                                            | Update `shadcn` when a release uses a fixed `minimatch` (11.0.1 or later). Do not force an override.           |
