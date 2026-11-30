@@ -66,6 +66,25 @@ export async function ensurePersonalWorkspace(
   throw lastError;
 }
 
+/**
+ * Returns true if the user has a complete personal workspace setup: a UserPreferences row and a
+ * PERSONAL workspace that the user owns, with an OWNER membership of the user. It is one read-only
+ * query, so `requireAuth()` can check each request cheaply and repair only when necessary.
+ */
+export async function hasCompletePersonalSetup(
+  userId: string,
+  db: PrismaClient = getDb(),
+): Promise<boolean> {
+  const [row] = await db.$queryRaw<{ ok: boolean }[]>`
+    SELECT EXISTS (SELECT 1 FROM "UserPreferences" WHERE "userId" = ${userId}::uuid)
+       AND EXISTS (
+         SELECT 1 FROM "Workspace" w
+         JOIN "WorkspaceMember" m ON m."workspaceId" = w."id" AND m."userId" = w."ownerId"
+         WHERE w."ownerId" = ${userId}::uuid AND w."type" = 'PERSONAL' AND m."role" = 'OWNER'
+       ) AS ok`;
+  return row?.ok === true;
+}
+
 function errorCode(error: unknown): string {
   if (error instanceof Prisma.PrismaClientKnownRequestError) {
     return error.code;

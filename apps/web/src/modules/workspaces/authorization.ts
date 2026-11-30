@@ -1,6 +1,11 @@
 import "server-only";
+import type { WorkspaceRole } from "@devws/contracts";
+import { z } from "zod";
 import type { PrismaClient } from "@/generated/prisma/client";
-import type { Auth } from "@/lib/auth";
+import { ApiError } from "@/lib/api/errors";
+import { type Auth, getAuth } from "@/lib/auth";
+import { getDb } from "@/lib/db";
+import { ensurePersonalWorkspace, hasCompletePersonalSetup } from "@/modules/identity/bootstrap";
 
 /** The authenticated caller. It never holds the session token. */
 export interface Principal {
@@ -17,15 +22,112 @@ export interface RequireAuthOptions {
   db?: PrismaClient;
 }
 
+/** The checked access of a principal to one workspace. Use its `workspaceId` for queries. */
+export interface WorkspaceAccess {
+  readonly workspaceId: string;
+  readonly userId: string;
+  readonly role: WorkspaceRole;
+}
+
+const API_ERROR_HEADERS = Symbol.for("better-call:api-error-headers");
+
+interface BetterCallError {
+  name: string;
+  statusCode?: number;
+  headers?: unknown;
+  [API_ERROR_HEADERS]?: unknown;
+}
+
+function isBetterCallApiError(error: unknown): error is BetterCallError {
+  return error instanceof Error && error.name === "APIError";
+}
+
+function copySetCookies(source: unknown, target: Headers | undefined): void {
+  if (!target || !(source instanceof Headers)) return;
+  for (const cookie of source.getSetCookie()) {
+    target.append("set-cookie", cookie);
+  }
+}
+
 /**
  * Returns the principal of the request or throws ApiError UNAUTHENTICATED.
- * Phase 3 of v0.0.4 implements the session check and the personal workspace repair.
+ *
+ * - The session is checked on the server by Better Auth (database read, no cookie cache).
+ * - A refreshed or cleared session cookie is copied to `options.responseHeaders`.
+ * - If the personal workspace setup is not complete, the idempotent bootstrap repairs it.
+ *   If the repair fails, the error is thrown (fail closed, 500).
+ * - Errors other than a 401 from Better Auth are thrown (500).
  */
 export async function requireAuth(
   headers: Headers,
   options: RequireAuthOptions = {},
 ): Promise<Principal> {
-  void headers;
-  void options;
-  throw new Error("requireAuth is not implemented yet.");
+  const auth = options.auth ?? getAuth();
+  const result = await auth.api
+    .getSession({ headers, returnHeaders: true })
+    .catch((error: unknown) => {
+      if (isBetterCallApiError(error)) {
+        copySetCookies(error.headers, options.responseHeaders);
+        copySetCookies(error[API_ERROR_HEADERS], options.responseHeaders);
+        if (error.statusCode === 401) {
+          throw new ApiError("UNAUTHENTICATED");
+        }
+      }
+      throw error;
+    });
+  copySetCookies(result.headers, options.responseHeaders);
+  const session = result.response;
+  if (!session) {
+    throw new ApiError("UNAUTHENTICATED");
+  }
+
+  const userId = session.user.id;
+  const db = options.db ?? getDb();
+  if (!(await hasCompletePersonalSetup(userId, db))) {
+    await ensurePersonalWorkspace(userId, db);
+  }
+
+  return { userId, authMethod: "session", sessionId: session.session.id };
+}
+
+const workspaceIdSchema = z.uuid();
+
+/**
+ * Returns the membership of the principal in the workspace. A workspace ID that is not a UUID,
+ * a workspace that does not exist and a workspace without a membership of the principal all give
+ * the same WORKSPACE_NOT_FOUND error. Thus a client cannot find out which workspaces exist.
+ */
+export async function requireWorkspaceMember(
+  principal: Principal,
+  workspaceId: string,
+  db: PrismaClient = getDb(),
+): Promise<WorkspaceAccess> {
+  if (!workspaceIdSchema.safeParse(workspaceId).success) {
+    throw new ApiError("WORKSPACE_NOT_FOUND");
+  }
+  const membership = await db.workspaceMember.findUnique({
+    where: { workspaceId_userId: { workspaceId, userId: principal.userId } },
+    select: { workspaceId: true, userId: true, role: true },
+  });
+  if (!membership) {
+    throw new ApiError("WORKSPACE_NOT_FOUND");
+  }
+  return membership;
+}
+
+/**
+ * Returns the membership if its role is in `allowedRoles`. A member with another role gets
+ * FORBIDDEN. A non-member gets WORKSPACE_NOT_FOUND (see requireWorkspaceMember).
+ */
+export async function requireWorkspaceRole(
+  principal: Principal,
+  workspaceId: string,
+  allowedRoles: readonly WorkspaceRole[],
+  db: PrismaClient = getDb(),
+): Promise<WorkspaceAccess> {
+  const access = await requireWorkspaceMember(principal, workspaceId, db);
+  if (!allowedRoles.includes(access.role)) {
+    throw new ApiError("FORBIDDEN");
+  }
+  return access;
 }
