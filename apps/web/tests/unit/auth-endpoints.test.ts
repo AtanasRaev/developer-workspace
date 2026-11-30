@@ -13,6 +13,7 @@ const auth = createAuth(
     BETTER_AUTH_SECRET: "test-only-secret-not-for-production-use-0001",
     BETTER_AUTH_URL: "http://localhost:3000",
     SIGNUP_ALLOWED_EMAILS: "",
+    AUTH_TRUSTED_PROXY: "none",
   },
   {} as PrismaClient,
 );

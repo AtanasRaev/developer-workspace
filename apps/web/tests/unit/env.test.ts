@@ -59,7 +59,32 @@ describe("parseAuthEnv", () => {
       BETTER_AUTH_SECRET: secret,
       BETTER_AUTH_URL: "https://app.example.com",
       SIGNUP_ALLOWED_EMAILS: "a@example.com,b@example.com",
+      AUTH_TRUSTED_PROXY: "none",
     });
+  });
+
+  it("uses AUTH_TRUSTED_PROXY=none when the variable is missing or empty", () => {
+    expect(parseAuthEnv(valid).AUTH_TRUSTED_PROXY).toBe("none");
+    expect(parseAuthEnv({ ...valid, AUTH_TRUSTED_PROXY: "" }).AUTH_TRUSTED_PROXY).toBe("none");
+  });
+
+  it.each(["none", "vercel"])("accepts AUTH_TRUSTED_PROXY=%s", (value) => {
+    expect(parseAuthEnv({ ...valid, AUTH_TRUSTED_PROXY: value }).AUTH_TRUSTED_PROXY).toBe(value);
+  });
+
+  it.each(["Vercel", "VERCEL", " vercel", "vercel ", "true", "1", "cloudflare", "x-forwarded-for"])(
+    "rejects AUTH_TRUSTED_PROXY=%j",
+    (value) => {
+      expect(messageOf(() => parseAuthEnv({ ...valid, AUTH_TRUSTED_PROXY: value }))).toMatch(
+        /AUTH_TRUSTED_PROXY: must be one of: none, vercel/,
+      );
+    },
+  );
+
+  it("does not show a rejected AUTH_TRUSTED_PROXY value in the error message", () => {
+    const value = "UNKNOWN-PROXY-VALUE-0001";
+    const message = messageOf(() => parseAuthEnv({ ...valid, AUTH_TRUSTED_PROXY: value }));
+    expect(message).not.toContain(value);
   });
 
   it("removes a trailing slash from BETTER_AUTH_URL", () => {
@@ -166,7 +191,11 @@ describe("parseAuthEnv", () => {
   });
 
   it("accepts bypass variables that are unset or empty, and telemetry that is off", () => {
-    const expected = { BETTER_AUTH_SECRET: secret, BETTER_AUTH_URL: "http://localhost:3000" };
+    const expected = {
+      BETTER_AUTH_SECRET: secret,
+      BETTER_AUTH_URL: "http://localhost:3000",
+      AUTH_TRUSTED_PROXY: "none",
+    };
     expect(parseAuthEnv(valid)).toEqual(expected);
     const parsed = parseAuthEnv({
       ...valid,
@@ -177,7 +206,12 @@ describe("parseAuthEnv", () => {
     });
     expect(parsed).toEqual(expected);
     expect(Object.keys(parsed).sort()).toEqual(
-      ["BETTER_AUTH_SECRET", "BETTER_AUTH_URL", "SIGNUP_ALLOWED_EMAILS"].sort(),
+      [
+        "AUTH_TRUSTED_PROXY",
+        "BETTER_AUTH_SECRET",
+        "BETTER_AUTH_URL",
+        "SIGNUP_ALLOWED_EMAILS",
+      ].sort(),
     );
     expect(parseAuthEnv({ ...valid, BETTER_AUTH_TELEMETRY: "false" })).toEqual(expected);
     expect(parseAuthEnv({ ...valid, BETTER_AUTH_TELEMETRY: "0" })).toEqual(expected);

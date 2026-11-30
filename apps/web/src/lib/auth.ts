@@ -4,7 +4,7 @@ import { prismaAdapter } from "better-auth/adapters/prisma";
 import { createAuthMiddleware, isAPIError } from "better-auth/api";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { getDb } from "@/lib/db";
-import { type AuthEnv, getAuthEnv } from "@/lib/env/server";
+import { type AuthEnv, getAuthEnv, type TrustedProxy } from "@/lib/env/server";
 import { bootstrapInAuthHook, ensurePersonalWorkspace } from "@/modules/identity/bootstrap";
 import {
   isSignupAllowed,
@@ -154,6 +154,37 @@ export function isDisabledParameterizedRequest(requestUrl: string): boolean {
   return PARAMETERIZED_DISABLED_PATTERNS.some((pattern) => pattern.test(path));
 }
 
+/**
+ * The only header that Better Auth reads the client IP from (`advanced.ipAddress.ipAddressHeaders`).
+ * Only this server sets it: `withTrustedClientIp` removes the value that a client sends.
+ */
+export const CLIENT_IP_HEADER = "x-devws-client-ip";
+
+/**
+ * The header with the client IP on Vercel. Vercel overwrites this header at its edge, so a
+ * client cannot set it (https://vercel.com/docs/headers/request-headers). Better Auth accepts
+ * only a single valid IP. Other values give no client IP (shared counter, see below).
+ */
+export const VERCEL_CLIENT_IP_HEADER = "x-forwarded-for";
+
+/**
+ * Returns a copy of the request in which `CLIENT_IP_HEADER` contains only a value from the trusted
+ * proxy. With `none`, the header is removed. Better Auth then has no client IP. In production it
+ * uses one shared counter per path ("no-trusted-ip"), in development and test "127.0.0.1".
+ * Do not use `disableIpTracking`: with it and no IP, Better Auth skips the rate limit.
+ */
+export function withTrustedClientIp(request: Request, trustedProxy: TrustedProxy): Request {
+  const headers = new Headers(request.headers);
+  headers.delete(CLIENT_IP_HEADER);
+  if (trustedProxy === "vercel") {
+    const ip = request.headers.get(VERCEL_CLIENT_IP_HEADER);
+    if (ip !== null) {
+      headers.set(CLIENT_IP_HEADER, ip);
+    }
+  }
+  return new Request(request, { headers });
+}
+
 /** Creates a Better Auth instance. Call `getAuth()` in application code. */
 export function createAuth(env: AuthEnv, db: PrismaClient) {
   const allowlist = parseSignupAllowlist(env.SIGNUP_ALLOWED_EMAILS);
@@ -189,6 +220,8 @@ export function createAuth(env: AuthEnv, db: PrismaClient) {
       // Set explicitly: in the test environment Better Auth turns these checks off by default.
       disableOriginCheck: false,
       disableCSRFCheck: false,
+      // The client IP for the rate limits comes only from CLIENT_IP_HEADER (see withTrustedClientIp).
+      ipAddress: { ipAddressHeaders: [CLIENT_IP_HEADER] },
     },
     // Checked in the router `onRequest` before the rate limiter: no handler and no RateLimit row.
     disabledPaths: [...STATIC_DISABLED_PATHS],
@@ -239,7 +272,7 @@ export function createAuth(env: AuthEnv, db: PrismaClient) {
   const guardedHandler = async (request: Request): Promise<Response> =>
     isDisabledParameterizedRequest(request.url)
       ? new Response("Not Found", { status: 404 })
-      : handler(request);
+      : handler(withTrustedClientIp(request, env.AUTH_TRUSTED_PROXY));
   return Object.assign(auth, { handler: guardedHandler, fetch: guardedHandler });
 }
 
