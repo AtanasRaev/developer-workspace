@@ -1,0 +1,292 @@
+import { ErrorResponse, MeResponse, WorkspaceDetail, WorkspaceListItem } from "@devws/contracts";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { GET as getMe } from "@/app/api/v1/me/route";
+import { GET as getReady } from "@/app/api/v1/ready/route";
+import { GET as getWorkspace } from "@/app/api/v1/workspaces/[id]/route";
+import { GET as listWorkspaces } from "@/app/api/v1/workspaces/route";
+import { getDb } from "@/lib/db";
+import { uuidv7 } from "@/lib/uuidv7";
+import { apiRequest } from "../setup/api-request";
+import { SESSION_COOKIE } from "../setup/auth-request";
+import { resetTestDatabase } from "../setup/reset-db";
+import { createSignedInUser, createTeamWorkspace, type TestUser } from "../setup/users";
+
+const db = getDb();
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+beforeEach(async () => {
+  await resetTestDatabase(db);
+});
+
+afterAll(async () => {
+  await db.$disconnect();
+});
+
+function expectCommonHeaders(res: Response): void {
+  expect(res.headers.get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/);
+  expect(res.headers.get("cache-control")).toBe("no-store");
+}
+
+async function errorBody(res: Response): Promise<ErrorResponse["error"]> {
+  const body = ErrorResponse.strict().parse(await res.json());
+  expect(body.error.requestId).toBe(res.headers.get("x-request-id"));
+  return body.error;
+}
+
+describe("GET /api/v1/me", () => {
+  it("returns 401 UNAUTHENTICATED without a session", async () => {
+    const res = await apiRequest(getMe, "/me");
+    expect(res.status).toBe(401);
+    expectCommonHeaders(res);
+    expect((await errorBody(res)).code).toBe("UNAUTHENTICATED");
+  });
+
+  it("returns the user and the preferences with exactly the documented keys", async () => {
+    const user = await createSignedInUser(db, "owner@example.com", "Owner");
+    const res = await apiRequest(getMe, "/me", { cookie: user.cookie });
+    expect(res.status).toBe(200);
+    expectCommonHeaders(res);
+    const body = await res.json();
+    expect(Object.keys(body)).toEqual(["data"]);
+    const data = MeResponse.strict()
+      .extend({
+        user: MeResponse.shape.user.strict(),
+        preferences: MeResponse.shape.preferences.strict(),
+      })
+      .parse(body.data);
+    expect(data.user).toMatchObject({ id: user.userId, email: "owner@example.com", name: "Owner" });
+    expect(data.preferences).toEqual({ timezone: "UTC", currency: "EUR" });
+    expect(JSON.stringify(body)).not.toMatch(/password|emailVerified|token/i);
+  });
+});
+
+describe("GET /api/v1/workspaces", () => {
+  async function listIds(user: TestUser, query = ""): Promise<string[]> {
+    const res = await apiRequest(listWorkspaces, `/workspaces${query}`, { cookie: user.cookie });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    return (body.data as WorkspaceListItem[]).map((item) => item.id);
+  }
+
+  it("returns 401 without a session, before the query is validated", async () => {
+    const res = await apiRequest(listWorkspaces, "/workspaces?limit=abc");
+    expect(res.status).toBe(401);
+    expect((await errorBody(res)).code).toBe("UNAUTHENTICATED");
+  });
+
+  it("never returns another user's workspaces", async () => {
+    const a = await createSignedInUser(db, "owner@example.com");
+    const b = await createSignedInUser(db, "second@example.com");
+    const teamA = await createTeamWorkspace(db, a.userId);
+    const teamB = await createTeamWorkspace(db, b.userId);
+    const personalA = await db.workspace.findFirstOrThrow({
+      where: { ownerId: a.userId, type: "PERSONAL" },
+    });
+    const personalB = await db.workspace.findFirstOrThrow({
+      where: { ownerId: b.userId, type: "PERSONAL" },
+    });
+
+    const idsA = await listIds(a);
+    const idsB = await listIds(b);
+    expect(new Set(idsA)).toEqual(new Set([personalA.id, teamA]));
+    expect(new Set(idsB)).toEqual(new Set([personalB.id, teamB]));
+  });
+
+  it("returns list items with the documented keys and the caller's role", async () => {
+    const a = await createSignedInUser(db, "owner@example.com");
+    const b = await createSignedInUser(db, "second@example.com");
+    await createTeamWorkspace(db, b.userId, [{ userId: a.userId, role: "VIEWER" }]);
+    const res = await apiRequest(listWorkspaces, "/workspaces", { cookie: a.cookie });
+    const body = await res.json();
+    expect(body.pagination).toEqual({ nextCursor: null });
+    const items = (body.data as unknown[]).map((item) => WorkspaceListItem.strict().parse(item));
+    expect(items.map((item) => [item.type, item.role]).sort()).toEqual([
+      ["PERSONAL", "OWNER"],
+      ["TEAM", "VIEWER"],
+    ]);
+  });
+
+  it("pages through 26 workspaces in ascending ID order without overlap", async () => {
+    const a = await createSignedInUser(db, "owner@example.com");
+    for (let i = 0; i < 25; i++) {
+      await createTeamWorkspace(db, a.userId, [], `Team ${i}`);
+    }
+    const all = (await db.workspaceMember.findMany({ where: { userId: a.userId } }))
+      .map((m) => m.workspaceId)
+      .sort();
+    expect(all).toHaveLength(26);
+
+    const first = await apiRequest(listWorkspaces, "/workspaces", { cookie: a.cookie });
+    const firstBody = await first.json();
+    expect(firstBody.data).toHaveLength(20);
+    expect(firstBody.pagination.nextCursor).toEqual(expect.any(String));
+
+    const second = await apiRequest(
+      listWorkspaces,
+      `/workspaces?cursor=${firstBody.pagination.nextCursor}`,
+      { cookie: a.cookie },
+    );
+    const secondBody = await second.json();
+    expect(secondBody.data).toHaveLength(6);
+    expect(secondBody.pagination).toEqual({ nextCursor: null });
+
+    const ids = [...firstBody.data, ...secondBody.data].map((item: WorkspaceListItem) => item.id);
+    expect(ids).toEqual(all);
+    expect(new Set(ids).size).toBe(26);
+
+    expect(await listIds(a, "?limit=26")).toEqual(all);
+    const exact = await apiRequest(listWorkspaces, "/workspaces?limit=26", { cookie: a.cookie });
+    expect((await exact.json()).pagination).toEqual({ nextCursor: null });
+    const max = await apiRequest(listWorkspaces, "/workspaces?limit=100", { cookie: a.cookie });
+    expect(max.status).toBe(200);
+  });
+
+  it.each(["limit=101", "limit=0", "limit=abc", "limit=-1", "limit=1e1"])(
+    "returns 400 VALIDATION_ERROR for %s",
+    async (query) => {
+      const a = await createSignedInUser(db, "owner@example.com");
+      const res = await apiRequest(listWorkspaces, `/workspaces?${query}`, { cookie: a.cookie });
+      expect(res.status).toBe(400);
+      expectCommonHeaders(res);
+      const error = await errorBody(res);
+      expect(error.code).toBe("VALIDATION_ERROR");
+      expect(error.details?.[0]?.path).toEqual(["limit"]);
+    },
+  );
+
+  it.each([
+    ["!!!", "not base64url"],
+    [Buffer.from("x").toString("base64url"), "not a UUID"],
+    [Buffer.from(uuidv7().toUpperCase()).toString("base64url"), "an upper-case UUID"],
+  ])("returns 400 VALIDATION_ERROR for a cursor that is %s (%s)", async (cursor) => {
+    const a = await createSignedInUser(db, "owner@example.com");
+    const res = await apiRequest(
+      listWorkspaces,
+      `/workspaces?cursor=${encodeURIComponent(cursor)}`,
+      {
+        cookie: a.cookie,
+      },
+    );
+    expect(res.status).toBe(400);
+    const text = await res.clone().text();
+    expect(text).not.toContain(cursor);
+    const error = await errorBody(res);
+    expect(error.code).toBe("VALIDATION_ERROR");
+    expect(error.details?.[0]?.path).toEqual(["cursor"]);
+  });
+});
+
+describe("GET /api/v1/workspaces/[id]", () => {
+  it("returns the workspace to a member", async () => {
+    const a = await createSignedInUser(db, "owner@example.com");
+    const personal = await db.workspace.findFirstOrThrow({ where: { ownerId: a.userId } });
+    const res = await apiRequest(getWorkspace, `/workspaces/${personal.id}`, {
+      cookie: a.cookie,
+      params: { id: personal.id },
+    });
+    expect(res.status).toBe(200);
+    expectCommonHeaders(res);
+    const data = WorkspaceDetail.strict().parse((await res.json()).data);
+    expect(data).toMatchObject({
+      id: personal.id,
+      type: "PERSONAL",
+      role: "OWNER",
+      ownerId: a.userId,
+    });
+  });
+
+  it("gives the same 404 for another user's workspace and a forged ID", async () => {
+    const a = await createSignedInUser(db, "owner@example.com");
+    const b = await createSignedInUser(db, "second@example.com");
+    const personalA = await db.workspace.findFirstOrThrow({ where: { ownerId: a.userId } });
+    const forged = uuidv7();
+
+    const other = await apiRequest(getWorkspace, `/workspaces/${personalA.id}`, {
+      cookie: b.cookie,
+      params: { id: personalA.id },
+    });
+    const missing = await apiRequest(getWorkspace, `/workspaces/${forged}`, {
+      cookie: b.cookie,
+      params: { id: forged },
+    });
+    expect(other.status).toBe(404);
+    expect(missing.status).toBe(404);
+    const otherError = await errorBody(other);
+    const missingError = await errorBody(missing);
+    expect(otherError.code).toBe("WORKSPACE_NOT_FOUND");
+    expect({ ...otherError, requestId: "" }).toEqual({ ...missingError, requestId: "" });
+    expect(JSON.stringify(otherError)).not.toContain(personalA.id);
+  });
+
+  it("returns 400 for an ID that is not a UUID, and 401 first without a session", async () => {
+    const a = await createSignedInUser(db, "owner@example.com");
+    const invalid = await apiRequest(getWorkspace, "/workspaces/not-a-uuid", {
+      cookie: a.cookie,
+      params: { id: "not-a-uuid" },
+    });
+    expect(invalid.status).toBe(400);
+    const error = await errorBody(invalid);
+    expect(error).toMatchObject({
+      code: "VALIDATION_ERROR",
+      details: [{ path: ["id"], code: "invalid_format" }],
+    });
+    expect(JSON.stringify(error)).not.toContain("not-a-uuid");
+
+    const anonymous = await apiRequest(getWorkspace, "/workspaces/not-a-uuid", {
+      params: { id: "not-a-uuid" },
+    });
+    expect(anonymous.status).toBe(401);
+  });
+});
+
+describe("session refresh", () => {
+  function sessionSetCookie(res: Response): string | undefined {
+    return res.headers.getSetCookie().find((c) => c.startsWith(`${SESSION_COOKIE}=`));
+  }
+
+  it("forwards the refreshed session cookie after updateAge", async () => {
+    const a = await createSignedInUser(db, "owner@example.com");
+    const session = await db.session.findFirstOrThrow({
+      where: { userId: a.userId },
+      orderBy: { createdAt: "desc" },
+    });
+    await db.session.update({
+      where: { id: session.id },
+      data: { expiresAt: new Date(Date.now() + 5 * DAY_MS) },
+    });
+
+    const res = await apiRequest(getMe, "/me", { cookie: a.cookie });
+    expect(res.status).toBe(200);
+    const cookie = sessionSetCookie(res);
+    expect(cookie).toMatch(/HttpOnly/i);
+    expect(cookie).toMatch(/Max-Age=604800/);
+    const refreshed = await db.session.findUniqueOrThrow({ where: { id: session.id } });
+    expect(Math.abs(refreshed.expiresAt.getTime() - (Date.now() + 7 * DAY_MS))).toBeLessThan(
+      60_000,
+    );
+  });
+
+  it("sets no cookie for a fresh session", async () => {
+    const a = await createSignedInUser(db, "owner@example.com");
+    const res = await apiRequest(getMe, "/me", { cookie: a.cookie });
+    expect(res.status).toBe(200);
+    expect(res.headers.getSetCookie()).toEqual([]);
+  });
+
+  it("forwards the cleared cookie with the 401 for an expired session", async () => {
+    const a = await createSignedInUser(db, "owner@example.com");
+    await db.session.updateMany({ data: { expiresAt: new Date(Date.now() - 60_000) } });
+    const res = await apiRequest(getMe, "/me", { cookie: a.cookie });
+    expect(res.status).toBe(401);
+    expect(sessionSetCookie(res)).toMatch(/Max-Age=0/i);
+  });
+});
+
+describe("GET /api/v1/ready", () => {
+  it("returns 200 when the test database answers", async () => {
+    const res = await apiRequest(getReady, "/ready");
+    expect(res.status).toBe(200);
+    expectCommonHeaders(res);
+    expect(await res.json()).toEqual({ data: { status: "ready" } });
+  });
+});

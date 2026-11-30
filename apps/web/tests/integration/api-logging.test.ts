@@ -1,0 +1,175 @@
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PrismaPg } from "@prisma/adapter-pg";
+import { GET as getMe } from "@/app/api/v1/me/route";
+import { GET as getWorkspace } from "@/app/api/v1/workspaces/[id]/route";
+import { GET as listWorkspaces } from "@/app/api/v1/workspaces/route";
+import { PrismaClient } from "@/generated/prisma/client";
+import { apiHandler } from "@/lib/api/handler";
+import { getAuth } from "@/lib/auth";
+import { getDb } from "@/lib/db";
+import { checkReadiness } from "@/lib/readiness";
+import { uuidv7 } from "@/lib/uuidv7";
+import { apiRequest } from "../setup/api-request";
+import { SESSION_COOKIE } from "../setup/auth-request";
+import { type CapturedLogs, captureLogs, type LogLine } from "../setup/logs";
+import { resetTestDatabase } from "../setup/reset-db";
+import { createSignedInUser, PASSWORD, type TestUser } from "../setup/users";
+
+const db = getDb();
+const EMAIL = "owner@example.com";
+const NAME = "Secret Owner Name";
+const FAILURE_TEXT = `failure for ${EMAIL} at postgresql://leak:leakpass@leak-host.invalid/db`;
+
+let logs: CapturedLogs;
+let user: TestUser;
+
+beforeEach(async () => {
+  await resetTestDatabase(db);
+  user = await createSignedInUser(db, EMAIL, NAME);
+  logs = captureLogs();
+});
+
+afterEach(() => {
+  logs.restore();
+  vi.restoreAllMocks();
+});
+
+afterAll(async () => {
+  await db.$disconnect();
+});
+
+function sensitiveValues(): string[] {
+  const token = user.cookie.slice(SESSION_COOKIE.length + 1);
+  return [
+    PASSWORD,
+    EMAIL,
+    NAME,
+    token,
+    decodeURIComponent(token).split(".")[0]!,
+    process.env.BETTER_AUTH_SECRET!,
+    "198.51.100.",
+    "leakpass",
+    "leak-host",
+    "failure for",
+    "\n    at ",
+  ];
+}
+
+async function expectNoSensitiveOutput(responses: Response[]): Promise<void> {
+  const bodies = await Promise.all(responses.map((res) => res.clone().text()));
+  const output = [logs.text(), ...bodies].join("\n");
+  for (const value of sensitiveValues()) {
+    expect(output).not.toContain(value);
+  }
+  for (const line of logs.lines()) {
+    expect(line).not.toHaveProperty("err");
+    expect(line).not.toHaveProperty("stack");
+  }
+}
+
+function linesFor(requestId: string): LogLine[] {
+  return logs.lines().filter((line) => line.requestId === requestId);
+}
+
+describe("API logs", () => {
+  it("contain no sensitive values for successful and rejected requests", async () => {
+    const forged = uuidv7();
+    const responses = [
+      await apiRequest(getMe, "/me", { cookie: user.cookie }),
+      await apiRequest(listWorkspaces, "/workspaces", { cookie: user.cookie }),
+      await apiRequest(getWorkspace, `/workspaces/${forged}`, {
+        cookie: user.cookie,
+        params: { id: forged },
+      }),
+      await apiRequest(getMe, "/me"),
+    ];
+    expect(responses.map((res) => res.status)).toEqual([200, 200, 404, 401]);
+    await expectNoSensitiveOutput(responses.slice(2));
+
+    for (const res of responses) {
+      const requestId = res.headers.get("x-request-id")!;
+      const lines = linesFor(requestId);
+      expect(lines.filter((line) => line.event === "api.request")).toHaveLength(1);
+    }
+    const meLine = linesFor(responses[0]!.headers.get("x-request-id")!)[0]!;
+    expect(meLine).toMatchObject({ userId: user.userId, route: "/api/v1/me", status: 200 });
+    expect(Object.keys(meLine).sort()).toEqual(
+      [
+        "durationMs",
+        "event",
+        "level",
+        "method",
+        "msg",
+        "requestId",
+        "route",
+        "status",
+        "time",
+        "userId",
+      ].sort(),
+    );
+  });
+
+  it("contain no sensitive values when the session read fails", async () => {
+    vi.spyOn(getAuth().api, "getSession").mockRejectedValue(new Error(FAILURE_TEXT));
+    const res = await apiRequest(getMe, "/me", { cookie: user.cookie });
+    expect(res.status).toBe(500);
+    expect((await res.clone().json()).error.code).toBe("INTERNAL_ERROR");
+    await expectNoSensitiveOutput([res]);
+    const lines = linesFor(res.headers.get("x-request-id")!);
+    expect(lines.map((line) => line.event)).toEqual(["api.unhandled_error", "api.request"]);
+    expect(lines[0]).toMatchObject({ error: { name: "Error" } });
+  });
+
+  it("contain no sensitive values when the setup repair fails", async () => {
+    await db.userPreferences.deleteMany({ where: { userId: user.userId } });
+    vi.spyOn(db, "$transaction").mockRejectedValue(new Error(FAILURE_TEXT));
+    const res = await apiRequest(getMe, "/me", { cookie: user.cookie });
+    expect(res.status).toBe(500);
+    await expectNoSensitiveOutput([res]);
+    const lines = linesFor(res.headers.get("x-request-id")!);
+    expect(lines.every((line) => line.userId === undefined || line.userId === user.userId)).toBe(
+      true,
+    );
+  });
+
+  it("contain no sensitive values when a query fails", async () => {
+    const failing = apiHandler({
+      route: "/test/failing-query",
+      auth: true,
+      async handle() {
+        await Promise.reject(new Error(FAILURE_TEXT));
+        return { data: null };
+      },
+    });
+    const res = await apiRequest(failing, "/failing", { cookie: user.cookie });
+    expect(res.status).toBe(500);
+    await expectNoSensitiveOutput([res]);
+    const lines = linesFor(res.headers.get("x-request-id")!);
+    expect(lines).toHaveLength(2);
+    expect(lines.every((line) => line.userId === user.userId)).toBe(true);
+  });
+});
+
+describe("readiness against a real and an unreachable database", () => {
+  it("is true for the test database", async () => {
+    expect(await checkReadiness(db)).toBe(true);
+  });
+
+  it("is false within the time limit for an unreachable database, and logs no address", async () => {
+    const unreachable = new PrismaClient({
+      adapter: new PrismaPg({ connectionString: "postgresql://u:secretpw@127.0.0.1:1/x_test" }),
+    });
+    try {
+      const start = performance.now();
+      expect(await checkReadiness(unreachable)).toBe(false);
+      expect(performance.now() - start).toBeLessThan(2_500);
+      const text = logs.text();
+      expect(text).toContain("readiness_failed");
+      for (const value of ["secretpw", "127.0.0.1", "u:", "x_test"]) {
+        expect(text).not.toContain(value);
+      }
+    } finally {
+      await unreachable.$disconnect();
+    }
+  });
+});
