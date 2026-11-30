@@ -34,7 +34,7 @@ These rules apply to all agents that change this repository. Read them before yo
 - Do not write passwords, tokens, cookies or secrets to logs.
 - Do not upload local paths, source code, AI prompts or credentials without explicit user consent.
 - Do not change the rate limits, the Origin and CSRF settings, the registration allowlist, the password length or the session cookie cache in `apps/web/src/lib/auth.ts` without approval. Read `docs/security.md` first.
-- Do not enable a Better Auth endpoint without approval. When you upgrade Better Auth, update `ENABLED_AUTH_PATHS` and `DISABLED_AUTH_PATHS` in `apps/web/src/lib/auth.ts`.
+- Do not enable a Better Auth endpoint without approval. When you upgrade Better Auth, update `ENABLED_AUTH_ROUTES` and `DISABLED_AUTH_PATHS` in `apps/web/src/lib/auth.ts`.
 
 ## Quality
 

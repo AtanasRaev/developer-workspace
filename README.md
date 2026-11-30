@@ -75,11 +75,14 @@ The database setup (Neon branches, `.env`, migrations) is in [docs/database.md](
 
 Authentication needs these variables in `apps/web/.env`. `apps/web/.env.example` shows the format.
 
-| Variable                | Value                                                                                        |
-| ----------------------- | -------------------------------------------------------------------------------------------- |
-| `BETTER_AUTH_SECRET`    | Random secret with at least 32 characters. Do not commit it.                                 |
-| `BETTER_AUTH_URL`       | Origin of the app, for example `http://localhost:3000`. Do not add a path.                   |
-| `SIGNUP_ALLOWED_EMAILS` | Comma-separated email addresses that can register. An empty value rejects all registrations. |
+| Variable                | Value                                                                                          |
+| ----------------------- | ---------------------------------------------------------------------------------------------- |
+| `BETTER_AUTH_SECRET`    | Random secret with at least 32 characters. Do not commit it.                                   |
+| `BETTER_AUTH_URL`       | Origin of the app, for example `http://localhost:3000`. Do not add a path.                     |
+| `SIGNUP_ALLOWED_EMAILS` | Comma-separated email addresses that can register. An empty value rejects all registrations.   |
+| `AUTH_TRUSTED_PROXY`    | Optional. The proxy that sets the client IP for the rate limits: `none` (default) or `vercel`. |
+
+Leave `AUTH_TRUSTED_PROXY` empty for local development and for each host that is not Vercel. Then all clients share one rate-limit counter for each path. Set `vercel` only on Vercel. Other values stop authentication at startup.
 
 To make a value for `BETTER_AUTH_SECRET`, run this command:
 
@@ -132,7 +135,7 @@ Other packages (for example `packages/contracts` and `apps/cli`) are added when 
 | Advisory GHSA-g3hv-75wg-m249 (moderate) | `pnpm audit` reports `minimatch@10.2.6` through `shadcn → ts-morph → @ts-morph/common`. This path is in development tooling only. The application does not use it at runtime.                                                                       | Update `shadcn` when a release uses a fixed `minimatch` (11.0.1 or later). Do not force an override.           |
 | Advisory GHSA-7589-6fvf-x4pw (high)     | `pnpm audit` reports `effect@3.20.0` through `prisma → @prisma/config`. `@prisma/config` pins this exact version. Only the Prisma CLI uses it, to read the project's own `prisma.config.ts`. The runtime client (`@prisma/client`) does not use it. | Update `prisma` when a release uses `effect` 3.22.1 or later. Do not force an override.                        |
 | Young transitive dependencies           | `better-auth@1.7.25` uses `jose@6.2.18` (published 2026-11-18) and, through `better-call`, `set-cookie-parser@3.2.3` (published 2026-11-16). These versions are younger than the 14-day preference. The project does not override them.             | Do not force an override. Update `better-auth` when a new release is available.                                |
-| Authentication limits                   | Registration uses an allowlist without email verification. Rate limits depend on the client IP header. Some error logs are not filtered yet.                                                                                                        | See [docs/security.md](docs/security.md).                                                                      |
+| Authentication limits                   | Registration uses an allowlist without email verification. Without a trusted proxy (`AUTH_TRUSTED_PROXY=none`), all clients share one rate-limit counter for each path. The `vercel` setting is not verified on a deployment yet.                   | See [docs/security.md](docs/security.md). Verify `vercel` in v0.0.7.                                           |
 | Turbopack in restricted sandboxes       | `next build` uses Turbopack. In some sandboxes, Turbopack cannot open its worker ports ("Operation not permitted").                                                                                                                                 | Use `pnpm --filter @devws/web exec next build --webpack` only to diagnose. The default build is the reference. |
 
 ## License

@@ -12,7 +12,7 @@ The main plan put this document in v0.0.7. It starts in v0.0.3 because v0.0.3 im
 | Sign-in methods | Email and password only (`emailAndPassword`). No social providers. No magic links.           |
 | Password hash   | scrypt (Better Auth default). `Account.password` holds the hash.                             |
 | Password length | 15 to 128 characters (`minPasswordLength: 15`, `maxPasswordLength: 128`)                     |
-| Route           | `apps/web/src/app/api/auth/[...all]/route.ts` sends `GET` and `POST` requests to Better Auth |
+| Route           | `apps/web/src/app/api/auth/[...all]/route.ts` sends `GET` and `POST` requests to the handler |
 
 The password length follows the single-factor password rules of NIST SP 800-63B revision 4. A password with 14 characters gets `400 PASSWORD_TOO_SHORT`. A password with 129 characters gets `400 PASSWORD_TOO_LONG`.
 
@@ -20,20 +20,29 @@ A wrong password and an unknown email get the same response: `401 INVALID_EMAIL_
 
 ## Enabled endpoints (Implemented, v0.0.3)
 
-Only these four Better Auth endpoints are enabled (`ENABLED_AUTH_PATHS` in `apps/web/src/lib/auth.ts`):
+Only these four Better Auth endpoints are enabled (`ENABLED_AUTH_ROUTES` in `apps/web/src/lib/auth.ts`):
 
-| Endpoint                      | Purpose                  |
-| ----------------------------- | ------------------------ |
-| `POST /sign-up/email`         | Registration             |
-| `POST /sign-in/email`         | Sign-in                  |
-| `POST /sign-out`              | Sign-out                 |
-| `GET` and `POST /get-session` | Read the current session |
+| Endpoint              | Purpose                  |
+| --------------------- | ------------------------ |
+| `POST /sign-up/email` | Registration             |
+| `POST /sign-in/email` | Sign-in                  |
+| `POST /sign-out`      | Sign-out                 |
+| `GET /get-session`    | Read the current session |
 
-- All 26 other endpoints of Better Auth 1.7.25 return `404` (`DISABLED_AUTH_PATHS`). The static paths are in the Better Auth option `disabledPaths`. Better Auth compares `disabledPaths` with the exact path only. Thus a guard around the handler stops the two parameterized paths (`/callback/:id` and `/reset-password/:token`) before Better Auth runs.
-- A disabled endpoint returns `404` before the rate limiter. It does not write a `RateLimit` row.
-- `/get-session` accepts `GET` and `POST` (Better Auth design). It does not change user data. But it can write to the `Session` table: it extends the expiry of a session (see "Sessions") and it deletes an expired session. A `POST` request with a cookie must have a trusted `Origin` (see "Origin and CSRF checks").
-- `apps/web/tests/unit/auth-endpoints.test.ts` compares the Better Auth router with the two lists. The test fails when a Better Auth upgrade adds an endpoint that is in neither list.
-- `apps/web/tests/integration/auth-endpoints.test.ts` makes sure that the disabled endpoints return `404` and write no `RateLimit` row.
+The handler checks each request before Better Auth runs (`rejectUnlistedAuthRequest`):
+
+| Request                                                                   | Response                              |
+| ------------------------------------------------------------------------- | ------------------------------------- |
+| Path and method are in the table above                                    | Sent to Better Auth                   |
+| Path is in the table, but the method is not (for example `GET /sign-out`) | `405 Method Not Allowed` with `Allow` |
+| All other paths: disabled endpoints, unknown paths, different spellings   | `404 Not Found`                       |
+
+- The path must be exactly the same as in the table. A trailing `/`, upper case, percent-encoded characters or `//` give `404`. A query string is permitted.
+- A request that gets `404` or `405` from this check does not go to Better Auth. Thus it does not go through the rate limiter, and it does not write a `RateLimit` row. The server does not log these requests.
+- All 26 other endpoints of Better Auth 1.7.25 are in `DISABLED_AUTH_PATHS`. The static paths are also in the Better Auth option `disabledPaths`. This is a second check.
+- `/get-session` accepts `GET` and `POST` in Better Auth. But Better Auth 1.7.25 rejects `POST` with `405 METHOD_NOT_ALLOWED_DEFER_SESSION_REQUIRED` when `session.deferSessionRefresh` is off. Thus only `GET` is enabled. `GET /get-session` does not change user data. But it can write to the `Session` table: it extends the expiry of a session (see "Sessions") and it deletes an expired session.
+- `apps/web/tests/unit/auth-endpoints.test.ts` compares the Better Auth router with the two lists. The test fails when a Better Auth upgrade adds an endpoint that is in neither list. It also makes sure that each enabled method is a method of the Better Auth endpoint.
+- `apps/web/tests/integration/auth-endpoints.test.ts` makes sure that disabled endpoints and 40 different unknown paths return `404`, that wrong methods return `405`, and that these requests write no `RateLimit` row.
 
 ## Sessions (Implemented, v0.0.3)
 
@@ -92,20 +101,15 @@ Two concurrent sign-up requests for the same listed email: one request creates t
 
 Better Auth selects the rule for each request from the path only (not from the method). The order is: the default rule (`window: 60`, `max: 30`), then the built-in special rules of Better Auth, then `customRules` (exact path). The last rule that matches is used.
 
-| Path (after `/api/auth`)                                                                                                      | Rule source                  | Limit                     |
-| ----------------------------------------------------------------------------------------------------------------------------- | ---------------------------- | ------------------------- |
-| `/sign-in/email`                                                                                                              | `customRules`                | 5 requests in 60 seconds  |
-| `/sign-up/email`                                                                                                              | `customRules`                | 3 requests in 60 seconds  |
-| `/sign-out`, `/get-session`                                                                                                   | Default rule                 | 30 requests in 60 seconds |
-| Disabled endpoints (see "Enabled endpoints")                                                                                  | None. `404` before the limit | Not counted               |
-| Unknown paths that start with `/sign-in`, `/sign-up`, `/change-password` or `/change-email` (for example `/sign-in/x`)        | Better Auth special rule     | 3 requests in 10 seconds  |
-| Unknown paths that start with `/forget-password`, and `/email-otp/send-verification-otp`, `/email-otp/request-password-reset` | Better Auth special rule     | 3 requests in 60 seconds  |
-| All other unknown paths                                                                                                       | Default rule                 | 30 requests in 60 seconds |
-
-Unknown paths go through the rate limiter first. Then the router returns `404`. A request with a wrong method to an enabled path (for example `GET /sign-out`) also goes through the rate limiter of that path, then gets `404`.
+| Path (after `/api/auth`)                                     | Rule source                           | Limit                     |
+| ------------------------------------------------------------ | ------------------------------------- | ------------------------- |
+| `/sign-in/email`                                             | `customRules`                         | 5 requests in 60 seconds  |
+| `/sign-up/email`                                             | `customRules`                         | 3 requests in 60 seconds  |
+| `/sign-out`, `/get-session`                                  | Default rule                          | 30 requests in 60 seconds |
+| All other paths, and wrong methods (see "Enabled endpoints") | None. `404` or `405` before the limit | Not counted               |
 
 - The counters are in the database (`RateLimit` table, `storage: "database"`). All server instances use the same counters.
-- Each counter is for one client IP and one path. The key is `<ip>|<path>`.
+- Each counter is for one client IP and one path. The key is `<ip>|<path>`. When the server has no trusted client IP, the key is `no-trusted-ip|<path>` (see "Client IP").
 - Each request counts. Successful requests and rejected requests (for example `403 SIGNUP_NOT_ALLOWED`) count too.
 - When a client is over the limit, the server returns `429` with the header `X-Retry-After` (seconds).
 - The window starts again 60 seconds after the last permitted request. Requests that get `429` do not move the window.
@@ -113,32 +117,44 @@ Unknown paths go through the rate limiter first. Then the router returns `404`. 
 
 **Concurrency:** one guarded `UPDATE` decides if a request is permitted. The integration test sends 20 concurrent sign-in requests from one IP, five times. Each time, exactly 5 requests are permitted.
 
-**Risk:** the first request for a key inserts a row. After that, each counted request for the key uses an interactive database transaction. A large burst of requests can use all connections in the pool. Prisma then cannot start the transaction in time and stops the request with `P2028`.
+**Risk:** the first request for a key inserts a row. After that, each counted request for the key uses an interactive database transaction. A large burst of requests to the enabled endpoints can use all connections in the pool. Prisma then cannot start the transaction in time and stops the request with `P2028`. The server then returns the generic `500` response (see "Logging"). Unknown paths no longer add rows or transactions. Mitigation: Vercel Deployment Protection (Planned, v0.0.7).
 
-**Risk:** a request to an unknown path also writes a `RateLimit` row (one row for each IP and path) before the router returns `404`. Thus requests to many different unknown paths add rows and transactions. Better Auth deletes old rows only when a counter starts a new window. Mitigation: Vercel Deployment Protection (Planned, v0.0.7). A path filter before Better Auth is possible later (not planned for a version yet).
+### Client IP (Implemented, v0.0.3)
 
-### Client IP
+Better Auth reads the client IP only from the internal header `x-devws-client-ip` (`advanced.ipAddress.ipAddressHeaders`). The handler removes this header from each incoming request. Then it sets the header only from a trusted proxy (`withTrustedClientIp` in `apps/web/src/lib/auth.ts`). Better Auth does not read `X-Forwarded-For`, `X-Real-IP` or other headers for the client IP.
 
-- Better Auth reads the client IP only from an `X-Forwarded-For` header with one value. No `trustedProxies` are set.
-- A proxy in front of the application must replace this header with the real client IP. Vercel does this. Verify this behavior in v0.0.7.
-- **Risk:** do not expose `next start` directly without a proxy. Next.js sets `X-Forwarded-For` only when the request does not have the header. Thus a client can send a different single value in each request. Each value gets a new counter, and the limits have no effect.
-- When the header has more than one value, or when there is no header:
-  - In development and test, Better Auth uses `127.0.0.1`.
-  - In production, Better Auth uses one shared counter per path (`no-trusted-ip`). **Risk:** all such clients share one limit. One client can lock out all other such clients.
+The variable `AUTH_TRUSTED_PROXY` sets the trusted proxy. Validation rejects all other values, and authentication does not start.
+
+| `AUTH_TRUSTED_PROXY`               | Client IP for the rate limits                                                                          |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| Not set, empty or `none` (default) | None. All clients share one counter for each path.                                                     |
+| `vercel`                           | The `X-Forwarded-For` value. It must be one valid IP. Other values give no client IP (shared counter). |
+
+- With no client IP, Better Auth uses the key `no-trusted-ip` in production. In development and test it uses `127.0.0.1`. Both are one shared counter for each path. A test against `next start` confirmed the production key.
+- **Risk:** with the shared counter, one client can use the limit of all clients. For example, 5 failed sign-ins in 60 seconds stop all sign-ins for 60 seconds. This is intentional: a shared limit is safe, a limit that a client can change is not.
+- Do not use the Better Auth option `disableIpTracking`. When it is on and there is no client IP, Better Auth skips the rate limit (`better-auth/dist/api/rate-limiter/index.mjs`).
+- `vercel`: the Vercel documentation (https://vercel.com/docs/headers/request-headers) says that Vercel overwrites `X-Forwarded-For` and does not forward external IPs, to prevent IP spoofing. **Not verified yet** on a deployment. Verify it in v0.0.7. Do not set `vercel` on other hosts: there a client can send any value in `X-Forwarded-For`. Vercel Trusted Proxy (Enterprise) changes this header. The project does not use it.
+- Better Auth also writes the client IP to `Session.ipAddress`. With `none`, the value is empty in production.
+- `apps/web/tests/integration/auth-client-ip.test.ts` covers both values. With `none`, it sends 6 failed sign-ins and changes `X-Forwarded-For`, `X-Real-IP`, `X-Vercel-Forwarded-For`, `CF-Connecting-IP`, `True-Client-IP`, `Fastly-Client-IP`, `X-Client-IP`, `Forwarded` and `x-devws-client-ip` in each request. The 6th request gets `429`.
+- The other integration tests use `vercel` (`apps/web/tests/setup/integration.ts`), because they need one counter for each test IP.
 - Self-hosting behind a proxy that adds values to `X-Forwarded-For` needs `trustedProxies` (Planned, v0.8).
 
 ## Logging (Implemented, v0.0.3)
 
+Rule: authentication logs contain only fixed messages, status numbers, error class names and error codes. They do not contain request data (URLs, emails, passwords, tokens, cookies, headers), error messages or stacks.
+
 - Better Auth logs go through `safeAuthLog` in `apps/web/src/lib/auth.ts`. The log level is `warn`. Debug and info messages are not written.
-- The filter replaces email addresses in the message with `[email]`. It reduces each extra argument to the error name and code. It does not write error messages, stacks or data of these arguments.
-- API errors go through `logAuthApiError`. Client errors (4xx) are warnings. Server errors and unexpected errors are errors.
-- A failed sign-in writes `Invalid password` or `User not found`. The email is not in the log. The server logs can show the difference between the two cases. The response to the client does not show the difference.
+- `safeAuthLog` writes a message only when it is in a list of fixed Better Auth messages (`FIXED_LOG_MESSAGES`). For the messages `Invalid <label>: <value>` (for example `Invalid callbackURL: <URL>`), it writes only `Invalid <label>`. It writes all other messages as `Unlisted log message`.
+- `safeAuthLog` reduces each extra argument to the error class name and the error code. A name or a code with another format (for example with `-`, `@` or lower case in a code) is not written.
+- Each response with a status of 400 or more is logged as `API error <status>`, with the error code from the JSON body when the code has a safe format. Client errors (4xx) are warnings. Server errors (5xx) are errors.
+- Unexpected errors (for example a database error): Better Auth throws them out of the handler (`onAPIError: { throw: true }`). The handler logs `Unexpected error` with the class name and the code only. The response is `500` with the fixed body `{"code":"INTERNAL_SERVER_ERROR","message":"Internal server error."}`. Better Auth `5xx` responses get the same fixed body.
+- Without `throw: true`, `better-call` (a Better Auth dependency) writes `# SERVER_ERROR` and the full error to the console. An error in the rate limiter went to the Next.js error log with the message and the stack. The handler now stops both.
+- A failed sign-in writes `Invalid password` or `User not found`. The server logs can show the difference between the two cases. The response to the client does not show the difference.
 - A failed personal workspace bootstrap writes one fixed message with the error code only.
 - Telemetry is off (`telemetry: { enabled: false }`).
+- `apps/web/tests/integration/auth-logging.test.ts` captures `console`, `stdout` and `stderr`. It makes sure that a callback URL with a synthetic token, and forced database errors in an endpoint and in the rate limiter, write no token, URL, email, password, error message or stack.
 
-**Known gap:** Better Auth error messages can contain text from the request, for example `Invalid origin: <value>`. The filter removes email addresses, but it does not remove line breaks (CR and LF). Thus an attacker can add false lines to the log. Fix: pino JSON logs encode these characters (Planned, v0.0.4).
-
-**Known gap:** for an unexpected error, `better-call` (a Better Auth dependency) writes `# SERVER_ERROR` and the full error to the console. The filter does not stop this output. Fix: pino redaction (Planned, v0.0.4).
+**Limit:** a Better Auth upgrade can add or change messages. Changed messages are written as `Unlisted log message` until the list is updated.
 
 ## Secrets (Implemented, v0.0.3)
 
@@ -169,13 +185,13 @@ The integration tests use only a separate test database and a test-only role (`d
 
 ## Planned
 
-| Item                                                                           | Version |
-| ------------------------------------------------------------------------------ | ------- |
-| pino logger with redaction and JSON encoding of log text                       | v0.0.4  |
-| `requireAuth()` runs the personal workspace bootstrap when records are missing | v0.0.4  |
-| Content Security Policy and output encoding in the user interface              | v0.0.5  |
-| Vercel Deployment Protection, `X-Forwarded-For` check on Vercel                | v0.0.7  |
-| Invitations                                                                    | v0.4    |
-| Email verification and password recovery                                       | v0.8    |
-| `trustedProxies` for self-hosting                                              | v0.8    |
-| Runtime database role with minimum permissions                                 | v0.8    |
+| Item                                                                                               | Version |
+| -------------------------------------------------------------------------------------------------- | ------- |
+| pino logger for the authentication logs (same rules as above)                                      | v0.0.4  |
+| `requireAuth()` runs the personal workspace bootstrap when records are missing                     | v0.0.4  |
+| Content Security Policy and output encoding in the user interface                                  | v0.0.5  |
+| Vercel Deployment Protection, check of `X-Forwarded-For` and `AUTH_TRUSTED_PROXY=vercel` on Vercel | v0.0.7  |
+| Invitations                                                                                        | v0.4    |
+| Email verification and password recovery                                                           | v0.8    |
+| `trustedProxies` for self-hosting                                                                  | v0.8    |
+| Runtime database role with minimum permissions                                                     | v0.8    |
