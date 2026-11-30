@@ -30,10 +30,26 @@ describe("database foundation", () => {
     expect(row?.name).toMatch(/_test$/);
   });
 
-  it("has the initial migration applied", async () => {
+  it("has all migrations applied", async () => {
     const rows = await db.$queryRaw<{ migration_name: string }[]>`
       SELECT migration_name FROM "_prisma_migrations" WHERE finished_at IS NOT NULL`;
-    expect(rows.map((r) => r.migration_name)).toContain("20261130170000_init");
+    const names = rows.map((r) => r.migration_name);
+    expect(names).toContain("20261130170000_init");
+    expect(names).toContain("20261130200000_auth");
+  });
+
+  it("has the authentication tables with uuid identifiers", async () => {
+    const rows = await db.$queryRaw<{ table_name: string; data_type: string }[]>`
+      SELECT table_name, data_type FROM information_schema.columns
+      WHERE table_schema = 'public' AND column_name = 'id'
+        AND table_name IN ('Session', 'Account', 'Verification', 'RateLimit')
+      ORDER BY table_name`;
+    expect(rows).toEqual([
+      { table_name: "Account", data_type: "uuid" },
+      { table_name: "RateLimit", data_type: "uuid" },
+      { table_name: "Session", data_type: "uuid" },
+      { table_name: "Verification", data_type: "uuid" },
+    ]);
   });
 
   it("generates UUIDv7 identifiers", async () => {
@@ -97,12 +113,35 @@ describe("database foundation", () => {
   });
 
   it("stores timestamps as timestamptz", async () => {
-    const rows = await db.$queryRaw<{ column_name: string; data_type: string }[]>`
-      SELECT column_name, data_type FROM information_schema.columns
-      WHERE table_schema = 'public' AND column_name IN ('createdAt', 'updatedAt')`;
-    expect(rows.length).toBeGreaterThan(0);
+    const rows = await db.$queryRaw<
+      { table_name: string; column_name: string; data_type: string }[]
+    >`
+      SELECT table_name, column_name, data_type FROM information_schema.columns
+      WHERE table_schema = 'public'
+        AND (column_name IN ('createdAt', 'updatedAt') OR column_name LIKE '%ExpiresAt'
+          OR column_name = 'expiresAt')`;
+    const columns = rows.map((r) => `${r.table_name}.${r.column_name}`);
+    expect(columns).toEqual(
+      expect.arrayContaining([
+        "User.createdAt",
+        "Session.expiresAt",
+        "Session.updatedAt",
+        "Account.accessTokenExpiresAt",
+        "Account.refreshTokenExpiresAt",
+        "Account.createdAt",
+        "Verification.expiresAt",
+        "Verification.updatedAt",
+      ]),
+    );
     for (const row of rows) {
       expect(row.data_type).toBe("timestamp with time zone");
     }
+  });
+
+  it("stores RateLimit.lastRequest as epoch milliseconds in bigint", async () => {
+    const [row] = await db.$queryRaw<{ data_type: string }[]>`
+      SELECT data_type FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'RateLimit' AND column_name = 'lastRequest'`;
+    expect(row?.data_type).toBe("bigint");
   });
 });

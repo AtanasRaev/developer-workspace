@@ -5,5 +5,5 @@ import { assertConnectedToTestDatabase } from "../../prisma/db-target-guard";
 export async function resetTestDatabase(db: PrismaClient): Promise<void> {
   const [row] = await db.$queryRaw<{ name: string }[]>`SELECT current_database() AS name`;
   assertConnectedToTestDatabase(row?.name ?? "");
-  await db.$executeRaw`TRUNCATE TABLE "WorkspaceMember", "Workspace", "UserPreferences", "User" CASCADE`;
+  await db.$executeRaw`TRUNCATE TABLE "Session", "Account", "Verification", "RateLimit", "WorkspaceMember", "Workspace", "UserPreferences", "User" CASCADE`;
 }
