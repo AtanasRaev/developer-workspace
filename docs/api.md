@@ -1,0 +1,206 @@
+# API
+
+This document describes the REST API under `/api/v1`. All clients (web app, CLI, agents) use this API. The authentication endpoints under `/api/auth` are described in [docs/security.md](security.md).
+
+The main plan put this document in v0.0.7. It starts in v0.0.4 because v0.0.4 implements the API foundation.
+
+## Code locations (Implemented, v0.0.4)
+
+| Item                                                  | Location                                           |
+| ----------------------------------------------------- | -------------------------------------------------- |
+| Route files                                           | `apps/web/src/app/api/v1/**/route.ts`              |
+| Handler factory (`apiHandler`)                        | `apps/web/src/lib/api/handler.ts`                  |
+| Error responses (`ApiError`, `errorResponse`)         | `apps/web/src/lib/api/errors.ts`                   |
+| Pagination cursor                                     | `apps/web/src/lib/api/cursor.ts`                   |
+| Request context and request ID                        | `apps/web/src/lib/request-context.ts`              |
+| Readiness check                                       | `apps/web/src/lib/readiness.ts`                    |
+| Authentication and workspace authorization            | `apps/web/src/modules/workspaces/authorization.ts` |
+| Workspace queries                                     | `apps/web/src/modules/workspaces/queries.ts`       |
+| Current user                                          | `apps/web/src/modules/identity/me.ts`              |
+| Shared schemas, error codes, OpenAPI document builder | `packages/contracts` (package `@devws/contracts`)  |
+
+The route files contain no business logic. They call functions in `apps/web/src/modules/`. Future clients and routes use the same functions.
+
+## Routes (Implemented, v0.0.4)
+
+All routes use the method `GET`.
+
+| Path                      | Authentication | Success response (`200`)                                   | Error responses                                                 |
+| ------------------------- | -------------- | ---------------------------------------------------------- | --------------------------------------------------------------- |
+| `/api/v1/health`          | No             | `{ "data": { "status": "ok" } }`                           | None                                                            |
+| `/api/v1/ready`           | No             | `{ "data": { "status": "ready" } }`                        | `503 SERVICE_UNAVAILABLE`                                       |
+| `/api/v1/me`              | Yes            | `{ "data": { "user": {...}, "preferences": {...} } }`      | `401 UNAUTHENTICATED`, `500 INTERNAL_ERROR`                     |
+| `/api/v1/workspaces`      | Yes            | `{ "data": [ ... ], "pagination": { "nextCursor": ... } }` | `401`, `400 VALIDATION_ERROR`, `500`                            |
+| `/api/v1/workspaces/{id}` | Yes            | `{ "data": { ... } }`                                      | `401`, `400 VALIDATION_ERROR`, `404 WORKSPACE_NOT_FOUND`, `500` |
+| `/api/v1/openapi.json`    | No             | The OpenAPI 3.1 document (not in the `data` envelope)      | None                                                            |
+
+Response fields:
+
+- `/api/v1/me`: `user` has `id`, `name`, `email`, `image` (or `null`) and `createdAt`. `preferences` has `timezone` and `currency`. The response does not contain the session or the session token.
+- `/api/v1/workspaces`: each item has `id`, `name`, `slug`, `type` (`PERSONAL` or `TEAM`), `role` (`OWNER`, `ADMIN`, `MEMBER` or `VIEWER`) and `createdAt`. The list contains only the workspaces in which the caller is a member.
+- `/api/v1/workspaces/{id}`: the same fields as a list item, and `ownerId`.
+- Times are ISO 8601 strings in UTC.
+- The handler validates each `data` value against its schema in `@devws/contracts`. It removes keys that are not in the schema. A value that does not agree with the schema gives `500 INTERNAL_ERROR`.
+
+## Envelopes (Implemented, v0.0.4)
+
+Success:
+
+```json
+{ "data": {} }
+```
+
+A list response also has `pagination`:
+
+```json
+{ "data": [], "pagination": { "nextCursor": null } }
+```
+
+Error:
+
+```json
+{
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "The request is not valid.",
+    "requestId": "0194f1d2-7c3a-7b4e-9a51-3f2a1c0d9e8b",
+    "details": [{ "path": ["id"], "code": "invalid_format" }]
+  }
+}
+```
+
+- `message` is a fixed text for each code (`ERROR_MESSAGES` in `@devws/contracts`). It never contains text from the request.
+- `requestId` is the same value as the `x-request-id` response header.
+- `details` is only on `VALIDATION_ERROR`. Each item has the path and the issue code only. It never contains the input value.
+- An error response never contains a stack, SQL, a connection string, a host name or configuration values.
+
+## Error codes (Implemented, v0.0.4)
+
+| Code                  | HTTP status | Use in v0.0.4                                                               |
+| --------------------- | ----------- | --------------------------------------------------------------------------- |
+| `VALIDATION_ERROR`    | 400         | Path parameter or query is not valid                                        |
+| `UNAUTHENTICATED`     | 401         | No session, a changed (tampered) session, an expired session, or signed out |
+| `FORBIDDEN`           | 403         | Member without an allowed role (`requireWorkspaceRole`)                     |
+| `WORKSPACE_NOT_FOUND` | 404         | Workspace does not exist, or the caller is not a member                     |
+| `NOT_FOUND`           | 404         | No producer in v0.0.4                                                       |
+| `CONFLICT`            | 409         | No producer in v0.0.4                                                       |
+| `RATE_LIMITED`        | 429         | No producer in v0.0.4. `/api/v1` has no rate limits.                        |
+| `INTERNAL_ERROR`      | 500         | Unknown error                                                               |
+| `SERVICE_UNAVAILABLE` | 503         | Readiness check failed                                                      |
+
+The codes come from `ErrorCode` and `ERROR_STATUS` in `@devws/contracts`.
+
+## Order of checks (Implemented, v0.0.4)
+
+The handler does these steps in this order:
+
+1. It makes the request context with the request ID.
+2. On routes with authentication, it checks the session (`401`).
+3. It validates the path parameters and the query (`400`).
+4. It runs the route function. The route function checks the workspace access (`404`, `403`).
+
+Thus a caller without a session gets `401` also when the parameters are not valid. A caller without a session cannot find out which inputs are valid.
+
+## Authentication (Implemented, v0.0.4)
+
+`requireAuth(headers)` returns the `Principal` of the request: `{ userId, authMethod: "session", sessionId }`. The principal never contains the session token. `authMethod` lets v0.2 add API tokens without a change to the routes.
+
+- Better Auth checks the session on the server (`auth.api.getSession`). There is no session cookie cache, so each check reads the database. Sign-out and expiry have an effect immediately.
+- When Better Auth refreshes the session (see "Sessions" in [docs/security.md](security.md)), the handler adds the new `set-cookie` header to the `/api/v1` response. Thus the cookie expiry and the database expiry stay the same.
+- When the session is expired or not valid, Better Auth clears the session cookie. The handler adds this `set-cookie` header to the `401` response too.
+- A missing session or a `401` from Better Auth gives `401 UNAUTHENTICATED`. All other errors give `500 INTERNAL_ERROR`.
+- When the database is not available, a request with a session cookie gets `500` (the session read fails), not `503`. Only `/api/v1/ready` returns `503`.
+
+**Personal workspace repair:** after the session check, `requireAuth` checks with one read-only query if the personal setup of the user is complete (`hasCompletePersonalSetup`). When a record is missing, it runs the idempotent bootstrap (`ensurePersonalWorkspace`). When the repair fails, the request fails with `500` (fail closed). Refer to [docs/database.md](database.md).
+
+## Workspace authorization (Implemented, v0.0.4)
+
+| Function                                                     | Result                                                                                      |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| `requireWorkspaceMember(principal, workspaceId)`             | The membership (`WorkspaceAccess`: `workspaceId`, `userId`, `role`), read from the database |
+| `requireWorkspaceRole(principal, workspaceId, allowedRoles)` | The membership when its role is in `allowedRoles`. Another role gives `403 FORBIDDEN`.      |
+
+- A workspace ID that is not a UUID, a workspace that does not exist, and a workspace in which the caller is not a member give the same `404 WORKSPACE_NOT_FOUND` body. Only `requestId` is different. Thus a caller cannot find out which workspaces exist.
+- On `/api/v1/workspaces/{id}`, the path schema rejects an ID that is not a UUID with `400 VALIDATION_ERROR` before the membership check.
+- A workspace ID from the client is input. It is not authorization. The queries use the `workspaceId` of the returned `WorkspaceAccess`.
+- No v0.0.4 route uses `requireWorkspaceRole`. An integration test covers it with a TEAM workspace that exists only in the test database.
+
+## Pagination (Implemented, v0.0.4)
+
+`GET /api/v1/workspaces` uses cursor pagination.
+
+| Query parameter | Rule                                                                                       |
+| --------------- | ------------------------------------------------------------------------------------------ |
+| `limit`         | Decimal number from 1 to 100. Default: 20 (`DEFAULT_PAGE_LIMIT`, `MAX_PAGE_LIMIT`).        |
+| `cursor`        | The `nextCursor` value of the previous page. The value is opaque. Do not make it yourself. |
+
+- The items are in the order of the workspace ID, from low to high. The IDs are UUIDv7, so this is the order of creation.
+- `pagination.nextCursor` is `null` on the last page.
+- A `limit` that is not valid, and a cursor that the server did not make, give `400 VALIDATION_ERROR`. The details do not contain the cursor value.
+- The server ignores other query parameters.
+
+## Request ID (Implemented, v0.0.4)
+
+- The server accepts an incoming `x-request-id` header only when its value is a UUID. It changes the value to lower case.
+- For all other values, and when the header is missing, the server makes a new UUIDv7. Thus a client cannot put other text into the logs through this header.
+- Each response from the `/api/v1` handler has the header `x-request-id`. Error bodies also have `requestId`.
+- The `/api/auth` route also runs in a request context. Its responses also have `x-request-id`, and its log lines have the same `requestId`.
+- Each log line of a request has the same `requestId`. Concurrent requests do not share a request context (`AsyncLocalStorage`).
+
+## Caching (Implemented, v0.0.4)
+
+Each response from the `/api/v1` handler has `Cache-Control: no-store`. The `/api/auth` route does not add this header.
+
+## Health and readiness (Implemented, v0.0.4)
+
+| Route            | Check                                                                        | Failure                   |
+| ---------------- | ---------------------------------------------------------------------------- | ------------------------- |
+| `/api/v1/health` | The process runs. No database call. No environment variables are read.       | None                      |
+| `/api/v1/ready`  | The database answers `SELECT 1` in 2000 ms or less (`READINESS_TIMEOUT_MS`). | `503 SERVICE_UNAVAILABLE` |
+
+- `/api/v1/health` returns `200` when the database is not available.
+- The readiness check stops after 2000 ms. A database that does not answer cannot stop the request for a longer time.
+- The connection pool stops a new connection after 5000 ms (`connectionTimeoutMillis`, `CONNECTION_TIMEOUT_MS` in `apps/web/src/lib/db.ts`). Thus requests do not wait in the pool without a limit when the database cannot be reached.
+- A missing or invalid `DATABASE_URL` also gives `503`.
+- The `503` body is the generic error envelope. It does not contain the database name, the host, credentials or the error message. The log line has the error class name and the safe code only.
+
+## OpenAPI document (Implemented, v0.0.4)
+
+`GET /api/v1/openapi.json` returns an OpenAPI 3.1 document. `buildOpenApiDocument()` in `@devws/contracts` makes it from the same Zod schemas that the handler uses. It uses the native Zod 4 function `z.toJSONSchema` (target `draft-2020-12`). The paths map is written in `packages/contracts/src/openapi.ts`. The project has no other OpenAPI dependency.
+
+## Contracts package (Implemented, v0.0.4)
+
+`@devws/contracts` (`packages/contracts`) contains the shared Zod schemas, the error codes and the OpenAPI document builder.
+
+- It contains only Zod schemas, types and constants. It contains no server-only code, no database client, no credentials and no Node.js APIs.
+- `apps/web` uses it through `workspace:*`. Next.js compiles it from source (`transpilePackages`).
+- It uses the same `zod` version as `apps/web` (4.6.7). There is only one copy of Zod.
+
+## Responses that do not come from the handler (Implemented, v0.0.4)
+
+Next.js answers some requests before the `/api/v1` handler runs. These responses do not have `x-request-id` or `Cache-Control: no-store`, and they do not use the error envelope:
+
+| Request                                       | Response from Next.js                           |
+| --------------------------------------------- | ----------------------------------------------- |
+| Unknown path under `/api/v1`                  | The Next.js not-found page (`404`, HTML)        |
+| Method other than `GET`, `HEAD` and `OPTIONS` | `405 Method Not Allowed`                        |
+| `OPTIONS`                                     | Automatic response with `Allow`                 |
+| `HEAD`                                        | Next.js runs the `GET` handler without the body |
+
+The project does not add a catch-all route for these cases, because the plan does not require one.
+
+## Authentication endpoint format (Implemented, v0.0.3)
+
+The `/api/auth` endpoints keep the Better Auth body format: `{ "code": "...", "message": "..." }`, without the `error` envelope. Their codes are Better Auth codes (for example `SIGNUP_NOT_ALLOWED`, `INVALID_EMAIL_OR_PASSWORD`). Their generic server error is `500 INTERNAL_SERVER_ERROR`, not `INTERNAL_ERROR`. Refer to [docs/security.md](security.md).
+
+## Request bodies (Planned, v0.1)
+
+No v0.0.4 route accepts a request body. Thus v0.0.4 has no handling of JSON bodies that are not valid. The first routes with a body come with projects and tasks (v0.1). A body that is not valid JSON will then give `400 VALIDATION_ERROR`.
+
+## Deviations from the plan
+
+| Plan                                         | v0.0.4                                                                                                                                                                   |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `packages/contracts` in v0.0.1               | Made in v0.0.4, together with its first users.                                                                                                                           |
+| `requireAuth()` without arguments            | `requireAuth(headers)`. Route handlers pass `request.headers`. Tests can call it without a Next.js request scope.                                                        |
+| Unknown exceptions are logged with the stack | No error message and no stack are logged for any error. The log line has the error class name and the safe code only. This keeps the v0.0.3 rule (see docs/security.md). |

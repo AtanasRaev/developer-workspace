@@ -23,7 +23,10 @@ These rules apply to all agents that change this repository. Read them before yo
 - The application is a modular monolith. Each business domain has its own module in `apps/web/src/modules/<domain>/`.
 - All clients (web app, CLI, agents) use the same REST API (`/api/v1`). Do not duplicate business logic between clients.
 - Every workspace-owned record has an indexed `workspaceId`. (Applies from v0.1, which adds the first workspace-owned tables.)
-- The server must check workspace membership for each workspace-scoped operation. Do not trust a workspace ID from a client. (Implemented from v0.0.4.)
+- The server must check workspace membership for each workspace-scoped operation. Do not trust a workspace ID from a client. Use `requireWorkspaceMember` or `requireWorkspaceRole` in `apps/web/src/modules/workspaces/authorization.ts`.
+- Workspace-scoped queries use the `workspaceId` that `requireWorkspaceMember` or `requireWorkspaceRole` returns. Never use a raw client value in the query.
+- Put business logic in `apps/web/src/modules/<domain>/`. Route files call these functions. Use `apiHandler` (`apps/web/src/lib/api/handler.ts`) for each `/api/v1` route. Read `docs/api.md` first.
+- `@devws/contracts` (`packages/contracts`) contains only Zod schemas, types and constants. Do not put server-only code, database clients, credentials or Node.js APIs into it.
 - The server and the database are the source of truth for time and money. Do not calculate them only in the frontend.
 - Read `docs/database.md` before you change the schema. Do not remove the manual constraints in the migrations.
 - Integration tests use only the test database (`TEST_DATABASE_URL`, name ends with `_test`). Do not weaken the test database guard.
@@ -32,6 +35,7 @@ These rules apply to all agents that change this repository. Read them before yo
 
 - Do not commit secrets. Only `.env.example` with placeholder values goes into Git.
 - Do not write passwords, tokens, cookies or secrets to logs.
+- Write logs only through `getLogger()` (`apps/web/src/lib/logger.ts`). Use fixed messages and fixed event names. Do not pass `Error` objects, error messages, stacks, headers, bodies, emails or other request data. For an error, log `reduceLogArg(error)` (class name and safe code only).
 - Do not upload local paths, source code, AI prompts or credentials without explicit user consent.
 - Do not change the rate limits, the Origin and CSRF settings, the registration allowlist, the password length or the session cookie cache in `apps/web/src/lib/auth.ts` without approval. Read `docs/security.md` first.
 - Do not enable a Better Auth endpoint without approval. When you upgrade Better Auth, update `ENABLED_AUTH_ROUTES` and `DISABLED_AUTH_PATHS` in `apps/web/src/lib/auth.ts`.

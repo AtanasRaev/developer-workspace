@@ -11,7 +11,7 @@ Developer Workspace is an open-source workspace for developers. It will connect 
 | Repository, toolchain, web app shell                                                         | Implemented (v0.0.1)      |
 | Database connection, schema, migrations, test database guard                                 | Implemented (v0.0.2)      |
 | Authentication, restricted registration, sessions, rate limits, personal workspace bootstrap | Implemented (v0.0.3)      |
-| Workspace access checks, API foundation, logging                                             | Planned (v0.0.4)          |
+| Workspace access checks, API foundation, logging                                             | Implemented (v0.0.4)      |
 | Frontend foundation, tests, deployment, documentation                                        | Planned (v0.0.5 – v0.0.7) |
 | Projects, tasks, time tracking, earnings                                                     | Planned (v0.1)            |
 
@@ -98,6 +98,18 @@ The integration tests set their own synthetic authentication values. They do not
 
 The security rules for authentication are in [docs/security.md](docs/security.md).
 
+### API (Implemented, v0.0.4)
+
+The REST API is under `/api/v1`. For a quick check, start the development server and open these URLs:
+
+| URL                                       | Result                                      |
+| ----------------------------------------- | ------------------------------------------- |
+| http://localhost:3000/api/v1/health       | `200` when the process runs                 |
+| http://localhost:3000/api/v1/ready        | `200` when the database answers, else `503` |
+| http://localhost:3000/api/v1/openapi.json | The OpenAPI 3.1 document                    |
+
+The routes, the response format, the error codes and the authorization rules are in [docs/api.md](docs/api.md).
+
 ## Commands
 
 | Command                 | Purpose                                                                   |
@@ -114,16 +126,21 @@ The security rules for authentication are in [docs/security.md](docs/security.md
 ## Repository structure
 
 ```
-apps/web/              Next.js web app (user interface and REST API)
-  prisma/              Prisma schema and migrations
-  src/app/api/auth/    Authentication route (Better Auth)
-  src/lib/             Environment validation, database client, authentication configuration
-  src/modules/identity/ Registration allowlist, personal workspace bootstrap
-  tests/               Unit and integration tests
-docs/                  Project documentation
+apps/web/                 Next.js web app (user interface and REST API)
+  prisma/                 Prisma schema and migrations
+  src/app/api/auth/       Authentication route (Better Auth)
+  src/app/api/v1/         REST API routes
+  src/lib/                Environment validation, database client, authentication configuration,
+                          logger, request context, readiness check
+  src/lib/api/            API handler, error responses, pagination cursor
+  src/modules/identity/   Registration allowlist, personal workspace bootstrap, current user
+  src/modules/workspaces/ Authentication and workspace authorization, workspace queries
+  tests/                  Unit and integration tests
+packages/contracts/       Shared Zod schemas, error codes, OpenAPI document (@devws/contracts)
+docs/                     Project documentation
 ```
 
-Other packages (for example `packages/contracts` and `apps/cli`) are added when a version needs them.
+Other packages (for example `apps/cli`) are added when a version needs them.
 
 ## Known limitations
 
@@ -136,6 +153,7 @@ Other packages (for example `packages/contracts` and `apps/cli`) are added when 
 | Advisory GHSA-7589-6fvf-x4pw (high)     | `pnpm audit` reports `effect@3.20.0` through `prisma → @prisma/config`. `@prisma/config` pins this exact version. Only the Prisma CLI uses it, to read the project's own `prisma.config.ts`. The runtime client (`@prisma/client`) does not use it. | Update `prisma` when a release uses `effect` 3.22.1 or later. Do not force an override.                        |
 | Young transitive dependencies           | `better-auth@1.7.25` uses `jose@6.2.18` (published 2026-11-18) and, through `better-call`, `set-cookie-parser@3.2.3` (published 2026-11-16). These versions are younger than the 14-day preference. The project does not override them.             | Do not force an override. Update `better-auth` when a new release is available.                                |
 | Authentication limits                   | Registration uses an allowlist without email verification. Without a trusted proxy (`AUTH_TRUSTED_PROXY=none`), all clients share one rate-limit counter for each path. The `vercel` setting is not verified on a deployment yet.                   | See [docs/security.md](docs/security.md). Verify `vercel` in v0.0.7.                                           |
+| API responses from Next.js              | Unknown paths under `/api/v1`, wrong methods and `OPTIONS` get the default Next.js responses. They do not use the error envelope and do not have `x-request-id`.                                                                                    | See [docs/api.md](docs/api.md).                                                                                |
 | Turbopack in restricted sandboxes       | `next build` uses Turbopack. In some sandboxes, Turbopack cannot open its worker ports ("Operation not permitted").                                                                                                                                 | Use `pnpm --filter @devws/web exec next build --webpack` only to diagnose. The default build is the reference. |
 
 ## License

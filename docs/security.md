@@ -1,6 +1,6 @@
 # Security
 
-This document describes the security decisions for authentication, sessions, registration, rate limits, logs and secrets. The configuration is in `apps/web/src/lib/auth.ts`. Do not change these settings without approval (see `AGENTS.md`).
+This document describes the security decisions for authentication, sessions, registration, rate limits, workspace authorization, logs and secrets. The configuration is in `apps/web/src/lib/auth.ts`. Do not change these settings without approval (see `AGENTS.md`).
 
 The main plan put this document in v0.0.7. It starts in v0.0.3 because v0.0.3 implements the authentication decisions.
 
@@ -61,7 +61,7 @@ Next.js answers some requests before the route handler runs:
 | Storage      | Database (`Session` table). The cookie contains the session token and a signature.                                                   |
 | Expiry       | 7 days (`expiresIn`)                                                                                                                 |
 | Refresh      | On a session check, Better Auth sets a new 7-day expiry when 1 day or more passed since it last set the expiry (`updateAge`)         |
-| Cookie cache | Off. Each session check reads the database. Thus sign-out and expiry have an effect immediately.                                     |
+| Cookie cache | Off. Each session check reads the database, also in `requireAuth`. Thus sign-out and expiry have an effect immediately.              |
 | Cookie name  | `better-auth.session_token`                                                                                                          |
 | Cookie flags | `HttpOnly`, `SameSite=Lax`. When `BETTER_AUTH_URL` starts with `https://`, the cookie also gets `Secure` and the `__Secure-` prefix. |
 
@@ -149,24 +149,55 @@ The variable `AUTH_TRUSTED_PROXY` sets the trusted proxy. Validation rejects all
 - The other integration tests use `vercel` (`apps/web/tests/setup/integration.ts`), because they need one counter for each test IP.
 - Self-hosting behind a proxy that adds values to `X-Forwarded-For` needs `trustedProxies` (Planned, v0.8).
 
-## Logging (Implemented, v0.0.3)
+## API authorization (Implemented, v0.0.4)
 
-Rule: authentication logs contain only fixed messages, status numbers, error class names and error codes. They do not contain request data (URLs, emails, passwords, tokens, cookies, headers), error messages or stacks.
+The functions are in `apps/web/src/modules/workspaces/authorization.ts`. The `/api/v1` handler and the route functions use them. Refer to [docs/api.md](api.md) for the responses.
 
-- Better Auth logs go through `safeAuthLog` in `apps/web/src/lib/auth.ts`. The log level is `warn`. Debug and info messages are not written.
+| Function                                                     | Rule                                                                                                                             |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| `requireAuth(headers)`                                       | Checks the session on the server. No session, an expired session or a changed session gives `401 UNAUTHENTICATED`.               |
+| `requireWorkspaceMember(principal, workspaceId)`             | Reads the membership from the database. A non-member and a workspace that does not exist get the same `404 WORKSPACE_NOT_FOUND`. |
+| `requireWorkspaceRole(principal, workspaceId, allowedRoles)` | A member without an allowed role gets `403 FORBIDDEN`. A non-member gets `404`.                                                  |
+
+- A workspace ID from the client is input. It is not authorization. Each workspace-scoped query uses the `workspaceId` that `requireWorkspaceMember` or `requireWorkspaceRole` returns.
+- The `Principal` (`userId`, `authMethod`, `sessionId`) does not contain the session token.
+- `requireAuth` forwards the refreshed session cookie and the cleared session cookie to the response.
+- `requireAuth` repairs a missing personal workspace setup with the idempotent bootstrap. When the repair fails, the request fails with `500` (fail closed).
+- The `/api/v1` routes have no rate limits. The rate limits in "Rate limits" apply only to `/api/auth`.
+
+**Risk (dependency on better-call internals):** `requireAuth` finds a Better Auth error by `error.name === "APIError"` and `statusCode`. It reads the cookie headers of the error from the `better-call` header symbol (`Symbol.for("better-call:api-error-headers")`). These are internal details of `better-call` 1.4.5. A Better Auth upgrade can change them. Then a `401` can become a `500`, or a cleared cookie is not forwarded. `apps/web/tests/integration/authorization.test.ts` finds such a change.
+
+## Logging (Implemented, v0.0.3; pino from v0.0.4)
+
+Rule: logs contain only fixed messages, fixed event names, status numbers, durations, error class names, safe error codes, the request ID and the opaque user ID. They do not contain request data (URLs with a query string, emails, names, passwords, tokens, cookies, IP addresses, headers, bodies), error messages or stacks.
+
+### Logger (Implemented, v0.0.4)
+
+- All server logs go through `getLogger()` in `apps/web/src/lib/logger.ts` (pino 10.4.0). The logger writes one JSON line per entry to `stdout`, synchronously through `process.stdout.write`. There is no transport and no `pino-pretty`.
+- Each line has `level`, `time` and `msg`. It has no process ID and no host name. In a request, each line also has `requestId` and, after authentication, `userId`.
+- `userId` is the opaque user UUID. The user decided to permit it in request logs, so that the logs of one request can be traced. Emails and names are never logged.
+- The `/api/v1` handler writes one line per request: `event: "api.request"`, `method`, `route` (the route pattern, for example `/api/v1/workspaces/[id]`, never the URL with the query), `status` and `durationMs`.
+- Errors: for each error, the log has only `error: { name, code }` (`reduceLogArg`). The log never contains an error message, a stack or an `err` key. A hook in the logger reduces each `Error` argument in the same way. This rule applies to all errors, also to unknown errors (`event: "api.unhandled_error"`). The plan said "logged with stack". The implementation does not log the stack, because a message or a stack can contain values, hosts or SQL (v0.0.3 rule).
+- Redaction: pino replaces these keys with `[Redacted]` (`REDACT_PATHS`): `authorization`, `cookie`, `set-cookie`, `password`, `token`, `secret`, and the same keys one level deep. This is a second layer only. The code does not log headers, bodies, passwords, tokens, cookies or secrets.
+- `apps/web/tests/unit/logger.test.ts` checks the redaction and the error reduction. `apps/web/tests/integration/api-logging.test.ts` and `apps/web/tests/integration/auth-logging.test.ts` parse the JSON lines. They make sure that the lines contain no password, email, name, session token, cookie value, secret, IP address, error message or stack, also when errors are forced.
+
+### Authentication logs (Implemented, v0.0.3)
+
+- Better Auth logs go through `safeAuthLog` in `apps/web/src/lib/auth.ts`. The log level is `warn`. Debug and info messages are not written. `safeAuthLog` is the filter. From v0.0.4, it writes through the pino logger (`component: "better-auth"`). The pino redaction is a second layer.
 - `safeAuthLog` writes a message only when it is in a list of fixed Better Auth messages (`FIXED_LOG_MESSAGES`). For the messages `Invalid <label>: <value>` (for example `Invalid callbackURL: <URL>`), it writes only `Invalid <label>`. It writes all other messages as `Unlisted log message`.
 - `safeAuthLog` reduces each extra argument to the error class name and the error code. A name or a code with another format (for example with `-`, `@` or lower case in a code) is not written.
 - Each response with a status of 400 or more is logged as `API error <status>`, with the error code from the JSON body when the code has a safe format. Client errors (4xx) are warnings. Server errors (5xx) are errors.
 - Unexpected errors (for example a database error): Better Auth throws them out of the handler (`onAPIError: { throw: true }`). The handler logs `Unexpected error` with the class name and the code only. The response is `500` with the fixed body `{"code":"INTERNAL_SERVER_ERROR","message":"Internal server error."}`. Better Auth `5xx` responses get the same fixed body.
 - Without `throw: true`, `better-call` (a Better Auth dependency) writes `# SERVER_ERROR` and the full error to the console. An error in the rate limiter went to the Next.js error log with the message and the stack. The handler now stops both.
 - A failed sign-in writes `Invalid password` or `User not found`. The server logs can show the difference between the two cases. The response to the client does not show the difference.
-- A failed personal workspace bootstrap writes one fixed message with the error code only.
+- A failed personal workspace bootstrap writes one fixed message (`event: "bootstrap_failed"`) with the error code only. In a request, the line also has `requestId` and `userId`.
 - Telemetry is off (`telemetry: { enabled: false }`).
+- From v0.0.4, the `/api/auth` route runs in a request context. Its log lines have the `requestId` of the response.
 - `apps/web/tests/integration/auth-logging.test.ts` captures `console`, `stdout` and `stderr`. It makes sure that a callback URL with a synthetic token, and forced database errors in an endpoint and in the rate limiter, write no token, URL, email, password, error message or stack.
 
 **Limit:** a Better Auth upgrade can add or change messages. Changed messages are written as `Unlisted log message` until the list is updated.
 
-**Limit:** the router of Next.js can log text from a request target that is not valid, before the route handler runs. An example is `TypeError: Invalid URL` with `input: 'http://[ANYTEXT]/...'`. This can occur on all paths, not only on auth paths. The text comes from the request of the attacker. Thus it does not contain secrets of users. But an attacker can add text to the log. Action: examine this again with the pino logger (Planned, v0.0.4).
+**Limit:** the router of Next.js can log text from a request target that is not valid, before the route handler runs. An example is `TypeError: Invalid URL` with `input: 'http://[ANYTEXT]/...'`. This can occur on all paths, not only on auth paths. The text comes from the request of the attacker. Thus it does not contain secrets of users. But an attacker can add text to the log. v0.0.4 examined this again: no change. Next.js writes this text through the console before application code runs, so the pino logger cannot filter it.
 
 ## Secrets (Implemented, v0.0.3)
 
@@ -199,8 +230,6 @@ The integration tests use only a separate test database and a test-only role (`d
 
 | Item                                                                                               | Version |
 | -------------------------------------------------------------------------------------------------- | ------- |
-| pino logger for the authentication logs (same rules as above)                                      | v0.0.4  |
-| `requireAuth()` runs the personal workspace bootstrap when records are missing                     | v0.0.4  |
 | Content Security Policy and output encoding in the user interface                                  | v0.0.5  |
 | Vercel Deployment Protection, check of `X-Forwarded-For` and `AUTH_TRUSTED_PROXY=vercel` on Vercel | v0.0.7  |
 | Invitations                                                                                        | v0.4    |
