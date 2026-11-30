@@ -1,7 +1,7 @@
 import "server-only";
 import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
-import { createAuthMiddleware, isAPIError } from "better-auth/api";
+import { createAuthMiddleware } from "better-auth/api";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { getDb } from "@/lib/db";
 import { type AuthEnv, getAuthEnv, type TrustedProxy } from "@/lib/env/server";
@@ -14,61 +14,135 @@ import {
 
 type AuthLogLevel = "debug" | "info" | "warn" | "error";
 
-const EMAIL_PATTERN = /[a-z0-9._%+-]+(?:@|%40)[a-z0-9-]+(?:\.[a-z0-9-]+)+/gi;
+/**
+ * The Better Auth log messages that are written as they are. Each one is fixed text without
+ * request data. Source: the `logger.warn` and `logger.error` calls in Better Auth 1.7.25 on the
+ * paths that v0.0.3 uses (`better-auth/dist/api/**`, `better-auth/dist/utils/password.mjs`).
+ */
+const FIXED_LOG_MESSAGES: ReadonlySet<string> = new Set([
+  "User not found",
+  "Password not found",
+  "Invalid password",
+  "Password is too short",
+  "Password is too long",
+  "Failed to create user",
+  "Failed to create session",
+  "Failed to read session from database",
+  "Failed to delete session from database",
+  "Failed to run onExistingUserSignUp after sign-up",
+  "Error pruning rate limit rows",
+  "INTERNAL_SERVER_ERROR",
+  "Blocked cross-site navigation login attempt (CSRF protection)",
+  "onAPIError.onError threw",
+  "validateUserInfo callback threw",
+  "Rate limiting could not determine a client IP and is falling back to a single shared per-path bucket. Ensure your runtime forwards a trusted client IP header, then set `advanced.ipAddress.ipAddressHeaders` or `advanced.ipAddress.trustedProxies` so the address can be resolved.",
+]);
+
+/**
+ * Better Auth messages that end with request data (`Invalid callbackURL: <value>`, see
+ * `better-auth/dist/api/middlewares/origin-check.mjs`). Only the fixed start is written.
+ */
+const INVALID_URL_MESSAGE =
+  /^Invalid (origin|callbackURL|redirectURL|errorCallbackURL|newUserCallbackURL)(?::|$)/;
+
+/** The text for all other messages. */
+export const UNLISTED_LOG_MESSAGE = "Unlisted log message";
+
+/** Error class names, for example `PrismaClientKnownRequestError`. */
+const SAFE_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+/** Error codes: Better Auth codes, Prisma codes (`P2002`) and Node.js codes (`ECONNREFUSED`). */
+const SAFE_CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-/** Keeps only the error name and code of a log argument. Never the message, the stack or data. */
+/** Returns the message if it is fixed text. Otherwise it returns a fixed replacement. */
+export function safeLogMessage(message: unknown): string {
+  if (typeof message !== "string") {
+    return UNLISTED_LOG_MESSAGE;
+  }
+  if (FIXED_LOG_MESSAGES.has(message)) {
+    return message;
+  }
+  const invalidUrl = INVALID_URL_MESSAGE.exec(message);
+  if (invalidUrl) {
+    return `Invalid ${invalidUrl[1]}`;
+  }
+  return UNLISTED_LOG_MESSAGE;
+}
+
+/** Returns the code if it has the format of an error code (no request data). */
+export function safeErrorCode(code: unknown): string | number | undefined {
+  if (typeof code === "number") {
+    return Number.isInteger(code) ? code : undefined;
+  }
+  return typeof code === "string" && SAFE_CODE.test(code) ? code : undefined;
+}
+
+/**
+ * Keeps only the error class name and a safe error code of a log argument.
+ * Never the message, the stack, the cause or other data.
+ */
 function reduceLogArg(arg: unknown): { name: string; code?: string | number } {
   if (!isRecord(arg)) {
     return { name: typeof arg };
   }
-  const name = typeof arg.name === "string" ? arg.name : (arg.constructor?.name ?? "Object");
-  let code: string | number | undefined;
-  if (typeof arg.code === "string" || typeof arg.code === "number") {
-    code = arg.code;
-  } else if (isRecord(arg.body) && typeof arg.body.code === "string") {
-    code = arg.body.code;
-  }
+  const rawName = typeof arg.name === "string" ? arg.name : arg.constructor?.name;
+  const name = typeof rawName === "string" && SAFE_NAME.test(rawName) ? rawName : "Object";
+  const code =
+    safeErrorCode(arg.code) ?? (isRecord(arg.body) ? safeErrorCode(arg.body.code) : undefined);
   return code === undefined ? { name } : { name, code };
 }
 
-/**
- * Log handler for Better Auth. It writes only warnings and errors. It removes email addresses
- * from the message and reduces each extra argument to `{ name, code }`.
- * Thus passwords, tokens, cookies, secrets and emails do not go into the logs.
- */
-export function safeAuthLog(level: AuthLogLevel, message: string, ...args: unknown[]): void {
-  if (level !== "warn" && level !== "error") {
-    return;
-  }
-  const text = `[better-auth] ${String(message).replace(EMAIL_PATTERN, "[email]")}`;
-  const reduced = args.map(reduceLogArg);
+function writeAuthLog(level: "warn" | "error", text: string, ...details: object[]): void {
   // v0.0.4 replaces console with the pino logger.
   if (level === "error") {
-    console.error(text, ...reduced);
+    console.error(`[better-auth] ${text}`, ...details);
   } else {
-    console.warn(text, ...reduced);
+    console.warn(`[better-auth] ${text}`, ...details);
   }
 }
 
 /**
- * Replaces the default API error logging of Better Auth. The default writes the error message
- * with the global Better Auth logger, which does not use `safeAuthLog`.
- * Client errors (4xx) are warnings. Server errors and unexpected errors are errors.
+ * Log handler for Better Auth. It writes only warnings and errors. It writes only fixed messages
+ * (`safeLogMessage`) and reduces each extra argument to `{ name, code }`. Thus request data
+ * (URLs, emails, passwords, tokens, cookies) and error messages do not go into the logs.
  */
-export function logAuthApiError(error: unknown): void {
-  if (isAPIError(error)) {
-    if (error.status === "FOUND") {
-      return;
-    }
-    const level = error.statusCode >= 500 ? "error" : "warn";
-    safeAuthLog(level, `API error ${error.statusCode}: ${error.message}`, error);
+export function safeAuthLog(level: AuthLogLevel, message: unknown, ...args: unknown[]): void {
+  if (level !== "warn" && level !== "error") {
     return;
   }
-  safeAuthLog("error", "Unexpected error", error);
+  writeAuthLog(level, safeLogMessage(message), ...args.map(reduceLogArg));
+}
+
+/**
+ * Logs a response with an error status: the status number and, for a JSON body, the safe error
+ * code. Client errors (4xx) are warnings. Server errors (5xx) are errors.
+ */
+export async function logAuthErrorResponse(response: Response): Promise<void> {
+  if (response.status < 400) {
+    return;
+  }
+  let code: string | number | undefined;
+  if (response.headers.get("content-type")?.includes("application/json")) {
+    try {
+      const body: unknown = await response.clone().json();
+      code = isRecord(body) ? safeErrorCode(body.code) : undefined;
+    } catch {
+      code = undefined;
+    }
+  }
+  const level = response.status >= 500 ? "error" : "warn";
+  writeAuthLog(level, `API error ${response.status}`, ...(code === undefined ? [] : [{ code }]));
+}
+
+/** The response for all server errors. It contains no error details. */
+export function internalServerError(): Response {
+  return Response.json(
+    { code: "INTERNAL_SERVER_ERROR", message: "Internal server error." },
+    { status: 500 },
+  );
 }
 
 /** Base path of the Better Auth routes (Better Auth default, see the route `/api/auth/[...all]`). */
@@ -227,7 +301,10 @@ export function createAuth(env: AuthEnv, db: PrismaClient) {
     disabledPaths: [...STATIC_DISABLED_PATHS],
     telemetry: { enabled: false },
     logger: { level: "warn", log: safeAuthLog },
-    onAPIError: { onError: logAuthApiError },
+    // Better Auth throws errors that are not APIError out of the handler. The handler below logs
+    // them with safeAuthLog. Without `throw`, better-call writes the full error to the console
+    // (`# SERVER_ERROR`, better-call/dist/router.mjs). APIError still becomes a response.
+    onAPIError: { throw: true },
     hooks: {
       // Runs before the duplicate-email check of the endpoint, so a rejected email
       // gets the same response whether it exists or not (no account enumeration).
@@ -269,10 +346,21 @@ export function createAuth(env: AuthEnv, db: PrismaClient) {
   // Disabled parameterized endpoints get the same 404 as `disabledPaths`, before Better Auth
   // runs (thus also before the rate limiter).
   const handler = auth.handler;
-  const guardedHandler = async (request: Request): Promise<Response> =>
-    isDisabledParameterizedRequest(request.url)
-      ? new Response("Not Found", { status: 404 })
-      : handler(withTrustedClientIp(request, env.AUTH_TRUSTED_PROXY));
+  const guardedHandler = async (request: Request): Promise<Response> => {
+    if (isDisabledParameterizedRequest(request.url)) {
+      return new Response("Not Found", { status: 404 });
+    }
+    let response: Response;
+    try {
+      response = await handler(withTrustedClientIp(request, env.AUTH_TRUSTED_PROXY));
+    } catch (error) {
+      // Unexpected errors (for example database errors). Only the class name and the code.
+      writeAuthLog("error", "Unexpected error", reduceLogArg(error));
+      return internalServerError();
+    }
+    await logAuthErrorResponse(response);
+    return response.status >= 500 ? internalServerError() : response;
+  };
   return Object.assign(auth, { handler: guardedHandler, fetch: guardedHandler });
 }
 
