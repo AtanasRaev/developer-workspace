@@ -35,9 +35,19 @@ The handler checks each request before Better Auth runs (`rejectUnlistedAuthRequ
 | ------------------------------------------------------------------------- | ------------------------------------- |
 | Path and method are in the table above                                    | Sent to Better Auth                   |
 | Path is in the table, but the method is not (for example `GET /sign-out`) | `405 Method Not Allowed` with `Allow` |
+| `HEAD /get-session`                                                       | `405` with `Allow: GET`               |
 | All other paths: disabled endpoints, unknown paths, different spellings   | `404 Not Found`                       |
 
-- The path must be exactly the same as in the table. A trailing `/`, upper case, percent-encoded characters or `//` give `404`. A query string is permitted.
+Next.js answers some requests before the route handler runs:
+
+| Request                                                                                                               | Response from Next.js                                                              |
+| --------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Trailing `/` (`/api/auth/sign-in/email/`), double `/` (`/api/auth//sign-in/email`, `//api/auth/...`) and `/api/auth/` | `308 Permanent Redirect` to the path without the extra `/`                         |
+| `OPTIONS` on an auth path                                                                                             | `204 No Content` with `Allow: GET, HEAD, OPTIONS, POST`. The handler does not run. |
+
+- The path must be exactly the same as in the table. A query string is permitted. Upper case, percent-encoded characters and other spellings give `404` from the handler.
+- Next.js sends the `308` redirect before the handler runs. The client then sends the request to the redirect path. The handler checks this request as usual. When the path is enabled, the request goes to Better Auth and the rate limiter counts it.
+- The `OPTIONS` response from Next.js and the `405` response for `HEAD /get-session` do not write a `RateLimit` row.
 - A request that gets `404` or `405` from this check does not go to Better Auth. Thus it does not go through the rate limiter, and it does not write a `RateLimit` row. The server does not log these requests.
 - All 26 other endpoints of Better Auth 1.7.25 are in `DISABLED_AUTH_PATHS`. The static paths are also in the Better Auth option `disabledPaths`. This is a second check.
 - `/get-session` accepts `GET` and `POST` in Better Auth. But Better Auth 1.7.25 rejects `POST` with `405 METHOD_NOT_ALLOWED_DEFER_SESSION_REQUIRED` when `session.deferSessionRefresh` is off. Thus only `GET` is enabled. `GET /get-session` does not change user data. But it can write to the `Session` table: it extends the expiry of a session (see "Sessions") and it deletes an expired session.
@@ -155,6 +165,8 @@ Rule: authentication logs contain only fixed messages, status numbers, error cla
 - `apps/web/tests/integration/auth-logging.test.ts` captures `console`, `stdout` and `stderr`. It makes sure that a callback URL with a synthetic token, and forced database errors in an endpoint and in the rate limiter, write no token, URL, email, password, error message or stack.
 
 **Limit:** a Better Auth upgrade can add or change messages. Changed messages are written as `Unlisted log message` until the list is updated.
+
+**Limit:** the router of Next.js can log text from a request target that is not valid, before the route handler runs. An example is `TypeError: Invalid URL` with `input: 'http://[ANYTEXT]/...'`. This can occur on all paths, not only on auth paths. The text comes from the request of the attacker. Thus it does not contain secrets of users. But an attacker can add text to the log. Action: examine this again with the pino logger (Planned, v0.0.4).
 
 ## Secrets (Implemented, v0.0.3)
 
