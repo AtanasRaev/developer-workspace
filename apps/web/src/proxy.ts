@@ -41,17 +41,17 @@ export const config = {
   matcher: [
     /*
      * All paths except:
-     * - api (API routes; they return JSON, not HTML)
+     * - /api and /api/... (API routes; they return JSON, not HTML). A page such as /api-docs is
+     *   not excluded.
      * - _next/static, _next/image (static files and image optimization)
      * - favicon.ico
-     * and except prefetch requests from next/link.
+     * and except next/link prefetch requests (`next-router-prefetch`). Those return an RSC
+     * payload, not an HTML document. A document request with a `purpose: prefetch` header still
+     * gets the policy: a client header must not remove the CSP from an HTML response.
      */
     {
-      source: "/((?!api|_next/static|_next/image|favicon.ico).*)",
-      missing: [
-        { type: "header", key: "next-router-prefetch" },
-        { type: "header", key: "purpose", value: "prefetch" },
-      ],
+      source: "/((?!api(?:/|$)|_next/static|_next/image|favicon.ico).*)",
+      missing: [{ type: "header", key: "next-router-prefetch" }],
     },
   ],
 };

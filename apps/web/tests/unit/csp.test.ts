@@ -43,6 +43,13 @@ describe("buildCsp", () => {
     expect(buildCsp(nonce, { dev: false })).not.toContain("unsafe-eval");
   });
 
+  it("allows inline styles in development only, without a nonce in style-src", () => {
+    // A nonce in the directive would make the browser ignore 'unsafe-inline'.
+    expect(buildCsp(nonce, { dev: true })).toContain("style-src 'self' 'unsafe-inline';");
+    expect(buildCsp(nonce, { dev: true })).not.toContain(`style-src 'self' 'nonce-`);
+    expect(buildCsp(nonce, { dev: false })).toContain(`style-src 'self' 'nonce-${nonce}';`);
+  });
+
   it("never allows inline scripts or eval in production", () => {
     const policy = buildCsp(nonce, { dev: false });
     expect(policy).not.toContain("unsafe-inline");

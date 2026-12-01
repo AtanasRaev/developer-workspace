@@ -1,10 +1,24 @@
 import type { NextConfig } from "next";
 
+/**
+ * Security headers on every response: pages, `/api/*` (JSON, error envelopes, 404 and 405) and
+ * static files. The Content Security Policy is not here: `src/proxy.ts` sends it with a new nonce
+ * for each page request. See docs/security.md, "Security headers".
+ */
+export const SECURITY_HEADERS: ReadonlyArray<{ key: string; value: string }> = [
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+  { key: "X-Frame-Options", value: "DENY" },
+];
+
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   // The shared contracts package is TypeScript source. Next.js compiles it.
   transpilePackages: ["@devws/contracts"],
+  async headers() {
+    return [{ source: "/:path*", headers: [...SECURITY_HEADERS] }];
+  },
 };
 
 export default nextConfig;

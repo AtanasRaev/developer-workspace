@@ -71,11 +71,21 @@ describe("proxy: Content Security Policy", () => {
 });
 
 describe("proxy: matcher", () => {
-  it.each(["/", "/sign-in", "/sign-up", "/app", "/app/x"])("runs for the page %s", (url) => {
+  it.each([
+    "/",
+    "/sign-in",
+    "/sign-up",
+    "/app",
+    "/app/x",
+    "/api-docs",
+    "/apple",
+    "/does-not-exist",
+  ])("runs for the page %s", (url) => {
     expect(unstable_doesMiddlewareMatch({ config, url })).toBe(true);
   });
 
   it.each([
+    "/api",
     "/api/v1/me",
     "/api/auth/get-session",
     "/_next/static/chunks/app.js",
@@ -85,7 +95,7 @@ describe("proxy: matcher", () => {
     expect(unstable_doesMiddlewareMatch({ config, url })).toBe(false);
   });
 
-  it("does not run for next/link prefetch requests", () => {
+  it("does not run for next/link prefetch requests (RSC payload)", () => {
     expect(
       unstable_doesMiddlewareMatch({
         config,
@@ -93,8 +103,11 @@ describe("proxy: matcher", () => {
         headers: { "next-router-prefetch": "1" },
       }),
     ).toBe(false);
+  });
+
+  it("runs for a document request with a purpose: prefetch header", () => {
     expect(
-      unstable_doesMiddlewareMatch({ config, url: "/app", headers: { purpose: "prefetch" } }),
-    ).toBe(false);
+      unstable_doesMiddlewareMatch({ config, url: "/sign-in", headers: { purpose: "prefetch" } }),
+    ).toBe(true);
   });
 });

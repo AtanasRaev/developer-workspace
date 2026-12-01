@@ -10,7 +10,12 @@
  */
 
 export interface CspOptions {
-  /** Development mode. React needs `'unsafe-eval'` in development only. */
+  /**
+   * Development mode. React needs `'unsafe-eval'` in development only. The development server
+   * also adds `<style>` elements without a nonce (dev tools, `@font-face`), so development allows
+   * inline styles. A nonce in a directive makes the browser ignore `'unsafe-inline'`, so the
+   * development `style-src` has no nonce. Production keeps the nonce and no `'unsafe-inline'`.
+   */
   dev: boolean;
 }
 
@@ -28,7 +33,7 @@ export function buildCsp(nonce: string, { dev }: CspOptions): string {
   const directives = [
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}'${dev ? " 'unsafe-eval'" : ""}`,
-    `style-src 'self' 'nonce-${nonce}'`,
+    dev ? "style-src 'self' 'unsafe-inline'" : `style-src 'self' 'nonce-${nonce}'`,
     "img-src 'self' blob: data:",
     "font-src 'self'",
     "connect-src 'self'",
