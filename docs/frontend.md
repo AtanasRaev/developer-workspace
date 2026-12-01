@@ -47,7 +47,7 @@ This document describes the web user interface of `apps/web`. The security rules
 - Focus rings are visible. They use the solid `--ring` colour (light: `oklch(0.556 0 0)`, dark: `oklch(0.708 0 0)`). The contrast to the background is 4.73:1 in light mode and 6.91:1 in dark mode (minimum 3:1). Sign-in works with the keyboard only (Tab and Enter).
 - The pages have no horizontal scroll at a width of 320 px.
 - On `/app`, the user name in the heading and the workspace names can break at any character (`wrap-anywhere`). The grid columns use `minmax(0,1fr)`. Thus a long name without spaces does not make the page wider. The header shows the user name on one line and cuts it with an ellipsis (`truncate`).
-- The v0.0.5 browser check (Playwright, production build, test database) covered these points. Playwright is not in the repository. The E2E tests come in v0.0.6.
+- The v0.0.5 browser check (Playwright, production build, test database) covered these points. From v0.0.6, `apps/web/tests/e2e/layout.spec.ts` checks the 320 px width with a name of 200 characters. Refer to [docs/testing.md](testing.md).
 
 ## Logs (Implemented, v0.0.5)
 

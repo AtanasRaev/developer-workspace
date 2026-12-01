@@ -18,6 +18,8 @@ next-env.d.ts
 coverage/
 playwright-report/
 test-results/
+blob-report/
+playwright/.cache/
 
 # Deployment
 .vercel/

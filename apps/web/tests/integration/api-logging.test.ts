@@ -150,6 +150,47 @@ describe("API logs", () => {
   });
 });
 
+describe("one request ID for all logs of a request (plan: v0.0 definition of done, item 7)", () => {
+  it("gives user B a 404 with the requestId for user A's workspace, and each log line has it", async () => {
+    const userB = await createSignedInUser(db, "second@example.com", "Second Secret Name");
+    const workspaceA = await db.workspace.findFirstOrThrow({ where: { ownerId: user.userId } });
+    // Capture only the lines of the request under test.
+    logs.restore();
+    logs = captureLogs();
+
+    const res = await apiRequest(getWorkspace, `/workspaces/${workspaceA.id}`, {
+      cookie: userB.cookie,
+      params: { id: workspaceA.id },
+    });
+
+    expect(res.status).toBe(404);
+    const requestId = res.headers.get("x-request-id");
+    expect(requestId).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
+    const body = await res.json();
+    expect(body).toEqual({
+      error: { code: "WORKSPACE_NOT_FOUND", message: expect.any(String), requestId },
+    });
+    expect(JSON.stringify(body)).not.toContain(workspaceA.id);
+
+    const lines = logs.lines();
+    expect(lines.length).toBeGreaterThan(0);
+    for (const line of lines) {
+      expect(line.requestId).toBe(requestId);
+      expect(line.userId).toBe(userB.userId);
+    }
+    expect(lines).toContainEqual(
+      expect.objectContaining({
+        event: "api.request",
+        route: "/api/v1/workspaces/[id]",
+        status: 404,
+      }),
+    );
+    expect(logs.text()).not.toContain(workspaceA.id);
+  });
+});
+
 describe("readiness against a real database and a refused connection", () => {
   it("is true for the test database", async () => {
     expect(await checkReadiness(db)).toBe(true);

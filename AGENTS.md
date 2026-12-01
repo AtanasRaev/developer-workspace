@@ -33,7 +33,8 @@ These rules apply to all agents that change this repository. Read them before yo
 - Add only the UI components that pages use. Read `docs/frontend.md` first.
 - The server and the database are the source of truth for time and money. Do not calculate them only in the frontend.
 - Read `docs/database.md` before you change the schema. Do not remove the manual constraints in the migrations.
-- Integration tests use only the test database (`TEST_DATABASE_URL`, name ends with `_test`). Do not weaken the test database guard.
+- Integration tests and E2E tests use only the test database (`TEST_DATABASE_URL`, name ends with `_test`). Do not weaken the test database guard. Read `docs/testing.md` first.
+- Do not run the integration tests and the E2E tests at the same time. They share the test database and the rate-limit counters.
 
 ## Security
 
@@ -49,6 +50,7 @@ These rules apply to all agents that change this repository. Read them before yo
 
 - Run `pnpm lint`, `pnpm typecheck` and `pnpm build` before each commit.
 - Add tests for each change to time tracking, finance or authorization.
+- Run `pnpm test:e2e` after each change to pages, forms, authentication flows or the Content Security Policy.
 - Write documentation in ASD-STE100 Simplified Technical English. Mark each section **Implemented** or **Planned**.
 
 ## Work process

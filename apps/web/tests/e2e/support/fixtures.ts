@@ -1,0 +1,80 @@
+import { expect, type Page, type Response, test as base } from "@playwright/test";
+import { E2E_PASSWORD } from "./env";
+import { clearRateLimits } from "./test-db";
+
+export { expect };
+
+export const SESSION_COOKIE = "better-auth.session_token";
+
+/**
+ * The E2E test function. Before each test, it deletes the rate-limit counters. During each test,
+ * it records each Content Security Policy violation. After each test, the list must be empty.
+ */
+export const test = base.extend<{ cspViolations: string[] }>({
+  cspViolations: [
+    async ({ page }, use) => {
+      await clearRateLimits();
+      const violations: string[] = [];
+      page.on("console", (message) => {
+        if (/content security policy/i.test(message.text())) violations.push(message.text());
+      });
+      // Playwright adds this script through the browser protocol. The page CSP does not apply to it.
+      await page.addInitScript(() => {
+        document.addEventListener("securitypolicyviolation", (event) => {
+          console.error(
+            `Content Security Policy violation: ${event.violatedDirective} ${event.blockedURI}`,
+          );
+        });
+      });
+      await use(violations);
+      expect(violations, "Content Security Policy violations").toEqual([]);
+    },
+    { auto: true },
+  ],
+});
+
+/** Checks the production Content Security Policy of an HTML page response. */
+export async function expectPageCsp(page: Page, response: Response | null): Promise<void> {
+  expect(response, "page response").not.toBeNull();
+  const csp = response!.headers()["content-security-policy"];
+  expect(csp, "Content-Security-Policy header").toBeDefined();
+  const nonce = /script-src 'self' 'nonce-([A-Za-z0-9+/=]+)'/.exec(csp!)?.[1];
+  expect(nonce, "script-src nonce").toBeDefined();
+  expect(csp).toContain(`style-src 'self' 'nonce-${nonce}'`);
+  expect(csp).toContain("object-src 'none'");
+  expect(csp).toContain("frame-ancestors 'none'");
+  expect(csp).not.toContain("unsafe-eval");
+  expect(csp).not.toContain("unsafe-inline");
+  // Each inline script of the page has the nonce of this response.
+  const inlineNonces = await page.evaluate(() =>
+    Array.from(document.querySelectorAll("script:not([src])"), (script) =>
+      script instanceof HTMLScriptElement ? script.nonce : "",
+    ),
+  );
+  for (const value of inlineNonces) expect(value).toBe(nonce);
+}
+
+/** Fills the sign-up form and submits it. */
+export async function signUp(page: Page, user: { name: string; email: string }): Promise<void> {
+  await page.goto("/sign-up");
+  await page.getByLabel("Name").fill(user.name);
+  await page.getByLabel("Email").fill(user.email);
+  await page.getByLabel("Password", { exact: true }).fill(E2E_PASSWORD);
+  await page.getByRole("button", { name: "Create account" }).click();
+}
+
+/** Fills the sign-in form and submits it. */
+export async function signIn(page: Page, email: string, password = E2E_PASSWORD): Promise<void> {
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+}
+
+/** The page has no horizontal scroll. */
+export async function expectNoHorizontalScroll(page: Page): Promise<void> {
+  const size = await page.evaluate(() => ({
+    scrollWidth: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth),
+    clientWidth: document.documentElement.clientWidth,
+  }));
+  expect(size.scrollWidth, "page scroll width").toBeLessThanOrEqual(size.clientWidth);
+}

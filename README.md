@@ -6,15 +6,16 @@ Developer Workspace is an open-source workspace for developers. It will connect 
 
 **Version v0.0 (technical foundation). Work in progress.**
 
-| Area                                                                                         | Status                    |
-| -------------------------------------------------------------------------------------------- | ------------------------- |
-| Repository, toolchain, web app shell                                                         | Implemented (v0.0.1)      |
-| Database connection, schema, migrations, test database guard                                 | Implemented (v0.0.2)      |
-| Authentication, restricted registration, sessions, rate limits, personal workspace bootstrap | Implemented (v0.0.3)      |
-| Workspace access checks, API foundation, logging                                             | Implemented (v0.0.4)      |
-| Frontend foundation: sign-up, sign-in, overview, Content Security Policy                     | Implemented (v0.0.5)      |
-| Tests, deployment, documentation                                                             | Planned (v0.0.6 – v0.0.7) |
-| Projects, tasks, time tracking, earnings                                                     | Planned (v0.1)            |
+| Area                                                                                         | Status               |
+| -------------------------------------------------------------------------------------------- | -------------------- |
+| Repository, toolchain, web app shell                                                         | Implemented (v0.0.1) |
+| Database connection, schema, migrations, test database guard                                 | Implemented (v0.0.2) |
+| Authentication, restricted registration, sessions, rate limits, personal workspace bootstrap | Implemented (v0.0.3) |
+| Workspace access checks, API foundation, logging                                             | Implemented (v0.0.4) |
+| Frontend foundation: sign-up, sign-in, overview, Content Security Policy                     | Implemented (v0.0.5) |
+| Tests: unit, integration, E2E (Playwright), fresh migration                                  | Implemented (v0.0.6) |
+| Deployment, documentation                                                                    | Planned (v0.0.7)     |
+| Projects, tasks, time tracking, earnings                                                     | Planned (v0.1)       |
 
 Product features are not available yet.
 
@@ -70,7 +71,7 @@ Product features are not available yet.
 
 7. Open http://localhost:3000.
 
-The database setup (Neon branches, `.env`, migrations) is in [docs/database.md](docs/database.md).
+The database setup (Neon branches, `.env`, migrations) is in [docs/database.md](docs/database.md). The tests and their safety rules are in [docs/testing.md](docs/testing.md).
 
 ### Authentication variables (Implemented, v0.0.3)
 
@@ -105,7 +106,7 @@ Use http://localhost:3000/sign-in to sign in again. The pages are described in [
 
 Do not set `BETTER_AUTH_TRUSTED_ORIGINS`, `BETTER_AUTH_SECRETS`, `BETTER_AUTH_TELEMETRY` or `BETTER_AUTH_TELEMETRY_ENDPOINT`. If one of them has a value, authentication does not start. Exception: `BETTER_AUTH_TELEMETRY` can be `0` or `false`. Refer to [docs/security.md](docs/security.md).
 
-The integration tests set their own synthetic authentication values. They do not use the values in `apps/web/.env`.
+The integration tests and the E2E tests set their own synthetic authentication values. They do not use the authentication values in `apps/web/.env`. Refer to [docs/testing.md](docs/testing.md).
 
 The security rules for authentication are in [docs/security.md](docs/security.md).
 
@@ -123,16 +124,17 @@ The routes, the response format, the error codes and the authorization rules are
 
 ## Commands
 
-| Command                 | Purpose                                                                   |
-| ----------------------- | ------------------------------------------------------------------------- |
-| `pnpm dev`              | Start the web app in development mode                                     |
-| `pnpm build`            | Make a production build of the web app                                    |
-| `pnpm lint`             | Run ESLint in all packages                                                |
-| `pnpm typecheck`        | Run the TypeScript compiler (no output)                                   |
-| `pnpm test`             | Run the unit tests (no database)                                          |
-| `pnpm test:integration` | Run the integration tests against the test database (`TEST_DATABASE_URL`) |
-| `pnpm format`           | Format all files with Prettier                                            |
-| `pnpm format:check`     | Check the format of all files                                             |
+| Command                 | Purpose                                                                       |
+| ----------------------- | ----------------------------------------------------------------------------- |
+| `pnpm dev`              | Start the web app in development mode                                         |
+| `pnpm build`            | Make a production build of the web app                                        |
+| `pnpm lint`             | Run ESLint in all packages                                                    |
+| `pnpm typecheck`        | Run the TypeScript compiler (no output)                                       |
+| `pnpm test`             | Run the unit tests (no database)                                              |
+| `pnpm test:integration` | Run the integration tests against the test database (`TEST_DATABASE_URL`)     |
+| `pnpm test:e2e`         | Run the Playwright E2E tests against a production build and the test database |
+| `pnpm format`           | Format all files with Prettier                                                |
+| `pnpm format:check`     | Check the format of all files                                                 |
 
 ## Repository structure
 
@@ -153,7 +155,7 @@ apps/web/                 Next.js web app (user interface and REST API)
   src/modules/identity/   Registration allowlist, personal workspace bootstrap, current user,
                           browser auth client and error messages
   src/modules/workspaces/ Authentication and workspace authorization, workspace queries
-  tests/                  Unit and integration tests
+  tests/                  Unit, integration and E2E tests (see docs/testing.md)
 packages/contracts/       Shared Zod schemas, error codes, OpenAPI document (@devws/contracts)
 docs/                     Project documentation
 ```
@@ -162,18 +164,18 @@ Other packages (for example `apps/cli`) are added when a version needs them.
 
 ## Known limitations
 
-| Item                                    | Description                                                                                                                                                                                                                                         | Action                                                                                                         |
-| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| No E2E tests                            | `pnpm test:e2e` does not exist yet. An earlier version of this file said v0.0.5. The plan puts the E2E tests in v0.0.6. v0.0.5 used a browser check outside the repository.                                                                         | E2E tests are added in v0.0.6.                                                                                 |
-| ESLint 9                                | ESLint 9 is not supported by the ESLint team. `eslint-plugin-react`, `eslint-plugin-import` and `eslint-plugin-jsx-a11y` (used by `eslint-config-next`) do not support ESLint 10 yet. ESLint is a development tool only.                            | Update to ESLint 10 when these plugins support it.                                                             |
-| Font download during build              | Decision in v0.0.5: keep `next/font/google`. `pnpm build` downloads the Geist font from Google Fonts. The app serves the font files from its own origin (CSP `font-src 'self'`). A build without network access fails.                              | No action. Change to local font files only when builds without network access are necessary.                   |
-| Pages render on request                 | The Content Security Policy uses a new nonce for each request. Next.js adds the nonce only during dynamic rendering. Thus the root layout calls `connection()`, and no page is static.                                                              | See [docs/security.md](docs/security.md).                                                                      |
-| Advisory GHSA-g3hv-75wg-m249 (moderate) | `pnpm audit` reports `minimatch@10.2.6` through `shadcn → ts-morph → @ts-morph/common`. This path is in development tooling only. The application does not use it at runtime.                                                                       | Update `shadcn` when a release uses a fixed `minimatch` (11.0.1 or later). Do not force an override.           |
-| Advisory GHSA-7589-6fvf-x4pw (high)     | `pnpm audit` reports `effect@3.20.0` through `prisma → @prisma/config`. `@prisma/config` pins this exact version. Only the Prisma CLI uses it, to read the project's own `prisma.config.ts`. The runtime client (`@prisma/client`) does not use it. | Update `prisma` when a release uses `effect` 3.22.1 or later. Do not force an override.                        |
-| Young transitive dependencies           | `better-auth@1.7.25` uses `jose@6.2.18` (published 2026-11-18) and, through `better-call`, `set-cookie-parser@3.2.3` (published 2026-11-16). These versions are younger than the 14-day preference. The project does not override them.             | Do not force an override. Update `better-auth` when a new release is available.                                |
-| Authentication limits                   | Registration uses an allowlist without email verification. Without a trusted proxy (`AUTH_TRUSTED_PROXY=none`), all clients share one rate-limit counter for each path. The `vercel` setting is not verified on a deployment yet.                   | See [docs/security.md](docs/security.md). Verify `vercel` in v0.0.7.                                           |
-| API responses from Next.js              | A path under `/api/v1` with a slash at the end gets a `308` redirect from Next.js, without `x-request-id`. Unknown paths and wrong methods get the error envelope (`404 NOT_FOUND`, `405 METHOD_NOT_ALLOWED`).                                      | See [docs/api.md](docs/api.md).                                                                                |
-| Turbopack in restricted sandboxes       | `next build` uses Turbopack. In some sandboxes, Turbopack cannot open its worker ports ("Operation not permitted").                                                                                                                                 | Use `pnpm --filter @devws/web exec next build --webpack` only to diagnose. The default build is the reference. |
+| Item                                    | Description                                                                                                                                                                                                                                                                             | Action                                                                                                                       |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| ESLint 9                                | ESLint 9 is not supported by the ESLint team. `eslint-plugin-react`, `eslint-plugin-import` and `eslint-plugin-jsx-a11y` (used by `eslint-config-next`) do not support ESLint 10 yet. ESLint is a development tool only.                                                                | Update to ESLint 10 when these plugins support it.                                                                           |
+| Font download during build              | Decision in v0.0.5: keep `next/font/google`. `pnpm build` downloads the Geist font from Google Fonts. The app serves the font files from its own origin (CSP `font-src 'self'`). A build without network access fails.                                                                  | No action. Change to local font files only when builds without network access are necessary.                                 |
+| Pages render on request                 | The Content Security Policy uses a new nonce for each request. Next.js adds the nonce only during dynamic rendering. Thus the root layout calls `connection()`, and no page is static.                                                                                                  | See [docs/security.md](docs/security.md).                                                                                    |
+| Advisory GHSA-g3hv-75wg-m249 (moderate) | `pnpm audit` reports `minimatch@10.2.6` through `shadcn → ts-morph → @ts-morph/common`. This path is in development tooling only. The application does not use it at runtime.                                                                                                           | Update `shadcn` when a release uses a fixed `minimatch` (11.0.1 or later). Do not force an override.                         |
+| Advisory GHSA-7589-6fvf-x4pw (high)     | `pnpm audit` reports `effect@3.20.0` through `prisma → @prisma/config`. `@prisma/config` pins this exact version. Only the Prisma CLI uses it, to read the project's own `prisma.config.ts`. The runtime client (`@prisma/client`) does not use it.                                     | Update `prisma` when a release uses `effect` 3.22.1 or later. Do not force an override.                                      |
+| Young transitive dependencies           | `better-auth@1.7.25` uses `jose@6.2.18` (published 2026-11-18) and, through `better-call`, `set-cookie-parser@3.2.3` (published 2026-11-16). These versions are younger than the 14-day preference. The project does not override them.                                                 | Do not force an override. Update `better-auth` when a new release is available.                                              |
+| Authentication limits                   | Registration uses an allowlist without email verification. Without a trusted proxy (`AUTH_TRUSTED_PROXY=none`), all clients share one rate-limit counter for each path. The `vercel` setting is not verified on a deployment yet.                                                       | See [docs/security.md](docs/security.md). Verify `vercel` in v0.0.7.                                                         |
+| API responses from Next.js              | A path under `/api/v1` with a slash at the end gets a `308` redirect from Next.js, without `x-request-id`. Unknown paths and wrong methods get the error envelope (`404 NOT_FOUND`, `405 METHOD_NOT_ALLOWED`).                                                                          | See [docs/api.md](docs/api.md).                                                                                              |
+| E2E browser and server setup            | `pnpm install` does not install the Chromium browser. Some Linux hosts do not have the system libraries for Chromium. The E2E server stops Next.js from loading `apps/web/.env` with the internal value `__NEXT_PROCESSED_ENV` of `@next/env` 16.4.6. A Next.js update can change this. | See [docs/testing.md](docs/testing.md). After a Next.js update, make sure that the E2E server does not load `apps/web/.env`. |
+| Turbopack in restricted sandboxes       | `next build` uses Turbopack. In some sandboxes, Turbopack cannot open its worker ports ("Operation not permitted").                                                                                                                                                                     | Use `pnpm --filter @devws/web exec next build --webpack` only to diagnose. The default build is the reference.               |
 
 ## License
 

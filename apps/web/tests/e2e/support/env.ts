@@ -1,0 +1,75 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { parseEnv } from "node:util";
+import { assertTestDatabaseUrl } from "../../../prisma/db-target-guard";
+
+/**
+ * Settings for the E2E tests. The E2E server uses the test database and synthetic values only.
+ * Do not add real secrets or real email addresses here.
+ */
+
+export const E2E_PORT = 3100;
+export const BASE_URL = `http://localhost:${E2E_PORT}`;
+
+/** The E2E users. Only these emails are in the allowlist of the E2E server. */
+export const E2E_USERS = {
+  flow: { email: "e2e-flow@example.com", name: "E2E Flow User" },
+  longName: { email: "e2e-long-name@example.com", name: "W".repeat(200) },
+} as const;
+
+/** A synthetic password (15 to 128 characters). It is not a secret. */
+export const E2E_PASSWORD = "e2e-only-password-not-a-secret-0001";
+
+/** A synthetic secret for the E2E server only. It is not a secret. */
+const E2E_AUTH_SECRET = "e2e-only-secret-not-for-production-use-0001";
+
+const ENV_FILE = join(import.meta.dirname, "..", "..", "..", ".env");
+
+/**
+ * Reads only the three database URLs: first from the process environment (CI), then from
+ * apps/web/.env. Other values in the file are not read, and the file is not loaded into
+ * `process.env`. DATABASE_URL and DIRECT_URL are used only for the guard comparison.
+ */
+function databaseUrls(): {
+  test: string | undefined;
+  others: (string | undefined)[];
+} {
+  const file = existsSync(ENV_FILE) ? parseEnv(readFileSync(ENV_FILE, "utf8")) : {};
+  const pick = (key: "TEST_DATABASE_URL" | "DATABASE_URL" | "DIRECT_URL") =>
+    process.env[key] ?? file[key];
+  return { test: pick("TEST_DATABASE_URL"), others: [pick("DATABASE_URL"), pick("DIRECT_URL")] };
+}
+
+let checkedUrl: string | undefined;
+
+/** TEST_DATABASE_URL after the test database guard (the same guard as the integration tests). */
+export function testDatabaseUrl(): string {
+  if (checkedUrl === undefined) {
+    const { test, others } = databaseUrls();
+    checkedUrl = assertTestDatabaseUrl(test, others);
+  }
+  return checkedUrl;
+}
+
+/**
+ * The environment of the E2E server (`next build` and `next start`).
+ *
+ * `__NEXT_PROCESSED_ENV` stops Next.js from loading apps/web/.env (`@next/env` skips the files
+ * when this value is set). Thus the server gets only the values below and the values of the
+ * process environment.
+ */
+export function serverEnv(): Record<string, string> {
+  return {
+    __NEXT_PROCESSED_ENV: "true",
+    NEXT_TELEMETRY_DISABLED: "1",
+    DATABASE_URL: testDatabaseUrl(),
+    DIRECT_URL: "",
+    BETTER_AUTH_SECRET: E2E_AUTH_SECRET,
+    BETTER_AUTH_URL: BASE_URL,
+    SIGNUP_ALLOWED_EMAILS: Object.values(E2E_USERS)
+      .map((user) => user.email)
+      .join(","),
+    // The default. All clients share one rate-limit counter for each path.
+    AUTH_TRUSTED_PROXY: "none",
+  };
+}

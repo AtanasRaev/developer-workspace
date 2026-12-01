@@ -154,6 +154,7 @@ Run these commands from the repository root with `pnpm --filter @devws/web <comm
 - Make migrations with `db:migrate --create-only`, read the SQL, then apply it.
 - Some constraints are added with manual SQL because the Prisma schema cannot express them (see "Manual constraints"). Prisma does not detect these objects as drift. A generated migration must not drop them.
 - Migrations are forward-only. Breaking changes use expand-and-contract over two releases.
+- (Implemented, v0.0.6) `apps/web/tests/integration/fresh-migration.test.ts` applies all migrations to a new, empty schema in the test database and then drops the schema. Refer to [docs/testing.md](testing.md).
 - (Planned, v0.0.7) A controlled CI job applies the migrations before deployment. The application never applies migrations at startup.
 
 ### Migrations (Implemented, v0.0.2 and v0.0.3)

@@ -1,0 +1,107 @@
+import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { readdirSync } from "node:fs";
+import { promisify } from "node:util";
+import { afterAll, describe, expect, it } from "vitest";
+import { getDb } from "@/lib/db";
+import { assertConnectedToTestDatabase } from "../../prisma/db-target-guard";
+
+const run = promisify(execFile);
+const db = getDb();
+
+/** A new, empty schema in the test database. The test drops it at the end. */
+const SCHEMA = `fresh_migration_${randomBytes(6).toString("hex")}`;
+
+const MIGRATIONS = readdirSync("prisma/migrations", { withFileTypes: true })
+  .filter((entry) => entry.isDirectory())
+  .map((entry) => entry.name)
+  .sort();
+
+afterAll(async () => {
+  await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${SCHEMA}" CASCADE`);
+  await db.$disconnect();
+});
+
+/**
+ * The environment for the Prisma CLI. DB_TARGET=test makes prisma.config.ts use TEST_DATABASE_URL
+ * after the test database guard. The URL gets `schema=<SCHEMA>`, so the CLI applies the migrations
+ * to the empty schema only.
+ *
+ * The integration setup sets DATABASE_URL to the test URL. The guard rejects a TEST_DATABASE_URL
+ * that is equal to DATABASE_URL, so the child process does not get the changed values.
+ * prisma.config.ts loads DATABASE_URL and DIRECT_URL from apps/web/.env again (if the file
+ * exists), and the guard compares the test URL with them.
+ */
+function prismaEnv(): NodeJS.ProcessEnv {
+  const url = new URL(process.env.TEST_DATABASE_URL!);
+  url.searchParams.set("schema", SCHEMA);
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  delete env.DATABASE_URL;
+  delete env.DIRECT_URL;
+  return { ...env, DB_TARGET: "test", TEST_DATABASE_URL: url.toString() };
+}
+
+describe("fresh migration", () => {
+  it(
+    "applies all migrations to an empty schema with prisma migrate deploy",
+    { timeout: 180_000 },
+    async () => {
+      const [row] = await db.$queryRaw<{ name: string }[]>`SELECT current_database() AS name`;
+      assertConnectedToTestDatabase(row?.name ?? "");
+      expect(MIGRATIONS.length).toBeGreaterThan(0);
+
+      await db.$executeRawUnsafe(`CREATE SCHEMA "${SCHEMA}"`);
+      const before = await db.$queryRaw<{ count: bigint }[]>`
+        SELECT count(*) AS count FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = ${SCHEMA}`;
+      expect(Number(before[0]!.count)).toBe(0);
+
+      // The CLI output can contain the host name. Do not print it, also not on failure.
+      let exitCode = 0;
+      try {
+        await run("node_modules/.bin/prisma", ["migrate", "deploy"], {
+          env: prismaEnv(),
+          timeout: 170_000,
+        });
+      } catch (error) {
+        exitCode = (error as { code?: number }).code ?? 1;
+      }
+      expect(exitCode, "prisma migrate deploy failed (output not shown)").toBe(0);
+
+      const applied = await db.$queryRawUnsafe<{ migration_name: string }[]>(
+        `SELECT migration_name FROM "${SCHEMA}"."_prisma_migrations"
+         WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name`,
+      );
+      expect(applied.map((r) => r.migration_name)).toEqual(MIGRATIONS);
+
+      const tables = await db.$queryRaw<{ table_name: string }[]>`
+        SELECT table_name FROM information_schema.tables
+        WHERE table_schema = ${SCHEMA} ORDER BY table_name`;
+      expect(tables.map((t) => t.table_name)).toEqual(
+        [
+          "Account",
+          "RateLimit",
+          "Session",
+          "User",
+          "UserPreferences",
+          "Verification",
+          "Workspace",
+          "WorkspaceMember",
+          "_prisma_migrations",
+        ].sort(),
+      );
+
+      // The manual constraints (docs/database.md) exist in the new schema.
+      const index = await db.$queryRaw<{ indexdef: string }[]>`
+        SELECT indexdef FROM pg_indexes
+        WHERE schemaname = ${SCHEMA} AND indexname = 'workspace_one_personal_per_owner'`;
+      expect(index).toHaveLength(1);
+      expect(index[0]!.indexdef).toMatch(/UNIQUE INDEX .* WHERE \(type = 'PERSONAL'/);
+
+      const check = await db.$queryRaw<{ conname: string }[]>`
+        SELECT c.conname FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace
+        WHERE n.nspname = ${SCHEMA} AND c.conname = 'UserPreferences_currency_iso4217_check'`;
+      expect(check).toHaveLength(1);
+    },
+  );
+});
