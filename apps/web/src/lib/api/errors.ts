@@ -22,10 +22,6 @@ export class ApiError extends Error {
     this.code = code;
     this.details = options.details;
   }
-
-  get status(): number {
-    return ERROR_STATUS[this.code];
-  }
 }
 
 /** Validation issues as details: the path and the issue code only, never the input value. */

@@ -55,8 +55,9 @@ export function reduceLogArg(arg: unknown): { name: string; code?: string | numb
 
 /**
  * Makes a logger that writes one JSON line per entry to `destination`. The output has no
- * process ID and no host name. An `Error` argument is reduced to its class name and safe code,
- * so a message or a stack never goes into the log.
+ * process ID and no host name. An `Error` argument, and any value under the `err` or `error` key,
+ * is reduced to its class name and safe code, so a message, a stack, a body or headers never go
+ * into the log.
  */
 export function createLogger(destination: DestinationStream): Logger {
   return pino(
@@ -66,6 +67,9 @@ export function createLogger(destination: DestinationStream): Logger {
       timestamp: pino.stdTimeFunctions.isoTime,
       formatters: { level: (label) => ({ level: label }) },
       redact: { paths: [...REDACT_PATHS], censor: "[Redacted]" },
+      // A value under `err` or `error` is reduced to its class name and safe code. This replaces
+      // pino's default `err` serializer, which writes the message and the stack.
+      serializers: { err: reduceLogArg, error: reduceLogArg },
       hooks: {
         logMethod(args, method) {
           const safeArgs = args.map((arg) =>

@@ -183,6 +183,25 @@ describe("apiHandler: validation", () => {
     const ok = await apiRequest(handler, `/workspaces/${id}?limit=5&other=x`, { params: { id } });
     expect(await ok.json()).toEqual({ data: { params: { id }, query: { limit: "5" } } });
   });
+
+  it.each([
+    ["limit=5&limit=500", ["limit"]],
+    ["limit=500&limit=5", ["limit"]],
+    ["other=a&other=b", ["other"]],
+    ["SECRET%20KEY=a&SECRET%20KEY=b", []],
+  ])("rejects a repeated query key (%s) with duplicate_parameter", async (search, path) => {
+    const id = USER_ID;
+    const res = await apiRequest(handler, `/workspaces/${id}?${search}`, { params: { id } });
+    expect(res.status).toBe(400);
+    const text = await res.text();
+    expect(text).not.toContain("SECRET");
+    // Exactly path and code: no parameter value.
+    expect(JSON.parse(text).error).toMatchObject({
+      code: "VALIDATION_ERROR",
+      details: [{ path, code: "duplicate_parameter" }],
+    });
+    expect(Object.keys(JSON.parse(text).error.details[0]).sort()).toEqual(["code", "path"]);
+  });
 });
 
 describe("apiHandler: authentication", () => {

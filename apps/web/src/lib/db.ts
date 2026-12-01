@@ -10,9 +10,21 @@ import { getDatabaseEnv } from "@/lib/env/server";
  */
 export const CONNECTION_TIMEOUT_MS = 5_000;
 
+/**
+ * Maximum time in milliseconds that pg waits for the result of one query. Without a limit, a
+ * database that accepts connections but does not answer keeps each caller waiting without end.
+ * The value is clearly above the readiness timeout (2000 ms), so `/ready` gives its own 503 first.
+ * It is a client-side limit: pg returns an error, but the server can still run the query.
+ */
+export const QUERY_TIMEOUT_MS = 10_000;
+
 /** Pool settings for the runtime client. */
 export function poolConfig(connectionString: string): PoolConfig {
-  return { connectionString, connectionTimeoutMillis: CONNECTION_TIMEOUT_MS };
+  return {
+    connectionString,
+    connectionTimeoutMillis: CONNECTION_TIMEOUT_MS,
+    query_timeout: QUERY_TIMEOUT_MS,
+  };
 }
 
 // One client per server instance. The global reference also survives hot reload in development.

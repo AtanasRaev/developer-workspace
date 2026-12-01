@@ -150,12 +150,12 @@ describe("API logs", () => {
   });
 });
 
-describe("readiness against a real and an unreachable database", () => {
+describe("readiness against a real database and a refused connection", () => {
   it("is true for the test database", async () => {
     expect(await checkReadiness(db)).toBe(true);
   });
 
-  it("is false within the time limit for an unreachable database, and logs no address", async () => {
+  it("is false for a refused connection, and logs no address (tests/unit/readiness.test.ts proves the timeout)", async () => {
     const unreachable = new PrismaClient({
       adapter: new PrismaPg({ connectionString: "postgresql://u:secretpw@127.0.0.1:1/x_test" }),
     });

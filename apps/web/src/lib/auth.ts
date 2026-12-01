@@ -13,8 +13,6 @@ import {
   signupNotAllowedError,
 } from "@/modules/identity/signup-allowlist";
 
-export { safeErrorCode } from "@/lib/logger";
-
 type AuthLogLevel = "debug" | "info" | "warn" | "error";
 
 /**

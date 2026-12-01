@@ -171,6 +171,52 @@ describe("requireAuth: personal workspace repair", () => {
     expect(await db.userPreferences.count({ where: { userId: user.userId } })).toBe(1);
   });
 
+  it("repairs a personal membership that was demoted to MEMBER", async () => {
+    const user = await createSignedInUser(db, "owner@example.com");
+    const workspace = await db.workspace.findFirstOrThrow({
+      where: { ownerId: user.userId, type: "PERSONAL" },
+    });
+    await db.workspaceMember.updateMany({
+      where: { workspaceId: workspace.id, userId: user.userId },
+      data: { role: "MEMBER" },
+    });
+
+    await requireAuth(cookieHeaders(user.cookie));
+
+    const members = await db.workspaceMember.findMany({ where: { userId: user.userId } });
+    expect(members).toHaveLength(1);
+    expect(members[0]).toMatchObject({ workspaceId: workspace.id, role: "OWNER" });
+  });
+
+  it("creates the personal workspace for a user who has only a TEAM membership", async () => {
+    const owner = await createSignedInUser(db, "owner@example.com");
+    const user = await createSignedInUser(db, "member@example.com");
+    const team = await createTeamWorkspace(db, owner.userId, [
+      { userId: user.userId, role: "MEMBER" },
+    ]);
+    await db.workspace.deleteMany({ where: { ownerId: user.userId, type: "PERSONAL" } });
+    await db.userPreferences.deleteMany({ where: { userId: user.userId } });
+    expect(await db.workspaceMember.count({ where: { userId: user.userId } })).toBe(1);
+
+    await requireAuth(cookieHeaders(user.cookie));
+
+    const personal = await db.workspace.findMany({
+      where: { ownerId: user.userId, type: "PERSONAL" },
+    });
+    expect(personal).toHaveLength(1);
+    const members = await db.workspaceMember.findMany({
+      where: { userId: user.userId },
+      orderBy: { workspaceId: "asc" },
+    });
+    expect(members.map((m) => [m.workspaceId, m.role]).sort()).toEqual(
+      [
+        [team, "MEMBER"],
+        [personal[0]!.id, "OWNER"],
+      ].sort(),
+    );
+    expect(await db.userPreferences.count({ where: { userId: user.userId } })).toBe(1);
+  });
+
   it("fails closed when the repair fails", async () => {
     const user = await createSignedInUser(db, "owner@example.com");
     await db.workspaceMember.deleteMany({ where: { userId: user.userId } });

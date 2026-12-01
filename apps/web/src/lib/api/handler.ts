@@ -39,6 +39,29 @@ export interface ApiRouteConfig<P, Q, A extends boolean> {
   handle(input: ApiHandlerInput<P, Q, A>): Promise<ApiResult>;
 }
 
+/** Query keys that are safe to show in `details.path`. Other keys show as an empty path. */
+const SAFE_QUERY_KEY = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+
+/**
+ * Returns the query parameters as an object. A key that occurs more than once gives 400
+ * VALIDATION_ERROR (`duplicate_parameter`), so `?limit=5&limit=500` cannot pass one value to
+ * the check and another to a later reader.
+ */
+function queryObject(url: string): Record<string, string> {
+  const query: Record<string, string> = {};
+  const seen = new Set<string>();
+  for (const [key, value] of new URL(url).searchParams) {
+    if (seen.has(key)) {
+      throw new ApiError("VALIDATION_ERROR", {
+        details: [{ path: SAFE_QUERY_KEY.test(key) ? [key] : [], code: "duplicate_parameter" }],
+      });
+    }
+    seen.add(key);
+    query[key] = value;
+  }
+  return query;
+}
+
 function parseOrThrow<T>(schema: z.ZodType<T>, value: unknown): T {
   const result = schema.safeParse(value);
   if (!result.success) {
@@ -76,7 +99,7 @@ export function apiHandler<P = undefined, Q = undefined, A extends boolean = fal
           ? parseOrThrow(config.params, await (context?.params ?? Promise.resolve({})))
           : (undefined as P);
         const query = config.query
-          ? parseOrThrow(config.query, Object.fromEntries(new URL(request.url).searchParams))
+          ? parseOrThrow(config.query, queryObject(request.url))
           : (undefined as Q);
         const result = await config.handle({
           request,

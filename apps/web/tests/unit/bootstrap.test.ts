@@ -173,7 +173,8 @@ describe("bootstrapInAuthHook", () => {
       throw error;
     });
 
-    await runWithRequestContext({ requestId: REQUEST_ID, userId: USER_ID }, async () => {
+    // The real context: the /api/auth route sets the request ID but never the user ID.
+    await runWithRequestContext({ requestId: REQUEST_ID }, async () => {
       await expect(bootstrapInAuthHook(USER_ID, ensure)).resolves.toBeUndefined();
     });
 
@@ -182,11 +183,10 @@ describe("bootstrapInAuthHook", () => {
     const lines = logs.lines();
     expect(lines).toHaveLength(1);
     const line = withoutTime(lines[0]!);
-    // Inside a request the line has the request ID and the opaque user ID (v0.0.4 decision).
+    // Inside an /api/auth request the line has the request ID only.
     expect(line).toEqual({
       level: "error",
       requestId: REQUEST_ID,
-      userId: USER_ID,
       event: "bootstrap_failed",
       code,
       msg: "Personal workspace bootstrap failed.",
@@ -195,6 +195,7 @@ describe("bootstrapInAuthHook", () => {
     expect(line).not.toHaveProperty("stack");
     const logged = logs.text();
     expect(logged).not.toContain(EMAIL);
+    expect(logged).not.toContain(USER_ID);
     if (error instanceof Error) {
       expect(logged).not.toContain(error.message);
     }

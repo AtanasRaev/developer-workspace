@@ -1,12 +1,7 @@
 import { APIError } from "better-auth/api";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  internalServerError,
-  logAuthErrorResponse,
-  safeAuthLog,
-  safeErrorCode,
-  safeLogMessage,
-} from "@/lib/auth";
+import { internalServerError, logAuthErrorResponse, safeAuthLog, safeLogMessage } from "@/lib/auth";
+import { safeErrorCode } from "@/lib/logger";
 import { captureLogs, withoutTime } from "../setup/logs";
 
 afterEach(() => {

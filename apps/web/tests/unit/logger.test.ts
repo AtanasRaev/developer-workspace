@@ -66,6 +66,50 @@ describe("createLogger", () => {
     expect(raw()).not.toContain("owner@example.com");
     expect(raw()).not.toMatch(/\bat /);
   });
+
+  /** An error like a better-call APIError: enumerable status, body and headers. */
+  function apiLikeError(): Error {
+    return Object.assign(new Error("session for owner@example.com"), {
+      name: "APIError",
+      status: "UNAUTHORIZED",
+      statusCode: 401,
+      body: { code: "FAILED_TO_GET_SESSION", message: "secret body owner@example.com" },
+      headers: { "set-cookie": "better-auth.session_token=SECRET-TOKEN" },
+    });
+  }
+
+  it.each([
+    [
+      "err",
+      "an Error",
+      () => Object.assign(new Error("failed owner@example.com"), { code: "P2002" }),
+      { name: "Error", code: "P2002" },
+    ],
+    [
+      "error",
+      "an Error",
+      () => Object.assign(new Error("failed owner@example.com"), { code: "P2002" }),
+      { name: "Error", code: "P2002" },
+    ],
+    ["err", "an API-like error", apiLikeError, { name: "APIError", code: "FAILED_TO_GET_SESSION" }],
+    [
+      "error",
+      "an API-like error",
+      apiLikeError,
+      { name: "APIError", code: "FAILED_TO_GET_SESSION" },
+    ],
+  ])("reduces %s with %s to its name and safe code only", (key, _label, make, expected) => {
+    const { logger, parsed, raw } = memoryLogger();
+    logger.error({ event: "test", [key]: make() }, "Failed");
+    const [line] = parsed();
+    expect(line![key]).toEqual(expected);
+    expect(line).not.toHaveProperty("stack");
+    const text = raw();
+    expect(text).not.toContain("owner@example.com");
+    expect(text).not.toContain("SECRET-TOKEN");
+    expect(text).not.toContain("set-cookie");
+    expect(text).not.toMatch(/\bat /);
+  });
 });
 
 describe("getLogger", () => {

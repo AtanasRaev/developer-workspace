@@ -98,7 +98,8 @@ function errorCode(error: unknown): string {
 /**
  * Runs the personal workspace bootstrap from an authentication hook. It never throws.
  * On failure it logs one fixed message with the error code only (no error message, no stack).
- * Inside a request, the log line also has the request ID and the opaque user ID.
+ * Only the `/api/auth` hooks call it. That route sets the request ID but no user ID, so the log
+ * line has the request ID and no user ID.
  */
 export async function bootstrapInAuthHook(
   userId: string,
