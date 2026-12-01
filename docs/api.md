@@ -11,6 +11,8 @@ The main plan put this document in v0.0.7. It starts in v0.0.4 because v0.0.4 im
 | Route files                                           | `apps/web/src/app/api/v1/**/route.ts`              |
 | Handler factory (`apiHandler`)                        | `apps/web/src/lib/api/handler.ts`                  |
 | Error responses (`ApiError`, `errorResponse`)         | `apps/web/src/lib/api/errors.ts`                   |
+| Unknown paths, `OPTIONS` and `405` responses          | `apps/web/src/lib/api/fallback.ts`                 |
+| Route for unknown paths                               | `apps/web/src/app/api/v1/[[...path]]/route.ts`     |
 | Pagination cursor                                     | `apps/web/src/lib/api/cursor.ts`                   |
 | Request context and request ID                        | `apps/web/src/lib/request-context.ts`              |
 | Readiness check                                       | `apps/web/src/lib/readiness.ts`                    |
@@ -23,7 +25,7 @@ The route files contain no business logic. They call functions in `apps/web/src/
 
 ## Routes (Implemented, v0.0.4)
 
-All routes use the method `GET`.
+All routes use the method `GET`. `HEAD` runs the `GET` handler and sends no body. For `OPTIONS` and for other methods, refer to "Methods and unknown paths".
 
 | Path                      | Authentication | Success response (`200`)                                   | Error responses                                                 |
 | ------------------------- | -------------- | ---------------------------------------------------------- | --------------------------------------------------------------- |
@@ -82,7 +84,8 @@ Error:
 | `UNAUTHENTICATED`     | 401         | No session, a changed (tampered) session, an expired session, or signed out |
 | `FORBIDDEN`           | 403         | Member without an allowed role (`requireWorkspaceRole`)                     |
 | `WORKSPACE_NOT_FOUND` | 404         | Workspace does not exist, or the caller is not a member                     |
-| `NOT_FOUND`           | 404         | No producer in v0.0.4                                                       |
+| `NOT_FOUND`           | 404         | Unknown path under `/api/v1`                                                |
+| `METHOD_NOT_ALLOWED`  | 405         | Method other than `GET`, `HEAD` and `OPTIONS` on a route                    |
 | `CONFLICT`            | 409         | No producer in v0.0.4                                                       |
 | `RATE_LIMITED`        | 429         | No producer in v0.0.4. `/api/v1` has no rate limits.                        |
 | `INTERNAL_ERROR`      | 500         | Unknown error                                                               |
@@ -143,7 +146,7 @@ Thus a caller without a session gets `401` also when the parameters are not vali
 ## Query parameters (Implemented, v0.0.4)
 
 - Each query parameter can occur one time only. A key that occurs two or more times gives `400 VALIDATION_ERROR` with the detail code `duplicate_parameter`. Example: `?limit=5&limit=500`.
-- The detail `path` contains the key when the key has only letters, digits and `_` (maximum 64 characters). For other keys, the `path` is empty. The details never contain a parameter value.
+- The detail `path` contains the key only when the query schema of the route has that key (for example `limit` or `cursor`). For other keys, the `path` is empty. Thus the response does not repeat a key that the client made. The details never contain a parameter value.
 
 ## Request ID (Implemented, v0.0.4)
 
@@ -187,18 +190,23 @@ Each response from the `/api/v1` handler has `Cache-Control: no-store`. The `/ap
 - `apps/web` uses it through `workspace:*`. Next.js compiles it from source (`transpilePackages`).
 - It uses the same `zod` version as `apps/web` (4.6.7). There is only one copy of Zod.
 
-## Responses that do not come from the handler (Implemented, v0.0.4)
+## Methods and unknown paths (Implemented, v0.0.4)
 
-Next.js answers some requests before the `/api/v1` handler runs, or without it. The `405`, `OPTIONS` and unknown-path responses do not have `x-request-id` or `Cache-Control: no-store`, and they do not use the error envelope:
+Each route has only a `GET` handler. The route files also export these handlers (`getOnlyRouteHandlers` in `apps/web/src/lib/api/fallback.ts`):
 
-| Request                                       | Response from Next.js                                                                                            |
-| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| Unknown path under `/api/v1`                  | The Next.js not-found page (`404`, HTML)                                                                         |
-| Method other than `GET`, `HEAD` and `OPTIONS` | `405 Method Not Allowed`                                                                                         |
-| `OPTIONS`                                     | Automatic response with `Allow`                                                                                  |
-| `HEAD`                                        | Next.js runs the `GET` handler and sends no body. The response has `x-request-id` and `Cache-Control: no-store`. |
+| Request                                 | Response                                                                    |
+| --------------------------------------- | --------------------------------------------------------------------------- |
+| `HEAD`                                  | Next.js runs the `GET` handler and sends no body                            |
+| `OPTIONS`                               | `204`, no body, `Allow: GET, HEAD, OPTIONS`                                 |
+| `POST`, `PUT`, `PATCH` or `DELETE`      | `405 METHOD_NOT_ALLOWED` in the error envelope, `Allow: GET, HEAD, OPTIONS` |
+| Path that no route has, with any method | `404 NOT_FOUND` in the error envelope                                       |
 
-The project does not add a catch-all route for these cases, because the plan does not require one.
+- The route `apps/web/src/app/api/v1/[[...path]]/route.ts` gets each path under `/api/v1` that no other route has. Examples: `/api/v1`, `/api/v1/unknown`, `/api/v1/me/extra`, `/api/v1/workspaces/{id}/extra`. It gives `404 NOT_FOUND` for all methods, also for `OPTIONS` and `HEAD`. The other routes have priority over it.
+- These responses have `x-request-id`, `Cache-Control: no-store` and one `api.request` log line, as the responses of the handler.
+- These handlers do not check the session, do not use the database and do not run business logic. Thus they do not refresh a session and do not send `set-cookie`. The log line has no `userId`. They give the same answers when the database is not available.
+- Each route needs an explicit `OPTIONS` handler. The automatic `OPTIONS` answer of Next.js lists each exported method in `Allow`, also `POST`, `PUT`, `PATCH` and `DELETE`.
+
+Next.js still answers a path with a slash at the end (for example `/api/v1/me/` or `/api/v1/`) itself, before a route runs. The answer is `308 Permanent Redirect` to the path without the slash. It has no `x-request-id`. The client then sends the request to the path without the slash.
 
 ## Authentication endpoint format (Implemented, v0.0.3)
 
@@ -210,8 +218,9 @@ No v0.0.4 route accepts a request body. Thus v0.0.4 has no handling of JSON bodi
 
 ## Deviations from the plan
 
-| Plan                                         | v0.0.4                                                                                                                                                                   |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `packages/contracts` in v0.0.1               | Made in v0.0.4, together with its first users.                                                                                                                           |
-| `requireAuth()` without arguments            | `requireAuth(headers)`. Route handlers pass `request.headers`. Tests can call it without a Next.js request scope.                                                        |
-| Unknown exceptions are logged with the stack | No error message and no stack are logged for any error. The log line has the error class name and the safe code only. This keeps the v0.0.3 rule (see docs/security.md). |
+| Plan                                         | v0.0.4                                                                                                                                                                                                                                                          |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/contracts` in v0.0.1               | Made in v0.0.4, together with its first users.                                                                                                                                                                                                                  |
+| `requireAuth()` without arguments            | `requireAuth(headers)`. Route handlers pass `request.headers`. Tests can call it without a Next.js request scope.                                                                                                                                               |
+| Unknown exceptions are logged with the stack | No error message and no stack are logged for any error. The log line has the error class name and the safe code only. This keeps the v0.0.3 rule (see docs/security.md).                                                                                        |
+| No catch-all route and no `405` envelope     | Approved by the user as a narrow change: an unknown path gets `404 NOT_FOUND` and a wrong method gets `405 METHOD_NOT_ALLOWED`, both in the error envelope with `x-request-id`. `METHOD_NOT_ALLOWED` is a new error code. Refer to "Methods and unknown paths". |

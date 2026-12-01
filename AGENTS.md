@@ -25,7 +25,7 @@ These rules apply to all agents that change this repository. Read them before yo
 - Every workspace-owned record has an indexed `workspaceId`. (Applies from v0.1, which adds the first workspace-owned tables.)
 - The server must check workspace membership for each workspace-scoped operation. Do not trust a workspace ID from a client. Use `requireWorkspaceMember` or `requireWorkspaceRole` in `apps/web/src/modules/workspaces/authorization.ts`.
 - Workspace-scoped queries use the `workspaceId` that `requireWorkspaceMember` or `requireWorkspaceRole` returns. Never use a raw client value in the query.
-- Put business logic in `apps/web/src/modules/<domain>/`. Route files call these functions. Use `apiHandler` (`apps/web/src/lib/api/handler.ts`) for each `/api/v1` route. Read `docs/api.md` first.
+- Put business logic in `apps/web/src/modules/<domain>/`. Route files call these functions. Use `apiHandler` (`apps/web/src/lib/api/handler.ts`) for each `/api/v1` route. A route that has only `GET` also exports the handlers of `getOnlyRouteHandlers` (`apps/web/src/lib/api/fallback.ts`). Read `docs/api.md` first.
 - `@devws/contracts` (`packages/contracts`) contains only Zod schemas, types and constants. Do not put server-only code, database clients, credentials or Node.js APIs into it.
 - The server and the database are the source of truth for time and money. Do not calculate them only in the frontend.
 - Read `docs/database.md` before you change the schema. Do not remove the manual constraints in the migrations.
