@@ -1,0 +1,64 @@
+import { describe, expect, it } from "vitest";
+import { serverEnv } from "../e2e/support/env";
+import { childEnv, PASSTHROUGH_KEYS, SERVER_ENV_KEY } from "../e2e/support/start-server";
+
+// Synthetic values only. The "dev" values stand for a developer shell that exports real settings.
+const TEST_URL = "postgresql://e2e_user:e2e-pw@db.example.test:5432/devws_test";
+const SHELL = {
+  PATH: "/usr/bin",
+  HOME: "/home/someone",
+  DATABASE_URL: "postgresql://dev_user:dev-pw@db.example.test:5432/devws_dev",
+  DIRECT_URL: "postgresql://dev_user:dev-pw@db.example.test:5432/devws_dev",
+  TEST_DATABASE_URL: TEST_URL,
+  BETTER_AUTH_SECRET: "dev-shell-secret-value-that-must-not-pass-0001",
+  BETTER_AUTH_URL: "http://localhost:3000",
+  BETTER_AUTH_TRUSTED_ORIGINS: "https://dev-shell.example.test",
+  BETTER_AUTH_SECRETS: "dev-shell-secrets",
+  SIGNUP_ALLOWED_EMAILS: "dev-shell@example.test",
+  AUTH_TRUSTED_PROXY: "vercel",
+  NODE_ENV: "development",
+  NODE_OPTIONS: "--require /tmp/dev-shell.js",
+  __NEXT_PROCESSED_ENV: "",
+};
+
+describe("E2E server environment", () => {
+  it("gives the server the guarded test URL as DATABASE_URL and DIRECT_URL", () => {
+    const env = serverEnv(TEST_URL);
+    expect(env.DATABASE_URL).toBe(TEST_URL);
+    expect(env.DIRECT_URL).toBe(TEST_URL);
+    expect(env.__NEXT_PROCESSED_ENV).toBe("true");
+    expect(env.AUTH_TRUSTED_PROXY).toBe("none");
+  });
+
+  it("does not pass other variables of the shell to the server", () => {
+    const expected = serverEnv(TEST_URL);
+    const env = childEnv({ ...SHELL, [SERVER_ENV_KEY]: JSON.stringify(expected) });
+
+    expect(Object.keys(env).sort()).toEqual(
+      [...Object.keys(expected), ...PASSTHROUGH_KEYS.filter((key) => key in SHELL)].sort(),
+    );
+    for (const [key, value] of Object.entries(expected)) expect(env[key]).toBe(value);
+    expect(env.PATH).toBe(SHELL.PATH);
+    // No value of the shell reaches the server, except the passed system variables.
+    const shellValues = Object.entries(SHELL)
+      .filter(
+        ([key, value]) => value !== "" && !(PASSTHROUGH_KEYS as readonly string[]).includes(key),
+      )
+      .map(([, value]) => value)
+      .filter((value) => value !== TEST_URL);
+    for (const value of Object.values(env)) expect(shellValues).not.toContain(value);
+    expect(env).not.toHaveProperty(SERVER_ENV_KEY);
+    expect(env).not.toHaveProperty("TEST_DATABASE_URL");
+    expect(env).not.toHaveProperty("NODE_OPTIONS");
+    expect(env).not.toHaveProperty("NODE_ENV");
+  });
+
+  it("stops when the server values are missing or the database URLs differ", () => {
+    expect(() => childEnv({ PATH: "/usr/bin" })).toThrow(/is not set/);
+    const differ = { ...serverEnv(TEST_URL), DIRECT_URL: SHELL.DIRECT_URL };
+    expect(() => childEnv({ [SERVER_ENV_KEY]: JSON.stringify(differ) })).toThrow(
+      /must be the same test database URL/,
+    );
+    expect(() => childEnv({ [SERVER_ENV_KEY]: "[]" })).toThrow(/not a JSON object/);
+  });
+});

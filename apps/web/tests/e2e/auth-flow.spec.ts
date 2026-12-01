@@ -1,5 +1,6 @@
 import { E2E_PASSWORD, E2E_USERS } from "./support/env";
 import { expect, expectPageCsp, SESSION_COOKIE, signIn, signUp, test } from "./support/fixtures";
+import { countUsers } from "./support/test-db";
 
 const USER = E2E_USERS.flow;
 
@@ -15,6 +16,8 @@ test.describe("one account", () => {
     await signUp(page, USER);
     await expect(page).toHaveURL("/app");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(`Welcome, ${USER.name}`);
+    // The server wrote the account to the guarded test database (not to another database).
+    expect(await countUsers(USER.email)).toBe(1);
     const workspaces = page.getByRole("list", { name: "Workspaces" }).getByRole("listitem");
     await expect(workspaces).toHaveCount(1);
     await expect(workspaces.first()).toContainText("Personal workspace");

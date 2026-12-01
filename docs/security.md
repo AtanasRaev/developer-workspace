@@ -318,6 +318,30 @@ Server components cannot set cookies. A session refresh in a server component wo
 - The browser code does not write to `localStorage` or `sessionStorage`. The v0.0.5 browser check confirmed that both stay empty.
 - Client components import only client-safe modules. The v0.0.5 build check found no `DATABASE_URL`, `BETTER_AUTH_SECRET`, Prisma or pino text in `.next/static`.
 
+### Forms without JavaScript (Implemented, v0.0.6)
+
+The forms send the credentials only with `fetch` (refer to "Browser authentication client"). Without JavaScript, the browser submits the form natively. This occurs when scripts are off, and when a user submits the form before React hydrates the page. A `<form>` without `method` uses `GET`, and the browser then puts the email and the password in the query string of the URL. Thus:
+
+- The form has `method="post"`, `action` set to the path of its own page (`/sign-in` or `/sign-up`) and `encType="application/x-www-form-urlencoded"` (`apps/web/src/components/auth/auth-form.tsx`).
+- The form has a `<noscript>` notice with a fixed text: "This form needs JavaScript. Turn on JavaScript in your browser, then reload the page." The notice has no script. The CSP does not change.
+
+Result of a native submission (Next.js 16.4.6, verified with `next start`):
+
+| Item                     | Result                                                                                                                                                                                                                                                                                                                           |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Request                  | `POST /sign-in` or `POST /sign-up`. The values are only in the request body. The URL has no query string.                                                                                                                                                                                                                        |
+| Server action            | None. Next.js treats a URL-encoded `POST` without `Next-Action` as a possible form action. The app has no server actions, and Next.js does not support URL-encoded actions. Thus `handleAction` returns without a read of the body (`next/dist/server/app-render/action-handler.js`), and Next.js renders the page as for `GET`. |
+| Response                 | `200` with the page HTML, without a redirect and without a `Location` header. The proxy runs: the response has the CSP with a new nonce.                                                                                                                                                                                         |
+| Form fields              | Empty. The page does not put the submitted values into the HTML.                                                                                                                                                                                                                                                                 |
+| Account, session, cookie | None. No code reads the body. `/api/auth` gets no request.                                                                                                                                                                                                                                                                       |
+| Logs                     | Next.js and the app write no line for the request.                                                                                                                                                                                                                                                                               |
+| What the user sees       | Scripts off: the empty form and the notice. Before hydration: the empty form. When the scripts load, the form works normally.                                                                                                                                                                                                    |
+
+- Do not change the `encType` to `multipart/form-data`. Next.js then tries to find a server action. A test with `next start` gave `409` ("Server Action unavailable.") and an error with a stack in the server output (without the submitted values).
+- With JavaScript, the `submit` handler calls `preventDefault()`. The browser does not send the native request, and the forms work as before.
+- **Limit:** Chromium does not show `<noscript>` content when Playwright turns off scripts. The E2E test thus checks the text of the `<noscript>` element, not its visibility.
+- `apps/web/tests/e2e/no-javascript.spec.ts` covers both forms with scripts off and before hydration. It makes sure that each request URL, each `Location` header, the response body and the server output contain neither the email nor the password. It also makes sure that no account and no session are created.
+
 ## Secrets (Implemented, v0.0.3)
 
 - `BETTER_AUTH_SECRET` must have at least 32 characters.

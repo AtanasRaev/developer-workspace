@@ -33,9 +33,17 @@ export function clearRateLimits(): Promise<void> {
   });
 }
 
-/** Deletes the E2E users and their data. Workspaces first: `Workspace.ownerId` is `RESTRICT`. */
-export function deleteE2eUsers(): Promise<void> {
-  const emails = Object.values(E2E_USERS).map((user) => user.email);
+/**
+ * Deletes E2E users and their data (default: all E2E users). Only emails of `E2E_USERS` are
+ * permitted. Workspaces first: `Workspace.ownerId` is `RESTRICT`.
+ */
+export function deleteE2eUsers(
+  emails: readonly string[] = Object.values(E2E_USERS).map((user) => user.email),
+): Promise<void> {
+  const known = new Set<string>(Object.values(E2E_USERS).map((user) => user.email));
+  if (!emails.every((email) => known.has(email))) {
+    throw new Error("E2E: only E2E users can be deleted.");
+  }
   return withTestDatabase(async (client) => {
     await client.query("BEGIN");
     try {
@@ -49,5 +57,27 @@ export function deleteE2eUsers(): Promise<void> {
       await client.query("ROLLBACK");
       throw error;
     }
+  });
+}
+
+/** The number of `User` rows with this email (case-insensitive). */
+export function countUsers(email: string): Promise<number> {
+  return withTestDatabase(async (client) => {
+    const { rows } = await client.query<{ count: string }>(
+      'SELECT count(*) AS count FROM "User" WHERE lower(email) = lower($1)',
+      [email],
+    );
+    return Number(rows[0]?.count ?? 0);
+  });
+}
+
+/** The number of `Session` rows of the user with this email (case-insensitive). */
+export function countSessions(email: string): Promise<number> {
+  return withTestDatabase(async (client) => {
+    const { rows } = await client.query<{ count: string }>(
+      'SELECT count(*) AS count FROM "Session" s JOIN "User" u ON u.id = s."userId" WHERE lower(u.email) = lower($1)',
+      [email],
+    );
+    return Number(rows[0]?.count ?? 0);
   });
 }

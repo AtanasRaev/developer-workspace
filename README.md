@@ -124,17 +124,17 @@ The routes, the response format, the error codes and the authorization rules are
 
 ## Commands
 
-| Command                 | Purpose                                                                       |
-| ----------------------- | ----------------------------------------------------------------------------- |
-| `pnpm dev`              | Start the web app in development mode                                         |
-| `pnpm build`            | Make a production build of the web app                                        |
-| `pnpm lint`             | Run ESLint in all packages                                                    |
-| `pnpm typecheck`        | Run the TypeScript compiler (no output)                                       |
-| `pnpm test`             | Run the unit tests (no database)                                              |
-| `pnpm test:integration` | Run the integration tests against the test database (`TEST_DATABASE_URL`)     |
-| `pnpm test:e2e`         | Run the Playwright E2E tests against a production build and the test database |
-| `pnpm format`           | Format all files with Prettier                                                |
-| `pnpm format:check`     | Check the format of all files                                                 |
+| Command                 | Purpose                                                                                                                  |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `pnpm dev`              | Start the web app in development mode                                                                                    |
+| `pnpm build`            | Make a production build of the web app                                                                                   |
+| `pnpm lint`             | Run ESLint in all packages                                                                                               |
+| `pnpm typecheck`        | Run the TypeScript compiler (no output)                                                                                  |
+| `pnpm test`             | Run the unit tests (no database)                                                                                         |
+| `pnpm test:integration` | Run the integration tests against the test database (`TEST_DATABASE_URL`)                                                |
+| `pnpm test:e2e`         | Run the Playwright E2E tests against a production build and the test database. It replaces the build in `apps/web/.next` |
+| `pnpm format`           | Format all files with Prettier                                                                                           |
+| `pnpm format:check`     | Check the format of all files                                                                                            |
 
 ## Repository structure
 

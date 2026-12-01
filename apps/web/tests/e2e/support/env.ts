@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseEnv } from "node:util";
 import { assertTestDatabaseUrl } from "../../../prisma/db-target-guard";
+import { SERVER_LOG_KEY } from "./start-server";
 
 /**
  * Settings for the E2E tests. The E2E server uses the test database and synthetic values only.
@@ -15,6 +16,8 @@ export const BASE_URL = `http://localhost:${E2E_PORT}`;
 export const E2E_USERS = {
   flow: { email: "e2e-flow@example.com", name: "E2E Flow User" },
   longName: { email: "e2e-long-name@example.com", name: "W".repeat(200) },
+  /** The no-JavaScript tests submit this email. The server must not create an account for it. */
+  noScript: { email: "e2e-no-script@example.com", name: "E2E No Script User" },
 } as const;
 
 /** A synthetic password (15 to 128 characters). It is not a secret. */
@@ -52,18 +55,20 @@ export function testDatabaseUrl(): string {
 }
 
 /**
- * The environment of the E2E server (`next build` and `next start`).
+ * The environment of the E2E server (`next build` and `next start`). `start-server.ts` gives the
+ * server only these values and a few system variables (`PASSTHROUGH_KEYS`). The server does not
+ * get other variables of the shell.
  *
  * `__NEXT_PROCESSED_ENV` stops Next.js from loading apps/web/.env (`@next/env` skips the files
- * when this value is set). Thus the server gets only the values below and the values of the
- * process environment.
+ * when this value is set).
  */
-export function serverEnv(): Record<string, string> {
+export function serverEnv(databaseUrl: string = testDatabaseUrl()): Record<string, string> {
   return {
     __NEXT_PROCESSED_ENV: "true",
     NEXT_TELEMETRY_DISABLED: "1",
-    DATABASE_URL: testDatabaseUrl(),
-    DIRECT_URL: "",
+    DATABASE_URL: databaseUrl,
+    // The server does not use DIRECT_URL. It is the same test URL, so that no other value can apply.
+    DIRECT_URL: databaseUrl,
     BETTER_AUTH_SECRET: E2E_AUTH_SECRET,
     BETTER_AUTH_URL: BASE_URL,
     SIGNUP_ALLOWED_EMAILS: Object.values(E2E_USERS)
@@ -72,4 +77,11 @@ export function serverEnv(): Record<string, string> {
     // The default. All clients share one rate-limit counter for each path.
     AUTH_TRUSTED_PROXY: "none",
   };
+}
+
+/** The file that gets the output of `next start` (set in playwright.config.ts). */
+export function serverLogFile(): string {
+  const file = process.env[SERVER_LOG_KEY];
+  if (!file) throw new Error(`E2E: ${SERVER_LOG_KEY} is not set.`);
+  return file;
 }

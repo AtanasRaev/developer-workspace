@@ -8,7 +8,13 @@ import { type AuthPostPath, postAuth } from "@/modules/identity/auth-client";
 
 export const AUTH_ERROR_ID = "auth-form-error";
 
+/** The fixed message when scripts are off. The form works only with JavaScript. */
+export const NO_SCRIPT_MESSAGE =
+  "This form needs JavaScript. Turn on JavaScript in your browser, then reload the page.";
+
 interface AuthFormProps {
+  /** The path of the page that shows the form. It is the target of a native form submission. */
+  pagePath: "/sign-in" | "/sign-up";
   path: Extract<AuthPostPath, "/api/auth/sign-up/email" | "/api/auth/sign-in/email">;
   fields: readonly string[];
   submitLabel: string;
@@ -20,8 +26,21 @@ interface AuthFormProps {
  * The shared sign-in and sign-up form logic: one request at a time, a pending state, fixed error
  * messages in an alert that gets the focus, and a navigation to `/app` after success. `/app` is
  * rendered on request, so the server layout reads the new session cookie.
+ *
+ * Without JavaScript (scripts off, or a submission before hydration), the browser submits the
+ * form natively. `method="post"` keeps the values out of the URL. The target is the page itself,
+ * as a URL-encoded body: Next.js renders the page again and does not read the body (no server
+ * action). Thus no account and no session are created (docs/security.md, "Forms without
+ * JavaScript").
  */
-export function AuthForm({ path, fields, submitLabel, pendingLabel, children }: AuthFormProps) {
+export function AuthForm({
+  pagePath,
+  path,
+  fields,
+  submitLabel,
+  pendingLabel,
+  children,
+}: AuthFormProps) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<{
@@ -64,7 +83,17 @@ export function AuthForm({ path, fields, submitLabel, pendingLabel, children }: 
   }
 
   return (
-    <form onSubmit={onSubmit} className="grid gap-4" aria-busy={pending}>
+    <form
+      method="post"
+      action={pagePath}
+      encType="application/x-www-form-urlencoded"
+      onSubmit={onSubmit}
+      className="grid gap-4"
+      aria-busy={pending}
+    >
+      <noscript>
+        <Alert id="auth-form-no-script">{NO_SCRIPT_MESSAGE}</Alert>
+      </noscript>
       {error ? (
         <Alert
           id={AUTH_ERROR_ID}

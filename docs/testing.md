@@ -11,14 +11,14 @@ This document describes the automated tests, the commands that run them, and the
 | End-to-end  | Playwright 1.65.1 | `apps/web/tests/e2e/`         | Test database, behind the guard | `pnpm test:e2e`         |
 
 - Unit tests do not connect to a database. The tests of `packages/contracts` are in `apps/web/tests/unit/contracts.test.ts`.
-- Integration tests use the real PostgreSQL test database (`TEST_DATABASE_URL`). The files run one after the other (`fileParallelism: false`). Each file deletes all rows before each test (`resetTestDatabase`).
+- Integration tests use the real PostgreSQL test database (`TEST_DATABASE_URL`). The files run one after the other (`fileParallelism: false`). Refer to "Database cleanup" for the time when the tests delete data.
 - E2E tests use Chromium against a production build of the web app (`next build`, then `next start` on port 3100). The server uses the test database.
 - Shared test helpers are in `apps/web/tests/setup/` (Vitest) and `apps/web/tests/e2e/support/` (Playwright).
 
 ## Safety rules (Implemented, v0.0.6)
 
 1. Tests change data only in the test database. The database name must end with `_test`. The test database guard (`apps/web/prisma/db-target-guard.ts`) checks the URL before each connection. Refer to "Test database guard" in [docs/database.md](database.md). Do not make the guard weaker.
-2. Before a test deletes data, it reads `current_database()` from the server. The name must end with `_test`.
+2. Before a test deletes data or drops a schema, it reads `current_database()` from the server. The name must end with `_test`. Refer to "Guard checks" for each check.
 3. Do not run the integration tests and the E2E tests at the same time. Do not run two integration runs or two E2E runs at the same time. They use the same test database and the same rate-limit counters.
 4. The tests use synthetic secrets and synthetic email addresses (`@example.com`). They do not read authentication values from `apps/web/.env`.
 5. Do not print, log or save the database URLs. The tests do not show the output of the Prisma CLI, because it can contain the host name.
@@ -57,6 +57,8 @@ Run these commands in the repository root.
 
 `pnpm test:e2e` makes a production build first. Thus it needs network access for the font download (see "Known limitations" in `README.md`).
 
+**Caution:** `pnpm test:e2e` runs `next build` in `apps/web`. The build replaces the production build in `apps/web/.next`. After an E2E run, `pnpm start` uses the build of the E2E run. Run `pnpm build` again before you use `pnpm start` for other work.
+
 ### Linux libraries for Chromium
 
 Chromium needs system libraries (for example `libnss3`, `libgbm1` and `libasound2`). If the browser does not start because a library is missing, do one of these steps:
@@ -78,33 +80,117 @@ To keep the browsers in a different directory, set `PLAYWRIGHT_BROWSERS_PATH` fo
 
 ## E2E test server (Implemented, v0.0.6)
 
-`apps/web/playwright.config.ts` starts the server. The environment comes from `apps/web/tests/e2e/support/env.ts`.
+`apps/web/playwright.config.ts` starts the server with `node tests/e2e/support/start-server.ts 3100`. This launcher runs `next build` and then `next start`. The values come from `serverEnv()` in `apps/web/tests/e2e/support/env.ts`.
 
-| Variable                | E2E value                                                           |
-| ----------------------- | ------------------------------------------------------------------- |
-| `DATABASE_URL`          | `TEST_DATABASE_URL`, after the test database guard                  |
-| `DIRECT_URL`            | Empty                                                               |
-| `BETTER_AUTH_SECRET`    | A synthetic value. It is not a secret.                              |
-| `BETTER_AUTH_URL`       | `http://localhost:3100`                                             |
-| `SIGNUP_ALLOWED_EMAILS` | `e2e-flow@example.com,e2e-long-name@example.com`                    |
-| `AUTH_TRUSTED_PROXY`    | `none` (all clients share one rate-limit counter for each path)     |
-| `__NEXT_PROCESSED_ENV`  | `true`. Next.js then does not load `apps/web/.env` into the server. |
+| Variable                  | E2E value                                                           |
+| ------------------------- | ------------------------------------------------------------------- |
+| `DATABASE_URL`            | `TEST_DATABASE_URL`, after the test database guard                  |
+| `DIRECT_URL`              | The same value as `DATABASE_URL`. The server does not use it.       |
+| `BETTER_AUTH_SECRET`      | A synthetic value. It is not a secret.                              |
+| `BETTER_AUTH_URL`         | `http://localhost:3100`                                             |
+| `SIGNUP_ALLOWED_EMAILS`   | The three E2E emails (`e2e-*@example.com` in `env.ts`)              |
+| `AUTH_TRUSTED_PROXY`      | `none` (all clients share one rate-limit counter for each path)     |
+| `NEXT_TELEMETRY_DISABLED` | `1`                                                                 |
+| `__NEXT_PROCESSED_ENV`    | `true`. Next.js then does not load `apps/web/.env` into the server. |
 
+### Server environment (Implemented, v0.0.6)
+
+- Playwright 1.65.1 merges `webServer.env` into a copy of its own process environment (`{ ...process.env, ...webServer.env }`). Thus all variables of your shell would go to the server. For example, a development `DATABASE_URL`, `BETTER_AUTH_SECRET` or `BETTER_AUTH_TRUSTED_ORIGINS`.
+- To prevent this, Playwright gives the server values to the launcher as JSON in one variable (`DEVWS_E2E_SERVER_ENV`). The launcher (`childEnv` in `start-server.ts`) starts `next build` and `next start` with a new environment. This environment contains only:
+  - the values of `serverEnv()`, and
+  - the system and network variables in `PASSTHROUGH_KEYS` (`PATH`, `HOME`, `TMPDIR`, `LANG`, the proxy variables and `NODE_EXTRA_CA_CERTS`). They are not application settings.
+- The launcher stops when `DATABASE_URL` is empty or is not equal to `DIRECT_URL`.
 - The configuration reads only `TEST_DATABASE_URL`, `DATABASE_URL` and `DIRECT_URL`: first from the process environment, then from `apps/web/.env`. It does not load the file into the process environment. `DATABASE_URL` and `DIRECT_URL` are used only for the guard comparison. The server does not get them.
+- When your shell exports a development `DATABASE_URL`, the guard compares `TEST_DATABASE_URL` with it. The server gets `TEST_DATABASE_URL` as `DATABASE_URL`. The development value does not go to the server. A `TEST_DATABASE_URL` in the shell has priority over the value in `apps/web/.env`.
+- `__NEXT_PROCESSED_ENV`: in `@next/env` 16.4.6, `loadEnvConfig` reads the `.env` files, but it does not apply them when this value is set. Only the development server reloads the files with `forceReload`. `next build` and `next start` do not use `forceReload`.
+- Checks: `apps/web/tests/unit/e2e-server-env.test.ts` gives `childEnv` a shell environment with development values. It makes sure that no development value goes to the server, and that `DATABASE_URL` and `DIRECT_URL` are the test URL. The test compares values only. It does not print them. `e2e/auth-flow.spec.ts` makes sure that the account of the sign-up is in the test database.
+- **Risk:** `__NEXT_PROCESSED_ENV` is an internal value of `@next/env` (Next.js 16.4.6). A Next.js update can remove it. Then Next.js loads `apps/web/.env` again, but only for variables that the E2E configuration does not set. After a Next.js update, make sure that the E2E server does not load the file.
+
+### Server output (Implemented, v0.0.6)
+
+- The launcher writes the output of `next start` (stdout and stderr) to a temporary file: `<temporary directory>/devws-e2e-<random>/server.log`. Playwright does not print it. The output of `next build` is not in this file.
+- `e2e/no-javascript.spec.ts` reads the file and makes sure that it does not contain the email or the password of the test.
+- The global teardown deletes the directory. When a run stops before the teardown, the directory stays in the temporary directory of the system.
+
+### Run rules (Implemented, v0.0.6)
+
 - One worker runs the tests, one after the other. Before each test, a fixture deletes all `RateLimit` rows in the test database. Thus the sign-up limit (3 in 60 seconds) and the sign-in limit (5 in 60 seconds) do not stop a test, also when you run the suite two times in a row.
 - Before and after the run, the global setup and teardown delete the E2E users (and their workspaces) and the `RateLimit` rows. The E2E tests do not delete other data.
 - The `test` fixture (`apps/web/tests/e2e/support/fixtures.ts`) records each Content Security Policy violation in the browser (console messages and `securitypolicyviolation` events). A test fails when the list is not empty.
-- **Risk:** `__NEXT_PROCESSED_ENV` is an internal value of `@next/env` (Next.js 16.4.6). A Next.js update can remove it. Then Next.js loads `apps/web/.env` again, but only for variables that the E2E configuration does not set. After a Next.js update, make sure that the E2E server does not load the file.
 - On a failure, Playwright keeps a screenshot and a trace in `apps/web/test-results/e2e/`.
+
+### Port 3100 is in use (Implemented, v0.0.6)
+
+Playwright does not use an existing server (`reuseExistingServer: false`). When a server is on port 3100, the run stops with "is already used". A crashed run can leave its `next start` process on the port. The tests do not stop processes automatically. Do these steps:
+
+1. Find the process that listens on port 3100. Use one of these commands:
+
+   ```sh
+   ss -ltnp 'sport = :3100'
+   ```
+
+   ```sh
+   lsof -nP -iTCP:3100 -sTCP:LISTEN
+   ```
+
+2. Show the command and the working directory of the process. Replace `<PID>` with the process ID from step 1:
+
+   ```sh
+   ps -o pid,ppid,lstart,args -p <PID>
+   ```
+
+   ```sh
+   readlink /proc/<PID>/cwd
+   ```
+
+3. Make sure that the process is the `next start` server (`next-server`) of this repository. The working directory must be `apps/web` of this repository.
+4. Stop only this process:
+
+   ```sh
+   kill <PID>
+   ```
+
+5. Run step 1 again. Make sure that no process listens on port 3100.
+
+Do not stop a process that you cannot identify. Do not stop processes by name (for example `pkill`). Another program can use port 3100. Then stop that program in the usual way, or wait until it stops.
+
+## Database cleanup (Implemented, v0.0.6)
+
+The integration tests delete data before a test, not after it. Thus rows of the last test stay in the test database after a run. This is expected. The next run deletes them.
+
+| File                                                          | Cleanup                                                                                       |
+| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| All files in `tests/integration/` except the four files below | `resetTestDatabase` in `beforeEach`: before each test                                         |
+| `auth-endpoints.test.ts`                                      | `resetTestDatabase` in `beforeAll`: one time, before the first test of the file               |
+| `page-session.test.ts`                                        | `resetTestDatabase` in `beforeEach` and also in `afterAll` (after the last test of the file)  |
+| `fresh-migration.test.ts`                                     | No `resetTestDatabase`. It drops only its own `fresh_migration_<random>` schema in `afterAll` |
+| `ready-unreachable.test.ts`                                   | No `resetTestDatabase`. It connects only to an address that refuses the connection            |
+
+`resetTestDatabase` (`apps/web/tests/setup/reset-db.ts`) truncates all application tables (`TRUNCATE ... CASCADE`).
+
+The E2E tests do not truncate tables. They delete only the E2E users (with their workspaces) and the `RateLimit` rows. Refer to "Run rules".
+
+### Guard checks (Implemented, v0.0.6)
+
+| When                                                                                            | Check                                                                                                                                      |
+| ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Integration: start of each test file (`tests/setup/integration.ts`, a Vitest setup file)        | `assertTestDatabaseUrl`: checks 1 to 6 of "Test database guard" in [docs/database.md](database.md). Then `DATABASE_URL` gets the test URL. |
+| E2E: when Playwright loads `playwright.config.ts` (`serverEnv()`)                               | The same checks 1 to 6, before the server starts                                                                                           |
+| Prisma CLI with `DB_TARGET=test` (`prisma.config.ts`)                                           | The same checks 1 to 6, before the CLI connects                                                                                            |
+| `resetTestDatabase`, before the `TRUNCATE`                                                      | `current_database()` must end with `_test`                                                                                                 |
+| `fresh-migration.test.ts`, before `CREATE SCHEMA` and before `DROP SCHEMA`                      | `current_database()` must end with `_test`                                                                                                 |
+| E2E helpers (`tests/e2e/support/test-db.ts`), on each connection, before each `DELETE` or query | `current_database()` must end with `_test`                                                                                                 |
+
+Some integration tests also delete single rows during a test (for example `userPreferences.deleteMany`). They use the same database client as `resetTestDatabase`, after its check in the same file.
 
 ## Fresh migration test (Implemented, v0.0.6)
 
 `apps/web/tests/integration/fresh-migration.test.ts` makes sure that `prisma migrate deploy` applies all migrations to an empty database.
 
-1. It makes a new, empty schema (`fresh_migration_<random>`) in the test database.
+1. It reads `current_database()`. The name must end with `_test`. Then it makes a new, empty schema (`fresh_migration_<random>`) in the test database.
 2. It runs `prisma migrate deploy` with `DB_TARGET=test` and `schema=<name>` in `TEST_DATABASE_URL`. Thus the test database guard in `prisma.config.ts` runs first.
 3. It makes sure that all migrations are applied, that all tables exist, and that the manual constraints exist.
-4. It drops the schema.
+4. In `afterAll`, it reads `current_database()` again. The name must end with `_test`. Then it drops the schema (`DROP SCHEMA IF EXISTS ... CASCADE`). When the check fails, the test does not drop the schema.
 
 The test does not change the `public` schema, the development database or other branches. It creates no external resources.
 
@@ -112,43 +198,44 @@ The test does not change the `public` schema, the development database or other 
 
 All files are in `apps/web/tests/`.
 
-| Plan row                                                       | Expected result                                       | Tests                                                                                                                                                                 |
-| -------------------------------------------------------------- | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Env validation                                                 | Pass                                                  | `unit/env.test.ts`, `unit/db-guard.test.ts`, `unit/migration-target.test.ts`                                                                                          |
-| Error mapping                                                  | Pass                                                  | `unit/api-handler.test.ts`, `unit/contracts.test.ts`, `unit/auth-errors.test.ts`, `unit/prisma-errors.test.ts`, `unit/api-fallback.test.ts`                           |
-| Role checks                                                    | Pass                                                  | `integration/authorization.test.ts` (`requireWorkspaceMember`, `requireWorkspaceRole`)                                                                                |
-| Request ID propagation                                         | Pass                                                  | `unit/request-context.test.ts`, `unit/api-handler.test.ts`, `integration/auth-route.test.ts`, `integration/api-logging.test.ts`                                       |
-| Registration (allowed email)                                   | Account created                                       | `integration/auth-registration.test.ts` ("sign-up with an allowed email"), `e2e/auth-flow.spec.ts`                                                                    |
-| Empty allowlist                                                | All registrations rejected                            | `integration/auth-registration.test.ts` ("rejects all emails when the allowlist is an empty / a missing value"), `unit/signup-allowlist.test.ts`                      |
-| Allowlist normalization (`" User@Example.COM "`)               | Matches `user@example.com`                            | `unit/signup-allowlist.test.ts`, `integration/auth-registration.test.ts` ("normalizes the allowlist entries")                                                         |
-| Email not in allowlist                                         | Rejected                                              | `integration/auth-registration.test.ts` ("sign-up with an email that is not allowed")                                                                                 |
-| Bootstrap                                                      | One PERSONAL workspace, OWNER membership, preferences | `integration/bootstrap.test.ts`, `unit/bootstrap.test.ts`                                                                                                             |
-| Duplicate bootstrap                                            | No duplicates                                         | `integration/bootstrap.test.ts` ("returns the same workspace on a repeated call")                                                                                     |
-| Concurrent bootstrap (`Promise.all` × 10)                      | One of each record                                    | `integration/bootstrap.test.ts` ("gives one workspace to 10 concurrent calls"), `integration/authorization.test.ts` ("repairs once under 10 concurrent requests")     |
-| Recovery: delete preferences, then membership, `requireAuth()` | Missing records recreated, no duplicates              | `integration/authorization.test.ts` ("recreates missing preferences, then a missing membership")                                                                      |
-| Login / logout                                                 | Session created / session invalid after logout        | `integration/auth-session.test.ts`, `integration/authorization.test.ts` ("rejects a session after sign-out"), `e2e/auth-flow.spec.ts`                                 |
-| Expired session (`expiresAt` in the past)                      | 401                                                   | `integration/api-v1.test.ts` ("forwards the cleared cookie with the 401 for an expired session"), `integration/authorization.test.ts`                                 |
-| Untrusted `Origin` on sign-in                                  | Rejected                                              | `integration/auth-origin.test.ts`                                                                                                                                     |
-| 6 failed sign-ins in 60 s                                      | 6th → 429                                             | `integration/auth-client-ip.test.ts` (`AUTH_TRUSTED_PROXY=none`), `integration/auth-rate-limit.test.ts`                                                               |
-| Unauthenticated `/api/v1/me`                                   | 401                                                   | `integration/api-v1.test.ts`                                                                                                                                          |
-| Own workspace                                                  | 200                                                   | `integration/api-v1.test.ts` ("returns the workspace to a member")                                                                                                    |
-| Other user's workspace                                         | 404 `WORKSPACE_NOT_FOUND`                             | `integration/api-v1.test.ts`, `integration/api-logging.test.ts` (definition of done, item 7)                                                                          |
-| Workspace list (2 users, each with workspaces)                 | Never contains the other user's workspace             | `integration/api-v1.test.ts` ("never returns another user's workspaces")                                                                                              |
-| Insufficient role (seeded VIEWER, test-only route)             | 403                                                   | `integration/authorization.test.ts` ("requireWorkspaceRole")                                                                                                          |
-| Invalid workspace ID                                           | 400 `VALIDATION_ERROR` with `requestId`               | `integration/api-v1.test.ts` ("returns 400 for an ID that is not a UUID")                                                                                             |
-| Log redaction during sign-in                                   | No password, cookie, token, secret                    | `integration/auth-logging.test.ts`, `integration/api-logging.test.ts`, `unit/logger.test.ts`, `unit/auth-log.test.ts`                                                 |
-| `/ready` with unreachable database                             | 503, no connection details                            | `integration/ready-unreachable.test.ts` (route, refused connection), `integration/api-logging.test.ts`, `unit/readiness.test.ts` (timeout), `unit/api-routes.test.ts` |
-| Fresh migration                                                | `prisma migrate deploy` on an empty database succeeds | `integration/fresh-migration.test.ts`                                                                                                                                 |
-| E2E: sign up → overview → logout → login                       | Pass                                                  | `e2e/auth-flow.spec.ts`                                                                                                                                               |
+| Plan row                                                       | Expected result                                       | Tests                                                                                                                                                                                |
+| -------------------------------------------------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Env validation                                                 | Pass                                                  | `unit/env.test.ts`, `unit/db-guard.test.ts`, `unit/migration-target.test.ts`                                                                                                         |
+| Error mapping                                                  | Pass                                                  | `unit/api-handler.test.ts`, `unit/contracts.test.ts`, `unit/auth-errors.test.ts`, `unit/prisma-errors.test.ts`, `unit/api-fallback.test.ts`                                          |
+| Role checks                                                    | Pass                                                  | `integration/authorization.test.ts` (`requireWorkspaceMember`, `requireWorkspaceRole`)                                                                                               |
+| Request ID propagation                                         | Pass                                                  | `unit/request-context.test.ts`, `unit/api-handler.test.ts`, `integration/auth-route.test.ts`, `integration/api-logging.test.ts`                                                      |
+| Registration (allowed email)                                   | Account created                                       | `integration/auth-registration.test.ts` ("sign-up with an allowed email"), `e2e/auth-flow.spec.ts`                                                                                   |
+| Empty allowlist                                                | All registrations rejected                            | `integration/auth-registration.test.ts` ("rejects all emails when the allowlist is an empty / a missing value"), `unit/signup-allowlist.test.ts`                                     |
+| Allowlist normalization (`" User@Example.COM "`)               | Matches `user@example.com`                            | `unit/signup-allowlist.test.ts`, `integration/auth-registration.test.ts` ("normalizes the allowlist entries")                                                                        |
+| Email not in allowlist                                         | Rejected                                              | `integration/auth-registration.test.ts` ("sign-up with an email that is not allowed")                                                                                                |
+| Bootstrap                                                      | One PERSONAL workspace, OWNER membership, preferences | `integration/bootstrap.test.ts`, `unit/bootstrap.test.ts`                                                                                                                            |
+| Duplicate bootstrap                                            | No duplicates                                         | `integration/bootstrap.test.ts` ("returns the same workspace on a repeated call")                                                                                                    |
+| Concurrent bootstrap (`Promise.all` × 10)                      | One of each record                                    | `integration/bootstrap.test.ts` ("gives one workspace to 10 concurrent calls"), `integration/authorization.test.ts` ("repairs once under 10 concurrent requests")                    |
+| Recovery: delete preferences, then membership, `requireAuth()` | Missing records recreated, no duplicates              | `integration/authorization.test.ts` ("recreates missing preferences, then a missing membership"; "recreates missing preferences and a missing membership with one requireAuth call") |
+| Login / logout                                                 | Session created / session invalid after logout        | `integration/auth-session.test.ts`, `integration/authorization.test.ts` ("rejects a session after sign-out"), `e2e/auth-flow.spec.ts`                                                |
+| Expired session (`expiresAt` in the past)                      | 401                                                   | `integration/api-v1.test.ts` ("forwards the cleared cookie with the 401 for an expired session"), `integration/authorization.test.ts`                                                |
+| Untrusted `Origin` on sign-in                                  | Rejected                                              | `integration/auth-origin.test.ts`                                                                                                                                                    |
+| 6 failed sign-ins in 60 s                                      | 6th → 429                                             | `integration/auth-client-ip.test.ts` (`AUTH_TRUSTED_PROXY=none`), `integration/auth-rate-limit.test.ts`                                                                              |
+| Unauthenticated `/api/v1/me`                                   | 401                                                   | `integration/api-v1.test.ts`                                                                                                                                                         |
+| Own workspace                                                  | 200                                                   | `integration/api-v1.test.ts` ("returns the workspace to a member")                                                                                                                   |
+| Other user's workspace                                         | 404 `WORKSPACE_NOT_FOUND`                             | `integration/api-v1.test.ts`, `integration/api-logging.test.ts` (definition of done, item 7)                                                                                         |
+| Workspace list (2 users, each with workspaces)                 | Never contains the other user's workspace             | `integration/api-v1.test.ts` ("never returns another user's workspaces")                                                                                                             |
+| Insufficient role (seeded VIEWER, test-only route)             | 403                                                   | `integration/authorization.test.ts` ("requireWorkspaceRole")                                                                                                                         |
+| Invalid workspace ID                                           | 400 `VALIDATION_ERROR` with `requestId`               | `integration/api-v1.test.ts` ("returns 400 for an ID that is not a UUID")                                                                                                            |
+| Log redaction during sign-in                                   | No password, cookie, token, secret                    | `integration/auth-logging.test.ts`, `integration/api-logging.test.ts`, `unit/logger.test.ts`, `unit/auth-log.test.ts`                                                                |
+| `/ready` with unreachable database                             | 503, no connection details                            | `integration/ready-unreachable.test.ts` (route, refused connection), `integration/api-logging.test.ts`, `unit/readiness.test.ts` (timeout), `unit/api-routes.test.ts`                |
+| Fresh migration                                                | `prisma migrate deploy` on an empty database succeeds | `integration/fresh-migration.test.ts`                                                                                                                                                |
+| E2E: sign up → overview → logout → login                       | Pass                                                  | `e2e/auth-flow.spec.ts`                                                                                                                                                              |
 
 Other E2E tests:
 
-| Test                                                                                      | File                                       |
-| ----------------------------------------------------------------------------------------- | ------------------------------------------ |
-| A wrong password shows the fixed error and does not sign in                               | `e2e/auth-flow.spec.ts`                    |
-| `/app` without a session redirects to `/sign-in`                                          | `e2e/auth-flow.spec.ts`                    |
-| No horizontal scroll at 320 px, also with a 200-character name                            | `e2e/layout.spec.ts`                       |
-| CSP header on `/`, `/sign-in`, `/sign-up`, `/app` and the 404 page, and no CSP violations | `e2e/csp.spec.ts`, `e2e/auth-flow.spec.ts` |
+| Test                                                                                                                                                                                                       | File                                       |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| A wrong password shows the fixed error and does not sign in                                                                                                                                                | `e2e/auth-flow.spec.ts`                    |
+| A form submission without JavaScript (scripts off, and before hydration) creates no account and no session. The credentials are not in a URL, a `Location` header, the response body or the server output. | `e2e/no-javascript.spec.ts`                |
+| `/app` without a session redirects to `/sign-in`                                                                                                                                                           | `e2e/auth-flow.spec.ts`                    |
+| No horizontal scroll at 320 px, also with a 200-character name                                                                                                                                             | `e2e/layout.spec.ts`                       |
+| CSP header on `/`, `/sign-in`, `/sign-up`, `/app` and the 404 page, and no CSP violations                                                                                                                  | `e2e/csp.spec.ts`, `e2e/auth-flow.spec.ts` |
 
 ### Definition of done, item 7 (Implemented, v0.0.6)
 

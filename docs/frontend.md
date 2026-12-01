@@ -33,6 +33,7 @@ This document describes the web user interface of `apps/web`. The security rules
 - An error shows in an alert (`role="alert"`) and gets the focus. The fields get `aria-describedby`, which links them to the alert.
 - The fields get `aria-invalid` only for an error about the field values: `SIGNUP_NOT_ALLOWED`, `USER_ALREADY_EXISTS`, `USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL`, `PASSWORD_TOO_SHORT`, `PASSWORD_TOO_LONG`, `INVALID_EMAIL` and `INVALID_EMAIL_OR_PASSWORD` (`isFieldError` in `src/modules/identity/auth-errors.ts`). Network, rate-limit (`429`), origin, server (`5xx`), `VALIDATION_ERROR` and unknown errors do not mark the fields as not valid.
 - After a successful sign-in or sign-up, the browser goes to `/app` (`router.replace`, then `router.refresh()`). After sign-out, it goes to `/sign-in`.
+- (From v0.0.6) Each form has `method="post"` and the path of its page as `action`. Without JavaScript, a submission thus fails safely: the page shows again with empty fields, and the credentials are not in the URL. The form shows a `<noscript>` notice that JavaScript is necessary. Refer to "Forms without JavaScript" in [docs/security.md](security.md).
 
 ## Components (Implemented, v0.0.5)
 

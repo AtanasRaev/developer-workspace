@@ -17,9 +17,19 @@ const MIGRATIONS = readdirSync("prisma/migrations", { withFileTypes: true })
   .map((entry) => entry.name)
   .sort();
 
+async function assertTestDatabase(): Promise<void> {
+  const [row] = await db.$queryRaw<{ name: string }[]>`SELECT current_database() AS name`;
+  assertConnectedToTestDatabase(row?.name ?? "");
+}
+
 afterAll(async () => {
-  await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${SCHEMA}" CASCADE`);
-  await db.$disconnect();
+  try {
+    // The guard runs again before the DROP: the DROP must also occur only in the test database.
+    await assertTestDatabase();
+    await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${SCHEMA}" CASCADE`);
+  } finally {
+    await db.$disconnect();
+  }
 });
 
 /**
@@ -46,8 +56,7 @@ describe("fresh migration", () => {
     "applies all migrations to an empty schema with prisma migrate deploy",
     { timeout: 180_000 },
     async () => {
-      const [row] = await db.$queryRaw<{ name: string }[]>`SELECT current_database() AS name`;
-      assertConnectedToTestDatabase(row?.name ?? "");
+      await assertTestDatabase();
       expect(MIGRATIONS.length).toBeGreaterThan(0);
 
       await db.$executeRawUnsafe(`CREATE SCHEMA "${SCHEMA}"`);

@@ -15,6 +15,7 @@ const NAME_MAX = 200;
 export function SignUpForm() {
   return (
     <AuthForm
+      pagePath="/sign-up"
       path="/api/auth/sign-up/email"
       fields={["name", "email", "password"]}
       submitLabel="Create account"

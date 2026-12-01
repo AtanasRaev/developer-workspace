@@ -6,6 +6,7 @@ import { FormField } from "@/components/auth/form-field";
 export function SignInForm() {
   return (
     <AuthForm
+      pagePath="/sign-in"
       path="/api/auth/sign-in/email"
       fields={["email", "password"]}
       submitLabel="Sign in"

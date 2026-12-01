@@ -216,6 +216,30 @@ describe("requireAuth: personal workspace repair", () => {
     expect(await db.userPreferences.count({ where: { userId: user.userId } })).toBe(1);
   });
 
+  it("recreates missing preferences and a missing membership with one requireAuth call", async () => {
+    const user = await createSignedInUser(db, "owner@example.com");
+    const workspace = await db.workspace.findFirstOrThrow({
+      where: { ownerId: user.userId, type: "PERSONAL" },
+    });
+
+    await db.userPreferences.deleteMany({ where: { userId: user.userId } });
+    await db.workspaceMember.deleteMany({
+      where: { workspaceId: workspace.id, userId: user.userId, role: "OWNER" },
+    });
+    expect(await db.userPreferences.count({ where: { userId: user.userId } })).toBe(0);
+    expect(await db.workspaceMember.count({ where: { userId: user.userId } })).toBe(0);
+
+    await requireAuth(cookieHeaders(user.cookie));
+
+    const workspaces = await db.workspace.findMany({ where: { ownerId: user.userId } });
+    expect(workspaces).toHaveLength(1);
+    expect(workspaces[0]).toMatchObject({ id: workspace.id, type: "PERSONAL" });
+    const members = await db.workspaceMember.findMany({ where: { userId: user.userId } });
+    expect(members).toHaveLength(1);
+    expect(members[0]).toMatchObject({ workspaceId: workspace.id, role: "OWNER" });
+    expect(await db.userPreferences.count({ where: { userId: user.userId } })).toBe(1);
+  });
+
   it("repairs once under 10 concurrent requests", async () => {
     const user = await createSignedInUser(db, "owner@example.com");
     await db.workspaceMember.deleteMany({ where: { userId: user.userId } });
