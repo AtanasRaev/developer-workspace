@@ -231,7 +231,7 @@ The line has the fixed message, two stack frames of the compiled framework code 
 
 ## Content Security Policy (Implemented, v0.0.5)
 
-`apps/web/src/proxy.ts` sends a Content Security Policy (CSP) on each HTML page response, also on the 404 page. `buildCsp` in `apps/web/src/lib/security/csp.ts` makes the policy.
+`apps/web/src/proxy.ts` sends a Content Security Policy (CSP) on each response of the paths in the proxy matcher. These are all page paths, also the 404 page of an unknown page path. `buildCsp` in `apps/web/src/lib/security/csp.ts` makes the policy.
 
 - Each request gets a new nonce: 16 random bytes from the Web Crypto API, base64 encoded (`createNonce`).
 - The proxy sends the nonce to Next.js in the request headers `x-nonce` and `Content-Security-Policy`. Next.js adds the nonce to its own scripts and styles.
@@ -251,8 +251,9 @@ default-src 'self'; script-src 'self' 'nonce-<nonce>'; style-src 'self' 'nonce-<
 - Development only: the development server adds `<style>` elements without the nonce (developer tools, `@font-face` of the font). The development policy thus permits inline styles. A nonce in a directive makes the browser ignore `'unsafe-inline'`, so the development `style-src` has no nonce. Production does not change. Any value of `NODE_ENV` other than `development` gives the production policy.
 
 - `script-src` does not have `'strict-dynamic'`. With `'strict-dynamic'`, a script element that page code adds at run time runs without a nonce. Without it, the browser runs only scripts with the nonce and scripts from the app origin (`'self'`). Next.js loads its chunks from `/_next/static`, which `'self'` allows. The v0.0.5 browser check made sure that a script element that is added at run time (inline text or a `data:` URL) does not run.
-- The proxy matcher does not include `/api` and `/api/*`, `/_next/static/*`, `/_next/image/*`, `/favicon.ico` and `next/link` prefetch requests (`next-router-prefetch` header). API responses are JSON and get no CSP. A page path that only starts with `api`, for example `/api-docs`, gets the CSP. A `next/link` prefetch returns an RSC payload, not an HTML document.
-- A document request with the header `purpose: prefetch` gets the CSP. A header from the client must not remove the CSP from an HTML response.
+- The proxy matcher does not include these paths: `/api`, `/api/*`, `/_next/static/*`, `/_next/image/*` and `/favicon.ico`. Responses on these paths get no CSP. API responses are JSON. A page path that only starts with `api`, for example `/api-docs`, gets the CSP.
+- **Limit:** the app has no favicon. Thus `/favicon.ico` and the exact path `/api` return the 404 HTML page of Next.js without a CSP. This page contains no user data.
+- The matcher has no header conditions. Thus a header from the client cannot remove the CSP from a response. A `next/link` prefetch request (header `next-router-prefetch`) and a request with the header `purpose: prefetch` also get the CSP. A prefetch also gets the optimistic `/app` check. For a prefetch, the proxy reads the cookie and makes a nonce. It does not read the database.
 - Next.js can add the nonce only when it renders the page on request. Thus the root layout calls `connection()`, and all pages render on request. A static page would have scripts without the nonce, and the browser would block them.
 - The fonts come from `next/font/google`. Next.js downloads the font files at build time and serves them from the app origin. Thus `font-src 'self'` is sufficient.
 - Output encoding: the pages show data only through React, which escapes text. The code does not use `dangerouslySetInnerHTML`.
