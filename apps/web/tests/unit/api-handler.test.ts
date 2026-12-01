@@ -187,7 +187,10 @@ describe("apiHandler: validation", () => {
   it.each([
     ["limit=5&limit=500", ["limit"]],
     ["limit=500&limit=5", ["limit"]],
-    ["other=a&other=b", ["other"]],
+    ["limit=5&lim%69t=6", ["limit"]],
+    // A key that the query schema does not have is not shown, so the response does not echo it.
+    ["other=a&other=b", []],
+    ["ownerATexampleDOTcomSECRETTOKEN=a&ownerATexampleDOTcomSECRETTOKEN=b", []],
     ["SECRET%20KEY=a&SECRET%20KEY=b", []],
   ])("rejects a repeated query key (%s) with duplicate_parameter", async (search, path) => {
     const id = USER_ID;
