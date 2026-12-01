@@ -60,16 +60,24 @@ Next.js answers some requests before the route handler runs:
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
 | Storage      | Database (`Session` table). The cookie contains the session token and a signature.                                                   |
 | Expiry       | 7 days (`expiresIn`)                                                                                                                 |
-| Refresh      | On a session check, Better Auth sets a new 7-day expiry when 1 day or more passed since it last set the expiry (`updateAge`)         |
+| Refresh      | Better Auth sets a new 7-day expiry when 1 day or more passed since it last set the expiry (`updateAge`). Refer to the list below.   |
 | Cookie cache | Off. Each session check reads the database, also in `requireAuth`. Thus sign-out and expiry have an effect immediately.              |
 | Cookie name  | `better-auth.session_token`                                                                                                          |
 | Cookie flags | `HttpOnly`, `SameSite=Lax`. When `BETTER_AUTH_URL` starts with `https://`, the cookie also gets `Secure` and the `__Secure-` prefix. |
+
+The refresh occurs only on requests that can send the new cookie (from v0.0.5):
+
+- `/api/v1` requests with authentication (`requireAuth` with the default `refresh: true`). The handler sends the new cookie.
+- `GET /api/auth/get-session`.
+- In the browser: the signed-in pages send one `GET /api/v1/me` request after they load (refer to "Page sessions").
+
+Server components read the session with `refresh: false`. They never extend the session in the database.
 
 Sign-out deletes the `Session` row. After sign-out, the old cookie does not give a session. A changed (tampered) cookie or an expired session also gives no session.
 
 Sign-up, sign-in and `/get-session` also return the session token in the JSON response body (`token`, `session.token`). This is the design of Better Auth. The token is the same as the token in the cookie. Clients must keep the token secret.
 
-**Risk:** `HttpOnly` does not protect the token from a script on the same origin. A script that an attacker puts into the page (XSS) can read the token from `/get-session`. Content Security Policy and output encoding are thus important (Planned with the user interface, v0.0.5).
+**Risk:** `HttpOnly` does not protect the token from a script on the same origin. A script that an attacker puts into the page (XSS) can read the token from `/get-session`. Content Security Policy and output encoding are thus important. Both are implemented from v0.0.5 (refer to "Content Security Policy").
 
 ## Origin and CSRF checks (Implemented, v0.0.3)
 
@@ -201,6 +209,75 @@ Rule: logs contain only fixed messages, fixed event names, status numbers, durat
 
 **Limit:** the router of Next.js can log text from a request target that is not valid, before the route handler runs. An example is `TypeError: Invalid URL` with `input: 'http://[ANYTEXT]/...'`. This can occur on all paths, not only on auth paths. The text comes from the request of the attacker. Thus it does not contain secrets of users. But an attacker can add text to the log. v0.0.4 examined this again: no change. Next.js writes this text through the console before application code runs, so the pino logger cannot filter it.
 
+## Content Security Policy (Implemented, v0.0.5)
+
+`apps/web/src/proxy.ts` sends a Content Security Policy (CSP) on each HTML page response. `buildCsp` in `apps/web/src/lib/security/csp.ts` makes the policy.
+
+- Each request gets a new nonce: 16 random bytes from the Web Crypto API, base64 encoded (`createNonce`).
+- The proxy sends the nonce to Next.js in the request headers `x-nonce` and `Content-Security-Policy`. Next.js adds the nonce to its own scripts and styles.
+- The proxy sets the same policy in the `Content-Security-Policy` response header.
+
+Policy in production (`<nonce>` is the nonce of the request):
+
+```
+default-src 'self'; script-src 'self' 'nonce-<nonce>' 'strict-dynamic'; style-src 'self' 'nonce-<nonce>'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests
+```
+
+| Mode                                 | Difference                                                                              |
+| ------------------------------------ | --------------------------------------------------------------------------------------- |
+| Development (`NODE_ENV=development`) | `script-src` also has `'unsafe-eval'` (React needs it). No `upgrade-insecure-requests`. |
+| Production                           | No `'unsafe-eval'`. `upgrade-insecure-requests` is added.                               |
+
+- The proxy matcher does not include `/api/*`, `/_next/static/*`, `/_next/image/*`, `/favicon.ico` and prefetch requests (`next-router-prefetch` header, or `purpose: prefetch`). API responses are JSON and get no CSP.
+- Next.js can add the nonce only when it renders the page on request. Thus the root layout calls `connection()`, and all pages render on request. A static page would have scripts without the nonce, and the browser would block them.
+- The fonts come from `next/font/google`. Next.js downloads the font files at build time and serves them from the app origin. Thus `font-src 'self'` is sufficient.
+- Output encoding: the pages show data only through React, which escapes text. The code does not use `dangerouslySetInnerHTML`.
+- The v0.0.5 browser check found no CSP violation on the landing, sign-in, sign-up and overview pages.
+- `apps/web/tests/unit/csp.test.ts` and `apps/web/tests/unit/proxy.test.ts` cover the policy, the nonce and the matcher.
+
+## Page sessions (Implemented, v0.0.5)
+
+Server components cannot set cookies. A session refresh in a server component would extend the session in the database, but the browser would not get the new cookie. Thus:
+
+- Server components read the session through `getPageSession` and `requirePageSession` in `apps/web/src/lib/page-session.ts`. These functions call `requireAuth(headers, { refresh: false })`. Better Auth then reads the session without a refresh (`disableRefresh`). The personal workspace repair still runs.
+- `getPageSession` returns `null` when there is no valid session. `requirePageSession` redirects to `/sign-in`. Other errors go to the error page (`500`).
+- The `(app)` layout (`apps/web/src/app/(app)/layout.tsx`) has the component `SessionKeepAlive`. It sends one `GET /api/v1/me` request after the page loads. This route refreshes the session when `updateAge` has passed and sends the new cookie. A `401` response sends the browser to `/sign-in`.
+- The project does not use the Better Auth plugin `nextCookies`. On a full page load (a document request without the `RSC` header), this plugin lets Better Auth extend the session in the database. It then cannot set the cookie, and it ignores the error. The database expiry and the cookie expiry would then be different.
+- `apps/web/tests/integration/authorization.test.ts` makes sure that `refresh: false` does not change `expiresAt` and gives no `set-cookie` header. `apps/web/tests/integration/page-session.test.ts` makes sure that `readPageSession` does not change `expiresAt`, and that it returns `null` for a missing, changed, expired or deleted session.
+
+**Limit:** a signed-in user who only loads pages, with scripts off, does not extend the session. The session then expires 7 days after the last refresh.
+
+### Proxy session check (Implemented, v0.0.5)
+
+- The proxy checks only if a session cookie exists for `/app` and `/app/*` (`getSessionCookie` from `better-auth/cookies`, both cookie names). Without the cookie, it redirects to `/sign-in` (`307`). It does not read the database.
+- The `(app)` layout does the real session check with `requirePageSession`. A cookie that is not valid (for example, the session is deleted) gets a redirect to `/sign-in` from the layout.
+- The proxy does not send `/sign-in` or `/sign-up` to `/app` when a cookie exists. A stale cookie would then cause a redirect loop. The sign-in page, the sign-up page and the landing page show a link to `/app` when the session is valid. They do not redirect.
+
+## Browser authentication client (Implemented, v0.0.5)
+
+- The forms call the enabled Better Auth endpoints with plain `fetch` (`postAuth` in `apps/web/src/modules/identity/auth-client.ts`): `POST /api/auth/sign-up/email`, `POST /api/auth/sign-in/email` and `POST /api/auth/sign-out`.
+- The project does not use the Better Auth client (`better-auth/react`). That client can call disabled endpoints, and it reads `/get-session` each time the window gets the focus. That puts the session token into page scripts more frequently. It also writes to `localStorage`.
+- The browser sends `Origin` and `Sec-Fetch-Site: same-origin` with these requests. Thus the Origin and CSRF checks pass.
+- The forms do not send `callbackURL` or `rememberMe`.
+- After sign-in and sign-up, the browser always goes to `/app`. There is no return URL parameter. Thus an open redirect is not possible.
+- `readAuthError` in `apps/web/src/modules/identity/auth-errors.ts` changes each failed response to a fixed message. The forms never show a message from the server.
+
+  | Response                                                                              | Message                                                            |
+  | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+  | `403 SIGNUP_NOT_ALLOWED`                                                              | Registration is not available for this email address.              |
+  | `422 USER_ALREADY_EXISTS`, `422 USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL`                | Could not create the account. If you have an account, sign in.     |
+  | `400 PASSWORD_TOO_SHORT`, `400 PASSWORD_TOO_LONG`                                     | Use a password with 15 to 128 characters.                          |
+  | `400 INVALID_EMAIL`, `400 VALIDATION_ERROR`                                           | Enter a valid email address.                                       |
+  | `401 INVALID_EMAIL_OR_PASSWORD`                                                       | The email or password is not correct.                              |
+  | `403 INVALID_ORIGIN`, `MISSING_OR_NULL_ORIGIN`, `CROSS_SITE_NAVIGATION_LOGIN_BLOCKED` | Reload the page and try again.                                     |
+  | `429`                                                                                 | Too many attempts. Try again in N seconds. (`X-Retry-After`)       |
+  | `5xx`, unknown code, body that is not JSON                                            | Something went wrong. Try again.                                   |
+  | Network error                                                                         | Cannot connect to the server. Check your connection and try again. |
+
+- The duplicate-account message is neutral. The API already tells a listed email that an account exists (refer to "Registration restriction"). The user interface does not add more information.
+- The browser code does not write to `localStorage` or `sessionStorage`. The v0.0.5 browser check confirmed that both stay empty.
+- Client components import only client-safe modules. The v0.0.5 build check found no `DATABASE_URL`, `BETTER_AUTH_SECRET`, Prisma or pino text in `.next/static`.
+
 ## Secrets (Implemented, v0.0.3)
 
 - `BETTER_AUTH_SECRET` must have at least 32 characters.
@@ -232,7 +309,6 @@ The integration tests use only a separate test database and a test-only role (`d
 
 | Item                                                                                               | Version |
 | -------------------------------------------------------------------------------------------------- | ------- |
-| Content Security Policy and output encoding in the user interface                                  | v0.0.5  |
 | Vercel Deployment Protection, check of `X-Forwarded-For` and `AUTH_TRUSTED_PROXY=vercel` on Vercel | v0.0.7  |
 | Invitations                                                                                        | v0.4    |
 | Email verification and password recovery                                                           | v0.8    |

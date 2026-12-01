@@ -23,6 +23,14 @@ The main plan put this document in v0.0.7. It starts in v0.0.4 because v0.0.4 im
 
 The route files contain no business logic. They call functions in `apps/web/src/modules/`. Future clients and routes use the same functions.
 
+## Use by the web user interface (Implemented, v0.0.5)
+
+- Server components do not send requests to `/api/v1`. They call the same module functions as the routes (`getMe`, `listWorkspacesForUser`). Thus the business logic exists only one time (`AGENTS.md`: "Do not duplicate business logic between clients").
+- Server components read the session with `requireAuth(headers, { refresh: false })` (through `apps/web/src/lib/page-session.ts`). The option `refresh: false` reads the session without a refresh, because a server component cannot send a new cookie. The `/api/v1` handler uses the default `refresh: true`.
+- In the browser, the signed-in pages send one `GET /api/v1/me` request after they load (`SessionKeepAlive`). This request refreshes the session and sends the new cookie.
+- Server components run outside the `/api/v1` handler. Their log lines have no `requestId`.
+- Refer to [docs/frontend.md](frontend.md).
+
 ## Routes (Implemented, v0.0.4)
 
 All routes use the method `GET`. `HEAD` runs the `GET` handler and sends no body. For `OPTIONS` and for other methods, refer to "Methods and unknown paths". Each route also gives `405 METHOD_NOT_ALLOWED` for `POST`, `PUT`, `PATCH` and `DELETE`. The table does not show this `405` response.
@@ -106,7 +114,7 @@ Thus a caller without a session gets `401` also when the parameters are not vali
 
 ## Authentication (Implemented, v0.0.4)
 
-`requireAuth(headers)` returns the `Principal` of the request: `{ userId, authMethod: "session", sessionId }`. The principal never contains the session token. `authMethod` lets v0.2 add API tokens without a change to the routes.
+`requireAuth(headers, options?)` returns the `Principal` of the request: `{ userId, authMethod: "session", sessionId }`. The principal never contains the session token. `authMethod` lets v0.2 add API tokens without a change to the routes.
 
 - Better Auth checks the session on the server (`auth.api.getSession`). There is no session cookie cache, so each check reads the database. Sign-out and expiry have an effect immediately.
 - When Better Auth refreshes the session (see "Sessions" in [docs/security.md](security.md)), the handler adds the new `set-cookie` header to the `/api/v1` response. Thus the cookie expiry and the database expiry stay the same.

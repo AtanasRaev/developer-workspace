@@ -12,7 +12,8 @@ Developer Workspace is an open-source workspace for developers. It will connect 
 | Database connection, schema, migrations, test database guard                                 | Implemented (v0.0.2)      |
 | Authentication, restricted registration, sessions, rate limits, personal workspace bootstrap | Implemented (v0.0.3)      |
 | Workspace access checks, API foundation, logging                                             | Implemented (v0.0.4)      |
-| Frontend foundation, tests, deployment, documentation                                        | Planned (v0.0.5 – v0.0.7) |
+| Frontend foundation: sign-up, sign-in, overview, Content Security Policy                     | Implemented (v0.0.5)      |
+| Tests, deployment, documentation                                                             | Planned (v0.0.6 – v0.0.7) |
 | Projects, tasks, time tracking, earnings                                                     | Planned (v0.1)            |
 
 Product features are not available yet.
@@ -92,6 +93,16 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
 
 To register, add your email address to `SIGNUP_ALLOWED_EMAILS`. Then restart the development server.
 
+### Sign up locally (Implemented, v0.0.5)
+
+1. Make sure that your email address is in `SIGNUP_ALLOWED_EMAILS` in `apps/web/.env`.
+2. Start the development server (`pnpm dev`).
+3. Open http://localhost:3000/sign-up.
+4. Enter your name, your email address and a password with 15 to 128 characters.
+5. After the registration, the browser goes to http://localhost:3000/app. This page shows your name and your personal workspace.
+
+Use http://localhost:3000/sign-in to sign in again. The pages are described in [docs/frontend.md](docs/frontend.md).
+
 Do not set `BETTER_AUTH_TRUSTED_ORIGINS`, `BETTER_AUTH_SECRETS`, `BETTER_AUTH_TELEMETRY` or `BETTER_AUTH_TELEMETRY_ENDPOINT`. If one of them has a value, authentication does not start. Exception: `BETTER_AUTH_TELEMETRY` can be `0` or `false`. Refer to [docs/security.md](docs/security.md).
 
 The integration tests set their own synthetic authentication values. They do not use the values in `apps/web/.env`.
@@ -128,12 +139,19 @@ The routes, the response format, the error codes and the authorization rules are
 ```
 apps/web/                 Next.js web app (user interface and REST API)
   prisma/                 Prisma schema and migrations
+  src/proxy.ts            Proxy: session cookie check for /app, Content Security Policy
+  src/app/                Pages: landing, sign-in, sign-up, error page
+  src/app/(app)/          Signed-in area: layout with session check, overview (/app)
   src/app/api/auth/       Authentication route (Better Auth)
   src/app/api/v1/         REST API routes
   src/lib/                Environment validation, database client, authentication configuration,
                           logger, request context, readiness check
   src/lib/api/            API handler, error responses, pagination cursor
-  src/modules/identity/   Registration allowlist, personal workspace bootstrap, current user
+  src/lib/page-session.ts Session read for server components (no refresh)
+  src/lib/security/       Content Security Policy
+  src/components/         UI components, forms, sign-out button, session keep-alive
+  src/modules/identity/   Registration allowlist, personal workspace bootstrap, current user,
+                          browser auth client and error messages
   src/modules/workspaces/ Authentication and workspace authorization, workspace queries
   tests/                  Unit and integration tests
 packages/contracts/       Shared Zod schemas, error codes, OpenAPI document (@devws/contracts)
@@ -146,9 +164,10 @@ Other packages (for example `apps/cli`) are added when a version needs them.
 
 | Item                                    | Description                                                                                                                                                                                                                                         | Action                                                                                                         |
 | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| No E2E tests                            | `pnpm test:e2e` does not exist yet.                                                                                                                                                                                                                 | E2E tests are added in v0.0.5.                                                                                 |
+| No E2E tests                            | `pnpm test:e2e` does not exist yet. An earlier version of this file said v0.0.5. The plan puts the E2E tests in v0.0.6. v0.0.5 used a browser check outside the repository.                                                                         | E2E tests are added in v0.0.6.                                                                                 |
 | ESLint 9                                | ESLint 9 is not supported by the ESLint team. `eslint-plugin-react`, `eslint-plugin-import` and `eslint-plugin-jsx-a11y` (used by `eslint-config-next`) do not support ESLint 10 yet. ESLint is a development tool only.                            | Update to ESLint 10 when these plugins support it.                                                             |
-| Font download during build              | The app uses the Geist font through `next/font/google`. `pnpm build` downloads the font from Google Fonts. A build without network access fails.                                                                                                    | Decide in v0.0.5 if the project keeps the font files in the repository.                                        |
+| Font download during build              | Decision in v0.0.5: keep `next/font/google`. `pnpm build` downloads the Geist font from Google Fonts. The app serves the font files from its own origin (CSP `font-src 'self'`). A build without network access fails.                              | No action. Change to local font files only when builds without network access are necessary.                   |
+| Pages render on request                 | The Content Security Policy uses a new nonce for each request. Next.js adds the nonce only during dynamic rendering. Thus the root layout calls `connection()`, and no page is static.                                                              | See [docs/security.md](docs/security.md).                                                                      |
 | Advisory GHSA-g3hv-75wg-m249 (moderate) | `pnpm audit` reports `minimatch@10.2.6` through `shadcn → ts-morph → @ts-morph/common`. This path is in development tooling only. The application does not use it at runtime.                                                                       | Update `shadcn` when a release uses a fixed `minimatch` (11.0.1 or later). Do not force an override.           |
 | Advisory GHSA-7589-6fvf-x4pw (high)     | `pnpm audit` reports `effect@3.20.0` through `prisma → @prisma/config`. `@prisma/config` pins this exact version. Only the Prisma CLI uses it, to read the project's own `prisma.config.ts`. The runtime client (`@prisma/client`) does not use it. | Update `prisma` when a release uses `effect` 3.22.1 or later. Do not force an override.                        |
 | Young transitive dependencies           | `better-auth@1.7.25` uses `jose@6.2.18` (published 2026-11-18) and, through `better-call`, `set-cookie-parser@3.2.3` (published 2026-11-16). These versions are younger than the 14-day preference. The project does not override them.             | Do not force an override. Update `better-auth` when a new release is available.                                |
