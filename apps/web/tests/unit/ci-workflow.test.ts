@@ -24,9 +24,14 @@ describe("ci.yml", () => {
     expect(values(ci, "fetch-depth")).toEqual(["0"]);
   });
 
-  it("runs the migration check of a pull request against the base commit", () => {
-    expect(ci).toMatch(/BASE_SHA: \$\{\{ github\.event\.pull_request\.base\.sha \}\}/);
-    expect(ci).toContain('db:check-migrations --base "${BASE_SHA}"');
+  it("runs the migration check for pull requests and pushes against a base commit", () => {
+    expect(ci).toContain("PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}");
+    expect(ci).toContain("BEFORE_SHA: ${{ github.event.before }}");
+    expect(ci).toContain("git merge-base HEAD origin/main");
+    expect(ci).toContain('db:check-migrations --base "${base}"');
+    // The step has no `if:`. It runs for each event.
+    const step = ci.slice(ci.indexOf("- name: Check the migrations against the base commit"));
+    expect(step.slice(0, step.indexOf("run: |"))).not.toMatch(/^\s*if:/m);
   });
 
   it("gives each commit on main its own concurrency group", () => {
@@ -63,5 +68,84 @@ describe("all workflows", () => {
     for (const action of values(text, "uses")) {
       expect(action).toMatch(/^[\w.-]+\/[\w.-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/);
     }
+  });
+});
+
+describe("deploy-dev.yml (GitHub Free, private repository: no environments)", () => {
+  const deploy = readFileSync(join(WORKFLOWS, "deploy-dev.yml"), "utf8");
+  /** The YAML without comment lines. */
+  const code = deploy
+    .split("\n")
+    .filter((line) => !line.trimStart().startsWith("#"))
+    .join("\n");
+  const at = (text: string) => {
+    const index = code.indexOf(text);
+    expect(index, `deploy-dev.yml contains ${text}`).toBeGreaterThanOrEqual(0);
+    return index;
+  };
+
+  it("has only the manual trigger workflow_dispatch", () => {
+    const on = /^on:\n((?: {2}.*\n|\n)*)/m.exec(code)?.[1]?.trim();
+    expect(on).toBe("workflow_dispatch:");
+    expect(code).not.toContain("workflow_run");
+  });
+
+  it("uses no GitHub environment", () => {
+    expect(code).not.toMatch(/^\s*environment:/m);
+  });
+
+  it("serializes deployments and never cancels a running one", () => {
+    expect(code).toMatch(
+      /^concurrency:\n {2}group: deploy-development\n {2}cancel-in-progress: false\n/m,
+    );
+  });
+
+  it("has minimal permissions", () => {
+    expect(code).toMatch(/^permissions:\n {2}contents: read\n\n/m);
+    expect(code).toMatch(/\n {4}permissions:\n {6}contents: read\n {6}actions: read\n {4}\S/);
+    expect(code).not.toMatch(/:\s*write\b/);
+    // No other permissions block (top level and one job).
+    expect(code.match(/permissions:/g)).toHaveLength(2);
+  });
+
+  it("refuses another ref before the checkout and before any secret", () => {
+    const refCheck = at(
+      'if [ "${REF}" != "refs/heads/main" ] || [ "${REF_TYPE}" != "branch" ]; then',
+    );
+    expect(refCheck).toBeLessThan(at("uses: actions/checkout@"));
+    expect(refCheck).toBeLessThan(at("secrets."));
+    expect(code).toContain("REF: ${{ github.ref }}");
+    expect(code).toContain("REF_TYPE: ${{ github.ref_type }}");
+  });
+
+  it("runs the full guard (tip of main and CI success) before any secret", () => {
+    const guard = at("run: node apps/web/scripts/deploy-guard.ts all");
+    expect(guard).toBeLessThan(at("secrets."));
+    expect(code).toContain("DEPLOY_SHA: ${{ github.sha }}");
+    expect(code).toContain("ref: ${{ github.sha }}");
+  });
+
+  it("checks the tip again right before the migration and right before the deployment", () => {
+    const steps = code.split(/\n {6}- name: /);
+    expect(steps.filter((step) => step.includes("deploy-guard.ts tip"))).toHaveLength(2);
+    const before = (text: string) => {
+      const index = steps.findIndex((step) => step.includes(text));
+      expect(index, `step with ${text}`).toBeGreaterThan(0);
+      return steps[index - 1]!;
+    };
+    expect(before("run: pnpm --filter @devws/web db:deploy")).toContain(
+      "run: node apps/web/scripts/deploy-guard.ts tip",
+    );
+    expect(before("Deploy the prebuilt output")).toContain(
+      "run: node apps/web/scripts/deploy-guard.ts tip",
+    );
+  });
+
+  it("keeps the migration check, the redaction, the smoke tests and the protection check", () => {
+    expect(at("db:check-migrations --database")).toBeLessThan(at("db:deploy"));
+    expect(code).toContain(".github/scripts/vercel-cli.sh");
+    expect(code).toContain("::add-mask::");
+    expect(code).toContain("x-vercel-protection-bypass");
+    expect(code).toContain("without the bypass header");
   });
 });

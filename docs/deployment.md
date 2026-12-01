@@ -2,20 +2,23 @@
 
 This document describes the CI pipeline, the deployment of the development environment, the migration policy, the rollback and the steps that the owner does outside the repository.
 
-Status of v0.0.7: the workflows, the migration check and `vercel.json` are in the repository. The GitHub repository, the Vercel project and the secrets do not exist yet. Thus no workflow has run on GitHub and no deployment exists. Refer to "External actions for the owner".
+Status of v0.0.7: the workflows, the migration check, the deploy guard and `vercel.json` are in the repository. The GitHub repository, the Vercel project and the secrets do not exist yet. Thus no workflow has run on GitHub and no deployment exists. Refer to "External actions for the owner".
+
+Owner decision (v0.0.7): the repository is **private** on a personal **GitHub Free** account. On this plan, GitHub environments, environment secrets, deployment branch rules and branch protection (also rulesets) are not available for private repositories. Thus the deploy workflow uses repository secrets and checks its own rules, the deployment is manual, and review before merge is a procedure (refer to "Review before merge").
 
 ## Overview (Implemented, v0.0.7)
 
 ```
-push or pull request ──> CI (.github/workflows/ci.yml, job "Verify")
-                            │ success on a push to main
-                            v
-                         Deploy development (.github/workflows/deploy-dev.yml)
-                            1. select the commit (only the tip of main)
-                            2. migration compatibility check
-                            3. prisma migrate deploy  ──> Neon branch "development"
-                            4. vercel pull / build / deploy --prebuilt --prod
-                            5. smoke tests through Vercel Deployment Protection
+push (or pull request) ──> CI (.github/workflows/ci.yml, job "Verify")
+
+owner: Actions → Deploy development → Run workflow (branch main)
+                         ──> Deploy development (.github/workflows/deploy-dev.yml)
+                            1. ref check: only refs/heads/main
+                            2. deploy guard: commit = tip of main, CI "Verify" succeeded for it on a push to main
+                            3. migration compatibility check
+                            4. tip check, then prisma migrate deploy  ──> Neon branch "development"
+                            5. vercel pull / build, tip check, vercel deploy --prebuilt --prod
+                            6. alias check, smoke tests through Vercel Deployment Protection
 ```
 
 - Only the deploy workflow deploys. Vercel does not deploy from Git (`apps/web/vercel.json`: `"git": { "deploymentEnabled": false }`).
@@ -37,28 +40,28 @@ The deployed development environment and local development use the same database
 
 ## CI workflow (Implemented, v0.0.7)
 
-File: `.github/workflows/ci.yml`. Triggers: each `push` (all branches) and each `pull_request`.
+File: `.github/workflows/ci.yml`. Triggers: each `push` (all branches) and each `pull_request`. The owner works without pull requests (refer to "Review before merge"), so the push runs are the normal case.
 
-| Step                                              | Command                                                                       |
-| ------------------------------------------------- | ----------------------------------------------------------------------------- |
-| Node.js from `.nvmrc`, pnpm from `packageManager` | `actions/setup-node`, `corepack enable pnpm` (the step checks the version)    |
-| Install                                           | `pnpm install --frozen-lockfile`                                              |
-| Lint, typecheck, format                           | `pnpm lint`, `pnpm typecheck`, `pnpm format:check`                            |
-| Migration check (pull requests only)              | `pnpm --filter @devws/web db:check-migrations --base <base commit of the PR>` |
-| Migrations on the empty service database          | `pnpm --filter @devws/web db:test:deploy` (with the test database guard)      |
-| Unit tests                                        | `pnpm test`                                                                   |
-| Integration tests (with the fresh-migration test) | `pnpm test:integration`                                                       |
-| Build without secrets                             | `env -i PATH=... HOME=... CI=true NEXT_TELEMETRY_DISABLED=1 pnpm build`       |
-| Chromium for Playwright                           | `pnpm --filter @devws/web exec playwright install --with-deps chromium`       |
-| E2E tests                                         | `pnpm test:e2e` (after the integration tests, never at the same time)         |
-| Playwright results of a failed run                | Artifact `playwright-results`, kept for 7 days                                |
+| Step                                              | Command                                                                                                                                                                                                                                                                                   |
+| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Node.js from `.nvmrc`, pnpm from `packageManager` | `actions/setup-node`, `corepack enable pnpm` (the step checks the version)                                                                                                                                                                                                                |
+| Install                                           | `pnpm install --frozen-lockfile`                                                                                                                                                                                                                                                          |
+| Lint, typecheck, format                           | `pnpm lint`, `pnpm typecheck`, `pnpm format:check`                                                                                                                                                                                                                                        |
+| Migration check                                   | `pnpm --filter @devws/web db:check-migrations --base <base>`. Base: the base commit of a pull request, the previous tip for a push to `main` (`github.event.before`), the merge base with `origin/main` for a push to another branch. No base (first push of `main`): a notice, no check. |
+| Migrations on the empty service database          | `pnpm --filter @devws/web db:test:deploy` (with the test database guard)                                                                                                                                                                                                                  |
+| Unit tests                                        | `pnpm test`                                                                                                                                                                                                                                                                               |
+| Integration tests (with the fresh-migration test) | `pnpm test:integration`                                                                                                                                                                                                                                                                   |
+| Build without secrets                             | `env -i PATH=... HOME=... CI=true NEXT_TELEMETRY_DISABLED=1 pnpm build`                                                                                                                                                                                                                   |
+| Chromium for Playwright                           | `pnpm --filter @devws/web exec playwright install --with-deps chromium`                                                                                                                                                                                                                   |
+| E2E tests                                         | `pnpm test:e2e` (after the integration tests, never at the same time)                                                                                                                                                                                                                     |
+| Playwright results of a failed run                | Artifact `playwright-results`, kept for 7 days                                                                                                                                                                                                                                            |
 
 Rules:
 
-- **Required status check:** the job name is `Verify`. Branch protection on `main` requires the check `Verify`. Do not rename the job without a change to branch protection.
+- **Check name:** the job name is `Verify`. The deploy guard looks for a successful job `Verify`, and the owner checks `Verify` by hand before a merge. Do not rename the job without a change to `apps/web/scripts/deploy-guard.ts` and this document.
 - All steps are in one job. Thus the integration tests and the E2E tests run one after the other, and they never use the database at the same time.
-- Permissions: `contents: read` only. The job uses no secrets. Thus CI also runs for pull requests from forks without access to secrets.
-- Concurrency: on other branches and for pull requests, a new run on the same ref cancels the old run (group `ci-<ref>`). On `main`, each commit has its own group (`ci-main-<sha>`). GitHub keeps only one waiting run in a group and cancels an older waiting run. With one shared group for `main`, three quick pushes would cancel the CI run of the second push while it waits. With one group for each commit, no CI run on `main` is cancelled, and each push to `main` gets its own CI result. (Fixed after the v0.0.7 review: the first version used one group for `main`.)
+- Permissions: `contents: read` only. The job uses no secrets. Thus a pull request from a fork gets no secrets either (GitHub does not give repository secrets to workflows of fork pull requests).
+- Concurrency: on other branches and for pull requests, a new run on the same ref cancels the old run (group `ci-<ref>`). On `main`, each commit has its own group (`ci-main-<sha>`). GitHub keeps only one waiting run in a group and cancels an older waiting run. With one shared group for `main`, three quick pushes would cancel the CI run of the second push while it waits. With one group for each commit, no CI run on `main` is cancelled, and each push to `main` gets its own CI result. (Fixed after the v0.0.7 review: the first version used one group for `main`.) The owner merges with fast-forward only, so a push to `main` occurs about one time for each milestone. Thus this rule costs few minutes (refer to "Costs of GitHub Actions").
 - Checkout: `fetch-depth: 0` (full history) for all events. The migration check of a pull request needs the base commit. Do not use an expression such as `${{ github.event_name == 'pull_request' && 0 || 1 }}`: `0` is falsy in GitHub expressions, so the result is always `1`. The first v0.0.7 version had this error, and the check stopped with "The base commit is not available" on each pull request. `apps/web/tests/unit/ci-workflow.test.ts` makes sure that `ci.yml` has `fetch-depth: 0` and no `&& <falsy value> ||` expression.
 - Each third-party action has a full commit SHA and a version comment. The PostgreSQL image has an exact tag and a digest.
 
@@ -80,12 +83,33 @@ The step `Build without secrets` starts `pnpm build` with `env -i`. The build ge
 
 File: `.github/workflows/deploy-dev.yml`.
 
-### Triggers and commit selection
+### Trigger and deploy guard (Implemented, v0.0.7)
 
-- `workflow_run`: the workflow `CI` completed. The job `Select the commit` continues only when CI succeeded for a `push` to `main` of this repository. It uses the commit of that CI run (`github.event.workflow_run.head_sha`), not the current state of `main`.
-- `workflow_dispatch`: a manual run on `main`. The job uses the current commit of `main`. It continues only when a CI run for this commit on a push to `main` succeeded (read with the Actions API, permission `actions: read`). Use it for the first deployment and to deploy again.
-- The selected commit must be the tip of `main`. When a newer commit is on `main`, the run deploys nothing (notice "Skipped: ... is not the tip of main"). The run of the newer commit deploys it. Thus an older commit never replaces a newer deployment, also when CI runs finish in a different order.
-- GitHub runs `workflow_run` only for the workflow file on the default branch. Thus the deploy workflow starts to work after this file is on `main`.
+- Trigger: `workflow_dispatch` only. The owner starts each deployment by hand: **Actions → Deploy development → Run workflow**, branch `main`. There is no automatic deployment after CI.
+- Reason: without GitHub environments, an automatic `workflow_run` deployment gives no other control point than the workflow file. A manual start keeps the owner in control of each migration on the shared database `devws_dev`. It also makes the first deployment and a redeployment the same procedure.
+- The workflow checks these rules itself, because GitHub Free has no environment rules for private repositories:
+
+  | Rule                                                                                                                                                                                    | Where                                                                                                                                                                                                                                        | When                                                                                                   |
+  | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+  | (a) The run is on the branch `refs/heads/main`. Another branch or a tag is refused.                                                                                                     | First step (shell, before the checkout and before any secret), and again in `deploy-guard.ts`                                                                                                                                                | At the start                                                                                           |
+  | (b) The commit (`github.sha`) is the current tip of `main` (GitHub API `GET /repos/{repo}/branches/main`).                                                                              | `node apps/web/scripts/deploy-guard.ts all`, then `... tip`                                                                                                                                                                                  | At the start, again directly before `prisma migrate deploy`, and again directly before `vercel deploy` |
+  | (c) A CI run of `.github/workflows/ci.yml` exists for this exact commit, with event `push`, branch `main`, status `completed` and conclusion `success`, and its job `Verify` succeeded. | `deploy-guard.ts all` (API `GET .../actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=<sha>&status=success`, then `GET .../actions/runs/<id>/jobs`). The script checks each field again and does not trust the API filter alone. | At the start                                                                                           |
+
+- Permissions of the job: `contents: read` (checkout, tip of `main`) and `actions: read` (CI runs and jobs). The token is `GITHUB_TOKEN`. The guard prints commit SHAs and fixed messages only.
+- When a newer commit is pushed to `main` during the run, the next tip check stops the run before the migration or before the deployment. Start the workflow again.
+- Tests: `apps/web/tests/unit/deploy-guard.test.ts` (fake GitHub API: wrong branch, tag, a tag named `main`, a commit that is not the tip, no CI run, a failed CI run, a CI run of a `pull_request` event, no `Verify` job, the happy path). `apps/web/tests/unit/ci-workflow.test.ts` makes sure that the workflow has only `workflow_dispatch`, the ref check before the checkout and before any secret, the guard before any secret, a tip check directly before the migration and directly before the deployment, the concurrency settings, no `environment:` and only the permissions `contents: read` and `actions: read`.
+
+### Residual risk (Implemented, v0.0.7)
+
+On GitHub Free with a private repository, the protection of the secrets depends on **who has write access**:
+
+- Repository secrets are available to each workflow run of the repository, also to a run on another branch. A person with write access can push a branch with a changed workflow file (for example a deploy workflow without the checks, or a new workflow that reads the secrets), and start it on that branch.
+- Thus the checks in the workflow protect against **mistakes** (a wrong branch, an old commit, a commit without green CI). They do **not** protect against a person with write access who wants to misuse the secrets.
+- Do not add collaborators with write access to the repository. Give other people read access only, or no access.
+- Workflows of pull requests from forks do not get repository secrets.
+- Dependabot uses its own secrets (Dependabot secrets), not the Actions secrets. The project has no Dependabot configuration.
+- The deploy workflow does not run untrusted code from pull requests. It checks out only the tip of `main`.
+- GitHub Pro (private repositories) or a public repository would make environments with a deployment branch rule `main` possible. Then the secrets would be available only to jobs on `main`. This is a decision for the owner.
 
 ### Concurrency
 
@@ -96,43 +120,45 @@ concurrency:
 ```
 
 - One run at a time. A new run waits until the running run is complete. GitHub never cancels a running deployment or migration.
-- GitHub keeps only one waiting run in the group. When a third run starts, GitHub cancels the waiting run (not the running run). The newest run then deploys the tip of `main`.
+- GitHub keeps only one waiting run in the group. When a third run starts, GitHub cancels the waiting run (not the running run). The newest run then deploys the tip of `main` (after its own guard checks).
 - `prisma migrate deploy` also uses a PostgreSQL advisory lock. This is a second protection against two migrations at the same time.
 
 ### Steps of the job `Deploy development`
 
-The job uses the GitHub environment `development`. It has `contents: read` only.
+The job uses repository secrets and the repository variable `DEVELOPMENT_ORIGIN`. It has `contents: read` and `actions: read`.
 
-1. Check out the selected commit (`persist-credentials: false`).
-2. Check the configuration. The step stops when a secret or a variable is missing, when the database URL is a pooled URL, or when `DEVELOPMENT_ORIGIN` is not an `https` origin. It masks the host, the user name, the password and the database name of the database URL. Prisma prints the host and the database name, and GitHub then shows `***`.
-3. Install with `pnpm install --frozen-lockfile`.
-4. Migration compatibility check: `pnpm --filter @devws/web db:check-migrations --database`. Refer to "Migration policy".
-5. Apply the migrations: `pnpm --filter @devws/web db:deploy` with `DIRECT_URL` from the secret `NEON_DEVELOPMENT_DIRECT_URL`.
-6. `vercel pull --yes --environment=production`, `vercel build --prod`, `vercel deploy --prebuilt --prod --archive=tgz`. The CLI is `vercel@65.16.0` through `pnpm dlx` (refer to "Vercel CLI"). Each command runs through `.github/scripts/vercel-cli.sh` (refer to "Public logs").
-7. Make sure that the development origin points to the new deployment (`vercel inspect --json` of both URLs). After an Instant Rollback, this step fails. Refer to "Rollback".
-8. Smoke tests with the header `x-vercel-protection-bypass` (from a file with mode 600, not from the command line):
+1. Refuse a run that is not on the branch `main` (before the checkout and before any secret).
+2. Check out the commit of the run (`github.sha`, `persist-credentials: false`). Set up Node.js.
+3. Deploy guard: `node apps/web/scripts/deploy-guard.ts all` (rules a, b and c).
+4. Check the configuration. The step stops when a secret or a variable is missing, when the database URL is a pooled URL, or when `DEVELOPMENT_ORIGIN` is not an `https` origin. It masks the host, the user name, the password and the database name of the database URL, and the host of `DEVELOPMENT_ORIGIN`. Prisma prints the host and the database name, and GitHub then shows `***`.
+5. Install with `pnpm install --frozen-lockfile`.
+6. Migration compatibility check: `pnpm --filter @devws/web db:check-migrations --database`. Refer to "Migration policy".
+7. Tip check (`deploy-guard.ts tip`), then apply the migrations: `pnpm --filter @devws/web db:deploy` with `DIRECT_URL` from the secret `NEON_DEVELOPMENT_DIRECT_URL`.
+8. `vercel pull --yes --environment=production`, `vercel build --prod`. Tip check. `vercel deploy --prebuilt --prod --archive=tgz`. The CLI is `vercel@65.16.0` through `pnpm dlx` (refer to "Vercel CLI"). Each command runs through `.github/scripts/vercel-cli.sh` (refer to "Logs").
+9. Make sure that the development origin points to the new deployment (`vercel inspect --json` of both URLs). After an Instant Rollback, this step fails. Refer to "Rollback".
+10. Smoke tests with the header `x-vercel-protection-bypass` (from a file with mode 600, not from the command line):
 
-   | Request                                                            | Expected                                             |
-   | ------------------------------------------------------------------ | ---------------------------------------------------- |
-   | `<deployment URL>/api/v1/health`                                   | `200`, body contains `"status":"ok"`                 |
-   | `<DEVELOPMENT_ORIGIN>/api/v1/health`                               | `200`, body contains `"status":"ok"`                 |
-   | `<DEVELOPMENT_ORIGIN>/api/v1/ready`                                | `200` (the database answers)                         |
-   | `<DEVELOPMENT_ORIGIN>/sign-in`                                     | `200`, the page contains `Sign in`                   |
-   | `<DEVELOPMENT_ORIGIN>/api/v1/health` **without** the bypass header | `401`, `403` or a redirect, and not the app response |
+| Request                                                            | Expected                                             |
+| ------------------------------------------------------------------ | ---------------------------------------------------- |
+| `<deployment URL>/api/v1/health`                                   | `200`, body contains `"status":"ok"`                 |
+| `<DEVELOPMENT_ORIGIN>/api/v1/health`                               | `200`, body contains `"status":"ok"`                 |
+| `<DEVELOPMENT_ORIGIN>/api/v1/ready`                                | `200` (the database answers)                         |
+| `<DEVELOPMENT_ORIGIN>/sign-in`                                     | `200`, the page contains `Sign in`                   |
+| `<DEVELOPMENT_ORIGIN>/api/v1/health` **without** the bypass header | `401`, `403` or a redirect, and not the app response |
 
-   Each request has up to 6 attempts, 10 seconds apart. A Neon compute that scaled to zero can need some seconds to start. Then `/api/v1/ready` first returns `503`.
+Each request has up to 6 attempts, 10 seconds apart. A Neon compute that scaled to zero can need some seconds to start. Then `/api/v1/ready` first returns `503`.
 
-9. Remove the pulled Vercel settings (`.vercel/`) and the header file, also after a failure.
+11. Remove the pulled Vercel settings (`.vercel/`) and the header file, also after a failure.
 
-### Public logs (Implemented, v0.0.7)
+### Logs (Implemented, v0.0.7)
 
-The Actions logs of a public repository are public. The Vercel CLI prints lines such as `Inspect: https://vercel.com/<team>/<project>/...`, and deployment URLs (`<project>-<hash>-<scope>.vercel.app`) contain the Vercel scope. Thus:
+The repository is private, so only people with access can read the Actions logs. The workflow still keeps account details out of the logs, because the visibility can change later and logs stay for 90 days by default. The Actions logs of a public repository are public. The Vercel CLI prints lines such as `Inspect: https://vercel.com/<team>/<project>/...`, and deployment URLs (`<project>-<hash>-<scope>.vercel.app`) contain the Vercel scope. Thus:
 
 - `.github/scripts/vercel-cli.sh` runs each Vercel CLI command. When the command succeeds, it prints only a fixed line (for example `vercel deploy: done.`). When the command fails, it prints the error with the exit code and the CLI output. In this output, it replaces `vercel.com` URLs, `*.vercel.app` hosts and `team_`, `prj_` and `dpl_` IDs with `<redacted>`. The error message stays readable. A team or user name that the CLI prints as plain text (not in a URL) is not removed.
 - The deploy step writes the CLI standard output (the deployment URL) to a file, masks the host (`::add-mask::`) before any use, and prints only "The deployment is created."
 - The configuration step masks the host of `DEVELOPMENT_ORIGIN`. The smoke tests print the labels `deployment` and `origin`, not URLs. `curl` error messages (they can contain the host) are not shown. The status `000` means that the connection failed.
 - `vercel inspect` runs with its error output discarded. The step prints only fixed lines.
-- The job has no environment `url`. The deployments page of a public repository would show it.
+- The job has no environment `url` (and no environment).
 - For more detail on a failure, run the same command on your computer, or open the deployment in the Vercel dashboard.
 
 ### Vercel CLI (Implemented, v0.0.7)
@@ -160,7 +186,7 @@ To update the CLI, change `VERCEL_CLI` in `deploy-dev.yml`. Check the version fi
 
 - Make one Vercel project only for the development environment: `devws-development`.
 - Deploy to the **production target** of this project (`vercel deploy --prebuilt --prod`). Vercel then assigns the stable domain `https://devws-development.vercel.app` to each new deployment. (When this name is not available, Vercel adds a suffix. Use the domain that Vercel shows.)
-- `BETTER_AUTH_URL` and the GitHub variable `DEVELOPMENT_ORIGIN` are this domain.
+- `BETTER_AUTH_URL` and the GitHub repository variable `DEVELOPMENT_ORIGIN` are this domain.
 - The production target of this Vercel project is the **development** environment of the application. It is not the production of the application. The production of the application will be a different Vercel project and a different database (Planned, v0.8).
 - Deployment Protection: **All Deployments** with **Vercel Authentication**. Do not use Standard Protection: Standard Protection does not protect production domains, and `devws-development.vercel.app` is a production domain of the project.
 
@@ -239,7 +265,9 @@ Then change "Not verified yet" in "Client IP" of [docs/security.md](security.md)
 
 Names only. Never put values in the repository, in an issue or in a chat.
 
-### GitHub environment `development`
+### GitHub repository secrets and variable
+
+Add them in **Settings → Secrets and variables → Actions**: the secrets on the tab **Secrets** (section **Repository secrets**), the variable on the tab **Variables** (section **Repository variables**). GitHub Free has no environment secrets for private repositories.
 
 | Name                              | Type     | Value (description)                                                                                                                     |
 | --------------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------- |
@@ -250,7 +278,7 @@ Names only. Never put values in the repository, in an issue or in a chat.
 | `VERCEL_AUTOMATION_BYPASS_SECRET` | Secret   | A Protection Bypass for Automation secret of the Vercel project.                                                                        |
 | `DEVELOPMENT_ORIGIN`              | Variable | The stable origin, for example `https://devws-development.vercel.app`. No path, no `/` at the end.                                      |
 
-`VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` are not credentials. Nobody can use them without a token. They are secrets because GitHub then masks them in the logs, which are public for a public repository. GitHub masks only the exact values. The team slug and the user name are different values. The Vercel CLI can print them in URLs and messages, thus the workflow hides the CLI output (refer to "Public logs").
+`VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` are not credentials. Nobody can use them without a token. They are secrets because GitHub then masks them in the logs. (The logs of this private repository are visible to people with access only. They are public if the repository becomes public.) GitHub masks only the exact values. The team slug and the user name are different values. The Vercel CLI can print them in URLs and messages, thus the workflow hides the CLI output (refer to "Logs").
 
 ### Vercel project `devws-development`, environment Production
 
@@ -266,7 +294,7 @@ Vercel has two types of environment variables. The current Vercel documentation 
 
 Do not set `DIRECT_URL`, `TEST_DATABASE_URL`, `BETTER_AUTH_TRUSTED_ORIGINS`, `BETTER_AUTH_SECRETS` or `BETTER_AUTH_TELEMETRY_ENDPOINT` on Vercel. Do not add variables to the Preview or Development environments of the Vercel project.
 
-`vercel pull` writes the Production variables to `.vercel/.env.production.local` on the runner. Vercel cannot give the value of a Secret variable to the CLI (https://vercel.com/docs/cli/env), so only the Config values are in the file. The build does not need them. The workflow deletes the directory at the end.
+`vercel pull` writes the Production variables to `.vercel/.env.production.local` on the runner (https://vercel.com/docs/cli/pull). The file contains the Config values. It can also contain an entry for each Secret variable with a placeholder value, not the real value: Vercel does not give the value of a Secret variable to the CLI, and for `vercel env pull` the documentation says "the CLI writes a placeholder" (https://vercel.com/docs/cli/env). The `vercel pull` page does not describe this case, so the file is not "Config values only". The build does not use these values: the app reads `DATABASE_URL` and the authentication variables only at runtime, and Vercel gives the real values to the deployment at runtime. The workflow deletes the directory at the end.
 
 ## Migration policy (Implemented, v0.0.7)
 
@@ -343,7 +371,7 @@ A reviewer must check each migration for these changes by hand, also when the ch
 - A separate Vercel project (for example `devws-production`) and the Neon default branch with its own database and roles.
 - A runtime database role with minimum permissions. The migration role is a different role.
 - A custom domain, public registration only after email verification and password recovery (refer to [docs/security.md](security.md)).
-- The same workflow pattern: CI, migration check, `prisma migrate deploy`, `vercel deploy --prebuilt --prod`, smoke tests. Deployment only after a manual approval (GitHub environment protection rule).
+- The same workflow pattern: CI, migration check, `prisma migrate deploy`, `vercel deploy --prebuilt --prod`, smoke tests. Deployment only after a manual approval. A GitHub environment with required reviewers needs a public repository or a paid GitHub plan. On GitHub Free with a private repository, the manual `workflow_dispatch` with the deploy guard is the approval.
 - Backups and a restore test before the first production data.
 
 ## Rollback (Implemented, v0.0.7)
@@ -362,13 +390,36 @@ A reviewer must check each migration for these changes by hand, also when the ch
 
 ## Definition of done, items 8 to 10 (Planned check after the external actions)
 
-| Item | Check                                                                                                                                                                                                                                                                   |
-| ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 8    | Open a pull request. The check `Verify` passes. In **Settings → Branches** (or **Rules**), the rule for `main` requires `Verify`. A direct `git push` to `main` is rejected.                                                                                            |
-| 9    | The run of `Deploy development` passes. The smoke test step shows "Without the bypass header: ... (protected)". In a private browser window, `DEVELOPMENT_ORIGIN` shows the Vercel login, not the app.                                                                  |
-| 10   | In **Actions → Deploy development**, click **Run workflow** two times, quickly. The second run shows that it waits for the run in the concurrency group `deploy-development`. It starts after the first run is complete. Both runs deploy (both use the tip of `main`). |
+The items are changed for the owner decision (private repository on GitHub Free). The plan text is in the plan file. The changed text is the reference for v0.0.7.
 
-**Deviation from the plan (item 10), the owner must accept it:** the plan says "two pushes in quick succession". The reliable check is two manual runs. Two pushes in quick succession (the wording of item 10) also show the wait when the second CI run completes while the first deploy run runs. When the second commit is already on `main` before the first deploy run starts, the first run deploys nothing ("Skipped: ... is not the tip of main"). This is correct behavior. Use the manual runs for a reliable check.
+| Item | Text for v0.0.7                                                                                                                                                                                     | Check                                                                                                                                                                                                                                         |
+| ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 8    | GitHub Actions CI green on `main`. Branch protection is not available on GitHub Free for private repositories, so review before merge is procedural (documented in "Review before merge").          | After the fast-forward merge of v0.0.7, the run of `CI` for the new tip of `main` shows the job `Verify` with a green check. "Review before merge" is in this document, in `AGENTS.md` and in `README.md`.                                    |
+| 9    | The development deployment is manual (`workflow_dispatch` on `main`), it is reachable only through Vercel Deployment Protection (Vercel Authentication, All Deployments), and the smoke tests pass. | The run of `Deploy development` passes. The smoke test step shows "Without the bypass header: ... (protected)". In a private browser window, `DEVELOPMENT_ORIGIN` shows the Vercel login, not the app.                                        |
+| 10   | Two quick manual runs of `Deploy development`: the second run waits in the Actions log until the first run is complete.                                                                             | Click **Run workflow** two times, quickly. The log of the second run shows that it waits for the run in the concurrency group `deploy-development`. It starts after the first run is complete. Both runs deploy (both use the tip of `main`). |
+
+**Deviation from the plan (items 8 to 10), the owner must accept it:** the plan requires branch protection (item 8) and a deployment after each push to `main` (items 9 and 10: "two pushes in quick succession"). With a private repository on GitHub Free, branch protection is not available, and the deployment is manual. The procedural review and the manual runs replace them.
+
+## Review before merge (Implemented, v0.0.7, procedure)
+
+GitHub Free does not give branch protection or rulesets to private repositories (https://docs.github.com/en/get-started/learning-about-github/githubs-plans). Thus GitHub does not enforce these rules. The owner and each agent follow them:
+
+1. Do the work of a milestone on its own branch (`v0.0.N-<name>`). Do not commit directly to `main`.
+2. Push the branch. CI runs on the branch head.
+3. An independent review of the branch happens before the merge (a person or a separate review agent that did not write the change).
+4. Before the merge, the owner opens **Actions → CI**, selects the run for the branch head commit, and makes sure that the job `Verify` is green. The commit SHA of the run must be the SHA of the branch head (`git rev-parse <branch>`). A run for an older commit does not count.
+5. Merge with fast-forward only:
+
+   ```sh
+   git switch main
+   git merge --ff-only v0.0.N-<name>
+   git push origin main
+   ```
+
+   If `--ff-only` fails, rebase the branch on `main`, push it, wait for `Verify` again, and get a new review of the change.
+
+6. Do not force-push to `main` (`git push --force` or `--force-with-lease` on `main`). Do not delete `main`.
+7. After the push to `main`, wait until `Verify` is green for the new tip of `main`. Then start the deployment by hand (`Deploy development`, **Run workflow**, branch `main`). The deploy guard refuses a commit without a green `Verify`.
 
 ## External actions for the owner (Planned, owner)
 
@@ -377,12 +428,12 @@ Do these steps in this order. They create external resources. The agent did not 
 ### 1. GitHub repository
 
 1. Create a repository on GitHub. Name: `developer-workspace`. Owner: your personal account. Do not add a README, a license or a `.gitignore` (the repository has them).
-2. Visibility: **Public** is recommended. Reasons and costs:
-   - Public repositories: standard GitHub-hosted runners are free (https://docs.github.com/en/billing/concepts/product-billing/github-actions).
-   - Private repositories on GitHub Free: $12 of included Actions usage each month. A Linux 2-core runner costs $0.006 per minute (about 2,000 minutes). Without a payment method, GitHub blocks the usage when it is used (same source). One CI run needs about 10 to 15 minutes (estimate).
-   - GitHub Free permits environments only for public repositories (https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments). Protected branches for private repositories need GitHub Pro or GitHub Team (https://docs.github.com/en/get-started/learning-about-github/githubs-plans). The deploy workflow needs the environment `development`. Thus a private repository needs GitHub Pro (refer to https://github.com/pricing).
-   - The license is AGPL-3.0. Before you make the repository public, make sure that no file contains a secret (`git ls-files` was checked in v0.0.7) and that the Git history contains no personal data that you do not want to publish.
-3. Add the remote and push `main` and the milestone branches. The workflows start after the push.
+2. Visibility: **Private** (owner decision). Plan: GitHub Free (personal account). Consequences:
+   - No environments, no environment secrets and no deployment branch rules (https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments). The workflows use repository secrets.
+   - No branch protection and no rulesets (https://docs.github.com/en/get-started/learning-about-github/githubs-plans). Review before merge is a procedure (refer to "Review before merge").
+   - Actions usage is limited. Refer to "Costs of GitHub Actions".
+   - Do not add collaborators with write access (refer to "Residual risk").
+3. Add the remote and push `main` and the milestone branches. CI starts after each push.
 
 ### 2. Vercel project
 
@@ -406,39 +457,96 @@ Do these steps in this order. They create external resources. The agent did not 
 - Use the existing branch `development`. Copy the direct URL (without `-pooler`) and the pooled URL of `devws_dev` from **Connect**, with `sslmode=verify-full`.
 - Free plan limits (https://neon.com/docs/introduction/plans): 10 branches for each project, 1 GB of storage for each project (20 GB in total), 100 CU-hours for each project each month, scale to zero after 5 minutes (always on), restore window up to 6 hours. When the compute hours are used, Neon suspends the compute until the next month. The deployed app and the CI do not use the `test` branch (CI has its own database).
 
-### 4. GitHub environment and secrets
+### 4. GitHub repository secrets and variable
 
-1. In **Settings → Environments**, create the environment `development`.
-2. **Deployment branches and tags**: **Selected branches and tags**, add the rule `main`.
-3. Do not add required reviewers (they stop the automatic deployment). Add them for production later (Planned, v0.8).
-4. Add the environment secrets and the variable of "GitHub environment `development`" (names only in this document).
+1. Open **Settings → Secrets and variables → Actions**.
+2. On the tab **Secrets**, add the repository secrets of "GitHub repository secrets and variable" (names only in this document).
+3. On the tab **Variables**, add the repository variable `DEVELOPMENT_ORIGIN`.
+4. In **Settings → Actions → General**, keep **Workflow permissions** at **Read repository contents and packages permissions** (the default for new repositories). The workflows ask for more permissions per job when they need them.
 
-### 5. Branch protection on `main`
+### 5. Review before merge (no GitHub setting)
 
-Wait until the first CI run is complete. GitHub shows a status check in the list only after it ran one time. Then, in **Settings → Branches → Add branch protection rule** (or **Rules → Rulesets**) for `main`:
-
-| Setting                                          | Value                                                                      |
-| ------------------------------------------------ | -------------------------------------------------------------------------- |
-| Require a pull request before merging            | On. Required approvals: 0 (one owner cannot approve the own pull request). |
-| Require status checks to pass before merging     | On. Required check: **`Verify`** (source: GitHub Actions).                 |
-| Require branches to be up to date before merging | On                                                                         |
-| Do not allow bypassing the above settings        | On                                                                         |
-| Allow force pushes                               | Off                                                                        |
-| Allow deletions                                  | Off                                                                        |
+Branch protection is not available. Follow "Review before merge" for each milestone.
 
 ### 6. First deployment
 
-1. Merge the pull request of v0.0.7 into `main`. CI runs on `main`. Then `Deploy development` starts.
-2. Or open **Actions → Deploy development → Run workflow** (branch `main`).
+1. Merge v0.0.7 into `main` with fast-forward only (refer to "Review before merge"). Wait until `Verify` is green for the new tip of `main`.
+2. Open **Actions → Deploy development → Run workflow**, select the branch `main`, and start it.
 3. Do the check in "`AUTH_TRUSTED_PROXY=vercel`".
 4. Do the checks in "Definition of done, items 8 to 10".
 5. Sign up on `DEVELOPMENT_ORIGIN` with your allowed email. The browser asks for the Vercel login first.
 
+## Costs of GitHub Actions (Implemented, v0.0.7, estimates)
+
+### Facts (checked 2026-12-01)
+
+| Fact                                                                                                                                                             | Source                                                                     |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| GitHub Free (personal account): $12 of included Actions usage each month for private repositories. The included usage resets at the start of each billing cycle. | https://docs.github.com/en/billing/concepts/product-billing/github-actions |
+| The Linux 2-core x64 runner (`actions_linux`, used by `ubuntu-24.04`) costs $0.006 per minute. $12 is thus about 2,000 minutes.                                  | https://docs.github.com/en/billing/reference/actions-runner-pricing        |
+| "GitHub rounds the minutes and partial minutes each job uses up to the nearest whole minute."                                                                    | https://docs.github.com/en/billing/reference/actions-runner-pricing        |
+| Artifact storage: 500 MB (shared with GitHub Packages), measured in GB-hours. Cache storage: 10 GB for each repository, separate.                                | https://docs.github.com/en/billing/concepts/product-billing/github-actions |
+| Without a valid payment method, "usage is blocked once you consume the included compute usage."                                                                  | https://docs.github.com/en/billing/concepts/product-billing/github-actions |
+
+The mapping of `ubuntu-24.04` to the 2-core runner is not stated on the pricing page. The standard runner for private repositories is the 2-core runner.
+
+### Estimate for one run
+
+The values are estimates for a 2-core runner without caches. They are not measured on GitHub. Local runs were faster for some steps and slower for the integration tests (the local test database is remote).
+
+| CI step (job `Verify`)                                               | Minutes (estimate)         |
+| -------------------------------------------------------------------- | -------------------------- |
+| Job setup, PostgreSQL service container, checkout (full history)     | 0.5 to 1                   |
+| Node.js, Corepack, `pnpm install --frozen-lockfile` (no cache)       | 1 to 1.5                   |
+| Lint, typecheck, format check, migration check, migrations           | 1.5 to 2                   |
+| Unit tests (about 590 tests)                                         | 0.5                        |
+| Integration tests (213 tests, local service database)                | 1.5 to 3                   |
+| Build without secrets                                                | 1.5 to 2                   |
+| Chromium and its system libraries (`playwright install --with-deps`) | 1 to 2                     |
+| E2E (second `next build`, 12 tests)                                  | 2 to 3                     |
+| **Total for one CI run (rounded up for the job)**                    | **about 10 to 15, use 13** |
+
+| Deploy step (job `Deploy development`)                              | Minutes (estimate)      |
+| ------------------------------------------------------------------- | ----------------------- |
+| Setup, guard, install, migration check and migration                | 2 to 3                  |
+| Vercel CLI download, `vercel pull`, `vercel build`, `vercel deploy` | 3 to 5                  |
+| Alias check and smoke tests                                         | 0.5 to 1.5              |
+| **Total for one deploy run**                                        | **about 6 to 9, use 8** |
+
+### Estimate for one month
+
+| Pace               | CI runs | CI minutes | Deploy runs (assumption) | Deploy minutes | Total       | Cost value                                    |
+| ------------------ | ------- | ---------- | ------------------------ | -------------- | ----------- | --------------------------------------------- |
+| 5 pushes each day  | 150     | 1,950      | 10                       | 80             | about 2,030 | about $12.20 (more than the included $12)     |
+| 10 pushes each day | 300     | 3,900      | 20                       | 160            | about 4,060 | about $24.40 (about 2 times the included $12) |
+| 2 pushes each day  | 60      | 780        | 10                       | 80             | about 860   | about $5.20                                   |
+
+- Each push of a branch starts one CI run. A new push to the same branch cancels the running run of that branch (only partly used minutes are billed, rounded up).
+- A pull request adds one more CI run for each push to its branch. The owner works without pull requests.
+- **When the included usage is used:** without a payment method, GitHub blocks Actions until the next billing cycle. Then CI does not run, `Verify` is not green for new commits, and the deploy guard refuses each deployment.
+- Artifacts: the workflow keeps `playwright-results` only for failed runs, for 7 days. Screenshots and traces are a few MB. The 500 MB limit is not a risk at this pace.
+
+### Ways to use fewer minutes (decisions for the owner, not done)
+
+These changes reduce minutes. Some reduce the CI coverage. The agent did not make them.
+
+| Change                                                                           | Saving (estimate)                                                   | Effect on coverage                                                                                                                                       |
+| -------------------------------------------------------------------------------- | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Push less often: commit locally and push when the branch is ready for review     | Largest                                                             | None                                                                                                                                                     |
+| Add a payment method and a spending limit (budget) for Actions                   | None (it prevents the block)                                        | None                                                                                                                                                     |
+| Cache the pnpm store and the Playwright browser (`actions/cache`)                | 1 to 2 minutes for each run                                         | None. One more third-party action.                                                                                                                       |
+| Skip CI for changes to documentation only (`paths-ignore: ['**.md', 'docs/**']`) | One run for each documentation push                                 | A documentation commit has no `Verify` result. The procedure and the deploy guard need `Verify` for the commit, so the next code commit must come first. |
+| Run E2E only on `main` and on the last push before review                        | 3 to 5 minutes for each other run                                   | Branch pushes get no E2E check.                                                                                                                          |
+| Use the build of `Build without secrets` for E2E (one build)                     | 1.5 to 2 minutes for each run                                       | The E2E build would not use the synthetic E2E values in the build step. Needs a test change.                                                             |
+| Shorter artifact retention (for example 3 days)                                  | Storage only                                                        | None                                                                                                                                                     |
+| Cancel CI runs on `main` too (one group for `main`)                              | Small: the owner pushes to `main` about one time for each milestone | A commit on `main` can be left without a `Verify` result, and then the deploy guard refuses it. Not recommended.                                         |
+
 ## Limits and risks (Implemented, v0.0.7)
 
 - The deployed development environment and local development share `devws_dev`. A local `db:migrate` changes the database of the deployed app. Use `db:migrate --create-only` and let the deploy workflow apply the migration, or make sure that the migration is compatible with the deployed version.
-- The bypass secret skips Deployment Protection for each deployment of the project. Keep it only in the GitHub environment. Regenerate it when it can be known by others, then update the GitHub secret.
+- The bypass secret skips Deployment Protection for each deployment of the project. Keep it only in the repository secrets. Regenerate it when it can be known by others, then update the GitHub secret.
+- Repository secrets are available to workflow runs on each branch. Only people with write access can start such runs. Refer to "Residual risk".
 - The Vercel token can deploy and change all projects of the Hobby team. Use an expiration date and rotate it.
 - `NEON_DEVELOPMENT_DIRECT_URL` uses the owner role of the development branch. A role with fewer permissions is Planned (v0.8).
 - `pnpm dlx` downloads the Vercel CLI from the npm registry in each run. The `vercel` version is exact, but some transitive dependencies have version ranges, and the download is not in `pnpm-lock.yaml`. The code runs with `VERCEL_TOKEN` in its environment (refer to "Vercel CLI").
-- The deploy workflow was checked with `actionlint` 1.7.12 and ShellCheck 0.11.0, but it did not run on GitHub yet.
+- The deploy workflow was checked with `actionlint` and ShellCheck, and the guard logic has unit tests with a fake GitHub API. The workflow did not run on GitHub yet.

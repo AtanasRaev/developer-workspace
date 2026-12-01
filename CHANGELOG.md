@@ -9,7 +9,7 @@ All notable changes to this project are in this file. The format is based on [Ke
 ### Added
 
 - CI workflow `.github/workflows/ci.yml` (job `Verify`): frozen install, lint, typecheck, format check, migration check for pull requests, migrations on a new PostgreSQL service container, unit, integration and E2E tests, and a build without secrets.
-- Deploy workflow `.github/workflows/deploy-dev.yml`: after CI on `main` (or a manual run), one deployment at a time, migration compatibility check, `prisma migrate deploy` on Neon `development`, Vercel `pull` / `build` / `deploy --prebuilt --prod`, smoke tests through Vercel Deployment Protection.
+- Deploy workflow `.github/workflows/deploy-dev.yml`: a manual run on `main` (refer to "Changed" below), one deployment at a time, migration compatibility check, `prisma migrate deploy` on Neon `development`, Vercel `pull` / `build` / `deploy --prebuilt --prod`, smoke tests through Vercel Deployment Protection.
 - Migration compatibility check `apps/web/scripts/check-migrations.ts` (`pnpm --filter @devws/web db:check-migrations`) with unit tests. It stops new migrations with `DROP`, `RENAME` or `ALTER ... TYPE` without the `-- expand-contract-approved` marker, and changed applied migrations.
 - `apps/web/vercel.json` (Git deployments off, Next.js, frozen install) and `engines.node: 24.x` in `apps/web/package.json`.
 - Documentation: `docs/deployment.md`, `docs/architecture.md`, `docs/vision.md`, `docs/roadmap.md`, this changelog.
@@ -27,6 +27,13 @@ All notable changes to this project are in this file. The format is based on [Ke
 - CI concurrency on `main` could cancel a waiting run. Each commit on `main` now has its own group.
 - The migration check accepts the approval marker only as a real `--` line comment, not in strings, block comments, dollar-quoted bodies or identifiers.
 - The deploy workflow hides Vercel URLs, IDs and the team scope from the public logs (`.github/scripts/vercel-cli.sh`, masks, fixed messages).
+
+### Changed (owner decision: private repository on GitHub Free)
+
+- The deploy workflow is manual only (`workflow_dispatch`), without a GitHub environment, with repository secrets. It refuses a run that is not on `main`, a commit that is not the tip of `main` (checked at the start, before the migration and before the deployment) and a commit without a successful CI `Verify` run on a push to `main` (`apps/web/scripts/deploy-guard.ts`, with unit tests).
+- Review before merge is a documented procedure (no branch protection): milestone branch, independent review, green `Verify` on the branch head, fast-forward merge, no force push to `main`. Definition of done items 8 to 10 are changed to match.
+- CI runs the migration check for pushes too (base: the merge base with `origin/main`, or the previous tip of `main`).
+- The migration check ends a `--` comment at `\r` (as PostgreSQL does) and ignores a UTF-8 byte order mark.
 
 ## [0.0.6] - 2026-12-01 — Testing and security
 

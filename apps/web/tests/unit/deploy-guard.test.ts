@@ -1,0 +1,205 @@
+import { describe, expect, it } from "vitest";
+import {
+  checkRef,
+  checkTip,
+  type Fetch,
+  GuardError,
+  isSuccessfulCiPush,
+  main,
+  type WorkflowJob,
+  type WorkflowRun,
+} from "../../scripts/deploy-guard";
+
+const SHA = "a".repeat(40);
+const OTHER = "b".repeat(40);
+
+const goodRun: WorkflowRun = {
+  id: 11,
+  path: ".github/workflows/ci.yml",
+  event: "push",
+  head_branch: "main",
+  head_sha: SHA,
+  status: "completed",
+  conclusion: "success",
+};
+const verifyOk: WorkflowJob = { name: "Verify", status: "completed", conclusion: "success" };
+
+type FakeApi = {
+  tip?: string;
+  runs?: WorkflowRun[];
+  jobs?: Record<number, WorkflowJob[]>;
+  status?: number;
+};
+
+/** A fake GitHub API. It records the requested URLs and the headers. */
+function fakeFetch(api: FakeApi) {
+  const requests: { url: string; headers: Record<string, string> }[] = [];
+  const fetchFn: Fetch = async (url, init) => {
+    requests.push({ url, headers: init.headers });
+    const path = new URL(url).pathname;
+    let body: unknown = {};
+    if (path.endsWith("/branches/main")) body = { commit: { sha: api.tip } };
+    else if (path.endsWith("/actions/workflows/ci.yml/runs"))
+      body = { workflow_runs: api.runs ?? [] };
+    else {
+      const id = /\/actions\/runs\/(\d+)\/jobs$/.exec(path)?.[1];
+      body = { jobs: api.jobs?.[Number(id)] ?? [] };
+    }
+    const status = api.status ?? 200;
+    return { ok: status < 300, status, json: async () => body };
+  };
+  return { fetchFn, requests };
+}
+
+const ENV = {
+  GITHUB_TOKEN: "test-token-not-a-secret",
+  GITHUB_REPOSITORY: "owner/developer-workspace",
+  GITHUB_API_URL: "https://api.example.test",
+  GITHUB_REF: "refs/heads/main",
+  GITHUB_REF_TYPE: "branch",
+  DEPLOY_SHA: SHA,
+};
+
+async function run(mode: string, env: Record<string, string>, api: FakeApi) {
+  const lines: string[] = [];
+  const { fetchFn, requests } = fakeFetch(api);
+  const code = await main(mode, env, fetchFn, (line) => lines.push(line));
+  return { code, lines, requests };
+}
+
+describe("checkRef", () => {
+  it("accepts only the branch main", () => {
+    expect(() => checkRef("refs/heads/main", "branch")).not.toThrow();
+    expect(() => checkRef("refs/heads/v0.0.7-deployment", "branch")).toThrow(GuardError);
+    expect(() => checkRef("refs/tags/main", "tag")).toThrow(GuardError);
+    expect(() => checkRef("refs/heads/main", "tag")).toThrow(GuardError);
+    expect(() => checkRef(undefined, undefined)).toThrow(GuardError);
+  });
+});
+
+describe("checkTip", () => {
+  it("accepts only the tip of main", () => {
+    expect(() => checkTip(SHA, SHA)).not.toThrow();
+    expect(() => checkTip(SHA, OTHER)).toThrow(/not the tip of main/);
+    expect(() => checkTip("main", "main")).toThrow(/not valid/);
+  });
+});
+
+describe("isSuccessfulCiPush", () => {
+  it.each<[string, Partial<WorkflowRun>]>([
+    ["a pull_request event", { event: "pull_request" }],
+    ["a workflow_dispatch event", { event: "workflow_dispatch" }],
+    ["another branch", { head_branch: "v0.0.7-deployment" }],
+    ["another commit", { head_sha: OTHER }],
+    ["a failed run", { conclusion: "failure" }],
+    ["a cancelled run", { conclusion: "cancelled" }],
+    ["a run in progress", { status: "in_progress", conclusion: null }],
+    ["another workflow file", { path: ".github/workflows/deploy-dev.yml" }],
+  ])("refuses %s", (_, change) => {
+    expect(isSuccessfulCiPush({ ...goodRun, ...change }, SHA)).toBe(false);
+  });
+
+  it("accepts the workflow path with a ref suffix", () => {
+    expect(
+      isSuccessfulCiPush({ ...goodRun, path: ".github/workflows/ci.yml@refs/heads/main" }, SHA),
+    ).toBe(true);
+  });
+});
+
+describe("main", () => {
+  it("passes the happy path and filters the API request", async () => {
+    const { code, lines, requests } = await run("all", ENV, {
+      tip: SHA,
+      runs: [goodRun],
+      jobs: { 11: [verifyOk] },
+    });
+    expect(code).toBe(0);
+    expect(lines.join("\n")).toContain(`CI run 11 (job Verify) succeeded for ${SHA}`);
+    const runsUrl = new URL(requests.find((r) => r.url.includes("/runs?"))!.url);
+    expect(runsUrl.pathname).toBe("/repos/owner/developer-workspace/actions/workflows/ci.yml/runs");
+    expect(Object.fromEntries(runsUrl.searchParams)).toMatchObject({
+      branch: "main",
+      event: "push",
+      head_sha: SHA,
+      status: "success",
+    });
+    expect(requests[0]!.headers.Authorization).toBe(`Bearer ${ENV.GITHUB_TOKEN}`);
+    // The token is never in the output.
+    expect(lines.join("\n")).not.toContain(ENV.GITHUB_TOKEN);
+  });
+
+  it.each([
+    ["another branch", { GITHUB_REF: "refs/heads/v0.0.7-deployment" }],
+    ["a tag", { GITHUB_REF: "refs/tags/v0.0.7", GITHUB_REF_TYPE: "tag" }],
+    ["a tag named main", { GITHUB_REF: "refs/tags/main", GITHUB_REF_TYPE: "tag" }],
+  ])("refuses a run on %s before any API request", async (_, change) => {
+    const { code, lines, requests } = await run("all", { ...ENV, ...change }, { tip: SHA });
+    expect(code).toBe(1);
+    expect(lines[0]).toMatch(/runs only on the branch main/);
+    expect(requests).toEqual([]);
+  });
+
+  it("refuses a commit that is not the tip of main", async () => {
+    const { code, lines } = await run("all", ENV, {
+      tip: OTHER,
+      runs: [goodRun],
+      jobs: { 11: [verifyOk] },
+    });
+    expect(code).toBe(1);
+    expect(lines[0]).toMatch(/is not the tip of main/);
+  });
+
+  it("refuses when no CI run exists", async () => {
+    const { code, lines } = await run("all", ENV, { tip: SHA, runs: [] });
+    expect(code).toBe(1);
+    expect(lines[0]).toMatch(/No successful CI run/);
+  });
+
+  it("refuses a failed CI run, also when the API filter returns it", async () => {
+    const { code } = await run("all", ENV, {
+      tip: SHA,
+      runs: [{ ...goodRun, conclusion: "failure" }],
+      jobs: { 11: [{ ...verifyOk, conclusion: "failure" }] },
+    });
+    expect(code).toBe(1);
+  });
+
+  it("refuses a successful CI run of a pull_request event", async () => {
+    const { code } = await run("all", ENV, {
+      tip: SHA,
+      runs: [{ ...goodRun, event: "pull_request", head_branch: "v0.0.7-deployment" }],
+      jobs: { 11: [verifyOk] },
+    });
+    expect(code).toBe(1);
+  });
+
+  it("refuses a successful run without a successful Verify job", async () => {
+    const { code } = await run("all", ENV, {
+      tip: SHA,
+      runs: [goodRun],
+      jobs: { 11: [{ name: "Other", status: "completed", conclusion: "success" }] },
+    });
+    expect(code).toBe(1);
+  });
+
+  it("uses a later good run when the first one does not pass", async () => {
+    const { code } = await run("all", ENV, {
+      tip: SHA,
+      runs: [{ ...goodRun, id: 10, head_sha: OTHER }, goodRun],
+      jobs: { 11: [verifyOk] },
+    });
+    expect(code).toBe(0);
+  });
+
+  it("mode tip checks the ref and the tip only", async () => {
+    expect((await run("tip", ENV, { tip: SHA })).code).toBe(0);
+    expect((await run("tip", ENV, { tip: OTHER })).code).toBe(1);
+  });
+
+  it("stops with exit code 2 on an API error, a missing token or a wrong mode", async () => {
+    expect((await run("all", ENV, { status: 403 })).lines[0]).toMatch(/status 403/);
+    expect((await run("all", ENV, { status: 403 })).code).toBe(2);
+    expect((await run("all", { ...ENV, GITHUB_TOKEN: "" }, { tip: SHA })).code).toBe(2);
+    expect((await run("deploy", ENV, { tip: SHA })).code).toBe(2);
+  });
+});

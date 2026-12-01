@@ -53,7 +53,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # Full history: the migration check of a pull request needs the base commit. Keep the
+          # Full history: the migration check needs the base commit. Keep the
           # literal 0. Do not use an expression: in GitHub expressions, 0 is falsy, and
           # `cond && 0 || 1` is always 1 (tests/unit/ci-workflow.test.ts checks this line).
           fetch-depth: 0
@@ -84,11 +84,31 @@ jobs:
       - name: Check the format
         run: pnpm format:check
 
-      - name: Check the migrations of the pull request
-        if: github.event_name == 'pull_request'
+      - name: Check the migrations against the base commit
+        # Pull request: the base commit. Push to main: the previous tip (github.event.before).
+        # Push to another branch: the merge base with origin/main. The owner merges fast-forward
+        # without pull requests (docs/deployment.md, "Review before merge"), so the push check is
+        # the main check before a merge.
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: pnpm --filter @devws/web db:check-migrations --base "${BASE_SHA}"
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ "${EVENT_NAME}" = "pull_request" ]; then
+            base="${PR_BASE_SHA}"
+          elif [ "${REF}" = "refs/heads/main" ]; then
+            base="${BEFORE_SHA}"
+          else
+            base="$(git merge-base HEAD origin/main 2> /dev/null || true)"
+          fi
+          if [ -z "${base}" ] || [ "${base}" = "0000000000000000000000000000000000000000" ] \
+            || ! git cat-file -e "${base}^{commit}" 2> /dev/null; then
+            echo "::notice::No base commit for the migration check (for example the first push of main). The deploy workflow checks the migrations against the database."
+            exit 0
+          fi
+          pnpm --filter @devws/web db:check-migrations --base "${base}"
 
       - name: Apply the migrations to the empty test database
         # DB_TARGET=test: the test database guard runs before the Prisma CLI connects.

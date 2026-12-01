@@ -1,20 +1,19 @@
 # Deploys main to the development environment (docs/deployment.md, "Deploy workflow").
 #
-# Order: CI succeeded on a push to main -> select the commit -> migration compatibility check ->
-# prisma migrate deploy (Neon development) -> vercel pull / build / deploy --prebuilt --prod ->
-# smoke tests through Vercel Deployment Protection.
+# Manual only: Actions -> Deploy development -> Run workflow (branch main).
 #
-# This workflow runs untrusted code never: it deploys only commits of this repository that are on
-# main and that passed CI. Secrets are in the GitHub environment "development".
+# Order: ref check -> deploy guard (tip of main, successful CI "Verify" for this commit) ->
+# configuration check -> migration compatibility check -> tip check -> prisma migrate deploy
+# (Neon development) -> vercel pull / build -> tip check -> vercel deploy --prebuilt --prod ->
+# alias check -> smoke tests through Vercel Deployment Protection.
+#
+# The repository is private on GitHub Free: no environments, no deployment branch rules and no
+# branch protection. Thus this workflow checks the ref, the commit and the CI result itself.
+# Secrets are repository secrets. These checks protect against mistakes, not against a person
+# with write access (docs/deployment.md, "Residual risk").
 name: Deploy development
 
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: [main]
-  # A manual deployment of the current main commit (first deployment, redeployment). The workflow
-  # checks that CI succeeded for this commit.
   workflow_dispatch:
 
 permissions:
@@ -33,79 +32,46 @@ env:
   NEXT_TELEMETRY_DISABLED: "1"
 
 jobs:
-  select:
-    name: Select the commit
-    if: >-
-      (github.event_name == 'workflow_run'
-        && github.event.workflow_run.conclusion == 'success'
-        && github.event.workflow_run.event == 'push'
-        && github.event.workflow_run.head_branch == 'main'
-        && github.event.workflow_run.head_repository.full_name == github.repository)
-      || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+  deploy:
+    name: Deploy development
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 30
+    # contents: read for the checkout and the tip of main. actions: read for the CI runs.
     permissions:
       contents: read
       actions: read
-    outputs:
-      sha: ${{ steps.select.outputs.sha }}
-      deploy: ${{ steps.select.outputs.deploy }}
-    steps:
-      - name: Select the commit and skip a commit that is not the tip of main
-        id: select
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPOSITORY: ${{ github.repository }}
-          EVENT_NAME: ${{ github.event_name }}
-          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
-          DISPATCH_SHA: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          if [ "${EVENT_NAME}" = "workflow_run" ]; then
-            sha="${RUN_SHA}"
-          else
-            sha="${DISPATCH_SHA}"
-            runs="$(gh api "repos/${REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${sha}&branch=main&event=push&status=success&per_page=1" --jq '.total_count')"
-            if [ "${runs}" = "0" ]; then
-              echo "::error::CI did not succeed for ${sha} on a push to main."
-              exit 1
-            fi
-          fi
-          if ! [[ "${sha}" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::The commit SHA is not valid."
-            exit 1
-          fi
-          tip="$(gh api "repos/${REPOSITORY}/branches/main" --jq '.commit.sha')"
-          echo "sha=${sha}" >> "${GITHUB_OUTPUT}"
-          if [ "${sha}" = "${tip}" ]; then
-            echo "deploy=true" >> "${GITHUB_OUTPUT}"
-            echo "Deploy ${sha}."
-          else
-            # A newer commit is on main. Its own run deploys it. An older commit must not
-            # replace a newer deployment.
-            echo "deploy=false" >> "${GITHUB_OUTPUT}"
-            echo "::notice::Skipped: ${sha} is not the tip of main (${tip})."
-          fi
-
-  deploy:
-    name: Deploy development
-    needs: select
-    if: needs.select.outputs.deploy == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    # No environment `url`: the deployments page of a public repository would show it.
-    environment:
-      name: development
     env:
       DEVELOPMENT_ORIGIN: ${{ vars.DEVELOPMENT_ORIGIN }}
+      DEPLOY_SHA: ${{ github.sha }}
     steps:
-      - name: Check out the selected commit
+      - name: Refuse a run that is not on the branch main
+        # Before the checkout and before any secret: the run must be on refs/heads/main.
+        env:
+          REF: ${{ github.ref }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          if [ "${REF}" != "refs/heads/main" ] || [ "${REF_TYPE}" != "branch" ]; then
+            echo "::error::The deploy workflow runs only on the branch main. This run is on ${REF_TYPE} ${REF}."
+            exit 1
+          fi
+          echo "The run is on the branch main."
+
+      - name: Check out the commit of the run
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.select.outputs.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
+
+      - name: Set up Node.js (version from .nvmrc)
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: Deploy guard (tip of main, successful CI Verify for this commit)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node apps/web/scripts/deploy-guard.ts all
 
       - name: Check the configuration and mask derived values
         env:
@@ -123,7 +89,7 @@ jobs:
             const missing = ["NEON_DEVELOPMENT_DIRECT_URL", "VERCEL_TOKEN", "VERCEL_ORG_ID", "VERCEL_PROJECT_ID", "VERCEL_AUTOMATION_BYPASS_SECRET", "DEVELOPMENT_ORIGIN"]
               .filter((name) => !process.env[name]);
             if (missing.length > 0) {
-              console.log(`::error::Missing secrets or variables in the GitHub environment development: ${missing.join(", ")}. Refer to docs/deployment.md.`);
+              console.log(`::error::Missing repository secrets or variables: ${missing.join(", ")}. Refer to docs/deployment.md.`);
               process.exit(1);
             }
             let db;
@@ -151,12 +117,6 @@ jobs:
             console.log("Configuration is complete.");
           '
 
-      - name: Set up Node.js (version from .nvmrc)
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
-
       - name: Enable pnpm through Corepack (version from packageManager)
         run: |
           corepack enable pnpm
@@ -169,6 +129,11 @@ jobs:
         env:
           DIRECT_URL: ${{ secrets.NEON_DEVELOPMENT_DIRECT_URL }}
         run: pnpm --filter @devws/web db:check-migrations --database
+
+      - name: Check again that the commit is the tip of main (before the migration)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node apps/web/scripts/deploy-guard.ts tip
 
       - name: Apply the migrations to Neon development
         env:
@@ -190,6 +155,11 @@ jobs:
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
         run: .github/scripts/vercel-cli.sh "vercel build" build --prod
+
+      - name: Check again that the commit is the tip of main (before the deployment)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node apps/web/scripts/deploy-guard.ts tip
 
       - name: Deploy the prebuilt output
         id: deploy

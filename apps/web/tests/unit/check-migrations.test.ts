@@ -133,6 +133,34 @@ describe("approval marker", () => {
     expect(hasApprovalMarker(sql)).toBe(true);
   });
 
+  it("ends a line comment at a bare carriage return, as PostgreSQL does", () => {
+    // Without the rule, `DROP TABLE x;` would be part of the comment and not be found.
+    expect(splitStatements("-- c\rDROP TABLE x;")).toEqual(["DROP TABLE x"]);
+    expect(findBreakingStatements("-- c\rDROP TABLE x;")).toEqual([{ rule: "DROP", statement: 1 }]);
+    expect(findBreakingStatements("SELECT 1; -- c\rDROP TABLE x;")).toEqual([
+      { rule: "DROP", statement: 2 },
+    ]);
+  });
+
+  it("accepts a marker line that a bare carriage return ends, and finds the next statement", () => {
+    const sql = "-- expand-contract-approved\rDROP TABLE x;";
+    expect(hasApprovalMarker(sql)).toBe(true);
+    expect(findBreakingStatements(sql)).toEqual([{ rule: "DROP", statement: 1 }]);
+    expect(checkNewMigration("m", sql)).toEqual([]);
+  });
+
+  it("accepts a marker at the start of a line after a bare carriage return", () => {
+    expect(hasApprovalMarker("SELECT 1;\r-- expand-contract-approved\rDROP TABLE x;")).toBe(true);
+    expect(hasApprovalMarker("SELECT 1; -- x\r  -- expand-contract-approved")).toBe(true);
+  });
+
+  it("accepts the marker on the first line after a UTF-8 byte order mark", () => {
+    const sql = "\uFEFF-- expand-contract-approved\nDROP TABLE x;";
+    expect(hasApprovalMarker(sql)).toBe(true);
+    expect(checkNewMigration("m", sql)).toEqual([]);
+    expect(findBreakingStatements("\uFEFFDROP TABLE x;")).toEqual([{ rule: "DROP", statement: 1 }]);
+  });
+
   it("accepts the marker with CRLF line ends", () => {
     expect(hasApprovalMarker("-- expand-contract-approved\r\nDROP TABLE x;\r\n")).toBe(true);
   });

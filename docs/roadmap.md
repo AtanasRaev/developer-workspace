@@ -6,17 +6,17 @@ Each version must be usable alone and has a completion criterion. The product go
 
 Goal: the architecture, the development environment, the tests and the deployment, without product features.
 
-| Milestone | Content                                                                                   | Status                                                                                                                    |
-| --------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| v0.0.1    | Repository, pnpm monorepo, Next.js, TypeScript, Tailwind CSS, ESLint, Prettier            | Implemented                                                                                                               |
-| v0.0.2    | Prisma, migrations, Neon branches, test database guard                                    | Implemented                                                                                                               |
-| v0.0.3    | Better Auth, restricted registration, sessions, rate limits, personal workspace bootstrap | Implemented                                                                                                               |
-| v0.0.4    | Workspace authorization, `/api/v1` foundation, OpenAPI, structured logs                   | Implemented                                                                                                               |
-| v0.0.5    | Sign-up, sign-in, overview page, Content Security Policy                                  | Implemented                                                                                                               |
-| v0.0.6    | Unit, integration and E2E tests, fresh-migration test, security fixes                     | Implemented                                                                                                               |
-| v0.0.7    | CI, deployment of the development environment, migration check, documentation             | Implemented in the repository. The external setup (GitHub, Vercel) is open. Refer to [docs/deployment.md](deployment.md). |
+| Milestone | Content                                                                                                  | Status                                                                                                                    |
+| --------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| v0.0.1    | Repository, pnpm monorepo, Next.js, TypeScript, Tailwind CSS, ESLint, Prettier                           | Implemented                                                                                                               |
+| v0.0.2    | Prisma, migrations, Neon branches, test database guard                                                   | Implemented                                                                                                               |
+| v0.0.3    | Better Auth, restricted registration, sessions, rate limits, personal workspace bootstrap                | Implemented                                                                                                               |
+| v0.0.4    | Workspace authorization, `/api/v1` foundation, OpenAPI, structured logs                                  | Implemented                                                                                                               |
+| v0.0.5    | Sign-up, sign-in, overview page, Content Security Policy                                                 | Implemented                                                                                                               |
+| v0.0.6    | Unit, integration and E2E tests, fresh-migration test, security fixes                                    | Implemented                                                                                                               |
+| v0.0.7    | CI, manual deployment of the development environment with a deploy guard, migration check, documentation | Implemented in the repository. The external setup (GitHub, Vercel) is open. Refer to [docs/deployment.md](deployment.md). |
 
-Completion criterion: the application is deployed to a development environment, users can authenticate, migrations work, the automated tests run and workspaces are isolated. The definition of done has 12 items. Items 8 to 10 need the external setup.
+Completion criterion: the application is deployed to a development environment, users can authenticate, migrations work, the automated tests run and workspaces are isolated. The definition of done has 12 items. Items 8 to 10 need the external setup. For the owner decision (private repository on GitHub Free), items 8 to 10 are changed: CI green on `main` with a procedural review before merge (no branch protection), a manual deployment behind Vercel Deployment Protection, and two quick manual deploy runs where the second waits. Refer to [docs/deployment.md](deployment.md), "Definition of done, items 8 to 10".
 
 ## v0.1 — Personal workspace (Planned)
 

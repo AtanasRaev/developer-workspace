@@ -66,7 +66,10 @@ export type ScannedSql = {
  *   `"dropReason"` cannot run a statement.
  * - A semicolon splits statements only outside strings, identifiers and dollar quotes.
  */
-export function scanSql(sql: string): ScannedSql {
+export function scanSql(input: string): ScannedSql {
+  // A UTF-8 byte order mark at the start is not SQL. Without this step, a marker on the first
+  // line would not be at the start of its line.
+  const sql = input.startsWith("\uFEFF") ? input.slice(1) : input;
   const statements: string[] = [];
   const lineComments: string[] = [];
   let current = "";
@@ -76,11 +79,13 @@ export function scanSql(sql: string): ScannedSql {
     const c = sql[i]!;
     const next = sql[i + 1];
     if (c === "-" && next === "-") {
-      const end = sql.indexOf("\n", i);
-      const stop = end === -1 ? n : end;
-      const lineStart = sql.lastIndexOf("\n", i - 1) + 1;
+      // PostgreSQL ends a `--` comment at a newline, and a newline is `\n` or `\r`. Thus `\r`
+      // (also alone) ends the comment and starts a new line here too.
+      let stop = i + 2;
+      while (stop < n && sql[stop] !== "\n" && sql[stop] !== "\r") stop += 1;
+      const lineStart = Math.max(sql.lastIndexOf("\n", i - 1), sql.lastIndexOf("\r", i - 1)) + 1;
       if (/^[ \t]*$/.test(sql.slice(lineStart, i))) {
-        lineComments.push(sql.slice(i, stop).replace(/\r$/, ""));
+        lineComments.push(sql.slice(i, stop));
       }
       i = stop;
       current += " ";

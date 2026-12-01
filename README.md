@@ -19,6 +19,18 @@ Developer Workspace is an open-source workspace for developers. It will connect 
 
 Product features are not available yet. The GitHub repository, the Vercel project and the secrets for the deployment are not set up yet. Refer to "External actions for the owner" in [docs/deployment.md](docs/deployment.md).
 
+### Contribution workflow (Implemented, v0.0.7)
+
+The repository is private on GitHub Free. GitHub does not enforce branch protection on this plan. Thus these rules are a procedure:
+
+1. Work on a milestone branch (`v0.0.N-<name>`). Do not commit to `main`.
+2. An independent review of the branch happens before the merge.
+3. The CI job `Verify` must be green for the branch head commit. The owner checks it in the Actions tab.
+4. Merge with fast-forward only (`git merge --ff-only`). Do not force-push to `main`.
+5. The deployment of the development environment is manual: **Actions → Deploy development → Run workflow** on `main`.
+
+Details: "Review before merge" in [docs/deployment.md](docs/deployment.md).
+
 ## Requirements
 
 - Node.js 24 (see `.nvmrc`).
@@ -140,10 +152,11 @@ The routes, the response format, the error codes and the authorization rules are
 ## Repository structure
 
 ```
-.github/workflows/        CI (ci.yml) and the deployment of the development environment (deploy-dev.yml)
+.github/workflows/        CI (ci.yml) and the manual deployment of the development environment (deploy-dev.yml)
+.github/scripts/          Vercel CLI wrapper without account details in the logs
 apps/web/                 Next.js web app (user interface and REST API)
   vercel.json             Vercel settings (no Git deployments)
-  scripts/                Migration compatibility check
+  scripts/                Migration compatibility check, deploy guard
   prisma/                 Prisma schema and migrations
   src/proxy.ts            Proxy: session cookie check for /app, Content Security Policy
   src/app/                Pages: landing, sign-in, sign-up, error page

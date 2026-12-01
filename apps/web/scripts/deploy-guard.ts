@@ -1,0 +1,198 @@
+/**
+ * Deploy guard for `.github/workflows/deploy-dev.yml` (docs/deployment.md, "Deploy guard").
+ *
+ * The repository is private on GitHub Free. GitHub environments, deployment branch rules and
+ * branch protection are not available. Thus the deploy workflow checks these rules itself:
+ *
+ *   (a) The run was dispatched on the branch `refs/heads/main` (not another branch, not a tag).
+ *   (b) The commit to deploy is the current tip of `main` (checked again before the migration
+ *       and before the deployment).
+ *   (c) A successful CI run (`.github/workflows/ci.yml`, job `Verify`) exists for this exact
+ *       commit, for a `push` event on `main`.
+ *
+ * These checks protect against mistakes. They do not protect against a person with write access,
+ * because that person can change this file or the workflow on a branch.
+ *
+ * Usage (Node.js type stripping, no imports outside `node:`):
+ *   node apps/web/scripts/deploy-guard.ts all   checks (a), (b) and (c)
+ *   node apps/web/scripts/deploy-guard.ts tip   checks (a) and (b)
+ *
+ * Environment: GITHUB_TOKEN (permissions `contents: read`, `actions: read`), GITHUB_REPOSITORY,
+ * GITHUB_API_URL (optional), GITHUB_REF, GITHUB_REF_TYPE, DEPLOY_SHA.
+ * The output contains commit SHAs and fixed messages only.
+ */
+
+export const MAIN_REF = "refs/heads/main";
+export const CI_WORKFLOW_PATH = ".github/workflows/ci.yml";
+export const CI_JOB_NAME = "Verify";
+
+const SHA = /^[0-9a-f]{40}$/;
+
+/** The fields of a workflow run that the guard reads (GitHub REST API). */
+export type WorkflowRun = {
+  id: number;
+  path?: string;
+  event?: string;
+  head_branch?: string | null;
+  head_sha?: string;
+  status?: string | null;
+  conclusion?: string | null;
+};
+
+/** The fields of a workflow job that the guard reads. */
+export type WorkflowJob = { name?: string; status?: string | null; conclusion?: string | null };
+
+/** A refusal. The deployment must stop. */
+export class GuardError extends Error {
+  override name = "GuardError";
+}
+
+/** (a) The run must be on the branch main. A tag or another branch is refused. */
+export function checkRef(ref: string | undefined, refType: string | undefined): void {
+  if (refType !== "branch" || ref !== MAIN_REF) {
+    throw new GuardError(
+      `The deploy workflow runs only on the branch main. This run is on ${refType ?? "unknown"} ${ref ?? "unknown"}.`,
+    );
+  }
+}
+
+/** (b) The commit must be the current tip of main. */
+export function checkTip(sha: string, tip: string | undefined): void {
+  if (!SHA.test(sha)) throw new GuardError("The commit SHA to deploy is not valid.");
+  if (tip !== sha) {
+    throw new GuardError(
+      `${sha} is not the tip of main (the tip is ${tip ?? "unknown"}). Run the workflow again on main.`,
+    );
+  }
+}
+
+/** True when the run is a completed, successful CI run of a push to main for this commit. */
+export function isSuccessfulCiPush(run: WorkflowRun, sha: string): boolean {
+  const path = run.path ?? "";
+  return (
+    (path === CI_WORKFLOW_PATH || path.startsWith(`${CI_WORKFLOW_PATH}@`)) &&
+    run.event === "push" &&
+    run.head_branch === "main" &&
+    run.head_sha === sha &&
+    run.status === "completed" &&
+    run.conclusion === "success"
+  );
+}
+
+/** True when the job list has a successful job `Verify`. */
+export function hasSuccessfulVerifyJob(jobs: readonly WorkflowJob[]): boolean {
+  return jobs.some(
+    (job) => job.name === CI_JOB_NAME && job.status === "completed" && job.conclusion === "success",
+  );
+}
+
+/**
+ * (c) Returns the ID of a successful CI run for the commit. `jobsOf` reads the jobs of a run.
+ * Each run must pass `isSuccessfulCiPush` (the API filter is not trusted alone).
+ */
+export async function findSuccessfulCiRun(
+  sha: string,
+  runs: readonly WorkflowRun[],
+  jobsOf: (runId: number) => Promise<readonly WorkflowJob[]>,
+): Promise<number> {
+  for (const run of runs.filter((candidate) => isSuccessfulCiPush(candidate, sha))) {
+    if (hasSuccessfulVerifyJob(await jobsOf(run.id))) return run.id;
+  }
+  throw new GuardError(
+    `No successful CI run (job ${CI_JOB_NAME}) exists for ${sha} on a push to main. Wait for CI, or push again.`,
+  );
+}
+
+export type Fetch = (
+  url: string,
+  init: { headers: Record<string, string> },
+) => Promise<{
+  ok: boolean;
+  status: number;
+  json(): Promise<unknown>;
+}>;
+
+/** A small GitHub REST API client. It never prints the token or a response body. */
+export function githubApi(env: Readonly<Record<string, string | undefined>>, fetchFn: Fetch) {
+  const token = env.GITHUB_TOKEN;
+  const repository = env.GITHUB_REPOSITORY;
+  if (!token) throw new Error("GITHUB_TOKEN is not set.");
+  if (!repository || !/^[\w.-]+\/[\w.-]+$/.test(repository)) {
+    throw new Error("GITHUB_REPOSITORY is not valid.");
+  }
+  const base = `${env.GITHUB_API_URL ?? "https://api.github.com"}/repos/${repository}`;
+  const get = async (path: string): Promise<unknown> => {
+    const response = await fetchFn(`${base}${path}`, {
+      headers: {
+        Accept: "application/vnd.github+json",
+        Authorization: `Bearer ${token}`,
+        "X-GitHub-Api-Version": "2022-11-28",
+      },
+    });
+    if (!response.ok) throw new Error(`GitHub API request failed (status ${response.status}).`);
+    return response.json();
+  };
+  return {
+    async tipOfMain(): Promise<string | undefined> {
+      const branch = (await get("/branches/main")) as { commit?: { sha?: string } };
+      return branch.commit?.sha;
+    },
+    async ciRuns(sha: string): Promise<WorkflowRun[]> {
+      const query = new URLSearchParams({
+        branch: "main",
+        event: "push",
+        head_sha: sha,
+        status: "success",
+        per_page: "20",
+      });
+      const result = (await get(`/actions/workflows/ci.yml/runs?${query}`)) as {
+        workflow_runs?: WorkflowRun[];
+      };
+      return result.workflow_runs ?? [];
+    },
+    async jobs(runId: number): Promise<WorkflowJob[]> {
+      const result = (await get(`/actions/runs/${runId}/jobs?filter=latest&per_page=100`)) as {
+        jobs?: WorkflowJob[];
+      };
+      return result.jobs ?? [];
+    },
+  };
+}
+
+/** Runs the checks. Returns the exit code: 0 pass, 1 refused, 2 error. */
+export async function main(
+  mode: string | undefined,
+  env: Readonly<Record<string, string | undefined>>,
+  fetchFn: Fetch,
+  log: (line: string) => void = console.log,
+): Promise<number> {
+  try {
+    if (mode !== "all" && mode !== "tip") throw new Error("Usage: deploy-guard.ts all | tip");
+    const sha = env.DEPLOY_SHA ?? "";
+    checkRef(env.GITHUB_REF, env.GITHUB_REF_TYPE);
+    const api = githubApi(env, fetchFn);
+    checkTip(sha, await api.tipOfMain());
+    if (mode === "all") {
+      const runId = await findSuccessfulCiRun(sha, await api.ciRuns(sha), (id) => api.jobs(id));
+      log(`CI run ${runId} (job ${CI_JOB_NAME}) succeeded for ${sha} on a push to main.`);
+    }
+    log(`${sha} is the tip of main.`);
+    return 0;
+  } catch (error) {
+    if (error instanceof GuardError) {
+      log(`::error::${error.message}`);
+      return 1;
+    }
+    // The messages of this file contain no values. Other errors: the class name only.
+    const message =
+      error instanceof Error && /^(Usage|GITHUB_|GitHub API)/.test(error.message)
+        ? error.message
+        : ((error as Error)?.name ?? "Error");
+    log(`::error::The deploy guard stopped: ${message}`);
+    return 2;
+  }
+}
+
+if (import.meta.main) {
+  main(process.argv[2], process.env, fetch as unknown as Fetch).then((code) => process.exit(code));
+}
