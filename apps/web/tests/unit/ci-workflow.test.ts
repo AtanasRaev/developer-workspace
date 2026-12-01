@@ -40,7 +40,7 @@ describe("ci.yml", () => {
     expect(group).toContain("format('ci-{0}', github.ref)");
   });
 
-  it("keeps the job name Verify (the required status check)", () => {
+  it("keeps the job name Verify for the deploy guard and the owner review", () => {
     expect(values(ci, "name")).toContain("Verify");
   });
 });

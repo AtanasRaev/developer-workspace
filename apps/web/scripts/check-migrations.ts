@@ -29,6 +29,10 @@ export const MIGRATION_FILE = "migration.sql";
 /** The text of a `--` comment (from `--` to the end of the line) that approves the file. */
 const APPROVAL_COMMENT = new RegExp(`^--[ \\t]*${APPROVAL_MARKER}(?![\\w-])`, "i");
 
+// PostgreSQL accepts non-ASCII UTF-8 bytes in identifiers and dollar-quote tags.
+const IDENTIFIER_CONTINUATION = /[\w$\u0080-\uFFFF]/;
+const DOLLAR_QUOTE = /^\$(?:[A-Za-z_\u0080-\uFFFF][A-Za-z0-9_\u0080-\uFFFF]*)?\$/;
+
 export type Rule = "DROP" | "RENAME" | "ALTER ... TYPE";
 
 const RULES: ReadonlyArray<{ rule: Rule; pattern: RegExp }> = [
@@ -109,7 +113,8 @@ export function scanSql(input: string): ScannedSql {
       continue;
     }
     if (c === "'") {
-      const escapes = /[eE]/.test(sql[i - 1] ?? "") && !/[\w$]/.test(sql[i - 2] ?? "");
+      const escapes =
+        /[eE]/.test(sql[i - 1] ?? "") && !IDENTIFIER_CONTINUATION.test(sql[i - 2] ?? "");
       let j = i + 1;
       while (j < n) {
         if (escapes && sql[j] === "\\") {
@@ -145,8 +150,8 @@ export function scanSql(input: string): ScannedSql {
       i = j + 1;
       continue;
     }
-    if (c === "$" && !/[\w$]/.test(sql[i - 1] ?? "")) {
-      const tag = /^\$([A-Za-z_][A-Za-z0-9_]*)?\$/.exec(sql.slice(i));
+    if (c === "$" && !IDENTIFIER_CONTINUATION.test(sql[i - 1] ?? "")) {
+      const tag = DOLLAR_QUOTE.exec(sql.slice(i));
       if (tag) {
         const end = sql.indexOf(tag[0], i + tag[0].length);
         const stop = end === -1 ? n : end + tag[0].length;

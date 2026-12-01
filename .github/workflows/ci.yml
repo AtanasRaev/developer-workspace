@@ -1,5 +1,5 @@
-# CI (docs/deployment.md, "CI workflow"). The job name "Verify" is the required status check
-# for branch protection on main. Do not rename the job without a change to branch protection.
+# CI (docs/deployment.md, "CI workflow"). The deploy guard and the owner use the job name
+# "Verify". Update the guard and the review procedure before you rename the job.
 name: CI
 
 on:

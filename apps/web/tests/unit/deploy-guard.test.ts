@@ -1,3 +1,5 @@
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   checkRef,
@@ -66,6 +68,19 @@ async function run(mode: string, env: Record<string, string>, api: FakeApi) {
   const code = await main(mode, env, fetchFn, (line) => lines.push(line));
   return { code, lines, requests };
 }
+
+it("runs the checks when Node.js starts the deploy guard directly", () => {
+  const script = fileURLToPath(new URL("../../scripts/deploy-guard.ts", import.meta.url));
+  const result = spawnSync(process.execPath, [script, "all"], {
+    env: { NODE_ENV: "test", GITHUB_REF: "refs/heads/topic", GITHUB_REF_TYPE: "branch" },
+    encoding: "utf8",
+    timeout: 5000,
+  });
+
+  expect(result.error).toBeUndefined();
+  expect(result.status).toBe(1);
+  expect(result.stdout).toContain("The deploy workflow runs only on the branch main.");
+});
 
 describe("checkRef", () => {
   it("accepts only the branch main", () => {

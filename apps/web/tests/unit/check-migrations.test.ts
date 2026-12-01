@@ -37,6 +37,18 @@ describe("splitStatements", () => {
     expect(statements[1]).toBe("SELECT E'it\\'s;'");
   });
 
+  it.each(["_café2", "étiquette", "📝"])("keeps a dollar-quoted string with tag %s", (tag) => {
+    const statement = `SELECT $${tag}$one; two$${tag}$`;
+    expect(splitStatements(`${statement}; SELECT 1;`)).toEqual([statement, "SELECT 1"]);
+  });
+
+  it("keeps dollar signs in an unquoted non-ASCII identifier", () => {
+    expect(splitStatements("SELECT 1 AS é$label$; SELECT 2;")).toEqual([
+      "SELECT 1 AS é$label$",
+      "SELECT 2",
+    ]);
+  });
+
   it("does not treat a comment marker in a string as a comment", () => {
     expect(rules("SELECT '--'; DROP TABLE x;")).toEqual(["DROP"]);
   });
