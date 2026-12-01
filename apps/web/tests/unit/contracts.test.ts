@@ -116,6 +116,46 @@ describe("buildOpenApiDocument", () => {
     expect(text).not.toContain('"$id"');
   });
 
+  type Operation = {
+    security?: unknown;
+    responses: Record<string, { headers?: Record<string, unknown> }>;
+  };
+  const operations = () =>
+    Object.entries(doc.paths).map(
+      ([path, ops]) => [path, (ops as { get: Operation }).get] as const,
+    );
+
+  it("declares the session cookie and uses it on the authenticated routes only", () => {
+    expect(doc.components.securitySchemes).toEqual({
+      sessionCookie: expect.objectContaining({
+        type: "apiKey",
+        in: "cookie",
+        name: "better-auth.session_token",
+      }),
+    });
+    const authenticated = ["/api/v1/me", "/api/v1/workspaces", "/api/v1/workspaces/{id}"];
+    for (const [path, operation] of operations()) {
+      if (authenticated.includes(path)) {
+        expect(operation.security).toEqual([{ sessionCookie: [] }]);
+      } else {
+        expect(operation.security).toBeUndefined();
+      }
+    }
+  });
+
+  it("has the x-request-id header and a 500 response on every operation", () => {
+    for (const [, operation] of operations()) {
+      expect(operation.responses).toHaveProperty("500");
+      for (const response of Object.values(operation.responses)) {
+        expect(response.headers).toHaveProperty("x-request-id");
+      }
+    }
+  });
+
+  it("does not forbid unknown keys in response schemas", () => {
+    expect(JSON.stringify(doc.components.schemas)).not.toContain('"additionalProperties":false');
+  });
+
   it("can be serialized to JSON", () => {
     expect(() => JSON.parse(JSON.stringify(doc))).not.toThrow();
   });

@@ -53,6 +53,13 @@ function buildComponentSchemas(): Record<string, JsonSchema> {
   const result = z.toJSONSchema(registry, {
     target: "draft-2020-12",
     uri: (id) => `${COMPONENT_PREFIX}${id}`,
+    // The components describe responses. A later version can add fields, so the document does
+    // not forbid unknown keys. Runtime parsing does not change.
+    override: (ctx) => {
+      if (ctx.jsonSchema.additionalProperties === false) {
+        delete ctx.jsonSchema.additionalProperties;
+      }
+    },
   });
   const schemas: Record<string, JsonSchema> = {};
   for (const [id, schema] of Object.entries(result.schemas)) {
@@ -72,15 +79,38 @@ const jsonContent = (name: ComponentName) => ({
   "application/json": { schema: ref(name) },
 });
 
-const errorResponse = (description: string) => ({
+/** Each response of the API handler has this header. */
+const RESPONSE_HEADERS = {
+  "x-request-id": {
+    description: "The request ID. It is also in `error.requestId` of an error response.",
+    schema: { type: "string", format: "uuid" },
+  },
+};
+
+const response = (description: string, content: Record<string, unknown>) => ({
   description,
-  content: jsonContent("ErrorResponse"),
+  headers: RESPONSE_HEADERS,
+  content,
 });
+
+const successResponse = (description: string, name: ComponentName) =>
+  response(description, jsonContent(name));
+
+const errorResponse = (description: string) => response(description, jsonContent("ErrorResponse"));
+
+const INTERNAL_ERROR = {
+  "500": errorResponse("Internal error. The body has no details."),
+};
 
 const AUTH_ERRORS = {
   "401": errorResponse("Authentication is missing, not valid or expired."),
-  "500": errorResponse("Internal error. The body has no details."),
+  ...INTERNAL_ERROR,
 };
+
+const SESSION_COOKIE_SCHEME = "sessionCookie";
+
+/** Operations that need a session. */
+const SESSION_SECURITY = [{ [SESSION_COOKIE_SCHEME]: [] }];
 
 const listQuery = ListWorkspacesQuery.shape;
 
@@ -98,7 +128,8 @@ export function buildOpenApiDocument() {
           operationId: "getHealth",
           summary: "Liveness check. It does not use the database.",
           responses: {
-            "200": { description: "The process runs.", content: jsonContent("HealthEnvelope") },
+            "200": successResponse("The process runs.", "HealthEnvelope"),
+            ...INTERNAL_ERROR,
           },
         },
       },
@@ -107,8 +138,9 @@ export function buildOpenApiDocument() {
           operationId: "getReady",
           summary: "Readiness check. It runs a bounded database query.",
           responses: {
-            "200": { description: "The database answers.", content: jsonContent("ReadyEnvelope") },
+            "200": successResponse("The database answers.", "ReadyEnvelope"),
             "503": errorResponse("A required service is not available."),
+            ...INTERNAL_ERROR,
           },
         },
       },
@@ -116,8 +148,9 @@ export function buildOpenApiDocument() {
         get: {
           operationId: "getMe",
           summary: "The signed-in user and the user preferences.",
+          security: SESSION_SECURITY,
           responses: {
-            "200": { description: "The current user.", content: jsonContent("MeEnvelope") },
+            "200": successResponse("The current user.", "MeEnvelope"),
             ...AUTH_ERRORS,
           },
         },
@@ -126,6 +159,7 @@ export function buildOpenApiDocument() {
         get: {
           operationId: "listWorkspaces",
           summary: "The workspaces of the signed-in user.",
+          security: SESSION_SECURITY,
           parameters: [
             {
               name: "limit",
@@ -143,10 +177,7 @@ export function buildOpenApiDocument() {
             },
           ],
           responses: {
-            "200": {
-              description: "One page of workspaces.",
-              content: jsonContent("WorkspaceListEnvelope"),
-            },
+            "200": successResponse("One page of workspaces.", "WorkspaceListEnvelope"),
             "400": errorResponse("The query is not valid."),
             ...AUTH_ERRORS,
           },
@@ -156,6 +187,7 @@ export function buildOpenApiDocument() {
         get: {
           operationId: "getWorkspace",
           summary: "One workspace of which the signed-in user is a member.",
+          security: SESSION_SECURITY,
           parameters: [
             {
               name: "id",
@@ -165,10 +197,7 @@ export function buildOpenApiDocument() {
             },
           ],
           responses: {
-            "200": {
-              description: "The workspace.",
-              content: jsonContent("WorkspaceDetailEnvelope"),
-            },
+            "200": successResponse("The workspace.", "WorkspaceDetailEnvelope"),
             "400": errorResponse("The workspace ID is not a UUID."),
             "404": errorResponse("The workspace does not exist or the user is not a member."),
             ...AUTH_ERRORS,
@@ -180,16 +209,25 @@ export function buildOpenApiDocument() {
           operationId: "getOpenApiDocument",
           summary: "This document.",
           responses: {
-            "200": {
-              description: "The OpenAPI 3.1 document.",
-              content: { "application/json": { schema: { type: "object" } } },
-            },
+            "200": response("The OpenAPI 3.1 document.", {
+              "application/json": { schema: { type: "object" } },
+            }),
+            ...INTERNAL_ERROR,
           },
         },
       },
     },
     components: {
       schemas: buildComponentSchemas(),
+      securitySchemes: {
+        [SESSION_COOKIE_SCHEME]: {
+          type: "apiKey",
+          in: "cookie",
+          name: "better-auth.session_token",
+          description:
+            "The Better Auth session cookie from `/api/auth/sign-in/email`. When `BETTER_AUTH_URL` uses HTTPS, the cookie name has the `__Secure-` prefix.",
+        },
+      },
     },
   };
 }
