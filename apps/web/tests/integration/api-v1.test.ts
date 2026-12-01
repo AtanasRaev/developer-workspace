@@ -1,9 +1,10 @@
 import { ErrorResponse, MeResponse, WorkspaceDetail, WorkspaceListItem } from "@devws/contracts";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as getMe } from "@/app/api/v1/me/route";
 import { GET as getReady } from "@/app/api/v1/ready/route";
 import { GET as getWorkspace } from "@/app/api/v1/workspaces/[id]/route";
 import { GET as listWorkspaces } from "@/app/api/v1/workspaces/route";
+import { getAuth } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { uuidv7 } from "@/lib/uuidv7";
 import { apiRequest } from "../setup/api-request";
@@ -271,6 +272,33 @@ describe("session refresh", () => {
     const res = await apiRequest(getMe, "/me", { cookie: a.cookie });
     expect(res.status).toBe(200);
     expect(res.headers.getSetCookie()).toEqual([]);
+  });
+
+  it("maps a Better Auth 401 APIError to UNAUTHENTICATED and forwards its cleared cookie", async () => {
+    // Better Auth throws APIError UNAUTHORIZED (FAILED_TO_GET_SESSION) and clears the session
+    // cookie when the session row is deleted during a refresh. This is the only getSession path
+    // that throws a 401 APIError instead of returning null.
+    const a = await createSignedInUser(db, "owner@example.com");
+    await db.session.updateMany({
+      where: { userId: a.userId },
+      data: { expiresAt: new Date(Date.now() + 5 * DAY_MS) },
+    });
+    const context = await getAuth().$context;
+    const updateSession = vi
+      .spyOn(context.internalAdapter, "updateSession")
+      .mockResolvedValue(null);
+    try {
+      const res = await apiRequest(getMe, "/me", { cookie: a.cookie });
+      expect(updateSession).toHaveBeenCalledTimes(1);
+      expect(res.status).toBe(401);
+      expectCommonHeaders(res);
+      expect((await errorBody(res)).code).toBe("UNAUTHENTICATED");
+      const cleared = res.headers.getSetCookie().filter((c) => c.startsWith(`${SESSION_COOKIE}=`));
+      expect(cleared).toHaveLength(1);
+      expect(cleared[0]).toMatch(/Max-Age=0/i);
+    } finally {
+      updateSession.mockRestore();
+    }
   });
 
   it("forwards the cleared cookie with the 401 for an expired session", async () => {

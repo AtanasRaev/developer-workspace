@@ -34,7 +34,12 @@ const API_ERROR_HEADERS = Symbol.for("better-call:api-error-headers");
 interface BetterCallError {
   name: string;
   statusCode?: number;
-  headers?: unknown;
+  /**
+   * The response headers of the failed call. Better Auth's dispatcher sets this symbol to the
+   * merge of the context headers (for example a cleared session cookie) and `error.headers`
+   * (better-auth `api/dispatch.mjs`, `mergeAPIErrorHeaders`). Thus `error.headers` is not copied
+   * separately: that would duplicate `set-cookie` values.
+   */
   [API_ERROR_HEADERS]?: unknown;
 }
 
@@ -67,7 +72,6 @@ export async function requireAuth(
     .getSession({ headers, returnHeaders: true })
     .catch((error: unknown) => {
       if (isBetterCallApiError(error)) {
-        copySetCookies(error.headers, options.responseHeaders);
         copySetCookies(error[API_ERROR_HEADERS], options.responseHeaders);
         if (error.statusCode === 401) {
           throw new ApiError("UNAUTHENTICATED");
