@@ -1,0 +1,36 @@
+/**
+ * Calls the enabled Better Auth endpoints from the browser with plain `fetch`. The browser sends
+ * the `Origin` header on these same-origin requests, so the Origin and CSRF checks pass.
+ * The forms never send `callbackURL` or `rememberMe`.
+ *
+ * This module is client-safe: it has no server-only imports.
+ */
+import { NETWORK_AUTH_ERROR, readAuthError } from "@/modules/identity/auth-errors";
+
+export type AuthPostPath =
+  "/api/auth/sign-up/email" | "/api/auth/sign-in/email" | "/api/auth/sign-out";
+
+export type AuthResult = { ok: true } | { ok: false; message: string };
+
+export async function postAuth(
+  path: AuthPostPath,
+  body: Record<string, string> = {},
+  fetchImpl: typeof fetch = fetch,
+): Promise<AuthResult> {
+  let response: Response;
+  try {
+    response = await fetchImpl(path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+      credentials: "same-origin",
+      cache: "no-store",
+    });
+  } catch {
+    return { ok: false, message: NETWORK_AUTH_ERROR };
+  }
+  if (response.ok) {
+    return { ok: true };
+  }
+  return { ok: false, message: await readAuthError(response) };
+}
