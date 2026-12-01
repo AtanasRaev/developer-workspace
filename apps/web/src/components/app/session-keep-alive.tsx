@@ -18,7 +18,10 @@ export function SessionKeepAlive() {
       cache: "no-store",
       signal: controller.signal,
     })
-      .then((response) => {
+      .then(async (response) => {
+        // Read the small body to its end, so that the request finishes and frees its connection.
+        // A request with an unread body stays open until the page closes.
+        await response.arrayBuffer();
         if (response.status === 401) {
           router.replace("/sign-in");
         }
