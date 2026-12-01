@@ -25,7 +25,7 @@ The route files contain no business logic. They call functions in `apps/web/src/
 
 ## Routes (Implemented, v0.0.4)
 
-All routes use the method `GET`. `HEAD` runs the `GET` handler and sends no body. For `OPTIONS` and for other methods, refer to "Methods and unknown paths".
+All routes use the method `GET`. `HEAD` runs the `GET` handler and sends no body. For `OPTIONS` and for other methods, refer to "Methods and unknown paths". Each route also gives `405 METHOD_NOT_ALLOWED` for `POST`, `PUT`, `PATCH` and `DELETE`. The table does not show this `405` response.
 
 | Path                      | Authentication | Success response (`200`)                                   | Error responses                                                 |
 | ------------------------- | -------------- | ---------------------------------------------------------- | --------------------------------------------------------------- |
@@ -145,7 +145,8 @@ Thus a caller without a session gets `401` also when the parameters are not vali
 
 ## Query parameters (Implemented, v0.0.4)
 
-- Each query parameter can occur one time only. A key that occurs two or more times gives `400 VALIDATION_ERROR` with the detail code `duplicate_parameter`. Example: `?limit=5&limit=500`.
+- This rule applies only to routes that have query parameters. In v0.0.4, only `/api/v1/workspaces` has query parameters. The other routes ignore the query string, also a key that occurs two or more times.
+- On a route with query parameters, each query parameter can occur one time only. A key that occurs two or more times gives `400 VALIDATION_ERROR` with the detail code `duplicate_parameter`. Example: `?limit=5&limit=500`.
 - The detail `path` contains the key only when the query schema of the route has that key (for example `limit` or `cursor`). For other keys, the `path` is empty. Thus the response does not repeat a key that the client made. The details never contain a parameter value.
 
 ## Request ID (Implemented, v0.0.4)
@@ -207,6 +208,8 @@ Each route has only a `GET` handler. The route files also export these handlers 
 - Each route needs an explicit `OPTIONS` handler. The automatic `OPTIONS` answer of Next.js lists each exported method in `Allow`, also `POST`, `PUT`, `PATCH` and `DELETE`.
 
 Next.js still answers a path with a slash at the end (for example `/api/v1/me/` or `/api/v1/`) itself, before a route runs. The answer is `308 Permanent Redirect` to the path without the slash. It has no `x-request-id`. The client then sends the request to the path without the slash.
+
+Next.js also answers a method that is not a standard HTTP method (for example `PROPFIND`) itself, before a route runs. The answer is `400 Bad Request` with an empty body. It has no error envelope and no `x-request-id`. This is also true for `/api/auth`.
 
 ## Authentication endpoint format (Implemented, v0.0.3)
 
