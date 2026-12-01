@@ -5,11 +5,10 @@ import { cn } from "@/lib/utils";
 const alertVariants = cva("w-full rounded-lg border px-3 py-2 text-sm", {
   variants: {
     variant: {
-      default: "border-border bg-card text-card-foreground",
       destructive: "border-destructive/40 bg-card text-destructive",
     },
   },
-  defaultVariants: { variant: "default" },
+  defaultVariants: { variant: "destructive" },
 });
 
 export function Alert({

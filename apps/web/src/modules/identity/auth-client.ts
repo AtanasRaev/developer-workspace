@@ -10,7 +10,7 @@ import { NETWORK_AUTH_ERROR, readAuthError } from "@/modules/identity/auth-error
 export type AuthPostPath =
   "/api/auth/sign-up/email" | "/api/auth/sign-in/email" | "/api/auth/sign-out";
 
-export type AuthResult = { ok: true } | { ok: false; message: string };
+export type AuthResult = { ok: true } | { ok: false; message: string; fieldError: boolean };
 
 export async function postAuth(
   path: AuthPostPath,
@@ -27,10 +27,10 @@ export async function postAuth(
       cache: "no-store",
     });
   } catch {
-    return { ok: false, message: NETWORK_AUTH_ERROR };
+    return { ok: false, message: NETWORK_AUTH_ERROR, fieldError: false };
   }
   if (response.ok) {
     return { ok: true };
   }
-  return { ok: false, message: await readAuthError(response) };
+  return { ok: false, ...(await readAuthError(response)) };
 }

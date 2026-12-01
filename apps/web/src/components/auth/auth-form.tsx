@@ -24,7 +24,11 @@ interface AuthFormProps {
 export function AuthForm({ path, fields, submitLabel, pendingLabel, children }: AuthFormProps) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState<{ message: string; attempt: number } | null>(null);
+  const [error, setError] = useState<{
+    message: string;
+    fieldError: boolean;
+    attempt: number;
+  } | null>(null);
   const busy = useRef(false);
   const errorRef = useRef<HTMLDivElement>(null);
 
@@ -50,7 +54,11 @@ export function AuthForm({ path, fields, submitLabel, pendingLabel, children }: 
       router.refresh();
       return;
     }
-    setError((previous) => ({ message: result.message, attempt: (previous?.attempt ?? 0) + 1 }));
+    setError((previous) => ({
+      message: result.message,
+      fieldError: result.fieldError,
+      attempt: (previous?.attempt ?? 0) + 1,
+    }));
     setPending(false);
     busy.current = false;
   }
@@ -64,13 +72,17 @@ export function AuthForm({ path, fields, submitLabel, pendingLabel, children }: 
           role="alert"
           tabIndex={-1}
           variant="destructive"
-          className="outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+          className="outline-none focus-visible:ring-3 focus-visible:ring-ring"
         >
           {error.message}
         </Alert>
       ) : null}
       <fieldset disabled={pending} className="grid gap-4">
-        {children({ invalid: error !== null, describedBy: error ? AUTH_ERROR_ID : undefined })}
+        {/* Only errors about the field values mark the fields invalid. The alert is always linked. */}
+        {children({
+          invalid: error?.fieldError ?? false,
+          describedBy: error ? AUTH_ERROR_ID : undefined,
+        })}
       </fieldset>
       <Button type="submit" size="lg" disabled={pending}>
         {pending ? pendingLabel : submitLabel}

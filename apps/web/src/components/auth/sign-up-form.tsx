@@ -6,6 +6,11 @@ import { FormField } from "@/components/auth/form-field";
 /** The server rules: 15 to 128 characters (docs/security.md). The server stays the source of truth. */
 const PASSWORD_MIN = 15;
 const PASSWORD_MAX = 128;
+/**
+ * A client-only limit for the name field. The server and the database have no name limit. The
+ * limit only stops a very long value in the form (docs/frontend.md).
+ */
+const NAME_MAX = 200;
 
 export function SignUpForm() {
   return (
@@ -22,7 +27,7 @@ export function SignUpForm() {
             label="Name"
             type="text"
             autoComplete="name"
-            maxLength={200}
+            maxLength={NAME_MAX}
             invalid={invalid}
             errorId={describedBy}
           />

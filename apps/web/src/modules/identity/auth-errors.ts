@@ -18,13 +18,32 @@ const MESSAGES: Readonly<Record<string, string>> = {
   PASSWORD_TOO_SHORT: "Use a password with 15 to 128 characters.",
   PASSWORD_TOO_LONG: "Use a password with 15 to 128 characters.",
   INVALID_EMAIL: "Enter a valid email address.",
-  VALIDATION_ERROR: "Enter a valid email address.",
   // The API gives the same response for an unknown email and a wrong password.
   INVALID_EMAIL_OR_PASSWORD: "The email or password is not correct.",
   INVALID_ORIGIN: "Reload the page and try again.",
   MISSING_OR_NULL_ORIGIN: "Reload the page and try again.",
   CROSS_SITE_NAVIGATION_LOGIN_BLOCKED: "Reload the page and try again.",
 };
+
+/**
+ * Codes that are about the values in the form fields. Only for these codes do the fields get
+ * `aria-invalid`. Network, rate-limit, origin, server and unknown errors are not field errors.
+ * `VALIDATION_ERROR` (any body schema failure) is not in the list: it gets the generic message.
+ */
+const FIELD_ERROR_CODES: ReadonlySet<string> = new Set([
+  "SIGNUP_NOT_ALLOWED",
+  "USER_ALREADY_EXISTS",
+  "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL",
+  "PASSWORD_TOO_SHORT",
+  "PASSWORD_TOO_LONG",
+  "INVALID_EMAIL",
+  "INVALID_EMAIL_OR_PASSWORD",
+]);
+
+/** True when a failed auth response is about the values in the form fields. */
+export function isFieldError({ status, code }: Pick<AuthFailure, "status" | "code">): boolean {
+  return status < 500 && status !== 429 && code !== undefined && FIELD_ERROR_CODES.has(code);
+}
 
 export interface AuthFailure {
   status: number;
@@ -48,8 +67,15 @@ export function authErrorMessage({ status, code, retryAfter }: AuthFailure): str
   return GENERIC_AUTH_ERROR;
 }
 
+export interface AuthErrorResult {
+  /** The fixed user message. */
+  message: string;
+  /** True when the error is about the field values (the fields get `aria-invalid`). */
+  fieldError: boolean;
+}
+
 /** Reads a failed auth response and returns its fixed user message. */
-export async function readAuthError(response: Response): Promise<string> {
+export async function readAuthError(response: Response): Promise<AuthErrorResult> {
   let code: string | undefined;
   try {
     const body: unknown = await response.json();
@@ -59,9 +85,10 @@ export async function readAuthError(response: Response): Promise<string> {
   } catch {
     // A body that is not JSON gets the generic message.
   }
-  return authErrorMessage({
+  const failure: AuthFailure = {
     status: response.status,
     code,
     retryAfter: response.headers.get("x-retry-after"),
-  });
+  };
+  return { message: authErrorMessage(failure), fieldError: isFieldError(failure) };
 }

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   authErrorMessage,
   GENERIC_AUTH_ERROR,
+  isFieldError,
   readAuthError,
 } from "@/modules/identity/auth-errors";
 
@@ -17,7 +18,6 @@ describe("authErrorMessage", () => {
     [400, "PASSWORD_TOO_SHORT", "Use a password with 15 to 128 characters."],
     [400, "PASSWORD_TOO_LONG", "Use a password with 15 to 128 characters."],
     [400, "INVALID_EMAIL", "Enter a valid email address."],
-    [400, "VALIDATION_ERROR", "Enter a valid email address."],
     [401, "INVALID_EMAIL_OR_PASSWORD", "The email or password is not correct."],
     [403, "INVALID_ORIGIN", "Reload the page and try again."],
     [403, "MISSING_OR_NULL_ORIGIN", "Reload the page and try again."],
@@ -31,6 +31,8 @@ describe("authErrorMessage", () => {
       GENERIC_AUTH_ERROR,
     );
     expect(authErrorMessage({ status: 400, code: "SOMETHING_NEW" })).toBe(GENERIC_AUTH_ERROR);
+    // Any body schema failure: the text must not claim that the email is the problem.
+    expect(authErrorMessage({ status: 400, code: "VALIDATION_ERROR" })).toBe(GENERIC_AUTH_ERROR);
     expect(authErrorMessage({ status: 404 })).toBe(GENERIC_AUTH_ERROR);
     expect(authErrorMessage({ status: 500, code: "INVALID_EMAIL" })).toBe(GENERIC_AUTH_ERROR);
   });
@@ -59,13 +61,45 @@ describe("authErrorMessage", () => {
   );
 });
 
+describe("isFieldError", () => {
+  it.each([
+    [403, "SIGNUP_NOT_ALLOWED"],
+    [422, "USER_ALREADY_EXISTS"],
+    [422, "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL"],
+    [400, "PASSWORD_TOO_SHORT"],
+    [400, "PASSWORD_TOO_LONG"],
+    [400, "INVALID_EMAIL"],
+    [401, "INVALID_EMAIL_OR_PASSWORD"],
+  ])("marks %i %s as a field error", (status, code) => {
+    expect(isFieldError({ status, code })).toBe(true);
+  });
+
+  it.each([
+    [429, undefined],
+    [429, "INVALID_EMAIL"],
+    [403, "INVALID_ORIGIN"],
+    [403, "MISSING_OR_NULL_ORIGIN"],
+    [403, "CROSS_SITE_NAVIGATION_LOGIN_BLOCKED"],
+    [400, "VALIDATION_ERROR"],
+    [500, "INVALID_EMAIL"],
+    [500, undefined],
+    [400, "SOMETHING_NEW"],
+    [400, "toString"],
+  ])("does not mark %i %s as a field error", (status, code) => {
+    expect(isFieldError({ status, code })).toBe(false);
+  });
+});
+
 describe("readAuthError", () => {
   it("reads the code from a Better Auth JSON body", async () => {
     const response = Response.json(
       { code: "INVALID_EMAIL_OR_PASSWORD", message: "Invalid email or password" },
       { status: 401 },
     );
-    expect(await readAuthError(response)).toBe("The email or password is not correct.");
+    expect(await readAuthError(response)).toEqual({
+      message: "The email or password is not correct.",
+      fieldError: true,
+    });
   });
 
   it("reads X-Retry-After from a 429 response without a code", async () => {
@@ -73,7 +107,10 @@ describe("readAuthError", () => {
       status: 429,
       headers: { "X-Retry-After": "17" },
     });
-    expect(await readAuthError(response)).toBe("Too many attempts. Try again in 17 seconds.");
+    expect(await readAuthError(response)).toEqual({
+      message: "Too many attempts. Try again in 17 seconds.",
+      fieldError: false,
+    });
   });
 
   it("never shows the server message", async () => {
@@ -81,12 +118,16 @@ describe("readAuthError", () => {
       { code: "SOMETHING_NEW", message: "secret internal text" },
       { status: 400 },
     );
-    expect(await readAuthError(response)).toBe(GENERIC_AUTH_ERROR);
+    expect(await readAuthError(response)).toEqual({
+      message: GENERIC_AUTH_ERROR,
+      fieldError: false,
+    });
   });
 
   it("uses the generic message for a body that is not JSON", async () => {
-    expect(await readAuthError(new Response("Not Found", { status: 404 }))).toBe(
-      GENERIC_AUTH_ERROR,
-    );
+    expect(await readAuthError(new Response("Not Found", { status: 404 }))).toEqual({
+      message: GENERIC_AUTH_ERROR,
+      fieldError: false,
+    });
   });
 });
