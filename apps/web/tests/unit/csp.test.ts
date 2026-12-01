@@ -21,7 +21,7 @@ describe("buildCsp", () => {
     expect(buildCsp(nonce, { dev: false })).toBe(
       [
         "default-src 'self'",
-        `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'`,
+        `script-src 'self' 'nonce-${nonce}'`,
         `style-src 'self' 'nonce-${nonce}'`,
         "img-src 'self' blob: data:",
         "font-src 'self'",
@@ -37,7 +37,8 @@ describe("buildCsp", () => {
 
   it("adds 'unsafe-eval' and omits upgrade-insecure-requests in development only", () => {
     const dev = buildCsp(nonce, { dev: true });
-    expect(dev).toContain(`script-src 'self' 'nonce-${nonce}' 'strict-dynamic' 'unsafe-eval'`);
+    expect(dev).toContain(`script-src 'self' 'nonce-${nonce}' 'unsafe-eval'`);
+    expect(dev).not.toContain("strict-dynamic");
     expect(dev).not.toContain("upgrade-insecure-requests");
     expect(buildCsp(nonce, { dev: false })).not.toContain("unsafe-eval");
   });

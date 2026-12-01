@@ -3,6 +3,9 @@
  * request. Next.js reads the nonce from the request header and adds it to its own scripts and
  * styles (Next.js guide "Content Security Policy").
  *
+ * `script-src` has no `'strict-dynamic'`: with it, a script element that page code adds at run time
+ * would run without a nonce. Next.js loads its chunks from `/_next/static`, which `'self'` allows.
+ *
  * This module has no server-only imports, so the proxy and the unit tests can use it.
  */
 
@@ -24,7 +27,7 @@ export function createNonce(): string {
 export function buildCsp(nonce: string, { dev }: CspOptions): string {
   const directives = [
     "default-src 'self'",
-    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${dev ? " 'unsafe-eval'" : ""}`,
+    `script-src 'self' 'nonce-${nonce}'${dev ? " 'unsafe-eval'" : ""}`,
     `style-src 'self' 'nonce-${nonce}'`,
     "img-src 'self' blob: data:",
     "font-src 'self'",

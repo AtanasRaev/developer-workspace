@@ -29,7 +29,7 @@ describe("proxy: optimistic session check", () => {
   ])("lets /app through with the cookie %s", (cookie) => {
     const response = proxy(request("/app", cookie));
     expect(getRedirectUrl(response)).toBeNull();
-    expect(response.headers.get("content-security-policy")).toContain("'strict-dynamic'");
+    expect(response.headers.get("content-security-policy")).toMatch(/script-src 'self' 'nonce-/);
   });
 
   it("does not accept another cookie as a session", () => {
