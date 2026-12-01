@@ -3,6 +3,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { cache } from "react";
 import { ApiError } from "@/lib/api/errors";
+import { toPageFailure } from "@/lib/page-errors";
 import {
   type Principal,
   type RequireAuthOptions,
@@ -14,7 +15,8 @@ import {
  * is read without a refresh (`refresh: false`): a refresh would extend the database session but
  * drop its cookie. The browser refreshes the session through `/api/v1/me` (SessionKeepAlive).
  *
- * Returns null when there is no valid session. Other errors are thrown (error boundary, 500).
+ * Returns null when there is no valid session. Other errors are logged (class name and code only)
+ * and thrown as a generic error (error boundary, 500). See `toPageFailure`.
  */
 export async function readPageSession(
   requestHeaders: Headers,
@@ -26,7 +28,7 @@ export async function readPageSession(
     if (error instanceof ApiError && error.code === "UNAUTHENTICATED") {
       return null;
     }
-    throw error;
+    throw toPageFailure(error);
   }
 }
 

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { withPageErrors } from "@/lib/page-errors";
 import { requirePageSession } from "@/lib/page-session";
 import { getMe } from "@/modules/identity/me";
 import { listWorkspacesForUser } from "@/modules/workspaces/queries";
@@ -13,10 +14,9 @@ const TYPE_LABELS = { PERSONAL: "Personal", TEAM: "Team" } as const;
 export default async function OverviewPage() {
   // The page checks the session itself: Next.js can render a page and its layout in parallel.
   const principal = await requirePageSession();
-  const [me, workspaces] = await Promise.all([
-    getMe(principal),
-    listWorkspacesForUser(principal, { limit: 20 }),
-  ]);
+  const [me, workspaces] = await withPageErrors(() =>
+    Promise.all([getMe(principal), listWorkspacesForUser(principal, { limit: 20 })]),
+  );
   return (
     <main className="grid gap-6">
       <div className="grid gap-1">

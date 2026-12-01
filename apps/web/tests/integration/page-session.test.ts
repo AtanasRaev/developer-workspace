@@ -1,6 +1,8 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/lib/db";
+import { PAGE_FAILURE_MESSAGE } from "@/lib/page-errors";
 import { readPageSession } from "@/lib/page-session";
+import { captureLogs, type LogLine } from "../setup/logs";
 import { resetTestDatabase } from "../setup/reset-db";
 import { cookieHeaders, createSignedInUser } from "../setup/users";
 
@@ -53,7 +55,7 @@ describe("readPageSession (server components)", () => {
     }
   });
 
-  it("throws errors other than UNAUTHENTICATED", async () => {
+  it("logs other errors as { name, code } and throws a generic error without a cause", async () => {
     const user = await createSignedInUser(db, "owner@example.com");
     const failingDb = new Proxy(db, {
       get(target, property, receiver) {
@@ -63,8 +65,26 @@ describe("readPageSession (server components)", () => {
         return Reflect.get(target, property, receiver) as unknown;
       },
     });
-    await expect(readPageSession(cookieHeaders(user.cookie), { db: failingDb })).rejects.toThrow(
-      "database is down",
-    );
+    const logs = captureLogs();
+    let thrown: unknown;
+    let lines: LogLine[];
+    let text: string;
+    try {
+      await readPageSession(cookieHeaders(user.cookie), { db: failingDb });
+    } catch (error) {
+      thrown = error;
+    } finally {
+      // Read the capture before restore: mockRestore() clears the recorded calls.
+      lines = logs.lines();
+      text = logs.text();
+      logs.restore();
+    }
+    expect(thrown).toBeInstanceOf(Error);
+    expect((thrown as Error).message).toBe(PAGE_FAILURE_MESSAGE);
+    expect((thrown as Error).cause).toBeUndefined();
+    const failures = lines.filter((line) => line.event === "page.unhandled_error");
+    expect(failures).toHaveLength(1);
+    expect(failures[0]?.error).toEqual({ name: "Error" });
+    expect(text).not.toContain("database is down");
   });
 });
