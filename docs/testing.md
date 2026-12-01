@@ -154,6 +154,31 @@ Playwright does not use an existing server (`reuseExistingServer: false`). When 
 
 Do not stop a process that you cannot identify. Do not stop processes by name (for example `pkill`). Another program can use port 3100. Then stop that program in the usual way, or wait until it stops.
 
+### The E2E server does not start (Implemented, v0.0.7)
+
+Playwright shows only a general message when the server process stops before it is ready:
+
+```
+Error: Process from config.webServer was not able to start. Exit code: 1
+```
+
+Possible causes:
+
+- `next build` failed. The build output is above the message.
+- `next start` stopped, for example with `EADDRINUSE`: another process uses port 3100, and it answers the readiness URL (`/api/v1/health`) with a status of 404 or more. Playwright then does not see the port as "already used" and starts the server. From v0.0.7, the launcher then prints this line:
+
+  ```
+  E2E: next start stopped with exit code 1. Its output is in <temporary directory>/devws-e2e-<random>/server.log. Refer to docs/testing.md, "The E2E server does not start".
+  ```
+
+Do these steps:
+
+1. Read the server output in the file of this line. The file contains output of `next start` with synthetic values only. Do not copy it into an issue or a chat without a check.
+2. When the output shows `EADDRINUSE`, identify the process on port 3100. Do steps 1 to 3 of "Port 3100 is in use".
+3. Stop the process only when it is the `next start` server of this repository (step 4 of "Port 3100 is in use"). Do not stop a process that you cannot identify. The tests never stop a process automatically.
+4. Run `pnpm test:e2e` again.
+5. When the run stops before the global teardown, the directory `devws-e2e-<random>` stays in the temporary directory. Delete it after you read the file.
+
 ## Database cleanup (Implemented, v0.0.6)
 
 The integration tests delete data before a test, not after it. Thus rows of the last test stay in the test database after a run. This is expected. The next run deletes them.
@@ -229,18 +254,45 @@ All files are in `apps/web/tests/`.
 
 Other E2E tests:
 
-| Test                                                                                                                                                                                                       | File                                       |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
-| A wrong password shows the fixed error and does not sign in                                                                                                                                                | `e2e/auth-flow.spec.ts`                    |
-| A form submission without JavaScript (scripts off, and before hydration) creates no account and no session. The credentials are not in a URL, a `Location` header, the response body or the server output. | `e2e/no-javascript.spec.ts`                |
-| `/app` without a session redirects to `/sign-in`                                                                                                                                                           | `e2e/auth-flow.spec.ts`                    |
-| No horizontal scroll at 320 px, also with a 200-character name                                                                                                                                             | `e2e/layout.spec.ts`                       |
-| CSP header on `/`, `/sign-in`, `/sign-up`, `/app` and the 404 page, and no CSP violations                                                                                                                  | `e2e/csp.spec.ts`, `e2e/auth-flow.spec.ts` |
+| Test                                                                                                                                                                                                     | File                                       |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| A wrong password shows the fixed error and does not sign in                                                                                                                                              | `e2e/auth-flow.spec.ts`                    |
+| A form submission without JavaScript (scripts off, and before hydration) creates no account and no session. The credentials are not in a URL, a response header, the response body or the server output. | `e2e/no-javascript.spec.ts`                |
+| `/app` without a session redirects to `/sign-in`                                                                                                                                                         | `e2e/auth-flow.spec.ts`                    |
+| No horizontal scroll at 320 px, also with a 200-character name                                                                                                                                           | `e2e/layout.spec.ts`                       |
+| CSP header on `/`, `/sign-in`, `/sign-up`, `/app` and the 404 page, and no CSP violations                                                                                                                | `e2e/csp.spec.ts`, `e2e/auth-flow.spec.ts` |
 
 ### Definition of done, item 7 (Implemented, v0.0.6)
 
 The plan made this check manual. `integration/api-logging.test.ts` ("one request ID for all logs of a request") does it automatically: user B requests the workspace of user A. The response is `404 WORKSPACE_NOT_FOUND`, and `error.requestId` is the same as the `x-request-id` header. Each log line of the request has this `requestId` and the user ID of user B.
 
+## Tests in CI (Implemented, v0.0.7)
+
+The CI job `Verify` (`.github/workflows/ci.yml`) runs all tests for each push and each pull request. Refer to [docs/deployment.md](deployment.md), "CI workflow".
+
+- The database is a PostgreSQL 17 service container (`postgres:17.11-alpine` with a digest). It is new and empty for each run.
+- `TEST_DATABASE_URL` is `postgresql://devws_test_owner:ci-only-password-not-a-secret@localhost:5432/devws_test`. The user name, the password and the database exist only in the container. The test database guard accepts the URL (host, user, name with `_test`). `DATABASE_URL` and `DIRECT_URL` are not set in CI.
+- Order: `pnpm --filter @devws/web db:test:deploy` (migrations on the empty database), `pnpm test`, `pnpm test:integration`, the build without secrets, the Chromium install, `pnpm test:e2e`. The integration tests and the E2E tests run one after the other in the same job.
+- `CI=true` turns on `forbidOnly` in `playwright.config.ts`. A `test.only` then fails the run.
+- After a failure, the artifact `playwright-results` contains the screenshots and traces (synthetic users only) for 7 days.
+
+### Run the CI sequence locally (Implemented, v0.0.7)
+
+There is no Docker in some development environments. Then use the Neon `test` branch in place of the service container. This is the same command sequence:
+
+```sh
+pnpm install --frozen-lockfile
+pnpm lint
+pnpm typecheck
+pnpm format:check
+pnpm --filter @devws/web db:check-migrations --base main
+pnpm --filter @devws/web db:test:deploy
+pnpm test
+pnpm test:integration
+env -i PATH="$PATH" HOME="$HOME" CI=true NEXT_TELEMETRY_DISABLED=1 pnpm build
+pnpm test:e2e
+```
+
 ## Planned
 
-- (Planned, v0.0.7) CI runs the unit, integration and E2E tests against a new PostgreSQL service container for each run, and `prisma migrate deploy` on that empty database.
+- (Planned, v0.1) Tests for time tracking, finance and their authorization rules.

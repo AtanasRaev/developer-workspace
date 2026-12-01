@@ -114,7 +114,7 @@ An email that is on the list and has an account gets `422 USER_ALREADY_EXISTS_US
 
 Two concurrent sign-up requests for the same listed email: one request creates the user. The other request fails at the unique `email` index and gets `422 FAILED_TO_CREATE_USER` (Better Auth `sign-up` route). No HTTP test covers this case.
 
-**Limit:** the list does not prove that the person owns the email address. There is no email verification in v0.0. Mitigation in v0.0: the deployed development environment is behind Vercel Deployment Protection (Planned, v0.0.7). Public registration stays off until email verification and password recovery exist (Planned, v0.8).
+**Limit:** the list does not prove that the person owns the email address. There is no email verification in v0.0. Mitigation in v0.0: the deployed development environment is behind Vercel Deployment Protection (v0.0.7, refer to "Deployment Protection"). Public registration stays off until email verification and password recovery exist (Planned, v0.8).
 
 ## Rate limits (Implemented, v0.0.3)
 
@@ -136,7 +136,7 @@ Better Auth selects the rule for each request from the path only (not from the m
 
 **Concurrency:** one guarded `UPDATE` decides if a request is permitted. The integration test sends 20 concurrent sign-in requests from one IP, five times. Each time, exactly 5 requests are permitted.
 
-**Risk:** the first request for a key inserts a row. After that, each counted request for the key uses an interactive database transaction. A large burst of requests to the enabled endpoints can use all connections in the pool. Prisma then cannot start the transaction in time and stops the request with `P2028`. The server then returns the generic `500` response (see "Logging"). Unknown paths no longer add rows or transactions. Mitigation: Vercel Deployment Protection (Planned, v0.0.7).
+**Risk:** the first request for a key inserts a row. After that, each counted request for the key uses an interactive database transaction. A large burst of requests to the enabled endpoints can use all connections in the pool. Prisma then cannot start the transaction in time and stops the request with `P2028`. The server then returns the generic `500` response (see "Logging"). Unknown paths no longer add rows or transactions. Mitigation: Vercel Deployment Protection (v0.0.7, refer to "Deployment Protection").
 
 ### Client IP (Implemented, v0.0.3)
 
@@ -152,7 +152,7 @@ The variable `AUTH_TRUSTED_PROXY` sets the trusted proxy. Validation rejects all
 - With no client IP, Better Auth uses the key `no-trusted-ip` in production. In development and test it uses `127.0.0.1`. Both are one shared counter for each path. A test against `next start` confirmed the production key.
 - **Risk:** with the shared counter, one client can use the limit of all clients. For example, 5 failed sign-ins in 60 seconds stop all sign-ins for 60 seconds. This is intentional: a shared limit is safe, a limit that a client can change is not.
 - Do not use the Better Auth option `disableIpTracking`. When it is on and there is no client IP, Better Auth skips the rate limit (`better-auth/dist/api/rate-limiter/index.mjs`).
-- `vercel`: the Vercel documentation (https://vercel.com/docs/headers/request-headers) says that Vercel overwrites `X-Forwarded-For` and does not forward external IPs, to prevent IP spoofing. **Not verified yet** on a deployment. Verify it in v0.0.7. Do not set `vercel` on other hosts: there a client can send any value in `X-Forwarded-For`. Vercel Trusted Proxy (Enterprise) changes this header. The project does not use it.
+- `vercel`: the Vercel documentation (https://vercel.com/docs/headers/request-headers) says that Vercel overwrites `X-Forwarded-For` and does not forward external IPs, to prevent IP spoofing. **Not verified yet** on a deployment. Do the check in [docs/deployment.md](deployment.md), "`AUTH_TRUSTED_PROXY=vercel`", after the first deployment. Do not set `vercel` on other hosts: there a client can send any value in `X-Forwarded-For`. Vercel Trusted Proxy (Enterprise) changes this header. The project does not use it.
 - Better Auth also writes the client IP to `Session.ipAddress`. With `none`, the value is empty in production.
 - `apps/web/tests/integration/auth-client-ip.test.ts` covers both values. With `none`, it sends 6 failed sign-ins and changes `X-Forwarded-For`, `X-Real-IP`, `X-Vercel-Forwarded-For`, `CF-Connecting-IP`, `True-Client-IP`, `Fastly-Client-IP`, `X-Client-IP`, `Forwarded` and `x-devws-client-ip` in each request. The 6th request gets `429`.
 - The other integration tests use `vercel` (`apps/web/tests/setup/integration.ts`), because they need one counter for each test IP.
@@ -333,14 +333,23 @@ Result of a native submission (Next.js 16.4.6, verified with `next start`):
 | Server action            | None. Next.js treats a URL-encoded `POST` without `Next-Action` as a possible form action. The app has no server actions, and Next.js does not support URL-encoded actions. Thus `handleAction` returns without a read of the body (`next/dist/server/app-render/action-handler.js`), and Next.js renders the page as for `GET`. |
 | Response                 | `200` with the page HTML, without a redirect and without a `Location` header. The proxy runs: the response has the CSP with a new nonce.                                                                                                                                                                                         |
 | Form fields              | Empty. The page does not put the submitted values into the HTML.                                                                                                                                                                                                                                                                 |
-| Account, session, cookie | None. No code reads the body. `/api/auth` gets no request.                                                                                                                                                                                                                                                                       |
-| Logs                     | Next.js and the app write no line for the request.                                                                                                                                                                                                                                                                               |
+| Account, session, cookie | None. No application code reads or parses the body. `/api/auth` gets no request.                                                                                                                                                                                                                                                 |
+| Logs                     | Next.js and the app write no line for a body of 10 MB or less. Refer to "Request body in memory" for a larger body.                                                                                                                                                                                                              |
 | What the user sees       | Scripts off: the empty form and the notice. Before hydration: the empty form. When the scripts load, the form works normally.                                                                                                                                                                                                    |
 
 - Do not change the `encType` to `multipart/form-data`. Next.js then tries to find a server action. A test with `next start` gave `409` ("Server Action unavailable.") and an error with a stack in the server output (without the submitted values).
 - With JavaScript, the `submit` handler calls `preventDefault()`. The browser does not send the native request, and the forms work as before.
 - **Limit:** Chromium does not show `<noscript>` content when Playwright turns off scripts. The E2E test thus checks the text of the `<noscript>` element, not its visibility.
-- `apps/web/tests/e2e/no-javascript.spec.ts` covers both forms with scripts off and before hydration. It makes sure that each request URL, each `Location` header, the response body and the server output contain neither the email nor the password. It also makes sure that no account and no session are created.
+- `apps/web/tests/e2e/no-javascript.spec.ts` covers both forms with scripts off and before hydration. It makes sure that each request URL, all response headers (names and values, from v0.0.7), the response body and the server output contain neither the email nor the password. When a form does not send a native `POST` within 15 seconds, the test fails with a clear message (from v0.0.7). It also makes sure that no account and no session are created.
+
+#### Request body in memory (Implemented, v0.0.7)
+
+The sentence "No code reads the body" in v0.0.6 was not correct. Next.js reads the body, but the application does not. These facts are from the Next.js 16.4.6 source:
+
+- The proxy (`src/proxy.ts`) runs for `/sign-in` and `/sign-up`. Before Next.js runs a proxy for a request with a body, it makes a copy of the body stream for the proxy (`getCloneableBody` in `next/dist/server/body-streams.js`, called from `next/dist/server/next-server.js`). Next.js keeps the body in memory, up to the limit `experimental.proxyClientMaxBodySize`. The default limit is 10 MB (10485760 bytes, `next/dist/server/config-shared.js`). The project does not change this limit. The proxy does not read the body.
+- Thus the email and the password of a native form submission are in the memory of the server process until the request is complete. They are not written to a log, a file or the database.
+- When a body is larger than 10 MB, Next.js keeps only the first 10 MB and writes one warning line: `Request body exceeded 10MB for /sign-in. Only the first 10MB will be available unless configured. ...`. The line contains the path of the request and the limit. It does not contain form values, because the form `action` has no query string. Next.js reads the remaining part of the body and discards it.
+- On Vercel, a function accepts a request body of up to 4.5 MB by default. A larger body gets `413 FUNCTION_PAYLOAD_TOO_LARGE` (https://vercel.com/docs/functions/limitations). Thus the 10 MB warning is not expected there. This is not verified on a deployment.
 
 ## Secrets (Implemented, v0.0.3)
 
@@ -365,16 +374,24 @@ Result of a native submission (Next.js 16.4.6, verified with `next start`):
   node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
   ```
 
+## Deployment Protection (Implemented, v0.0.7)
+
+- The deployed development environment uses Vercel Deployment Protection with the scope **All Deployments** and **Vercel Authentication**. Only logged-in Vercel users with access to the project can open it. Standard Protection is not sufficient, because it does not protect the production domain of the Vercel project, and the stable origin is that domain. Refer to [docs/deployment.md](deployment.md), "Stable origin and Deployment Protection".
+- The deploy workflow uses Protection Bypass for Automation (header `x-vercel-protection-bypass`) for the smoke tests. The secret is only in the GitHub environment `development`. The workflow writes the header to a file with mode 600, not to the command line or the log.
+- Each deployment checks that a request without the bypass header does not get the app response.
+- Status: the configuration is in the repository. The protection is active after the external setup by the owner.
+- CI and the deploy workflow use `permissions: contents: read` (and `actions: read` for the job that selects the commit). Each third-party action has a full commit SHA. Secrets go to steps only through environment variables, never through `${{ }}` in a script.
+
 ## Database credentials (Implemented, v0.0.2)
 
 The integration tests use only a separate test database and a test-only role (`devws_test_owner`). This role exists only on the Neon `test` branch. A guard stops the tests before they change data in a database that is not a test database. Refer to [docs/database.md](database.md) for the full rules.
 
 ## Planned
 
-| Item                                                                                               | Version |
-| -------------------------------------------------------------------------------------------------- | ------- |
-| Vercel Deployment Protection, check of `X-Forwarded-For` and `AUTH_TRUSTED_PROXY=vercel` on Vercel | v0.0.7  |
-| Invitations                                                                                        | v0.4    |
-| Email verification and password recovery                                                           | v0.8    |
-| `trustedProxies` for self-hosting                                                                  | v0.8    |
-| Runtime database role with minimum permissions                                                     | v0.8    |
+| Item                                                                                                     | Version |
+| -------------------------------------------------------------------------------------------------------- | ------- |
+| Check of `X-Forwarded-For` and `AUTH_TRUSTED_PROXY=vercel` on Vercel (owner, after the first deployment) | v0.0.7  |
+| Invitations                                                                                              | v0.4    |
+| Email verification and password recovery                                                                 | v0.8    |
+| `trustedProxies` for self-hosting                                                                        | v0.8    |
+| Runtime database role with minimum permissions                                                           | v0.8    |

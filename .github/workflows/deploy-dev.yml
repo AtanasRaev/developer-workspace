@@ -1,0 +1,282 @@
+# Deploys main to the development environment (docs/deployment.md, "Deploy workflow").
+#
+# Order: CI succeeded on a push to main -> select the commit -> migration compatibility check ->
+# prisma migrate deploy (Neon development) -> vercel pull / build / deploy --prebuilt --prod ->
+# smoke tests through Vercel Deployment Protection.
+#
+# This workflow runs untrusted code never: it deploys only commits of this repository that are on
+# main and that passed CI. Secrets are in the GitHub environment "development".
+name: Deploy development
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  # A manual deployment of the current main commit (first deployment, redeployment). The workflow
+  # checks that CI succeeded for this commit.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deployment and one migration at a time. A run waits for the running one. It is never
+# cancelled while it runs. (Prisma's migration advisory lock is a second protection.)
+concurrency:
+  group: deploy-development
+  cancel-in-progress: false
+
+env:
+  # The Vercel CLI, pinned to an exact version. It is not a project dependency.
+  VERCEL_CLI: vercel@65.16.0
+  VERCEL_TELEMETRY_DISABLED: "1"
+  NEXT_TELEMETRY_DISABLED: "1"
+
+jobs:
+  select:
+    name: Select the commit
+    if: >-
+      (github.event_name == 'workflow_run'
+        && github.event.workflow_run.conclusion == 'success'
+        && github.event.workflow_run.event == 'push'
+        && github.event.workflow_run.head_branch == 'main'
+        && github.event.workflow_run.head_repository.full_name == github.repository)
+      || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      sha: ${{ steps.select.outputs.sha }}
+      deploy: ${{ steps.select.outputs.deploy }}
+    steps:
+      - name: Select the commit and skip a commit that is not the tip of main
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          DISPATCH_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ "${EVENT_NAME}" = "workflow_run" ]; then
+            sha="${RUN_SHA}"
+          else
+            sha="${DISPATCH_SHA}"
+            runs="$(gh api "repos/${REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${sha}&branch=main&event=push&status=success&per_page=1" --jq '.total_count')"
+            if [ "${runs}" = "0" ]; then
+              echo "::error::CI did not succeed for ${sha} on a push to main."
+              exit 1
+            fi
+          fi
+          if ! [[ "${sha}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::The commit SHA is not valid."
+            exit 1
+          fi
+          tip="$(gh api "repos/${REPOSITORY}/branches/main" --jq '.commit.sha')"
+          echo "sha=${sha}" >> "${GITHUB_OUTPUT}"
+          if [ "${sha}" = "${tip}" ]; then
+            echo "deploy=true" >> "${GITHUB_OUTPUT}"
+            echo "Deploy ${sha}."
+          else
+            # A newer commit is on main. Its own run deploys it. An older commit must not
+            # replace a newer deployment.
+            echo "deploy=false" >> "${GITHUB_OUTPUT}"
+            echo "::notice::Skipped: ${sha} is not the tip of main (${tip})."
+          fi
+
+  deploy:
+    name: Deploy development
+    needs: select
+    if: needs.select.outputs.deploy == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    environment:
+      name: development
+      url: ${{ vars.DEVELOPMENT_ORIGIN }}
+    env:
+      DEVELOPMENT_ORIGIN: ${{ vars.DEVELOPMENT_ORIGIN }}
+    steps:
+      - name: Check out the selected commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.select.outputs.sha }}
+          persist-credentials: false
+
+      - name: Check the configuration and mask derived values
+        env:
+          NEON_DEVELOPMENT_DIRECT_URL: ${{ secrets.NEON_DEVELOPMENT_DIRECT_URL }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+        # The script prints names only, never values. GitHub masks each secret. The script also
+        # masks the parts of the database URL (host, user, database), because Prisma prints them.
+        run: |
+          # shellcheck disable=SC2016 # JavaScript template strings, not shell expansions.
+          node --input-type=module -e '
+            const missing = ["NEON_DEVELOPMENT_DIRECT_URL", "VERCEL_TOKEN", "VERCEL_ORG_ID", "VERCEL_PROJECT_ID", "VERCEL_AUTOMATION_BYPASS_SECRET", "DEVELOPMENT_ORIGIN"]
+              .filter((name) => !process.env[name]);
+            if (missing.length > 0) {
+              console.log(`::error::Missing secrets or variables in the GitHub environment development: ${missing.join(", ")}. Refer to docs/deployment.md.`);
+              process.exit(1);
+            }
+            let db;
+            try { db = new URL(process.env.NEON_DEVELOPMENT_DIRECT_URL); } catch { db = undefined; }
+            if (!db || !["postgres:", "postgresql:"].includes(db.protocol) || !db.hostname) {
+              console.log("::error::NEON_DEVELOPMENT_DIRECT_URL is not a PostgreSQL URL.");
+              process.exit(1);
+            }
+            for (const part of [db.hostname, db.hostname.replace("-pooler", ""), db.username, db.password, decodeURIComponent(db.password), decodeURIComponent(db.pathname.slice(1))]) {
+              if (part.length >= 4) console.log(`::add-mask::${part}`);
+            }
+            if (db.hostname.includes("-pooler")) {
+              console.log("::error::NEON_DEVELOPMENT_DIRECT_URL must be the direct (not pooled) URL.");
+              process.exit(1);
+            }
+            const origin = process.env.DEVELOPMENT_ORIGIN;
+            let parsed;
+            try { parsed = new URL(origin); } catch { parsed = undefined; }
+            if (!parsed || parsed.protocol !== "https:" || parsed.origin !== origin) {
+              console.log("::error::DEVELOPMENT_ORIGIN must be an https origin without a path, for example https://devws-development.vercel.app.");
+              process.exit(1);
+            }
+            console.log("Configuration is complete.");
+          '
+
+      - name: Set up Node.js (version from .nvmrc)
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: Enable pnpm through Corepack (version from packageManager)
+        run: |
+          corepack enable pnpm
+          COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Migration compatibility check (new migrations = not applied to development)
+        env:
+          DIRECT_URL: ${{ secrets.NEON_DEVELOPMENT_DIRECT_URL }}
+        run: pnpm --filter @devws/web db:check-migrations --database
+
+      - name: Apply the migrations to Neon development
+        env:
+          DIRECT_URL: ${{ secrets.NEON_DEVELOPMENT_DIRECT_URL }}
+        run: pnpm --filter @devws/web db:deploy
+
+      - name: Pull the Vercel project settings (production target of the development project)
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: pnpm dlx "${VERCEL_CLI}" pull --yes --environment=production
+
+      - name: Build with the Vercel CLI
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: pnpm dlx "${VERCEL_CLI}" build --prod
+
+      - name: Deploy the prebuilt output
+        id: deploy
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: |
+          set -euo pipefail
+          pnpm dlx "${VERCEL_CLI}" deploy --prebuilt --prod --archive=tgz > "${RUNNER_TEMP}/deploy-stdout.txt"
+          # stdout is the deployment URL. The URL is protected by Vercel Deployment Protection.
+          url="$(grep -Eo 'https://[A-Za-z0-9.-]+\.vercel\.app' "${RUNNER_TEMP}/deploy-stdout.txt" | head -n 1 || true)"
+          if [ -z "${url}" ]; then
+            echo "::error::The Vercel CLI did not print a deployment URL."
+            exit 1
+          fi
+          echo "url=${url}" >> "${GITHUB_OUTPUT}"
+          echo "Deployment: ${url}"
+
+      - name: Check that the development origin points to the new deployment
+        # After an Instant Rollback, Vercel does not assign the production domain to new
+        # deployments. Then the smoke tests would test the old deployment (docs/deployment.md,
+        # "Rollback").
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          DEPLOYMENT_URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          set -euo pipefail
+          deployment_id() {
+            pnpm dlx "${VERCEL_CLI}" inspect "$1" --json 2> /dev/null | grep -Eo 'dpl_[A-Za-z0-9]+' | head -n 1 || true
+          }
+          new_id="$(deployment_id "${DEPLOYMENT_URL#https://}")"
+          for attempt in 1 2 3 4 5 6; do
+            origin_id="$(deployment_id "${DEVELOPMENT_ORIGIN#https://}")"
+            if [ -n "${new_id}" ] && [ "${origin_id}" = "${new_id}" ]; then
+              echo "${DEVELOPMENT_ORIGIN} points to ${new_id}."
+              exit 0
+            fi
+            echo "The origin points to '${origin_id}', not to '${new_id}' (attempt ${attempt}). Wait 10 seconds."
+            sleep 10
+          done
+          echo "::error::${DEVELOPMENT_ORIGIN} does not point to the new deployment. If the project is rolled back, undo the rollback (vercel promote)."
+          exit 1
+
+      - name: Smoke tests through Deployment Protection
+        env:
+          BYPASS: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+          DEPLOYMENT_URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          set -euo pipefail
+          # The bypass header is in a file (mode 600), not on the command line.
+          umask 077
+          headers="${RUNNER_TEMP}/bypass-headers"
+          printf 'x-vercel-protection-bypass: %s\n' "${BYPASS}" > "${headers}"
+          body="${RUNNER_TEMP}/smoke-body"
+
+          # request <base> <path> <expected status> [text that the body must contain]
+          request() {
+            local base="$1" path="$2" expected="$3" text="${4:-}" status=""
+            for attempt in 1 2 3 4 5 6; do
+              status="$(curl -sS -o "${body}" -w '%{http_code}' --max-time 30 -H @"${headers}" "${base}${path}" || echo 000)"
+              if [ "${status}" = "${expected}" ]; then break; fi
+              echo "${path}: status ${status} (attempt ${attempt}). Wait 10 seconds."
+              sleep 10
+            done
+            if [ "${status}" != "${expected}" ]; then
+              echo "::error::${base}${path} returned ${status}, expected ${expected}."
+              return 1
+            fi
+            if [ -n "${text}" ] && ! grep -qF -- "${text}" "${body}"; then
+              echo "::error::${base}${path} does not contain the expected text."
+              return 1
+            fi
+            echo "${base}${path}: ${status} OK"
+          }
+
+          request "${DEPLOYMENT_URL}" /api/v1/health 200 '"status":"ok"'
+          request "${DEVELOPMENT_ORIGIN}" /api/v1/health 200 '"status":"ok"'
+          request "${DEVELOPMENT_ORIGIN}" /api/v1/ready 200
+          request "${DEVELOPMENT_ORIGIN}" /sign-in 200 'Sign in'
+
+          # Without the bypass header, Vercel must stop the request (definition of done, item 9).
+          # Vercel Authentication answers with 401 or with a redirect to the Vercel login.
+          status="$(curl -sS -o "${body}" -w '%{http_code}' --max-time 30 "${DEVELOPMENT_ORIGIN}/api/v1/health" || echo 000)"
+          if grep -qF '"status":"ok"' "${body}"; then status="app-${status}"; fi
+          case "${status}" in
+            401|403|301|302|303|307|308) echo "Without the bypass header: ${status} (protected)." ;;
+            *) echo "::error::${DEVELOPMENT_ORIGIN} answered ${status} without the bypass header. Set Deployment Protection to All Deployments with Vercel Authentication."; exit 1 ;;
+          esac
+
+      - name: Remove the pulled Vercel settings
+        if: always()
+        run: rm -rf .vercel apps/web/.vercel "${RUNNER_TEMP}/bypass-headers" "${RUNNER_TEMP}/smoke-body"

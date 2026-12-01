@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { serverEnv } from "../e2e/support/env";
-import { childEnv, PASSTHROUGH_KEYS, SERVER_ENV_KEY } from "../e2e/support/start-server";
+import {
+  childEnv,
+  PASSTHROUGH_KEYS,
+  SERVER_ENV_KEY,
+  startFailureMessage,
+} from "../e2e/support/start-server";
 
 // Synthetic values only. The "dev" values stand for a developer shell that exports real settings.
 const TEST_URL = "postgresql://e2e_user:e2e-pw@db.example.test:5432/devws_test";
@@ -60,5 +65,14 @@ describe("E2E server environment", () => {
       /must be the same test database URL/,
     );
     expect(() => childEnv({ [SERVER_ENV_KEY]: "[]" })).toThrow(/not a JSON object/);
+  });
+});
+
+describe("startFailureMessage", () => {
+  it("gives the exit code and the path of the server output, and the recovery section", () => {
+    const message = startFailureMessage(1, "/tmp/devws-e2e-abc/server.log");
+    expect(message).toContain("exit code 1");
+    expect(message).toContain("/tmp/devws-e2e-abc/server.log");
+    expect(message).toContain('docs/testing.md, "The E2E server does not start"');
   });
 });

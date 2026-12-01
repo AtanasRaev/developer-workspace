@@ -138,14 +138,15 @@ You do these steps in the Neon console. Do not paste connection strings or passw
 
 Run these commands from the repository root with `pnpm --filter @devws/web <command>`.
 
-| Command          | Purpose                                                                                                                         |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `db:generate`    | Generate the Prisma client. `pnpm install` also does this (`postinstall`).                                                      |
-| `db:validate`    | Validate `schema.prisma`.                                                                                                       |
-| `db:migrate`     | Make a new migration from schema changes and apply it to the development database. Use `--create-only` to review the SQL first. |
-| `db:deploy`      | Apply the migrations to the development database.                                                                               |
-| `db:status`      | Show the migration status of the development database.                                                                          |
-| `db:test:deploy` | Apply the migrations to the test database.                                                                                      |
+| Command               | Purpose                                                                                                                                                   |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `db:generate`         | Generate the Prisma client. `pnpm install` also does this (`postinstall`).                                                                                |
+| `db:validate`         | Validate `schema.prisma`.                                                                                                                                 |
+| `db:migrate`          | Make a new migration from schema changes and apply it to the development database. Use `--create-only` to review the SQL first.                           |
+| `db:deploy`           | Apply the migrations to the development database.                                                                                                         |
+| `db:status`           | Show the migration status of the development database.                                                                                                    |
+| `db:test:deploy`      | Apply the migrations to the test database.                                                                                                                |
+| `db:check-migrations` | Migration compatibility check (v0.0.7): `--base <git-ref>` or `--database` (reads `DIRECT_URL`, read-only). Refer to [docs/deployment.md](deployment.md). |
 
 ## Migration strategy (Implemented, v0.0.2)
 
@@ -155,7 +156,9 @@ Run these commands from the repository root with `pnpm --filter @devws/web <comm
 - Some constraints are added with manual SQL because the Prisma schema cannot express them (see "Manual constraints"). Prisma does not detect these objects as drift. A generated migration must not drop them.
 - Migrations are forward-only. Breaking changes use expand-and-contract over two releases.
 - (Implemented, v0.0.6) `apps/web/tests/integration/fresh-migration.test.ts` applies all migrations to a new, empty schema in the test database and then drops the schema. Refer to [docs/testing.md](testing.md).
-- (Planned, v0.0.7) A controlled CI job applies the migrations before deployment. The application never applies migrations at startup.
+- (Implemented, v0.0.7) The deploy workflow (`.github/workflows/deploy-dev.yml`) applies the migrations to Neon `development` before it deploys the app. The application never applies migrations at startup. Refer to [docs/deployment.md](deployment.md).
+- (Implemented, v0.0.7) Before the deploy workflow applies a migration, `pnpm --filter @devws/web db:check-migrations --database` checks it. A new migration with `DROP`, `RENAME` or `ALTER ... TYPE` needs the line `-- expand-contract-approved`. A changed applied migration stops the deployment. CI does the same check for each pull request (`--base`). Refer to "Migration policy" in [docs/deployment.md](deployment.md).
+- (Implemented, v0.0.7) CI applies all migrations to a new, empty PostgreSQL service container for each run.
 
 ### Migrations (Implemented, v0.0.2 and v0.0.3)
 

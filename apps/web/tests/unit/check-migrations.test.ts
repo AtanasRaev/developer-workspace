@@ -1,0 +1,305 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  type AppliedMigration,
+  checkAgainstBase,
+  checkNewMigration,
+  compareWithApplied,
+  compareWithBase,
+  findBreakingStatements,
+  hasApprovalMarker,
+  main,
+  migrationChecksum,
+  readMigrations,
+  splitStatements,
+} from "../../scripts/check-migrations";
+
+const MIGRATIONS_DIR = join(import.meta.dirname, "..", "..", "prisma", "migrations");
+
+function rules(sql: string): string[] {
+  return findBreakingStatements(sql).map((finding) => finding.rule);
+}
+
+describe("splitStatements", () => {
+  it("splits on semicolons and removes comments", () => {
+    const sql = `-- DROP TABLE a;\nCREATE TABLE "b" (id int); /* RENAME /* nested */ x */ SELECT 1;`;
+    expect(splitStatements(sql)).toEqual(['CREATE TABLE "" (id int)', "SELECT 1"]);
+  });
+
+  it("keeps string constants and dollar-quoted bodies (fail closed)", () => {
+    const sql = `DO $$ BEGIN EXECUTE 'DROP TABLE x; --'; END $$; SELECT E'it\\'s;'`;
+    const statements = splitStatements(sql);
+    expect(statements).toHaveLength(2);
+    expect(statements[0]).toContain("DROP TABLE x; --");
+    expect(statements[1]).toBe("SELECT E'it\\'s;'");
+  });
+
+  it("does not treat a comment marker in a string as a comment", () => {
+    expect(rules("SELECT '--'; DROP TABLE x;")).toEqual(["DROP"]);
+  });
+
+  it("removes the content of quoted identifiers", () => {
+    expect(splitStatements(`ALTER TABLE "drop" ADD COLUMN "type" "WorkspaceType"`)).toEqual([
+      'ALTER TABLE "" ADD COLUMN "" ""',
+    ]);
+  });
+});
+
+describe("findBreakingStatements", () => {
+  it.each([
+    ['DROP TABLE "User";', "DROP"],
+    ['ALTER TABLE "User" DROP COLUMN "name";', "DROP"],
+    ['drop index "x";', "DROP"],
+    ['ALTER TABLE "User" RENAME COLUMN "a" TO "b";', "RENAME"],
+    ['ALTER TABLE "User" ALTER COLUMN "name" SET DATA TYPE TEXT;', "ALTER ... TYPE"],
+    ['alter table "User"\n  alter column "name" type varchar(10);', "ALTER ... TYPE"],
+    ["ALTER TYPE \"WorkspaceRole\" ADD VALUE 'GUEST';", "ALTER ... TYPE"],
+    ["DO $$ BEGIN DROP TABLE x; END $$;", "DROP"],
+  ])("finds %s", (sql, rule) => {
+    expect(rules(sql)).toContain(rule);
+  });
+
+  it.each([
+    'CREATE TABLE "User" ("id" UUID NOT NULL, "type" "WorkspaceType" NOT NULL);',
+    "CREATE TYPE \"WorkspaceType\" AS ENUM ('PERSONAL', 'TEAM');",
+    'ALTER TABLE "Workspace" ADD COLUMN "dropReason" TEXT;',
+    'ALTER TABLE "User" ADD COLUMN "x" INT;\n-- DROP TABLE "User";',
+    '/* ALTER TABLE "User" ALTER COLUMN "x" TYPE TEXT; */ CREATE INDEX "i" ON "User"("x");',
+    'CREATE INDEX "Session_userId_idx" ON "Session"("userId");',
+    "SELECT 1; -- RENAME later",
+  ])("accepts %s", (sql) => {
+    expect(rules(sql)).toEqual([]);
+  });
+
+  it("does not combine ALTER and TYPE from two statements", () => {
+    expect(rules('ALTER TABLE "a" ADD COLUMN "b" INT; CREATE TYPE "c" AS ENUM (\'x\');')).toEqual(
+      [],
+    );
+  });
+
+  it("numbers the statements from 1", () => {
+    expect(findBreakingStatements("SELECT 1; DROP TABLE x;")).toEqual([
+      { rule: "DROP", statement: 2 },
+    ]);
+  });
+});
+
+describe("approval marker", () => {
+  it.each([
+    "-- expand-contract-approved\nDROP TABLE x;",
+    "DROP TABLE x;\n  --expand-contract-approved: column unused since v0.2",
+    "-- EXPAND-CONTRACT-APPROVED\nDROP TABLE x;",
+  ])("accepts %j", (sql) => {
+    expect(hasApprovalMarker(sql)).toBe(true);
+    expect(checkNewMigration("m", sql)).toEqual([]);
+  });
+
+  it.each([
+    "DROP TABLE x; -- expand-contract-approved",
+    "/* expand-contract-approved */ DROP TABLE x;",
+    "-- expand-contract-approved-later\nDROP TABLE x;",
+    "-- not expand-contract-approved\nDROP TABLE x;",
+  ])("rejects %j", (sql) => {
+    expect(hasApprovalMarker(sql)).toBe(false);
+    expect(checkNewMigration("m", sql)).toHaveLength(1);
+  });
+
+  it("names the migration and the rule in the problem", () => {
+    expect(checkNewMigration("20270101000000_x", 'ALTER TABLE "a" RENAME TO "b";')).toEqual([
+      {
+        migration: "20270101000000_x",
+        message: expect.stringContaining("statement 1 contains RENAME"),
+      },
+    ]);
+  });
+});
+
+describe("compareWithApplied (database mode)", () => {
+  const safe = 'CREATE TABLE "a" ("id" INT);';
+  const breaking = 'DROP TABLE "a";';
+  const applied = (name: string, sql: string, extra: Partial<AppliedMigration> = {}) => ({
+    name,
+    checksum: migrationChecksum(sql),
+    finished: true,
+    rolledBack: false,
+    ...extra,
+  });
+
+  it("treats all migrations as new on the first deploy", () => {
+    const disk = new Map([
+      ["1_a", safe],
+      ["2_b", safe],
+    ]);
+    expect(compareWithApplied(disk, [])).toEqual({ newMigrations: ["1_a", "2_b"], problems: [] });
+  });
+
+  it("checks only migrations that are not applied", () => {
+    const disk = new Map([
+      ["1_a", breaking],
+      ["2_b", breaking],
+    ]);
+    const result = compareWithApplied(disk, [applied("1_a", breaking)]);
+    expect(result.newMigrations).toEqual(["2_b"]);
+    expect(result.problems.map((p) => p.migration)).toEqual(["2_b"]);
+  });
+
+  it("treats a failed or rolled back migration as not applied", () => {
+    const disk = new Map([["1_a", breaking]]);
+    for (const row of [
+      applied("1_a", breaking, { finished: false }),
+      applied("1_a", breaking, { rolledBack: true }),
+    ]) {
+      expect(compareWithApplied(disk, [row]).newMigrations).toEqual(["1_a"]);
+    }
+  });
+
+  it("fails when an applied migration was changed", () => {
+    const disk = new Map([["1_a", `${safe}\n`]]);
+    const result = compareWithApplied(disk, [applied("1_a", safe)]);
+    expect(result.newMigrations).toEqual([]);
+    expect(result.problems).toEqual([
+      { migration: "1_a", message: expect.stringContaining("changed after it was applied") },
+    ]);
+  });
+
+  it("fails when an applied migration is not in the commit", () => {
+    const result = compareWithApplied(new Map([["1_a", safe]]), [
+      applied("1_a", safe),
+      applied("2_b", safe),
+    ]);
+    expect(result.problems).toEqual([
+      { migration: "2_b", message: expect.stringContaining("not in this commit") },
+    ]);
+  });
+});
+
+describe("compareWithBase (base mode)", () => {
+  const read = (sql: Record<string, string>) => (name: string) => sql[name] ?? "";
+
+  it("checks a migration directory that is not in the base", () => {
+    const result = compareWithBase(
+      new Set(["1_a"]),
+      [{ status: "A", path: "2_b/migration.sql" }],
+      read({ "2_b": 'ALTER TABLE "a" DROP COLUMN "b";' }),
+    );
+    expect(result.newMigrations).toEqual(["2_b"]);
+    expect(result.problems).toHaveLength(1);
+  });
+
+  it.each(["M", "D", "T"])("fails on status %s of a file in the base", (status) => {
+    const result = compareWithBase(
+      new Set(["1_a"]),
+      [{ status, path: "1_a/migration.sql" }],
+      read({}),
+    );
+    expect(result.problems).toEqual([
+      { migration: "1_a/migration.sql", message: expect.stringContaining(`status ${status}`) },
+    ]);
+  });
+
+  it("fails on a changed migration_lock.toml and a new file in an existing migration", () => {
+    const result = compareWithBase(
+      new Set(["1_a", "migration_lock.toml"]),
+      [
+        { status: "M", path: "migration_lock.toml" },
+        { status: "A", path: "1_a/extra.sql" },
+      ],
+      read({}),
+    );
+    expect(result.problems.map((p) => p.migration)).toEqual([
+      "1_a/extra.sql",
+      "migration_lock.toml",
+    ]);
+  });
+});
+
+describe("the migrations in the repository", () => {
+  it("pass the check as new migrations (first deploy)", () => {
+    const disk = readMigrations(MIGRATIONS_DIR);
+    expect([...disk.keys()].length).toBeGreaterThanOrEqual(2);
+    expect(compareWithApplied(disk, []).problems).toEqual([]);
+  });
+
+  it("are not changed after they were applied (checksums of the applied files)", () => {
+    // SHA-256 of the files as they were applied to the Neon databases in v0.0.2 and v0.0.3. The
+    // same values are in `_prisma_migrations.checksum`. Never change an applied migration.
+    const applied = [
+      ["20261130170000_init", "b5eb1823d7bb0cb176de95885eb6d73010fb8d37e0bed467dad571d0ba30c032"],
+      ["20261130200000_auth", "10696506a5da5eb7652513d66dab4fa4556970514c363cee9d23f59f58225ef9"],
+    ].map(([name, checksum]) => ({
+      name: name!,
+      checksum: checksum!,
+      finished: true,
+      rolledBack: false,
+    }));
+    const disk = readMigrations(MIGRATIONS_DIR);
+    for (const { name } of applied) expect(disk.has(name)).toBe(true);
+    const result = compareWithApplied(disk, applied);
+    expect(result.problems).toEqual([]);
+  });
+});
+
+describe("checkAgainstBase with a Git repository", () => {
+  let repo: string;
+  let migrations: string;
+  const run = (...args: string[]) =>
+    execFileSync("git", ["-C", repo, ...args], { stdio: "pipe", encoding: "utf8" });
+  const commitAll = (message: string) => {
+    run("add", "-A");
+    run(
+      ...[
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "commit.gpgsign=false",
+      ],
+      ...["commit", "-q", "--no-verify", "-m", message],
+    );
+    return run("rev-parse", "HEAD").trim();
+  };
+  const write = (name: string, sql: string) => {
+    mkdirSync(join(migrations, name), { recursive: true });
+    writeFileSync(join(migrations, name, "migration.sql"), sql);
+  };
+
+  beforeAll(() => {
+    repo = mkdtempSync(join(tmpdir(), "devws-migration-check-"));
+    run("init", "-q");
+    migrations = join(repo, "apps", "web", "prisma", "migrations");
+    write("1_init", 'CREATE TABLE "a" ("id" INT);');
+    writeFileSync(join(migrations, "migration_lock.toml"), 'provider = "postgresql"\n');
+  });
+
+  afterAll(() => {
+    rmSync(repo, { recursive: true, force: true });
+  });
+
+  it("finds new, approved and changed migrations relative to the base", () => {
+    const base = commitAll("base");
+    write("2_safe", 'ALTER TABLE "a" ADD COLUMN "b" INT;');
+    write("3_drop", 'ALTER TABLE "a" DROP COLUMN "id";');
+    write("4_approved", '-- expand-contract-approved\nALTER TABLE "a" RENAME TO "c";');
+    commitAll("head");
+    let result = checkAgainstBase(migrations, base);
+    expect(result.newMigrations).toEqual(["2_safe", "3_drop", "4_approved"]);
+    expect(result.problems.map((p) => p.migration)).toEqual(["3_drop"]);
+
+    const second = run("rev-parse", "HEAD").trim();
+    write("1_init", 'CREATE TABLE "a" ("id" BIGINT);');
+    commitAll("change applied");
+    result = checkAgainstBase(migrations, second);
+    expect(result.problems.map((p) => p.migration)).toEqual(["1_init/migration.sql"]);
+  });
+
+  it("stops with a usage error for an unknown or unsafe base", async () => {
+    expect(() => checkAgainstBase(migrations, "0".repeat(40))).toThrow(/not available/);
+    expect(() => checkAgainstBase(migrations, "--output=x")).toThrow(/not valid/);
+    await expect(main([], {}, migrations)).rejects.toThrow(/Usage/);
+    await expect(main(["--database"], {}, migrations)).rejects.toThrow(/DIRECT_URL/);
+  });
+});

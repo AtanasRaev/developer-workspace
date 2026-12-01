@@ -7,7 +7,8 @@ import { countSessions, countUsers, deleteE2eUsers } from "./support/test-db";
 /**
  * A native form submission (scripts off, or before hydration) must fail safely: the browser sends
  * a POST to the page itself, Next.js renders the page again and does not read the body. No
- * account, no session, and the credentials are not in a URL, a response or the server log.
+ * account, no session, and the credentials are not in a URL, a response header, a response body or
+ * the server log.
  */
 
 const USER = E2E_USERS.noScript;
@@ -29,17 +30,38 @@ function expectNoCredentials(text: string, label: string): void {
     expect(text.includes(value), `${label} has a credential`).toBe(false);
 }
 
-/** Records each request URL and each redirect `Location` of the page. */
-function recordTraffic(page: Page): { urls: string[]; locations: string[] } {
-  const traffic = { urls: [] as string[], locations: [] as string[] };
-  page.on("request", (request) => traffic.urls.push(request.url()));
+/**
+ * Records each request URL, each redirect `Location` and all response headers (names and values,
+ * also `Set-Cookie` and repeated headers) of the page.
+ */
+function recordTraffic(page: Page): {
+  urls: string[];
+  locations: string[];
+  headers: Promise<string>[];
+} {
+  const traffic = {
+    urls: [] as string[],
+    locations: [] as string[],
+    headers: [] as Promise<string>[],
+  };
   page.on("response", (response) => {
     traffic.urls.push(response.url());
     const location = response.headers()["location"];
     if (location !== undefined) traffic.locations.push(location);
+    traffic.headers.push(
+      response
+        .headersArray()
+        .then((headers) => headers.map(({ name, value }) => `${name}: ${value}`).join("\n"))
+        // The page can close before Playwright reads the headers of a late response.
+        .catch(() => ""),
+    );
   });
+  page.on("request", (request) => traffic.urls.push(request.url()));
   return traffic;
 }
+
+/** The time to wait for the native POST. Without it, the test fails with a clear message. */
+const POST_TIMEOUT_MS = 15_000;
 
 interface FormCase {
   path: "/sign-up" | "/sign-in";
@@ -102,9 +124,17 @@ async function submitNatively(page: Page, form: FormCase): Promise<void> {
   await form.fill(page);
 
   const [response] = await Promise.all([
-    page.waitForResponse(
-      (r) => r.request().method() === "POST" && r.request().resourceType() === "document",
-    ),
+    page
+      .waitForResponse(
+        (r) => r.request().method() === "POST" && r.request().resourceType() === "document",
+        { timeout: POST_TIMEOUT_MS },
+      )
+      .catch(() => {
+        throw new Error(
+          `The ${form.path} form did not send a native POST within ${POST_TIMEOUT_MS} ms. ` +
+            'Check method="post" and action on the form (src/components/auth/auth-form.tsx).',
+        );
+      }),
     page.getByRole("button", { name: form.submitLabel }).click(),
   ]);
   await page.waitForLoadState("load");
@@ -130,6 +160,9 @@ async function submitNatively(page: Page, form: FormCase): Promise<void> {
 
   for (const url of traffic.urls) expectNoCredentials(url, "request URL");
   for (const location of traffic.locations) expectNoCredentials(location, "Location header");
+  const headerBlocks = await Promise.all(traffic.headers);
+  expect(headerBlocks.join("").length, "response headers are recorded").toBeGreaterThan(0);
+  for (const block of headerBlocks) expectNoCredentials(block, "response header");
   expect(traffic.urls.length).toBeGreaterThan(0);
   // The page did not call the authentication API.
   expect(traffic.urls.filter((url) => new URL(url).pathname.startsWith("/api/auth"))).toEqual([]);

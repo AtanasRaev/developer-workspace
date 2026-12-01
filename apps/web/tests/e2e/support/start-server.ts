@@ -66,8 +66,10 @@ export function childEnv(
   return env;
 }
 
+type Exit = { code: number | null; signal: NodeJS.Signals | null };
+
 function run(args: string[], env: Record<string, string>, stdio: "inherit" | number) {
-  return new Promise<number>((resolve, reject) => {
+  return new Promise<Exit>((resolve, reject) => {
     const child = spawn("pnpm", ["exec", "next", ...args], {
       // Next.js sets NODE_ENV itself. The type of ProcessEnv requires it.
       env: env as NodeJS.ProcessEnv,
@@ -75,19 +77,39 @@ function run(args: string[], env: Record<string, string>, stdio: "inherit" | num
     });
     child.on("error", reject);
     child.on("exit", (code: number | null, signal: NodeJS.Signals | null) =>
-      resolve(code ?? (signal ? 1 : 0)),
+      resolve({ code, signal }),
     );
   });
+}
+
+function exitCode({ code, signal }: Exit): number {
+  return code ?? (signal ? 1 : 0);
+}
+
+/**
+ * The message when `next start` stops with an error, for example `EADDRINUSE` when another
+ * process uses the port. It gives only the path of the output file, not the content.
+ */
+export function startFailureMessage(code: number, logFile: string): string {
+  return (
+    `E2E: next start stopped with exit code ${code}. Its output is in ${logFile}. ` +
+    'Refer to docs/testing.md, "The E2E server does not start".'
+  );
 }
 
 async function main(port: string): Promise<void> {
   const env = childEnv(process.env);
   const logFile = process.env[SERVER_LOG_KEY];
   if (!logFile) throw new Error(`E2E: ${SERVER_LOG_KEY} is not set.`);
-  const buildCode = await run(["build"], env, "inherit");
-  if (buildCode !== 0) process.exit(buildCode);
+  const build = await run(["build"], env, "inherit");
+  if (exitCode(build) !== 0) process.exit(exitCode(build));
   const log = openSync(logFile, "a", 0o600);
-  process.exit(await run(["start", "--port", port], env, log));
+  const start = await run(["start", "--port", port], env, log);
+  // A stop by a signal is the normal end of the run (Playwright stops the server).
+  if (start.code !== null && start.code !== 0) {
+    console.error(startFailureMessage(start.code, logFile));
+  }
+  process.exit(exitCode(start));
 }
 
 if (import.meta.main) {

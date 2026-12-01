@@ -1,0 +1,80 @@
+# Changelog
+
+All notable changes to this project are in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The versions follow the roadmap in [docs/roadmap.md](docs/roadmap.md). The v0.0.x milestones are internal milestones of v0.0. They are not published releases. Links to the version comparisons are added when the GitHub repository exists.
+
+## [Unreleased]
+
+## [0.0.7] - 2026-12-01 — Deployment and documentation
+
+### Added
+
+- CI workflow `.github/workflows/ci.yml` (job `Verify`): frozen install, lint, typecheck, format check, migration check for pull requests, migrations on a new PostgreSQL service container, unit, integration and E2E tests, and a build without secrets.
+- Deploy workflow `.github/workflows/deploy-dev.yml`: after CI on `main` (or a manual run), one deployment at a time, migration compatibility check, `prisma migrate deploy` on Neon `development`, Vercel `pull` / `build` / `deploy --prebuilt --prod`, smoke tests through Vercel Deployment Protection.
+- Migration compatibility check `apps/web/scripts/check-migrations.ts` (`pnpm --filter @devws/web db:check-migrations`) with unit tests. It stops new migrations with `DROP`, `RENAME` or `ALTER ... TYPE` without the `-- expand-contract-approved` marker, and changed applied migrations.
+- `apps/web/vercel.json` (Git deployments off, Next.js, frozen install) and `engines.node: 24.x` in `apps/web/package.json`.
+- Documentation: `docs/deployment.md`, `docs/architecture.md`, `docs/vision.md`, `docs/roadmap.md`, this changelog.
+
+### Changed
+
+- `tests/e2e/no-javascript.spec.ts` checks all response headers for the credentials and fails after 15 seconds with a clear message when a form does not send a native `POST`.
+- `tests/e2e/support/start-server.ts` prints the path of the server output file when `next start` stops with an error.
+- `docs/security.md`: Next.js keeps the body of a native form `POST` in memory (up to 10 MB) for the proxy. A larger body gives one warning line without form values.
+- `docs/testing.md`: recovery steps for "Process from config.webServer was not able to start" and the CI test run.
+
+## [0.0.6] - 2026-12-01 — Testing and security
+
+### Added
+
+- Vitest unit and integration tests for the v0.0.6 test plan, Playwright E2E tests (sign-up, overview, sign-out, sign-in, CSP, layout), the fresh-migration test.
+- A safe native form submission: `method="post"` to the page itself and a `<noscript>` notice, so that credentials never go into a URL without JavaScript.
+
+## [0.0.5] - 2026-12-01 — Frontend foundation
+
+### Added
+
+- Sign-up, sign-in, the signed-in overview (`/app`), the landing page, loading, error and 404 pages.
+- Proxy with a nonce-based Content Security Policy and an optimistic session check for `/app`. Security headers on all responses.
+- Page sessions without refresh (`getPageSession`, `requirePageSession`) and a session keep-alive request.
+- Fixed form error messages for Better Auth errors.
+
+### Fixed
+
+- CSP on all pages and on `next/link` prefetch requests, no `'strict-dynamic'`, server component errors logged as name and code only, accessibility fixes.
+
+## [0.0.4] - 2026-12-01 — Workspace authorization and API foundation
+
+### Added
+
+- `@devws/contracts` with Zod schemas, error codes and the OpenAPI 3.1 document.
+- `/api/v1` handler with request IDs, envelopes, validation, cursor pagination, readiness check and pino logs.
+- `requireAuth` with repair of an incomplete personal setup, `requireWorkspaceMember`, `requireWorkspaceRole`.
+- Routes `/api/v1/health`, `/ready`, `/me`, `/workspaces`, `/workspaces/{id}`, `/openapi.json`, and error envelopes for unknown paths and wrong methods.
+
+## [0.0.3] - 2026-11-30 — Authentication
+
+### Added
+
+- Better Auth 1.7.25 with email and password, restricted registration (allowlist), database sessions and database rate limits.
+- Better Auth tables (migration `20261130200000_auth`), personal workspace bootstrap.
+- Validation of the authentication variables, a trusted-proxy setting for the client IP, fixed log messages.
+
+### Security
+
+- Only the necessary Better Auth endpoints are enabled. Unknown authentication paths are rejected before Better Auth.
+
+## [0.0.2] - 2026-11-30 — Database foundation
+
+### Added
+
+- Prisma 7 with `@prisma/adapter-pg`, the first migration `20261130170000_init` (users, preferences, workspaces, memberships, manual constraints).
+- Neon branches `development` and `test`, and the test database guard for tests and `DB_TARGET=test`.
+
+### Security
+
+- Separate test database credentials, `sslmode=verify-full`, a guard against ambiguous database URLs.
+
+## [0.0.1] - 2026-11-30 — Repository and toolchain
+
+### Added
+
+- pnpm monorepo, Next.js 16, React 19, TypeScript, Tailwind CSS 4, ESLint, Prettier, AGPL-3.0 license, exact dependency versions.

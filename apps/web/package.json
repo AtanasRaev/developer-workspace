@@ -4,6 +4,9 @@
   "private": true,
   "license": "AGPL-3.0-only",
   "type": "module",
+  "engines": {
+    "node": "24.x"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -19,7 +22,8 @@
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
     "db:status": "prisma migrate status",
-    "db:test:deploy": "DB_TARGET=test prisma migrate deploy"
+    "db:test:deploy": "DB_TARGET=test prisma migrate deploy",
+    "db:check-migrations": "node scripts/check-migrations.ts"
   },
   "dependencies": {
     "@devws/contracts": "workspace:*",

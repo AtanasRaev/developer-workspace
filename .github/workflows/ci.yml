@@ -1,0 +1,117 @@
+# CI (docs/deployment.md, "CI workflow"). The job name "Verify" is the required status check
+# for branch protection on main. Do not rename the job without a change to branch protection.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # Runs on main are not cancelled: each push to main must get its own CI result and deployment.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  verify:
+    name: Verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    services:
+      # A new, empty PostgreSQL database for each run. The values are synthetic and test-only:
+      # the database exists only inside this job and is not reachable from outside the runner.
+      postgres:
+        image: postgres:17.11-alpine@sha256:e5d2edd28b1f8d40a0a6c0c9cdc545b19b56a0d5d88f94bc11a97d970d4700d0
+        env:
+          POSTGRES_USER: devws_test_owner
+          POSTGRES_PASSWORD: ci-only-password-not-a-secret
+          POSTGRES_DB: devws_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U devws_test_owner -d devws_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    env:
+      # Test-only values. The test database guard (apps/web/prisma/db-target-guard.ts) accepts
+      # this URL: it has a host and a user, and the database name ends with "_test". DATABASE_URL
+      # and DIRECT_URL are not set, so no development database is in this job.
+      TEST_DATABASE_URL: postgresql://devws_test_owner:ci-only-password-not-a-secret@localhost:5432/devws_test
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The migration check of a pull request compares with the base commit.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 1 }}
+
+      - name: Set up Node.js (version from .nvmrc)
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: Enable pnpm through Corepack (version from packageManager)
+        run: |
+          corepack enable pnpm
+          expected="$(node -p "require('./package.json').packageManager.split('@')[1]")"
+          actual="$(COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version)"
+          echo "pnpm ${actual}"
+          test "${actual}" = "${expected}"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Check the format
+        run: pnpm format:check
+
+      - name: Check the migrations of the pull request
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: pnpm --filter @devws/web db:check-migrations --base "${BASE_SHA}"
+
+      - name: Apply the migrations to the empty test database
+        # DB_TARGET=test: the test database guard runs before the Prisma CLI connects.
+        run: pnpm --filter @devws/web db:test:deploy
+
+      - name: Unit tests
+        run: pnpm test
+
+      - name: Integration tests (includes the fresh-migration test)
+        run: pnpm test:integration
+
+      - name: Build without secrets
+        # A new environment with system variables only: no database URL, no auth values.
+        run: >-
+          env -i PATH="${PATH}" HOME="${HOME}" CI=true NEXT_TELEMETRY_DISABLED=1
+          COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm build
+
+      - name: Install the Chromium browser for Playwright
+        run: pnpm --filter @devws/web exec playwright install --with-deps chromium
+
+      - name: E2E tests (after the integration tests, never at the same time)
+        run: pnpm test:e2e
+
+      - name: Keep the Playwright results of a failed run
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-results
+          # Screenshots and traces show synthetic users only (docs/testing.md).
+          path: apps/web/test-results/
+          if-no-files-found: ignore
+          retention-days: 7

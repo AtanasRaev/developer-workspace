@@ -53,6 +53,17 @@ These rules apply to all agents that change this repository. Read them before yo
 - Run `pnpm test:e2e` after each change to pages, forms, authentication flows or the Content Security Policy.
 - Write documentation in ASD-STE100 Simplified Technical English. Mark each section **Implemented** or **Planned**.
 
+## CI and deployment
+
+- Read `docs/deployment.md` before you change `.github/workflows/`, `apps/web/vercel.json` or `apps/web/scripts/check-migrations.ts`.
+- Keep `permissions: contents: read` at the top of each workflow. Add a permission only to the job that needs it.
+- Pin each third-party action to a full commit SHA with a version comment. Pin container images to an exact tag and a digest. Pin the Vercel CLI to an exact version.
+- Do not use `${{ }}` with secrets or event data inside a `run` script. Give the values to the step through `env`.
+- Do not rename the CI job `Verify`. Branch protection requires this check name.
+- Do not add secrets to `ci.yml`. CI uses only synthetic test values.
+- Migrations must follow expand-and-contract. Do not add `-- expand-contract-approved` to a migration without approval. Do not change a migration that is in `main`.
+- Do not deploy, and do not change Vercel, Neon or GitHub settings, without approval.
+
 ## Work process
 
 - Each milestone uses its own branch (`v0.0.N-<name>`) and one reviewed commit or pull request.
