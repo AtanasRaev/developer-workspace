@@ -231,7 +231,7 @@ The line has the fixed message, two stack frames of the compiled framework code 
 
 ## Content Security Policy (Implemented, v0.0.5)
 
-`apps/web/src/proxy.ts` sends a Content Security Policy (CSP) on each HTML page response. `buildCsp` in `apps/web/src/lib/security/csp.ts` makes the policy.
+`apps/web/src/proxy.ts` sends a Content Security Policy (CSP) on each HTML page response, also on the 404 page. `buildCsp` in `apps/web/src/lib/security/csp.ts` makes the policy.
 
 - Each request gets a new nonce: 16 random bytes from the Web Crypto API, base64 encoded (`createNonce`).
 - The proxy sends the nonce to Next.js in the request headers `x-nonce` and `Content-Security-Policy`. Next.js adds the nonce to its own scripts and styles.
@@ -243,18 +243,35 @@ Policy in production (`<nonce>` is the nonce of the request):
 default-src 'self'; script-src 'self' 'nonce-<nonce>'; style-src 'self' 'nonce-<nonce>'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests
 ```
 
-| Mode                                 | Difference                                                                              |
-| ------------------------------------ | --------------------------------------------------------------------------------------- |
-| Development (`NODE_ENV=development`) | `script-src` also has `'unsafe-eval'` (React needs it). No `upgrade-insecure-requests`. |
-| Production                           | No `'unsafe-eval'`. `upgrade-insecure-requests` is added.                               |
+| Mode                                 | Difference                                                                                                                                          |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Development (`NODE_ENV=development`) | `script-src` also has `'unsafe-eval'` (React needs it). `style-src` is `'self' 'unsafe-inline'`, without the nonce. No `upgrade-insecure-requests`. |
+| Production                           | No `'unsafe-eval'` and no `'unsafe-inline'`. `style-src` has the nonce. `upgrade-insecure-requests` is added.                                       |
+
+- Development only: the development server adds `<style>` elements without the nonce (developer tools, `@font-face` of the font). The development policy thus permits inline styles. A nonce in a directive makes the browser ignore `'unsafe-inline'`, so the development `style-src` has no nonce. Production does not change. Any value of `NODE_ENV` other than `development` gives the production policy.
 
 - `script-src` does not have `'strict-dynamic'`. With `'strict-dynamic'`, a script element that page code adds at run time runs without a nonce. Without it, the browser runs only scripts with the nonce and scripts from the app origin (`'self'`). Next.js loads its chunks from `/_next/static`, which `'self'` allows. The v0.0.5 browser check made sure that a script element that is added at run time (inline text or a `data:` URL) does not run.
-- The proxy matcher does not include `/api/*`, `/_next/static/*`, `/_next/image/*`, `/favicon.ico` and prefetch requests (`next-router-prefetch` header, or `purpose: prefetch`). API responses are JSON and get no CSP.
+- The proxy matcher does not include `/api` and `/api/*`, `/_next/static/*`, `/_next/image/*`, `/favicon.ico` and `next/link` prefetch requests (`next-router-prefetch` header). API responses are JSON and get no CSP. A page path that only starts with `api`, for example `/api-docs`, gets the CSP. A `next/link` prefetch returns an RSC payload, not an HTML document.
+- A document request with the header `purpose: prefetch` gets the CSP. A header from the client must not remove the CSP from an HTML response.
 - Next.js can add the nonce only when it renders the page on request. Thus the root layout calls `connection()`, and all pages render on request. A static page would have scripts without the nonce, and the browser would block them.
 - The fonts come from `next/font/google`. Next.js downloads the font files at build time and serves them from the app origin. Thus `font-src 'self'` is sufficient.
 - Output encoding: the pages show data only through React, which escapes text. The code does not use `dangerouslySetInnerHTML`.
-- The v0.0.5 browser check found no CSP violation on the landing, sign-in, sign-up and overview pages.
+- `apps/web/src/app/not-found.tsx` is the 404 page. It uses Tailwind classes only. The default Next.js 404 page has inline styles, which the policy blocks. The project has no `global-error.tsx`: the root layout only calls `connection()` and renders the document, so it does not throw in normal use. If it throws, Next.js shows its default global error page, which has inline styles and shows without styles.
+- The v0.0.5 browser check found no CSP violation on the landing, sign-in, sign-up, overview and 404 pages.
 - `apps/web/tests/unit/csp.test.ts` and `apps/web/tests/unit/proxy.test.ts` cover the policy, the nonce and the matcher.
+
+## Security headers (Implemented, v0.0.5)
+
+`headers()` in `apps/web/next.config.ts` adds these headers to all responses: pages, `/api/v1/*`, `/api/auth/*` (also the error, `404` and `405` responses) and static files.
+
+| Header                   | Value                             |
+| ------------------------ | --------------------------------- |
+| `X-Content-Type-Options` | `nosniff`                         |
+| `Referrer-Policy`        | `strict-origin-when-cross-origin` |
+| `X-Frame-Options`        | `DENY`                            |
+
+- The pages also have `frame-ancestors 'none'` in the CSP. `X-Frame-Options: DENY` also applies to the API responses and to old browsers.
+- `apps/web/tests/unit/next-config.test.ts` covers the configuration. The v0.0.5 browser check confirmed the headers on pages and on API responses.
 
 ## Page sessions (Implemented, v0.0.5)
 
@@ -288,13 +305,14 @@ Server components cannot set cookies. A session refresh in a server component wo
   | `403 SIGNUP_NOT_ALLOWED`                                                              | Registration is not available for this email address.              |
   | `422 USER_ALREADY_EXISTS`, `422 USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL`                | Could not create the account. If you have an account, sign in.     |
   | `400 PASSWORD_TOO_SHORT`, `400 PASSWORD_TOO_LONG`                                     | Use a password with 15 to 128 characters.                          |
-  | `400 INVALID_EMAIL`, `400 VALIDATION_ERROR`                                           | Enter a valid email address.                                       |
+  | `400 INVALID_EMAIL`                                                                   | Enter a valid email address.                                       |
   | `401 INVALID_EMAIL_OR_PASSWORD`                                                       | The email or password is not correct.                              |
   | `403 INVALID_ORIGIN`, `MISSING_OR_NULL_ORIGIN`, `CROSS_SITE_NAVIGATION_LOGIN_BLOCKED` | Reload the page and try again.                                     |
   | `429`                                                                                 | Too many attempts. Try again in N seconds. (`X-Retry-After`)       |
-  | `5xx`, unknown code, body that is not JSON                                            | Something went wrong. Try again.                                   |
+  | `400 VALIDATION_ERROR`, `5xx`, unknown code, body that is not JSON                    | Something went wrong. Try again.                                   |
   | Network error                                                                         | Cannot connect to the server. Check your connection and try again. |
 
+- `VALIDATION_ERROR` means that any part of the request body is not correct. Thus it gets the generic message, not the email message.
 - The duplicate-account message is neutral. The API already tells a listed email that an account exists (refer to "Registration restriction"). The user interface does not add more information.
 - The browser code does not write to `localStorage` or `sessionStorage`. The v0.0.5 browser check confirmed that both stay empty.
 - Client components import only client-safe modules. The v0.0.5 build check found no `DATABASE_URL`, `BETTER_AUTH_SECRET`, Prisma or pino text in `.next/static`.

@@ -10,6 +10,7 @@ This document describes the web user interface of `apps/web`. The security rules
 | `/sign-up` | `src/app/sign-up/page.tsx`   | All             | Registration form (name, email, password). With a valid session: a link to `/app`.     |
 | `/sign-in` | `src/app/sign-in/page.tsx`   | All             | Sign-in form (email, password). With a valid session: a link to `/app`.                |
 | `/app`     | `src/app/(app)/app/page.tsx` | Signed-in users | The name of the user and the workspaces of the user with the role                      |
+| Unknown    | `src/app/not-found.tsx`      | All             | "Page not found" (`404`) and a link to `/`                                             |
 
 - The `(app)` layout (`src/app/(app)/layout.tsx`) checks the session on the server. Without a valid session, it redirects to `/sign-in`. The layout shows the product name, the name of the user and a sign-out button.
 - `src/app/(app)/loading.tsx` shows a loading state. `src/app/(app)/error.tsx` and `src/app/error.tsx` show a generic message and a retry button. They never show the error message. The heading of the error page is its `h1`. The root `error.tsx` is necessary because the `error.tsx` of a segment does not catch errors from the layout of the same segment.
@@ -27,20 +28,22 @@ This document describes the web user interface of `apps/web`. The security rules
 
 - Each field has a label and an `autocomplete` value (`name`, `email`, `new-password`, `current-password`).
 - The sign-up password field has `minLength` 15 and `maxLength` 128 and a hint text. The server is the source of truth for the password length.
+- The sign-up name field has `maxLength` 200. Only the form has this limit. The server and the database have no limit for the name.
 - During a request, the submit button shows a pending text and is disabled. A second submit cannot occur.
-- An error shows in an alert (`role="alert"`) and gets the focus. The fields get `aria-invalid` and `aria-describedby`.
+- An error shows in an alert (`role="alert"`) and gets the focus. The fields get `aria-describedby`, which links them to the alert.
+- The fields get `aria-invalid` only for an error about the field values: `SIGNUP_NOT_ALLOWED`, `USER_ALREADY_EXISTS`, `USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL`, `PASSWORD_TOO_SHORT`, `PASSWORD_TOO_LONG`, `INVALID_EMAIL` and `INVALID_EMAIL_OR_PASSWORD` (`isFieldError` in `src/modules/identity/auth-errors.ts`). Network, rate-limit (`429`), origin, server (`5xx`), `VALIDATION_ERROR` and unknown errors do not mark the fields as not valid.
 - After a successful sign-in or sign-up, the browser goes to `/app` (`router.replace`, then `router.refresh()`). After sign-out, it goes to `/sign-in`.
 
 ## Components (Implemented, v0.0.5)
 
-- `src/components/ui/`: `button`, `input`, `label`, `card` and `alert`. They use the shadcn style (`base-nova` in `components.json`, theme tokens in `src/app/globals.css`) on native HTML elements. Only the pages use them.
+- `src/components/ui/`: `button` (variants `default` and `outline`), `input`, `label`, `card` (without a footer) and `alert` (variant `destructive`). They use the shadcn style (`base-nova` in `components.json`, theme tokens in `src/app/globals.css`) on native HTML elements. They contain only the parts that the pages use.
 - `src/components/auth/`: the sign-in and sign-up forms.
 - `src/components/app/`: `SessionKeepAlive` and `SignOutButton`.
 - The only new dependency is `class-variance-authority` 0.7.1 (button and alert variants).
 
 ## Accessibility and layout (Implemented, v0.0.5)
 
-- Each page has one `h1`. `<html lang="en">` is set.
+- Each page has one `h1`, also the 404 page and the error page. `<html lang="en">` is set.
 - Focus rings are visible. They use the solid `--ring` colour (light: `oklch(0.556 0 0)`, dark: `oklch(0.708 0 0)`). The contrast to the background is 4.73:1 in light mode and 6.91:1 in dark mode (minimum 3:1). Sign-in works with the keyboard only (Tab and Enter).
 - The pages have no horizontal scroll at a width of 320 px.
 - The v0.0.5 browser check (Playwright, production build, test database) covered these points. Playwright is not in the repository. The E2E tests come in v0.0.6.
