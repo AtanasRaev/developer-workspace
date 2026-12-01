@@ -2,6 +2,7 @@ import { WorkspaceDetail, WorkspaceIdParams } from "@devws/contracts";
 import { apiHandler } from "@/lib/api/handler";
 import { requireWorkspaceMember } from "@/modules/workspaces/authorization";
 import { getWorkspaceDetail } from "@/modules/workspaces/queries";
+import { getOnlyRouteHandlers } from "@/lib/api/fallback";
 
 export const GET = apiHandler({
   route: "/api/v1/workspaces/[id]",
@@ -14,3 +15,8 @@ export const GET = apiHandler({
     return { data: await getWorkspaceDetail(access) };
   },
 });
+
+// OPTIONS gets 204 and other methods get 405 METHOD_NOT_ALLOWED, with `Allow: GET, HEAD,
+// OPTIONS`, before any session check or database use.
+export const { OPTIONS, POST, PUT, PATCH, DELETE } =
+  getOnlyRouteHandlers("/api/v1/workspaces/[id]");

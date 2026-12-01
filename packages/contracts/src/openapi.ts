@@ -121,6 +121,8 @@ export function buildOpenApiDocument() {
     info: {
       title: "Developer Workspace API",
       version: "v1",
+      description:
+        "Each path supports only the operations in this document, and also `HEAD` and `OPTIONS`. Another method gives `405` with `error.code` `METHOD_NOT_ALLOWED` and the `Allow` header. A path that is not in this document gives `404` with `error.code` `NOT_FOUND`. Both responses use `ErrorResponse` and have the `x-request-id` header.",
     },
     paths: {
       "/api/v1/health": {

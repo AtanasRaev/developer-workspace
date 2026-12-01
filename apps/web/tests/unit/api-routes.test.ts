@@ -66,10 +66,19 @@ describe("route modules", () => {
     "@/app/api/v1/openapi.json/route",
   ];
 
-  it.each(routes)("%s exports only GET", async (path) => {
+  it.each(routes)("%s exports GET, OPTIONS and the 405 handlers only", async (path) => {
     const routeModule = (await import(/* @vite-ignore */ path)) as Record<string, unknown>;
-    expect(Object.keys(routeModule)).toEqual(["GET"]);
-    expect(typeof routeModule.GET).toBe("function");
+    expect(Object.keys(routeModule).sort()).toEqual([
+      "DELETE",
+      "GET",
+      "OPTIONS",
+      "PATCH",
+      "POST",
+      "PUT",
+    ]);
+    for (const handler of Object.values(routeModule)) {
+      expect(typeof handler).toBe("function");
+    }
   });
 });
 

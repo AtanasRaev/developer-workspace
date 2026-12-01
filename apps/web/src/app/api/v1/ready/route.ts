@@ -4,6 +4,7 @@ import { apiHandler } from "@/lib/api/handler";
 import { getDb } from "@/lib/db";
 import { getLogger, reduceLogArg } from "@/lib/logger";
 import { checkReadiness } from "@/lib/readiness";
+import { getOnlyRouteHandlers } from "@/lib/api/fallback";
 
 // Readiness: the database answers a bounded query. A failure gives a generic 503.
 export const GET = apiHandler({
@@ -27,3 +28,7 @@ export const GET = apiHandler({
     return { data: { status: "ready" } };
   },
 });
+
+// OPTIONS gets 204 and other methods get 405 METHOD_NOT_ALLOWED, with `Allow: GET, HEAD,
+// OPTIONS`, before any session check or database use.
+export const { OPTIONS, POST, PUT, PATCH, DELETE } = getOnlyRouteHandlers("/api/v1/ready");

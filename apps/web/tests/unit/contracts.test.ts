@@ -9,19 +9,20 @@ import {
 import { describe, expect, it } from "vitest";
 
 describe("error codes", () => {
-  it("has the 9 codes of the plan with their HTTP status", () => {
+  it("has the 9 codes of the plan and METHOD_NOT_ALLOWED, with their HTTP status", () => {
     expect(ERROR_STATUS).toEqual({
       VALIDATION_ERROR: 400,
       UNAUTHENTICATED: 401,
       FORBIDDEN: 403,
       WORKSPACE_NOT_FOUND: 404,
       NOT_FOUND: 404,
+      METHOD_NOT_ALLOWED: 405,
       CONFLICT: 409,
       RATE_LIMITED: 429,
       INTERNAL_ERROR: 500,
       SERVICE_UNAVAILABLE: 503,
     });
-    expect(ErrorCode.options).toHaveLength(9);
+    expect(ErrorCode.options).toHaveLength(10);
   });
 
   it("has a fixed message for each code", () => {
@@ -97,6 +98,13 @@ describe("buildOpenApiDocument", () => {
     for (const operations of Object.values(doc.paths)) {
       expect(Object.keys(operations)).toEqual(["get"]);
     }
+  });
+
+  it("describes the 404 and 405 answers and lists METHOD_NOT_ALLOWED as an error code", () => {
+    expect(doc.info.description).toContain("METHOD_NOT_ALLOWED");
+    expect(doc.info.description).toContain("NOT_FOUND");
+    const errorCode = doc.components.schemas.ErrorCode as { enum: string[] };
+    expect(errorCode.enum).toContain("METHOD_NOT_ALLOWED");
   });
 
   it("resolves every $ref to a component schema", () => {
