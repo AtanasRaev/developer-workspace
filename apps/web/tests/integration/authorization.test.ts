@@ -130,6 +130,61 @@ describe("requireAuth: sessions", () => {
   });
 });
 
+describe("requireAuth: refresh option", () => {
+  const DAY_MS = 24 * 60 * 60 * 1000;
+
+  /** Signs in and moves the session so that updateAge (1 day) has passed. Returns the session ID. */
+  async function staleSession(): Promise<{ cookie: string; sessionId: string; expiresAt: Date }> {
+    const user = await createSignedInUser(db, "owner@example.com");
+    const session = await db.session.findFirstOrThrow({
+      where: { userId: user.userId },
+      orderBy: { createdAt: "desc" },
+    });
+    const expiresAt = new Date(Date.now() + 5 * DAY_MS);
+    await db.session.update({ where: { id: session.id }, data: { expiresAt } });
+    return { cookie: user.cookie, sessionId: session.id, expiresAt };
+  }
+
+  it("does not refresh a session after updateAge with refresh: false", async () => {
+    const stale = await staleSession();
+    const responseHeaders = new Headers();
+    const principal = await requireAuth(cookieHeaders(stale.cookie), {
+      responseHeaders,
+      refresh: false,
+    });
+    expect(principal.sessionId).toBe(stale.sessionId);
+    expect(responseHeaders.getSetCookie()).toEqual([]);
+    const row = await db.session.findUniqueOrThrow({ where: { id: stale.sessionId } });
+    expect(row.expiresAt.getTime()).toBe(stale.expiresAt.getTime());
+  });
+
+  it("refreshes the same session by default", async () => {
+    const stale = await staleSession();
+    const responseHeaders = new Headers();
+    await requireAuth(cookieHeaders(stale.cookie), { responseHeaders });
+    const cookie = responseHeaders.getSetCookie().find((c) => c.startsWith(`${SESSION_COOKIE}=`));
+    expect(cookie).toMatch(/Max-Age=604800/);
+    const row = await db.session.findUniqueOrThrow({ where: { id: stale.sessionId } });
+    expect(row.expiresAt.getTime()).toBeGreaterThan(stale.expiresAt.getTime() + DAY_MS);
+  });
+
+  it("still rejects an expired session with refresh: false", async () => {
+    const user = await createSignedInUser(db, "owner@example.com");
+    await db.session.updateMany({ data: { expiresAt: new Date(Date.now() - 60_000) } });
+    await expectApiError(
+      requireAuth(cookieHeaders(user.cookie), { refresh: false }),
+      "UNAUTHENTICATED",
+    );
+  });
+
+  it("still repairs an incomplete personal setup with refresh: false", async () => {
+    const user = await createSignedInUser(db, "owner@example.com");
+    await db.userPreferences.deleteMany({ where: { userId: user.userId } });
+    await requireAuth(cookieHeaders(user.cookie), { refresh: false });
+    expect(await db.userPreferences.count({ where: { userId: user.userId } })).toBe(1);
+  });
+});
+
 describe("requireAuth: personal workspace repair", () => {
   it("does not run a transaction when the setup is complete", async () => {
     const user = await createSignedInUser(db, "owner@example.com");

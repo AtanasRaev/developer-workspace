@@ -20,6 +20,12 @@ export interface RequireAuthOptions {
   responseHeaders?: Headers;
   auth?: Auth;
   db?: PrismaClient;
+  /**
+   * `false` reads the session without a refresh (no database write, no `set-cookie`).
+   * Server components use `false`, because they cannot set cookies: a refresh would extend the
+   * database session but drop its cookie. The default is `true`.
+   */
+  refresh?: boolean;
 }
 
 /** The checked access of a principal to one workspace. Use its `workspaceId` for queries. */
@@ -59,6 +65,7 @@ function copySetCookies(source: unknown, target: Headers | undefined): void {
  *
  * - The session is checked on the server by Better Auth (database read, no cookie cache).
  * - A refreshed or cleared session cookie is copied to `options.responseHeaders`.
+ * - With `refresh: false`, the session is not refreshed.
  * - If the personal workspace setup is not complete, the idempotent bootstrap repairs it.
  *   If the repair fails, the error is thrown (fail closed, 500).
  * - Errors other than a 401 from Better Auth are thrown (500).
@@ -69,7 +76,11 @@ export async function requireAuth(
 ): Promise<Principal> {
   const auth = options.auth ?? getAuth();
   const result = await auth.api
-    .getSession({ headers, returnHeaders: true })
+    .getSession({
+      headers,
+      returnHeaders: true,
+      ...(options.refresh === false ? { query: { disableRefresh: true } } : {}),
+    })
     .catch((error: unknown) => {
       if (isBetterCallApiError(error)) {
         copySetCookies(error[API_ERROR_HEADERS], options.responseHeaders);
