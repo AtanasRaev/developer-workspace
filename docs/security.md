@@ -207,6 +207,26 @@ Rule: logs contain only fixed messages, fixed event names, status numbers, durat
 
 **Limit:** a Better Auth upgrade can add or change messages. Changed messages are written as `Unlisted log message` until the list is updated.
 
+### Server component errors (Implemented, v0.0.5)
+
+Next.js writes an error that a server component throws to stderr. That output contains the error message, the `cause` chain and the stack. A database error message can contain the database host. Thus:
+
+- `toPageFailure` and `withPageErrors` in `apps/web/src/lib/page-errors.ts` catch the errors of the page data loading: the session read in `readPageSession`, and `getMe` and `listWorkspacesForUser` in the `(app)` layout and the overview.
+- They log `page.unhandled_error` with `error: { name, code }` only. Then they throw a new error with the fixed message `Page request failed` and no `cause`.
+- They throw the Next.js control-flow errors (`redirect()`, `notFound()`, dynamic rendering signals) again without a change (`unstable_rethrow`).
+- `apps/web/tests/unit/page-errors.test.ts` and `apps/web/tests/integration/page-session.test.ts` cover this.
+
+**Limit:** Next.js still writes its own line for the new error. The v0.0.5 browser check (database not available) shows this output:
+
+```
+⨯ Error: Page request failed
+    at d (.next/server/chunks/ssr/<chunk>.js:1:50992)
+    at k (.next/server/chunks/ssr/<chunk>.js:1:51395) {
+  digest: '<number>'
+```
+
+The line has the fixed message, two stack frames of the compiled framework code and a digest. It has no database host, no database message and no `cause`.
+
 **Limit:** the router of Next.js can log text from a request target that is not valid, before the route handler runs. An example is `TypeError: Invalid URL` with `input: 'http://[ANYTEXT]/...'`. This can occur on all paths, not only on auth paths. The text comes from the request of the attacker. Thus it does not contain secrets of users. But an attacker can add text to the log. v0.0.4 examined this again: no change. Next.js writes this text through the console before application code runs, so the pino logger cannot filter it.
 
 ## Content Security Policy (Implemented, v0.0.5)
@@ -220,7 +240,7 @@ Rule: logs contain only fixed messages, fixed event names, status numbers, durat
 Policy in production (`<nonce>` is the nonce of the request):
 
 ```
-default-src 'self'; script-src 'self' 'nonce-<nonce>' 'strict-dynamic'; style-src 'self' 'nonce-<nonce>'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests
+default-src 'self'; script-src 'self' 'nonce-<nonce>'; style-src 'self' 'nonce-<nonce>'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests
 ```
 
 | Mode                                 | Difference                                                                              |
@@ -228,6 +248,7 @@ default-src 'self'; script-src 'self' 'nonce-<nonce>' 'strict-dynamic'; style-sr
 | Development (`NODE_ENV=development`) | `script-src` also has `'unsafe-eval'` (React needs it). No `upgrade-insecure-requests`. |
 | Production                           | No `'unsafe-eval'`. `upgrade-insecure-requests` is added.                               |
 
+- `script-src` does not have `'strict-dynamic'`. With `'strict-dynamic'`, a script element that page code adds at run time runs without a nonce. Without it, the browser runs only scripts with the nonce and scripts from the app origin (`'self'`). Next.js loads its chunks from `/_next/static`, which `'self'` allows. The v0.0.5 browser check made sure that a script element that is added at run time (inline text or a `data:` URL) does not run.
 - The proxy matcher does not include `/api/*`, `/_next/static/*`, `/_next/image/*`, `/favicon.ico` and prefetch requests (`next-router-prefetch` header, or `purpose: prefetch`). API responses are JSON and get no CSP.
 - Next.js can add the nonce only when it renders the page on request. Thus the root layout calls `connection()`, and all pages render on request. A static page would have scripts without the nonce, and the browser would block them.
 - The fonts come from `next/font/google`. Next.js downloads the font files at build time and serves them from the app origin. Thus `font-src 'self'` is sufficient.
@@ -240,8 +261,8 @@ default-src 'self'; script-src 'self' 'nonce-<nonce>' 'strict-dynamic'; style-sr
 Server components cannot set cookies. A session refresh in a server component would extend the session in the database, but the browser would not get the new cookie. Thus:
 
 - Server components read the session through `getPageSession` and `requirePageSession` in `apps/web/src/lib/page-session.ts`. These functions call `requireAuth(headers, { refresh: false })`. Better Auth then reads the session without a refresh (`disableRefresh`). The personal workspace repair still runs.
-- `getPageSession` returns `null` when there is no valid session. `requirePageSession` redirects to `/sign-in`. Other errors go to the error page (`500`).
-- The `(app)` layout (`apps/web/src/app/(app)/layout.tsx`) has the component `SessionKeepAlive`. It sends one `GET /api/v1/me` request after the page loads. This route refreshes the session when `updateAge` has passed and sends the new cookie. A `401` response sends the browser to `/sign-in`.
+- `getPageSession` returns `null` when there is no valid session. `requirePageSession` redirects to `/sign-in`. Other errors go to the error page (`500`). The log has only the class name and the code of the error (refer to "Server component errors").
+- The `(app)` layout (`apps/web/src/app/(app)/layout.tsx`) has the component `SessionKeepAlive`. It sends one `GET /api/v1/me` request after the page loads and reads the response body to its end, so that the request finishes. This route refreshes the session when `updateAge` has passed and sends the new cookie. A `401` response sends the browser to `/sign-in`.
 - The project does not use the Better Auth plugin `nextCookies`. On a full page load (a document request without the `RSC` header), this plugin lets Better Auth extend the session in the database. It then cannot set the cookie, and it ignores the error. The database expiry and the cookie expiry would then be different.
 - `apps/web/tests/integration/authorization.test.ts` makes sure that `refresh: false` does not change `expiresAt` and gives no `set-cookie` header. `apps/web/tests/integration/page-session.test.ts` makes sure that `readPageSession` does not change `expiresAt`, and that it returns `null` for a missing, changed, expired or deleted session.
 

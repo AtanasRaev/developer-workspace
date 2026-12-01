@@ -12,7 +12,7 @@ This document describes the web user interface of `apps/web`. The security rules
 | `/app`     | `src/app/(app)/app/page.tsx` | Signed-in users | The name of the user and the workspaces of the user with the role                      |
 
 - The `(app)` layout (`src/app/(app)/layout.tsx`) checks the session on the server. Without a valid session, it redirects to `/sign-in`. The layout shows the product name, the name of the user and a sign-out button.
-- `src/app/(app)/loading.tsx` shows a loading state. `src/app/(app)/error.tsx` and `src/app/error.tsx` show a generic message and a retry button. They never show the error message. The root `error.tsx` is necessary because the `error.tsx` of a segment does not catch errors from the layout of the same segment.
+- `src/app/(app)/loading.tsx` shows a loading state. `src/app/(app)/error.tsx` and `src/app/error.tsx` show a generic message and a retry button. They never show the error message. The heading of the error page is its `h1`. The root `error.tsx` is necessary because the `error.tsx` of a segment does not catch errors from the layout of the same segment.
 - The overview shows the first 20 workspaces. When more workspaces exist, it shows "More workspaces exist."
 - There is no dashboard, no chart and no v0.1 navigation.
 
@@ -20,7 +20,7 @@ This document describes the web user interface of `apps/web`. The security rules
 
 - Server components call the module functions directly: `getMe` (`src/modules/identity/me.ts`) and `listWorkspacesForUser` (`src/modules/workspaces/queries.ts`). The `/api/v1` routes use the same functions. Thus the user interface does not duplicate business logic (`AGENTS.md`: "Do not duplicate business logic between clients").
 - A server-side request to `/api/v1` is not used. It would need the cookie and an absolute URL, and it would refresh the session without a way to send the new cookie to the browser.
-- In the browser, the user interface uses the REST API like other clients: `SessionKeepAlive` sends `GET /api/v1/me` (refer to "Page sessions" in [docs/security.md](security.md)).
+- In the browser, the user interface uses the REST API like other clients: `SessionKeepAlive` sends `GET /api/v1/me` and reads the response body to its end, so that the request finishes (refer to "Page sessions" in [docs/security.md](security.md)).
 - The forms call the Better Auth endpoints under `/api/auth` with plain `fetch`.
 
 ## Forms (Implemented, v0.0.5)
@@ -41,13 +41,15 @@ This document describes the web user interface of `apps/web`. The security rules
 ## Accessibility and layout (Implemented, v0.0.5)
 
 - Each page has one `h1`. `<html lang="en">` is set.
-- Focus rings are visible. Sign-in works with the keyboard only (Tab and Enter).
+- Focus rings are visible. They use the solid `--ring` colour (light: `oklch(0.556 0 0)`, dark: `oklch(0.708 0 0)`). The contrast to the background is 4.73:1 in light mode and 6.91:1 in dark mode (minimum 3:1). Sign-in works with the keyboard only (Tab and Enter).
 - The pages have no horizontal scroll at a width of 320 px.
 - The v0.0.5 browser check (Playwright, production build, test database) covered these points. Playwright is not in the repository. The E2E tests come in v0.0.6.
 
 ## Logs (Implemented, v0.0.5)
 
 Server components run outside the `/api/v1` handler and outside a request context. Their log lines have no `requestId`.
+
+An unexpected error in the page data loading is logged as `page.unhandled_error` with `error: { name, code }` only. The page then throws a generic error (`Page request failed`) and the error page shows. Refer to "Server component errors" in [docs/security.md](security.md).
 
 ## Deviations from the plan
 
