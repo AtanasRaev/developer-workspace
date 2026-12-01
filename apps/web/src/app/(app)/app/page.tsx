@@ -18,17 +18,19 @@ export default async function OverviewPage() {
     Promise.all([getMe(principal), listWorkspacesForUser(principal, { limit: 20 })]),
   );
   return (
-    <main className="grid gap-6">
+    <main className="grid grid-cols-[minmax(0,1fr)] gap-6">
       <div className="grid gap-1">
-        <h1 className="text-2xl font-semibold tracking-tight">Welcome, {me.user.name}</h1>
+        <h1 className="text-2xl font-semibold tracking-tight wrap-anywhere">
+          Welcome, {me.user.name}
+        </h1>
         <p className="text-sm text-muted-foreground">Your workspaces</p>
       </div>
-      <ul className="grid gap-3" aria-label="Workspaces">
+      <ul className="grid grid-cols-[minmax(0,1fr)] gap-3" aria-label="Workspaces">
         {workspaces.items.map((workspace) => (
           <li key={workspace.id}>
             <Card>
               <CardHeader>
-                <CardTitle className="break-words">{workspace.name}</CardTitle>
+                <CardTitle className="wrap-anywhere">{workspace.name}</CardTitle>
                 <CardDescription>{TYPE_LABELS[workspace.type]} workspace</CardDescription>
               </CardHeader>
               <CardContent>
