@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import "./globals.css";
 import { Geist } from "next/font/google";
+import { connection } from "next/server";
 import { cn } from "@/lib/utils";
 
 const geist = Geist({ subsets: ["latin"], variable: "--font-sans" });
@@ -11,7 +12,13 @@ export const metadata: Metadata = {
   description: "Projects, time tracking and development activity in one workspace.",
 };
 
-export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
+/**
+ * Every page renders on request. `proxy.ts` sends a Content Security Policy with a new nonce for
+ * each request, and Next.js can add the nonce to its scripts only during dynamic rendering. A
+ * static page would have scripts without the nonce, and the browser would block them.
+ */
+export default async function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
+  await connection();
   return (
     <html lang="en" className={cn("font-sans", geist.variable)}>
       <body className="min-h-dvh antialiased">{children}</body>
