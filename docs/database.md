@@ -4,14 +4,14 @@ This document describes the database setup, the schema, the conventions and the 
 
 ## Connection (Implemented, v0.0.2)
 
-| Item          | Value                                                                                                       |
-| ------------- | ----------------------------------------------------------------------------------------------------------- |
-| Database      | PostgreSQL. Neon is the host. The application does not depend on Neon.                                      |
-| ORM           | Prisma 7.10.1 (`prisma-client` generator, output in `apps/web/src/generated/prisma`, not in Git)            |
-| Driver        | `@prisma/adapter-pg` with `pg`. This is a standard PostgreSQL driver, so self-hosted PostgreSQL also works. |
-| Configuration | `apps/web/prisma.config.ts`                                                                                 |
-| Client        | `getDb()` in `apps/web/src/lib/db.ts`. One client per server instance. The client is made on first use.     |
-| Pool          | `pg` pool with `connectionTimeoutMillis: 5000` (`CONNECTION_TIMEOUT_MS`, from v0.0.4)                       |
+| Item          | Value                                                                                                                                 |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Database      | PostgreSQL. Neon is the host. The application does not depend on Neon.                                                                |
+| ORM           | Prisma 7.10.1 (`prisma-client` generator, output in `apps/web/src/generated/prisma`, not in Git)                                      |
+| Driver        | `@prisma/adapter-pg` with `pg`. This is a standard PostgreSQL driver, so self-hosted PostgreSQL also works.                           |
+| Configuration | `apps/web/prisma.config.ts`                                                                                                           |
+| Client        | `getDb()` in `apps/web/src/lib/db.ts`. One client per server instance. The client is made on first use.                               |
+| Pool          | `pg` pool with `connectionTimeoutMillis: 5000` (`CONNECTION_TIMEOUT_MS`) and `query_timeout: 10000` (`QUERY_TIMEOUT_MS`), from v0.0.4 |
 
 Prisma 7 does not use `url` or `directUrl` in `schema.prisma`. The connection URLs are set as follows:
 
@@ -26,6 +26,8 @@ Prisma 7 does not use `url` or `directUrl` in `schema.prisma`. The connection UR
 The server validates `DATABASE_URL` when `getDb()` runs for the first time (`apps/web/src/lib/env/server.ts`). `prisma generate` and `next build` do not need database variables.
 
 The pool stops the attempt to open a new connection after 5000 ms. Without this limit, `pg` waits without end when the database cannot be reached, and requests wait in the pool. `/api/v1/ready` has its own limit of 2000 ms (see [docs/api.md](api.md)).
+
+`pg` stops the wait for the result of one query after 10000 ms (`query_timeout`). Without this limit, a database that accepts connections but does not answer keeps each caller waiting without end. The limit is longer than the readiness limit, so `/api/v1/ready` gives its own `503` first. It is a client limit only: `pg` returns an error to the caller, but the database server can continue to run the query, and the connection can stay busy until the server answers. The project does not set a server `statement_timeout`.
 
 ## Environments (Implemented, v0.0.2)
 

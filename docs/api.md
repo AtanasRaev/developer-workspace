@@ -107,8 +107,9 @@ Thus a caller without a session gets `401` also when the parameters are not vali
 
 - Better Auth checks the session on the server (`auth.api.getSession`). There is no session cookie cache, so each check reads the database. Sign-out and expiry have an effect immediately.
 - When Better Auth refreshes the session (see "Sessions" in [docs/security.md](security.md)), the handler adds the new `set-cookie` header to the `/api/v1` response. Thus the cookie expiry and the database expiry stay the same.
-- When the session is expired or not valid, Better Auth clears the session cookie. The handler adds this `set-cookie` header to the `401` response too.
-- A missing session or a `401` from Better Auth gives `401 UNAUTHENTICATED`. All other errors give `500 INTERNAL_ERROR`.
+- When the session is expired, or Better Auth cannot refresh the session (for example, the session is deleted during the refresh), Better Auth clears the session cookie. The handler adds this `set-cookie` header to the `401` response too.
+- A changed (tampered) or unknown session cookie gives `401` without a `set-cookie` header. Better Auth does not clear the cookie in this case.
+- A missing session or a `401` error from Better Auth gives `401 UNAUTHENTICATED`. All other errors give `500 INTERNAL_ERROR`. The integration tests cover the `401` error path of Better Auth (`apps/web/tests/integration/api-v1.test.ts`).
 - When the database is not available, a request with a session cookie gets `500` (the session read fails), not `503`. Only `/api/v1/ready` returns `503`.
 
 **Personal workspace repair:** after the session check, `requireAuth` checks with one read-only query if the personal setup of the user is complete (`hasCompletePersonalSetup`). When a record is missing, it runs the idempotent bootstrap (`ensurePersonalWorkspace`). When the repair fails, the request fails with `500` (fail closed). Refer to [docs/database.md](database.md).
@@ -139,6 +140,11 @@ Thus a caller without a session gets `401` also when the parameters are not vali
 - A `limit` that is not valid, and a cursor that the server did not make, give `400 VALIDATION_ERROR`. The details do not contain the cursor value.
 - The server ignores other query parameters.
 
+## Query parameters (Implemented, v0.0.4)
+
+- Each query parameter can occur one time only. A key that occurs two or more times gives `400 VALIDATION_ERROR` with the detail code `duplicate_parameter`. Example: `?limit=5&limit=500`.
+- The detail `path` contains the key when the key has only letters, digits and `_` (maximum 64 characters). For other keys, the `path` is empty. The details never contain a parameter value.
+
 ## Request ID (Implemented, v0.0.4)
 
 - The server accepts an incoming `x-request-id` header only when its value is a UUID. It changes the value to lower case.
@@ -161,12 +167,17 @@ Each response from the `/api/v1` handler has `Cache-Control: no-store`. The `/ap
 - `/api/v1/health` returns `200` when the database is not available.
 - The readiness check stops after 2000 ms. A database that does not answer cannot stop the request for a longer time.
 - The connection pool stops a new connection after 5000 ms (`connectionTimeoutMillis`, `CONNECTION_TIMEOUT_MS` in `apps/web/src/lib/db.ts`). Thus requests do not wait in the pool without a limit when the database cannot be reached.
+- pg stops the wait for a query result after 10000 ms (`query_timeout`, `QUERY_TIMEOUT_MS`). This limit is longer than the readiness timeout. Refer to [docs/database.md](database.md).
 - A missing or invalid `DATABASE_URL` also gives `503`.
 - The `503` body is the generic error envelope. It does not contain the database name, the host, credentials or the error message. The log line has the error class name and the safe code only.
 
 ## OpenAPI document (Implemented, v0.0.4)
 
 `GET /api/v1/openapi.json` returns an OpenAPI 3.1 document. `buildOpenApiDocument()` in `@devws/contracts` makes it from the same Zod schemas that the handler uses. It uses the native Zod 4 function `z.toJSONSchema` (target `draft-2020-12`). The paths map is written in `packages/contracts/src/openapi.ts`. The project has no other OpenAPI dependency.
+
+- The security scheme `sessionCookie` is the Better Auth session cookie `better-auth.session_token` (with the `__Secure-` prefix when `BETTER_AUTH_URL` uses HTTPS). `/api/v1/me`, `/api/v1/workspaces` and `/api/v1/workspaces/{id}` use it.
+- Each response has the header `x-request-id`. Each operation has a `500` response.
+- The response schemas do not forbid unknown keys (no `additionalProperties: false`). A later version can add fields to a response. A client must ignore fields that it does not know.
 
 ## Contracts package (Implemented, v0.0.4)
 
@@ -178,14 +189,14 @@ Each response from the `/api/v1` handler has `Cache-Control: no-store`. The `/ap
 
 ## Responses that do not come from the handler (Implemented, v0.0.4)
 
-Next.js answers some requests before the `/api/v1` handler runs. These responses do not have `x-request-id` or `Cache-Control: no-store`, and they do not use the error envelope:
+Next.js answers some requests before the `/api/v1` handler runs, or without it. The `405`, `OPTIONS` and unknown-path responses do not have `x-request-id` or `Cache-Control: no-store`, and they do not use the error envelope:
 
-| Request                                       | Response from Next.js                           |
-| --------------------------------------------- | ----------------------------------------------- |
-| Unknown path under `/api/v1`                  | The Next.js not-found page (`404`, HTML)        |
-| Method other than `GET`, `HEAD` and `OPTIONS` | `405 Method Not Allowed`                        |
-| `OPTIONS`                                     | Automatic response with `Allow`                 |
-| `HEAD`                                        | Next.js runs the `GET` handler without the body |
+| Request                                       | Response from Next.js                                                                                            |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Unknown path under `/api/v1`                  | The Next.js not-found page (`404`, HTML)                                                                         |
+| Method other than `GET`, `HEAD` and `OPTIONS` | `405 Method Not Allowed`                                                                                         |
+| `OPTIONS`                                     | Automatic response with `Allow`                                                                                  |
+| `HEAD`                                        | Next.js runs the `GET` handler and sends no body. The response has `x-request-id` and `Cache-Control: no-store`. |
 
 The project does not add a catch-all route for these cases, because the plan does not require one.
 

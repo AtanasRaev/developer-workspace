@@ -77,16 +77,17 @@ The trusted origin is `BETTER_AUTH_URL` (`trustedOrigins`). The configuration se
 
 Better Auth checks `POST` requests. It does not check `GET`, `HEAD` or `OPTIONS` requests.
 
-| Request                                                                                          | Result                                    |
-| ------------------------------------------------------------------------------------------------ | ----------------------------------------- |
-| With a cookie, `Origin` is not trusted                                                           | `403 INVALID_ORIGIN`                      |
-| With a cookie, no `Origin` (and no `Referer`), or `Origin: null`                                 | `403 MISSING_OR_NULL_ORIGIN`              |
-| Sign-in or sign-up without a cookie, `Origin` is not trusted                                     | `403 INVALID_ORIGIN`                      |
-| Sign-in or sign-up without a cookie, `Sec-Fetch-Site: cross-site` and `Sec-Fetch-Mode: navigate` | `403 CROSS_SITE_NAVIGATION_LOGIN_BLOCKED` |
-| Without a cookie and without `Origin`, `Referer` and `Sec-Fetch-*` headers                       | Permitted (non-browser client)            |
-| `callbackURL` that is not on the trusted origin                                                  | `403 INVALID_CALLBACK_URL`                |
+| Request                                                                                                                               | Result                                    |
+| ------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| With a cookie, `Origin` is not trusted                                                                                                | `403 INVALID_ORIGIN`                      |
+| With a cookie, no `Origin` (and no `Referer`), or `Origin: null`                                                                      | `403 MISSING_OR_NULL_ORIGIN`              |
+| Sign-in or sign-up without a cookie, `Origin` is not trusted                                                                          | `403 INVALID_ORIGIN`                      |
+| Sign-in or sign-up without a cookie, `Sec-Fetch-Site: cross-site` and `Sec-Fetch-Mode: navigate`                                      | `403 CROSS_SITE_NAVIGATION_LOGIN_BLOCKED` |
+| Sign-in or sign-up without a cookie, without `Origin` and `Referer`, with a `Sec-Fetch-*` header (for example `Sec-Fetch-Mode: cors`) | `403 MISSING_OR_NULL_ORIGIN`              |
+| Without a cookie and without `Origin`, `Referer` and `Sec-Fetch-*` headers                                                            | Permitted (non-browser client)            |
+| `callbackURL` that is not on the trusted origin                                                                                       | `403 INVALID_CALLBACK_URL`                |
 
-The integration tests cover all rows except the `Sec-Fetch-*` row (`apps/web/tests/integration/auth-origin.test.ts`).
+The integration tests cover all rows except the two `Sec-Fetch-*` rows (`apps/web/tests/integration/auth-origin.test.ts`). The independent v0.0.4 verification saw the `Sec-Fetch-Mode: cors` row against `next start`: the Node.js `fetch` function sends this header. The rule is in `validateFormCsrf` of Better Auth 1.7.25 (`api/middlewares/origin-check.mjs`).
 
 ## Registration restriction (Implemented, v0.0.3)
 
@@ -177,7 +178,7 @@ Rule: logs contain only fixed messages, fixed event names, status numbers, durat
 - Each line has `level`, `time` and `msg`. It has no process ID and no host name. In a request, each line also has `requestId` and, after authentication, `userId`.
 - `userId` is the opaque user UUID. The user decided to permit it in request logs, so that the logs of one request can be traced. Emails and names are never logged.
 - The `/api/v1` handler writes one line per request: `event: "api.request"`, `method`, `route` (the route pattern, for example `/api/v1/workspaces/[id]`, never the URL with the query), `status` and `durationMs`.
-- Errors: for each error, the log has only `error: { name, code }` (`reduceLogArg`). The log never contains an error message, a stack or an `err` key. A hook in the logger reduces each `Error` argument in the same way. This rule applies to all errors, also to unknown errors (`event: "api.unhandled_error"`). The plan said "logged with stack". The implementation does not log the stack, because a message or a stack can contain values, hosts or SQL (v0.0.3 rule).
+- Errors: for each error, the log has only `error: { name, code }` (`reduceLogArg`). The log never contains an error message, a stack or an `err` key. A hook in the logger reduces each `Error` argument in the same way. The logger also reduces each value under the keys `err` and `error` (pino `serializers`). Thus a later call such as `getLogger().error({ err })` cannot write a message, a stack, a body or headers. This rule applies to all errors, also to unknown errors (`event: "api.unhandled_error"`). The plan said "logged with stack". The implementation does not log the stack, because a message or a stack can contain values, hosts or SQL (v0.0.3 rule).
 - Redaction: pino replaces these keys with `[Redacted]` (`REDACT_PATHS`): `authorization`, `cookie`, `set-cookie`, `password`, `token`, `secret`, and the same keys one level deep. This is a second layer only. The code does not log headers, bodies, passwords, tokens, cookies or secrets.
 - `apps/web/tests/unit/logger.test.ts` checks the redaction and the error reduction. `apps/web/tests/integration/api-logging.test.ts` and `apps/web/tests/integration/auth-logging.test.ts` parse the JSON lines. They make sure that the lines contain no password, email, name, session token, cookie value, secret, IP address, error message or stack, also when errors are forced.
 
@@ -190,7 +191,7 @@ Rule: logs contain only fixed messages, fixed event names, status numbers, durat
 - Unexpected errors (for example a database error): Better Auth throws them out of the handler (`onAPIError: { throw: true }`). The handler logs `Unexpected error` with the class name and the code only. The response is `500` with the fixed body `{"code":"INTERNAL_SERVER_ERROR","message":"Internal server error."}`. Better Auth `5xx` responses get the same fixed body.
 - Without `throw: true`, `better-call` (a Better Auth dependency) writes `# SERVER_ERROR` and the full error to the console. An error in the rate limiter went to the Next.js error log with the message and the stack. The handler now stops both.
 - A failed sign-in writes `Invalid password` or `User not found`. The server logs can show the difference between the two cases. The response to the client does not show the difference.
-- A failed personal workspace bootstrap writes one fixed message (`event: "bootstrap_failed"`) with the error code only. In a request, the line also has `requestId` and `userId`.
+- A failed personal workspace bootstrap writes one fixed message (`event: "bootstrap_failed"`) with the error code only. Only the `/api/auth` hooks write this line. That route sets the request ID but not the user ID, so the line has `requestId` and no `userId`.
 - Telemetry is off (`telemetry: { enabled: false }`).
 - From v0.0.4, the `/api/auth` route runs in a request context. Its log lines have the `requestId` of the response.
 - `apps/web/tests/integration/auth-logging.test.ts` captures `console`, `stdout` and `stderr`. It makes sure that a callback URL with a synthetic token, and forced database errors in an endpoint and in the rate limiter, write no token, URL, email, password, error message or stack.
