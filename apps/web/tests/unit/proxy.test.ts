@@ -95,14 +95,21 @@ describe("proxy: matcher", () => {
     expect(unstable_doesMiddlewareMatch({ config, url })).toBe(false);
   });
 
-  it("does not run for next/link prefetch requests (RSC payload)", () => {
-    expect(
-      unstable_doesMiddlewareMatch({
-        config,
-        url: "/app",
-        headers: { "next-router-prefetch": "1" },
-      }),
-    ).toBe(false);
+  it.each(["/app", "/sign-in"])(
+    "runs for next/link prefetch requests (next-router-prefetch) on %s",
+    (url) => {
+      expect(
+        unstable_doesMiddlewareMatch({
+          config,
+          url,
+          headers: { "next-router-prefetch": "1", rsc: "1" },
+        }),
+      ).toBe(true);
+    },
+  );
+
+  it("has no header conditions in the matcher", () => {
+    expect(config.matcher.every((entry) => typeof entry === "string")).toBe(true);
   });
 
   it("runs for a document request with a purpose: prefetch header", () => {

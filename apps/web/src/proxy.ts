@@ -45,13 +45,10 @@ export const config = {
      *   not excluded.
      * - _next/static, _next/image (static files and image optimization)
      * - favicon.ico
-     * and except next/link prefetch requests (`next-router-prefetch`). Those return an RSC
-     * payload, not an HTML document. A document request with a `purpose: prefetch` header still
-     * gets the policy: a client header must not remove the CSP from an HTML response.
+     * The matcher has no header conditions. Thus a header from the client (for example
+     * `next-router-prefetch` or `purpose: prefetch`) cannot remove the CSP from a response.
+     * next/link prefetch requests also get the policy and the optimistic /app check.
      */
-    {
-      source: "/((?!api(?:/|$)|_next/static|_next/image|favicon.ico).*)",
-      missing: [{ type: "header", key: "next-router-prefetch" }],
-    },
+    "/((?!api(?:/|$)|_next/static|_next/image|favicon.ico).*)",
   ],
 };
