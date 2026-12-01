@@ -1,0 +1,51 @@
+import type { Metadata } from "next";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { requirePageSession } from "@/lib/page-session";
+import { getMe } from "@/modules/identity/me";
+import { listWorkspacesForUser } from "@/modules/workspaces/queries";
+
+export const metadata: Metadata = { title: "Overview · Developer Workspace" };
+
+const ROLE_LABELS = { OWNER: "Owner", ADMIN: "Admin", MEMBER: "Member", VIEWER: "Viewer" } as const;
+const TYPE_LABELS = { PERSONAL: "Personal", TEAM: "Team" } as const;
+
+/** The overview: the user name and the workspaces with the role of the user. */
+export default async function OverviewPage() {
+  // The page checks the session itself: Next.js can render a page and its layout in parallel.
+  const principal = await requirePageSession();
+  const [me, workspaces] = await Promise.all([
+    getMe(principal),
+    listWorkspacesForUser(principal, { limit: 20 }),
+  ]);
+  return (
+    <main className="grid gap-6">
+      <div className="grid gap-1">
+        <h1 className="text-2xl font-semibold tracking-tight">Welcome, {me.user.name}</h1>
+        <p className="text-sm text-muted-foreground">Your workspaces</p>
+      </div>
+      <ul className="grid gap-3" aria-label="Workspaces">
+        {workspaces.items.map((workspace) => (
+          <li key={workspace.id}>
+            <Card>
+              <CardHeader>
+                <CardTitle className="break-words">{workspace.name}</CardTitle>
+                <CardDescription>{TYPE_LABELS[workspace.type]} workspace</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <p className="text-sm">
+                  Your role: <span className="font-medium">{ROLE_LABELS[workspace.role]}</span>
+                </p>
+              </CardContent>
+            </Card>
+          </li>
+        ))}
+      </ul>
+      {workspaces.items.length === 0 ? (
+        <p className="text-sm text-muted-foreground">You have no workspaces.</p>
+      ) : null}
+      {workspaces.pagination.nextCursor ? (
+        <p className="text-sm text-muted-foreground">More workspaces exist.</p>
+      ) : null}
+    </main>
+  );
+}

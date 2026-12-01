@@ -1,0 +1,32 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useEffect } from "react";
+
+/**
+ * Keeps the session sliding. Server components read the session without a refresh, so this
+ * component calls `GET /api/v1/me` once after the page loads. That route refreshes the session
+ * when `updateAge` has passed and sends the new cookie. On 401 the browser goes to `/sign-in`.
+ * It renders nothing.
+ */
+export function SessionKeepAlive() {
+  const router = useRouter();
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/v1/me", {
+      credentials: "same-origin",
+      cache: "no-store",
+      signal: controller.signal,
+    })
+      .then((response) => {
+        if (response.status === 401) {
+          router.replace("/sign-in");
+        }
+      })
+      .catch(() => {
+        // A network error or an abort changes nothing. The next page load tries again.
+      });
+    return () => controller.abort();
+  }, [router]);
+  return null;
+}
