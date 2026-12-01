@@ -21,6 +21,13 @@ All notable changes to this project are in this file. The format is based on [Ke
 - `docs/security.md`: Next.js keeps the body of a native form `POST` in memory (up to 10 MB) for the proxy. A larger body gives one warning line without form values.
 - `docs/testing.md`: recovery steps for "Process from config.webServer was not able to start" and the CI test run.
 
+### Fixed (review of the first v0.0.7 commit)
+
+- CI checked out one commit for pull requests (`fetch-depth` expression with a falsy `0`), so the migration check failed on each pull request. CI now uses `fetch-depth: 0`. A unit test guards `ci.yml`.
+- CI concurrency on `main` could cancel a waiting run. Each commit on `main` now has its own group.
+- The migration check accepts the approval marker only as a real `--` line comment, not in strings, block comments, dollar-quoted bodies or identifiers.
+- The deploy workflow hides Vercel URLs, IDs and the team scope from the public logs (`.github/scripts/vercel-cli.sh`, masks, fixed messages).
+
 ## [0.0.6] - 2026-12-01 — Testing and security
 
 ### Added

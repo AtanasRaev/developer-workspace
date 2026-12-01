@@ -380,6 +380,7 @@ The sentence "No code reads the body" in v0.0.6 was not correct. Next.js reads t
 - The deploy workflow uses Protection Bypass for Automation (header `x-vercel-protection-bypass`) for the smoke tests. The secret is only in the GitHub environment `development`. The workflow writes the header to a file with mode 600, not to the command line or the log.
 - Each deployment checks that a request without the bypass header does not get the app response.
 - Status: the configuration is in the repository. The protection is active after the external setup by the owner.
+- The Actions logs of a public repository are public. The deploy workflow hides the Vercel CLI output, the deployment URL, the development origin and the Vercel IDs (refer to "Public logs" in [docs/deployment.md](deployment.md)).
 - CI and the deploy workflow use `permissions: contents: read` (and `actions: read` for the job that selects the commit). Each third-party action has a full commit SHA. Secrets go to steps only through environment variables, never through `${{ }}` in a script.
 
 ## Database credentials (Implemented, v0.0.2)

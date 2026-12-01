@@ -95,9 +95,9 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+    # No environment `url`: the deployments page of a public repository would show it.
     environment:
       name: development
-      url: ${{ vars.DEVELOPMENT_ORIGIN }}
     env:
       DEVELOPMENT_ORIGIN: ${{ vars.DEVELOPMENT_ORIGIN }}
     steps:
@@ -115,7 +115,8 @@ jobs:
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
           VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
         # The script prints names only, never values. GitHub masks each secret. The script also
-        # masks the parts of the database URL (host, user, database), because Prisma prints them.
+        # masks the parts of the database URL (host, user, password, database), because Prisma
+        # prints them, and the host of DEVELOPMENT_ORIGIN.
         run: |
           # shellcheck disable=SC2016 # JavaScript template strings, not shell expansions.
           node --input-type=module -e '
@@ -145,6 +146,8 @@ jobs:
               console.log("::error::DEVELOPMENT_ORIGIN must be an https origin without a path, for example https://devws-development.vercel.app.");
               process.exit(1);
             }
+            // The logs of a public repository are public. Do not show the origin.
+            console.log(`::add-mask::${parsed.host}`);
             console.log("Configuration is complete.");
           '
 
@@ -172,19 +175,21 @@ jobs:
           DIRECT_URL: ${{ secrets.NEON_DEVELOPMENT_DIRECT_URL }}
         run: pnpm --filter @devws/web db:deploy
 
+      # The Vercel CLI runs through .github/scripts/vercel-cli.sh. The script shows the CLI output
+      # only for a failure, without Vercel URLs and IDs (public logs).
       - name: Pull the Vercel project settings (production target of the development project)
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
-        run: pnpm dlx "${VERCEL_CLI}" pull --yes --environment=production
+        run: .github/scripts/vercel-cli.sh "vercel pull" pull --yes --environment=production
 
       - name: Build with the Vercel CLI
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
-        run: pnpm dlx "${VERCEL_CLI}" build --prod
+        run: .github/scripts/vercel-cli.sh "vercel build" build --prod
 
       - name: Deploy the prebuilt output
         id: deploy
@@ -194,15 +199,19 @@ jobs:
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
         run: |
           set -euo pipefail
-          pnpm dlx "${VERCEL_CLI}" deploy --prebuilt --prod --archive=tgz > "${RUNNER_TEMP}/deploy-stdout.txt"
-          # stdout is the deployment URL. The URL is protected by Vercel Deployment Protection.
-          url="$(grep -Eo 'https://[A-Za-z0-9.-]+\.vercel\.app' "${RUNNER_TEMP}/deploy-stdout.txt" | head -n 1 || true)"
+          umask 077
+          stdout="${RUNNER_TEMP}/deploy-stdout.txt"
+          VERCEL_STDOUT="${stdout}" .github/scripts/vercel-cli.sh "vercel deploy" deploy --prebuilt --prod --archive=tgz
+          # stdout is the deployment URL. It contains the Vercel scope. Mask it before any use.
+          url="$(grep -Eo 'https://[A-Za-z0-9.-]+\.vercel\.app' "${stdout}" | head -n 1 || true)"
+          rm -f "${stdout}"
           if [ -z "${url}" ]; then
             echo "::error::The Vercel CLI did not print a deployment URL."
             exit 1
           fi
+          echo "::add-mask::${url#https://}"
           echo "url=${url}" >> "${GITHUB_OUTPUT}"
-          echo "Deployment: ${url}"
+          echo "The deployment is created."
 
       - name: Check that the development origin points to the new deployment
         # After an Instant Rollback, Vercel does not assign the production domain to new
@@ -222,13 +231,13 @@ jobs:
           for attempt in 1 2 3 4 5 6; do
             origin_id="$(deployment_id "${DEVELOPMENT_ORIGIN#https://}")"
             if [ -n "${new_id}" ] && [ "${origin_id}" = "${new_id}" ]; then
-              echo "${DEVELOPMENT_ORIGIN} points to ${new_id}."
+              echo "The development origin points to the new deployment."
               exit 0
             fi
-            echo "The origin points to '${origin_id}', not to '${new_id}' (attempt ${attempt}). Wait 10 seconds."
+            echo "The development origin does not point to the new deployment yet (attempt ${attempt}). Wait 10 seconds."
             sleep 10
           done
-          echo "::error::${DEVELOPMENT_ORIGIN} does not point to the new deployment. If the project is rolled back, undo the rollback (vercel promote)."
+          echo "::error::The development origin does not point to the new deployment. If the project is rolled back, undo the rollback (vercel promote)."
           exit 1
 
       - name: Smoke tests through Deployment Protection
@@ -243,38 +252,40 @@ jobs:
           printf 'x-vercel-protection-bypass: %s\n' "${BYPASS}" > "${headers}"
           body="${RUNNER_TEMP}/smoke-body"
 
-          # request <base> <path> <expected status> [text that the body must contain]
+          # request <deployment|origin> <path> <expected status> [text that the body must contain]
+          # The messages use the labels "deployment" and "origin", not the URLs (public logs).
           request() {
-            local base="$1" path="$2" expected="$3" text="${4:-}" status=""
+            local name="$1" path="$2" expected="$3" text="${4:-}" status="" base=""
+            if [ "${name}" = "deployment" ]; then base="${DEPLOYMENT_URL}"; else base="${DEVELOPMENT_ORIGIN}"; fi
             for attempt in 1 2 3 4 5 6; do
-              status="$(curl -sS -o "${body}" -w '%{http_code}' --max-time 30 -H @"${headers}" "${base}${path}" || echo 000)"
+              status="$(curl -sS -o "${body}" -w '%{http_code}' --max-time 30 -H @"${headers}" "${base}${path}" 2> /dev/null || echo 000)"
               if [ "${status}" = "${expected}" ]; then break; fi
-              echo "${path}: status ${status} (attempt ${attempt}). Wait 10 seconds."
+              echo "${name} ${path}: status ${status} (attempt ${attempt}). Wait 10 seconds."
               sleep 10
             done
             if [ "${status}" != "${expected}" ]; then
-              echo "::error::${base}${path} returned ${status}, expected ${expected}."
+              echo "::error::${name} ${path} returned ${status}, expected ${expected}."
               return 1
             fi
             if [ -n "${text}" ] && ! grep -qF -- "${text}" "${body}"; then
-              echo "::error::${base}${path} does not contain the expected text."
+              echo "::error::${name} ${path} does not contain the expected text."
               return 1
             fi
-            echo "${base}${path}: ${status} OK"
+            echo "${name} ${path}: ${status} OK"
           }
 
-          request "${DEPLOYMENT_URL}" /api/v1/health 200 '"status":"ok"'
-          request "${DEVELOPMENT_ORIGIN}" /api/v1/health 200 '"status":"ok"'
-          request "${DEVELOPMENT_ORIGIN}" /api/v1/ready 200
-          request "${DEVELOPMENT_ORIGIN}" /sign-in 200 'Sign in'
+          request deployment /api/v1/health 200 '"status":"ok"'
+          request origin /api/v1/health 200 '"status":"ok"'
+          request origin /api/v1/ready 200
+          request origin /sign-in 200 'Sign in'
 
           # Without the bypass header, Vercel must stop the request (definition of done, item 9).
           # Vercel Authentication answers with 401 or with a redirect to the Vercel login.
-          status="$(curl -sS -o "${body}" -w '%{http_code}' --max-time 30 "${DEVELOPMENT_ORIGIN}/api/v1/health" || echo 000)"
+          status="$(curl -sS -o "${body}" -w '%{http_code}' --max-time 30 "${DEVELOPMENT_ORIGIN}/api/v1/health" 2> /dev/null || echo 000)"
           if grep -qF '"status":"ok"' "${body}"; then status="app-${status}"; fi
           case "${status}" in
             401|403|301|302|303|307|308) echo "Without the bypass header: ${status} (protected)." ;;
-            *) echo "::error::${DEVELOPMENT_ORIGIN} answered ${status} without the bypass header. Set Deployment Protection to All Deployments with Vercel Authentication."; exit 1 ;;
+            *) echo "::error::The origin answered ${status} without the bypass header. Set Deployment Protection to All Deployments with Vercel Authentication."; exit 1 ;;
           esac
 
       - name: Remove the pulled Vercel settings

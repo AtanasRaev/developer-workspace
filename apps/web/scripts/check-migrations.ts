@@ -26,7 +26,8 @@ import { join } from "node:path";
 export const APPROVAL_MARKER = "expand-contract-approved";
 export const MIGRATION_FILE = "migration.sql";
 
-const APPROVAL_LINE = new RegExp(`^[ \\t]*--[ \\t]*${APPROVAL_MARKER}(?![\\w-])`, "im");
+/** The text of a `--` comment (from `--` to the end of the line) that approves the file. */
+const APPROVAL_COMMENT = new RegExp(`^--[ \\t]*${APPROVAL_MARKER}(?![\\w-])`, "i");
 
 export type Rule = "DROP" | "RENAME" | "ALTER ... TYPE";
 
@@ -44,6 +45,18 @@ export type Finding = { rule: Rule; statement: number };
 /** A reason to stop the deployment. */
 export type Problem = { migration: string; message: string };
 
+/** The result of `scanSql`. */
+export type ScannedSql = {
+  /** The statements without comments. */
+  statements: string[];
+  /**
+   * The `--` comments that start a line (only spaces or tabs before `--`), from `--` to the end
+   * of the line. Text in strings, quoted identifiers, block comments and dollar-quoted bodies is
+   * never a comment.
+   */
+  lineComments: string[];
+};
+
 /**
  * Splits SQL into statements and removes the comments (`--` and nested block comments).
  *
@@ -53,8 +66,9 @@ export type Problem = { migration: string; message: string };
  *   `"dropReason"` cannot run a statement.
  * - A semicolon splits statements only outside strings, identifiers and dollar quotes.
  */
-export function splitStatements(sql: string): string[] {
+export function scanSql(sql: string): ScannedSql {
   const statements: string[] = [];
+  const lineComments: string[] = [];
   let current = "";
   let i = 0;
   const n = sql.length;
@@ -63,7 +77,12 @@ export function splitStatements(sql: string): string[] {
     const next = sql[i + 1];
     if (c === "-" && next === "-") {
       const end = sql.indexOf("\n", i);
-      i = end === -1 ? n : end;
+      const stop = end === -1 ? n : end;
+      const lineStart = sql.lastIndexOf("\n", i - 1) + 1;
+      if (/^[ \t]*$/.test(sql.slice(lineStart, i))) {
+        lineComments.push(sql.slice(i, stop).replace(/\r$/, ""));
+      }
+      i = stop;
       current += " ";
       continue;
     }
@@ -141,12 +160,24 @@ export function splitStatements(sql: string): string[] {
     i += 1;
   }
   statements.push(current);
-  return statements.map((s) => s.trim()).filter((s) => s.length > 0);
+  return {
+    statements: statements.map((s) => s.trim()).filter((s) => s.length > 0),
+    lineComments,
+  };
 }
 
-/** True when the SQL has the line comment `-- expand-contract-approved`. */
+/** The statements of `scanSql`. */
+export function splitStatements(sql: string): string[] {
+  return scanSql(sql).statements;
+}
+
+/**
+ * True when the SQL has the line comment `-- expand-contract-approved` at the start of a line.
+ * The marker in a string, a quoted identifier, a block comment, a dollar-quoted body or after a
+ * statement on the same line does not count.
+ */
 export function hasApprovalMarker(sql: string): boolean {
-  return APPROVAL_LINE.test(sql);
+  return scanSql(sql).lineComments.some((comment) => APPROVAL_COMMENT.test(comment));
 }
 
 /** Returns each breaking pattern in the SQL. Comments do not count. */

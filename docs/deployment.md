@@ -58,7 +58,8 @@ Rules:
 - **Required status check:** the job name is `Verify`. Branch protection on `main` requires the check `Verify`. Do not rename the job without a change to branch protection.
 - All steps are in one job. Thus the integration tests and the E2E tests run one after the other, and they never use the database at the same time.
 - Permissions: `contents: read` only. The job uses no secrets. Thus CI also runs for pull requests from forks without access to secrets.
-- Concurrency: a new run on the same branch cancels the old run, except on `main`. Each push to `main` gets its own CI result.
+- Concurrency: on other branches and for pull requests, a new run on the same ref cancels the old run (group `ci-<ref>`). On `main`, each commit has its own group (`ci-main-<sha>`). GitHub keeps only one waiting run in a group and cancels an older waiting run. With one shared group for `main`, three quick pushes would cancel the CI run of the second push while it waits. With one group for each commit, no CI run on `main` is cancelled, and each push to `main` gets its own CI result. (Fixed after the v0.0.7 review: the first version used one group for `main`.)
+- Checkout: `fetch-depth: 0` (full history) for all events. The migration check of a pull request needs the base commit. Do not use an expression such as `${{ github.event_name == 'pull_request' && 0 || 1 }}`: `0` is falsy in GitHub expressions, so the result is always `1`. The first v0.0.7 version had this error, and the check stopped with "The base commit is not available" on each pull request. `apps/web/tests/unit/ci-workflow.test.ts` makes sure that `ci.yml` has `fetch-depth: 0` and no `&& <falsy value> ||` expression.
 - Each third-party action has a full commit SHA and a version comment. The PostgreSQL image has an exact tag and a digest.
 
 ### Test-only values in CI (Implemented, v0.0.7)
@@ -107,7 +108,7 @@ The job uses the GitHub environment `development`. It has `contents: read` only.
 3. Install with `pnpm install --frozen-lockfile`.
 4. Migration compatibility check: `pnpm --filter @devws/web db:check-migrations --database`. Refer to "Migration policy".
 5. Apply the migrations: `pnpm --filter @devws/web db:deploy` with `DIRECT_URL` from the secret `NEON_DEVELOPMENT_DIRECT_URL`.
-6. `vercel pull --yes --environment=production`, `vercel build --prod`, `vercel deploy --prebuilt --prod --archive=tgz`. The CLI is `vercel@65.16.0` through `pnpm dlx` (refer to "Vercel CLI").
+6. `vercel pull --yes --environment=production`, `vercel build --prod`, `vercel deploy --prebuilt --prod --archive=tgz`. The CLI is `vercel@65.16.0` through `pnpm dlx` (refer to "Vercel CLI"). Each command runs through `.github/scripts/vercel-cli.sh` (refer to "Public logs").
 7. Make sure that the development origin points to the new deployment (`vercel inspect --json` of both URLs). After an Instant Rollback, this step fails. Refer to "Rollback".
 8. Smoke tests with the header `x-vercel-protection-bypass` (from a file with mode 600, not from the command line):
 
@@ -123,9 +124,22 @@ The job uses the GitHub environment `development`. It has `contents: read` only.
 
 9. Remove the pulled Vercel settings (`.vercel/`) and the header file, also after a failure.
 
+### Public logs (Implemented, v0.0.7)
+
+The Actions logs of a public repository are public. The Vercel CLI prints lines such as `Inspect: https://vercel.com/<team>/<project>/...`, and deployment URLs (`<project>-<hash>-<scope>.vercel.app`) contain the Vercel scope. Thus:
+
+- `.github/scripts/vercel-cli.sh` runs each Vercel CLI command. When the command succeeds, it prints only a fixed line (for example `vercel deploy: done.`). When the command fails, it prints the error with the exit code and the CLI output. In this output, it replaces `vercel.com` URLs, `*.vercel.app` hosts and `team_`, `prj_` and `dpl_` IDs with `<redacted>`. The error message stays readable. A team or user name that the CLI prints as plain text (not in a URL) is not removed.
+- The deploy step writes the CLI standard output (the deployment URL) to a file, masks the host (`::add-mask::`) before any use, and prints only "The deployment is created."
+- The configuration step masks the host of `DEVELOPMENT_ORIGIN`. The smoke tests print the labels `deployment` and `origin`, not URLs. `curl` error messages (they can contain the host) are not shown. The status `000` means that the connection failed.
+- `vercel inspect` runs with its error output discarded. The step prints only fixed lines.
+- The job has no environment `url`. The deployments page of a public repository would show it.
+- For more detail on a failure, run the same command on your computer, or open the deployment in the Vercel dashboard.
+
 ### Vercel CLI (Implemented, v0.0.7)
 
-The workflow runs `pnpm dlx vercel@65.16.0`. The Vercel CLI is not a project dependency, because only the deploy workflow uses it. The version is exact. It was published on 2026-11-14 (at least 14 days before v0.0.7). `pnpm dlx` does not use the lockfile of the project. The `vercel` package pins its own packages (`@vercel/cli-support` and the native binaries) to the same exact version.
+The workflow runs `pnpm dlx vercel@65.16.0`. The Vercel CLI is not a project dependency, because only the deploy workflow uses it. The version of `vercel` is exact. It was published on 2026-11-14 (at least 14 days before v0.0.7).
+
+**Risk:** `pnpm dlx` does not use the lockfile of the project. `vercel@65.16.0` pins `@vercel/cli-support` and the native binaries to `65.16.0`, but not all transitive dependencies are exact. For example, `@vercel/cli-support@65.16.0` depends on `luxon: ^3.4.0`. Thus a new release of such a package can change the code that runs. This code runs while `VERCEL_TOKEN` is in the environment, so a compromised package could read the token and deploy or change the Vercel projects of the team. Mitigations: the token has an expiration date and only the deploy job has it. Planned: install the CLI from a separate lockfile, or use a fixed binary with a checksum.
 
 To update the CLI, change `VERCEL_CLI` in `deploy-dev.yml`. Check the version first with `pnpm view vercel time --json`.
 
@@ -190,7 +204,15 @@ Set `AUTH_TRUSTED_PROXY=vercel` on Vercel. Then the rate limits use the `X-Forwa
    read -rs BYPASS
    ```
 
-2. Send two failed sign-ins with two different false `X-Forwarded-For` values. Replace `<DEVELOPMENT_ORIGIN>` with the stable origin:
+2. Find the public IP address of your computer, as the internet sees it (for example in the settings of your router, or on a page of your network provider). Better Auth writes an IPv4 address as it is (an IPv4-mapped IPv6 address `::ffff:a.b.c.d` becomes `a.b.c.d`). It writes an IPv6 address in the full form, with all 8 groups of 4 hexadecimal digits, and keeps only the first 64 bits (the /64 network). For example, `2001:db8:1:2:aaaa::1` becomes `2001:0db8:0001:0002:0000:0000:0000:0000`.
+3. In the Neon console, open the **SQL Editor** for the branch `development` and the database `devws_dev`. Run this query and keep the result ("before"):
+
+   ```sql
+   SELECT key, count, to_timestamp("lastRequest" / 1000.0) AS last_request
+   FROM "RateLimit" WHERE key LIKE '%|/sign-in/email' ORDER BY "lastRequest" DESC;
+   ```
+
+4. Send two failed sign-ins with two different false `X-Forwarded-For` values. Replace `<DEVELOPMENT_ORIGIN>` with the stable origin. Do steps 4 and 5 within 60 seconds (the rate-limit window):
 
    ```sh
    for ip in 203.0.113.10 198.51.100.20; do
@@ -201,17 +223,15 @@ Set `AUTH_TRUSTED_PROXY=vercel` on Vercel. Then the rate limits use the `X-Forwa
    done
    ```
 
-   Expected result: `401` two times.
+   Expected result: `401` two times. (`429` means that the limit of 5 sign-ins in 60 seconds for your IP address is used. Wait 60 seconds and start again at step 3.)
 
-3. In the Neon console, open the **SQL Editor** for the branch `development` and the database `devws_dev`. Run this query:
-
-   ```sql
-   SELECT key, count FROM "RateLimit" WHERE key LIKE '%|/sign-in/email';
-   ```
-
-4. Expected result: one row. The key starts with the public IP address of your computer, and `count` is `2` or more. The key does not start with `203.0.113.10`, `198.51.100.20` or `no-trusted-ip`.
-5. If the key contains a false value, set `AUTH_TRUSTED_PROXY` to `none` on Vercel, deploy again (workflow `Deploy development`, **Run workflow**), and report the result. If the key is `no-trusted-ip`, Vercel did not send one valid IP. Report the result.
-6. Run `unset BYPASS`.
+5. Run the query of step 3 again ("after"). Compare the two results. Other sign-ins in the same time can add or change rows. Thus look only for these items:
+   - **Pass:** the row with the key `<your IP address or /64 network>|/sign-in/email` has a `count` that is 2 more than before, or the row is new with `count` 2. (When the old row was older than 60 seconds, the window starts again and the count is 2.)
+   - **Fail:** a row with the key `203.0.113.10|/sign-in/email` or `198.51.100.20|/sign-in/email` has a `last_request` from the time of step 4. Vercel then sent the false value.
+   - **Fail:** the row `no-trusted-ip|/sign-in/email` has a new `last_request` from the time of step 4, and your row did not change. Vercel then did not send one valid IP address.
+   - When your computer uses IPv4 and IPv6, the key can contain the other address family. Then the pass row is the row that changed by 2 at the time of step 4.
+6. If the result is "Fail", set `AUTH_TRUSTED_PROXY` to `none` on Vercel, deploy again (workflow `Deploy development`, **Run workflow**), and report the result.
+7. Run `unset BYPASS`.
 
 Then change "Not verified yet" in "Client IP" of [docs/security.md](security.md) to the result.
 
@@ -230,21 +250,23 @@ Names only. Never put values in the repository, in an issue or in a chat.
 | `VERCEL_AUTOMATION_BYPASS_SECRET` | Secret   | A Protection Bypass for Automation secret of the Vercel project.                                                                        |
 | `DEVELOPMENT_ORIGIN`              | Variable | The stable origin, for example `https://devws-development.vercel.app`. No path, no `/` at the end.                                      |
 
-`VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` are not secret values. They are secrets so that the logs do not show them.
+`VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` are not credentials. Nobody can use them without a token. They are secrets because GitHub then masks them in the logs, which are public for a public repository. GitHub masks only the exact values. The team slug and the user name are different values. The Vercel CLI can print them in URLs and messages, thus the workflow hides the CLI output (refer to "Public logs").
 
 ### Vercel project `devws-development`, environment Production
 
-| Name                    | Type   | Value                                                                                                          |
-| ----------------------- | ------ | -------------------------------------------------------------------------------------------------------------- |
-| `DATABASE_URL`          | Secret | Pooled URL (host with `-pooler`) of the Neon branch `development`, database `devws_dev`, `sslmode=verify-full` |
-| `BETTER_AUTH_SECRET`    | Secret | A new random value with at least 32 characters. Do not use the value of your local `apps/web/.env`.            |
-| `BETTER_AUTH_URL`       | Config | The same value as `DEVELOPMENT_ORIGIN`                                                                         |
-| `SIGNUP_ALLOWED_EMAILS` | Secret | Your email address (comma-separated list)                                                                      |
-| `AUTH_TRUSTED_PROXY`    | Config | `vercel` (refer to "`AUTH_TRUSTED_PROXY=vercel`")                                                              |
+Vercel has two types of environment variables. The current Vercel documentation (https://vercel.com/docs/environment-variables/sensitive-environment-variables, checked 2026-12-01) calls them **Config** (readable after saving) and **Secret** (write-only after saving). Older dashboards and documents call a Secret a **Sensitive** environment variable (the **Sensitive** toggle). The CLI flag is `--sensitive`. In this document, "Secret" means a Vercel Secret (Sensitive) variable.
+
+| Name                    | Type (Sensitive) | Value                                                                                                          |
+| ----------------------- | ---------------- | -------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`          | Secret (on)      | Pooled URL (host with `-pooler`) of the Neon branch `development`, database `devws_dev`, `sslmode=verify-full` |
+| `BETTER_AUTH_SECRET`    | Secret (on)      | A new random value with at least 32 characters. Do not use the value of your local `apps/web/.env`.            |
+| `BETTER_AUTH_URL`       | Config (off)     | The same value as `DEVELOPMENT_ORIGIN`                                                                         |
+| `SIGNUP_ALLOWED_EMAILS` | Secret (on)      | Your email address (comma-separated list)                                                                      |
+| `AUTH_TRUSTED_PROXY`    | Config (off)     | `vercel` (refer to "`AUTH_TRUSTED_PROXY=vercel`")                                                              |
 
 Do not set `DIRECT_URL`, `TEST_DATABASE_URL`, `BETTER_AUTH_TRUSTED_ORIGINS`, `BETTER_AUTH_SECRETS` or `BETTER_AUTH_TELEMETRY_ENDPOINT` on Vercel. Do not add variables to the Preview or Development environments of the Vercel project.
 
-`vercel pull` writes the readable (Config) values of the Production environment to `.vercel/.env.production.local` on the runner. The build does not need them. The workflow deletes the directory at the end. Use the type Secret for each value in the table that is marked Secret.
+`vercel pull` writes the Production variables to `.vercel/.env.production.local` on the runner. Vercel cannot give the value of a Secret variable to the CLI (https://vercel.com/docs/cli/env), so only the Config values are in the file. The build does not need them. The workflow deletes the directory at the end.
 
 ## Migration policy (Implemented, v0.0.7)
 
@@ -282,9 +304,19 @@ A **new** migration fails the check when its SQL contains one of these patterns 
 -- expand-contract-approved
 ```
 
-The line must start with `--`. Text after the marker is permitted (for example, a reason). The marker approves the complete file. Add it only when the running app version does not use the removed or changed object.
+The marker must be a real SQL line comment: `--` is the first text on its line. Text after the marker is permitted (for example, a reason). The check does not accept the marker in a string constant, a quoted identifier, a block comment (`/* */`), a dollar-quoted body (`$$ ... $$`) or after a statement on the same line. The marker approves the complete file. Add it only when the running app version does not use the removed or changed object.
 
 The check also fails when an existing migration was changed. This rule applies with and without the marker.
+
+**Limits:** the check finds only the patterns in the table. These changes can also stop the running app version, and the check does **not** find them:
+
+- `ALTER TABLE ... ALTER COLUMN ... SET NOT NULL`: the running version can write rows without the value.
+- `ADD COLUMN ... NOT NULL` without a `DEFAULT`: the running version does not write the new column, so its inserts fail.
+- A new unique index or unique constraint: inserts and updates of the running version can fail, and the migration fails when existing rows have duplicates.
+- `TRUNCATE`, `DELETE` and `UPDATE`: data changes that the running version does not expect.
+- New `CHECK` and foreign key constraints, and changes of defaults.
+
+A reviewer must check each migration for these changes by hand, also when the check passes. Prisma writes the SQL of `db:migrate --create-only` to `migration.sql`. Read it before the pull request.
 
 ### What "new" means
 
@@ -336,7 +368,7 @@ The check also fails when an existing migration was changed. This rule applies w
 | 9    | The run of `Deploy development` passes. The smoke test step shows "Without the bypass header: ... (protected)". In a private browser window, `DEVELOPMENT_ORIGIN` shows the Vercel login, not the app.                                                                  |
 | 10   | In **Actions → Deploy development**, click **Run workflow** two times, quickly. The second run shows that it waits for the run in the concurrency group `deploy-development`. It starts after the first run is complete. Both runs deploy (both use the tip of `main`). |
 
-Two pushes in quick succession (the wording of item 10) also show the wait when the second CI run completes while the first deploy run runs. When the second commit is already on `main` before the first deploy run starts, the first run deploys nothing ("Skipped: ... is not the tip of main"). This is correct behavior. Use the manual runs for a reliable check.
+**Deviation from the plan (item 10), the owner must accept it:** the plan says "two pushes in quick succession". The reliable check is two manual runs. Two pushes in quick succession (the wording of item 10) also show the wait when the second CI run completes while the first deploy run runs. When the second commit is already on `main` before the first deploy run starts, the first run deploys nothing ("Skipped: ... is not the tip of main"). This is correct behavior. Use the manual runs for a reliable check.
 
 ## External actions for the owner (Planned, owner)
 
@@ -356,7 +388,7 @@ Do these steps in this order. They create external resources. The agent did not 
 
 1. Use the Vercel **Hobby** plan. Limits and terms (https://vercel.com/docs/plans/hobby, https://vercel.com/docs/limits/fair-use-guidelines):
    - Hobby is free and for non-commercial personal use only. Commercial use needs Pro.
-   - Each month: 1,000,000 function invocations, 4 hours of Active CPU, 360 GB-hours of provisioned memory, 100 GB of Fast Data Transfer. 100 deployments each day. 1 concurrent build (the workflow builds on GitHub, not on Vercel).
+   - Each month: 1,000,000 function invocations, 4 hours of Active CPU, 360 GB-hours of provisioned memory, 100 GB of Fast Data Transfer. 100 deployments each day. 1 concurrent build (https://vercel.com/docs/monorepos/monorepo-faq: "Hobby plans are limited to 1 Concurrent Build"). The workflow builds on GitHub, not on Vercel.
    - When a limit is exceeded, you must usually wait 30 days before you can use the feature again.
    - Runtime logs: 1 hour.
 2. Create the project `devws-development` in your Hobby team. Do not connect the Git repository (recommended). For example, run `vercel project add devws-development` on your computer. If you import the Git repository in the dashboard, `apps/web/vercel.json` stops Git deployments.
@@ -408,5 +440,5 @@ Wait until the first CI run is complete. GitHub shows a status check in the list
 - The bypass secret skips Deployment Protection for each deployment of the project. Keep it only in the GitHub environment. Regenerate it when it can be known by others, then update the GitHub secret.
 - The Vercel token can deploy and change all projects of the Hobby team. Use an expiration date and rotate it.
 - `NEON_DEVELOPMENT_DIRECT_URL` uses the owner role of the development branch. A role with fewer permissions is Planned (v0.8).
-- `pnpm dlx` downloads the Vercel CLI from the npm registry in each run. The version is exact, but the download is not in `pnpm-lock.yaml`.
+- `pnpm dlx` downloads the Vercel CLI from the npm registry in each run. The `vercel` version is exact, but some transitive dependencies have version ranges, and the download is not in `pnpm-lock.yaml`. The code runs with `VERCEL_TOKEN` in its environment (refer to "Vercel CLI").
 - The deploy workflow was checked with `actionlint` 1.7.12 and ShellCheck 0.11.0, but it did not run on GitHub yet.

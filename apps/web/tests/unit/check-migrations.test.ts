@@ -107,6 +107,36 @@ describe("approval marker", () => {
     expect(checkNewMigration("m", sql)).toHaveLength(1);
   });
 
+  it.each([
+    ["in a string constant", "SELECT '\n-- expand-contract-approved\n';\nDROP TABLE x;"],
+    ["in an E string constant", "SELECT E'it\\'s\n-- expand-contract-approved\n';\nDROP TABLE x;"],
+    ["in a block comment", "/*\n-- expand-contract-approved\n*/\nDROP TABLE x;"],
+    ["in a nested block comment", "/* a /* b */\n-- expand-contract-approved\n*/\nDROP TABLE x;"],
+    ["in a dollar-quoted body", "DO $$\n-- expand-contract-approved\nBEGIN DROP TABLE x; END $$;"],
+    [
+      "in a tagged dollar-quoted body",
+      "DO $fn$\n-- expand-contract-approved\n$fn$;\nDROP TABLE x;",
+    ],
+    [
+      "in a quoted identifier",
+      'CREATE TABLE "a\n-- expand-contract-approved\n" (id INT);\nDROP TABLE x;',
+    ],
+    ["after a statement on the same line", "DROP TABLE x; -- expand-contract-approved"],
+  ])("does not accept the marker %s", (_, sql) => {
+    expect(hasApprovalMarker(sql)).toBe(false);
+    expect(checkNewMigration("m", sql).length).toBeGreaterThan(0);
+  });
+
+  it("accepts the marker after the end of a string, a block comment and a dollar body", () => {
+    const sql =
+      "SELECT 'x';\n/* note */\nDO $$ BEGIN NULL; END $$;\n-- expand-contract-approved\nDROP TABLE x;";
+    expect(hasApprovalMarker(sql)).toBe(true);
+  });
+
+  it("accepts the marker with CRLF line ends", () => {
+    expect(hasApprovalMarker("-- expand-contract-approved\r\nDROP TABLE x;\r\n")).toBe(true);
+  });
+
   it("names the migration and the rule in the problem", () => {
     expect(checkNewMigration("20270101000000_x", 'ALTER TABLE "a" RENAME TO "b";')).toEqual([
       {

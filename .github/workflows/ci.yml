@@ -9,9 +9,13 @@ on:
 permissions:
   contents: read
 
+# Other branches and pull requests: one group for each ref. A new run cancels the old run.
+# main: one group for each commit. GitHub keeps only one waiting run in a group and cancels an
+# older waiting run, so a shared group for main would cancel CI runs of pushes to main. With one
+# group for each commit, no CI run on main is cancelled, and each push to main gets its own CI
+# result (the deploy workflow then selects the tip of main).
 concurrency:
-  group: ci-${{ github.ref }}
-  # Runs on main are not cancelled: each push to main must get its own CI result and deployment.
+  group: ${{ github.ref == 'refs/heads/main' && format('ci-main-{0}', github.sha) || format('ci-{0}', github.ref) }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
@@ -49,8 +53,10 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # The migration check of a pull request compares with the base commit.
-          fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 1 }}
+          # Full history: the migration check of a pull request needs the base commit. Keep the
+          # literal 0. Do not use an expression: in GitHub expressions, 0 is falsy, and
+          # `cond && 0 || 1` is always 1 (tests/unit/ci-workflow.test.ts checks this line).
+          fetch-depth: 0
 
       - name: Set up Node.js (version from .nvmrc)
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
