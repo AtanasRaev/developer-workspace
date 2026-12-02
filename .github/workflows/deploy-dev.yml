@@ -192,23 +192,7 @@ jobs:
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
           DEPLOYMENT_URL: ${{ steps.deploy.outputs.url }}
-        run: |
-          set -euo pipefail
-          deployment_id() {
-            pnpm dlx "${VERCEL_CLI}" inspect "$1" --json 2> /dev/null | grep -Eo 'dpl_[A-Za-z0-9]+' | head -n 1 || true
-          }
-          new_id="$(deployment_id "${DEPLOYMENT_URL#https://}")"
-          for attempt in 1 2 3 4 5 6; do
-            origin_id="$(deployment_id "${DEVELOPMENT_ORIGIN#https://}")"
-            if [ -n "${new_id}" ] && [ "${origin_id}" = "${new_id}" ]; then
-              echo "The development origin points to the new deployment."
-              exit 0
-            fi
-            echo "The development origin does not point to the new deployment yet (attempt ${attempt}). Wait 10 seconds."
-            sleep 10
-          done
-          echo "::error::The development origin does not point to the new deployment. If the project is rolled back, undo the rollback (vercel promote)."
-          exit 1
+        run: node apps/web/scripts/check-deployment-alias.ts
 
       - name: Smoke tests through Deployment Protection
         env:

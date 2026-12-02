@@ -135,7 +135,7 @@ The job uses repository secrets and the repository variable `DEVELOPMENT_ORIGIN`
 6. Migration compatibility check: `pnpm --filter @devws/web db:check-migrations --database`. Refer to "Migration policy".
 7. Tip check (`deploy-guard.ts tip`), then apply the migrations: `pnpm --filter @devws/web db:deploy` with `DIRECT_URL` from the secret `NEON_DEVELOPMENT_DIRECT_URL`.
 8. `vercel pull --yes --environment=production`, `vercel build --prod`. Tip check. `vercel deploy --prebuilt --prod --archive=tgz`. The CLI is `vercel@65.16.0` through `pnpm dlx` (refer to "Vercel CLI"). Each command runs through `.github/scripts/vercel-cli.sh` (refer to "Logs").
-9. Make sure that the development origin points to the new deployment (`vercel inspect --json` of both URLs). After an Instant Rollback, this step fails. Refer to "Rollback".
+9. Make sure that the development origin points to the new deployment (`check-deployment-alias.ts`, Vercel API lookups of both URLs). After an Instant Rollback, this step fails. Refer to "Rollback".
 10. Run the smoke tests. For requests with the bypass header, read the header from a file with mode 600.
 
 | Request                                                        | Expected                             |
@@ -160,7 +160,7 @@ The repository is private, so only people with access can read the Actions logs.
 - `.github/scripts/vercel-cli.sh` runs each Vercel CLI command. When the command succeeds, it prints only a fixed line (for example `vercel deploy: done.`). When the command fails, it prints the error with the exit code and the CLI output. In this output, it replaces `vercel.com` URLs, `*.vercel.app` hosts and `team_`, `prj_` and `dpl_` IDs with `<redacted>`. The error message stays readable. A team or user name that the CLI prints as plain text (not in a URL) is not removed.
 - The deploy step writes the CLI standard output (the deployment URL) to a file, masks the host (`::add-mask::`) before any use, and prints only "The deployment is created." The deploy step removes the file when it exits, also if the CLI fails.
 - The configuration step masks the host of `DEVELOPMENT_ORIGIN`. The smoke tests print the labels `deployment` and `origin`, not URLs. `curl` error messages (they can contain the host) are not shown. The status `000` means that the connection failed.
-- `vercel inspect` runs with its error output discarded. The step prints only fixed lines.
+- The alias check uses the Vercel API with the project-scoped token. It compares READY deployment IDs from the expected project and prints fixed messages only. It never prints API responses.
 - The job has no environment `url` (and no environment).
 - For more detail on a failure, run the same command on your computer, or open the deployment in the Vercel dashboard.
 
@@ -168,7 +168,7 @@ The repository is private, so only people with access can read the Actions logs.
 
 The workflow runs `pnpm dlx vercel@65.16.0`. The Vercel CLI is not a project dependency, because only the deploy workflow uses it. The version of `vercel` is exact. It was published on 2026-11-14 (at least 14 days before v0.0.7).
 
-**Risk:** `pnpm dlx` does not use the lockfile of the project. `vercel@65.16.0` pins `@vercel/cli-support` and the native binaries to `65.16.0`, but not all transitive dependencies are exact. For example, `@vercel/cli-support@65.16.0` depends on `luxon: ^3.4.0`. Thus a new release of such a package can change the code that runs. This code runs while `VERCEL_TOKEN` is in the environment, so a compromised package could read the token and deploy or change the Vercel projects of the team. Mitigations: the token has an expiration date and only the deploy job has it. Planned: install the CLI from a separate lockfile, or use a fixed binary with a checksum.
+**Risk:** `pnpm dlx` does not use the lockfile of the project. `vercel@65.16.0` pins `@vercel/cli-support` and the native binaries to `65.16.0`, but not all transitive dependencies are exact. For example, `@vercel/cli-support@65.16.0` depends on `luxon: ^3.4.0`. Thus a new release of such a package can change the code that runs. This code runs while `VERCEL_TOKEN` is in the environment, so a compromised package could read the token and deploy or change the development project. Mitigations: the token has an expiration date and only the deploy job has it. Planned: install the CLI from a separate lockfile, or use a fixed binary with a checksum.
 
 To update the CLI, change `VERCEL_CLI` in `deploy-dev.yml`. Check the version first with `pnpm view vercel time --json`.
 
@@ -219,7 +219,7 @@ Thus the plan requirement "reachable only through Vercel protection" (definition
 ### Not verified yet
 
 - The first hosted deployment must confirm the challenge on the stable origin and the generated deployment URL. The workflow accepts an HTTPS redirect to `vercel.com/sso-api` with an HTTPS return URL on the tested origin. It also accepts HTML or structured JSON `401` responses with Vercel Authentication markers and an SSO URL for that origin. The Vercel docs describe the login redirect. The response details come from Vercel's Eve client and can change. If the response does not match these checks, the step stops. [Vercel Authentication](https://vercel.com/docs/deployment-protection/methods-to-protect-deployments/vercel-authentication), [Vercel Eve challenge detection](https://github.com/vercel/eve/blob/main/packages/eve/src/services/dev-client/vercel-auth-error.ts)
-- The JSON output of `vercel inspect --json` (the step reads the first `dpl_...` ID).
+- The Vercel API response for both URLs (the check requires the same READY deployment ID and the expected project).
 
 If a step fails on the first run, report its log lines. The challenge check logs only the URL label and HTTP status or a fixed error.
 
@@ -281,7 +281,7 @@ Add them in **Settings → Secrets and variables → Actions**: the secrets on t
 | Name                              | Type     | Value (description)                                                                                                                     |
 | --------------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | `NEON_DEVELOPMENT_DIRECT_URL`     | Secret   | Direct (not pooled) URL of the Neon branch `development`, database `devws_dev`. The same value as `DIRECT_URL` in your `apps/web/.env`. |
-| `VERCEL_TOKEN`                    | Secret   | A Vercel access token of your account, scope: your Hobby team, with an expiration date.                                                 |
+| `VERCEL_TOKEN`                    | Secret   | A Vercel access token of your account, scope: the development project in your Hobby team, with an expiration date.                      |
 | `VERCEL_ORG_ID`                   | Secret   | The ID of the Vercel team that owns the project (`team_...`).                                                                           |
 | `VERCEL_PROJECT_ID`               | Secret   | The ID of the Vercel project `devws-development` (`prj_...`).                                                                           |
 | `VERCEL_AUTOMATION_BYPASS_SECRET` | Secret   | A Protection Bypass for Automation secret of the Vercel project.                                                                        |
@@ -459,7 +459,7 @@ Do these steps in this order. They create external resources. The agent did not 
 6. In the same page, **Protection Bypass for Automation**: create one secret (name: `github-actions-deploy`). Copy it for step 4.
 7. In **Settings → Environment Variables**, add the variables of "Vercel project `devws-development`, environment Production", for the **Production** environment only.
 8. Copy the stable production domain of the project (for example `devws-development.vercel.app`). This is `DEVELOPMENT_ORIGIN`, with `https://`.
-9. In **Account Settings → Tokens**, create a token for the deploy workflow. Scope: your Hobby team. Expiration: for example 90 days. Write the expiration date in your calendar.
+9. In **Account Settings → Tokens**, create a token for the deploy workflow. Scope: select your Hobby team, then the development project (not All Projects). Expiration: for example 30 days. Write the expiration date in your calendar.
 10. Copy the Team ID (**Team Settings → General**) and the Project ID (**Project Settings → General**).
 
 ### 3. Neon (no change)
@@ -556,7 +556,11 @@ These changes reduce minutes. Some reduce the CI coverage. The agent did not mak
 - The deployed development environment and local development share `devws_dev`. A local `db:migrate` changes the database of the deployed app. Use `db:migrate --create-only` and let the deploy workflow apply the migration, or make sure that the migration is compatible with the deployed version.
 - The bypass secret skips Deployment Protection for each deployment of the project. Keep it only in the repository secrets. Regenerate it when it can be known by others, then update the GitHub secret.
 - Repository secrets are available to workflow runs on each branch. Only people with write access can start such runs. Refer to "Residual risk".
-- The Vercel token can deploy and change all projects of the Hobby team. Use an expiration date and rotate it.
+- The Vercel token can deploy and change the development project. Keep its scope limited to this project, use an expiration date and rotate it.
 - `NEON_DEVELOPMENT_DIRECT_URL` uses the owner role of the development branch. A role with fewer permissions is Planned (v0.8).
 - `pnpm dlx` downloads the Vercel CLI from the npm registry in each run. The `vercel` version is exact, but some transitive dependencies have version ranges, and the download is not in `pnpm-lock.yaml`. The code runs with `VERCEL_TOKEN` in its environment (refer to "Vercel CLI").
 - The deploy workflow was checked with `actionlint` and ShellCheck, and the guard logic has unit tests with a fake GitHub API. The workflow did not run on GitHub yet.
+
+### Project-scoped token inspection (Implemented, v0.0.7)
+
+The first hosted run found that Vercel CLI 65.16.0 `inspect` requests account identity and returns "User not found" with the project-scoped token. Upload works with that token. Keep the token scoped to the development project. `apps/web/scripts/check-deployment-alias.ts` uses `GET /v13/deployments/{idOrUrl}` with the team ID to resolve both URLs instead. It rejects API redirects, errors, malformed data, another project, non-READY deployments and different IDs. It retries six times, ten seconds apart. API failures print no response data.

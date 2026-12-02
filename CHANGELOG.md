@@ -6,6 +6,10 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [0.0.7] - 2026-12-01 — Deployment and documentation
 
+### Fixed after the first hosted deployment
+
+- Resolve the generated deployment URL and stable origin through the Vercel API with a project-scoped token. Vercel CLI 65.16.0 `inspect` requests account identity and fails with this token even when upload succeeds. The check requires matching READY deployment IDs from the expected project and keeps API responses out of logs.
+
 ### Added
 
 - CI workflow `.github/workflows/ci.yml` (job `Verify`): frozen install, lint, typecheck, format check, migration check for pull requests, migrations on a new PostgreSQL service container, unit, integration and E2E tests, and a build without secrets.
