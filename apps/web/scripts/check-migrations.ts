@@ -266,7 +266,7 @@ export function compareWithApplied(
   return { newMigrations, problems };
 }
 
-/** One line of `git diff --name-status --no-renames`. The path is relative to the migrations directory. */
+/** One record from `git diff --name-status -z --no-renames`, relative to the migrations directory. */
 export type GitChange = { status: string; path: string };
 
 /**
@@ -326,13 +326,13 @@ export function checkAgainstBase(directory: string, base: string): CheckResult {
     throw new UsageError("The base commit is not available. Fetch it first (fetch-depth: 0).");
   }
   const baseMigrations = new Set(
-    git(directory, ["ls-tree", "-d", "--name-only", base, "--", "."])
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => line.replace(/\/$/, "")),
+    git(directory, ["ls-tree", "-z", "-d", "--name-only", base, "--", "."])
+      .split("\0")
+      .slice(0, -1),
   );
-  const changes = git(directory, [
+  const fields = git(directory, [
     "diff",
+    "-z",
     "--name-status",
     "--no-renames",
     "--relative",
@@ -340,13 +340,14 @@ export function checkAgainstBase(directory: string, base: string): CheckResult {
     "HEAD",
     "--",
     ".",
-  ])
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => {
-      const [status = "", path = ""] = line.split("\t");
-      return { status: status.charAt(0), path };
-    });
+  ]).split("\0");
+  if (fields.pop() !== "" || fields.length % 2 !== 0) {
+    throw new Error("The migration diff does not contain complete status and path records.");
+  }
+  const changes: GitChange[] = [];
+  for (let i = 0; i < fields.length; i += 2) {
+    changes.push({ status: fields[i]!, path: fields[i + 1]! });
+  }
   return compareWithBase(baseMigrations, changes, (name) =>
     readFileSync(join(directory, name, MIGRATION_FILE), "utf8"),
   );
@@ -399,14 +400,17 @@ const USAGE =
   "  --base <git-ref>  compare with a Git commit";
 
 function report(result: CheckResult, source: string): number {
-  const names = result.newMigrations.length > 0 ? result.newMigrations.join(", ") : "none";
+  // Git paths can contain line breaks. Keep each message on one line.
+  const logPath = (path: string) => JSON.stringify(path).slice(1, -1);
+  const names =
+    result.newMigrations.length > 0 ? result.newMigrations.map(logPath).join(", ") : "none";
   console.log(`New migrations (${source}): ${names}`);
   if (result.problems.length === 0) {
     console.log("Migration compatibility check passed.");
     return 0;
   }
   for (const { migration, message } of result.problems) {
-    console.error(`Migration ${migration} ${message}`);
+    console.error(`Migration ${logPath(migration)} ${message}`);
   }
   console.error(
     `Migration compatibility check failed (${result.problems.length} problems). Refer to docs/deployment.md, "Migration policy".`,

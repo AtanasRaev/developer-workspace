@@ -136,26 +136,29 @@ The job uses repository secrets and the repository variable `DEVELOPMENT_ORIGIN`
 7. Tip check (`deploy-guard.ts tip`), then apply the migrations: `pnpm --filter @devws/web db:deploy` with `DIRECT_URL` from the secret `NEON_DEVELOPMENT_DIRECT_URL`.
 8. `vercel pull --yes --environment=production`, `vercel build --prod`. Tip check. `vercel deploy --prebuilt --prod --archive=tgz`. The CLI is `vercel@65.16.0` through `pnpm dlx` (refer to "Vercel CLI"). Each command runs through `.github/scripts/vercel-cli.sh` (refer to "Logs").
 9. Make sure that the development origin points to the new deployment (`vercel inspect --json` of both URLs). After an Instant Rollback, this step fails. Refer to "Rollback".
-10. Smoke tests with the header `x-vercel-protection-bypass` (from a file with mode 600, not from the command line):
+10. Run the smoke tests. For requests with the bypass header, read the header from a file with mode 600.
 
-| Request                                                            | Expected                                             |
-| ------------------------------------------------------------------ | ---------------------------------------------------- |
-| `<deployment URL>/api/v1/health`                                   | `200`, body contains `"status":"ok"`                 |
-| `<DEVELOPMENT_ORIGIN>/api/v1/health`                               | `200`, body contains `"status":"ok"`                 |
-| `<DEVELOPMENT_ORIGIN>/api/v1/ready`                                | `200` (the database answers)                         |
-| `<DEVELOPMENT_ORIGIN>/sign-in`                                     | `200`, the page contains `Sign in`                   |
-| `<DEVELOPMENT_ORIGIN>/api/v1/health` **without** the bypass header | `401`, `403` or a redirect, and not the app response |
+| Request                                                        | Expected                             |
+| -------------------------------------------------------------- | ------------------------------------ |
+| `<deployment URL>/api/v1/health`                               | `200`, body contains `"status":"ok"` |
+| `<DEVELOPMENT_ORIGIN>/api/v1/health`                           | `200`, body contains `"status":"ok"` |
+| `<DEVELOPMENT_ORIGIN>/api/v1/ready`                            | `200` (the database answers)         |
+| `<DEVELOPMENT_ORIGIN>/sign-in`                                 | `200`, the page contains `Sign in`   |
+| `<deployment URL>/api/v1/health` without the bypass header     | Vercel Authentication challenge      |
+| `<DEVELOPMENT_ORIGIN>/api/v1/health` without the bypass header | Vercel Authentication challenge      |
 
-Each request has up to 6 attempts, 10 seconds apart. A Neon compute that scaled to zero can need some seconds to start. Then `/api/v1/ready` first returns `503`.
+Requests with the bypass header have up to 6 attempts, 10 seconds apart. A Neon compute that scaled to zero can need some seconds to start. Then `/api/v1/ready` first returns `503`.
 
-11. Remove the pulled Vercel settings (`.vercel/`) and the header file, also after a failure.
+The two requests without the bypass header send no credentials and follow no redirects. Both must show a Vercel SSO redirect or a Vercel Authentication `401` response. See "Not verified yet" for the response checks.
+
+11. Remove the pulled Vercel settings (`.vercel/`) and the temporary files, also after a failure.
 
 ### Logs (Implemented, v0.0.7)
 
 The repository is private, so only people with access can read the Actions logs. The workflow still keeps account details out of the logs, because the visibility can change later and logs stay for 90 days by default. The Actions logs of a public repository are public. The Vercel CLI prints lines such as `Inspect: https://vercel.com/<team>/<project>/...`, and deployment URLs (`<project>-<hash>-<scope>.vercel.app`) contain the Vercel scope. Thus:
 
 - `.github/scripts/vercel-cli.sh` runs each Vercel CLI command. When the command succeeds, it prints only a fixed line (for example `vercel deploy: done.`). When the command fails, it prints the error with the exit code and the CLI output. In this output, it replaces `vercel.com` URLs, `*.vercel.app` hosts and `team_`, `prj_` and `dpl_` IDs with `<redacted>`. The error message stays readable. A team or user name that the CLI prints as plain text (not in a URL) is not removed.
-- The deploy step writes the CLI standard output (the deployment URL) to a file, masks the host (`::add-mask::`) before any use, and prints only "The deployment is created."
+- The deploy step writes the CLI standard output (the deployment URL) to a file, masks the host (`::add-mask::`) before any use, and prints only "The deployment is created." The deploy step removes the file when it exits, also if the CLI fails.
 - The configuration step masks the host of `DEVELOPMENT_ORIGIN`. The smoke tests print the labels `deployment` and `origin`, not URLs. `curl` error messages (they can contain the host) are not shown. The status `000` means that the connection failed.
 - `vercel inspect` runs with its error output discarded. The step prints only fixed lines.
 - The job has no environment `url` (and no environment).
@@ -202,7 +205,7 @@ To update the CLI, change `VERCEL_CLI` in `deploy-dev.yml`. Check the version fi
 | A request with a valid bypass secret also skips some Vercel Firewall system mitigations and bot protection, but not active DDoS mitigations. | Same page                                                                                                          |
 | Vercel Authentication admits logged-in Vercel users with access to the project. Hobby permits one external user for each account.            | https://vercel.com/docs/deployment-protection/methods-to-protect-deployments/vercel-authentication                 |
 
-Thus the plan requirement "reachable only through Vercel protection" (definition of done, item 9) is possible on the Hobby plan at no cost. The smoke tests check it on each deployment: a request without the bypass header must not get the app response.
+Thus the plan requirement "reachable only through Vercel protection" (definition of done, item 9) is possible on the Hobby plan at no cost. The smoke tests require a Vercel Authentication challenge from both URLs on each deployment.
 
 ### Other options (not selected)
 
@@ -215,49 +218,55 @@ Thus the plan requirement "reachable only through Vercel protection" (definition
 
 ### Not verified yet
 
-- The status code of Vercel Authentication for a request without a cookie (`401` or a redirect). The smoke test accepts `401`, `403` and `3xx`.
+- The first hosted deployment must confirm the challenge on the stable origin and the generated deployment URL. The workflow accepts an HTTPS redirect to `vercel.com/sso-api` with a return URL on the tested origin. It also accepts HTML or structured JSON `401` responses with Vercel Authentication markers and an SSO URL for that origin. The Vercel docs describe the login redirect. The response details come from Vercel's Eve client and can change. If the response does not match these checks, the step stops. [Vercel Authentication](https://vercel.com/docs/deployment-protection/methods-to-protect-deployments/vercel-authentication), [Vercel Eve challenge detection](https://github.com/vercel/eve/blob/main/packages/eve/src/services/dev-client/vercel-auth-error.ts)
 - The JSON output of `vercel inspect --json` (the step reads the first `dpl_...` ID).
 
-The first run of the deploy workflow verifies these items. If a step fails, report the log lines of that step (they contain no secret values).
+If a step fails on the first run, report its log lines. The challenge check logs only the URL label and HTTP status or a fixed error.
 
 ## `AUTH_TRUSTED_PROXY=vercel` (Planned check after the first deployment)
 
 Set `AUTH_TRUSTED_PROXY=vercel` on Vercel. Then the rate limits use the `X-Forwarded-For` value. The Vercel documentation says that Vercel overwrites this header (https://vercel.com/docs/headers/request-headers). Do this check after the first deployment:
 
-1. On your computer, keep the bypass secret in a shell variable. Do not put it in the command history:
-
-   ```sh
-   read -rs BYPASS
-   ```
-
-2. Find the public IP address of your computer, as the internet sees it (for example in the settings of your router, or on a page of your network provider). Better Auth writes an IPv4 address as it is (an IPv4-mapped IPv6 address `::ffff:a.b.c.d` becomes `a.b.c.d`). It writes an IPv6 address in the full form, with all 8 groups of 4 hexadecimal digits, and keeps only the first 64 bits (the /64 network). For example, `2001:db8:1:2:aaaa::1` becomes `2001:0db8:0001:0002:0000:0000:0000:0000`.
-3. In the Neon console, open the **SQL Editor** for the branch `development` and the database `devws_dev`. Run this query and keep the result ("before"):
+1. Find the public IP address of your computer, as the internet sees it (for example in the settings of your router, or on a page of your network provider). Better Auth writes an IPv4 address as it is (an IPv4-mapped IPv6 address `::ffff:a.b.c.d` becomes `a.b.c.d`). It writes an IPv6 address in the full form, with all 8 groups of 4 hexadecimal digits, and keeps only the first 64 bits (the /64 network). For example, `2001:db8:1:2:aaaa::1` becomes `2001:0db8:0001:0002:0000:0000:0000:0000`.
+2. In the Neon console, open the **SQL Editor** for the branch `development` and the database `devws_dev`. Run this query and keep the result ("before"):
 
    ```sql
    SELECT key, count, to_timestamp("lastRequest" / 1000.0) AS last_request
    FROM "RateLimit" WHERE key LIKE '%|/sign-in/email' ORDER BY "lastRequest" DESC;
    ```
 
-4. Send two failed sign-ins with two different false `X-Forwarded-For` values. Replace `<DEVELOPMENT_ORIGIN>` with the stable origin. Do steps 4 and 5 within 60 seconds (the rate-limit window):
+3. Send two failed sign-ins with different test `X-Forwarded-For` values. Replace `<DEVELOPMENT_ORIGIN>` with the stable origin. Run the block in Bash. Enter the bypass secret when prompted. The block keeps the header in a temporary file with mode 600 and removes it when it exits. Do steps 3 and 4 within 60 seconds (the rate-limit window).
 
-   ```sh
-   for ip in 203.0.113.10 198.51.100.20; do
-     curl -sS -o /dev/null -w '%{http_code}\n' -X POST "<DEVELOPMENT_ORIGIN>/api/auth/sign-in/email" \
-       -H "x-vercel-protection-bypass: $BYPASS" -H "Origin: <DEVELOPMENT_ORIGIN>" \
-       -H "Content-Type: application/json" -H "X-Forwarded-For: $ip" \
-       --data '{"email":"proxy-check@example.com","password":"not-a-real-password-0001"}'
-   done
+   ```bash
+   (
+     set +x
+     set -e
+     umask 077
+     bypass_headers="$(mktemp)"
+     trap 'rm -f -- "$bypass_headers"' EXIT
+     trap 'exit 1' HUP INT TERM
+     unset BYPASS
+     IFS= read -rsp 'Vercel bypass secret: ' BYPASS
+     printf '\n'
+     printf 'x-vercel-protection-bypass: %s\n' "$BYPASS" > "$bypass_headers"
+     unset BYPASS
+     for ip in 203.0.113.10 198.51.100.20; do
+       curl -sS -o /dev/null -w '%{http_code}\n' -X POST "<DEVELOPMENT_ORIGIN>/api/auth/sign-in/email" \
+         -H @"$bypass_headers" -H "Origin: <DEVELOPMENT_ORIGIN>" \
+         -H "Content-Type: application/json" -H "X-Forwarded-For: $ip" \
+         --data '{"email":"proxy-check@example.com","password":"not-a-real-password-0001"}'
+     done
+   )
    ```
 
-   Expected result: `401` two times. (`429` means that the limit of 5 sign-ins in 60 seconds for your IP address is used. Wait 60 seconds and start again at step 3.)
+   Expected result: `401` two times. (`429` means that the limit of 5 sign-ins in 60 seconds for your IP address is used. Wait 60 seconds and start again at step 2.)
 
-5. Run the query of step 3 again ("after"). Compare the two results. Other sign-ins in the same time can add or change rows. Thus look only for these items:
+4. Run the query of step 2 again ("after"). Compare the two results. Other sign-ins in the same time can add or change rows. Thus look only for these items:
    - **Pass:** the row with the key `<your IP address or /64 network>|/sign-in/email` has a `count` that is 2 more than before, or the row is new with `count` 2. (When the old row was older than 60 seconds, the window starts again and the count is 2.)
-   - **Fail:** a row with the key `203.0.113.10|/sign-in/email` or `198.51.100.20|/sign-in/email` has a `last_request` from the time of step 4. Vercel then sent the false value.
-   - **Fail:** the row `no-trusted-ip|/sign-in/email` has a new `last_request` from the time of step 4, and your row did not change. Vercel then did not send one valid IP address.
-   - When your computer uses IPv4 and IPv6, the key can contain the other address family. Then the pass row is the row that changed by 2 at the time of step 4.
-6. If the result is "Fail", set `AUTH_TRUSTED_PROXY` to `none` on Vercel, deploy again (workflow `Deploy development`, **Run workflow**), and report the result.
-7. Run `unset BYPASS`.
+   - **Fail:** a row with the key `203.0.113.10|/sign-in/email` or `198.51.100.20|/sign-in/email` has a `last_request` from the time of step 3. Vercel then sent the false value.
+   - **Fail:** the row `no-trusted-ip|/sign-in/email` has a new `last_request` from the time of step 3, and your row did not change. Vercel then did not send one valid IP address.
+   - When your computer uses IPv4 and IPv6, the key can contain the other address family. Then the pass row is the row that changed by 2 at the time of step 3.
+5. If the result is "Fail", set `AUTH_TRUSTED_PROXY` to `none` on Vercel, deploy again (workflow `Deploy development`, **Run workflow**), and report the result.
 
 Then change "Not verified yet" in "Client IP" of [docs/security.md](security.md) to the result.
 
@@ -395,7 +404,7 @@ The items are changed for the owner decision (private repository on GitHub Free)
 | Item | Text for v0.0.7                                                                                                                                                                                     | Check                                                                                                                                                                                                                                         |
 | ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 8    | GitHub Actions CI green on `main`. Branch protection is not available on GitHub Free for private repositories, so review before merge is procedural (documented in "Review before merge").          | After the fast-forward merge of v0.0.7, the run of `CI` for the new tip of `main` shows the job `Verify` with a green check. "Review before merge" is in this document, in `AGENTS.md` and in `README.md`.                                    |
-| 9    | The development deployment is manual (`workflow_dispatch` on `main`), it is reachable only through Vercel Deployment Protection (Vercel Authentication, All Deployments), and the smoke tests pass. | The run of `Deploy development` passes. The smoke test step shows "Without the bypass header: ... (protected)". In a private browser window, `DEVELOPMENT_ORIGIN` shows the Vercel login, not the app.                                        |
+| 9    | The development deployment is manual (`workflow_dispatch` on `main`), it is reachable only through Vercel Deployment Protection (Vercel Authentication, All Deployments), and the smoke tests pass. | The run of `Deploy development` passes. The challenge check reports Vercel Authentication for both URLs. In a private browser window, each URL shows the Vercel login.                                                                        |
 | 10   | Two quick manual runs of `Deploy development`: the second run waits in the Actions log until the first run is complete.                                                                             | Click **Run workflow** two times, quickly. The log of the second run shows that it waits for the run in the concurrency group `deploy-development`. It starts after the first run is complete. Both runs deploy (both use the tip of `main`). |
 
 **Deviation from the plan (items 8 to 10), the owner must accept it:** the plan requires branch protection (item 8) and a deployment after each push to `main` (items 9 and 10: "two pushes in quick succession"). With a private repository on GitHub Free, branch protection is not available, and the deployment is manual. The procedural review and the manual runs replace them.

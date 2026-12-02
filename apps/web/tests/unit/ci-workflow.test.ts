@@ -1,4 +1,6 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -88,6 +90,60 @@ describe("deploy-dev.yml (GitHub Free, private repository: no environments)", ()
     const on = /^on:\n((?: {2}.*\n|\n)*)/m.exec(code)?.[1]?.trim();
     expect(on).toBe("workflow_dispatch:");
     expect(code).not.toContain("workflow_run");
+  });
+
+  it("checks anonymous responses in a step with no bypass secret", () => {
+    const step = code
+      .split(/\n {6}- name: /)
+      .find((text) => text.includes("run: node apps/web/scripts/check-deployment-protection.ts"));
+    expect(step).toContain("DEPLOYMENT_URL: ${{ steps.deploy.outputs.url }}");
+    expect(step).not.toContain("secrets.");
+  });
+
+  it.each([
+    { name: "success", cliExit: 0, cliOutput: "https://fixture.vercel.app", expected: 0 },
+    { name: "CLI failure", cliExit: 11, cliOutput: "https://fixture.vercel.app", expected: 11 },
+    { name: "invalid CLI output", cliExit: 0, cliOutput: "no URL", expected: 1 },
+  ])("removes deploy output on $name", ({ cliExit, cliOutput, expected }) => {
+    const dir = mkdtempSync(join(tmpdir(), "devws-deploy-output-"));
+    try {
+      const deployStep = deploy
+        .split(/\n {6}- name: /)
+        .find((step) => step.startsWith("Deploy the prebuilt output"));
+      const command = deployStep?.split("        run: |\n")[1];
+      expect(command).toBeDefined();
+      const scripts = join(dir, ".github", "scripts");
+      mkdirSync(scripts, { recursive: true });
+      writeFileSync(
+        join(scripts, "vercel-cli.sh"),
+        '#!/bin/bash\nprintf "%s\\n" "$CLI_OUTPUT" > "$VERCEL_STDOUT"\nexit "$CLI_EXIT"\n',
+        { mode: 0o700 },
+      );
+      const result = spawnSync("bash", ["-c", command!], {
+        cwd: dir,
+        env: {
+          NODE_ENV: "test",
+          PATH: process.env.PATH,
+          RUNNER_TEMP: dir,
+          GITHUB_OUTPUT: join(dir, "github-output"),
+          CLI_OUTPUT: cliOutput,
+          CLI_EXIT: String(cliExit),
+        },
+        encoding: "utf8",
+        timeout: 5000,
+      });
+
+      expect(result.error).toBeUndefined();
+      expect(result.status).toBe(expected);
+      expect(readdirSync(dir).filter((name) => name.startsWith("deploy-stdout"))).toEqual([]);
+      if (expected === 0) {
+        expect(readFileSync(join(dir, "github-output"), "utf8")).toBe(
+          "url=https://fixture.vercel.app\n",
+        );
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("uses no GitHub environment", () => {

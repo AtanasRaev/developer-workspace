@@ -366,6 +366,26 @@ describe("checkAgainstBase with a Git repository", () => {
     expect(result.problems.map((p) => p.migration)).toEqual(["1_init/migration.sql"]);
   });
 
+  it("checks all committed migration paths and preserves non-ASCII names from the base", () => {
+    run("config", "core.quotePath", "true");
+    write("5_café", "SELECT 1;");
+    const base = commitAll("base with a non-ASCII path");
+    write("5_café", "SELECT 2;");
+    writeFileSync(join(migrations, "5_café", "extra.sql"), "SELECT 5;");
+    write("6_ascii", "SELECT 3;");
+    write("7_café", "DROP TABLE example;");
+    write("8_\tspaced", "SELECT 4;");
+    commitAll("head with ASCII and non-ASCII paths");
+
+    const result = checkAgainstBase(migrations, base);
+    expect(result.newMigrations).toEqual(["6_ascii", "7_café", "8_\tspaced"]);
+    expect(result.problems).toEqual([
+      { migration: "5_café/extra.sql", message: expect.stringContaining("git status A") },
+      { migration: "5_café/migration.sql", message: expect.stringContaining("git status M") },
+      { migration: "7_café", message: expect.stringContaining("contains DROP") },
+    ]);
+  });
+
   it("stops with a usage error for an unknown or unsafe base", async () => {
     expect(() => checkAgainstBase(migrations, "0".repeat(40))).toThrow(/not available/);
     expect(() => checkAgainstBase(migrations, "--output=x")).toThrow(/not valid/);

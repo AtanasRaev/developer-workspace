@@ -170,11 +170,11 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          stdout="${RUNNER_TEMP}/deploy-stdout.txt"
+          stdout="$(mktemp "${RUNNER_TEMP}/deploy-stdout.XXXXXX")"
+          trap 'rm -f -- "${stdout}"' EXIT
           VERCEL_STDOUT="${stdout}" .github/scripts/vercel-cli.sh "vercel deploy" deploy --prebuilt --prod --archive=tgz
           # stdout is the deployment URL. It contains the Vercel scope. Mask it before any use.
           url="$(grep -Eo 'https://[A-Za-z0-9.-]+\.vercel\.app' "${stdout}" | head -n 1 || true)"
-          rm -f "${stdout}"
           if [ -z "${url}" ]; then
             echo "::error::The Vercel CLI did not print a deployment URL."
             exit 1
@@ -249,15 +249,13 @@ jobs:
           request origin /api/v1/ready 200
           request origin /sign-in 200 'Sign in'
 
-          # Without the bypass header, Vercel must stop the request (definition of done, item 9).
-          # Vercel Authentication answers with 401 or with a redirect to the Vercel login.
-          status="$(curl -sS -o "${body}" -w '%{http_code}' --max-time 30 "${DEVELOPMENT_ORIGIN}/api/v1/health" 2> /dev/null || echo 000)"
-          if grep -qF '"status":"ok"' "${body}"; then status="app-${status}"; fi
-          case "${status}" in
-            401|403|301|302|303|307|308) echo "Without the bypass header: ${status} (protected)." ;;
-            *) echo "::error::The origin answered ${status} without the bypass header. Set Deployment Protection to All Deployments with Vercel Authentication."; exit 1 ;;
-          esac
+      - name: Check Vercel Authentication without the bypass header
+        env:
+          DEPLOYMENT_URL: ${{ steps.deploy.outputs.url }}
+        run: node apps/web/scripts/check-deployment-protection.ts
 
-      - name: Remove the pulled Vercel settings
+      - name: Remove Vercel settings and temporary files
         if: always()
-        run: rm -rf .vercel apps/web/.vercel "${RUNNER_TEMP}/bypass-headers" "${RUNNER_TEMP}/smoke-body"
+        run: |
+          rm -rf .vercel apps/web/.vercel
+          rm -f -- "${RUNNER_TEMP}/bypass-headers" "${RUNNER_TEMP}/smoke-body" "${RUNNER_TEMP}"/deploy-stdout.*
