@@ -1,0 +1,82 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { TaskForm } from "@/components/app/tasks/task-form";
+import {
+  TASK_PRIORITY_LABELS,
+  TASK_STATUS_LABELS,
+  TASK_TYPE_LABELS,
+} from "@/components/app/tasks/task-labels";
+import { requirePageSession } from "@/lib/page-session";
+import { getProject } from "@/modules/projects";
+import { getTask } from "@/modules/tasks";
+import { loadProjectPage } from "../../../page-data";
+
+export const metadata: Metadata = { title: "Task · Developer Workspace" };
+
+interface TaskPageProps {
+  params: Promise<{ workspaceId: string; projectId: string; taskId: string }>;
+}
+
+export default async function TaskPage({ params }: TaskPageProps) {
+  const principal = await requirePageSession();
+  const { workspaceId, projectId, taskId } = await params;
+  const [project, task] = await loadProjectPage(() =>
+    Promise.all([
+      getProject(principal, workspaceId, projectId),
+      getTask(principal, workspaceId, projectId, taskId),
+    ]),
+  );
+  const listPath = `/app/workspaces/${workspaceId}/projects/${projectId}/tasks`;
+  const pagePath = `${listPath}/${taskId}`;
+  const apiPath = `/api/v1/workspaces/${workspaceId}/projects/${projectId}/tasks/${taskId}`;
+
+  return (
+    <main className="grid gap-6">
+      <Link href={listPath} className="w-fit text-sm underline underline-offset-4">
+        Back to tasks
+      </Link>
+      <header className="grid gap-1">
+        <h1 className="text-2xl font-semibold tracking-tight wrap-anywhere">{task.title}</h1>
+        <p className="text-sm wrap-anywhere text-muted-foreground">{project.name}</p>
+      </header>
+      {project.archivedAt ? (
+        <p className="text-sm text-muted-foreground">
+          This project is archived. Tasks are read-only.
+        </p>
+      ) : null}
+      <dl className="grid grid-cols-3 gap-3 text-sm">
+        <div className="min-w-0 wrap-anywhere">
+          <dt className="font-semibold">Type</dt>
+          <dd>{TASK_TYPE_LABELS[task.type]}</dd>
+        </div>
+        <div className="min-w-0 wrap-anywhere">
+          <dt className="font-semibold">Priority</dt>
+          <dd>{TASK_PRIORITY_LABELS[task.priority]}</dd>
+        </div>
+        <div className="min-w-0 wrap-anywhere">
+          <dt className="font-semibold">Status</dt>
+          <dd>{TASK_STATUS_LABELS[task.status]}</dd>
+        </div>
+        <div className="col-span-3 grid min-w-0 gap-1">
+          <dt className="font-semibold">Description</dt>
+          <dd className="wrap-anywhere whitespace-pre-wrap">
+            {task.description ?? "No description."}
+          </dd>
+        </div>
+      </dl>
+      {project.archivedAt ? null : (
+        <section aria-labelledby="edit-task" className="grid gap-3">
+          <h2 id="edit-task" className="font-semibold">
+            Edit task
+          </h2>
+          <TaskForm
+            key={`${task.id}/${task.revision}`}
+            apiPath={apiPath}
+            pagePath={pagePath}
+            task={task}
+          />
+        </section>
+      )}
+    </main>
+  );
+}

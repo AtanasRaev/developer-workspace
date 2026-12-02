@@ -6,7 +6,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./project-values": "./src/project-values.ts"
+    "./project-values": "./src/project-values.ts",
+    "./task-values": "./src/task-values.ts"
   },
   "scripts": {
     "lint": "eslint .",

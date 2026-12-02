@@ -16,24 +16,16 @@ import { decodeCursor, encodeCursor } from "@/lib/api/cursor";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
 import { isUniqueViolation } from "@/lib/prisma-errors";
-import { type Principal, requireWorkspaceRole } from "@/modules/workspaces/authorization";
+import {
+  type Principal,
+  requirePersonalWorkspaceOwner as requireProjectAccess,
+} from "@/modules/workspaces/authorization";
 
 type ProjectDb = Pick<Prisma.TransactionClient, "project" | "projectRate">;
 
 const projectFields = { id: true, name: true, archivedAt: true, revision: true } as const;
 type ProjectRow = Prisma.ProjectGetPayload<{ select: typeof projectFields }>;
 type ProjectKey = { workspaceId: string; id: string };
-
-async function requireProjectAccess(principal: Principal, requestedWorkspaceId: string) {
-  const db = getDb();
-  const access = await requireWorkspaceRole(principal, requestedWorkspaceId, ["OWNER"], db);
-  const workspace = await db.workspace.findFirst({
-    where: { id: access.workspaceId, ownerId: principal.userId, type: "PERSONAL" },
-    select: { id: true },
-  });
-  if (!workspace) throw new ApiError("WORKSPACE_NOT_FOUND");
-  return access;
-}
 
 // Keep the rate permission check separate. Project list and detail results never include rates.
 async function requireRateAccess(principal: Principal, requestedWorkspaceId: string) {

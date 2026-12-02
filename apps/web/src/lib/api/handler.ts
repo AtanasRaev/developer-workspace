@@ -37,6 +37,8 @@ export interface ApiRouteConfig<P, Q, A extends boolean, B> {
   params?: z.ZodType<P>;
   query?: z.ZodType<Q>;
   body?: z.ZodType<B>;
+  /** Override the default limit for a route with a JSON body. */
+  maxBodyBytes?: number;
   /** Schema of `data`. Unknown keys are removed. A mismatch gives 500. */
   response?: z.ZodType;
   successStatus?: 200 | 201;
@@ -111,7 +113,7 @@ export function apiHandler<P = undefined, Q = undefined, A extends boolean = fal
           ? parseOrThrow(config.query, queryObject(request.url, queryKeys))
           : (undefined as Q);
         const body = config.body
-          ? parseOrThrow(config.body, await readMutationBody(request))
+          ? parseOrThrow(config.body, await readMutationBody(request, config.maxBodyBytes))
           : (undefined as B);
         const result = await config.handle({
           request,

@@ -1,12 +1,12 @@
 "use client";
 
-import { ProjectName } from "@devws/contracts/project-values";
+import { ProjectId, ProjectName, ProjectRevision } from "@devws/contracts/project-values";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useRef, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { MutationFeedback, PROJECT_FORM_NO_SCRIPT, useProjectMutation } from "./project-mutation";
+import { MutationFeedback, SAVE_NO_SCRIPT, useResourceMutation } from "../resource-mutation";
 
 export function CreateProjectForm({
   pagePath,
@@ -17,7 +17,10 @@ export function CreateProjectForm({
 }) {
   const router = useRouter();
   const [navigating, startNavigation] = useTransition();
-  const { issue, setIssue, pending, blocked, refresh, submit } = useProjectMutation();
+  const { issue, setIssue, pending, blocked, refresh, submit } = useResourceMutation(
+    ProjectId,
+    ProjectRevision,
+  );
   const attempt = useRef<{ name: string; creationKey: string } | null>(null);
   const disabled = pending || blocked || navigating;
 
@@ -52,7 +55,7 @@ export function CreateProjectForm({
       className="grid gap-3 rounded-lg border border-border p-4"
     >
       <noscript>
-        <p className="text-sm">{PROJECT_FORM_NO_SCRIPT}</p>
+        <p className="text-sm">{SAVE_NO_SCRIPT}</p>
       </noscript>
       <MutationFeedback
         issue={issue}

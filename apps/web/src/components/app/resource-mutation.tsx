@@ -1,7 +1,5 @@
 "use client";
 
-import type { ProjectItem } from "@devws/contracts";
-import { ProjectId, ProjectRevision } from "@devws/contracts/project-values";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { Alert } from "@/components/ui/alert";
@@ -14,26 +12,37 @@ interface MutationIssue {
   message: string;
 }
 
-type MutationResult = Pick<ProjectItem, "id" | "revision">;
+interface MutationResult {
+  id: string;
+  revision: number;
+}
+
+interface Parser<T> {
+  parse(value: unknown): T;
+}
 
 const UNKNOWN_RESULT = "The server did not confirm the change. Retry to check the result.";
 
-export const PROJECT_FORM_NO_SCRIPT = "Turn on JavaScript to save changes.";
+export const SAVE_NO_SCRIPT = "Turn on JavaScript to save changes.";
 
-function readMutationResult(input: unknown): MutationResult {
+function readMutationResult(
+  input: unknown,
+  id: Parser<string>,
+  revision: Parser<number>,
+): MutationResult {
   // The API validates the full object. The browser only needs the ID and revision, so it
   // validates those fields without constructing a Zod object that probes for eval.
   if (typeof input !== "object" || input === null || !("data" in input)) {
-    throw new Error("Missing project data.");
+    throw new Error("Missing response data.");
   }
   const { data } = input;
   if (typeof data !== "object" || data === null || !("id" in data) || !("revision" in data)) {
-    throw new Error("Missing project ID or revision.");
+    throw new Error("Missing response ID or revision.");
   }
-  return { id: ProjectId.parse(data.id), revision: ProjectRevision.parse(data.revision) };
+  return { id: id.parse(data.id), revision: revision.parse(data.revision) };
 }
 
-export function useProjectMutation() {
+export function useResourceMutation(id: Parser<string>, revision: Parser<number>) {
   const router = useRouter();
   const running = useRef(false);
   const [saving, setSaving] = useState(false);
@@ -54,7 +63,7 @@ export function useProjectMutation() {
     path: string,
     body: object,
     conflictMessage: string,
-    onSuccess: (project: MutationResult) => void,
+    onSuccess: (saved: MutationResult) => void,
   ): Promise<IssueKind | undefined> {
     if (running.current || refreshing || blocked) return;
     running.current = true;
@@ -70,7 +79,7 @@ export function useProjectMutation() {
         body: JSON.stringify(body),
       });
       if (response.ok) {
-        onSuccess(readMutationResult(await response.json()));
+        onSuccess(readMutationResult(await response.json(), id, revision));
         return;
       }
 

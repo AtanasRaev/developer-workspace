@@ -5,7 +5,10 @@ import { getAuthEnv } from "@/lib/env/server";
 const MAX_BODY_BYTES = 4096;
 
 /** Reads a bounded UTF-8 JSON body from a same-origin request. */
-export async function readMutationBody(request: Request): Promise<unknown> {
+export async function readMutationBody(
+  request: Request,
+  maxBodyBytes = MAX_BODY_BYTES,
+): Promise<unknown> {
   if (request.headers.get("origin") !== getAuthEnv().BETTER_AUTH_URL) {
     throw new ApiError("FORBIDDEN");
   }
@@ -18,13 +21,13 @@ export async function readMutationBody(request: Request): Promise<unknown> {
   }
 
   const reader = request.body.getReader();
-  const bytes = new Uint8Array(MAX_BODY_BYTES);
+  const bytes = new Uint8Array(maxBodyBytes);
   let length = 0;
   try {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      if (value.byteLength > MAX_BODY_BYTES - length) {
+      if (value.byteLength > maxBodyBytes - length) {
         void reader.cancel().catch(() => undefined);
         throw invalidBody("body_too_large");
       }

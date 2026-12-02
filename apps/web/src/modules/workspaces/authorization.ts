@@ -146,3 +146,18 @@ export async function requireWorkspaceRole(
   }
   return access;
 }
+
+/** Allows only the actual owner of a Personal workspace with an OWNER membership. */
+export async function requirePersonalWorkspaceOwner(
+  principal: Principal,
+  requestedWorkspaceId: string,
+  db: PrismaClient = getDb(),
+): Promise<WorkspaceAccess> {
+  const access = await requireWorkspaceRole(principal, requestedWorkspaceId, ["OWNER"], db);
+  const workspace = await db.workspace.findFirst({
+    where: { id: access.workspaceId, ownerId: principal.userId, type: "PERSONAL" },
+    select: { id: true },
+  });
+  if (!workspace) throw new ApiError("WORKSPACE_NOT_FOUND");
+  return access;
+}

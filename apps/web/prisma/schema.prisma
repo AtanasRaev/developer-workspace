@@ -48,6 +48,23 @@ enum ProjectCurrency {
   ZAR
 }
 
+enum TaskType {
+  FEATURE
+  BUG
+}
+
+enum TaskPriority {
+  LOW
+  NORMAL
+  HIGH
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  DONE
+}
+
 /// Identity record. Better Auth (v0.0.3) owns the core fields.
 model User {
   id            String   @id @default(uuid(7)) @db.Uuid
@@ -109,6 +126,7 @@ model Project {
 
   workspace Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   rates     ProjectRate[]
+  tasks     Task[]
 
   @@unique([workspaceId, id])
   @@unique([workspaceId, creationKey])
@@ -128,6 +146,27 @@ model ProjectRate {
   project Project @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade)
 
   @@unique([workspaceId, projectId, revision])
+}
+
+/// A task in one project. The composite relation keeps the task in its project's workspace.
+model Task {
+  id          String       @id @default(uuid(7)) @db.Uuid
+  workspaceId String       @db.Uuid
+  projectId   String       @db.Uuid
+  creationKey String       @db.Uuid
+  title       String       @db.VarChar(200)
+  description String?      @db.VarChar(4000)
+  type        TaskType
+  priority    TaskPriority @default(NORMAL)
+  status      TaskStatus   @default(TODO)
+  revision    Int          @default(0)
+  createdAt   DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime     @updatedAt @db.Timestamptz(3)
+
+  project Project @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade)
+
+  @@index([workspaceId, projectId, id])
+  @@unique([workspaceId, projectId, creationKey])
 }
 
 /// Membership of one user in one workspace. The primary key prevents duplicate memberships.

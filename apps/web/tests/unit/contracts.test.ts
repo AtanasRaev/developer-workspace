@@ -85,13 +85,15 @@ function collectRefs(value: unknown, refs: string[] = []): string[] {
 describe("buildOpenApiDocument", () => {
   const doc = buildOpenApiDocument();
 
-  const projectPaths = {
+  const projectAndTaskPaths = {
     "/api/v1/workspaces/{id}/projects": ["get", "post"],
     "/api/v1/workspaces/{id}/projects/{projectId}": ["get", "patch"],
     "/api/v1/workspaces/{id}/projects/{projectId}/rates": ["get", "post"],
+    "/api/v1/workspaces/{id}/projects/{projectId}/tasks": ["get", "post"],
+    "/api/v1/workspaces/{id}/projects/{projectId}/tasks/{taskId}": ["get", "patch"],
   };
 
-  it("is OpenAPI 3.1 with project, rate and existing routes", () => {
+  it("is OpenAPI 3.1 with task, project, rate and foundation routes", () => {
     expect(doc.openapi).toBe("3.1.0");
     const methods = Object.fromEntries(
       Object.entries(doc.paths).map(([path, operations]) => [path, Object.keys(operations).sort()]),
@@ -103,7 +105,7 @@ describe("buildOpenApiDocument", () => {
       "/api/v1/ready": ["get"],
       "/api/v1/workspaces": ["get"],
       "/api/v1/workspaces/{id}": ["get"],
-      ...projectPaths,
+      ...projectAndTaskPaths,
     });
   });
 
@@ -152,7 +154,7 @@ describe("buildOpenApiDocument", () => {
       "/api/v1/me",
       "/api/v1/workspaces",
       "/api/v1/workspaces/{id}",
-      ...Object.keys(projectPaths),
+      ...Object.keys(projectAndTaskPaths),
     ];
     for (const [path, operation] of operations()) {
       if (authenticated.includes(path)) {
@@ -189,6 +191,7 @@ describe("buildOpenApiDocument", () => {
     for (const [operation, status, schema] of writes) {
       expect(operation.requestBody).toMatchObject({
         required: true,
+        description: "UTF-8 JSON, up to 4096 bytes.",
         content: { "application/json": { schema: { $ref: `#/components/schemas/${schema}` } } },
       });
       expect(operation.parameters).toContainEqual(
@@ -206,6 +209,43 @@ describe("buildOpenApiDocument", () => {
         currency: { enum: expect.arrayContaining(["EUR", "USD"]) },
       },
     });
+  });
+
+  it("documents strict task write bodies, field limits, origin, and conflicts", () => {
+    const writes = [
+      [
+        doc.paths["/api/v1/workspaces/{id}/projects/{projectId}/tasks"].post,
+        "201",
+        "CreateTaskInput",
+      ],
+      [
+        doc.paths["/api/v1/workspaces/{id}/projects/{projectId}/tasks/{taskId}"].patch,
+        "200",
+        "UpdateTaskInput",
+      ],
+    ] as const;
+    for (const [operation, status, schema] of writes) {
+      expect(operation.requestBody).toMatchObject({
+        required: true,
+        description: "UTF-8 JSON, up to 65536 bytes.",
+        content: { "application/json": { schema: { $ref: `#/components/schemas/${schema}` } } },
+      });
+      expect(operation.parameters).toContainEqual(
+        expect.objectContaining({ name: "Origin", in: "header", required: true }),
+      );
+      expect(operation.responses).toHaveProperty(status);
+      expect(operation.responses).toHaveProperty("409");
+      expect(doc.components.schemas[schema]).toMatchObject({
+        additionalProperties: false,
+        properties: {
+          title: { maxLength: 200 },
+          description: {
+            anyOf: expect.arrayContaining([expect.objectContaining({ maxLength: 4000 })]),
+          },
+        },
+      });
+    }
+    expect(doc.components.schemas.UpdateTaskInput).toMatchObject({ minProperties: 2 });
   });
 
   it("does not forbid unknown keys in response schemas", () => {

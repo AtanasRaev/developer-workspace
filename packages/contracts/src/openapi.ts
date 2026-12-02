@@ -9,6 +9,8 @@ import {
   SetProjectRateInput,
   UpdateProjectInput,
 } from "./projects";
+import { TASK_WRITE_MAX_BODY_BYTES } from "./task-values";
+import { CreateTaskInput, TaskIdParams, TaskItem, TaskListItem, UpdateTaskInput } from "./tasks";
 import {
   HealthResponse,
   ListWorkspacesQuery,
@@ -51,9 +53,19 @@ const components = {
   ProjectEnvelope: dataEnvelope(ProjectItem),
   ProjectListEnvelope: listEnvelope(ProjectItem),
   ProjectRateListEnvelope: listEnvelope(ProjectRateItem),
+  TaskListItem,
+  TaskItem,
+  TaskListEnvelope: listEnvelope(TaskListItem),
+  TaskEnvelope: dataEnvelope(TaskItem),
 } as const;
 
-const writeSchemas = { CreateProjectInput, UpdateProjectInput, SetProjectRateInput };
+const writeSchemas = {
+  CreateProjectInput,
+  UpdateProjectInput,
+  SetProjectRateInput,
+  CreateTaskInput,
+  UpdateTaskInput,
+};
 
 type ComponentName = keyof typeof components | keyof typeof writeSchemas;
 
@@ -161,6 +173,12 @@ const projectIdParameter = {
   required: true,
   schema: parameterSchema(ProjectIdParams.shape.projectId),
 };
+const taskIdParameter = {
+  name: "taskId",
+  in: "path",
+  required: true,
+  schema: parameterSchema(TaskIdParams.shape.taskId),
+};
 const originParameter = {
   name: "Origin",
   in: "header",
@@ -176,9 +194,14 @@ const PROJECT_ERRORS = {
   ...AUTH_ERRORS,
 };
 
-const writeBody = (schema: keyof typeof writeSchemas) => ({
+const TASK_ERRORS = {
+  ...PROJECT_ERRORS,
+  "404": errorResponse("The workspace, project, or task was not found."),
+};
+
+const writeBody = (schema: keyof typeof writeSchemas, maxBodyBytes = 4096) => ({
   required: true,
-  description: "UTF-8 JSON, up to 4096 bytes.",
+  description: `UTF-8 JSON, up to ${maxBodyBytes} bytes.`,
   content: jsonContent(schema),
 });
 
@@ -331,6 +354,54 @@ export function buildOpenApiDocument() {
             "200": successResponse("The project.", "ProjectEnvelope"),
             "409": errorResponse("The revision is stale or the project is archived."),
             ...PROJECT_ERRORS,
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/projects/{projectId}/tasks": {
+        get: {
+          operationId: "listTasks",
+          summary: "List tasks in one project from newest to oldest.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, projectIdParameter, ...listParameters],
+          responses: {
+            "200": successResponse("One page of tasks.", "TaskListEnvelope"),
+            ...TASK_ERRORS,
+          },
+        },
+        post: {
+          operationId: "createTask",
+          summary: "Create a task in an active project.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, projectIdParameter, originParameter],
+          requestBody: writeBody("CreateTaskInput", TASK_WRITE_MAX_BODY_BYTES),
+          responses: {
+            "201": successResponse("The new task.", "TaskEnvelope"),
+            "409": errorResponse("The creation key is already in use or the project is archived."),
+            ...TASK_ERRORS,
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/projects/{projectId}/tasks/{taskId}": {
+        get: {
+          operationId: "getTask",
+          summary: "Get one task in a project.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, projectIdParameter, taskIdParameter],
+          responses: {
+            "200": successResponse("The task.", "TaskEnvelope"),
+            ...TASK_ERRORS,
+          },
+        },
+        patch: {
+          operationId: "updateTask",
+          summary: "Edit a task in an active project.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, projectIdParameter, taskIdParameter, originParameter],
+          requestBody: writeBody("UpdateTaskInput", TASK_WRITE_MAX_BODY_BYTES),
+          responses: {
+            "200": successResponse("The task.", "TaskEnvelope"),
+            "409": errorResponse("The revision is stale or the project is archived."),
+            ...TASK_ERRORS,
           },
         },
       },

@@ -67,6 +67,12 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
         <h1 className="text-2xl font-semibold tracking-tight wrap-anywhere">{project.name}</h1>
         {project.archivedAt ? <p className="text-sm text-muted-foreground">Archived</p> : null}
       </header>
+      <Link
+        href={`${pagePath}/tasks`}
+        className={buttonVariants({ variant: "outline", className: "w-fit" })}
+      >
+        Tasks
+      </Link>
       <section aria-labelledby="current-hourly-rate" className="grid gap-1">
         <h2 id="current-hourly-rate" className="font-semibold">
           Current hourly rate

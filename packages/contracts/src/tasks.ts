@@ -1,0 +1,59 @@
+import { z } from "zod";
+import { ProjectIdParams } from "./projects";
+import {
+  TaskDescription,
+  TaskId,
+  TaskPriority,
+  TaskRevision,
+  TaskStatus,
+  TaskTitle,
+  TaskType,
+} from "./task-values";
+import { ListWorkspacesQuery } from "./v1";
+
+export const TaskIdParams = ProjectIdParams.extend({ taskId: TaskId });
+
+export const ListTasksQuery = ListWorkspacesQuery;
+export type ListTasksQuery = z.infer<typeof ListTasksQuery>;
+
+export const TaskListItem = z.object({
+  id: TaskId,
+  title: z.string(),
+  type: TaskType,
+  priority: TaskPriority,
+  status: TaskStatus,
+});
+export type TaskListItem = z.infer<typeof TaskListItem>;
+
+export const TaskItem = TaskListItem.extend({
+  description: z.string().nullable(),
+  revision: TaskRevision,
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+});
+export type TaskItem = z.infer<typeof TaskItem>;
+
+export const CreateTaskInput = z.strictObject({
+  creationKey: z.uuid(),
+  title: TaskTitle,
+  description: TaskDescription.nullable().optional(),
+  type: TaskType,
+  priority: TaskPriority.default("NORMAL"),
+  status: TaskStatus.default("TODO"),
+});
+export type CreateTaskInput = z.infer<typeof CreateTaskInput>;
+
+export const UpdateTaskInput = z
+  .strictObject({
+    revision: TaskRevision,
+    title: TaskTitle.optional(),
+    description: TaskDescription.nullable().optional(),
+    type: TaskType.optional(),
+    priority: TaskPriority.optional(),
+    status: TaskStatus.optional(),
+  })
+  .refine(({ title, description, type, priority, status }) =>
+    [title, description, type, priority, status].some((value) => value !== undefined),
+  )
+  .meta({ minProperties: 2, description: "Send the revision and at least one editable field." });
+export type UpdateTaskInput = z.infer<typeof UpdateTaskInput>;

@@ -162,11 +162,12 @@ Run these commands from the repository root with `pnpm --filter @devws/web <comm
 
 ### Migrations (Implemented, v0.0.2 and v0.0.3)
 
-| Migration                 | Version          | Content                                                                                     |
-| ------------------------- | ---------------- | ------------------------------------------------------------------------------------------- |
-| `20261130170000_init`     | v0.0.2           | `User`, `UserPreferences`, `Workspace`, `WorkspaceMember`, enums and the manual constraints |
-| `20261130200000_auth`     | v0.0.3           | `Session`, `Account`, `Verification`, `RateLimit`, their indexes and foreign keys           |
-| `20261202120000_projects` | v0.1 first slice | `Project`, `ProjectRate`, currency enum, indexes, and constraints                           |
+| Migration                 | Version           | Content                                                                                     |
+| ------------------------- | ----------------- | ------------------------------------------------------------------------------------------- |
+| `20261130170000_init`     | v0.0.2            | `User`, `UserPreferences`, `Workspace`, `WorkspaceMember`, enums and the manual constraints |
+| `20261130200000_auth`     | v0.0.3            | `Session`, `Account`, `Verification`, `RateLimit`, their indexes and foreign keys           |
+| `20261202120000_projects` | v0.1 first slice  | `Project`, `ProjectRate`, currency enum, indexes, and constraints                           |
+| `20261202130000_tasks`    | v0.1 second slice | `Task`, task enums, indexes, and constraints                                                |
 
 ### Make a migration without a database (Implemented, v0.0.3)
 
@@ -222,6 +223,13 @@ Enums: `WorkspaceType` (`PERSONAL`, `TEAM`), `WorkspaceRole` (`OWNER`, `ADMIN`, 
 - A project has a unique creation key in its workspace. Each edit checks the active state and the expected revision in the update. A rate change increments the project revision and adds the history row in one transaction.
 - The database checks for a nonnegative project revision, a positive rate revision, and a nonnegative rate amount. Rates use `Decimal(19,4)`. The server reads the database clock after it advances the project revision. Project revisions determine the history order when effective times are equal.
 - Renaming and archiving affect only the project row. The rate history remains available for archived projects. Refer to the [approved slice](projects-slice.md) for the supported currencies and retry rules.
+
+### Project tasks (Implemented, v0.1 second slice)
+
+- The migration adds the `Task` table and the type, priority, and status enums. It does not update existing rows.
+- The composite foreign key keeps a task in the workspace of its project. The task list index and unique creation key both start with the workspace ID and project ID.
+- A task revision starts at 0. Task writes check that the project is active in the same transaction. The parent row lock blocks a concurrent archive until the task write ends. A task edit also checks the task revision before it writes.
+- An archived project keeps its tasks available for reading. Refer to the [approved slice](tasks-slice.md) for the task rules.
 
 ## Conventions
 

@@ -1,0 +1,609 @@
+import { randomUUID } from "node:crypto";
+import { ErrorResponse } from "@devws/contracts";
+import { TASK_WRITE_MAX_BODY_BYTES } from "@devws/contracts/task-values";
+import { Client } from "pg";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { PATCH as patchProject } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/route";
+import {
+  GET as getTask,
+  PATCH as patchTask,
+} from "@/app/api/v1/workspaces/[id]/projects/[projectId]/tasks/[taskId]/route";
+import {
+  GET as listTasks,
+  POST as createTask,
+} from "@/app/api/v1/workspaces/[id]/projects/[projectId]/tasks/route";
+import { POST as createProject } from "@/app/api/v1/workspaces/[id]/projects/route";
+import { getDb, poolConfig } from "@/lib/db";
+import { uuidv7 } from "@/lib/uuidv7";
+import { assertConnectedToTestDatabase } from "../../prisma/db-target-guard";
+import { apiRequest } from "../setup/api-request";
+import { BASE_URL } from "../setup/auth-request";
+import { resetTestDatabase } from "../setup/reset-db";
+import { createSignedInUser, createTeamWorkspace } from "../setup/users";
+
+const db = getDb();
+
+beforeEach(async () => {
+  await resetTestDatabase(db);
+});
+
+afterAll(async () => {
+  await db.$disconnect();
+});
+
+async function personalOwner(email = "owner@example.com") {
+  const { userId, cookie } = await createSignedInUser(db, email);
+  const { id: workspaceId } = await db.workspace.findFirstOrThrow({
+    where: { ownerId: userId, type: "PERSONAL" },
+  });
+  return { userId, cookie, workspaceId };
+}
+
+type Owner = Awaited<ReturnType<typeof personalOwner>>;
+type Handler = Parameters<typeof apiRequest>[0];
+type Task = { id: string; title: string; description: string | null; revision: number };
+
+function projectPath(workspaceId: string, projectId?: string) {
+  return `/workspaces/${workspaceId}/projects${projectId ? `/${projectId}` : ""}`;
+}
+
+function taskRequest(
+  handler: Handler,
+  owner: { workspaceId: string; cookie?: string },
+  projectId: string,
+  options: Parameters<typeof apiRequest>[2] & { taskId?: string; query?: string } = {},
+) {
+  const {
+    taskId,
+    query = "",
+    method,
+    body,
+    headers = { origin: BASE_URL, "content-type": "application/json" },
+  } = options;
+  return apiRequest(
+    handler,
+    `${projectPath(owner.workspaceId, projectId)}/tasks${taskId ? `/${taskId}` : ""}${query}`,
+    {
+      method,
+      cookie: owner.cookie,
+      params: { id: owner.workspaceId, projectId, ...(taskId ? { taskId } : {}) },
+      headers,
+      body,
+    },
+  );
+}
+
+function create(owner: Owner, projectId: string, patch: Record<string, unknown> = {}) {
+  return taskRequest(createTask, owner, projectId, {
+    method: "POST",
+    body: JSON.stringify({ title: "Test task", type: "BUG", creationKey: randomUUID(), ...patch }),
+  });
+}
+
+function update(
+  owner: Owner,
+  projectId: string,
+  taskId: string,
+  revision: number,
+  patch: Record<string, unknown>,
+) {
+  return taskRequest(patchTask, owner, projectId, {
+    method: "PATCH",
+    taskId,
+    body: JSON.stringify({ revision, ...patch }),
+  });
+}
+
+async function makeProject(owner: Owner, rated = false) {
+  const project = await db.project.create({
+    data: {
+      workspaceId: owner.workspaceId,
+      creationKey: randomUUID(),
+      name: "Synthetic project",
+      revision: rated ? 2 : 0,
+    },
+  });
+  if (rated) {
+    await db.projectRate.createMany({
+      data: [
+        {
+          workspaceId: owner.workspaceId,
+          projectId: project.id,
+          revision: 1,
+          amount: 15,
+          currency: "EUR",
+          effectiveAt: new Date("2026-01-01T00:00:00Z"),
+        },
+        {
+          workspaceId: owner.workspaceId,
+          projectId: project.id,
+          revision: 2,
+          amount: 20,
+          currency: "EUR",
+          effectiveAt: new Date("2026-01-02T00:00:00Z"),
+        },
+      ],
+    });
+  }
+  return project;
+}
+
+function readRates(projectId: string) {
+  return db.projectRate.findMany({ where: { projectId }, orderBy: { revision: "asc" } });
+}
+
+function archive(owner: Owner, project: { id: string; revision: number }) {
+  return apiRequest(patchProject, projectPath(owner.workspaceId, project.id), {
+    method: "PATCH",
+    cookie: owner.cookie,
+    params: { id: owner.workspaceId, projectId: project.id },
+    headers: { origin: BASE_URL, "content-type": "application/json" },
+    body: JSON.stringify({ revision: project.revision, archive: true }),
+  });
+}
+
+async function expectError(response: Response, status: number, code: string) {
+  expect(response.status).toBe(status);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  const { error } = ErrorResponse.parse(await response.json());
+  expect(error.code).toBe(code);
+  expect(error.requestId).toBe(response.headers.get("x-request-id"));
+  return error;
+}
+
+async function expectTask(response: Response, status: number): Promise<Task> {
+  expect(response.status).toBe(status);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  expect(response.headers.get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/);
+  const { data } = await response.json();
+  expect(data).not.toHaveProperty("creationKey");
+  return data;
+}
+
+describe("project tasks", () => {
+  it("creates and edits a task without changing the project's revision or rate history", async () => {
+    const owner = await personalOwner();
+    const project = await makeProject(owner, true);
+    const rates = await readRates(project.id);
+    const task = await expectTask(
+      await create(owner, project.id, {
+        title: " Café ",
+        type: "FEATURE",
+        description: " First line\n<em>Second line</em> ",
+      }),
+      201,
+    );
+    expect(task).toMatchObject({
+      title: "Café",
+      type: "FEATURE",
+      description: "First line\n<em>Second line</em>",
+      priority: "NORMAL",
+      status: "TODO",
+      revision: 0,
+    });
+    expect(task.id).toMatch(
+      /^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/,
+    );
+    const done = await expectTask(
+      await update(owner, project.id, task.id, 0, { status: "DONE", priority: "HIGH" }),
+      200,
+    );
+    expect(done).toMatchObject({
+      description: task.description,
+      status: "DONE",
+      priority: "HIGH",
+      revision: 1,
+    });
+    const reopened = await expectTask(
+      await update(owner, project.id, task.id, 1, {
+        status: "IN_PROGRESS",
+        type: "BUG",
+        description: " \n ",
+      }),
+      200,
+    );
+    expect(reopened).toMatchObject({
+      description: null,
+      status: "IN_PROGRESS",
+      type: "BUG",
+      revision: 2,
+    });
+    expect(
+      await expectTask(await taskRequest(getTask, owner, project.id, { taskId: task.id }), 200),
+    ).toEqual(reopened);
+    expect(await db.project.findUniqueOrThrow({ where: { id: project.id } })).toEqual(project);
+    expect(await readRates(project.id)).toEqual(rates);
+  });
+
+  it("scopes creation keys, rejects simultaneous duplicates, and keeps the first result", async () => {
+    const owner = await personalOwner();
+    const project = await makeProject(owner);
+    const other = await makeProject(owner);
+    const creationKey = randomUUID();
+    const first = { creationKey, title: "First" };
+    const responses = await Promise.all([
+      create(owner, project.id, first),
+      create(owner, project.id, first),
+    ]);
+    expect(responses.map(({ status }) => status).sort()).toEqual([201, 409]);
+    await expectError(
+      responses.find(({ status }) => status === 409)!,
+      409,
+      "CONFLICT",
+    );
+    await expectError(
+      await create(owner, project.id, { creationKey, title: "Changed retry" }),
+      409,
+      "CONFLICT",
+    );
+    await expectTask(await create(owner, other.id, { creationKey, title: "Other project" }), 201);
+    expect(
+      await db.task.findMany({ where: { projectId: project.id }, select: { title: true } }),
+    ).toEqual([{ title: "First" }]);
+  });
+
+  it("uses task revisions for no-op, stale, and competing edits", async () => {
+    const owner = await personalOwner();
+    const project = await makeProject(owner);
+    const task = await expectTask(await create(owner, project.id), 201);
+    expect(
+      await expectTask(await update(owner, project.id, task.id, 0, { title: task.title }), 200),
+    ).toEqual(task);
+    const responses = await Promise.all([
+      update(owner, project.id, task.id, 0, { title: "One edit" }),
+      update(owner, project.id, task.id, 0, { title: "Other edit" }),
+    ]);
+    expect(responses.map(({ status }) => status).sort()).toEqual([200, 409]);
+    const winner = await expectTask(
+      responses.find(({ status }) => status === 200)!,
+      200,
+    );
+    expect(winner.revision).toBe(1);
+    await expectError(
+      responses.find(({ status }) => status === 409)!,
+      409,
+      "CONFLICT",
+    );
+    await expectError(
+      await update(owner, project.id, task.id, 0, { title: winner.title }),
+      409,
+      "CONFLICT",
+    );
+    expect(
+      await expectTask(await taskRequest(getTask, owner, project.id, { taskId: task.id }), 200),
+    ).toEqual(winner);
+  });
+
+  it("orders every status newest first and rejects a cursor outside the project or workspace", async () => {
+    const owner = await personalOwner();
+    const another = await personalOwner("second@example.com");
+    const project = await makeProject(owner);
+    const sameWorkspace = await makeProject(owner);
+    const otherWorkspace = await makeProject(another);
+    const seedTask = (timestamp: number, status: "DONE" | "TODO") =>
+      db.task.create({
+        data: {
+          id: uuidv7(timestamp),
+          createdAt: new Date(timestamp),
+          workspaceId: owner.workspaceId,
+          projectId: project.id,
+          creationKey: randomUUID(),
+          title: "Test task",
+          type: "BUG",
+          status,
+        },
+      });
+    const past = await seedTask(1, "DONE");
+    const newest = await seedTask(2, "TODO");
+    const list = await taskRequest(listTasks, owner, project.id, { query: "?limit=1" });
+    expect(list.status).toBe(200);
+    const { data, pagination } = await list.json();
+    expect(data).toEqual([
+      { id: newest.id, title: newest.title, type: "BUG", priority: "NORMAL", status: "TODO" },
+    ]);
+    expect(pagination.nextCursor).toEqual(expect.any(String));
+    const query = `?cursor=${encodeURIComponent(pagination.nextCursor)}`;
+    const next = await taskRequest(listTasks, owner, project.id, { query });
+    expect(next.status).toBe(200);
+    expect(await next.json()).toMatchObject({
+      data: [{ id: past.id, status: "DONE" }],
+      pagination: { nextCursor: null },
+    });
+    await expectError(
+      await taskRequest(listTasks, owner, sameWorkspace.id, { query }),
+      400,
+      "VALIDATION_ERROR",
+    );
+    await expectError(
+      await taskRequest(listTasks, another, otherWorkspace.id, { query }),
+      400,
+      "VALIDATION_ERROR",
+    );
+  });
+
+  it("requires the actual Personal owner and confines project, task, and writes to the authorized scope", async () => {
+    const owner = await personalOwner();
+    const another = await personalOwner("second@example.com");
+    const project = await makeProject(owner);
+    const sibling = await makeProject(owner);
+    const task = await expectTask(await create(owner, project.id), 201);
+    const wrongWorkspace = { ...another, workspaceId: owner.workspaceId };
+    await expectError(
+      await taskRequest(listTasks, wrongWorkspace, project.id),
+      404,
+      "WORKSPACE_NOT_FOUND",
+    );
+    await expectError(
+      await update(wrongWorkspace, project.id, task.id, 0, { title: "Denied" }),
+      404,
+      "WORKSPACE_NOT_FOUND",
+    );
+    await expectError(await create(another, project.id), 404, "NOT_FOUND");
+    await expectError(
+      await taskRequest(getTask, owner, sibling.id, { taskId: task.id }),
+      404,
+      "NOT_FOUND",
+    );
+    await expectError(
+      await update(owner, sibling.id, task.id, 0, { title: "Denied" }),
+      404,
+      "NOT_FOUND",
+    );
+
+    const teamId = await createTeamWorkspace(db, owner.userId);
+    const team = { ...owner, workspaceId: teamId };
+    const teamProject = await makeProject(team);
+    await expectError(await create(team, teamProject.id), 404, "WORKSPACE_NOT_FOUND");
+
+    const member = await db.workspaceMember.create({
+      data: { workspaceId: owner.workspaceId, userId: another.userId, role: "VIEWER" },
+    });
+    await expectError(
+      await taskRequest(getTask, wrongWorkspace, project.id, { taskId: task.id }),
+      403,
+      "FORBIDDEN",
+    );
+    await db.workspaceMember.update({
+      where: { workspaceId_userId: { workspaceId: member.workspaceId, userId: member.userId } },
+      data: { role: "OWNER" },
+    });
+    await expectError(await create(wrongWorkspace, project.id), 404, "WORKSPACE_NOT_FOUND");
+    expect(await db.task.count()).toBe(1);
+    expect(
+      await expectTask(await taskRequest(getTask, owner, project.id, { taskId: task.id }), 200),
+    ).toEqual(task);
+  });
+
+  it("checks the session first and refuses invalid Origin, media type, or bytes without writing", async () => {
+    const owner = await personalOwner();
+    const project = await makeProject(owner);
+    const body = JSON.stringify({ title: "Title", type: "FEATURE", creationKey: randomUUID() });
+    await expectError(
+      await taskRequest(createTask, { workspaceId: "invalid" }, "invalid", {
+        method: "POST",
+        body: "{",
+      }),
+      401,
+      "UNAUTHENTICATED",
+    );
+    for (const origin of [undefined, "https://foreign.example.com"]) {
+      await expectError(
+        await taskRequest(createTask, owner, project.id, {
+          method: "POST",
+          headers: { "content-type": "application/json", ...(origin ? { origin } : {}) },
+          body,
+        }),
+        403,
+        "FORBIDDEN",
+      );
+    }
+    await expectError(
+      await taskRequest(createTask, owner, project.id, {
+        method: "POST",
+        headers: { origin: BASE_URL, "content-type": "text/plain" },
+        body,
+      }),
+      400,
+      "VALIDATION_ERROR",
+    );
+    for (const invalidBody of [
+      "{",
+      new Uint8Array([0xff]),
+      body.replace("Title", "\\u0000"),
+      body.replace("Title", "\\ud800"),
+    ]) {
+      await expectError(
+        await taskRequest(createTask, owner, project.id, { method: "POST", body: invalidBody }),
+        400,
+        "VALIDATION_ERROR",
+      );
+    }
+    expect(await db.task.count()).toBe(0);
+  });
+
+  it("fits fully escaped Unicode field values in a task write and keeps other route limits", async () => {
+    const owner = await personalOwner();
+    const project = await makeProject(owner);
+    const description = "🦊".repeat(4_000);
+    const payload = JSON.stringify({
+      title: "界".repeat(200),
+      type: "FEATURE",
+      description,
+      priority: "HIGH",
+      status: "IN_PROGRESS",
+      creationKey: randomUUID(),
+    });
+    const escaped = payload.replace(
+      /[^\x00-\x7f]/g,
+      (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+    );
+    expect(Buffer.byteLength(escaped)).toBeGreaterThan(48_000);
+    const atLimit = escaped.padStart(TASK_WRITE_MAX_BODY_BYTES);
+    // Keep distinct creation keys so a duplicate conflict cannot hide a body limit failure.
+    const overflow =
+      " " + atLimit.replace(/"creationKey":"[^"]+"/, `"creationKey":"${randomUUID()}"`);
+    const oversized = await expectError(
+      await taskRequest(createTask, owner, project.id, { method: "POST", body: overflow }),
+      400,
+      "VALIDATION_ERROR",
+    );
+    expect(oversized.details).toEqual([{ path: [], code: "body_too_large" }]);
+    const task = await expectTask(
+      await taskRequest(createTask, owner, project.id, { method: "POST", body: atLimit }),
+      201,
+    );
+    expect(task.description).toBe(description);
+    const edit = JSON.stringify({ revision: 0, priority: "LOW", description });
+    const editResponse = await expectTask(
+      await taskRequest(patchTask, owner, project.id, {
+        method: "PATCH",
+        taskId: task.id,
+        body: edit.padStart(TASK_WRITE_MAX_BODY_BYTES - Buffer.byteLength(edit) + edit.length),
+      }),
+      200,
+    );
+    expect(editResponse).toMatchObject({ description, priority: "LOW", revision: 1 });
+    await expectError(
+      await update(owner, project.id, task.id, 1, { description: description + "a" }),
+      400,
+      "VALIDATION_ERROR",
+    );
+    const projectPayload = JSON.stringify({ name: "Should not save", creationKey: randomUUID() });
+    await expectError(
+      await apiRequest(createProject, projectPath(owner.workspaceId), {
+        method: "POST",
+        cookie: owner.cookie,
+        params: { id: owner.workspaceId },
+        headers: { origin: BASE_URL, "content-type": "application/json" },
+        body: " ".repeat(4096 - Buffer.byteLength(projectPayload) + 1) + projectPayload,
+      }),
+      400,
+      "VALIDATION_ERROR",
+    );
+    expect(await db.project.count()).toBe(1);
+    expect(
+      await expectTask(await taskRequest(getTask, owner, project.id, { taskId: task.id }), 200),
+    ).toEqual(editResponse);
+  });
+
+  it("enforces the project and workspace pairing in the database", async () => {
+    const owner = await personalOwner();
+    const another = await personalOwner("second@example.com");
+    const project = await makeProject(owner);
+    await expect(
+      db.task.create({
+        data: {
+          workspaceId: another.workspaceId,
+          projectId: project.id,
+          creationKey: randomUUID(),
+          title: "Invalid parent",
+          type: "BUG",
+        },
+      }),
+    ).rejects.toMatchObject({ code: "P2003" });
+    expect(await db.task.count()).toBe(0);
+  });
+});
+
+async function lockTransaction() {
+  const connection = new Client(poolConfig(process.env.TEST_DATABASE_URL!));
+  await connection.connect();
+  try {
+    const { rows } = await connection.query<{ database: string; pid: number }>(
+      "SELECT current_database() AS database, pg_backend_pid() AS pid",
+    );
+    assertConnectedToTestDatabase(rows[0]!.database);
+    await connection.query("BEGIN");
+    return { connection, pid: rows[0]!.pid };
+  } catch (error) {
+    await connection.end();
+    throw error;
+  }
+}
+
+/** Observe the wait on a separate connection so the test cannot pass if there is no lock. */
+async function blockedBy(blocker: number) {
+  return expect
+    .poll(
+      async () => {
+        const [row] = await db.$queryRaw<{ pid: number }[]>`
+      SELECT pid FROM pg_stat_activity
+      WHERE ${blocker}::integer = ANY(pg_blocking_pids(pid))`;
+        return row?.pid;
+      },
+      { interval: 25, timeout: 2_500 },
+    )
+    .toEqual(expect.any(Number));
+}
+
+describe("project archive and task write ordering", () => {
+  it("rejects a task creation after the archive commits", { timeout: 20_000 }, async () => {
+    const owner = await personalOwner();
+    const project = await makeProject(owner);
+    const { connection, pid } = await lockTransaction();
+    let writing: Promise<Response> | undefined;
+    try {
+      await connection.query(
+        'UPDATE "Project" SET "archivedAt" = now(), "revision" = "revision" + 1 WHERE id = $1 AND "workspaceId" = $2',
+        [project.id, owner.workspaceId],
+      );
+      writing = create(owner, project.id);
+      await blockedBy(pid);
+      await connection.query("COMMIT");
+      await expectError(await writing, 409, "CONFLICT");
+      expect(await db.task.count()).toBe(0);
+    } finally {
+      await connection.end();
+      await writing;
+    }
+  });
+
+  it(
+    "allows a task edit to commit first and retains the saved values after archive",
+    { timeout: 20_000 },
+    async () => {
+      const owner = await personalOwner();
+      const project = await makeProject(owner, true);
+      const rates = await readRates(project.id);
+      const task = await expectTask(await create(owner, project.id), 201);
+      const { connection, pid } = await lockTransaction();
+      let writing: Promise<Response> | undefined;
+      let archiving: Promise<Response> | undefined;
+      try {
+        await connection.query('SELECT id FROM "Task" WHERE id = $1 FOR UPDATE', [task.id]);
+        writing = update(owner, project.id, task.id, 0, {
+          title: "Just before archive",
+          status: "DONE",
+        });
+        await blockedBy(pid);
+        const [writer] = await db.$queryRaw<{ pid: number }[]>`
+        SELECT pid FROM pg_stat_activity
+        WHERE ${pid}::integer = ANY(pg_blocking_pids(pid))`;
+        expect(writer).toBeDefined();
+        archiving = archive(owner, project);
+        await blockedBy(writer!.pid);
+        await connection.query("COMMIT");
+        const saved = await expectTask(await writing, 200);
+        expect(saved).toMatchObject({ title: "Just before archive", status: "DONE", revision: 1 });
+        expect((await archiving).status).toBe(200);
+        expect(
+          await expectTask(await taskRequest(getTask, owner, project.id, { taskId: task.id }), 200),
+        ).toEqual(saved);
+        await expectError(
+          await update(owner, project.id, task.id, saved.revision, { status: "TODO" }),
+          409,
+          "CONFLICT",
+        );
+        await expectError(await create(owner, project.id), 409, "CONFLICT");
+        expect(await db.project.findUniqueOrThrow({ where: { id: project.id } })).toMatchObject({
+          revision: project.revision + 1,
+          archivedAt: expect.any(Date),
+        });
+        expect(await readRates(project.id)).toEqual(rates);
+      } finally {
+        await connection.end();
+        await Promise.allSettled([writing, archiving]);
+      }
+    },
+  );
+});

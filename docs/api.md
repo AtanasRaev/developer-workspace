@@ -33,7 +33,7 @@ The route files contain no business logic. They call functions in `apps/web/src/
 
 ## Routes (Implemented, v0.0.4)
 
-The foundation routes use `GET`. `HEAD` runs the `GET` handler and sends no body. Refer to "Project routes" for routes that accept writes. Refer to "Methods and unknown paths" for `OPTIONS` and for unsupported methods.
+The foundation routes use `GET`. `HEAD` runs the `GET` handler and sends no body. Refer to "Project routes" and "Task routes" for routes that accept writes. Refer to "Methods and unknown paths" for `OPTIONS` and for unsupported methods.
 
 | Path                      | Authentication | Success response (`200`)                                   | Error responses                                                 |
 | ------------------------- | -------------- | ---------------------------------------------------------- | --------------------------------------------------------------- |
@@ -71,6 +71,23 @@ Each route starts with `/api/v1/workspaces/{id}/projects`. Only the owner of the
 - A workspace that does not exist, a workspace in which the user is not a member, or a workspace that is outside the Personal owner scope gives `404 WORKSPACE_NOT_FOUND`. A member without the Owner role gets `403 FORBIDDEN`. A project ID outside the authorized workspace gives `404 NOT_FOUND`.
 - A project starts at revision 0. If a change succeeds, it increases the revision by one. A stale revision and an edit to an archived project give `409 CONFLICT`. Read the current project before another edit. Saving the current name or the current amount and currency at the current revision leaves the revision unchanged.
 - Reusing a creation key in the same workspace gives `409 CONFLICT` and creates no second project. If the result of a create request is unknown, use the same key on retry. Read the list after a conflict.
+
+## Task routes (Implemented, v0.1 second slice)
+
+Each route starts with `/api/v1/workspaces/{id}/projects/{projectId}/tasks`. Access requires the owner of the Personal workspace to have `OWNER` membership. The owner can read tasks in an active or archived project.
+
+| Method  | Path after `tasks` | Request                                                                                  | Result                                      |
+| ------- | ------------------ | ---------------------------------------------------------------------------------------- | ------------------------------------------- |
+| `GET`   | None               | Optional `limit` and `cursor` query parameters                                           | `200` with one page of tasks, newest first. |
+| `POST`  | None               | `creationKey`, `title`, and `type`. Optional `description`, `priority`, and `status`.    | `201` with the new task.                    |
+| `GET`   | `/{taskId}`        | None                                                                                     | `200` with the task.                        |
+| `PATCH` | `/{taskId}`        | `revision` and at least one of `title`, `type`, `description`, `priority`, and `status`. | `200` with the task.                        |
+
+- Each list item has `id`, `title`, `type`, `priority`, and `status`. The detail also has `description`, `revision`, `createdAt`, and `updatedAt`.
+- Use `FEATURE` or `BUG` for `type`, `LOW`, `NORMAL`, or `HIGH` for `priority`, and `TODO`, `IN_PROGRESS`, or `DONE` for `status`. The default priority is `NORMAL`. The default status is `TODO`.
+- A title has at most 200 UTF-16 code units and must contain text. A description has at most 4,000 Unicode code points and can contain line breaks. The length checks occur before trimming. The server rejects null characters and unpaired surrogates. For an edit, omit `description` to keep it. Send null or blank text to clear it.
+- The default page limit is 20. The maximum is 100. A cursor that is outside the project or workspace gives `400 VALIDATION_ERROR`.
+- A project or task ID outside the authorized scope gives `404 NOT_FOUND`. Reusing a client-generated creation UUID in the same project, editing with a stale revision, or writing to an archived project gives `409 CONFLICT`. A task starts at revision 0. Saving the current values at the current revision leaves the revision unchanged.
 
 ## Envelopes (Implemented, v0.0.4)
 
@@ -128,7 +145,7 @@ The handler does these steps in this order:
 1. It makes the request context with the request ID.
 2. On routes with authentication, it checks the session (`401`).
 3. It validates the path parameters and the query (`400`).
-4. On project write routes, it checks the origin (`403`) and validates the body (`400`).
+4. On project and task write routes, it checks the origin (`403`) and validates the body (`400`).
 5. It runs the route function. The route function checks the workspace access (`404`, `403`).
 
 Thus a caller without a session gets `401` also when the parameters are not valid. A caller without a session cannot find out which inputs are valid.
@@ -245,11 +262,11 @@ Next.js also answers a method that is not a standard HTTP method (for example `P
 
 The `/api/auth` endpoints keep the Better Auth body format: `{ "code": "...", "message": "..." }`, without the `error` envelope. Their codes are Better Auth codes (for example `SIGNUP_NOT_ALLOWED`, `INVALID_EMAIL_OR_PASSWORD`). Their generic server error is `500 INTERNAL_SERVER_ERROR`, not `INTERNAL_ERROR`. Refer to [docs/security.md](security.md).
 
-## Request bodies (Implemented, v0.1 first slice)
+## Request bodies (Implemented, v0.1)
 
-The project write routes check the session and path parameters first. A missing or invalid session gives `401 UNAUTHENTICATED`. The request must have an `Origin` header that equals the configured `BETTER_AUTH_URL`. A missing or different origin gives `403 FORBIDDEN`.
+The project and task write routes check the session and path parameters first. A missing or invalid session gives `401 UNAUTHENTICATED`. The request must have an `Origin` header that equals the configured `BETTER_AUTH_URL`. A missing or different origin gives `403 FORBIDDEN`.
 
-Send UTF-8 JSON with `Content-Type: application/json`. The body limit is 4096 bytes. Extra fields, an invalid body, a different media type, and a body above the limit give `400 VALIDATION_ERROR`. The response and logs contain no body text.
+Send UTF-8 JSON with `Content-Type: application/json`. The body limit is 4,096 bytes for project and rate writes. The limit for task writes is 65,536 bytes. This limit fits all valid field values when each character uses a JSON escape. Extra fields, an invalid body, a different media type, and a body above the limit give `400 VALIDATION_ERROR`. The response and logs contain no body text.
 
 ## Deviations from the plan
 

@@ -25,6 +25,14 @@ This document describes the web user interface of `apps/web`. The security rules
 - If an edit conflicts with another change, select **Reload project** and check the values before you edit again. If a create request conflicts after a retry, select **Reload projects** to see the result.
 - The browser sends project writes as JSON to `/api/v1`. When scripts are off, the forms submit to the page with POST. The page does not write project or rate data.
 
+## Tasks in Projects (Implemented, v0.1 second slice)
+
+- From the project page, open **Tasks**. The list shows the newest tasks first. Open a task to read its full description and change its fields.
+- To create a task, enter a title and select **Feature** or **Bug**. The default priority is **Normal**. The default status is **To do**. Use **Save task** to mark a task **Done** or to reopen it.
+- A description can contain up to 4,000 Unicode code points and keeps its line breaks. The form and the REST API use the same text validation.
+- If the server does not confirm creation, retry from the open form. If creation conflicts, select **Reload tasks** and check the list. If an edit conflicts, select **Reload task** and check its saved values.
+- Tasks in archived projects are read-only.
+
 ## Data access (Implemented, v0.0.5)
 
 - Server components call the module functions directly: `getMe` (`src/modules/identity/me.ts`) and `listWorkspacesForUser` (`src/modules/workspaces/queries.ts`). The `/api/v1` routes use the same functions. Thus the user interface does not duplicate business logic (`AGENTS.md`: "Do not duplicate business logic between clients").

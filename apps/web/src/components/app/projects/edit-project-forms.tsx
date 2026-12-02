@@ -3,15 +3,17 @@
 import type { ProjectItem, ProjectRateItem } from "@devws/contracts";
 import {
   ProjectCurrency,
+  ProjectId,
   ProjectName,
   ProjectRateAmount,
+  ProjectRevision,
   SUPPORTED_PROJECT_CURRENCIES,
 } from "@devws/contracts/project-values";
 import { type FormEvent, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { MutationFeedback, PROJECT_FORM_NO_SCRIPT, useProjectMutation } from "./project-mutation";
+import { MutationFeedback, SAVE_NO_SCRIPT, useResourceMutation } from "../resource-mutation";
 
 type Edit = "name" | "rate" | "archive";
 
@@ -28,7 +30,10 @@ export function EditProjectForms({
   currentRate: ProjectRateItem | undefined;
   preferredCurrency: ProjectCurrency | undefined;
 }) {
-  const { issue, setIssue, pending, blocked, refresh, submit } = useProjectMutation();
+  const { issue, setIssue, pending, blocked, refresh, submit } = useResourceMutation(
+    ProjectId,
+    ProjectRevision,
+  );
   const [edit, setEdit] = useState<Edit | null>(null);
   const [unchanged, setUnchanged] = useState(false);
   const apiPath = `/api/v1/workspaces/${workspaceId}/projects/${project.id}`;
@@ -86,7 +91,7 @@ export function EditProjectForms({
   return (
     <div className="grid gap-4">
       <noscript>
-        <p className="text-sm">{PROJECT_FORM_NO_SCRIPT}</p>
+        <p className="text-sm">{SAVE_NO_SCRIPT}</p>
       </noscript>
       <MutationFeedback
         issue={issue}
