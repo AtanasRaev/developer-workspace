@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   type AppliedMigration,
   checkAgainstBase,
@@ -337,7 +337,7 @@ describe("checkAgainstBase with a Git repository", () => {
     writeFileSync(join(migrations, name, "migration.sql"), sql);
   };
 
-  beforeAll(() => {
+  beforeEach(() => {
     repo = mkdtempSync(join(tmpdir(), "devws-migration-check-"));
     run("init", "-q");
     migrations = join(repo, "apps", "web", "prisma", "migrations");
@@ -345,7 +345,7 @@ describe("checkAgainstBase with a Git repository", () => {
     writeFileSync(join(migrations, "migration_lock.toml"), 'provider = "postgresql"\n');
   });
 
-  afterAll(() => {
+  afterEach(() => {
     rmSync(repo, { recursive: true, force: true });
   });
 
@@ -375,15 +375,42 @@ describe("checkAgainstBase with a Git repository", () => {
     write("6_ascii", "SELECT 3;");
     write("7_café", "DROP TABLE example;");
     write("8_\tspaced", "SELECT 4;");
+    write("9_\nnewline", "SELECT 6;");
+    write("10_\uFFFD", "SELECT 7;");
     commitAll("head with ASCII and non-ASCII paths");
 
     const result = checkAgainstBase(migrations, base);
-    expect(result.newMigrations).toEqual(["6_ascii", "7_café", "8_\tspaced"]);
+    expect(result.newMigrations).toEqual([
+      "10_\uFFFD",
+      "6_ascii",
+      "7_café",
+      "8_\tspaced",
+      "9_\nnewline",
+    ]);
     expect(result.problems).toEqual([
       { migration: "5_café/extra.sql", message: expect.stringContaining("git status A") },
       { migration: "5_café/migration.sql", message: expect.stringContaining("git status M") },
       { migration: "7_café", message: expect.stringContaining("contains DROP") },
     ]);
+  });
+
+  it.each(["base", "head"])("rejects malformed UTF-8 in the %s commit", (position) => {
+    const malformedPath = Buffer.concat([Buffer.from(`${migrations}/2_`), Buffer.from([0xff])]);
+    const malformedFile = Buffer.concat([malformedPath, Buffer.from("/migration.sql")]);
+    const writeBoth = () => {
+      write("2_\uFFFD", "SELECT 2;");
+      mkdirSync(malformedPath);
+      writeFileSync(malformedFile, "SELECT 3;");
+    };
+    if (position === "base") writeBoth();
+    const base = commitAll("base");
+    if (position === "head") writeBoth();
+    write("3_valid", "SELECT 4;");
+    commitAll("head");
+
+    expect(() => checkAgainstBase(migrations, base)).toThrow(
+      "A Git migration path is not valid UTF-8. Check the migration names in the base and head commits.",
+    );
   });
 
   it("stops with a usage error for an unknown or unsafe base", async () => {

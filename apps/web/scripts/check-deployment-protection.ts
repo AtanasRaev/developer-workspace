@@ -11,7 +11,8 @@ function isSsoUrl(value: string | null, origin: string): boolean {
     return false;
   }
   const callback = url.searchParams.get("url");
-  return callback !== null && URL.parse(callback)?.origin === origin;
+  const returnUrl = callback === null ? null : URL.parse(callback);
+  return returnUrl?.protocol === "https:" && returnUrl.origin === origin;
 }
 
 export async function isVercelAuthChallenge(response: Response, origin: string): Promise<boolean> {

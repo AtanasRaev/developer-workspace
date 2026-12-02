@@ -218,7 +218,7 @@ Thus the plan requirement "reachable only through Vercel protection" (definition
 
 ### Not verified yet
 
-- The first hosted deployment must confirm the challenge on the stable origin and the generated deployment URL. The workflow accepts an HTTPS redirect to `vercel.com/sso-api` with a return URL on the tested origin. It also accepts HTML or structured JSON `401` responses with Vercel Authentication markers and an SSO URL for that origin. The Vercel docs describe the login redirect. The response details come from Vercel's Eve client and can change. If the response does not match these checks, the step stops. [Vercel Authentication](https://vercel.com/docs/deployment-protection/methods-to-protect-deployments/vercel-authentication), [Vercel Eve challenge detection](https://github.com/vercel/eve/blob/main/packages/eve/src/services/dev-client/vercel-auth-error.ts)
+- The first hosted deployment must confirm the challenge on the stable origin and the generated deployment URL. The workflow accepts an HTTPS redirect to `vercel.com/sso-api` with an HTTPS return URL on the tested origin. It also accepts HTML or structured JSON `401` responses with Vercel Authentication markers and an SSO URL for that origin. The Vercel docs describe the login redirect. The response details come from Vercel's Eve client and can change. If the response does not match these checks, the step stops. [Vercel Authentication](https://vercel.com/docs/deployment-protection/methods-to-protect-deployments/vercel-authentication), [Vercel Eve challenge detection](https://github.com/vercel/eve/blob/main/packages/eve/src/services/dev-client/vercel-auth-error.ts)
 - The JSON output of `vercel inspect --json` (the step reads the first `dpl_...` ID).
 
 If a step fails on the first run, report its log lines. The challenge check logs only the URL label and HTTP status or a fixed error.
@@ -362,6 +362,7 @@ A reviewer must check each migration for these changes by hand, also when the ch
 | `--database`   | Deploy workflow (before the migration) | A migration directory with `migration.sql` that has no finished, not rolled back row in `_prisma_migrations` of the database in `DIRECT_URL` | An applied migration has a different SHA-256 checksum than the file (it was changed). An applied migration is not in the commit (the commit is older than the database). |
 | `--base <ref>` | CI, pull requests only                 | A migration directory that is not in the base commit of the pull request                                                                     | A file of a migration in the base commit was changed, deleted or added (also `migration_lock.toml`).                                                                     |
 
+- In base mode, the check stops if Git returns a migration path that is not valid UTF-8. Check the paths in both commits.
 - The database mode compares with the real state of the database. Thus a failed deployment, a skipped deployment or two quick pushes do not hide a migration.
 - First deployment: when `_prisma_migrations` does not exist, all migrations are new. The existing migrations pass the check.
 - The database mode only reads. It sets `default_transaction_read_only = on` for its session.

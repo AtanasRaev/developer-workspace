@@ -34,6 +34,15 @@ describe("isVercelAuthChallenge", () => {
   });
 
   it.each([
+    `blob:${ORIGIN}/fixture`,
+    "http://origin.example.test",
+    "ftp://origin.example.test",
+    "data:text/plain,fixture",
+  ])("rejects a non-HTTPS return URL (%s)", async (callback) => {
+    await expect(isVercelAuthChallenge(redirect(ssoUrl(callback)), ORIGIN)).resolves.toBe(false);
+  });
+
+  it.each([
     redirect("https://origin.example.test/sign-in"),
     redirect("https://vercel.com/login"),
     redirect(ssoUrl(DEPLOYMENT)),

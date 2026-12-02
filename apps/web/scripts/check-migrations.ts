@@ -18,6 +18,7 @@
  * The output contains migration names and rule names only. It never contains a URL, a host, a user
  * name or SQL.
  */
+import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -309,10 +310,15 @@ export function readMigrations(directory: string): Map<string, string> {
 }
 
 function git(directory: string, args: string[]): string {
-  return execFileSync("git", ["-C", directory, ...args], {
-    encoding: "utf8",
+  const output = execFileSync("git", ["-C", directory, ...args], {
     stdio: ["ignore", "pipe", "pipe"],
   });
+  if (!isUtf8(output)) {
+    throw new UsageError(
+      "A Git migration path is not valid UTF-8. Check the migration names in the base and head commits.",
+    );
+  }
+  return output.toString("utf8");
 }
 
 /** Base mode with the real Git repository. */
