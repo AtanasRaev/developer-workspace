@@ -1,0 +1,487 @@
+import { randomUUID } from "node:crypto";
+import { ErrorResponse } from "@devws/contracts";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  GET as getProject,
+  PATCH as patchProject,
+} from "@/app/api/v1/workspaces/[id]/projects/[projectId]/route";
+import {
+  GET as getRates,
+  POST as saveRate,
+} from "@/app/api/v1/workspaces/[id]/projects/[projectId]/rates/route";
+import {
+  GET as listProjects,
+  OPTIONS as projectsOptions,
+  POST as createProject,
+} from "@/app/api/v1/workspaces/[id]/projects/route";
+import { getDb } from "@/lib/db";
+import { apiRequest } from "../setup/api-request";
+import { BASE_URL } from "../setup/auth-request";
+import { resetTestDatabase } from "../setup/reset-db";
+import { createSignedInUser, createTeamWorkspace } from "../setup/users";
+
+const db = getDb();
+
+beforeEach(async () => {
+  await resetTestDatabase(db);
+});
+
+afterAll(async () => {
+  await db.$disconnect();
+});
+
+async function personalOwner(email = "owner@example.com") {
+  const user = await createSignedInUser(db, email);
+  const workspace = await db.workspace.findFirstOrThrow({
+    where: { ownerId: user.userId, type: "PERSONAL" },
+  });
+  return { ...user, workspaceId: workspace.id };
+}
+
+type Owner = Awaited<ReturnType<typeof personalOwner>>;
+type Handler = Parameters<typeof apiRequest>[0];
+type Project = { id: string; name: string; revision: number; archivedAt: string | null };
+type Rate = { amount: string; currency: string; revision: number; effectiveAt: string };
+
+function projectsPath(workspaceId: string) {
+  return `/workspaces/${workspaceId}/projects`;
+}
+
+function projectRequest(
+  handler: Handler,
+  owner: Owner,
+  options: {
+    method?: string;
+    body?: unknown;
+    projectId?: string;
+    query?: string;
+    rates?: boolean;
+  } = {},
+) {
+  const { method, body, projectId, query = "", rates } = options;
+  return apiRequest(
+    handler,
+    projectsPath(owner.workspaceId) +
+      (projectId ? `/${projectId}` : "") +
+      (rates ? "/rates" : "") +
+      query,
+    {
+      method,
+      cookie: owner.cookie,
+      params: { id: owner.workspaceId, ...(projectId ? { projectId } : {}) },
+      headers:
+        body === undefined ? undefined : { origin: BASE_URL, "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    },
+  );
+}
+
+function create(owner: Owner, name = "Release tools", creationKey = randomUUID()) {
+  return projectRequest(createProject, owner, {
+    method: "POST",
+    body: { name, creationKey },
+  });
+}
+
+function update(
+  owner: Owner,
+  projectId: string,
+  revision: number,
+  patch: { name: string } | { archive: true },
+) {
+  return projectRequest(patchProject, owner, {
+    method: "PATCH",
+    projectId,
+    body: { revision, ...patch },
+  });
+}
+
+function rate(owner: Owner, projectId: string, revision: number, amount: string, currency: string) {
+  return projectRequest(saveRate, owner, {
+    method: "POST",
+    projectId,
+    rates: true,
+    body: { revision, amount, currency },
+  });
+}
+
+async function expectError(res: Response, status: number, code: string) {
+  expect(res.status).toBe(status);
+  expect(res.headers.get("cache-control")).toBe("no-store");
+  const { error } = ErrorResponse.parse(await res.json());
+  expect(error.code).toBe(code);
+  expect(error.requestId).toBe(res.headers.get("x-request-id"));
+}
+
+async function expectProject(res: Response, status: number): Promise<Project> {
+  expect(res.status).toBe(status);
+  expect(res.headers.get("cache-control")).toBe("no-store");
+  expect(res.headers.get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/);
+  const { data } = await res.json();
+  expect(data).not.toHaveProperty("creationKey");
+  expect(data).not.toHaveProperty("amount");
+  expect(data).not.toHaveProperty("currency");
+  return data;
+}
+
+async function readRates(owner: Owner, projectId: string, query = "") {
+  const response = await projectRequest(getRates, owner, { projectId, rates: true, query });
+  expect(response.status).toBe(200);
+  return (await response.json()) as { data: Rate[]; pagination: { nextCursor: string | null } };
+}
+
+describe("Personal projects and hourly rates", () => {
+  it("keeps all exact rate entries after a currency-only change, rename, and archive", async () => {
+    const owner = await personalOwner();
+    const project = await expectProject(await create(owner), 201);
+    expect(project).toMatchObject({ name: "Release tools", revision: 0, archivedAt: null });
+    expect((await readRates(owner, project.id)).data).toEqual([]);
+
+    const zero = await expectProject(await rate(owner, project.id, 0, "0", "EUR"), 200);
+    expect(zero.revision).toBe(1);
+    expect((await readRates(owner, project.id)).data).toMatchObject([
+      { amount: "0.0000", currency: "EUR", revision: 1, effectiveAt: expect.any(String) },
+    ]);
+
+    // This value cannot survive a round-trip through a JavaScript number.
+    const exactAmount = "999999999999999.9999";
+    const exact = await expectProject(await rate(owner, project.id, 1, exactAmount, "EUR"), 200);
+    expect(exact.revision).toBe(2);
+    const previous = (await readRates(owner, project.id)).data;
+    expect(previous[0]).toMatchObject({ amount: exactAmount, currency: "EUR", revision: 2 });
+
+    const currencyOnly = await expectProject(
+      await rate(owner, project.id, 2, exactAmount, "USD"),
+      200,
+    );
+    expect(currencyOnly.revision).toBe(3);
+    const history = (await readRates(owner, project.id)).data;
+    expect(history[0]).toMatchObject({ amount: exactAmount, currency: "USD", revision: 3 });
+    expect(history.slice(1)).toEqual(previous);
+
+    const latestPage = await readRates(owner, project.id, "?limit=1");
+    expect(latestPage.data).toEqual(history.slice(0, 1));
+    expect(latestPage.pagination.nextCursor).toEqual(expect.any(String));
+    const earlierPage = await readRates(
+      owner,
+      project.id,
+      `?cursor=${encodeURIComponent(latestPage.pagination.nextCursor!)}`,
+    );
+    expect(earlierPage.data).toEqual(previous);
+
+    const renamed = await expectProject(
+      await update(owner, project.id, 3, { name: "Renamed" }),
+      200,
+    );
+    expect(renamed).toMatchObject({ name: "Renamed", revision: 4, archivedAt: null });
+    expect((await readRates(owner, project.id)).data).toEqual(history);
+
+    const archived = await expectProject(
+      await update(owner, project.id, 4, { archive: true }),
+      200,
+    );
+    expect(archived).toMatchObject({
+      name: "Renamed",
+      revision: 5,
+      archivedAt: expect.any(String),
+    });
+    expect(
+      await expectProject(await projectRequest(getProject, owner, { projectId: project.id }), 200),
+    ).toEqual(archived);
+    expect((await readRates(owner, project.id)).data).toEqual(history);
+
+    const activeList = await projectRequest(listProjects, owner);
+    expect(activeList.status).toBe(200);
+    expect((await activeList.json()).data).toEqual([]);
+    const archivedList = await projectRequest(listProjects, owner, { query: "?archived=true" });
+    expect(archivedList.status).toBe(200);
+    expect((await archivedList.json()).data).toEqual([archived]);
+
+    await expectError(
+      await update(owner, project.id, 5, { name: "Forbidden rename" }),
+      409,
+      "CONFLICT",
+    );
+    await expectError(await rate(owner, project.id, 5, "12", "EUR"), 409, "CONFLICT");
+    expect((await readRates(owner, project.id)).data).toEqual(history);
+  });
+
+  it("treats a create key as workspace-scoped and allows duplicate names", async () => {
+    const owner = await personalOwner();
+    const another = await personalOwner("second@example.com");
+    const creationKey = randomUUID();
+    const results = await Promise.all([
+      create(owner, "Same", creationKey),
+      create(owner, "Same", creationKey),
+    ]);
+    expect(results.map((res) => res.status).sort()).toEqual([201, 409]);
+    await expectError(
+      results.find((res) => res.status === 409)!,
+      409,
+      "CONFLICT",
+    );
+    const first = await expectProject(
+      results.find((res) => res.status === 201)!,
+      201,
+    );
+    await expectError(await create(owner, "Changed payload", creationKey), 409, "CONFLICT");
+    await expectProject(await create(owner, "Same"), 201);
+    await expectProject(await create(another, "Same", creationKey), 201);
+    const res = await projectRequest(listProjects, owner);
+    const { data } = await res.json();
+    expect(data).toHaveLength(2);
+    expect(data.map((item: Project) => item.name)).toEqual(["Same", "Same"]);
+    expect(data.map((item: Project) => item.id)).toContain(first.id);
+  });
+
+  it("returns conflicts for stale edits and keeps the revision for unchanged values", async () => {
+    const owner = await personalOwner();
+    const project = await expectProject(await create(owner), 201);
+    const noRename = await expectProject(
+      await update(owner, project.id, 0, { name: project.name }),
+      200,
+    );
+    expect(noRename.revision).toBe(0);
+    await expectProject(await rate(owner, project.id, 0, "1.5", "EUR"), 200);
+    await expectError(await rate(owner, project.id, 0, "1.5", "EUR"), 409, "CONFLICT");
+    await expectError(await update(owner, project.id, 0, { name: "Stale edit" }), 409, "CONFLICT");
+    const noRate = await expectProject(await rate(owner, project.id, 1, "1.5000", "EUR"), 200);
+    expect(noRate.revision).toBe(1);
+    expect((await readRates(owner, project.id)).data).toMatchObject([
+      { amount: "1.5000", currency: "EUR", revision: 1 },
+    ]);
+  });
+
+  it("serializes competing rate changes and archive against the same project revision", async () => {
+    const owner = await personalOwner();
+    const project = await expectProject(await create(owner), 201);
+    const rates = await Promise.all([
+      rate(owner, project.id, 0, "10.0001", "EUR"),
+      rate(owner, project.id, 0, "20.0002", "USD"),
+    ]);
+    expect(rates.map((res) => res.status).sort()).toEqual([200, 409]);
+    await expectError(
+      rates.find((res) => res.status === 409)!,
+      409,
+      "CONFLICT",
+    );
+    const initialHistory = (await readRates(owner, project.id)).data;
+    expect(initialHistory).toHaveLength(1);
+    expect(initialHistory[0]).toMatchObject(
+      rates[0]?.status === 200
+        ? { amount: "10.0001", currency: "EUR", revision: 1 }
+        : { amount: "20.0002", currency: "USD", revision: 1 },
+    );
+
+    const [set, archive] = await Promise.all([
+      rate(owner, project.id, 1, "30", "GBP"),
+      update(owner, project.id, 1, { archive: true }),
+    ]);
+    expect([set.status, archive.status].sort()).toEqual([200, 409]);
+    await expectError(set.status === 409 ? set : archive, 409, "CONFLICT");
+    const final = await expectProject(
+      await projectRequest(getProject, owner, { projectId: project.id }),
+      200,
+    );
+    expect(final.revision).toBe(2);
+    const finalHistory = (await readRates(owner, project.id)).data;
+    if (archive.status === 200) {
+      expect(final.archivedAt).toEqual(expect.any(String));
+      expect(finalHistory).toEqual(initialHistory);
+    } else {
+      expect(final.archivedAt).toBeNull();
+      expect(finalHistory[0]).toMatchObject({ amount: "30.0000", currency: "GBP", revision: 2 });
+      expect(finalHistory.slice(1)).toEqual(initialHistory);
+    }
+  });
+
+  it("denies another workspace, a mismatched project, and other workspace roles", async () => {
+    const owner = await personalOwner();
+    const another = await personalOwner("second@example.com");
+    const project = await expectProject(await create(owner), 201);
+    await expectProject(await rate(owner, project.id, 0, "12", "EUR"), 200);
+
+    const wrongWorkspace = { ...another, workspaceId: owner.workspaceId };
+    await expectError(
+      await projectRequest(listProjects, wrongWorkspace),
+      404,
+      "WORKSPACE_NOT_FOUND",
+    );
+    await expectError(await create(wrongWorkspace), 404, "WORKSPACE_NOT_FOUND");
+    await expectError(
+      await projectRequest(getRates, wrongWorkspace, { projectId: project.id, rates: true }),
+      404,
+      "WORKSPACE_NOT_FOUND",
+    );
+    await expectError(
+      await update(wrongWorkspace, project.id, 1, { archive: true }),
+      404,
+      "WORKSPACE_NOT_FOUND",
+    );
+    await expectError(
+      await rate(wrongWorkspace, project.id, 1, "5", "USD"),
+      404,
+      "WORKSPACE_NOT_FOUND",
+    );
+
+    await expectError(
+      await projectRequest(getProject, another, { projectId: project.id }),
+      404,
+      "NOT_FOUND",
+    );
+    await expectError(await update(another, project.id, 1, { name: "Denied" }), 404, "NOT_FOUND");
+    await expectError(await rate(another, project.id, 1, "5", "USD"), 404, "NOT_FOUND");
+
+    const teamId = await createTeamWorkspace(db, owner.userId);
+    await expectError(await create({ ...owner, workspaceId: teamId }), 404, "WORKSPACE_NOT_FOUND");
+    await db.workspaceMember.create({
+      data: { workspaceId: owner.workspaceId, userId: another.userId, role: "VIEWER" },
+    });
+    await expectError(await projectRequest(listProjects, wrongWorkspace), 403, "FORBIDDEN");
+    await expectError(await rate(wrongWorkspace, project.id, 1, "5", "USD"), 403, "FORBIDDEN");
+    // OWNER membership on its own does not make this member the workspace owner.
+    await db.workspaceMember.update({
+      where: { workspaceId_userId: { workspaceId: owner.workspaceId, userId: another.userId } },
+      data: { role: "OWNER" },
+    });
+    expect((await create(wrongWorkspace)).status).toBe(404);
+
+    expect(await db.project.count()).toBe(1);
+    expect(await db.projectRate.count()).toBe(1);
+    expect(
+      (await expectProject(await projectRequest(getProject, owner, { projectId: project.id }), 200))
+        .revision,
+    ).toBe(1);
+  });
+
+  it("rejects signed-out, invalid origin and invalid body requests without domain writes", async () => {
+    const owner = await personalOwner();
+    const path = projectsPath(owner.workspaceId);
+    const params = { id: owner.workspaceId };
+    const validBody = JSON.stringify({ name: "Project", creationKey: randomUUID() });
+    await expectError(
+      await apiRequest(createProject, path, { method: "POST", params, body: "{" }),
+      401,
+      "UNAUTHENTICATED",
+    );
+    const options = await apiRequest(projectsOptions, path, { method: "OPTIONS", params });
+    expect(options.status).toBe(204);
+    expect(options.headers.get("allow")).toBe("GET, HEAD, OPTIONS, POST");
+
+    for (const origin of [undefined, "null", "https://foreign.example.com"]) {
+      await expectError(
+        await apiRequest(createProject, path, {
+          method: "POST",
+          params,
+          cookie: owner.cookie,
+          headers: { "content-type": "application/json", ...(origin ? { origin } : {}) },
+          body: validBody,
+        }),
+        403,
+        "FORBIDDEN",
+      );
+    }
+    for (const [mediaType, body] of [
+      ["text/plain", validBody],
+      ["application/json", "{"],
+      ["application/json", " ".repeat(8192) + validBody],
+      ["application/json", JSON.stringify({ name: " ", creationKey: randomUUID() })],
+    ] as const) {
+      await expectError(
+        await apiRequest(createProject, path, {
+          method: "POST",
+          params,
+          cookie: owner.cookie,
+          headers: { origin: BASE_URL, "content-type": mediaType },
+          body,
+        }),
+        400,
+        "VALIDATION_ERROR",
+      );
+    }
+    expect(await db.project.count()).toBe(0);
+
+    const project = await expectProject(await create(owner), 201);
+    for (const [amount, currency] of [
+      ["5", "ZZZ"],
+      ["5", "eur"],
+      ["-1", "EUR"],
+      ["0.00001", "EUR"],
+      ["1000000000000000", "EUR"],
+      ["1e2", "EUR"],
+    ] as const) {
+      await expectError(
+        await rate(owner, project.id, 0, amount, currency),
+        400,
+        "VALIDATION_ERROR",
+      );
+    }
+    expect(await db.projectRate.count()).toBe(0);
+    expect(
+      (await expectProject(await projectRequest(getProject, owner, { projectId: project.id }), 200))
+        .revision,
+    ).toBe(0);
+  });
+
+  it("rejects a project cursor from a different authorized project list", async () => {
+    const owner = await personalOwner();
+    const another = await personalOwner("second@example.com");
+    await expectProject(await create(owner), 201);
+    await expectProject(await create(owner), 201);
+    await expectProject(await create(another), 201);
+    const res = await projectRequest(listProjects, owner, { query: "?limit=1" });
+    expect(res.status).toBe(200);
+    const { pagination } = await res.json();
+    expect(pagination.nextCursor).toEqual(expect.any(String));
+    const cursor = encodeURIComponent(pagination.nextCursor);
+    await expectError(
+      await projectRequest(listProjects, another, { query: `?cursor=${cursor}` }),
+      400,
+      "VALIDATION_ERROR",
+    );
+  });
+
+  it("orders equal-time rates by revision and confines the rate cursor to one project", async () => {
+    const owner = await personalOwner();
+    const first = await expectProject(await create(owner), 201);
+    const second = await expectProject(await create(owner), 201);
+    await expectProject(await rate(owner, first.id, 0, "2", "EUR"), 200);
+    await expectProject(await rate(owner, first.id, 1, "3", "EUR"), 200);
+    await db.projectRate.updateMany({
+      where: { workspaceId: owner.workspaceId, projectId: first.id },
+      data: { effectiveAt: new Date("2026-01-01T00:00:00.000Z") },
+    });
+
+    const page = await readRates(owner, first.id, "?limit=1");
+    expect(page.data.map((item) => item.revision)).toEqual([2]);
+    expect(page.pagination.nextCursor).toEqual(expect.any(String));
+    const query = `?cursor=${encodeURIComponent(page.pagination.nextCursor!)}`;
+    expect((await readRates(owner, first.id, query)).data.map((item) => item.revision)).toEqual([
+      1,
+    ]);
+    await expectError(
+      await projectRequest(getRates, owner, { projectId: second.id, rates: true, query }),
+      400,
+      "VALIDATION_ERROR",
+    );
+  });
+
+  it("enforces the rate's project and workspace pairing in the database", async () => {
+    const owner = await personalOwner();
+    const another = await personalOwner("second@example.com");
+    const project = await expectProject(await create(owner), 201);
+    await expect(
+      db.projectRate.create({
+        data: {
+          workspaceId: another.workspaceId,
+          projectId: project.id,
+          revision: 1,
+          amount: "20.0000",
+          currency: "EUR",
+          effectiveAt: new Date(),
+        },
+      }),
+    ).rejects.toMatchObject({ code: "P2003" });
+    expect(await db.projectRate.count()).toBe(0);
+  });
+});

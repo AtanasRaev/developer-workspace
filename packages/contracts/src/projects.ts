@@ -1,0 +1,63 @@
+import { z } from "zod";
+import {
+  ProjectCurrency,
+  ProjectId,
+  ProjectName,
+  ProjectRateAmount,
+  ProjectRevision,
+} from "./project-values";
+import { ListWorkspacesQuery } from "./v1";
+
+export {
+  ProjectCurrency,
+  ProjectName,
+  ProjectRateAmount,
+  SUPPORTED_PROJECT_CURRENCIES,
+} from "./project-values";
+
+const persistedRateAmount = z.string().regex(/^(?:0|[1-9][0-9]{0,14})\.[0-9]{4}$/);
+
+export const ProjectIdParams = z.object({ id: z.uuid(), projectId: ProjectId });
+
+export const ListProjectsQuery = ListWorkspacesQuery.extend({
+  archived: z
+    .enum(["true", "false"])
+    .transform((value) => value === "true")
+    .optional(),
+});
+export type ListProjectsQuery = z.infer<typeof ListProjectsQuery>;
+
+export const ListProjectRatesQuery = ListWorkspacesQuery;
+export type ListProjectRatesQuery = z.infer<typeof ListProjectRatesQuery>;
+
+export const ProjectItem = z.object({
+  id: ProjectId,
+  name: z.string(),
+  archivedAt: z.iso.datetime().nullable(),
+  revision: ProjectRevision,
+});
+export type ProjectItem = z.infer<typeof ProjectItem>;
+
+export const ProjectRateItem = z.object({
+  amount: persistedRateAmount,
+  currency: ProjectCurrency,
+  effectiveAt: z.iso.datetime(),
+  revision: ProjectRevision,
+});
+export type ProjectRateItem = z.infer<typeof ProjectRateItem>;
+
+export const CreateProjectInput = z.strictObject({ name: ProjectName, creationKey: z.uuid() });
+export type CreateProjectInput = z.infer<typeof CreateProjectInput>;
+
+export const UpdateProjectInput = z.union([
+  z.strictObject({ revision: ProjectRevision, name: ProjectName }),
+  z.strictObject({ revision: ProjectRevision, archive: z.literal(true) }),
+]);
+export type UpdateProjectInput = z.infer<typeof UpdateProjectInput>;
+
+export const SetProjectRateInput = z.strictObject({
+  revision: ProjectRevision,
+  amount: ProjectRateAmount,
+  currency: ProjectCurrency,
+});
+export type SetProjectRateInput = z.infer<typeof SetProjectRateInput>;

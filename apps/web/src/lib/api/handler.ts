@@ -2,6 +2,7 @@ import "server-only";
 import type { Pagination } from "@devws/contracts";
 import { z } from "zod";
 import { ApiError, errorResponse, validationError } from "@/lib/api/errors";
+import { readMutationBody } from "@/lib/api/mutation-body";
 import { getLogger, reduceLogArg } from "@/lib/logger";
 import {
   REQUEST_ID_HEADER,
@@ -16,10 +17,11 @@ export interface RouteContext {
   params: Promise<unknown>;
 }
 
-export interface ApiHandlerInput<P, Q, A extends boolean> {
+export interface ApiHandlerInput<P, Q, A extends boolean, B> {
   request: Request;
   params: P;
   query: Q;
+  body: B;
   requestId: string;
   principal: A extends true ? Principal : undefined;
 }
@@ -27,16 +29,18 @@ export interface ApiHandlerInput<P, Q, A extends boolean> {
 /** A result in the success envelope, or a complete response (for example the OpenAPI document). */
 export type ApiResult = { data: unknown; pagination?: Pagination } | Response;
 
-export interface ApiRouteConfig<P, Q, A extends boolean> {
+export interface ApiRouteConfig<P, Q, A extends boolean, B> {
   /** Fixed route pattern for the request log, for example `/api/v1/workspaces/[id]`. */
   route: string;
   /** If true, the handler requires an authenticated principal (401 before validation). */
   auth: A;
   params?: z.ZodType<P>;
   query?: z.ZodType<Q>;
+  body?: z.ZodType<B>;
   /** Schema of `data`. Unknown keys are removed. A mismatch gives 500. */
   response?: z.ZodType;
-  handle(input: ApiHandlerInput<P, Q, A>): Promise<ApiResult>;
+  successStatus?: 200 | 201;
+  handle(input: ApiHandlerInput<P, Q, A, B>): Promise<ApiResult>;
 }
 
 /** Keys of a query schema. Only these keys can appear in `details.path`. */
@@ -78,14 +82,14 @@ function parseOrThrow<T>(schema: z.ZodType<T>, value: unknown): T {
  * Makes a Next.js route handler for `/api/v1`. For each request it:
  * 1. Makes a request context with the request ID.
  * 2. Checks the session if `auth` is true (401 comes before 400).
- * 3. Validates `params` and the query.
+ * 3. Validates `params`, the query, and any same-origin JSON body.
  * 4. Returns `{ data }` (and `pagination`), or the error envelope with a fixed message.
  * Each response has `x-request-id` and `Cache-Control: no-store`. A session refresh cookie is
  * forwarded. One `api.request` log line is written per request. Unknown errors give 500
  * INTERNAL_ERROR and are logged with the class name and safe code only.
  */
-export function apiHandler<P = undefined, Q = undefined, A extends boolean = false>(
-  config: ApiRouteConfig<P, Q, A>,
+export function apiHandler<P = undefined, Q = undefined, A extends boolean = false, B = undefined>(
+  config: ApiRouteConfig<P, Q, A, B>,
 ): (request: Request, context?: RouteContext) => Promise<Response> {
   const queryKeys = config.query ? schemaKeys(config.query) : new Set<string>();
   return async (request, context) => {
@@ -106,10 +110,14 @@ export function apiHandler<P = undefined, Q = undefined, A extends boolean = fal
         const query = config.query
           ? parseOrThrow(config.query, queryObject(request.url, queryKeys))
           : (undefined as Q);
+        const body = config.body
+          ? parseOrThrow(config.body, await readMutationBody(request))
+          : (undefined as B);
         const result = await config.handle({
           request,
           params,
           query,
+          body,
           requestId,
           principal: principal as A extends true ? Principal : undefined,
         });
@@ -119,6 +127,7 @@ export function apiHandler<P = undefined, Q = undefined, A extends boolean = fal
           const data = config.response ? config.response.parse(result.data) : result.data;
           response = Response.json(
             result.pagination === undefined ? { data } : { data, pagination: result.pagination },
+            { status: config.successStatus ?? 200 },
           );
         }
       } catch (error) {

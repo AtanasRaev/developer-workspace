@@ -21,6 +21,33 @@ enum WorkspaceRole {
   VIEWER
 }
 
+/// Currencies supported by the project rate contracts.
+enum ProjectCurrency {
+  AUD
+  BRL
+  CAD
+  CHF
+  CNY
+  CZK
+  DKK
+  EUR
+  GBP
+  HKD
+  INR
+  JPY
+  KRW
+  MXN
+  NOK
+  NZD
+  PLN
+  RON
+  SEK
+  SGD
+  TRY
+  USD
+  ZAR
+}
+
 /// Identity record. Better Auth (v0.0.3) owns the core fields.
 model User {
   id            String   @id @default(uuid(7)) @db.Uuid
@@ -62,10 +89,45 @@ model Workspace {
   createdAt DateTime      @default(now()) @db.Timestamptz(3)
   updatedAt DateTime      @updatedAt @db.Timestamptz(3)
 
-  owner   User              @relation(fields: [ownerId], references: [id], onDelete: Restrict)
-  members WorkspaceMember[]
+  owner    User              @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  members  WorkspaceMember[]
+  projects Project[]
 
   @@index([ownerId])
+}
+
+/// A project in the owner's Personal workspace.
+model Project {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  workspaceId String    @db.Uuid
+  creationKey String    @db.Uuid
+  name        String    @db.VarChar(200)
+  revision    Int       @default(0)
+  archivedAt  DateTime? @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @db.Timestamptz(3)
+
+  workspace Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  rates     ProjectRate[]
+
+  @@unique([workspaceId, id])
+  @@unique([workspaceId, creationKey])
+  @@index([workspaceId, archivedAt, id])
+}
+
+/// One saved project rate. The composite relation keeps the rate in the project's workspace.
+model ProjectRate {
+  id          String          @id @default(uuid(7)) @db.Uuid
+  workspaceId String          @db.Uuid
+  projectId   String          @db.Uuid
+  revision    Int
+  amount      Decimal         @db.Decimal(19, 4)
+  currency    ProjectCurrency
+  effectiveAt DateTime        @default(now()) @db.Timestamptz(3)
+
+  project Project @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade)
+
+  @@unique([workspaceId, projectId, revision])
 }
 
 /// Membership of one user in one workspace. The primary key prevents duplicate memberships.

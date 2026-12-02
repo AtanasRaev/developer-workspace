@@ -1,16 +1,27 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readdirSync } from "node:fs";
+import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { PrismaPg } from "@prisma/adapter-pg";
 import { afterAll, describe, expect, it } from "vitest";
-import { getDb } from "@/lib/db";
+import { PrismaClient } from "@/generated/prisma/client";
+import { createAuth } from "@/lib/auth";
+import { getDb, poolConfig } from "@/lib/db";
+import { getAuthEnv } from "@/lib/env/server";
 import { assertConnectedToTestDatabase } from "../../prisma/db-target-guard";
+import { authRequest, sessionCookie } from "../setup/auth-request";
+import { PASSWORD } from "../setup/users";
 
 const run = promisify(execFile);
 const db = getDb();
 
 /** A new, empty schema in the test database. The test drops it at the end. */
 const SCHEMA = `fresh_migration_${randomBytes(6).toString("hex")}`;
+const UPGRADE_SCHEMA = `upgrade_migration_${randomBytes(6).toString("hex")}`;
+const BASELINE_MIGRATIONS = ["20261130170000_init", "20261130200000_auth"];
 
 const MIGRATIONS = readdirSync("prisma/migrations", { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
@@ -27,6 +38,7 @@ afterAll(async () => {
     // The guard runs again before the DROP: the DROP must also occur only in the test database.
     await assertTestDatabase();
     await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${SCHEMA}" CASCADE`);
+    await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${UPGRADE_SCHEMA}" CASCADE`);
   } finally {
     await db.$disconnect();
   }
@@ -42,13 +54,33 @@ afterAll(async () => {
  * prisma.config.ts loads DATABASE_URL and DIRECT_URL from apps/web/.env again (if the file
  * exists), and the guard compares the test URL with them.
  */
-function prismaEnv(): NodeJS.ProcessEnv {
+function prismaEnv(schema: string): NodeJS.ProcessEnv {
   const url = new URL(process.env.TEST_DATABASE_URL!);
-  url.searchParams.set("schema", SCHEMA);
+  url.searchParams.set("schema", schema);
   const env: NodeJS.ProcessEnv = { ...process.env };
   delete env.DATABASE_URL;
   delete env.DIRECT_URL;
   return { ...env, DB_TARGET: "test", TEST_DATABASE_URL: url.toString() };
+}
+
+async function deployMigrations(schema: string, config?: string) {
+  const args = ["migrate", "deploy", ...(config ? ["--config", config] : [])];
+  // The CLI output can contain the host name. Do not print it, also not on failure.
+  let exitCode = 0;
+  try {
+    await run("node_modules/.bin/prisma", args, { env: prismaEnv(schema), timeout: 170_000 });
+  } catch (error) {
+    exitCode = (error as { code?: number }).code ?? 1;
+  }
+  expect(exitCode, "prisma migrate deploy failed (output not shown)").toBe(0);
+}
+
+async function appliedMigrations(schema: string) {
+  const rows = await db.$queryRawUnsafe<{ migration_name: string }[]>(
+    `SELECT migration_name FROM "${schema}"."_prisma_migrations"
+     WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name`,
+  );
+  return rows.map((row) => row.migration_name);
 }
 
 describe("fresh migration", () => {
@@ -65,23 +97,8 @@ describe("fresh migration", () => {
         WHERE n.nspname = ${SCHEMA}`;
       expect(Number(before[0]!.count)).toBe(0);
 
-      // The CLI output can contain the host name. Do not print it, also not on failure.
-      let exitCode = 0;
-      try {
-        await run("node_modules/.bin/prisma", ["migrate", "deploy"], {
-          env: prismaEnv(),
-          timeout: 170_000,
-        });
-      } catch (error) {
-        exitCode = (error as { code?: number }).code ?? 1;
-      }
-      expect(exitCode, "prisma migrate deploy failed (output not shown)").toBe(0);
-
-      const applied = await db.$queryRawUnsafe<{ migration_name: string }[]>(
-        `SELECT migration_name FROM "${SCHEMA}"."_prisma_migrations"
-         WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name`,
-      );
-      expect(applied.map((r) => r.migration_name)).toEqual(MIGRATIONS);
+      await deployMigrations(SCHEMA);
+      expect(await appliedMigrations(SCHEMA)).toEqual(MIGRATIONS);
 
       const tables = await db.$queryRaw<{ table_name: string }[]>`
         SELECT table_name FROM information_schema.tables
@@ -89,6 +106,8 @@ describe("fresh migration", () => {
       expect(tables.map((t) => t.table_name)).toEqual(
         [
           "Account",
+          "Project",
+          "ProjectRate",
           "RateLimit",
           "Session",
           "User",
@@ -111,6 +130,93 @@ describe("fresh migration", () => {
         SELECT c.conname FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace
         WHERE n.nspname = ${SCHEMA} AND c.conname = 'UserPreferences_currency_iso4217_check'`;
       expect(check).toHaveLength(1);
+    },
+  );
+});
+
+describe("v0.0.7 migration upgrade", () => {
+  it(
+    "keeps the existing synthetic account, workspace, owner membership and preferences",
+    { timeout: 360_000 },
+    async () => {
+      await assertTestDatabase();
+      await db.$executeRawUnsafe(`CREATE SCHEMA "${UPGRADE_SCHEMA}"`);
+      const directory = await mkdtemp(join(tmpdir(), "devws-migration-upgrade-"));
+      const client = new PrismaClient({
+        adapter: new PrismaPg(poolConfig(process.env.TEST_DATABASE_URL!), {
+          schema: UPGRADE_SCHEMA,
+        }),
+      });
+      try {
+        const [target] = await client.$queryRaw<
+          { name: string }[]
+        >`SELECT current_database() AS name`;
+        assertConnectedToTestDatabase(target?.name ?? "");
+        const baseline = join(directory, "migrations");
+        await mkdir(baseline);
+        for (const migration of [...BASELINE_MIGRATIONS, "migration_lock.toml"]) {
+          await cp(join("prisma/migrations", migration), join(baseline, migration), {
+            recursive: true,
+          });
+        }
+        const config = join(directory, "prisma.config.ts");
+        // Use the real target guard with the old migrations and the inspected test schema.
+        await writeFile(
+          config,
+          `import { resolveMigrationUrl } from ${JSON.stringify(resolve("prisma/db-target-guard.ts"))};
+export default {
+  schema: ${JSON.stringify(resolve("prisma/schema.prisma"))},
+  migrations: { path: ${JSON.stringify(baseline)} },
+  datasource: { url: resolveMigrationUrl(process.env) },
+};`,
+        );
+        await deployMigrations(UPGRADE_SCHEMA, config);
+        expect(await appliedMigrations(UPGRADE_SCHEMA)).toEqual(BASELINE_MIGRATIONS);
+
+        const email = "migration-owner@example.com";
+        const auth = createAuth({ ...getAuthEnv(), SIGNUP_ALLOWED_EMAILS: email }, client);
+        const signUp = await authRequest("/sign-up/email", {
+          auth,
+          body: { email, password: PASSWORD, name: "Migration Owner" },
+        });
+        expect(signUp.status).toBe(200);
+        const user = await client.user.findUniqueOrThrow({ where: { email } });
+        await client.userPreferences.update({
+          where: { userId: user.id },
+          data: { currency: "GBP", timezone: "Europe/Sofia" },
+        });
+        const snapshot = () =>
+          client.user.findUniqueOrThrow({
+            where: { email },
+            include: { preferences: true, memberships: true, ownedWorkspaces: true },
+          });
+        const before = await snapshot();
+        expect(before.ownedWorkspaces).toMatchObject([{ type: "PERSONAL" }]);
+        expect(before.memberships).toMatchObject([
+          { workspaceId: before.ownedWorkspaces[0]!.id, role: "OWNER" },
+        ]);
+        expect(before.preferences).toMatchObject({ currency: "GBP", timezone: "Europe/Sofia" });
+
+        await deployMigrations(UPGRADE_SCHEMA);
+        expect(await appliedMigrations(UPGRADE_SCHEMA)).toEqual(MIGRATIONS);
+        expect(await snapshot()).toEqual(before);
+        expect(await client.project.count()).toBe(0);
+        expect(await client.projectRate.count()).toBe(0);
+
+        const signIn = await authRequest("/sign-in/email", {
+          auth,
+          body: { email, password: PASSWORD },
+        });
+        expect(signIn.status).toBe(200);
+        expect(sessionCookie(signIn)).toBeDefined();
+        expect(await snapshot()).toEqual(before);
+      } finally {
+        try {
+          await client.$disconnect();
+        } finally {
+          await rm(directory, { recursive: true, force: true });
+        }
+      }
     },
   );
 });

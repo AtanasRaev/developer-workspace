@@ -1,6 +1,15 @@
 import { z } from "zod";
 import { ErrorCode, ErrorResponse, IssueDetail } from "./errors";
 import {
+  CreateProjectInput,
+  ListProjectsQuery,
+  ProjectIdParams,
+  ProjectItem,
+  ProjectRateItem,
+  SetProjectRateInput,
+  UpdateProjectInput,
+} from "./projects";
+import {
   HealthResponse,
   ListWorkspacesQuery,
   MeResponse,
@@ -37,9 +46,16 @@ const components = {
   MeEnvelope: dataEnvelope(MeResponse),
   WorkspaceListEnvelope: listEnvelope(WorkspaceListItem),
   WorkspaceDetailEnvelope: dataEnvelope(WorkspaceDetail),
+  ProjectItem,
+  ProjectRateItem,
+  ProjectEnvelope: dataEnvelope(ProjectItem),
+  ProjectListEnvelope: listEnvelope(ProjectItem),
+  ProjectRateListEnvelope: listEnvelope(ProjectRateItem),
 } as const;
 
-type ComponentName = keyof typeof components;
+const writeSchemas = { CreateProjectInput, UpdateProjectInput, SetProjectRateInput };
+
+type ComponentName = keyof typeof components | keyof typeof writeSchemas;
 
 function withoutKeys(schema: JsonSchema, keys: readonly string[]): JsonSchema {
   return Object.fromEntries(Object.entries(schema).filter(([key]) => !keys.includes(key)));
@@ -64,6 +80,9 @@ function buildComponentSchemas(): Record<string, JsonSchema> {
   const schemas: Record<string, JsonSchema> = {};
   for (const [id, schema] of Object.entries(result.schemas)) {
     schemas[id] = withoutKeys(schema as JsonSchema, ["$schema", "$id"]);
+  }
+  for (const [id, schema] of Object.entries(writeSchemas)) {
+    schemas[id] = parameterSchema(schema);
   }
   return schemas;
 }
@@ -113,6 +132,55 @@ const SESSION_COOKIE_SCHEME = "sessionCookie";
 const SESSION_SECURITY = [{ [SESSION_COOKIE_SCHEME]: [] }];
 
 const listQuery = ListWorkspacesQuery.shape;
+const listParameters = [
+  {
+    name: "limit",
+    in: "query",
+    required: false,
+    description: "Page size from 1 to 100. The default is 20.",
+    schema: parameterSchema(listQuery.limit),
+  },
+  {
+    name: "cursor",
+    in: "query",
+    required: false,
+    description: "Opaque cursor from `pagination.nextCursor`.",
+    schema: parameterSchema(listQuery.cursor),
+  },
+];
+
+const workspaceIdParameter = {
+  name: "id",
+  in: "path",
+  required: true,
+  schema: parameterSchema(WorkspaceIdParams.shape.id),
+};
+const projectIdParameter = {
+  name: "projectId",
+  in: "path",
+  required: true,
+  schema: parameterSchema(ProjectIdParams.shape.projectId),
+};
+const originParameter = {
+  name: "Origin",
+  in: "header",
+  required: true,
+  description: "Must match the configured application origin.",
+  schema: { type: "string" },
+};
+
+const PROJECT_ERRORS = {
+  "400": errorResponse("A parameter or request body is not valid."),
+  "403": errorResponse("The operation or its request origin is not permitted."),
+  "404": errorResponse("The workspace or project was not found."),
+  ...AUTH_ERRORS,
+};
+
+const writeBody = (schema: keyof typeof writeSchemas) => ({
+  required: true,
+  description: "UTF-8 JSON, up to 4096 bytes.",
+  content: jsonContent(schema),
+});
 
 /** Builds the OpenAPI 3.1 document of `/api/v1` from the shared contracts. */
 export function buildOpenApiDocument() {
@@ -162,22 +230,7 @@ export function buildOpenApiDocument() {
           operationId: "listWorkspaces",
           summary: "The workspaces of the signed-in user.",
           security: SESSION_SECURITY,
-          parameters: [
-            {
-              name: "limit",
-              in: "query",
-              required: false,
-              description: "Page size from 1 to 100. The default is 20.",
-              schema: parameterSchema(listQuery.limit),
-            },
-            {
-              name: "cursor",
-              in: "query",
-              required: false,
-              description: "Opaque cursor from `pagination.nextCursor`.",
-              schema: parameterSchema(listQuery.cursor),
-            },
-          ],
+          parameters: listParameters,
           responses: {
             "200": successResponse("One page of workspaces.", "WorkspaceListEnvelope"),
             "400": errorResponse("The query is not valid."),
@@ -190,19 +243,94 @@ export function buildOpenApiDocument() {
           operationId: "getWorkspace",
           summary: "One workspace of which the signed-in user is a member.",
           security: SESSION_SECURITY,
-          parameters: [
-            {
-              name: "id",
-              in: "path",
-              required: true,
-              schema: parameterSchema(WorkspaceIdParams.shape.id),
-            },
-          ],
+          parameters: [workspaceIdParameter],
           responses: {
             "200": successResponse("The workspace.", "WorkspaceDetailEnvelope"),
             "400": errorResponse("The workspace ID is not a UUID."),
             "404": errorResponse("The workspace does not exist or the user is not a member."),
             ...AUTH_ERRORS,
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/projects": {
+        get: {
+          operationId: "listProjects",
+          summary: "List projects in the signed-in owner's Personal workspace.",
+          security: SESSION_SECURITY,
+          parameters: [
+            workspaceIdParameter,
+            ...listParameters,
+            {
+              name: "archived",
+              in: "query",
+              required: false,
+              description: "Set to true to list archived projects. The default is false.",
+              schema: parameterSchema(ListProjectsQuery.shape.archived),
+            },
+          ],
+          responses: {
+            "200": successResponse("One page of projects.", "ProjectListEnvelope"),
+            ...PROJECT_ERRORS,
+          },
+        },
+        post: {
+          operationId: "createProject",
+          summary: "Create a project in the signed-in owner's Personal workspace.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, originParameter],
+          requestBody: writeBody("CreateProjectInput"),
+          responses: {
+            "201": successResponse("The new project.", "ProjectEnvelope"),
+            "409": errorResponse("This workspace already has a project with the creation key."),
+            ...PROJECT_ERRORS,
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/projects/{projectId}": {
+        get: {
+          operationId: "getProject",
+          summary: "Get one project.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, projectIdParameter],
+          responses: {
+            "200": successResponse("The project.", "ProjectEnvelope"),
+            ...PROJECT_ERRORS,
+          },
+        },
+        patch: {
+          operationId: "updateProject",
+          summary: "Rename or archive an active project.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, projectIdParameter, originParameter],
+          requestBody: writeBody("UpdateProjectInput"),
+          responses: {
+            "200": successResponse("The project.", "ProjectEnvelope"),
+            "409": errorResponse("The revision is stale or the project is archived."),
+            ...PROJECT_ERRORS,
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/projects/{projectId}/rates": {
+        get: {
+          operationId: "listProjectRates",
+          summary: "List a project's hourly-rate history from newest to oldest.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, projectIdParameter, ...listParameters],
+          responses: {
+            "200": successResponse("One page of hourly rates.", "ProjectRateListEnvelope"),
+            ...PROJECT_ERRORS,
+          },
+        },
+        post: {
+          operationId: "setProjectRate",
+          summary: "Set an hourly rate for an active project.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, projectIdParameter, originParameter],
+          requestBody: writeBody("SetProjectRateInput"),
+          responses: {
+            "200": successResponse("The project.", "ProjectEnvelope"),
+            "409": errorResponse("The revision is stale or the project is archived."),
+            ...PROJECT_ERRORS,
           },
         },
       },

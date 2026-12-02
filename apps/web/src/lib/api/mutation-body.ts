@@ -1,0 +1,45 @@
+import "server-only";
+import { ApiError } from "@/lib/api/errors";
+import { getAuthEnv } from "@/lib/env/server";
+
+const MAX_BODY_BYTES = 4096;
+
+/** Reads a bounded UTF-8 JSON body from a same-origin request. */
+export async function readMutationBody(request: Request): Promise<unknown> {
+  if (request.headers.get("origin") !== getAuthEnv().BETTER_AUTH_URL) {
+    throw new ApiError("FORBIDDEN");
+  }
+  const mediaType = request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
+  if (mediaType !== "application/json") {
+    throw invalidBody("unsupported_media_type");
+  }
+  if (!request.body) {
+    throw invalidBody("invalid_json");
+  }
+
+  const reader = request.body.getReader();
+  const bytes = new Uint8Array(MAX_BODY_BYTES);
+  let length = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value.byteLength > MAX_BODY_BYTES - length) {
+        void reader.cancel().catch(() => undefined);
+        throw invalidBody("body_too_large");
+      }
+      bytes.set(value, length);
+      length += value.byteLength;
+    }
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, length)));
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    throw invalidBody("invalid_json");
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+function invalidBody(code: string): ApiError {
+  return new ApiError("VALIDATION_ERROR", { details: [{ path: [], code }] });
+}

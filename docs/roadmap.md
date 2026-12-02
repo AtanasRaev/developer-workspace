@@ -22,6 +22,8 @@ Completion criterion: the application is deployed to a development environment, 
 
 The first version for daily use.
 
+The first slice is [Projects and hourly-rate history](projects-slice.md).
+
 - Projects: create, edit, archive, hourly rates with history.
 - Tasks: features, bugs, priorities, descriptions, statuses.
 - Time tracking: start, pause, resume, stop. Manual entries and corrections.

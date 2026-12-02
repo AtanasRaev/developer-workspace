@@ -1,0 +1,97 @@
+import { ListProjectsQuery } from "@devws/contracts";
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { CreateProjectForm } from "@/components/app/projects/create-project-form";
+import { buttonVariants } from "@/components/ui/button";
+import { requirePageSession } from "@/lib/page-session";
+import { listProjects } from "@/modules/projects";
+import { loadProjectPage } from "./page-data";
+
+export const metadata: Metadata = { title: "Projects · Developer Workspace" };
+
+interface ProjectListPageProps {
+  params: Promise<{ workspaceId: string }>;
+  searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
+}
+
+export default async function ProjectListPage({ params, searchParams }: ProjectListPageProps) {
+  const principal = await requirePageSession();
+  const [{ workspaceId }, { archived, cursor }] = await Promise.all([params, searchParams]);
+  const query = ListProjectsQuery.safeParse({ archived, cursor });
+  if (!query.success) notFound();
+
+  const { items, pagination } = await loadProjectPage(() =>
+    listProjects(principal, workspaceId, query.data),
+  );
+  const isArchived = query.data.archived === true;
+  const path = `/app/workspaces/${workspaceId}/projects`;
+  const listPath = isArchived ? `${path}?archived=true` : path;
+  const nextParams = new URLSearchParams();
+  if (isArchived) nextParams.set("archived", "true");
+  if (pagination.nextCursor) nextParams.set("cursor", pagination.nextCursor);
+
+  return (
+    <main className="grid gap-6">
+      <Link href="/app" className="w-fit text-sm underline underline-offset-4">
+        Back to overview
+      </Link>
+      <h1 className="text-2xl font-semibold tracking-tight">Projects</h1>
+      <nav aria-label="Project lists" className="flex flex-wrap gap-2">
+        <Link
+          href={path}
+          aria-current={isArchived ? undefined : "page"}
+          className={buttonVariants({ variant: isArchived ? "outline" : "default" })}
+        >
+          Active projects
+        </Link>
+        <Link
+          href={`${path}?archived=true`}
+          aria-current={isArchived ? "page" : undefined}
+          className={buttonVariants({ variant: isArchived ? "default" : "outline" })}
+        >
+          Archived projects
+        </Link>
+      </nav>
+      {isArchived ? null : <CreateProjectForm pagePath={path} workspaceId={workspaceId} />}
+      {items.length > 0 ? (
+        <ul
+          aria-label="Projects"
+          className="divide-y divide-border rounded-lg border border-border"
+        >
+          {items.map((project) => (
+            <li key={project.id}>
+              <Link
+                href={`${path}/${project.id}`}
+                className="block rounded-lg px-4 py-3 text-sm font-medium wrap-anywhere hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring"
+              >
+                {project.name}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          {isArchived ? "No archived projects." : "No active projects."}
+        </p>
+      )}
+      {query.data.cursor || pagination.nextCursor ? (
+        <nav aria-label="Project pages" className="flex flex-wrap gap-2">
+          {query.data.cursor ? (
+            <Link href={listPath} className={buttonVariants({ variant: "outline" })}>
+              First page
+            </Link>
+          ) : null}
+          {pagination.nextCursor ? (
+            <Link
+              href={`${path}?${nextParams.toString()}`}
+              className={buttonVariants({ variant: "outline" })}
+            >
+              Next page
+            </Link>
+          ) : null}
+        </nav>
+      ) : null}
+    </main>
+  );
+}

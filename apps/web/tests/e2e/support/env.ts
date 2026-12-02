@@ -16,6 +16,9 @@ export const BASE_URL = `http://localhost:${E2E_PORT}`;
 export const E2E_USERS = {
   flow: { email: "e2e-flow@example.com", name: "E2E Flow User" },
   longName: { email: "e2e-long-name@example.com", name: "W".repeat(200) },
+  projects: { email: "e2e-projects@example.com", name: "E2E Project Owner" },
+  projectConflict: { email: "e2e-project-conflict@example.com", name: "E2E Conflict Owner" },
+  projectRetry: { email: "e2e-project-retry@example.com", name: "E2E Retry Owner" },
   /** The no-JavaScript tests submit this email. The server must not create an account for it. */
   noScript: { email: "e2e-no-script@example.com", name: "E2E No Script User" },
 } as const;

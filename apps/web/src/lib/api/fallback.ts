@@ -54,12 +54,18 @@ function fixedResponse(
  * No handler checks the session or uses the database.
  */
 export function getOnlyRouteHandlers(route: string) {
+  return getRouteFallbackHandlers(route);
+}
+
+/** Gives an explicit `Allow` header for a route with GET and an optional write method. */
+export function getRouteFallbackHandlers(route: string, writeMethod?: "POST" | "PATCH") {
+  const allow = writeMethod ? `${GET_ONLY_ALLOW}, ${writeMethod}` : GET_ONLY_ALLOW;
   const methodNotAllowed = fixedResponse(
     route,
     (requestId) => errorResponse("METHOD_NOT_ALLOWED", requestId),
-    GET_ONLY_ALLOW,
+    allow,
   );
-  const options = fixedResponse(route, () => new Response(null, { status: 204 }), GET_ONLY_ALLOW);
+  const options = fixedResponse(route, () => new Response(null, { status: 204 }), allow);
   return {
     OPTIONS: options,
     POST: methodNotAllowed,

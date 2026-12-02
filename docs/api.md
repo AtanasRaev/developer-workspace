@@ -33,7 +33,7 @@ The route files contain no business logic. They call functions in `apps/web/src/
 
 ## Routes (Implemented, v0.0.4)
 
-All routes use the method `GET`. `HEAD` runs the `GET` handler and sends no body. For `OPTIONS` and for other methods, refer to "Methods and unknown paths". Each route also gives `405 METHOD_NOT_ALLOWED` for `POST`, `PUT`, `PATCH` and `DELETE`. The table does not show this `405` response.
+The foundation routes use `GET`. `HEAD` runs the `GET` handler and sends no body. Refer to "Project routes" for routes that accept writes. Refer to "Methods and unknown paths" for `OPTIONS` and for unsupported methods.
 
 | Path                      | Authentication | Success response (`200`)                                   | Error responses                                                 |
 | ------------------------- | -------------- | ---------------------------------------------------------- | --------------------------------------------------------------- |
@@ -51,6 +51,26 @@ Response fields:
 - `/api/v1/workspaces/{id}`: the same fields as a list item, and `ownerId`.
 - Times are ISO 8601 strings in UTC.
 - The handler validates each `data` value against its schema in `@devws/contracts`. It removes keys that are not in the schema. A value that does not agree with the schema gives `500 INTERNAL_ERROR`.
+
+## Project routes (Implemented, v0.1 first slice)
+
+Each route starts with `/api/v1/workspaces/{id}/projects`. Only the owner of the Personal workspace can use these routes. The owner must have `OWNER` membership. Rate access has a separate check. Project list and detail responses contain no rate data.
+
+| Method  | Path after `projects` | Request                                                     | Result                                                                                                          |
+| ------- | --------------------- | ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `GET`   | None                  | Optional `archived`, `limit`, and `cursor` query parameters | `200` with one page of projects, newest first. `archived=true` lists archived projects. The default is `false`. |
+| `POST`  | None                  | `name`, `creationKey`                                       | `201` with the new project. The creation key is a client-generated UUID.                                        |
+| `GET`   | `/{projectId}`        | None                                                        | `200` with the project.                                                                                         |
+| `PATCH` | `/{projectId}`        | `revision` and either `name` or `archive: true`             | `200` with the project.                                                                                         |
+| `GET`   | `/{projectId}/rates`  | Optional `limit` and `cursor` query parameters              | `200` with rates in descending revision order. The first entry on the first page is the current rate.           |
+| `POST`  | `/{projectId}/rates`  | `revision`, `amount`, `currency`                            | `200` with the project. Read the rates to get the new history.                                                  |
+
+- A project has `id`, `name`, `archivedAt`, and `revision`. An active project has `archivedAt: null`. A name has 1 to 200 characters after the server removes leading and trailing spaces. Duplicate names are permitted.
+- A rate has `amount`, `currency`, `effectiveAt`, and `revision`. The request amount is a nonnegative decimal string with at most 15 digits before the decimal point and up to four digits after it. The response has four digits after the decimal point. See [the approved slice](projects-slice.md) for the supported currencies.
+- Use a page limit from 1 to 100. The default is 20. Use the cursor from the same project list or rate history. A cursor that is outside the list scope or is no longer valid gives `400 VALIDATION_ERROR`. Reload the first page.
+- A workspace that does not exist, a workspace in which the user is not a member, or a workspace that is outside the Personal owner scope gives `404 WORKSPACE_NOT_FOUND`. A member without the Owner role gets `403 FORBIDDEN`. A project ID outside the authorized workspace gives `404 NOT_FOUND`.
+- A project starts at revision 0. If a change succeeds, it increases the revision by one. A stale revision and an edit to an archived project give `409 CONFLICT`. Read the current project before another edit. Saving the current name or the current amount and currency at the current revision leaves the revision unchanged.
+- Reusing a creation key in the same workspace gives `409 CONFLICT` and creates no second project. If the result of a create request is unknown, use the same key on retry. Read the list after a conflict.
 
 ## Envelopes (Implemented, v0.0.4)
 
@@ -84,31 +104,32 @@ Error:
 - `details` is only on `VALIDATION_ERROR`. Each item has the path and the issue code only. It never contains the input value.
 - An error response never contains a stack, SQL, a connection string, a host name or configuration values.
 
-## Error codes (Implemented, v0.0.4)
+## Error codes (Implemented, v0.0.4 and v0.1 first slice)
 
-| Code                  | HTTP status | Use in v0.0.4                                                               |
+| Code                  | HTTP status | Use                                                                         |
 | --------------------- | ----------- | --------------------------------------------------------------------------- |
-| `VALIDATION_ERROR`    | 400         | Path parameter or query is not valid                                        |
+| `VALIDATION_ERROR`    | 400         | Path parameter, query, or request body is not valid                         |
 | `UNAUTHENTICATED`     | 401         | No session, a changed (tampered) session, an expired session, or signed out |
-| `FORBIDDEN`           | 403         | Member without an allowed role (`requireWorkspaceRole`)                     |
-| `WORKSPACE_NOT_FOUND` | 404         | Workspace does not exist, or the caller is not a member                     |
-| `NOT_FOUND`           | 404         | Unknown path under `/api/v1`                                                |
-| `METHOD_NOT_ALLOWED`  | 405         | Method other than `GET`, `HEAD` and `OPTIONS` on a route                    |
-| `CONFLICT`            | 409         | No producer in v0.0.4                                                       |
+| `FORBIDDEN`           | 403         | Member without an allowed role, or project write without a trusted origin   |
+| `WORKSPACE_NOT_FOUND` | 404         | Workspace does not exist or is outside the authorized scope                 |
+| `NOT_FOUND`           | 404         | Unknown route or project outside the authorized workspace                   |
+| `METHOD_NOT_ALLOWED`  | 405         | The route does not support the method                                       |
+| `CONFLICT`            | 409         | Reused creation key, stale revision, or edit to an archived project         |
 | `RATE_LIMITED`        | 429         | No producer in v0.0.4. `/api/v1` has no rate limits.                        |
 | `INTERNAL_ERROR`      | 500         | Unknown error                                                               |
 | `SERVICE_UNAVAILABLE` | 503         | Readiness check failed                                                      |
 
 The codes come from `ErrorCode` and `ERROR_STATUS` in `@devws/contracts`.
 
-## Order of checks (Implemented, v0.0.4)
+## Order of checks (Implemented, v0.0.4 and v0.1 first slice)
 
 The handler does these steps in this order:
 
 1. It makes the request context with the request ID.
 2. On routes with authentication, it checks the session (`401`).
 3. It validates the path parameters and the query (`400`).
-4. It runs the route function. The route function checks the workspace access (`404`, `403`).
+4. On project write routes, it checks the origin (`403`) and validates the body (`400`).
+5. It runs the route function. The route function checks the workspace access (`404`, `403`).
 
 Thus a caller without a session gets `401` also when the parameters are not valid. A caller without a session cannot find out which inputs are valid.
 
@@ -135,7 +156,7 @@ Thus a caller without a session gets `401` also when the parameters are not vali
 - A workspace ID that is not a UUID, a workspace that does not exist, and a workspace in which the caller is not a member give the same `404 WORKSPACE_NOT_FOUND` body. Only `requestId` is different. Thus a caller cannot find out which workspaces exist.
 - On `/api/v1/workspaces/{id}`, the path schema rejects an ID that is not a UUID with `400 VALIDATION_ERROR` before the membership check.
 - A workspace ID from the client is input. It is not authorization. The queries use the `workspaceId` of the returned `WorkspaceAccess`.
-- No v0.0.4 route uses `requireWorkspaceRole`. An integration test covers it with a TEAM workspace that exists only in the test database.
+- The project routes use `requireWorkspaceRole` and check the Personal workspace owner.
 
 ## Pagination (Implemented, v0.0.4)
 
@@ -187,7 +208,7 @@ Each response from the `/api/v1` handler has `Cache-Control: no-store`. The `/ap
 
 `GET /api/v1/openapi.json` returns an OpenAPI 3.1 document. `buildOpenApiDocument()` in `@devws/contracts` makes it from the same Zod schemas that the handler uses. It uses the native Zod 4 function `z.toJSONSchema` (target `draft-2020-12`). The paths map is written in `packages/contracts/src/openapi.ts`. The project has no other OpenAPI dependency.
 
-- The security scheme `sessionCookie` is the Better Auth session cookie `better-auth.session_token` (with the `__Secure-` prefix when `BETTER_AUTH_URL` uses HTTPS). `/api/v1/me`, `/api/v1/workspaces` and `/api/v1/workspaces/{id}` use it.
+- The security scheme `sessionCookie` is the Better Auth session cookie `better-auth.session_token` (with the `__Secure-` prefix when `BETTER_AUTH_URL` uses HTTPS). The user, workspace, project, and rate routes use it.
 - Each response has the header `x-request-id`. Each operation has a `500` response.
 - The response schemas do not forbid unknown keys (no `additionalProperties: false`). A later version can add fields to a response. A client must ignore fields that it does not know.
 
@@ -201,18 +222,19 @@ Each response from the `/api/v1` handler has `Cache-Control: no-store`. The `/ap
 
 ## Methods and unknown paths (Implemented, v0.0.4)
 
-Each route has only a `GET` handler. The route files also export these handlers (`getOnlyRouteHandlers` in `apps/web/src/lib/api/fallback.ts`):
+Each route exports handlers for `OPTIONS` and for unsupported methods. The handlers are in `apps/web/src/lib/api/fallback.ts`.
 
-| Request                                 | Response                                                                    |
-| --------------------------------------- | --------------------------------------------------------------------------- |
-| `HEAD`                                  | Next.js runs the `GET` handler and sends no body                            |
-| `OPTIONS`                               | `204`, no body, `Allow: GET, HEAD, OPTIONS`                                 |
-| `POST`, `PUT`, `PATCH` or `DELETE`      | `405 METHOD_NOT_ALLOWED` in the error envelope, `Allow: GET, HEAD, OPTIONS` |
-| Path that no route has, with any method | `404 NOT_FOUND` in the error envelope                                       |
+| Request                                 | Response                                                               |
+| --------------------------------------- | ---------------------------------------------------------------------- |
+| `HEAD`                                  | Next.js runs the `GET` handler and sends no body                       |
+| `OPTIONS`                               | `204`, no body, with an `Allow` header                                 |
+| Unsupported methods                     | `405 METHOD_NOT_ALLOWED` in the error envelope, with an `Allow` header |
+| Path that no route has, with any method | `404 NOT_FOUND` in the error envelope                                  |
 
 - The route `apps/web/src/app/api/v1/[[...path]]/route.ts` gets each path under `/api/v1` that no other route has. Examples: `/api/v1`, `/api/v1/unknown`, `/api/v1/me/extra`, `/api/v1/workspaces/{id}/extra`. It gives `404 NOT_FOUND` for all methods, also for `OPTIONS` and `HEAD`. The other routes have priority over it.
 - These responses have `x-request-id`, `Cache-Control: no-store` and one `api.request` log line, as the responses of the handler.
 - These handlers do not check the session, do not use the database and do not run business logic. Thus they do not refresh a session and do not send `set-cookie`. The log line has no `userId`. They give the same answers when the database is not available.
+- The `Allow` header contains `GET, HEAD, OPTIONS` and the write method if the route supports one.
 - Each route needs an explicit `OPTIONS` handler. The automatic `OPTIONS` answer of Next.js lists each exported method in `Allow`, also `POST`, `PUT`, `PATCH` and `DELETE`.
 
 Next.js still answers a path with a slash at the end (for example `/api/v1/me/` or `/api/v1/`) itself, before a route runs. The answer is `308 Permanent Redirect` to the path without the slash. It has no `x-request-id`. The client then sends the request to the path without the slash.
@@ -223,9 +245,11 @@ Next.js also answers a method that is not a standard HTTP method (for example `P
 
 The `/api/auth` endpoints keep the Better Auth body format: `{ "code": "...", "message": "..." }`, without the `error` envelope. Their codes are Better Auth codes (for example `SIGNUP_NOT_ALLOWED`, `INVALID_EMAIL_OR_PASSWORD`). Their generic server error is `500 INTERNAL_SERVER_ERROR`, not `INTERNAL_ERROR`. Refer to [docs/security.md](security.md).
 
-## Request bodies (Planned, v0.1)
+## Request bodies (Implemented, v0.1 first slice)
 
-No v0.0.4 route accepts a request body. Thus v0.0.4 has no handling of JSON bodies that are not valid. The first routes with a body come with projects and tasks (v0.1). A body that is not valid JSON will then give `400 VALIDATION_ERROR`.
+The project write routes check the session and path parameters first. A missing or invalid session gives `401 UNAUTHENTICATED`. The request must have an `Origin` header that equals the configured `BETTER_AUTH_URL`. A missing or different origin gives `403 FORBIDDEN`.
+
+Send UTF-8 JSON with `Content-Type: application/json`. The body limit is 4096 bytes. Extra fields, an invalid body, a different media type, and a body above the limit give `400 VALIDATION_ERROR`. The response and logs contain no body text.
 
 ## Deviations from the plan
 

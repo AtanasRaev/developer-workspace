@@ -1,0 +1,134 @@
+"use client";
+
+import type { ProjectItem } from "@devws/contracts";
+import { ProjectId, ProjectRevision } from "@devws/contracts/project-values";
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState, useTransition } from "react";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+
+type IssueKind = "conflict" | "invalid" | "rejected" | "unknown";
+
+interface MutationIssue {
+  kind: IssueKind;
+  message: string;
+}
+
+type MutationResult = Pick<ProjectItem, "id" | "revision">;
+
+const UNKNOWN_RESULT = "The server did not confirm the change. Retry to check the result.";
+
+export const PROJECT_FORM_NO_SCRIPT = "Turn on JavaScript to save changes.";
+
+function readMutationResult(input: unknown): MutationResult {
+  // The API validates the full object. The browser only needs the ID and revision, so it
+  // validates those fields without constructing a Zod object that probes for eval.
+  if (typeof input !== "object" || input === null || !("data" in input)) {
+    throw new Error("Missing project data.");
+  }
+  const { data } = input;
+  if (typeof data !== "object" || data === null || !("id" in data) || !("revision" in data)) {
+    throw new Error("Missing project ID or revision.");
+  }
+  return { id: ProjectId.parse(data.id), revision: ProjectRevision.parse(data.revision) };
+}
+
+export function useProjectMutation() {
+  const router = useRouter();
+  const running = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const [issue, setIssue] = useState<MutationIssue | null>(null);
+  const [refreshing, startTransition] = useTransition();
+  const blocked = issue?.kind === "conflict";
+
+  function refresh(path?: string) {
+    startTransition(() => {
+      if (path) router.replace(path);
+      router.refresh();
+      setIssue(null);
+    });
+  }
+
+  async function submit(
+    method: "POST" | "PATCH",
+    path: string,
+    body: object,
+    conflictMessage: string,
+    onSuccess: (project: MutationResult) => void,
+  ): Promise<IssueKind | undefined> {
+    if (running.current || refreshing || blocked) return;
+    running.current = true;
+    setSaving(true);
+    setIssue(null);
+
+    let outcome: MutationIssue;
+    try {
+      const response = await fetch(path, {
+        method,
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (response.ok) {
+        onSuccess(readMutationResult(await response.json()));
+        return;
+      }
+
+      if (response.status === 401) {
+        startTransition(() => router.replace("/sign-in"));
+        return "rejected";
+      }
+      if (response.status === 409) {
+        outcome = { kind: "conflict", message: conflictMessage };
+      } else if (response.status === 400) {
+        outcome = { kind: "invalid", message: "Check the values and try again." };
+      } else if (response.status === 403 || response.status === 404) {
+        outcome = { kind: "rejected", message: "You cannot make this change." };
+      } else {
+        outcome = { kind: "unknown", message: UNKNOWN_RESULT };
+      }
+    } catch {
+      outcome = { kind: "unknown", message: UNKNOWN_RESULT };
+    } finally {
+      running.current = false;
+      setSaving(false);
+    }
+
+    setIssue(outcome);
+    return outcome.kind;
+  }
+
+  return { issue, setIssue, pending: saving || refreshing, blocked, refresh, submit };
+}
+
+export function MutationFeedback({
+  issue,
+  reloadLabel,
+  onReload,
+  pending,
+}: {
+  issue: MutationIssue | null;
+  reloadLabel: string;
+  onReload: () => void;
+  pending: boolean;
+}) {
+  const alertRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (issue) alertRef.current?.focus();
+  }, [issue]);
+
+  if (!issue) return null;
+  return (
+    <div className="grid gap-2">
+      <Alert ref={alertRef} role="alert" tabIndex={-1}>
+        {issue.message}
+      </Alert>
+      {issue.kind === "conflict" ? (
+        <Button type="button" variant="outline" onClick={onReload} disabled={pending}>
+          {reloadLabel}
+        </Button>
+      ) : null}
+    </div>
+  );
+}

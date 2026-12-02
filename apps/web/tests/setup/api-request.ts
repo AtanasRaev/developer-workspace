@@ -6,6 +6,7 @@ export interface ApiRequestOptions {
   method?: string;
   cookie?: string;
   headers?: Record<string, string>;
+  body?: BodyInit;
   /** Route params, as Next.js passes them (a Promise). */
   params?: Record<string, string>;
 }
@@ -23,6 +24,7 @@ export function apiRequest(
   const request = new Request(`${API_BASE_URL}${path}`, {
     method: options.method ?? "GET",
     headers,
+    body: options.body,
   });
   return handler(request, { params: Promise.resolve(options.params ?? {}) });
 }

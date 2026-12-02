@@ -85,19 +85,26 @@ function collectRefs(value: unknown, refs: string[] = []): string[] {
 describe("buildOpenApiDocument", () => {
   const doc = buildOpenApiDocument();
 
-  it("is OpenAPI 3.1 with the 6 routes, GET only", () => {
+  const projectPaths = {
+    "/api/v1/workspaces/{id}/projects": ["get", "post"],
+    "/api/v1/workspaces/{id}/projects/{projectId}": ["get", "patch"],
+    "/api/v1/workspaces/{id}/projects/{projectId}/rates": ["get", "post"],
+  };
+
+  it("is OpenAPI 3.1 with project, rate and existing routes", () => {
     expect(doc.openapi).toBe("3.1.0");
-    expect(Object.keys(doc.paths).sort()).toEqual([
-      "/api/v1/health",
-      "/api/v1/me",
-      "/api/v1/openapi.json",
-      "/api/v1/ready",
-      "/api/v1/workspaces",
-      "/api/v1/workspaces/{id}",
-    ]);
-    for (const operations of Object.values(doc.paths)) {
-      expect(Object.keys(operations)).toEqual(["get"]);
-    }
+    const methods = Object.fromEntries(
+      Object.entries(doc.paths).map(([path, operations]) => [path, Object.keys(operations).sort()]),
+    );
+    expect(methods).toEqual({
+      "/api/v1/health": ["get"],
+      "/api/v1/me": ["get"],
+      "/api/v1/openapi.json": ["get"],
+      "/api/v1/ready": ["get"],
+      "/api/v1/workspaces": ["get"],
+      "/api/v1/workspaces/{id}": ["get"],
+      ...projectPaths,
+    });
   });
 
   it("describes the 404 and 405 answers and lists METHOD_NOT_ALLOWED as an error code", () => {
@@ -129,8 +136,8 @@ describe("buildOpenApiDocument", () => {
     responses: Record<string, { headers?: Record<string, unknown> }>;
   };
   const operations = () =>
-    Object.entries(doc.paths).map(
-      ([path, ops]) => [path, (ops as { get: Operation }).get] as const,
+    Object.entries(doc.paths).flatMap(([path, ops]) =>
+      Object.values(ops as Record<string, Operation>).map((op) => [path, op] as const),
     );
 
   it("declares the session cookie and uses it on the authenticated routes only", () => {
@@ -141,7 +148,12 @@ describe("buildOpenApiDocument", () => {
         name: "better-auth.session_token",
       }),
     });
-    const authenticated = ["/api/v1/me", "/api/v1/workspaces", "/api/v1/workspaces/{id}"];
+    const authenticated = [
+      "/api/v1/me",
+      "/api/v1/workspaces",
+      "/api/v1/workspaces/{id}",
+      ...Object.keys(projectPaths),
+    ];
     for (const [path, operation] of operations()) {
       if (authenticated.includes(path)) {
         expect(operation.security).toEqual([{ sessionCookie: [] }]);
@@ -160,8 +172,53 @@ describe("buildOpenApiDocument", () => {
     }
   });
 
+  it("documents strict project write bodies, the required origin, and conflicts", () => {
+    const writes = [
+      [doc.paths["/api/v1/workspaces/{id}/projects"].post, "201", "CreateProjectInput"],
+      [
+        doc.paths["/api/v1/workspaces/{id}/projects/{projectId}"].patch,
+        "200",
+        "UpdateProjectInput",
+      ],
+      [
+        doc.paths["/api/v1/workspaces/{id}/projects/{projectId}/rates"].post,
+        "200",
+        "SetProjectRateInput",
+      ],
+    ] as const;
+    for (const [operation, status, schema] of writes) {
+      expect(operation.requestBody).toMatchObject({
+        required: true,
+        content: { "application/json": { schema: { $ref: `#/components/schemas/${schema}` } } },
+      });
+      expect(operation.parameters).toContainEqual(
+        expect.objectContaining({ name: "Origin", in: "header", required: true }),
+      );
+      expect(operation.responses).toHaveProperty(status);
+      expect(operation.responses).toHaveProperty("409");
+      expect(JSON.stringify(doc.components.schemas[schema])).toContain(
+        '"additionalProperties":false',
+      );
+    }
+    expect(doc.components.schemas.SetProjectRateInput).toMatchObject({
+      properties: {
+        amount: { type: "string" },
+        currency: { enum: expect.arrayContaining(["EUR", "USD"]) },
+      },
+    });
+  });
+
   it("does not forbid unknown keys in response schemas", () => {
-    expect(JSON.stringify(doc.components.schemas)).not.toContain('"additionalProperties":false');
+    const names = new Set(
+      operations().flatMap(([, operation]) =>
+        collectRefs(operation.responses).map((ref) => ref.split("/").at(-1)!),
+      ),
+    );
+    for (const name of names) {
+      expect(JSON.stringify(doc.components.schemas[name])).not.toContain(
+        '"additionalProperties":false',
+      );
+    }
   });
 
   it("can be serialized to JSON", () => {

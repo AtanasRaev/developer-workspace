@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import Link from "next/link";
+import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { withPageErrors } from "@/lib/page-errors";
 import { requirePageSession } from "@/lib/page-session";
@@ -33,10 +35,18 @@ export default async function OverviewPage() {
                 <CardTitle className="wrap-anywhere">{workspace.name}</CardTitle>
                 <CardDescription>{TYPE_LABELS[workspace.type]} workspace</CardDescription>
               </CardHeader>
-              <CardContent>
+              <CardContent className="grid justify-items-start gap-3">
                 <p className="text-sm">
                   Your role: <span className="font-medium">{ROLE_LABELS[workspace.role]}</span>
                 </p>
+                {workspace.type === "PERSONAL" && workspace.role === "OWNER" ? (
+                  <Link
+                    href={`/app/workspaces/${workspace.id}/projects`}
+                    className={buttonVariants({ variant: "outline" })}
+                  >
+                    Projects
+                  </Link>
+                ) : null}
               </CardContent>
             </Card>
           </li>

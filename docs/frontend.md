@@ -15,7 +15,15 @@ This document describes the web user interface of `apps/web`. The security rules
 - The `(app)` layout (`src/app/(app)/layout.tsx`) checks the session on the server. Without a valid session, it redirects to `/sign-in`. The layout shows the product name, the name of the user and a sign-out button.
 - `src/app/(app)/loading.tsx` shows a loading state. `src/app/(app)/error.tsx` and `src/app/error.tsx` show a generic message and a retry button. They never show the error message. The heading of the error page is its `h1`. The root `error.tsx` is necessary because the `error.tsx` of a segment does not catch errors from the layout of the same segment.
 - The overview shows the first 20 workspaces. When more workspaces exist, it shows "More workspaces exist."
-- There is no dashboard, no chart and no v0.1 navigation.
+- The overview has no dashboard or chart.
+
+## Projects and hourly-rate history (Implemented, v0.1 first slice)
+
+- From the Personal workspace on `/app`, open **Projects**. Use **Active projects** to create and open projects. Use **Archived projects** to view archived projects.
+- The project page shows the current hourly rate and its history. Each history entry shows the amount, currency, and effective time in UTC. The latest entry is first.
+- The owner can change a project name, set a rate, or archive a project. A change to the amount or currency adds a history entry. An archived project and its rate history are read-only.
+- If an edit conflicts with another change, select **Reload project** and check the values before you edit again. If a create request conflicts after a retry, select **Reload projects** to see the result.
+- The browser sends project writes as JSON to `/api/v1`. When scripts are off, the forms submit to the page with POST. The page does not write project or rate data.
 
 ## Data access (Implemented, v0.0.5)
 

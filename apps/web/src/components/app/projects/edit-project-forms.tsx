@@ -1,0 +1,189 @@
+"use client";
+
+import type { ProjectItem, ProjectRateItem } from "@devws/contracts";
+import {
+  ProjectCurrency,
+  ProjectName,
+  ProjectRateAmount,
+  SUPPORTED_PROJECT_CURRENCIES,
+} from "@devws/contracts/project-values";
+import { type FormEvent, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { MutationFeedback, PROJECT_FORM_NO_SCRIPT, useProjectMutation } from "./project-mutation";
+
+type Edit = "name" | "rate" | "archive";
+
+export function EditProjectForms({
+  pagePath,
+  workspaceId,
+  project,
+  currentRate,
+  preferredCurrency,
+}: {
+  pagePath: string;
+  workspaceId: string;
+  project: ProjectItem;
+  currentRate: ProjectRateItem | undefined;
+  preferredCurrency: ProjectCurrency | undefined;
+}) {
+  const { issue, setIssue, pending, blocked, refresh, submit } = useProjectMutation();
+  const [edit, setEdit] = useState<Edit | null>(null);
+  const [unchanged, setUnchanged] = useState(false);
+  const apiPath = `/api/v1/workspaces/${workspaceId}/projects/${project.id}`;
+  const disabled = pending || blocked;
+  const conflictMessage = "The project changed. Reload it before you edit again.";
+  const { revision } = project;
+
+  function afterSave(saved: Pick<ProjectItem, "revision">) {
+    setUnchanged(saved.revision === revision);
+    refresh(pagePath);
+  }
+
+  function renameProject(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (disabled) return;
+    setEdit("name");
+    setUnchanged(false);
+    const name = ProjectName.safeParse(new FormData(event.currentTarget).get("name"));
+    if (!name.success) {
+      setIssue({ kind: "invalid", message: "Enter a valid project name." });
+      return;
+    }
+    void submit("PATCH", apiPath, { revision, name: name.data }, conflictMessage, afterSave);
+  }
+
+  function setRate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (disabled) return;
+    setEdit("rate");
+    setUnchanged(false);
+    const data = new FormData(event.currentTarget);
+    const amount = ProjectRateAmount.safeParse(data.get("amount"));
+    const currency = ProjectCurrency.safeParse(data.get("currency"));
+    if (!amount.success || !currency.success) {
+      setIssue({ kind: "invalid", message: "Enter a valid rate and select a currency." });
+      return;
+    }
+    void submit(
+      "POST",
+      `${apiPath}/rates`,
+      { revision, amount: amount.data, currency: currency.data },
+      conflictMessage,
+      afterSave,
+    );
+  }
+
+  function archiveProject(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (disabled) return;
+    setEdit("archive");
+    setUnchanged(false);
+    void submit("PATCH", apiPath, { revision, archive: true }, conflictMessage, afterSave);
+  }
+
+  return (
+    <div className="grid gap-4">
+      <noscript>
+        <p className="text-sm">{PROJECT_FORM_NO_SCRIPT}</p>
+      </noscript>
+      <MutationFeedback
+        issue={issue}
+        reloadLabel="Reload project"
+        onReload={() => refresh(pagePath)}
+        pending={pending}
+      />
+      {unchanged ? (
+        <p role="status" className="text-sm">
+          No changes to save.
+        </p>
+      ) : null}
+      <form
+        method="post"
+        action={pagePath}
+        onSubmit={renameProject}
+        aria-busy={pending && edit === "name"}
+        className="grid gap-3 rounded-lg border border-border p-4"
+      >
+        <div className="grid gap-2">
+          <Label htmlFor="rename-project-name">Project name</Label>
+          <Input
+            id="rename-project-name"
+            name="name"
+            defaultValue={project.name}
+            required
+            maxLength={ProjectName.maxLength ?? undefined}
+            autoComplete="off"
+            disabled={disabled}
+            aria-invalid={(issue?.kind === "invalid" && edit === "name") || undefined}
+          />
+        </div>
+        <Button type="submit" disabled={disabled} className="w-fit">
+          {pending && edit === "name" ? "Saving…" : "Save name"}
+        </Button>
+      </form>
+      <form
+        method="post"
+        action={pagePath}
+        onSubmit={setRate}
+        aria-busy={pending && edit === "rate"}
+        className="grid gap-3 rounded-lg border border-border p-4"
+      >
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-2">
+            <Label htmlFor="hourly-rate-amount">Hourly rate</Label>
+            <Input
+              id="hourly-rate-amount"
+              name="amount"
+              defaultValue={currentRate?.amount}
+              inputMode="decimal"
+              required
+              maxLength={20}
+              autoComplete="off"
+              aria-describedby="hourly-rate-hint"
+              aria-invalid={(issue?.kind === "invalid" && edit === "rate") || undefined}
+              disabled={disabled}
+            />
+            <p id="hourly-rate-hint" className="text-sm text-muted-foreground">
+              Use up to four decimal places, for example 25.50.
+            </p>
+          </div>
+          <div className="grid content-start gap-2">
+            <Label htmlFor="hourly-rate-currency">Currency</Label>
+            <select
+              id="hourly-rate-currency"
+              name="currency"
+              defaultValue={currentRate?.currency ?? preferredCurrency ?? ""}
+              required
+              disabled={disabled}
+              className="h-9 w-full min-w-0 rounded-lg border border-input bg-background px-3 text-base outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring disabled:opacity-50 md:text-sm"
+            >
+              <option value="">Select a currency</option>
+              {SUPPORTED_PROJECT_CURRENCIES.map((currency) => (
+                <option key={currency} value={currency}>
+                  {currency}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+        <Button type="submit" disabled={disabled} className="w-fit">
+          {pending && edit === "rate" ? "Saving…" : "Save rate"}
+        </Button>
+      </form>
+      <form
+        method="post"
+        action={pagePath}
+        onSubmit={archiveProject}
+        aria-busy={pending && edit === "archive"}
+        className="grid justify-items-start gap-2"
+      >
+        <Button type="submit" variant="outline" disabled={disabled}>
+          {pending && edit === "archive" ? "Archiving…" : "Archive project"}
+        </Button>
+        <p className="text-sm text-muted-foreground">An archived project is read-only.</p>
+      </form>
+    </div>
+  );
+}

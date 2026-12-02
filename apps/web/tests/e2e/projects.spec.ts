@@ -1,0 +1,126 @@
+import type { Page } from "@playwright/test";
+import { BASE_URL, E2E_USERS } from "./support/env";
+import { expect, expectNoHorizontalScroll, signUp, test } from "./support/fixtures";
+
+test.use({ viewport: { width: 320, height: 640 } });
+
+async function openProjects(page: Page, user: { name: string; email: string }) {
+  await signUp(page, user);
+  await expect(page).toHaveURL("/app");
+  const workspace = page.getByRole("list", { name: "Workspaces" }).getByRole("listitem");
+  await expect(workspace).toContainText("Personal workspace");
+  await expect(workspace).toContainText("Your role: Owner");
+  await workspace.getByRole("link", { name: "Projects", exact: true }).press("Enter");
+  await expect(page.getByRole("heading", { name: "Projects", exact: true })).toBeVisible();
+  return new URL(page.url()).pathname;
+}
+
+async function createProject(page: Page, name: string) {
+  await page.getByLabel("Project name").fill(name);
+  await page.getByRole("button", { name: "Create project" }).press("Enter");
+  await expect(page.getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
+}
+
+test("creates, rates, renames, and archives a Personal project at 320 px", async ({ page }) => {
+  const path = await openProjects(page, E2E_USERS.projects);
+  await expectNoHorizontalScroll(page);
+
+  await createProject(page, "W".repeat(90));
+  await expectNoHorizontalScroll(page);
+  await expect(page.getByLabel("Currency")).toHaveValue("EUR");
+  await expect(page.getByText("No hourly rate set.", { exact: true })).toBeVisible();
+  const history = page.getByRole("list", { name: "Rate history" });
+
+  await page.getByLabel("Hourly rate", { exact: true }).fill("0");
+  await page.getByRole("button", { name: "Save rate" }).press("Enter");
+  await expect(history.getByText("0.0000 EUR", { exact: true })).toBeVisible();
+
+  await page.getByLabel("Hourly rate", { exact: true }).fill("0");
+  await page.getByLabel("Currency").selectOption("USD");
+  await page.getByRole("button", { name: "Save rate" }).press("Enter");
+  await expect(history.getByText("0.0000 USD", { exact: true })).toBeVisible();
+  await expect(history.getByText("0.0000 EUR", { exact: true })).toBeVisible();
+
+  const renamed = "Personal website";
+  await page.getByLabel("Project name").fill(renamed);
+  await page.getByRole("button", { name: "Save name" }).press("Enter");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(renamed);
+
+  await page.getByRole("button", { name: "Archive project" }).press("Enter");
+  await expect(page.getByRole("button", { name: "Save rate" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Save name" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Rate history" })).toBeVisible();
+  await expect(history.getByText("0.0000 USD", { exact: true })).toBeVisible();
+  await expect(history.getByText("0.0000 EUR", { exact: true })).toBeVisible();
+  await expectNoHorizontalScroll(page);
+
+  await page.getByRole("link", { name: "Back to projects" }).press("Enter");
+  await expect(page).toHaveURL(`${path}?archived=true`);
+  const projectLink = page.getByRole("link", { name: renamed });
+  await expect(projectLink).toBeVisible();
+  await page.getByRole("link", { name: "Active projects" }).press("Enter");
+  await expect(page).toHaveURL(path);
+  await expect(projectLink).toHaveCount(0);
+  await page.getByRole("link", { name: "Archived projects" }).press("Enter");
+  await expect(projectLink).toBeVisible();
+  await projectLink.press("Enter");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(renamed);
+  await expect(history.getByText("0.0000 USD", { exact: true })).toBeVisible();
+  await expect(history.getByText("0.0000 EUR", { exact: true })).toBeVisible();
+});
+
+test("asks for reload after a stale edit and keeps the other edit", async ({ page }) => {
+  await openProjects(page, E2E_USERS.projectConflict);
+  await createProject(page, "Original project");
+
+  const projectApi = new URL(page.url()).pathname.replace(/^\/app/, "/api/v1");
+  const response = await page.request.patch(projectApi, {
+    headers: { origin: BASE_URL },
+    data: { revision: 0, name: "Other tab edit" },
+  });
+  expect(response.status()).toBe(200);
+
+  await page.getByLabel("Project name").fill("Stale edit");
+  await page.getByRole("button", { name: "Save name" }).press("Enter");
+  const reload = page.getByRole("button", { name: "Reload project" });
+  await expect(reload).toBeVisible();
+  await reload.press("Enter");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Other tab edit");
+  await expect(page.getByLabel("Project name")).toHaveValue("Other tab edit");
+});
+
+test("retries a create with the original key when the first response is lost", async ({ page }) => {
+  const path = await openProjects(page, E2E_USERS.projectRetry);
+  const endpoint = path.replace(/^\/app/, "/api/v1");
+  let firstKey: string | undefined;
+  await page.route(
+    endpoint,
+    async (route) => {
+      firstKey = route.request().postDataJSON().creationKey;
+      const saved = await route.fetch();
+      expect(saved.status()).toBe(201);
+      await route.abort();
+    },
+    { times: 1 },
+  );
+
+  const name = "Retry project";
+  await page.getByLabel("Project name").fill(name);
+  const create = page.getByRole("button", { name: "Create project" });
+  await create.press("Enter");
+  const alert = page.getByRole("alert").filter({ hasText: /result|saved/i });
+  await expect(alert).toBeVisible();
+  expect(firstKey).toEqual(expect.any(String));
+
+  const retryResult = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" && new URL(response.url()).pathname === endpoint,
+  );
+  await create.press("Enter");
+  const response = await retryResult;
+  expect(response.request().postDataJSON().creationKey).toBe(firstKey);
+  expect(response.status()).toBe(409);
+
+  await page.getByRole("button", { name: "Reload projects" }).press("Enter");
+  await expect(page.getByRole("link", { name, exact: true })).toHaveCount(1);
+});

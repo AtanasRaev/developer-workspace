@@ -183,13 +183,13 @@ Do these steps:
 
 The integration tests delete data before a test, not after it. Thus rows of the last test stay in the test database after a run. This is expected. The next run deletes them.
 
-| File                                                          | Cleanup                                                                                       |
-| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| All files in `tests/integration/` except the four files below | `resetTestDatabase` in `beforeEach`: before each test                                         |
-| `auth-endpoints.test.ts`                                      | `resetTestDatabase` in `beforeAll`: one time, before the first test of the file               |
-| `page-session.test.ts`                                        | `resetTestDatabase` in `beforeEach` and also in `afterAll` (after the last test of the file)  |
-| `fresh-migration.test.ts`                                     | No `resetTestDatabase`. It drops only its own `fresh_migration_<random>` schema in `afterAll` |
-| `ready-unreachable.test.ts`                                   | No `resetTestDatabase`. It connects only to an address that refuses the connection            |
+| File                                                          | Cleanup                                                                                                                                       |
+| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| All files in `tests/integration/` except the four files below | `resetTestDatabase` in `beforeEach`: before each test                                                                                         |
+| `auth-endpoints.test.ts`                                      | `resetTestDatabase` in `beforeAll`: one time, before the first test of the file                                                               |
+| `page-session.test.ts`                                        | `resetTestDatabase` in `beforeEach` and also in `afterAll` (after the last test of the file)                                                  |
+| `fresh-migration.test.ts`                                     | No `resetTestDatabase`. In `afterAll`, it drops only the `fresh_migration_<random>` and `upgrade_migration_<random>` schemas that it creates. |
+| `ready-unreachable.test.ts`                                   | No `resetTestDatabase`. It connects only to an address that refuses the connection                                                            |
 
 `resetTestDatabase` (`apps/web/tests/setup/reset-db.ts`) truncates all application tables (`TRUNCATE ... CASCADE`).
 
@@ -218,6 +218,13 @@ Some integration tests also delete single rows during a test (for example `userP
 4. In `afterAll`, it reads `current_database()` again. The name must end with `_test`. Then it drops the schema (`DROP SCHEMA IF EXISTS ... CASCADE`). When the check fails, the test does not drop the schema.
 
 The test does not change the `public` schema, the development database or other branches. It creates no external resources.
+
+## Project and hourly-rate tests (Implemented, v0.1 first slice)
+
+- `unit/contracts.test.ts` checks project input and output contracts, exact decimal strings, and the supported currency set.
+- `integration/projects.test.ts` checks Personal workspace access, origin and body validation, project creation retries, concurrent edits, and rate history. It checks that a currency-only change creates a rate entry. It also checks that a rename or archive keeps all earlier entries.
+- `e2e/projects.spec.ts` checks the project flow at 320 px with keyboard controls. It checks reload after an edit conflict and confirms one project after a retry with the same creation key.
+- The upgrade test in `integration/fresh-migration.test.ts` applies the v0.0.7 migrations to a separate test schema. It adds a synthetic account with a Personal workspace, an Owner membership, and preferences. It applies the new migrations, signs in, and checks that these records are equal to the records before the upgrade.
 
 ## Coverage of the v0.0.6 test plan (Implemented, v0.0.6)
 

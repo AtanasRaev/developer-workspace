@@ -1,0 +1,251 @@
+import "server-only";
+import {
+  DEFAULT_PAGE_LIMIT,
+  ProjectIdParams,
+  type CreateProjectInput,
+  type ListProjectRatesQuery,
+  type ListProjectsQuery,
+  type Pagination,
+  type ProjectItem,
+  type ProjectRateItem,
+  type SetProjectRateInput,
+  type UpdateProjectInput,
+} from "@devws/contracts";
+import { Prisma } from "@/generated/prisma/client";
+import { decodeCursor, encodeCursor } from "@/lib/api/cursor";
+import { ApiError } from "@/lib/api/errors";
+import { getDb } from "@/lib/db";
+import { isUniqueViolation } from "@/lib/prisma-errors";
+import { type Principal, requireWorkspaceRole } from "@/modules/workspaces/authorization";
+
+type ProjectDb = Pick<Prisma.TransactionClient, "project" | "projectRate">;
+
+const projectFields = { id: true, name: true, archivedAt: true, revision: true } as const;
+type ProjectRow = Prisma.ProjectGetPayload<{ select: typeof projectFields }>;
+type ProjectKey = { workspaceId: string; id: string };
+
+async function requireProjectAccess(principal: Principal, requestedWorkspaceId: string) {
+  const db = getDb();
+  const access = await requireWorkspaceRole(principal, requestedWorkspaceId, ["OWNER"], db);
+  const workspace = await db.workspace.findFirst({
+    where: { id: access.workspaceId, ownerId: principal.userId, type: "PERSONAL" },
+    select: { id: true },
+  });
+  if (!workspace) throw new ApiError("WORKSPACE_NOT_FOUND");
+  return access;
+}
+
+// Keep the rate permission check separate. Project list and detail results never include rates.
+async function requireRateAccess(principal: Principal, requestedWorkspaceId: string) {
+  return requireProjectAccess(principal, requestedWorkspaceId);
+}
+
+function projectKey(workspaceId: string, projectId: string): ProjectKey {
+  if (!ProjectIdParams.shape.projectId.safeParse(projectId).success) {
+    throw new ApiError("NOT_FOUND");
+  }
+  return { workspaceId, id: projectId };
+}
+
+function toProjectItem(row: ProjectRow): ProjectItem {
+  return { ...row, archivedAt: row.archivedAt?.toISOString() ?? null };
+}
+
+function pageResult<Row extends { id: string }, Item>(
+  rows: Row[],
+  limit: number,
+  toItem: (row: Row) => Item,
+): { items: Item[]; pagination: Pagination } {
+  const page = rows.slice(0, limit);
+  const last = page.at(-1);
+  return {
+    items: page.map(toItem),
+    pagination: { nextCursor: last && rows.length > limit ? encodeCursor(last.id) : null },
+  };
+}
+
+function invalidCursor(): ApiError {
+  return new ApiError("VALIDATION_ERROR", {
+    details: [{ path: ["cursor"], code: "invalid_cursor" }],
+  });
+}
+
+async function findProject(db: ProjectDb, key: ProjectKey): Promise<ProjectRow> {
+  const project = await db.project.findUnique({
+    where: { workspaceId_id: key },
+    select: projectFields,
+  });
+  if (!project) throw new ApiError("NOT_FOUND");
+  return project;
+}
+
+export async function listProjects(
+  principal: Principal,
+  requestedWorkspaceId: string,
+  query: ListProjectsQuery,
+) {
+  const { workspaceId } = await requireProjectAccess(principal, requestedWorkspaceId);
+  const db = getDb();
+  const limit = query.limit ?? DEFAULT_PAGE_LIMIT;
+  const scope = { workspaceId, archivedAt: query.archived ? { not: null } : null };
+  const after = query.cursor === undefined ? undefined : decodeCursor(query.cursor);
+  if (
+    after !== undefined &&
+    !(await db.project.findFirst({ where: { ...scope, id: after }, select: { id: true } }))
+  ) {
+    throw invalidCursor();
+  }
+  const rows = await db.project.findMany({
+    where: { ...scope, ...(after === undefined ? {} : { id: { lt: after } }) },
+    orderBy: { id: "desc" },
+    take: limit + 1,
+    select: projectFields,
+  });
+  return pageResult(rows, limit, toProjectItem);
+}
+
+export async function getProject(
+  principal: Principal,
+  requestedWorkspaceId: string,
+  projectId: string,
+): Promise<ProjectItem> {
+  const { workspaceId } = await requireProjectAccess(principal, requestedWorkspaceId);
+  const row = await findProject(getDb(), projectKey(workspaceId, projectId));
+  return toProjectItem(row);
+}
+
+export async function listProjectRates(
+  principal: Principal,
+  requestedWorkspaceId: string,
+  projectId: string,
+  query: ListProjectRatesQuery,
+) {
+  const { workspaceId } = await requireRateAccess(principal, requestedWorkspaceId);
+  const db = getDb();
+  const project = await findProject(db, projectKey(workspaceId, projectId));
+  const scope = { workspaceId, projectId: project.id };
+  const limit = query.limit ?? DEFAULT_PAGE_LIMIT;
+  const cursor = query.cursor === undefined ? undefined : decodeCursor(query.cursor);
+  let before: number | undefined;
+  if (cursor !== undefined) {
+    const row = await db.projectRate.findFirst({
+      where: { ...scope, id: cursor },
+      select: { revision: true },
+    });
+    if (!row) throw invalidCursor();
+    before = row.revision;
+  }
+  const rows = await db.projectRate.findMany({
+    where: {
+      ...scope,
+      revision: { lte: project.revision, ...(before === undefined ? {} : { lt: before }) },
+    },
+    orderBy: { revision: "desc" },
+    take: limit + 1,
+    select: { id: true, amount: true, currency: true, effectiveAt: true, revision: true },
+  });
+  return pageResult(rows, limit, (row): ProjectRateItem => ({
+    amount: row.amount.toFixed(4),
+    currency: row.currency,
+    effectiveAt: row.effectiveAt.toISOString(),
+    revision: row.revision,
+  }));
+}
+
+export async function createProject(
+  principal: Principal,
+  requestedWorkspaceId: string,
+  { creationKey, name }: CreateProjectInput,
+): Promise<ProjectItem> {
+  const { workspaceId } = await requireProjectAccess(principal, requestedWorkspaceId);
+  try {
+    const row = await getDb().project.create({
+      data: { workspaceId, name, creationKey },
+      select: projectFields,
+    });
+    return toProjectItem(row);
+  } catch (error) {
+    if (isUniqueViolation(error, "Project_workspaceId_creationKey_key")) {
+      throw new ApiError("CONFLICT");
+    }
+    throw error;
+  }
+}
+
+async function editableProject(db: ProjectDb, key: ProjectKey, revision: number) {
+  const project = await findProject(db, key);
+  if (project.archivedAt || project.revision !== revision) throw new ApiError("CONFLICT");
+  return project;
+}
+
+/** Changes the row only if it is still active and at the revision the caller read. */
+async function advanceRevision(
+  db: ProjectDb,
+  key: ProjectKey,
+  revision: number,
+  change: { name?: string; archivedAt?: Date } = {},
+): Promise<ProjectRow> {
+  if (revision === 2147483647) throw new ApiError("CONFLICT");
+  const [row] = await db.project.updateManyAndReturn({
+    where: { ...key, revision, archivedAt: null },
+    data: { ...change, revision: { increment: 1 } },
+    select: projectFields,
+  });
+  if (!row) throw new ApiError("CONFLICT");
+  return row;
+}
+
+export async function updateProject(
+  principal: Principal,
+  requestedWorkspaceId: string,
+  projectId: string,
+  input: UpdateProjectInput,
+): Promise<ProjectItem> {
+  const { workspaceId } = await requireProjectAccess(principal, requestedWorkspaceId);
+  const db = getDb();
+  const key = projectKey(workspaceId, projectId);
+  const project = await editableProject(db, key, input.revision);
+  const change = "name" in input ? { name: input.name } : { archivedAt: new Date() };
+  if ("name" in input && input.name === project.name) return toProjectItem(project);
+  return toProjectItem(await advanceRevision(db, key, input.revision, change));
+}
+
+export async function setProjectRate(
+  principal: Principal,
+  requestedWorkspaceId: string,
+  projectId: string,
+  { amount, currency, revision }: SetProjectRateInput,
+): Promise<ProjectItem> {
+  const { workspaceId } = await requireRateAccess(principal, requestedWorkspaceId);
+  const key = projectKey(workspaceId, projectId);
+  const value = new Prisma.Decimal(amount);
+  return getDb().$transaction(async (transaction) => {
+    const project = await editableProject(transaction, key, revision);
+    // Read the rate as of the validated project revision, even if a concurrent edit commits.
+    const current = await transaction.projectRate.findFirst({
+      where: { workspaceId, projectId: project.id, revision: { lte: revision } },
+      orderBy: { revision: "desc" },
+      select: { amount: true, currency: true },
+    });
+    if (current?.amount.equals(value) && current.currency === currency) {
+      return toProjectItem(project);
+    }
+    const updated = await advanceRevision(transaction, key, revision);
+    // Take the effective time after the write has claimed the revision.
+    const [timestamp] = await transaction.$queryRaw<{ effectiveAt: Date }[]>`
+      SELECT clock_timestamp() AS "effectiveAt"
+    `;
+    await transaction.projectRate.create({
+      data: {
+        workspaceId,
+        projectId: updated.id,
+        revision: updated.revision,
+        amount: value,
+        currency,
+        effectiveAt: timestamp!.effectiveAt,
+      },
+      select: { id: true },
+    });
+    return toProjectItem(updated);
+  });
+}

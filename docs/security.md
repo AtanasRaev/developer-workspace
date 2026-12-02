@@ -97,6 +97,10 @@ Better Auth checks `POST` requests. It does not check `GET`, `HEAD` or `OPTIONS`
 
 The integration tests cover all rows except the two `Sec-Fetch-*` rows (`apps/web/tests/integration/auth-origin.test.ts`). The independent v0.0.4 verification saw the `Sec-Fetch-Mode: cors` row against `next start`: the Node.js `fetch` function sends this header. The rule is in `validateFormCsrf` of Better Auth 1.7.25 (`api/middlewares/origin-check.mjs`).
 
+### Project write routes (Implemented, v0.1 first slice)
+
+The project routes under `/api/v1` check the session first. Then they require an `Origin` that equals `BETTER_AUTH_URL` before they read the request body. A missing, null, or different origin gives `403 FORBIDDEN`. The routes use the configured origin. They do not use a Host, Referer, or forwarded header to set the trusted origin. The JSON body limit is 4096 bytes.
+
 ## Registration restriction (Implemented, v0.0.3)
 
 Only the email addresses in `SIGNUP_ALLOWED_EMAILS` can register.
