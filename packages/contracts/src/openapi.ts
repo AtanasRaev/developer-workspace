@@ -12,6 +12,12 @@ import {
 import { TASK_WRITE_MAX_BODY_BYTES } from "./task-values";
 import { CreateTaskInput, TaskIdParams, TaskItem, TaskListItem, UpdateTaskInput } from "./tasks";
 import {
+  CreateTimeEntryInput,
+  TimeEntryIdParams,
+  TimeEntryItem,
+  UpdateTimeEntryInput,
+} from "./time-entries";
+import {
   HealthResponse,
   ListWorkspacesQuery,
   MeResponse,
@@ -57,6 +63,9 @@ const components = {
   TaskItem,
   TaskListEnvelope: listEnvelope(TaskListItem),
   TaskEnvelope: dataEnvelope(TaskItem),
+  TimeEntryItem,
+  TimeEntryEnvelope: dataEnvelope(TimeEntryItem),
+  TimeEntryListEnvelope: listEnvelope(TimeEntryItem),
 } as const;
 
 const writeSchemas = {
@@ -65,6 +74,8 @@ const writeSchemas = {
   SetProjectRateInput,
   CreateTaskInput,
   UpdateTaskInput,
+  CreateTimeEntryInput,
+  UpdateTimeEntryInput,
 };
 
 type ComponentName = keyof typeof components | keyof typeof writeSchemas;
@@ -179,6 +190,12 @@ const taskIdParameter = {
   required: true,
   schema: parameterSchema(TaskIdParams.shape.taskId),
 };
+const entryIdParameter = {
+  name: "entryId",
+  in: "path",
+  required: true,
+  schema: parameterSchema(TimeEntryIdParams.shape.entryId),
+};
 const originParameter = {
   name: "Origin",
   in: "header",
@@ -198,6 +215,14 @@ const TASK_ERRORS = {
   ...PROJECT_ERRORS,
   "404": errorResponse("The workspace, project, or task was not found."),
 };
+
+const TIME_ENTRY_ERRORS = {
+  ...PROJECT_ERRORS,
+  "404": errorResponse("The workspace, project, or time entry was not found."),
+};
+
+const timeOverlapDescription =
+  "An overlap has the detail code `overlap` and contains no data about the other entry.";
 
 const writeBody = (schema: keyof typeof writeSchemas, maxBodyBytes = 4096) => ({
   required: true,
@@ -402,6 +427,58 @@ export function buildOpenApiDocument() {
             "200": successResponse("The task.", "TaskEnvelope"),
             "409": errorResponse("The revision is stale or the project is archived."),
             ...TASK_ERRORS,
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/projects/{projectId}/time-entries": {
+        get: {
+          operationId: "listTimeEntries",
+          summary: "List time entries in one project, newest start first.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, projectIdParameter, ...listParameters],
+          responses: {
+            "200": successResponse("One page of time entries.", "TimeEntryListEnvelope"),
+            ...TIME_ENTRY_ERRORS,
+          },
+        },
+        post: {
+          operationId: "createTimeEntry",
+          summary: "Add a manual time entry to an active project.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, projectIdParameter, originParameter],
+          requestBody: writeBody("CreateTimeEntryInput"),
+          responses: {
+            "201": successResponse("The new time entry.", "TimeEntryEnvelope"),
+            "409": errorResponse(
+              `The creation key is in use, the project is archived, or the interval overlaps. ${timeOverlapDescription}`,
+            ),
+            ...TIME_ENTRY_ERRORS,
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/projects/{projectId}/time-entries/{entryId}": {
+        get: {
+          operationId: "getTimeEntry",
+          summary: "Get one time entry in a project.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, projectIdParameter, entryIdParameter],
+          responses: {
+            "200": successResponse("The time entry.", "TimeEntryEnvelope"),
+            ...TIME_ENTRY_ERRORS,
+          },
+        },
+        patch: {
+          operationId: "updateTimeEntry",
+          summary: "Correct a manual time entry in an active project.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, projectIdParameter, entryIdParameter, originParameter],
+          requestBody: writeBody("UpdateTimeEntryInput"),
+          responses: {
+            "200": successResponse("The corrected time entry.", "TimeEntryEnvelope"),
+            "409": errorResponse(
+              `The revision is stale, the project is archived, or the interval overlaps. ${timeOverlapDescription}`,
+            ),
+            ...TIME_ENTRY_ERRORS,
           },
         },
       },

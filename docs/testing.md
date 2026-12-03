@@ -183,13 +183,13 @@ Do these steps:
 
 The integration tests delete data before a test, not after it. Thus rows of the last test stay in the test database after a run. This is expected. The next run deletes them.
 
-| File                                                          | Cleanup                                                                                           |
-| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| All files in `tests/integration/` except the four files below | `resetTestDatabase` in `beforeEach`: before each test                                             |
-| `auth-endpoints.test.ts`                                      | `resetTestDatabase` in `beforeAll`: one time, before the first test of the file                   |
-| `page-session.test.ts`                                        | `resetTestDatabase` in `beforeEach` and also in `afterAll` (after the last test of the file)      |
-| `fresh-migration.test.ts`                                     | No `resetTestDatabase`. In `afterAll`, it drops only the three temporary schemas that it creates. |
-| `ready-unreachable.test.ts`                                   | No `resetTestDatabase`. It connects only to an address that refuses the connection                |
+| File                                                          | Cleanup                                                                                      |
+| ------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| All files in `tests/integration/` except the four files below | `resetTestDatabase` in `beforeEach`: before each test                                        |
+| `auth-endpoints.test.ts`                                      | `resetTestDatabase` in `beforeAll`: one time, before the first test of the file              |
+| `page-session.test.ts`                                        | `resetTestDatabase` in `beforeEach` and also in `afterAll` (after the last test of the file) |
+| `fresh-migration.test.ts`                                     | No `resetTestDatabase`. In `afterAll`, it drops the four temporary schemas that it creates.  |
+| `ready-unreachable.test.ts`                                   | No `resetTestDatabase`. It connects only to an address that refuses the connection           |
 
 `resetTestDatabase` (`apps/web/tests/setup/reset-db.ts`) truncates all application tables (`TRUNCATE ... CASCADE`).
 
@@ -219,7 +219,7 @@ Some integration tests also delete single rows during a test (for example `userP
 
 The test does not change the `public` schema, the development database or other branches. It creates no external resources.
 
-The two upgrade tests use `upgrade_migration_<random>` for the v0.0.7 schema and `projects_upgrade_migration_<random>` for the Projects schema. They use the same test database checks before schema creation and cleanup.
+The three upgrade tests use separate schemas for the v0.0.7, Projects, and Tasks baselines. They use the same test database checks before schema creation and cleanup. The Tasks upgrade compares the saved synthetic records before and after the migration, including tasks in active and archived projects.
 
 ## Project and hourly-rate tests (Implemented, v0.1 first slice)
 

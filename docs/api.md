@@ -33,7 +33,7 @@ The route files contain no business logic. They call functions in `apps/web/src/
 
 ## Routes (Implemented, v0.0.4)
 
-The foundation routes use `GET`. `HEAD` runs the `GET` handler and sends no body. Refer to "Project routes" and "Task routes" for routes that accept writes. Refer to "Methods and unknown paths" for `OPTIONS` and for unsupported methods.
+The foundation routes use `GET`. `HEAD` runs the `GET` handler and sends no body. The project, task, and time entry routes also accept writes. Refer to "Methods and unknown paths" for `OPTIONS` and for unsupported methods.
 
 | Path                      | Authentication | Success response (`200`)                                   | Error responses                                                 |
 | ------------------------- | -------------- | ---------------------------------------------------------- | --------------------------------------------------------------- |
@@ -89,6 +89,22 @@ Each route starts with `/api/v1/workspaces/{id}/projects/{projectId}/tasks`. Acc
 - The default page limit is 20. The maximum is 100. A cursor that is outside the project or workspace gives `400 VALIDATION_ERROR`.
 - A project or task ID outside the authorized scope gives `404 NOT_FOUND`. Reusing a client-generated creation UUID in the same project, editing with a stale revision, or writing to an archived project gives `409 CONFLICT`. A task starts at revision 0. Saving the current values at the current revision leaves the revision unchanged.
 
+## Manual time entry routes (Implemented, v0.1 third slice)
+
+Each route starts with `/api/v1/workspaces/{id}/projects/{projectId}/time-entries`. Access requires the owner of the Personal workspace to have `OWNER` membership. The owner can read entries in archived projects. Only active projects permit writes.
+
+| Method  | Path after `time-entries` | Request                                 | Result                         |
+| ------- | ------------------------- | --------------------------------------- | ------------------------------ |
+| `GET`   | None                      | Optional `limit` and `cursor`           | `200` with a page of entries   |
+| `POST`  | None                      | `creationKey`, `startsAt`, and `endsAt` | `201` with the new entry       |
+| `GET`   | `/{entryId}`              | None                                    | `200` with the entry           |
+| `PATCH` | `/{entryId}`              | `revision`, `startsAt`, and `endsAt`    | `200` with the corrected entry |
+
+- Send both instants in `YYYY-MM-DDTHH:mm:ssZ` format. A response also contains `id`, server-calculated `durationSeconds`, `revision`, `createdAt`, and `updatedAt`.
+- Use a page limit from 1 to 100. The default is 20. Entries are in descending order by start time and ID. Use a cursor from the same project and workspace.
+- The API returns `400 VALIDATION_ERROR` for an end in the future or at or before the start. The API returns `409 CONFLICT` with detail code `overlap` for an interval that overlaps an entry in the same workspace. Adjacent intervals are valid.
+- A repeated creation key in the same project, a stale revision, or a write to an archived project gives `409 CONFLICT`. Use the same key if you retry an unconfirmed create request. Read the list after a create conflict. Read the current entry after a stale correction. A correction with the current revision and the same instants leaves the revision unchanged.
+
 ## Envelopes (Implemented, v0.0.4)
 
 Success:
@@ -118,7 +134,7 @@ Error:
 
 - `message` is a fixed text for each code (`ERROR_MESSAGES` in `@devws/contracts`). It never contains text from the request.
 - `requestId` is the same value as the `x-request-id` response header.
-- `details` is only on `VALIDATION_ERROR`. Each item has the path and the issue code only. It never contains the input value.
+- The response can include `details` for `VALIDATION_ERROR` and for a time entry overlap. Each item contains only the path and the issue code.
 - An error response never contains a stack, SQL, a connection string, a host name or configuration values.
 
 ## Error codes (Implemented, v0.0.4 and v0.1 first slice)
@@ -138,14 +154,14 @@ Error:
 
 The codes come from `ErrorCode` and `ERROR_STATUS` in `@devws/contracts`.
 
-## Order of checks (Implemented, v0.0.4 and v0.1 first slice)
+## Order of checks (Implemented, v0.0.4 and v0.1)
 
 The handler does these steps in this order:
 
 1. It makes the request context with the request ID.
 2. On routes with authentication, it checks the session (`401`).
 3. It validates the path parameters and the query (`400`).
-4. On project and task write routes, it checks the origin (`403`) and validates the body (`400`).
+4. On write routes, it checks the origin (`403`) and validates the body (`400`).
 5. It runs the route function. The route function checks the workspace access (`404`, `403`).
 
 Thus a caller without a session gets `401` also when the parameters are not valid. A caller without a session cannot find out which inputs are valid.
@@ -264,9 +280,9 @@ The `/api/auth` endpoints keep the Better Auth body format: `{ "code": "...", "m
 
 ## Request bodies (Implemented, v0.1)
 
-The project and task write routes check the session and path parameters first. A missing or invalid session gives `401 UNAUTHENTICATED`. The request must have an `Origin` header that equals the configured `BETTER_AUTH_URL`. A missing or different origin gives `403 FORBIDDEN`.
+The write routes check the session and path parameters first. A missing or invalid session gives `401 UNAUTHENTICATED`. The request must have an `Origin` header that equals the configured `BETTER_AUTH_URL`. A missing or different origin gives `403 FORBIDDEN`.
 
-Send UTF-8 JSON with `Content-Type: application/json`. The body limit is 4,096 bytes for project and rate writes. The limit for task writes is 65,536 bytes. This limit fits all valid field values when each character uses a JSON escape. Extra fields, an invalid body, a different media type, and a body above the limit give `400 VALIDATION_ERROR`. The response and logs contain no body text.
+Send UTF-8 JSON with `Content-Type: application/json`. The body limit is 4,096 bytes for project, rate, and time entry writes. The limit for task writes is 65,536 bytes. The task limit fits all valid field values when each character uses a JSON escape. Extra fields, an invalid body, a different media type, and a body above the limit give `400 VALIDATION_ERROR`. The response and logs contain no body text.
 
 ## Deviations from the plan
 

@@ -21,9 +21,22 @@ const db = getDb();
 /** A new, empty schema in the test database. The test drops it at the end. */
 const SCHEMA = `fresh_migration_${randomBytes(6).toString("hex")}`;
 const UPGRADE_SCHEMA = `upgrade_migration_${randomBytes(6).toString("hex")}`;
-const PROJECTS_UPGRADE_SCHEMA = `projects_upgrade_migration_${randomBytes(6).toString("hex")}`;
 const BASELINE_MIGRATIONS = ["20261130170000_init", "20261130200000_auth"];
 const PROJECTS_BASELINE_MIGRATIONS = [...BASELINE_MIGRATIONS, "20261202120000_projects"];
+const PROJECT_UPGRADES = [
+  {
+    slice: "Projects",
+    schema: `projects_upgrade_migration_${randomBytes(6).toString("hex")}`,
+    migrations: PROJECTS_BASELINE_MIGRATIONS,
+    preserveTasks: false,
+  },
+  {
+    slice: "Tasks",
+    schema: `tasks_upgrade_migration_${randomBytes(6).toString("hex")}`,
+    migrations: [...PROJECTS_BASELINE_MIGRATIONS, "20261202130000_tasks"],
+    preserveTasks: true,
+  },
+];
 
 const MIGRATIONS = readdirSync("prisma/migrations", { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
@@ -41,7 +54,9 @@ afterAll(async () => {
     await assertTestDatabase();
     await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${SCHEMA}" CASCADE`);
     await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${UPGRADE_SCHEMA}" CASCADE`);
-    await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${PROJECTS_UPGRADE_SCHEMA}" CASCADE`);
+    for (const { schema } of PROJECT_UPGRADES) {
+      await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+    }
   } finally {
     await db.$disconnect();
   }
@@ -135,6 +150,7 @@ describe("fresh migration", () => {
           "RateLimit",
           "Session",
           "Task",
+          "TimeEntry",
           "User",
           "UserPreferences",
           "Verification",
@@ -155,6 +171,19 @@ describe("fresh migration", () => {
         SELECT c.conname FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace
         WHERE n.nspname = ${SCHEMA} AND c.conname = 'UserPreferences_currency_iso4217_check'`;
       expect(check).toHaveLength(1);
+
+      const timeConstraints = await db.$queryRaw<{ conname: string }[]>`
+        SELECT c.conname FROM pg_constraint c
+        JOIN pg_class t ON t.oid = c.conrelid
+        JOIN pg_namespace n ON n.oid = t.relnamespace
+        WHERE n.nspname = ${SCHEMA} AND t.relname = 'TimeEntry' AND c.contype IN ('c', 'f')
+        ORDER BY c.conname`;
+      expect(timeConstraints.map(({ conname }) => conname)).toEqual([
+        "TimeEntry_positive_interval_check",
+        "TimeEntry_revision_check",
+        "TimeEntry_whole_seconds_check",
+        "TimeEntry_workspaceId_projectId_fkey",
+      ]);
     },
   );
 });
@@ -227,27 +256,26 @@ describe("v0.0.7 migration upgrade", () => {
   );
 });
 
-describe("deployed Projects migration upgrade", () => {
+describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) => {
+  const { schema, migrations, preserveTasks } = fixture;
   it(
-    "keeps the existing synthetic identity, active and archived projects, and rate history",
+    "keeps the existing synthetic identity, active and archived projects, rate history, and tasks",
     { timeout: 360_000 },
     async () => {
       await assertTestDatabase();
-      await db.$executeRawUnsafe(`CREATE SCHEMA "${PROJECTS_UPGRADE_SCHEMA}"`);
-      const directory = await mkdtemp(join(tmpdir(), "devws-projects-upgrade-"));
+      await db.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`);
+      const directory = await mkdtemp(join(tmpdir(), "devws-project-upgrade-"));
       const client = new PrismaClient({
-        adapter: new PrismaPg(poolConfig(process.env.TEST_DATABASE_URL!), {
-          schema: PROJECTS_UPGRADE_SCHEMA,
-        }),
+        adapter: new PrismaPg(poolConfig(process.env.TEST_DATABASE_URL!), { schema }),
       });
       try {
         const [target] = await client.$queryRaw<
           { name: string }[]
         >`SELECT current_database() AS name`;
         assertConnectedToTestDatabase(target?.name ?? "");
-        await deployBaseline(PROJECTS_UPGRADE_SCHEMA, directory, PROJECTS_BASELINE_MIGRATIONS);
+        await deployBaseline(schema, directory, migrations);
 
-        const email = "projects-migration-owner@example.com";
+        const email = "project-migration-owner@example.com";
         const auth = createAuth({ ...getAuthEnv(), SIGNUP_ALLOWED_EMAILS: email }, client);
         const credentials = { email, password: PASSWORD };
         const signUp = await authRequest("/sign-up/email", {
@@ -298,6 +326,36 @@ describe("deployed Projects migration upgrade", () => {
             ],
           });
         }
+        if (preserveTasks) {
+          await client.task.createMany({
+            data: [
+              {
+                workspaceId,
+                projectId: active.id,
+                creationKey: randomUUID(),
+                title: "Active fixture task",
+                description: "Keep both lines.\nKeep this text.",
+                type: "BUG",
+                priority: "HIGH",
+                status: "IN_PROGRESS",
+                revision: 1,
+              },
+              {
+                workspaceId,
+                projectId: archived.id,
+                creationKey: randomUUID(),
+                title: "Archived fixture task",
+                type: "FEATURE",
+                status: "DONE",
+                revision: 2,
+              },
+            ],
+          });
+        }
+        const readTasks = () =>
+          client.task.findMany({ where: { workspaceId }, orderBy: { id: "asc" } });
+        const tasksBefore = preserveTasks ? await readTasks() : [];
+        if (preserveTasks) expect(tasksBefore).toHaveLength(2);
         const snapshot = () =>
           client.user.findUniqueOrThrow({
             where: { email },
@@ -325,15 +383,17 @@ describe("deployed Projects migration upgrade", () => {
         for (const project of before.ownedWorkspaces[0]!.projects)
           expect(project.rates).toHaveLength(2);
 
-        await deployMigrations(PROJECTS_UPGRADE_SCHEMA);
-        expect(await appliedMigrations(PROJECTS_UPGRADE_SCHEMA)).toEqual(MIGRATIONS);
+        await deployMigrations(schema);
+        expect(await appliedMigrations(schema)).toEqual(MIGRATIONS);
         expect(await snapshot()).toEqual(before);
-        expect(await client.task.count()).toBe(0);
+        expect(await readTasks()).toEqual(tasksBefore);
+        expect(await client.timeEntry.count()).toBe(0);
 
         const signIn = await authRequest("/sign-in/email", { auth, body: credentials });
         expect(signIn.status).toBe(200);
         expect(sessionCookie(signIn)).toBeDefined();
         expect(await snapshot()).toEqual(before);
+        expect(await readTasks()).toEqual(tasksBefore);
       } finally {
         try {
           await client.$disconnect();

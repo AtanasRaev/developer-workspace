@@ -1,0 +1,241 @@
+import "server-only";
+import {
+  DEFAULT_PAGE_LIMIT,
+  TimeEntryIdParams,
+  type CreateTimeEntryInput,
+  type ListTimeEntriesQuery,
+  type TimeEntryItem,
+  type UpdateTimeEntryInput,
+} from "@devws/contracts";
+import { MAX_TIME_ENTRY_REVISION } from "@devws/contracts/time-entry-values";
+import { Prisma } from "@/generated/prisma/client";
+import { decodeCursor, encodeCursor } from "@/lib/api/cursor";
+import { ApiError } from "@/lib/api/errors";
+import { getDb } from "@/lib/db";
+import { isUniqueViolation } from "@/lib/prisma-errors";
+import { type Principal, requirePersonalWorkspaceOwner } from "@/modules/workspaces/authorization";
+
+type ProjectScope = { workspaceId: string; projectId: string };
+type EntryKey = ProjectScope & { id: string };
+type Interval = { startsAt: Date; endsAt: Date };
+
+const entryFields = {
+  id: true,
+  startsAt: true,
+  endsAt: true,
+  revision: true,
+  createdAt: true,
+  updatedAt: true,
+} as const;
+type EntryRow = Prisma.TimeEntryGetPayload<{ select: typeof entryFields }>;
+
+async function requireEntryScope(
+  principal: Principal,
+  requestedWorkspaceId: string,
+  projectId: string,
+): Promise<ProjectScope> {
+  const { workspaceId } = await requirePersonalWorkspaceOwner(principal, requestedWorkspaceId);
+  if (!TimeEntryIdParams.shape.projectId.safeParse(projectId).success) {
+    throw new ApiError("NOT_FOUND");
+  }
+  return { workspaceId, projectId };
+}
+
+function entryKey(scope: ProjectScope, id: string): EntryKey {
+  if (!TimeEntryIdParams.shape.entryId.safeParse(id).success) throw new ApiError("NOT_FOUND");
+  return { ...scope, id };
+}
+
+function toEntryItem(row: EntryRow): TimeEntryItem {
+  return {
+    id: row.id,
+    startsAt: row.startsAt.toISOString().replace(".000Z", "Z"),
+    endsAt: row.endsAt.toISOString().replace(".000Z", "Z"),
+    durationSeconds: (row.endsAt.getTime() - row.startsAt.getTime()) / 1000,
+    revision: row.revision,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+function intervalFrom({ startsAt, endsAt }: Pick<CreateTimeEntryInput, "startsAt" | "endsAt">) {
+  return { startsAt: new Date(startsAt), endsAt: new Date(endsAt) };
+}
+
+async function lockTimeEntryScope(
+  transaction: Prisma.TransactionClient,
+  { workspaceId, projectId }: ProjectScope,
+) {
+  // Every time entry write must take this lock before its separate overlap query.
+  const [workspace] = await transaction.$queryRaw<{ id: string }[]>`
+    SELECT "id" FROM "Workspace" WHERE "id" = ${workspaceId}::uuid FOR NO KEY UPDATE
+  `;
+  if (!workspace) throw new ApiError("WORKSPACE_NOT_FOUND");
+  // The project lock makes the archived state stable through commit.
+  const [project] = await transaction.$queryRaw<{ archivedAt: Date | null }[]>`
+    SELECT "archivedAt"
+    FROM "Project"
+    WHERE "workspaceId" = ${workspaceId}::uuid AND "id" = ${projectId}::uuid
+    FOR SHARE
+  `;
+  if (!project) throw new ApiError("NOT_FOUND");
+  return project;
+}
+
+async function checkInterval(
+  transaction: Prisma.TransactionClient,
+  workspaceId: string,
+  { startsAt, endsAt }: Interval,
+  excludeId?: string,
+) {
+  const [clock] = await transaction.$queryRaw<{ passed: boolean }[]>`
+    SELECT ${endsAt.toISOString()}::timestamptz <= clock_timestamp() AS "passed"
+  `;
+  if (!clock?.passed) {
+    throw new ApiError("VALIDATION_ERROR", {
+      details: [{ path: ["endsAt"], code: "future_timestamp" }],
+    });
+  }
+  // Use half-open intervals. Archived projects are included.
+  const overlap = await transaction.timeEntry.findFirst({
+    where: {
+      workspaceId,
+      startsAt: { lt: endsAt },
+      endsAt: { gt: startsAt },
+      ...(excludeId === undefined ? {} : { id: { not: excludeId } }),
+    },
+    select: { id: true },
+  });
+  if (overlap) throw new ApiError("CONFLICT", { details: [{ path: [], code: "overlap" }] });
+}
+
+async function findEntry(db: Pick<Prisma.TransactionClient, "timeEntry">, key: EntryKey) {
+  const row = await db.timeEntry.findUnique({ where: key, select: entryFields });
+  if (!row) throw new ApiError("NOT_FOUND");
+  return row;
+}
+
+export async function listTimeEntries(
+  principal: Principal,
+  requestedWorkspaceId: string,
+  projectId: string,
+  query: ListTimeEntriesQuery,
+) {
+  const scope = await requireEntryScope(principal, requestedWorkspaceId, projectId);
+  const db = getDb();
+  const project = await db.project.findUnique({
+    where: { workspaceId_id: { workspaceId: scope.workspaceId, id: scope.projectId } },
+    select: { id: true },
+  });
+  if (!project) throw new ApiError("NOT_FOUND");
+
+  const limit = query.limit ?? DEFAULT_PAGE_LIMIT;
+  const after = query.cursor === undefined ? undefined : decodeCursor(query.cursor);
+  let boundary: Prisma.TimeEntryWhereInput = {};
+  if (after !== undefined) {
+    const cursor = await db.timeEntry.findUnique({
+      where: { ...scope, id: after },
+      select: { startsAt: true },
+    });
+    if (!cursor) {
+      throw new ApiError("VALIDATION_ERROR", {
+        details: [{ path: ["cursor"], code: "invalid_cursor" }],
+      });
+    }
+    boundary = {
+      OR: [{ startsAt: { lt: cursor.startsAt } }, { startsAt: cursor.startsAt, id: { lt: after } }],
+    };
+  }
+
+  const rows = await db.timeEntry.findMany({
+    where: { ...scope, ...boundary },
+    orderBy: [{ startsAt: "desc" }, { id: "desc" }],
+    take: limit + 1,
+    select: entryFields,
+  });
+  const items = rows.slice(0, limit).map(toEntryItem);
+  const last = items.at(-1);
+  return {
+    items,
+    pagination: { nextCursor: last && rows.length > limit ? encodeCursor(last.id) : null },
+  };
+}
+
+export async function getTimeEntry(
+  principal: Principal,
+  requestedWorkspaceId: string,
+  projectId: string,
+  id: string,
+): Promise<TimeEntryItem> {
+  const scope = await requireEntryScope(principal, requestedWorkspaceId, projectId);
+  return toEntryItem(await findEntry(getDb(), entryKey(scope, id)));
+}
+
+const transactionOptions = { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted };
+
+export async function createTimeEntry(
+  principal: Principal,
+  requestedWorkspaceId: string,
+  projectId: string,
+  input: CreateTimeEntryInput,
+): Promise<TimeEntryItem> {
+  const scope = await requireEntryScope(principal, requestedWorkspaceId, projectId);
+  const interval = intervalFrom(input);
+  try {
+    return await getDb().$transaction(async (transaction) => {
+      const project = await lockTimeEntryScope(transaction, scope);
+      if (project.archivedAt !== null) throw new ApiError("CONFLICT");
+      const creationKey = input.creationKey;
+      const existing = await transaction.timeEntry.findUnique({
+        where: { workspaceId_projectId_creationKey: { ...scope, creationKey } },
+        select: { id: true },
+      });
+      if (existing) throw new ApiError("CONFLICT");
+      await checkInterval(transaction, scope.workspaceId, interval);
+      const row = await transaction.timeEntry.create({
+        data: { ...scope, ...interval, creationKey },
+        select: entryFields,
+      });
+      return toEntryItem(row);
+    }, transactionOptions);
+  } catch (error) {
+    if (isUniqueViolation(error, "TimeEntry_workspaceId_projectId_creationKey_key")) {
+      throw new ApiError("CONFLICT");
+    }
+    throw error;
+  }
+}
+
+export async function updateTimeEntry(
+  principal: Principal,
+  requestedWorkspaceId: string,
+  projectId: string,
+  id: string,
+  input: UpdateTimeEntryInput,
+): Promise<TimeEntryItem> {
+  const scope = await requireEntryScope(principal, requestedWorkspaceId, projectId);
+  const key = entryKey(scope, id);
+  const interval = intervalFrom(input);
+  return getDb().$transaction(async (transaction) => {
+    const project = await lockTimeEntryScope(transaction, scope);
+    const row = await findEntry(transaction, key);
+    if (project.archivedAt !== null || row.revision !== input.revision) {
+      throw new ApiError("CONFLICT");
+    }
+    await checkInterval(transaction, scope.workspaceId, interval, id);
+    if (
+      row.startsAt.getTime() === interval.startsAt.getTime() &&
+      row.endsAt.getTime() === interval.endsAt.getTime()
+    ) {
+      return toEntryItem(row);
+    }
+    if (row.revision === MAX_TIME_ENTRY_REVISION) throw new ApiError("CONFLICT");
+    const [updated] = await transaction.timeEntry.updateManyAndReturn({
+      where: { ...key, revision: input.revision },
+      data: { ...interval, revision: { increment: 1 } },
+      select: entryFields,
+    });
+    if (!updated) throw new ApiError("CONFLICT");
+    return toEntryItem(updated);
+  }, transactionOptions);
+}

@@ -7,7 +7,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./project-values": "./src/project-values.ts",
-    "./task-values": "./src/task-values.ts"
+    "./task-values": "./src/task-values.ts",
+    "./time-entry-values": "./src/time-entry-values.ts"
   },
   "scripts": {
     "lint": "eslint .",

@@ -1,0 +1,42 @@
+import { z } from "zod";
+import { ProjectIdParams } from "./projects";
+import {
+  PositiveTimeEntryInterval,
+  TimeEntryId,
+  TimeEntryInstant,
+  TimeEntryRevision,
+} from "./time-entry-values";
+import { ListWorkspacesQuery } from "./v1";
+
+export const TimeEntryIdParams = ProjectIdParams.extend({ entryId: TimeEntryId });
+
+export const ListTimeEntriesQuery = ListWorkspacesQuery;
+export type ListTimeEntriesQuery = z.infer<typeof ListTimeEntriesQuery>;
+
+export const TimeEntryItem = z.object({
+  id: TimeEntryId,
+  startsAt: TimeEntryInstant,
+  endsAt: TimeEntryInstant,
+  durationSeconds: z.int().positive(),
+  revision: TimeEntryRevision,
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+});
+export type TimeEntryItem = z.infer<typeof TimeEntryItem>;
+
+const intervalFields = { startsAt: TimeEntryInstant, endsAt: TimeEntryInstant };
+const positiveInterval = ({ startsAt, endsAt }: { startsAt: string; endsAt: string }) =>
+  PositiveTimeEntryInterval.safeParse([startsAt, endsAt]).success;
+const intervalError = { path: ["endsAt"] };
+
+export const CreateTimeEntryInput = z
+  .strictObject({ creationKey: z.uuid(), ...intervalFields })
+  .refine(positiveInterval, intervalError)
+  .meta({ description: "The end must be after the start. Send neither instant in the future." });
+export type CreateTimeEntryInput = z.infer<typeof CreateTimeEntryInput>;
+
+export const UpdateTimeEntryInput = z
+  .strictObject({ revision: TimeEntryRevision, ...intervalFields })
+  .refine(positiveInterval, intervalError)
+  .meta({ description: "Send the last read revision and both timestamps of the correction." });
+export type UpdateTimeEntryInput = z.infer<typeof UpdateTimeEntryInput>;

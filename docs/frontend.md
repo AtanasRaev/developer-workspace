@@ -33,6 +33,13 @@ This document describes the web user interface of `apps/web`. The security rules
 - If the server does not confirm creation, retry from the open form. If creation conflicts, select **Reload tasks** and check the list. If an edit conflicts, select **Reload task** and check its saved values.
 - Tasks in archived projects are read-only.
 
+## Manual time entries (Implemented, v0.1 third slice)
+
+- From a project page, open **Time**. The list shows saved entries with the latest start first. Open an entry to see both instants and correct them. The list and detail use the time zone in the owner's preferences.
+- Enter **Start** and **End** in the displayed time zone. If the time does not exist in that zone, choose a different time. If the time occurs twice, select its offset. The form sends the selected UTC instants to the API. It uses a pinned Temporal polyfill so time zone conversion can run without native Temporal support.
+- If a request does not confirm creation, retry from the open form. If creation conflicts, reload the list and check the entries. If a correction is stale, reload the entry before you edit it again. If the interval overlaps an existing entry, change its start or end.
+- Entries in archived projects are read-only.
+
 ## Data access (Implemented, v0.0.5)
 
 - Server components call the module functions directly: `getMe` (`src/modules/identity/me.ts`) and `listWorkspacesForUser` (`src/modules/workspaces/queries.ts`). The `/api/v1` routes use the same functions. Thus the user interface does not duplicate business logic (`AGENTS.md`: "Do not duplicate business logic between clients").

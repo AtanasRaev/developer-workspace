@@ -81,3 +81,17 @@ export function countSessions(email: string): Promise<number> {
     return Number(rows[0]?.count ?? 0);
   });
 }
+
+/** Changes the preferred time zone of a registered synthetic E2E user. */
+export function setE2eTimeZone(email: string, timeZone: string): Promise<void> {
+  if (!Object.values(E2E_USERS).some((user) => user.email === email)) {
+    throw new Error("E2E: only E2E user preferences can be changed.");
+  }
+  return withTestDatabase(async (client) => {
+    const result = await client.query(
+      'UPDATE "UserPreferences" SET timezone = $2 WHERE "userId" = (SELECT id FROM "User" WHERE email = $1)',
+      [email, timeZone],
+    );
+    if (result.rowCount !== 1) throw new Error("E2E: expected one set of user preferences.");
+  });
+}

@@ -124,9 +124,10 @@ model Project {
   createdAt   DateTime  @default(now()) @db.Timestamptz(3)
   updatedAt   DateTime  @updatedAt @db.Timestamptz(3)
 
-  workspace Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  rates     ProjectRate[]
-  tasks     Task[]
+  workspace   Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  rates       ProjectRate[]
+  tasks       Task[]
+  timeEntries TimeEntry[]
 
   @@unique([workspaceId, id])
   @@unique([workspaceId, creationKey])
@@ -165,8 +166,27 @@ model Task {
 
   project Project @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade)
 
-  @@index([workspaceId, projectId, id])
   @@unique([workspaceId, projectId, creationKey])
+  @@index([workspaceId, projectId, id])
+}
+
+/// One completed manual interval in a project.
+model TimeEntry {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  workspaceId String   @db.Uuid
+  projectId   String   @db.Uuid
+  creationKey String   @db.Uuid
+  startsAt    DateTime @db.Timestamptz(3)
+  endsAt      DateTime @db.Timestamptz(3)
+  revision    Int      @default(0)
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  project Project @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade)
+
+  @@unique([workspaceId, projectId, creationKey])
+  @@index([workspaceId, projectId, startsAt, id])
+  @@index([workspaceId, endsAt])
 }
 
 /// Membership of one user in one workspace. The primary key prevents duplicate memberships.

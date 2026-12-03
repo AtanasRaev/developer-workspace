@@ -231,6 +231,13 @@ Enums: `WorkspaceType` (`PERSONAL`, `TEAM`), `WorkspaceRole` (`OWNER`, `ADMIN`, 
 - A task revision starts at 0. Task writes check that the project is active in the same transaction. The parent row lock blocks a concurrent archive until the task write ends. A task edit also checks the task revision before it writes.
 - An archived project keeps its tasks available for reading. Refer to the [approved slice](tasks-slice.md) for the task rules.
 
+### Manual time entries (Implemented, v0.1 third slice)
+
+- The migration adds the `TimeEntry` table. It does not update existing rows. A composite foreign key keeps each entry in the workspace of its project. The table has indexes for the project list and workspace overlap checks.
+- Start and end are UTC instants at whole-second precision. The database checks their precision and order. The API calculates duration in whole seconds from the saved instants.
+- Each write locks its authorized Personal workspace row, then the scoped project row. The workspace lock serializes time writes across projects. The project lock coordinates writes with archiving. The API checks for overlaps after it obtains both locks. This includes entries in archived projects.
+- A creation key is unique in its project. A correction checks the entry revision, and a successful change increases the revision. Refer to the [approved slice](manual-time-slice.md) for the interval and retry rules.
+
 ## Conventions
 
 | Data                                | Representation                                                                                                                            | Status                        |
@@ -244,7 +251,7 @@ Enums: `WorkspaceType` (`PERSONAL`, `TEAM`), `WorkspaceRole` (`OWNER`, `ADMIN`, 
 | Hourly rates                        | `Decimal(19,4)`                                                                                                                           | Implemented, v0.1 first slice |
 | Intermediate financial calculations | Decimal with more precision. Do not use JavaScript floating-point numbers.                                                                | Planned, v0.1                 |
 | Final monetary amounts              | Round to the minor units of the currency (ISO 4217 exponent). Not all currencies have two decimal places.                                 | Planned, v0.1                 |
-| Durations                           | Integer seconds                                                                                                                           | Planned, v0.1                 |
+| Durations                           | Integer seconds                                                                                                                           | Implemented, v0.1 third slice |
 | One active work session per user    | Partial unique index on the open sessions of a user                                                                                       | Planned, v0.1                 |
 | Workspace list query                | Index on `WorkspaceMember(userId, workspaceId)` for `GET /api/v1/workspaces`. v0.0.4 uses the `userId` index and sorts. No migration now. | Planned, v0.1                 |
 

@@ -42,6 +42,21 @@ function readMutationResult(
   return { id: id.parse(data.id), revision: revision.parse(data.revision) };
 }
 
+async function readIssueCode(response: Response): Promise<string | undefined> {
+  try {
+    const body: unknown = await response.json();
+    if (typeof body !== "object" || body === null || !("error" in body)) return;
+    const { error } = body;
+    if (typeof error !== "object" || error === null || !("details" in error)) return;
+    const detail: unknown = Array.isArray(error.details) ? error.details[0] : undefined;
+    if (typeof detail === "object" && detail !== null && "code" in detail) {
+      return typeof detail.code === "string" ? detail.code : undefined;
+    }
+  } catch {
+    return undefined;
+  }
+}
+
 export function useResourceMutation(id: Parser<string>, revision: Parser<number>) {
   const router = useRouter();
   const running = useRef(false);
@@ -64,6 +79,7 @@ export function useResourceMutation(id: Parser<string>, revision: Parser<number>
     body: object,
     conflictMessage: string,
     onSuccess: (saved: MutationResult) => void,
+    describeCorrectableIssue?: (status: 400 | 409, code: string | undefined) => string | undefined,
   ): Promise<IssueKind | undefined> {
     if (running.current || refreshing || blocked) return;
     running.current = true;
@@ -87,10 +103,15 @@ export function useResourceMutation(id: Parser<string>, revision: Parser<number>
         startTransition(() => router.replace("/sign-in"));
         return "rejected";
       }
-      if (response.status === 409) {
-        outcome = { kind: "conflict", message: conflictMessage };
-      } else if (response.status === 400) {
-        outcome = { kind: "invalid", message: "Check the values and try again." };
+      if (response.status === 400 || response.status === 409) {
+        const message = describeCorrectableIssue?.(response.status, await readIssueCode(response));
+        if (message) {
+          outcome = { kind: "invalid", message };
+        } else if (response.status === 409) {
+          outcome = { kind: "conflict", message: conflictMessage };
+        } else {
+          outcome = { kind: "invalid", message: "Check the values and try again." };
+        }
       } else if (response.status === 403 || response.status === 404) {
         outcome = { kind: "rejected", message: "You cannot make this change." };
       } else {
@@ -115,11 +136,13 @@ export function MutationFeedback({
   reloadLabel,
   onReload,
   pending,
+  alertId,
 }: {
   issue: MutationIssue | null;
   reloadLabel: string;
   onReload: () => void;
   pending: boolean;
+  alertId?: string;
 }) {
   const alertRef = useRef<HTMLDivElement>(null);
 
@@ -130,7 +153,7 @@ export function MutationFeedback({
   if (!issue) return null;
   return (
     <div className="grid gap-2">
-      <Alert ref={alertRef} role="alert" tabIndex={-1}>
+      <Alert id={alertId} ref={alertRef} role="alert" tabIndex={-1}>
         {issue.message}
       </Alert>
       {issue.kind === "conflict" ? (

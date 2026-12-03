@@ -85,15 +85,17 @@ function collectRefs(value: unknown, refs: string[] = []): string[] {
 describe("buildOpenApiDocument", () => {
   const doc = buildOpenApiDocument();
 
-  const projectAndTaskPaths = {
+  const personalWorkspacePaths = {
     "/api/v1/workspaces/{id}/projects": ["get", "post"],
     "/api/v1/workspaces/{id}/projects/{projectId}": ["get", "patch"],
     "/api/v1/workspaces/{id}/projects/{projectId}/rates": ["get", "post"],
     "/api/v1/workspaces/{id}/projects/{projectId}/tasks": ["get", "post"],
     "/api/v1/workspaces/{id}/projects/{projectId}/tasks/{taskId}": ["get", "patch"],
+    "/api/v1/workspaces/{id}/projects/{projectId}/time-entries": ["get", "post"],
+    "/api/v1/workspaces/{id}/projects/{projectId}/time-entries/{entryId}": ["get", "patch"],
   };
 
-  it("is OpenAPI 3.1 with task, project, rate and foundation routes", () => {
+  it("is OpenAPI 3.1 with Personal workspace and foundation routes", () => {
     expect(doc.openapi).toBe("3.1.0");
     const methods = Object.fromEntries(
       Object.entries(doc.paths).map(([path, operations]) => [path, Object.keys(operations).sort()]),
@@ -105,7 +107,7 @@ describe("buildOpenApiDocument", () => {
       "/api/v1/ready": ["get"],
       "/api/v1/workspaces": ["get"],
       "/api/v1/workspaces/{id}": ["get"],
-      ...projectAndTaskPaths,
+      ...personalWorkspacePaths,
     });
   });
 
@@ -154,7 +156,7 @@ describe("buildOpenApiDocument", () => {
       "/api/v1/me",
       "/api/v1/workspaces",
       "/api/v1/workspaces/{id}",
-      ...Object.keys(projectAndTaskPaths),
+      ...Object.keys(personalWorkspacePaths),
     ];
     for (const [path, operation] of operations()) {
       if (authenticated.includes(path)) {
@@ -208,6 +210,37 @@ describe("buildOpenApiDocument", () => {
         amount: { type: "string" },
         currency: { enum: expect.arrayContaining(["EUR", "USD"]) },
       },
+    });
+  });
+
+  it("documents the time entry write fields, byte limit, and overlap response", () => {
+    const collection = doc.paths["/api/v1/workspaces/{id}/projects/{projectId}/time-entries"];
+    const detail = doc.paths["/api/v1/workspaces/{id}/projects/{projectId}/time-entries/{entryId}"];
+    const writes = [
+      [collection.post, "201", "CreateTimeEntryInput", "creationKey"],
+      [detail.patch, "200", "UpdateTimeEntryInput", "revision"],
+    ] as const;
+    for (const [operation, status, schema, writeField] of writes) {
+      expect(operation.requestBody).toMatchObject({
+        required: true,
+        description: "UTF-8 JSON, up to 4096 bytes.",
+        content: { "application/json": { schema: { $ref: `#/components/schemas/${schema}` } } },
+      });
+      expect(operation.parameters).toContainEqual(
+        expect.objectContaining({ name: "Origin", in: "header", required: true }),
+      );
+      expect(operation.responses).toHaveProperty(status);
+      expect(operation.responses["409"].description).toContain("detail code `overlap`");
+      expect(doc.components.schemas[schema]).toMatchObject({
+        additionalProperties: false,
+        required: expect.arrayContaining([writeField, "startsAt", "endsAt"]),
+      });
+    }
+    expect(detail.get.parameters).toContainEqual(
+      expect.objectContaining({ name: "entryId", in: "path", required: true }),
+    );
+    expect(doc.components.schemas.TimeEntryItem).toMatchObject({
+      properties: { durationSeconds: { type: "integer" } },
     });
   });
 
