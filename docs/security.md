@@ -156,7 +156,8 @@ The variable `AUTH_TRUSTED_PROXY` sets the trusted proxy. Validation rejects all
 - With no client IP, Better Auth uses the key `no-trusted-ip` in production. In development and test it uses `127.0.0.1`. Both are one shared counter for each path. A test against `next start` confirmed the production key.
 - **Risk:** with the shared counter, one client can use the limit of all clients. For example, 5 failed sign-ins in 60 seconds stop all sign-ins for 60 seconds. This is intentional: a shared limit is safe, a limit that a client can change is not.
 - Do not use the Better Auth option `disableIpTracking`. When it is on and there is no client IP, Better Auth skips the rate limit (`better-auth/dist/api/rate-limiter/index.mjs`).
-- `vercel`: the Vercel documentation (https://vercel.com/docs/headers/request-headers) says that Vercel overwrites `X-Forwarded-For` and does not forward external IPs, to prevent IP spoofing. **Not verified yet** on a deployment. Do the check in [docs/deployment.md](deployment.md), "`AUTH_TRUSTED_PROXY=vercel`", after the first deployment. Do not set `vercel` on other hosts: there a client can send any value in `X-Forwarded-For`. Vercel Trusted Proxy (Enterprise) changes this header. The project does not use it.
+- Vercel overwrites `X-Forwarded-For` to prevent IP spoofing. A client can set this header on other hosts. Use the `vercel` setting on Vercel only. The project does not use Vercel Trusted Proxy (Enterprise), which changes this header. [Vercel request headers](https://vercel.com/docs/headers/request-headers#x-forwarded-for)
+- The hosted check passed on 2026-12-02. The result applies only to the development deployment tested that day. [Deployment record and check procedure](deployment.md#auth_trusted_proxyvercel-implemented-v007)
 - Better Auth also writes the client IP to `Session.ipAddress`. With `none`, the value is empty in production.
 - `apps/web/tests/integration/auth-client-ip.test.ts` covers both values. With `none`, it sends 6 failed sign-ins and changes `X-Forwarded-For`, `X-Real-IP`, `X-Vercel-Forwarded-For`, `CF-Connecting-IP`, `True-Client-IP`, `Fastly-Client-IP`, `X-Client-IP`, `Forwarded` and `x-devws-client-ip` in each request. The 6th request gets `429`.
 - The other integration tests use `vercel` (`apps/web/tests/setup/integration.ts`), because they need one counter for each test IP.
@@ -394,10 +395,9 @@ The integration tests use only a separate test database and a test-only role (`d
 
 ## Planned
 
-| Item                                                                                                     | Version |
-| -------------------------------------------------------------------------------------------------------- | ------- |
-| Check of `X-Forwarded-For` and `AUTH_TRUSTED_PROXY=vercel` on Vercel (owner, after the first deployment) | v0.0.7  |
-| Invitations                                                                                              | v0.4    |
-| Email verification and password recovery                                                                 | v0.8    |
-| `trustedProxies` for self-hosting                                                                        | v0.8    |
-| Runtime database role with minimum permissions                                                           | v0.8    |
+| Item                                           | Version |
+| ---------------------------------------------- | ------- |
+| Invitations                                    | v0.4    |
+| Email verification and password recovery       | v0.8    |
+| `trustedProxies` for self-hosting              | v0.8    |
+| Runtime database role with minimum permissions | v0.8    |

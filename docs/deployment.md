@@ -223,7 +223,11 @@ Thus the plan requirement "reachable only through Vercel protection" (definition
 
 If a step fails on the first run, report its log lines. The challenge check logs only the URL label and HTTP status or a fixed error.
 
-## `AUTH_TRUSTED_PROXY=vercel` (Planned check after the first deployment)
+## `AUTH_TRUSTED_PROXY=vercel` (Implemented, v0.0.7)
+
+The hosted check passed on 2026-12-02 for deployment `dpl_9hPr44RG3jqiqKxjM21derXYUTzR` at commit `e5d569ee5920a510166509a97ea0b4fd5c332f31`. Two synthetic sign-ins with different forged `X-Forwarded-For` values both returned `401`. Both requests increased the rate-limit counter for the actual client. Its count increased from 0 to 2. The counters for the forged values and the shared fallback counter did not change.
+
+The retained probe output records these results. The verifier confirmed that the stable origin still pointed to the tested deployment. This result applies only to that deployment. The GitHub Actions run records the deployment and its automated smoke checks. [Deploy development run](https://github.com/AtanasRaev/developer-workspace/actions/runs/46855809213)
 
 Set `AUTH_TRUSTED_PROXY=vercel` on Vercel. Then the rate limits use the `X-Forwarded-For` value. The Vercel documentation says that Vercel overwrites this header (https://vercel.com/docs/headers/request-headers). Do this check after the first deployment:
 
@@ -268,7 +272,7 @@ Set `AUTH_TRUSTED_PROXY=vercel` on Vercel. Then the rate limits use the `X-Forwa
    - When your computer uses IPv4 and IPv6, the key can contain the other address family. Then the pass row is the row that changed by 2 at the time of step 3.
 5. If the result is "Fail", set `AUTH_TRUSTED_PROXY` to `none` on Vercel, deploy again (workflow `Deploy development`, **Run workflow**), and report the result.
 
-Then change "Not verified yet" in "Client IP" of [docs/security.md](security.md) to the result.
+Record the result with the deployment ID and commit SHA.
 
 ## Secrets and variables (Implemented, v0.0.7)
 
