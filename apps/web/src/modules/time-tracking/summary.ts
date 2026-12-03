@@ -5,6 +5,7 @@ import { TimeEntryId } from "@devws/contracts/time-entry-values";
 import { Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
+import { emptyEarnings, readEarningsTotals } from "@/modules/finance/summary-totals";
 import { type Principal, requirePersonalWorkspaceOwner } from "@/modules/workspaces/authorization";
 import { resolveCalendarWeek } from "./calendar-dates";
 import { timeSummarySql, type SummaryQueryRow } from "./summary-query";
@@ -85,6 +86,12 @@ async function readSummary(
   if (!row.entryCursorValid) throw invalidCursor("entryCursor");
 
   const totals = new Map(row.totals.map(({ day, seconds }) => [day, seconds]));
+  const earnings = readEarningsTotals(row.earnings);
+  const workspaceEarnings = earnings.get(null) ?? emptyEarnings();
+  const projects = row.projects.map((project) => {
+    const projectEarnings = earnings.get(project.projectId) ?? emptyEarnings();
+    return { ...project, weekEarnings: projectEarnings.week, dayEarnings: projectEarnings.day };
+  });
   const days = week.days.map(({ date }, index) => ({
     date,
     durationSeconds: totals.get(index) ?? 0,
@@ -100,15 +107,15 @@ async function readSummary(
       previousDate: week.previousDate,
       nextDate: week.nextDate,
       durationSeconds: days.reduce((sum, day) => sum + day.durationSeconds, 0),
+      earnings: workspaceEarnings.week,
       days,
     },
     selectedDay: {
       durationSeconds: totals.get(selectedDay) ?? 0,
+      earnings: workspaceEarnings.day,
       entries: readPage(row.entries, limit, ({ id }) => encodeCursor(entryScope, id)),
     },
-    projects: readPage(row.projects, limit, ({ projectId }) =>
-      encodeCursor(projectScope, projectId),
-    ),
+    projects: readPage(projects, limit, ({ projectId }) => encodeCursor(projectScope, projectId)),
   };
 }
 

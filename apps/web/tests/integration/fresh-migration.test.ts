@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { PrismaPg } from "@prisma/adapter-pg";
-import { afterAll, describe, expect, it } from "vitest";
+import pg from "pg";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { PrismaClient } from "@/generated/prisma/client";
 import { createAuth } from "@/lib/auth";
 import { getDb, poolConfig } from "@/lib/db";
@@ -21,6 +22,7 @@ const db = getDb();
 /** A new, empty schema in the test database. The test drops it at the end. */
 const SCHEMA = `fresh_migration_${randomBytes(6).toString("hex")}`;
 const UPGRADE_SCHEMA = `upgrade_migration_${randomBytes(6).toString("hex")}`;
+const EARNINGS_LOCK_SCHEMA = `earnings_lock_${randomBytes(6).toString("hex")}`;
 const BASELINE_MIGRATIONS = ["20261130170000_init", "20261130200000_auth"];
 const PROJECTS_BASELINE_MIGRATIONS = [...BASELINE_MIGRATIONS, "20261202120000_projects"];
 const TASKS_BASELINE_MIGRATIONS = [...PROJECTS_BASELINE_MIGRATIONS, "20261202130000_tasks"];
@@ -46,6 +48,18 @@ const PROJECT_UPGRADES = [
     preserveTasks: true,
     preserveTimeEntries: true,
   },
+  {
+    slice: "Time summaries",
+    schema: `earnings_upgrade_${randomBytes(6).toString("hex")}`,
+    migrations: [
+      ...TASKS_BASELINE_MIGRATIONS,
+      "20261202220000_manual_time",
+      "20261203120000_project_timers",
+    ],
+    preserveTasks: true,
+    preserveTimeEntries: true,
+    preserveTimers: true,
+  },
 ];
 
 const MIGRATIONS = readdirSync("prisma/migrations", { withFileTypes: true })
@@ -64,6 +78,7 @@ afterAll(async () => {
     await assertTestDatabase();
     await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${SCHEMA}" CASCADE`);
     await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${UPGRADE_SCHEMA}" CASCADE`);
+    await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${EARNINGS_LOCK_SCHEMA}" CASCADE`);
     for (const { schema } of PROJECT_UPGRADES) {
       await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
     }
@@ -164,6 +179,7 @@ describe("fresh migration", () => {
           "Session",
           "Task",
           "TimeEntry",
+          "TimeEntryPriceSegment",
           "User",
           "UserPreferences",
           "Verification",
@@ -198,18 +214,42 @@ describe("fresh migration", () => {
         "TimeEntry_workspaceId_projectId_fkey",
       ]);
 
-      const guards = await db.$queryRaw<{ table_name: string; function_volatility: string }[]>`
-        SELECT t.relname AS table_name, p.provolatile::text AS function_volatility
+      const guards = await db.$queryRaw<
+        {
+          table_name: string;
+          trigger_name: string;
+          initially_deferred: boolean;
+          function_volatility: string;
+        }[]
+      >`
+        SELECT t.relname AS table_name, g.tgname AS trigger_name,
+               g.tginitdeferred AS initially_deferred, p.provolatile::text AS function_volatility
         FROM pg_trigger g
         JOIN pg_class t ON t.oid = g.tgrelid
         JOIN pg_namespace n ON n.oid = t.relnamespace
         JOIN pg_proc p ON p.oid = g.tgfoid
         WHERE n.nspname = ${SCHEMA} AND NOT g.tgisinternal AND g.tgenabled = 'O'
           AND t.relname IN ('Project', 'TimeEntry')
-        ORDER BY t.relname`;
+        ORDER BY t.relname, g.tgname`;
       expect(guards).toEqual([
-        { table_name: "Project", function_volatility: "v" },
-        { table_name: "TimeEntry", function_volatility: "v" },
+        {
+          table_name: "Project",
+          trigger_name: "Project_unfinished_timer_guard",
+          initially_deferred: false,
+          function_volatility: "v",
+        },
+        {
+          table_name: "TimeEntry",
+          trigger_name: "TimeEntry_price_coverage_guard",
+          initially_deferred: true,
+          function_volatility: "v",
+        },
+        {
+          table_name: "TimeEntry",
+          trigger_name: "TimeEntry_project_timer_guard",
+          initially_deferred: false,
+          function_volatility: "v",
+        },
       ]);
     },
   );
@@ -284,7 +324,7 @@ describe("v0.0.7 migration upgrade", () => {
 });
 
 describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) => {
-  const { schema, migrations, preserveTasks, preserveTimeEntries } = fixture;
+  const { schema, migrations, preserveTasks, preserveTimeEntries, preserveTimers } = fixture;
   it("keeps the existing synthetic identity and project data", { timeout: 360_000 }, async () => {
     await assertTestDatabase();
     await db.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`);
@@ -402,7 +442,58 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
         });
       }
       const readTimeEntries = () =>
-        client.timeEntry.findMany({ where: { workspaceId }, orderBy: { id: "asc" } });
+        client.timeEntry.findMany({
+          where: { workspaceId },
+          orderBy: { id: "asc" },
+          select: {
+            id: true,
+            workspaceId: true,
+            projectId: true,
+            creationKey: true,
+            startsAt: true,
+            endsAt: true,
+            revision: true,
+            createdAt: true,
+            updatedAt: true,
+          },
+        });
+      const readTimers = () =>
+        Promise.all([
+          client.projectTimer.findMany({ where: { workspaceId }, include: { segments: true } }),
+          client.projectTimerRequest.findMany({
+            where: { workspaceId },
+            select: {
+              workspaceId: true,
+              requestKey: true,
+              inputRevision: true,
+              action: true,
+              projectId: true,
+            },
+          }),
+        ]);
+      if (preserveTimers) {
+        const startsAt = new Date("2025-11-25T01:00:00Z");
+        const endsAt = new Date("2025-11-25T01:01:00Z");
+        await client.projectTimer.create({
+          data: {
+            workspaceId,
+            projectId: active.id,
+            revision: 2,
+            lastTransitionAt: endsAt,
+            segments: { create: { startsAt, endsAt } },
+          },
+        });
+        // Use the previous receipt columns so the fixture runs before the additive migration.
+        await client.$executeRawUnsafe(
+          `INSERT INTO "${schema}"."ProjectTimerRequest"
+            ("workspaceId", "requestKey", "inputRevision", "action", "projectId")
+           VALUES ($1::uuid, $2::uuid, 0, 'start', $3::uuid)`,
+          workspaceId,
+          randomUUID(),
+          active.id,
+        );
+      }
+      const timersBefore = preserveTimers ? await readTimers() : null;
       const timeEntriesBefore = preserveTimeEntries ? await readTimeEntries() : [];
       if (preserveTimeEntries) expect(timeEntriesBefore).toHaveLength(2);
       const snapshot = () =>
@@ -437,13 +528,55 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
       expect(await snapshot()).toEqual(before);
       expect(await readTasks()).toEqual(tasksBefore);
       expect(await readTimeEntries()).toEqual(timeEntriesBefore);
+      if (timersBefore) {
+        expect(await readTimers()).toEqual(timersBefore);
+        expect(await client.timeEntry.count({ where: { workspaceId, billable: null } })).toBe(2);
+        expect(await client.timeEntryPriceSegment.count()).toBe(0);
+        const saved = timeEntriesBefore.find((entry) => entry.projectId === active.id)!;
+        // An old writer changes only bounds, revision and update time.
+        const oldCorrection = (end: Date) =>
+          client.$executeRawUnsafe(
+            `UPDATE "${schema}"."TimeEntry"
+           SET "endsAt" = $1, "revision" = "revision" + 1, "updatedAt" = now()
+           WHERE "workspaceId" = $2::uuid AND "id" = $3::uuid`,
+            end,
+            workspaceId,
+            saved.id,
+          );
+        const newEnd = new Date(saved.endsAt.getTime() + 1000);
+        expect(await oldCorrection(newEnd)).toBe(1);
+        await client.$transaction(async (transaction) => {
+          await transaction.timeEntry.update({ where: { id: saved.id }, data: { billable: true } });
+          await transaction.timeEntryPriceSegment.create({
+            data: { workspaceId, entryId: saved.id, startsAt: saved.startsAt, endsAt: newEnd },
+          });
+        });
+        // Also protect a snapshot when the current classification is Non-billable.
+        for (const billable of [true, false]) {
+          await client.timeEntry.update({ where: { id: saved.id }, data: { billable } });
+          const state = await client.timeEntry.findUniqueOrThrow({
+            where: { id: saved.id },
+            include: { priceSegments: true },
+          });
+          await expect(oldCorrection(saved.endsAt)).rejects.toThrow(
+            "Saved prices must cover the time entry.",
+          );
+          expect(
+            await client.timeEntry.findUniqueOrThrow({
+              where: { id: saved.id },
+              include: { priceSegments: true },
+            }),
+          ).toEqual(state);
+          expect(await readTimers()).toEqual(timersBefore);
+        }
+      }
 
       const signIn = await authRequest("/sign-in/email", { auth, body: credentials });
       expect(signIn.status).toBe(200);
       expect(sessionCookie(signIn)).toBeDefined();
       expect(await snapshot()).toEqual(before);
       expect(await readTasks()).toEqual(tasksBefore);
-      expect(await readTimeEntries()).toEqual(timeEntriesBefore);
+      if (!preserveTimers) expect(await readTimeEntries()).toEqual(timeEntriesBefore);
     } finally {
       try {
         await client.$disconnect();
@@ -452,4 +585,80 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
       }
     }
   });
+});
+
+describe("earnings migration lock order", () => {
+  it(
+    "allows an in-flight legacy timer writer to finish before changing TimeEntry",
+    { timeout: 240_000 },
+    async () => {
+      await assertTestDatabase();
+      const schema = EARNINGS_LOCK_SCHEMA;
+      await db.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`);
+      const directory = await mkdtemp(join(tmpdir(), "devws-earnings-migration-"));
+      const timer = new pg.Client(poolConfig(process.env.TEST_DATABASE_URL!));
+      let migration: Promise<unknown> | undefined;
+      try {
+        const earningsMigration = "20261204120000_billable_earnings";
+        await deployBaseline(
+          schema,
+          directory,
+          MIGRATIONS.filter((migration) => migration < earningsMigration),
+        );
+        await timer.connect();
+        const { rows } = await timer.query<{ name: string }>("SELECT current_database() AS name");
+        assertConnectedToTestDatabase(rows[0]?.name ?? "");
+        await timer.query("BEGIN");
+        // The old stop path reads the receipt before the first TimeEntry write.
+        await timer.query(`SELECT "id" FROM "${schema}"."Workspace" WHERE false FOR NO KEY UPDATE`);
+        await timer.query(`SELECT "requestKey" FROM "${schema}"."ProjectTimerRequest" WHERE false`);
+        await timer.query(`SELECT "id" FROM "${schema}"."Project" WHERE false FOR SHARE`);
+
+        migration = deployMigrations(schema).then(
+          () => null,
+          (error: unknown) => error,
+        );
+        const timeEntryWasLocked = await vi.waitFor(
+          async () => {
+            const locks = await db.$queryRaw<{ relation: string; granted: boolean }[]>`
+          SELECT c.relname AS relation, l.granted
+          FROM pg_locks l
+          JOIN pg_class c ON c.oid = l.relation
+          JOIN pg_namespace n ON n.oid = c.relnamespace
+          WHERE n.nspname = ${schema} AND l.mode = 'AccessExclusiveLock'
+            AND c.relname IN ('ProjectTimerRequest', 'TimeEntry')
+        `;
+            expect(locks).toContainEqual({ relation: "ProjectTimerRequest", granted: false });
+            return locks.some((lock) => lock.relation === "TimeEntry" && lock.granted);
+          },
+          { timeout: 30_000, interval: 50 },
+        );
+
+        // Obtain the same relation lock as an old stop's TimeEntry INSERT.
+        let timerErrorCode: string | null = null;
+        try {
+          await timer.query(`LOCK TABLE "${schema}"."TimeEntry" IN ROW EXCLUSIVE MODE`);
+          await timer.query(`LOCK TABLE "${schema}"."ProjectTimerRequest" IN ROW EXCLUSIVE MODE`);
+          await timer.query("COMMIT");
+        } catch (error) {
+          timerErrorCode = (error as { code?: string }).code ?? "unknown";
+          await timer.query("ROLLBACK");
+        }
+        const migrationError = await migration;
+        expect({
+          timeEntryWasLocked,
+          timerErrorCode,
+          migrationFailed: migrationError !== null,
+        }).toEqual({ timeEntryWasLocked: false, timerErrorCode: null, migrationFailed: false });
+        expect(await appliedMigrations(schema)).toEqual(MIGRATIONS);
+      } finally {
+        try {
+          await timer.end();
+          await migration;
+        } finally {
+          await rm(directory, { recursive: true, force: true });
+        }
+      }
+    },
+  );
 });

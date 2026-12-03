@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ProjectId, ProjectName } from "./project-values";
+import { ProjectCurrency, ProjectId, ProjectName } from "./project-values";
 import { TimeEntryId, TimeEntryInstant } from "./time-entry-values";
 import { ListWorkspacesQuery } from "./v1";
 
@@ -37,6 +37,18 @@ const projectFields = {
   projectArchived: z.boolean(),
 };
 
+export const EarningsTotal = z.object({
+  billableSeconds: seconds,
+  noRateSeconds: seconds,
+  amounts: z.array(
+    z.object({
+      currency: ProjectCurrency,
+      amount: z.string().regex(/^(?:0|[1-9][0-9]*)(?:\.[0-9]{2})?$/),
+    }),
+  ),
+});
+export type EarningsTotal = z.infer<typeof EarningsTotal>;
+
 export const TimeSummary = z.object({
   timeZone: z.string(),
   timeZoneFallback: z.boolean(),
@@ -48,10 +60,12 @@ export const TimeSummary = z.object({
     previousDate: TimeSummaryDate.nullable(),
     nextDate: TimeSummaryDate.nullable(),
     durationSeconds: seconds,
+    earnings: EarningsTotal,
     days: z.array(z.object({ date: TimeSummaryDate, durationSeconds: seconds })).length(7),
   }),
   selectedDay: z.object({
     durationSeconds: seconds,
+    earnings: EarningsTotal,
     entries: z.object({
       items: z.array(
         z.object({
@@ -61,6 +75,8 @@ export const TimeSummary = z.object({
           endsAt: TimeEntryInstant,
           durationSeconds: z.int().positive(),
           contributionSeconds: z.int().positive(),
+          billable: z.boolean().nullable(),
+          hasMissingRate: z.boolean(),
         }),
       ),
       nextCursor: z.string().nullable(),
@@ -68,7 +84,13 @@ export const TimeSummary = z.object({
   }),
   projects: z.object({
     items: z.array(
-      z.object({ ...projectFields, weekSeconds: z.int().positive(), daySeconds: seconds }),
+      z.object({
+        ...projectFields,
+        weekSeconds: z.int().positive(),
+        daySeconds: seconds,
+        weekEarnings: EarningsTotal,
+        dayEarnings: EarningsTotal,
+      }),
     ),
     nextCursor: z.string().nullable(),
   }),

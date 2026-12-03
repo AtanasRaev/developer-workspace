@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { MutationFeedback, readIssueCode, SAVE_NO_SCRIPT } from "../resource-mutation";
+import { BillableCheckbox } from "./billable-checkbox";
 import { formatDuration, timerElapsedSeconds } from "./local-time";
 
 const conflictMessages = new Map([
@@ -103,7 +104,9 @@ export function ProjectTimer({
   const [retry, setRetry] = useState<UpdateTimerInput>();
   const [needsReload, setNeedsReload] = useState(false);
   const [issue, setIssue] = useState<TimerIssue | null>(null);
+  const [billableRevision, setBillableRevision] = useState<number>();
   const snapshot = local && local.revision >= initial.revision ? local : initial;
+  const billable = billableRevision === snapshot.revision;
   const active = snapshot.state !== "idle";
   const otherProject = active && snapshot.projectId !== projectId;
   const projectsPath = `/app/workspaces/${workspaceId}/projects`;
@@ -117,6 +120,7 @@ export function ProjectTimer({
     }
     if (!response.ok) throw new Error("Timer read failed.");
     setLocal(readSnapshot(await response.json()));
+    setBillableRevision(undefined);
     setNeedsReload(false);
     router.refresh();
   }
@@ -140,8 +144,14 @@ export function ProjectTimer({
         body: JSON.stringify(input),
       });
       if (response.ok) {
-        setLocal(readSnapshot(await response.json()));
+        const updated = readSnapshot(await response.json());
+        setLocal(updated);
         setRetry(undefined);
+        const sameTimer =
+          (input.action === "pause" || input.action === "resume") &&
+          updated.projectId === snapshot.projectId &&
+          updated.revision === input.revision + 1;
+        setBillableRevision(sameTimer && billable ? updated.revision : undefined);
         if (input.action === "stop") router.refresh();
       } else if (response.status === 401) {
         router.replace("/sign-in");
@@ -187,7 +197,9 @@ export function ProjectTimer({
 
   function change(action: UpdateTimerInput["action"]) {
     const base = { revision: snapshot.revision, requestKey: crypto.randomUUID() };
-    void execute(action === "start" ? { ...base, action, projectId } : { ...base, action });
+    if (action === "start") void execute({ ...base, action, projectId });
+    else if (action === "stop") void execute({ ...base, action, billable });
+    else void execute({ ...base, action });
   }
 
   const disabled = pending || needsReload;
@@ -237,6 +249,19 @@ export function ProjectTimer({
         onReload={() => void execute()}
         pending={pending}
       />
+      {active ? (
+        <div className="grid gap-1">
+          <BillableCheckbox
+            checked={retry?.action === "stop" ? retry.billable === true : billable}
+            disabled={disabled || retry !== undefined}
+            onChange={(checked) => setBillableRevision(checked ? snapshot.revision : undefined)}
+            describedBy="timer-billing-hint"
+          />
+          <p id="timer-billing-hint" className="text-sm text-muted-foreground">
+            This choice applies to all intervals that Stop timer saves.
+          </p>
+        </div>
+      ) : null}
       <div className="flex flex-wrap gap-2">
         {retry ? (
           <>

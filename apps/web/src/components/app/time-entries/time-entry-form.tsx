@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { MutationFeedback, SAVE_NO_SCRIPT, useResourceMutation } from "../resource-mutation";
+import { BillableCheckbox } from "./billable-checkbox";
 import { type LocalTimeFieldValue, resolveLocalTime, selectTimeInstant } from "./local-time";
 
 type Field = "Start" | "End";
@@ -19,6 +20,7 @@ interface EditableEntry {
   revision: number;
   start: LocalTimeFieldValue;
   end: LocalTimeFieldValue;
+  billable: boolean | null;
 }
 
 const EMPTY_TIME: LocalTimeFieldValue = {
@@ -110,6 +112,7 @@ export function TimeEntryForm({
   const attempt = useRef<CreateTimeEntryInput | null>(null);
   const [start, setStart] = useState(entry?.start ?? EMPTY_TIME);
   const [end, setEnd] = useState(entry?.end ?? EMPTY_TIME);
+  const [billable, setBillable] = useState(entry ? entry.billable : false);
   const [invalidField, setInvalidField] = useState<Field>();
   const [unchanged, setUnchanged] = useState(false);
   const [retryOnly, setRetryOnly] = useState(false);
@@ -184,7 +187,12 @@ export function TimeEntryForm({
     }
 
     if (!entry) {
-      attempt.current = { creationKey: crypto.randomUUID(), startsAt, endsAt };
+      attempt.current = {
+        creationKey: crypto.randomUUID(),
+        startsAt,
+        endsAt,
+        billable: billable === true,
+      };
       await createEntry(attempt.current);
       return;
     }
@@ -192,7 +200,7 @@ export function TimeEntryForm({
     await submit(
       "PATCH",
       apiPath,
-      { startsAt, endsAt, revision: entry.revision },
+      { startsAt, endsAt, revision: entry.revision, billable: billable ?? undefined },
       "The time entry or project changed. Reload the time entry before you edit again.",
       (saved) => {
         setUnchanged(saved.revision === entry.revision);
@@ -222,6 +230,7 @@ export function TimeEntryForm({
     setInvalidField(undefined);
     setStart(entry?.start ?? EMPTY_TIME);
     setEnd(entry?.end ?? EMPTY_TIME);
+    setBillable(entry ? entry.billable : false);
     refresh(entry ? undefined : pagePath);
   }
 
@@ -266,6 +275,28 @@ export function TimeEntryForm({
           onChangeText={(value) => changeFieldText("End", value)}
           onSelectInstant={(selectedInstant) => setField("End", { ...end, selectedInstant })}
         />
+        <div className="grid gap-2 sm:col-span-2">
+          {entry?.billable === null ? (
+            <>
+              <Label htmlFor="time-entry-billing">Billing status</Label>
+              <select
+                id="time-entry-billing"
+                name="billing"
+                value={String(billable)}
+                onChange={(event) =>
+                  setBillable(event.target.value === "null" ? null : event.target.value === "true")
+                }
+                className="h-9 w-full min-w-0 rounded-lg border border-input bg-background px-3 text-base outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring sm:w-fit md:text-sm"
+              >
+                <option value="null">Unreviewed</option>
+                <option value="false">Non-billable</option>
+                <option value="true">Billable</option>
+              </select>
+            </>
+          ) : (
+            <BillableCheckbox checked={billable === true} onChange={setBillable} />
+          )}
+        </div>
       </fieldset>
       <div className="flex flex-wrap gap-2">
         <Button type="submit" disabled={disabled}>

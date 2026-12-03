@@ -412,6 +412,16 @@ Before an application rollback, identify a compatible deployment by its ID and S
 
 Keep the timer migration in each forward fix. Keep the existing timer state, saved intervals, request receipts, and completed entries. Ask the owner before any destructive recovery.
 
+### Earnings recovery (Implemented, v0.1 sixth slice)
+
+The Time summaries build can serve requests after the migration `20261204120000_billable_earnings`. The migration adds the billing columns, price segment table, and coverage guard in one transaction. It can delay writes while it holds locks. Entries that the old build creates remain Unreviewed. The old build can correct entries without price segments.
+
+After an earnings build saves price segments, a rollback to the Time summaries build keeps the segments and billing choices. The old build has no earnings controls. It can read saved time. The coverage guard rejects an interval correction that would leave gaps, overlaps, or price segments outside the entry. This includes entries that keep price segments while non-billable. The old build can return a generic server error. A rejected correction leaves the entry bounds, revision, and prices intact.
+
+If a deployment fails after the migration, identify the build that the stable URL serves. Inspect the failed workflow step. Use read-only checks to compare the applied checksum and ledger status with the committed migration. Check that the added columns, price segment table, indexes, and coverage guard are present. If the migration finished and the checks agree, keep the expanded schema. Use the normal review, Verify, and deployment procedure to restore a build with earnings support. Check the deployed SHA, URL assignments, deployment protection, health, and readiness after recovery.
+
+If the ledger has an unfinished failure or the checksum or schema differs, stop and ask the owner before recovery. Keep the migration and coverage guard in each forward fix.
+
 ## Definition of done, items 8 to 10 (Planned check after the external actions)
 
 The items are changed for the owner decision (private repository on GitHub Free). The plan text is in the plan file. The changed text is the reference for v0.0.7.

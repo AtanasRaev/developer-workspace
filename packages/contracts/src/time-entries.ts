@@ -18,6 +18,8 @@ export const TimeEntryItem = z.object({
   startsAt: TimeEntryInstant,
   endsAt: TimeEntryInstant,
   durationSeconds: z.int().positive(),
+  billable: z.boolean().nullable(),
+  hasMissingRate: z.boolean(),
   revision: TimeEntryRevision,
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
@@ -30,13 +32,17 @@ const positiveInterval = ({ startsAt, endsAt }: { startsAt: string; endsAt: stri
 const intervalError = { path: ["endsAt"] };
 
 export const CreateTimeEntryInput = z
-  .strictObject({ creationKey: z.uuid(), ...intervalFields })
+  .strictObject({ creationKey: z.uuid(), ...intervalFields, billable: z.boolean().optional() })
   .refine(positiveInterval, intervalError)
   .meta({ description: "The end must be after the start. Send neither instant in the future." });
 export type CreateTimeEntryInput = z.infer<typeof CreateTimeEntryInput>;
 
 export const UpdateTimeEntryInput = z
-  .strictObject({ revision: TimeEntryRevision, ...intervalFields })
+  .strictObject({
+    revision: TimeEntryRevision,
+    ...intervalFields,
+    billable: z.boolean().optional(),
+  })
   .refine(positiveInterval, intervalError)
   .meta({ description: "Send the last read revision and both timestamps of the correction." });
 export type UpdateTimeEntryInput = z.infer<typeof UpdateTimeEntryInput>;

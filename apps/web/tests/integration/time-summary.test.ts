@@ -189,20 +189,20 @@ describe("Personal workspace Time summary", () => {
     expect(projectPage.projects.nextCursor).toBeNull();
     expect([...page.projects.items, ...projectPage.projects.items]).toEqual(
       expect.arrayContaining([
-        {
+        expect.objectContaining({
           projectId: first.id,
           projectName: first.name,
           projectArchived: true,
           weekSeconds: 9,
           daySeconds: 2,
-        },
-        {
+        }),
+        expect.objectContaining({
           projectId: second.id,
           projectName: second.name,
           projectArchived: false,
           weekSeconds: 3,
           daySeconds: 3,
-        },
+        }),
       ]),
     );
     const previous = await summary(owner, { date: "2024-12-29" });

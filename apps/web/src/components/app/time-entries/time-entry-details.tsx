@@ -14,7 +14,10 @@ export function TimeEntryDetails({
   entry,
   timeZone,
 }: {
-  entry: Pick<TimeEntryItem, "startsAt" | "endsAt" | "durationSeconds">;
+  entry: Pick<
+    TimeEntryItem,
+    "startsAt" | "endsAt" | "durationSeconds" | "billable" | "hasMissingRate"
+  >;
   timeZone: string;
 }) {
   return (
@@ -34,6 +37,18 @@ export function TimeEntryDetails({
       <div className="min-w-0 wrap-anywhere">
         <dt className="font-semibold">Duration</dt>
         <dd>{formatDuration(entry.durationSeconds)}</dd>
+      </div>
+      <div className="min-w-0 wrap-anywhere sm:col-span-3">
+        <dt className="font-semibold">Entry billing status</dt>
+        <dd>
+          {entry.billable === null
+            ? "Unreviewed"
+            : entry.billable
+              ? entry.hasMissingRate
+                ? "Billable · Time without a rate"
+                : "Billable"
+              : "Non-billable"}
+        </dd>
       </div>
     </dl>
   );

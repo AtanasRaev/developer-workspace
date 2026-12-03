@@ -150,6 +150,7 @@ model ProjectRate {
   project Project @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade)
 
   @@unique([workspaceId, projectId, revision])
+  @@index([workspaceId, projectId, effectiveAt, revision])
 }
 
 /// A task in one project. The composite relation keeps the task in its project's workspace.
@@ -181,15 +182,33 @@ model TimeEntry {
   creationKey String   @db.Uuid
   startsAt    DateTime @db.Timestamptz(3)
   endsAt      DateTime @db.Timestamptz(3)
+  billable    Boolean?
   revision    Int      @default(0)
   createdAt   DateTime @default(now()) @db.Timestamptz(3)
   updatedAt   DateTime @updatedAt @db.Timestamptz(3)
 
-  project Project @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade)
+  project       Project                 @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade)
+  priceSegments TimeEntryPriceSegment[]
 
+  @@unique([workspaceId, id])
   @@unique([workspaceId, projectId, creationKey])
   @@index([workspaceId, projectId, startsAt, id])
   @@index([workspaceId, endsAt])
+}
+
+/// One saved rate, or an explicit missing rate, for part of a completed entry.
+model TimeEntryPriceSegment {
+  workspaceId  String           @db.Uuid
+  entryId      String           @db.Uuid
+  startsAt     DateTime         @db.Timestamptz(3)
+  endsAt       DateTime         @db.Timestamptz(3)
+  rateAmount   Decimal?         @db.Decimal(19, 4)
+  currency     ProjectCurrency?
+  rateRevision Int?
+
+  entry TimeEntry @relation(fields: [workspaceId, entryId], references: [workspaceId, id], onDelete: Cascade)
+
+  @@id([workspaceId, entryId, startsAt])
 }
 
 /// One timer state per Personal workspace. Keep its revision when the timer is idle.
@@ -227,6 +246,7 @@ model ProjectTimerRequest {
   inputRevision Int
   action        String
   projectId     String? @db.Uuid
+  billable      Boolean?
 
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 

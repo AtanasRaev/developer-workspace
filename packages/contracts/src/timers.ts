@@ -7,7 +7,8 @@ const transition = { revision, requestKey: z.uuid() };
 
 export const UpdateTimerInput = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("start"), projectId: ProjectId, ...transition }),
-  z.strictObject({ action: z.enum(["pause", "resume", "stop"]), ...transition }),
+  z.strictObject({ action: z.enum(["pause", "resume"]), ...transition }),
+  z.strictObject({ action: z.literal("stop"), ...transition, billable: z.boolean().optional() }),
 ]);
 export type UpdateTimerInput = z.infer<typeof UpdateTimerInput>;
 

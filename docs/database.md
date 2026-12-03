@@ -162,14 +162,15 @@ Run these commands from the repository root with `pnpm --filter @devws/web <comm
 
 ### Migrations (Implemented, v0.0.2 and v0.0.3)
 
-| Migration                       | Version           | Content                                                                                     |
-| ------------------------------- | ----------------- | ------------------------------------------------------------------------------------------- |
-| `20261130170000_init`           | v0.0.2            | `User`, `UserPreferences`, `Workspace`, `WorkspaceMember`, enums and the manual constraints |
-| `20261130200000_auth`           | v0.0.3            | `Session`, `Account`, `Verification`, `RateLimit`, their indexes and foreign keys           |
-| `20261202120000_projects`       | v0.1 first slice  | `Project`, `ProjectRate`, currency enum, indexes, and constraints                           |
-| `20261202130000_tasks`          | v0.1 second slice | `Task`, task enums, indexes, and constraints                                                |
-| `20261202220000_manual_time`    | v0.1 third slice  | `TimeEntry`, indexes, and constraints                                                       |
-| `20261203120000_project_timers` | v0.1 fourth slice | Timer, interval, and receipt tables and write guards                                        |
+| Migration                          | Version           | Content                                                                                     |
+| ---------------------------------- | ----------------- | ------------------------------------------------------------------------------------------- |
+| `20261130170000_init`              | v0.0.2            | `User`, `UserPreferences`, `Workspace`, `WorkspaceMember`, enums and the manual constraints |
+| `20261130200000_auth`              | v0.0.3            | `Session`, `Account`, `Verification`, `RateLimit`, their indexes and foreign keys           |
+| `20261202120000_projects`          | v0.1 first slice  | `Project`, `ProjectRate`, currency enum, indexes, and constraints                           |
+| `20261202130000_tasks`             | v0.1 second slice | `Task`, task enums, indexes, and constraints                                                |
+| `20261202220000_manual_time`       | v0.1 third slice  | `TimeEntry`, indexes, and constraints                                                       |
+| `20261203120000_project_timers`    | v0.1 fourth slice | Timer, interval, and receipt tables and write guards                                        |
+| `20261204120000_billable_earnings` | v0.1 sixth slice  | Billing choices, price segments, a rate lookup index, and a price coverage guard            |
 
 ### Make a migration without a database (Implemented, v0.0.3)
 
@@ -257,11 +258,20 @@ Enums: `WorkspaceType` (`PERSONAL`, `TEAM`), `WorkspaceRole` (`OWNER`, `ADMIN`, 
 | Currency                                    | ISO 4217 alphabetic code                                                                                                                  | Implemented                    |
 | Workspace ownership of data                 | Every workspace-owned table has an indexed `workspaceId`                                                                                  | Implemented, v0.1 first slice  |
 | Hourly rates                                | `Decimal(19,4)`                                                                                                                           | Implemented, v0.1 first slice  |
-| Intermediate financial calculations         | Decimal with more precision. Do not use JavaScript floating-point numbers.                                                                | Planned, v0.1                  |
-| Final monetary amounts                      | Round to the minor units of the currency (ISO 4217 exponent). Not all currencies have two decimal places.                                 | Planned, v0.1                  |
+| Intermediate financial calculations         | Sum exact rate units multiplied by duration in seconds. Use integer arithmetic for rounding.                                              | Implemented, v0.1 sixth slice  |
+| Final monetary amounts                      | Round each total to the minor unit of its currency (ISO 4217 exponent).                                                                   | Implemented, v0.1 sixth slice  |
 | Durations                                   | Integer seconds                                                                                                                           | Implemented, v0.1 third slice  |
 | One unfinished timer per Personal workspace | Primary key on `ProjectTimer.workspaceId`                                                                                                 | Implemented, v0.1 fourth slice |
 | Workspace list query                        | Index on `WorkspaceMember(userId, workspaceId)` for `GET /api/v1/workspaces`. v0.0.4 uses the `userId` index and sorts. No migration now. | Planned, v0.1                  |
+
+## Billable earnings (Implemented, v0.1 sixth slice)
+
+- `TimeEntry.billable` is nullable. A null value means Unreviewed. The migration leaves existing entries in this state.
+- `TimeEntryPriceSegment` has a foreign key to the entry in the same workspace. Each segment has whole-second bounds. It contains a decimal hourly rate, currency, and source rate revision, or three null values for time without a rate.
+- The deferred coverage guard checks the final state after an entry write. Segments must cover the complete entry without gaps or overlaps when an entry is billable or when it retains snapshots.
+- The writer keeps the workspace lock before it takes the project lock. It takes the project lock before it reads rate history. The rate lookup index uses workspace, project, effective timestamp, and revision.
+- The timer stop saves its billing choice in the request receipt. An older stop receipt has a null choice. A retry of that stop treats the old choice as non-billable.
+- See the [earnings design](billable-earnings-slice.md) for calculation rules and the [deployment runbook](deployment.md) for old-build compatibility.
 
 ## Invariants
 

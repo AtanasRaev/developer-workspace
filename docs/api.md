@@ -103,7 +103,8 @@ Each route starts with `/api/v1/workspaces/{id}/projects/{projectId}/time-entrie
 - Send both instants in `YYYY-MM-DDTHH:mm:ssZ` format. A response also contains `id`, server-calculated `durationSeconds`, `revision`, `createdAt`, and `updatedAt`.
 - Use a page limit from 1 to 100. The default is 20. Entries are in descending order by start time and ID. Use a cursor from the same project and workspace.
 - The API returns `400 VALIDATION_ERROR` for an end in the future or at or before the start. The API returns `409 CONFLICT` with detail code `overlap` for an interval that overlaps an entry in the same workspace. Adjacent intervals are valid.
-- A repeated creation key in the same project, a stale revision, or a write to an archived project gives `409 CONFLICT`. Use the same key if you retry an unconfirmed create request. Read the list after a create conflict. Read the current entry after a stale correction. A correction with the current revision and the same instants leaves the revision unchanged.
+- A repeated creation key in the same project, a stale revision, or a write to an archived project gives `409 CONFLICT`. Use the same key if you retry an unconfirmed create request. Read the list after a create conflict. Read the current entry after a stale correction. A correction with the current revision and the same instants and billing choice leaves the revision unchanged.
+- The optional `billable` boolean defaults to false on creation. A correction without this field keeps the saved choice. The response has `billable: null` for an Unreviewed entry. `hasMissingRate: true` means that part or all of a billable entry has no rate. (Implemented, v0.1 sixth slice)
 
 ## Project timer route (Implemented, v0.1 fourth slice)
 
@@ -113,6 +114,7 @@ Use `/api/v1/workspaces/{id}/timer`. Only the actual Personal workspace owner wi
 - `PATCH` requires `action`, `revision`, and `requestKey`. Send `projectId` only with `start`. The available actions are `start`, `pause`, `resume`, and `stop`. The API returns the current state after a successful change or an exact replay of a successful request.
 - Send the same body if the first response is lost. For a new change, send a new request key and the last read revision. After a conflict, read the current state. The API returns `409 CONFLICT` for stale revisions, illegal transitions, request key reuse with different input, overlaps, archived projects, or a clock that moved back during an unfinished timer.
 - Manual creation and correction return detail code `timer_overlap` when an unfinished timer reserves the interval. An archive request returns `timer_unfinished` if that project has an unfinished timer.
+- A stop can include `billable`. The default is false. Use the same billing choice when you retry the same request key. (Implemented, v0.1 sixth slice)
 
 ## Time summary route (Implemented, v0.1 fifth slice)
 
@@ -122,6 +124,7 @@ Use `GET /api/v1/workspaces/{id}/time-summary`. Only the actual Personal workspa
 - The response contains seven daily totals, a week total, project totals for the week and selected date, and entries for the selected date. Each entry has its original start and end and the seconds counted for the selected date. Archived projects appear with `projectArchived: true`. Timer intervals count after the stop operation saves the entries.
 - Set `limit` to a number from 1 to 100. The default is 20 for each list. Use `projectCursor` for the value from `data.projects.nextCursor`. Use `entryCursor` for the value from `data.selectedDay.entries.nextCursor`. A null cursor marks the last page. The two cursors advance independently. All totals include every matching entry.
 - Use a project cursor for the same workspace, time zone, and week. Use an entry cursor for the same workspace, time zone, and date. A cursor that is outside its scope or refers to an entry that no longer contributes gives `400 VALIDATION_ERROR`. Reload the first page when that occurs.
+- Read `week.earnings` and `selectedDay.earnings` for complete workspace totals. Each project row has `weekEarnings` and `dayEarnings`. Each total gives `billableSeconds`, `noRateSeconds`, and `amounts`. A monetary amount is a decimal string in its specified currency. Each entry row gives the billing choice and whether the entry contains billable time without a rate. (Implemented, v0.1 sixth slice)
 
 ## Envelopes (Implemented, v0.0.4)
 

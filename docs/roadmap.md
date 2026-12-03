@@ -22,7 +22,7 @@ Completion criterion: the application is deployed to a development environment, 
 
 The first version for daily use.
 
-The first slice is [Projects and hourly-rate history](projects-slice.md). The second slice is [Tasks in Projects](tasks-slice.md). The third slice is [Manual time entries and corrections](manual-time-slice.md). The fourth slice is [Project timers](project-timers-slice.md). The fifth slice is [Time summaries and calendar](time-summaries-slice.md).
+The first slice is [Projects and hourly-rate history](projects-slice.md). The second slice is [Tasks in Projects](tasks-slice.md). The third slice is [Manual time entries and corrections](manual-time-slice.md). The fourth slice is [Project timers](project-timers-slice.md). The fifth slice is [Time summaries and calendar](time-summaries-slice.md). The sixth slice is [Billable hours and estimated earnings](billable-earnings-slice.md).
 
 - Projects: create, edit, archive, hourly rates with history.
 - Tasks: features, bugs, priorities, descriptions, statuses.

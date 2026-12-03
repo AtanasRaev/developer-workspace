@@ -4,6 +4,7 @@ import type { TimerSnapshot, UpdateTimerInput } from "@devws/contracts";
 import type { Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
+import { saveBillableEntryPrices } from "@/modules/finance/pricing";
 import { type Principal, requirePersonalWorkspaceOwner } from "@/modules/workspaces/authorization";
 import { lockTimeProject, lockWorkspaceForTimeWrite, timeWriteTransaction } from "./locks";
 
@@ -129,6 +130,7 @@ async function saveCompletedIntervals(
   scope: { workspaceId: string; projectId: string },
   runningSince: Date | null,
   instant: Date,
+  billable: boolean,
 ): Promise<void> {
   const intervals = await transaction.projectTimerSegment.findMany({
     where: scope,
@@ -150,9 +152,21 @@ async function saveCompletedIntervals(
     },
   });
   if (intervals.length > 0) {
-    await transaction.timeEntry.createMany({
-      data: intervals.map((interval) => ({ ...scope, ...interval, creationKey: randomUUID() })),
-    });
+    const data = intervals.map((interval) => ({
+      ...scope,
+      ...interval,
+      creationKey: randomUUID(),
+      billable,
+    }));
+    if (billable) {
+      const entries = await transaction.timeEntry.createManyAndReturn({
+        data,
+        select: { id: true, startsAt: true, endsAt: true },
+      });
+      await saveBillableEntryPrices(transaction, scope, entries);
+    } else {
+      await transaction.timeEntry.createMany({ data });
+    }
   }
 }
 
@@ -168,14 +182,16 @@ export async function updateProjectTimer(
     const receiptKey = { workspaceId, requestKey: input.requestKey };
     const request = await transaction.projectTimerRequest.findUnique({
       where: { workspaceId_requestKey: receiptKey },
-      select: { action: true, inputRevision: true, projectId: true },
+      select: { action: true, inputRevision: true, projectId: true, billable: true },
     });
     const requestedProjectId = input.action === "start" ? input.projectId.toLowerCase() : null;
+    const billable = input.action === "stop" ? (input.billable ?? false) : null;
     if (request) {
       if (
         request.action !== input.action ||
         request.inputRevision !== input.revision ||
-        request.projectId !== requestedProjectId
+        request.projectId !== requestedProjectId ||
+        (input.action === "stop" && (request.billable ?? false) !== billable)
       ) {
         throw conflict("timer_request_key");
       }
@@ -228,7 +244,13 @@ export async function updateProjectTimer(
         });
         break;
       case "stop":
-        await saveCompletedIntervals(transaction, scope, runningSince, instant);
+        await saveCompletedIntervals(
+          transaction,
+          scope,
+          runningSince,
+          instant,
+          input.billable ?? false,
+        );
         break;
     }
 
@@ -238,6 +260,7 @@ export async function updateProjectTimer(
         action: input.action,
         inputRevision: input.revision,
         projectId: requestedProjectId,
+        billable,
       },
     });
     return readTimer(transaction, workspaceId);

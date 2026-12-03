@@ -78,6 +78,7 @@ export default async function TimeEntryPage({ params, searchParams }: TimeEntryP
             timeZone={timeZone}
             entry={{
               revision: entry.revision,
+              billable: entry.billable,
               start: timeFieldFromInstant(entry.startsAt, timeZone),
               end: timeFieldFromInstant(entry.endsAt, timeZone),
             }}

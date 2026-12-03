@@ -48,4 +48,16 @@ describe("time entry contracts", () => {
     expect(TimeEntryIdParams.parse(params)).toEqual(params);
     expect(TimeEntryIdParams.safeParse({ ...params, entryId: "unknown" }).success).toBe(false);
   });
+
+  it("accepts only a boolean billable flag and disallows client prices", () => {
+    const create = { creationKey: id, startsAt, endsAt };
+    const update = { revision: 1, startsAt, endsAt };
+    for (const billable of [true, false]) {
+      expect(CreateTimeEntryInput.parse({ ...create, billable }).billable).toBe(billable);
+      expect(UpdateTimeEntryInput.parse({ ...update, billable }).billable).toBe(billable);
+    }
+    expect(CreateTimeEntryInput.safeParse({ ...create, billable: "false" }).success).toBe(false);
+    expect(UpdateTimeEntryInput.safeParse({ ...update, billable: null }).success).toBe(false);
+    expect(UpdateTimeEntryInput.safeParse({ ...update, rateAmount: "5.0000" }).success).toBe(false);
+  });
 });

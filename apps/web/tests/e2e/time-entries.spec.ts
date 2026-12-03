@@ -40,6 +40,10 @@ test("checks Sofia transitions, saves the selected offset, and reads archived ti
   await expect(end).toBeFocused();
   await end.pressSequentially("2024-03-31 04:15:17");
   await end.press("Tab");
+  const billable = page.getByRole("checkbox", { name: "Billable", exact: true });
+  await expect(billable).toBeFocused();
+  await expect(billable).not.toBeChecked();
+  await billable.press("Tab");
   await expect(create).toBeFocused();
   await create.press("Enter");
   await expect(alert).toContainText("Start does not exist in Europe/Sofia.");
@@ -121,6 +125,7 @@ test("keeps one Kathmandu entry after a lost response and reloads a stale correc
   await expect(end).toBeDisabled();
   expect(firstRequest).toEqual({
     creationKey: expect.any(String),
+    billable: false,
     startsAt: "2024-01-05T18:14:58Z",
     endsAt: "2024-01-05T18:16:00Z",
   });

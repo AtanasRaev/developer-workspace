@@ -1,10 +1,13 @@
 import "server-only";
 import { Prisma } from "@/generated/prisma/client";
+import { earningsSummaryCtes } from "@/modules/finance/summary-query";
+import type { EarningsQueryRow } from "@/modules/finance/summary-totals";
 
 type DateSpans = ReadonlyArray<{ ranges: ReadonlyArray<{ start: Date; end: Date }> }>;
 
 export interface SummaryQueryRow {
   totals: { day: number; seconds: number }[];
+  earnings: EarningsQueryRow[];
   projectCursorValid: boolean;
   entryCursorValid: boolean;
   projects: {
@@ -23,6 +26,8 @@ export interface SummaryQueryRow {
     endsAt: string;
     durationSeconds: number;
     contributionSeconds: number;
+    billable: boolean | null;
+    hasMissingRate: boolean;
   }[];
 }
 
@@ -49,11 +54,12 @@ export function timeSummarySql(
     WITH day_spans (day, first_instant, after_last_instant) AS (VALUES ${Prisma.join(values)}),
     contributions AS MATERIALIZED (
       SELECT span.day, entry."id", entry."projectId", entry."startsAt", entry."endsAt",
+             entry.billable, span.first_instant, span.after_last_instant,
              EXTRACT(EPOCH FROM LEAST(entry."endsAt", span.after_last_instant)
                               - GREATEST(entry."startsAt", span.first_instant))::integer AS seconds
       FROM day_spans span
       CROSS JOIN LATERAL (
-        SELECT e."id", e."projectId", e."startsAt", e."endsAt"
+        SELECT e."id", e."projectId", e."startsAt", e."endsAt", e.billable
         FROM "TimeEntry" e
         WHERE e."workspaceId" = ${workspaceId}::uuid
           AND e."endsAt" > span.first_instant
@@ -61,9 +67,10 @@ export function timeSummarySql(
         UNION ALL
         -- Saved intervals do not overlap within a workspace. Only the first later-ending
         -- entry can cross the end of this span, so this seek also handles very long entries.
-        SELECT next_entry."id", next_entry."projectId", next_entry."startsAt", next_entry."endsAt"
+        SELECT next_entry."id", next_entry."projectId", next_entry."startsAt", next_entry."endsAt",
+               next_entry.billable
         FROM (
-          SELECT e."id", e."projectId", e."startsAt", e."endsAt"
+          SELECT e."id", e."projectId", e."startsAt", e."endsAt", e.billable
           FROM "TimeEntry" e
           WHERE e."workspaceId" = ${workspaceId}::uuid AND e."endsAt" > span.after_last_instant
           ORDER BY e."endsAt"
@@ -94,13 +101,19 @@ export function timeSummarySql(
                             AND project."workspaceId" = ${workspaceId}::uuid
     ),
     entries_for_day AS (
-      SELECT "id", "projectId", "startsAt", "endsAt", SUM(seconds)::integer AS "contributionSeconds"
+      SELECT "id", "projectId", "startsAt", "endsAt", billable,
+             SUM(seconds)::integer AS "contributionSeconds"
       FROM contributions
       WHERE day = ${selectedDay}::integer
-      GROUP BY "id", "projectId", "startsAt", "endsAt"
+      GROUP BY "id", "projectId", "startsAt", "endsAt", billable
     ),
     entry_page AS (
       SELECT e."id", e."projectId", e."contributionSeconds", e."endsAt" AS page_end,
+             e.billable, e.billable IS TRUE AND EXISTS (
+               SELECT 1 FROM "TimeEntryPriceSegment" segment
+               WHERE segment."workspaceId" = ${workspaceId}::uuid
+                 AND segment."entryId" = e."id" AND segment.currency IS NULL
+             ) AS "hasMissingRate",
              project."name" AS "projectName", project."archivedAt" IS NOT NULL AS "projectArchived",
              to_char(e."startsAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS "startsAt",
              to_char(e."endsAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS "endsAt",
@@ -115,9 +128,12 @@ export function timeSummarySql(
       ) e
       JOIN "Project" project ON project."id" = e."projectId"
                             AND project."workspaceId" = ${workspaceId}::uuid
-    )
+    ),
+    ${earningsSummaryCtes(workspaceId, selectedDay)}
     SELECT
       COALESCE((SELECT jsonb_agg(daily_totals) FROM daily_totals), '[]'::jsonb) AS totals,
+      COALESCE((SELECT jsonb_agg(earnings_totals ORDER BY currency)
+                FROM earnings_totals), '[]'::jsonb) AS earnings,
       (${projectCursorId}::uuid IS NULL OR EXISTS (
         SELECT 1 FROM project_totals WHERE "projectId" = ${projectCursorId}::uuid
       )) AS "projectCursorValid",

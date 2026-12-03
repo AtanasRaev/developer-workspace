@@ -28,6 +28,19 @@ describe("timer contracts", () => {
     }
   });
 
+  it("accepts a boolean billable flag only on stop", () => {
+    expect(UpdateTimerInput.safeParse({ ...input, action: "stop", billable: true }).success).toBe(
+      true,
+    );
+    expect(UpdateTimerInput.safeParse({ ...input, action: "stop", billable: null }).success).toBe(
+      false,
+    );
+    for (const action of ["start", "pause", "resume"]) {
+      const request = action === "start" ? { ...input, action, projectId } : { ...input, action };
+      expect(UpdateTimerInput.safeParse({ ...request, billable: false }).success).toBe(false);
+    }
+  });
+
   it("requires a whole-second start on a running snapshot", () => {
     const running = {
       revision: 2,

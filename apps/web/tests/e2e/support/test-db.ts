@@ -112,3 +112,21 @@ export function addE2eTimerInterval(startsAt: string, endsAt: string): Promise<v
     if (result.rowCount !== 1) throw new Error("E2E: expected one paused timer.");
   });
 }
+
+/** Adds one historical entry written by the previous app for the synthetic Earnings test. */
+export function addE2eUnreviewedEntry(): Promise<void> {
+  return withTestDatabase(async (client) => {
+    const result = await client.query(
+      `INSERT INTO "TimeEntry"
+         ("id", "workspaceId", "projectId", "creationKey", "startsAt", "endsAt", "updatedAt")
+       SELECT gen_random_uuid(), workspace.id, project.id, gen_random_uuid(),
+         '2024-12-30T00:00:00Z'::timestamptz, '2024-12-30T00:00:01Z'::timestamptz, now()
+       FROM "Project" project
+       JOIN "Workspace" workspace ON workspace.id = project."workspaceId"
+       JOIN "User" owner ON owner.id = workspace."ownerId"
+       WHERE owner.email = $1 AND workspace.type = 'PERSONAL' AND project.name = $2`,
+      [E2E_USERS.earnings.email, "Synthetic earnings project"],
+    );
+    if (result.rowCount !== 1) throw new Error("E2E: expected one synthetic earnings project.");
+  });
+}

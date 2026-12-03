@@ -1,4 +1,4 @@
-import { TimeSummaryQuery, TimeSummaryQueryDate } from "@devws/contracts";
+import { type EarningsTotal, TimeSummaryQuery, TimeSummaryQueryDate } from "@devws/contracts";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { formatDuration } from "@/components/app/time-entries/local-time";
@@ -16,6 +16,37 @@ const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Satur
 
 function duration(seconds: number) {
   return formatDuration(seconds) || "0 s";
+}
+
+function EarningsFigures({ total }: { total: EarningsTotal }) {
+  return (
+    <dl className="grid gap-1 text-sm">
+      <div>
+        <dt className="text-muted-foreground">Billable time</dt>
+        <dd>{duration(total.billableSeconds)}</dd>
+      </div>
+      <div>
+        <dt className="text-muted-foreground">Billable time without a rate</dt>
+        <dd>{duration(total.noRateSeconds)}</dd>
+      </div>
+      <div>
+        <dt className="text-muted-foreground">Estimated earnings</dt>
+        <dd>
+          {total.amounts.length > 0 ? (
+            <ul className="wrap-anywhere tabular-nums">
+              {total.amounts.map(({ currency, amount }) => (
+                <li key={currency}>
+                  {currency} {amount}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            "None"
+          )}
+        </dd>
+      </div>
+    </dl>
+  );
 }
 
 function summaryHref(
@@ -222,6 +253,21 @@ export default async function TimeOverviewPage({ params, searchParams }: TimeOve
           </ul>
         </nav>
       </section>
+      <section aria-labelledby="summary-earnings" className="grid gap-3">
+        <h2 id="summary-earnings" className="font-semibold">
+          Earnings
+        </h2>
+        <div className="grid gap-3 rounded-lg border border-border p-4 sm:grid-cols-2">
+          <div className="grid min-w-0 content-start gap-2">
+            <h3 className="text-sm font-semibold">Week</h3>
+            <EarningsFigures total={week.earnings} />
+          </div>
+          <div className="grid min-w-0 content-start gap-2">
+            <h3 className="text-sm font-semibold">Selected date</h3>
+            <EarningsFigures total={selectedDay.earnings} />
+          </div>
+        </div>
+      </section>
       <section aria-labelledby="summary-projects" className="grid gap-3">
         <h2 id="summary-projects" className="font-semibold">
           Project totals
@@ -231,14 +277,20 @@ export default async function TimeOverviewPage({ params, searchParams }: TimeOve
             {projects.items.map((project) => (
               <li key={project.projectId} className="grid gap-2 px-4 py-3">
                 <ProjectName name={project.projectName} archived={project.projectArchived} />
-                <dl className="grid grid-cols-2 gap-3 text-sm">
-                  <div>
-                    <dt className="text-muted-foreground">Week</dt>
-                    <dd>{duration(project.weekSeconds)}</dd>
+                <dl className="grid gap-3 text-sm sm:grid-cols-2">
+                  <div className="min-w-0">
+                    <dt className="font-medium">Week</dt>
+                    <dd className="grid gap-2">
+                      <p>Total time {duration(project.weekSeconds)}</p>
+                      <EarningsFigures total={project.weekEarnings} />
+                    </dd>
                   </div>
-                  <div>
-                    <dt className="text-muted-foreground">Selected date</dt>
-                    <dd>{duration(project.daySeconds)}</dd>
+                  <div className="min-w-0">
+                    <dt className="font-medium">Selected date</dt>
+                    <dd className="grid gap-2">
+                      <p>Total time {duration(project.daySeconds)}</p>
+                      <EarningsFigures total={project.dayEarnings} />
+                    </dd>
                   </div>
                 </dl>
               </li>

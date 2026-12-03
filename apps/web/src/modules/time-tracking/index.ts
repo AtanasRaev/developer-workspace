@@ -13,6 +13,7 @@ import { decodeCursor, encodeCursor } from "@/lib/api/cursor";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
 import { isUniqueViolation } from "@/lib/prisma-errors";
+import { correctEntryPrices, saveBillableEntryPrices } from "@/modules/finance/pricing";
 import { type Principal, requirePersonalWorkspaceOwner } from "@/modules/workspaces/authorization";
 import { lockTimeProject, lockWorkspaceForTimeWrite, timeWriteTransaction } from "./locks";
 
@@ -24,11 +25,16 @@ const entryFields = {
   id: true,
   startsAt: true,
   endsAt: true,
+  billable: true,
   revision: true,
   createdAt: true,
   updatedAt: true,
 } as const;
 type EntryRow = Prisma.TimeEntryGetPayload<{ select: typeof entryFields }>;
+const entryReadFields = {
+  ...entryFields,
+  _count: { select: { priceSegments: { where: { rateAmount: null } } } },
+} as const;
 
 async function requireEntryScope(
   principal: Principal,
@@ -47,12 +53,14 @@ function entryKey(scope: ProjectScope, id: string): EntryKey {
   return { ...scope, id };
 }
 
-function toEntryItem(row: EntryRow): TimeEntryItem {
+function toEntryItem(row: EntryRow, hasMissingRate: boolean): TimeEntryItem {
   return {
     id: row.id,
     startsAt: row.startsAt.toISOString().replace(".000Z", "Z"),
     endsAt: row.endsAt.toISOString().replace(".000Z", "Z"),
     durationSeconds: (row.endsAt.getTime() - row.startsAt.getTime()) / 1000,
+    billable: row.billable,
+    hasMissingRate: row.billable === true && hasMissingRate,
     revision: row.revision,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -108,7 +116,7 @@ async function checkInterval(
 }
 
 async function findEntry(db: Pick<Prisma.TransactionClient, "timeEntry">, key: EntryKey) {
-  const row = await db.timeEntry.findUnique({ where: key, select: entryFields });
+  const row = await db.timeEntry.findUnique({ where: key, select: entryReadFields });
   if (!row) throw new ApiError("NOT_FOUND");
   return row;
 }
@@ -149,9 +157,9 @@ export async function listTimeEntries(
     where: { ...scope, ...boundary },
     orderBy: [{ startsAt: "desc" }, { id: "desc" }],
     take: limit + 1,
-    select: entryFields,
+    select: entryReadFields,
   });
-  const items = rows.slice(0, limit).map(toEntryItem);
+  const items = rows.slice(0, limit).map((row) => toEntryItem(row, row._count.priceSegments > 0));
   const last = items.at(-1);
   return {
     items,
@@ -166,7 +174,8 @@ export async function getTimeEntry(
   id: string,
 ): Promise<TimeEntryItem> {
   const scope = await requireEntryScope(principal, requestedWorkspaceId, projectId);
-  return toEntryItem(await findEntry(getDb(), entryKey(scope, id)));
+  const row = await findEntry(getDb(), entryKey(scope, id));
+  return toEntryItem(row, row._count.priceSegments > 0);
 }
 
 export async function createTimeEntry(
@@ -188,11 +197,13 @@ export async function createTimeEntry(
       });
       if (existing) throw new ApiError("CONFLICT");
       await checkInterval(transaction, scope.workspaceId, interval);
+      const billable = input.billable ?? false;
       const row = await transaction.timeEntry.create({
-        data: { ...scope, ...interval, creationKey },
+        data: { ...scope, ...interval, creationKey, billable },
         select: entryFields,
       });
-      return toEntryItem(row);
+      const hasMissingRate = billable && (await saveBillableEntryPrices(transaction, scope, [row]));
+      return toEntryItem(row, hasMissingRate);
     }, timeWriteTransaction);
   } catch (error) {
     if (isUniqueViolation(error, "TimeEntry_workspaceId_projectId_creationKey_key")) {
@@ -219,19 +230,22 @@ export async function updateTimeEntry(
       throw new ApiError("CONFLICT");
     }
     await checkInterval(transaction, scope.workspaceId, interval, id);
+    const billable = input.billable ?? row.billable;
     if (
       row.startsAt.getTime() === interval.startsAt.getTime() &&
-      row.endsAt.getTime() === interval.endsAt.getTime()
+      row.endsAt.getTime() === interval.endsAt.getTime() &&
+      row.billable === billable
     ) {
-      return toEntryItem(row);
+      return toEntryItem(row, row._count.priceSegments > 0);
     }
     if (row.revision === MAX_TIME_ENTRY_REVISION) throw new ApiError("CONFLICT");
     const [updated] = await transaction.timeEntry.updateManyAndReturn({
       where: { ...key, revision: input.revision },
-      data: { ...interval, revision: { increment: 1 } },
+      data: { ...interval, billable, revision: { increment: 1 } },
       select: entryFields,
     });
     if (!updated) throw new ApiError("CONFLICT");
-    return toEntryItem(updated);
+    const hasMissingRate = await correctEntryPrices(transaction, scope, updated, row);
+    return toEntryItem(updated, hasMissingRate);
   }, timeWriteTransaction);
 }
