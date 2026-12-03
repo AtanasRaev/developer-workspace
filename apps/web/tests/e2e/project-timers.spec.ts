@@ -1,0 +1,178 @@
+import type { Page } from "@playwright/test";
+import { BASE_URL, E2E_USERS } from "./support/env";
+import {
+  expect,
+  expectNoHorizontalScroll,
+  expectPageCsp,
+  signIn,
+  signUp,
+  test,
+} from "./support/fixtures";
+import { addE2eTimerInterval, setE2eTimeZone } from "./support/test-db";
+
+test.use({ viewport: { width: 320, height: 640 }, timezoneId: "America/Los_Angeles" });
+
+function timerSection(page: Page) {
+  return page.getByRole("region", { name: "Project timer" });
+}
+
+async function createProject(page: Page, listPath: string, name: string) {
+  await page.goto(listPath);
+  await page.getByLabel("Project name").fill(name);
+  await page.getByRole("button", { name: "Create project" }).press("Enter");
+  await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+  return new URL(page.url()).pathname;
+}
+
+async function openProjects(page: Page, user: { name: string; email: string }) {
+  await signUp(page, user);
+  await expect(page).toHaveURL("/app");
+  await page.getByRole("link", { name: "Projects", exact: true }).press("Enter");
+  await expect(page.getByRole("heading", { name: "Projects", exact: true })).toBeVisible();
+  return new URL(page.url()).pathname;
+}
+
+test("keeps running after navigation, browser closure, and sign-out", async ({ page, browser }) => {
+  const user = E2E_USERS.timerRecovery;
+  const listPath = await openProjects(page, user);
+  const projectPath = await createProject(page, listPath, "Timer recovery");
+  const timePath = `${projectPath}/time-entries`;
+  await page.goto(timePath);
+  const timer = timerSection(page);
+  const start = timer.getByRole("button", { name: "Start timer" });
+  const back = page.getByRole("link", { name: "Back to project" });
+  await back.focus();
+  await expect(back).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(start).toBeFocused();
+  await start.press("Enter");
+  await expect(timer.getByRole("status")).toHaveText("Timer running.");
+  await back.press("Enter");
+  await expect(page).toHaveURL(projectPath);
+
+  const storageState = await page.context().storageState();
+  await page.context().close();
+  const reopened = await browser.newContext({
+    baseURL: BASE_URL,
+    viewport: { width: 320, height: 640 },
+    storageState,
+  });
+  try {
+    const tab = await reopened.newPage();
+    await expectPageCsp(tab, await tab.goto(timePath));
+    const recovered = timerSection(tab);
+    await expect(recovered.getByRole("status")).toHaveText("Timer running.");
+    await expect(recovered.getByText("Timer recovery", { exact: true })).toBeVisible();
+    await tab.getByRole("button", { name: "Sign out" }).press("Enter");
+    await expect(tab).toHaveURL("/sign-in");
+    await signIn(tab, user.email);
+    await expect(tab).toHaveURL("/app");
+    await tab.goto(timePath);
+    await expect(recovered.getByRole("status")).toHaveText("Timer running.");
+    await expect(recovered.getByText(/Elapsed work/)).not.toHaveText("Elapsed work 0 s");
+    await recovered.getByRole("button", { name: "Pause timer" }).press("Enter");
+    await expect(recovered.getByRole("status")).toHaveText("Timer paused.");
+    await tab.reload();
+    await expect(recovered.getByRole("status")).toHaveText("Timer paused.");
+    const paused = await recovered.getByText(/Elapsed work/).textContent();
+    await recovered.getByRole("button", { name: "Resume timer" }).press("Enter");
+    await expect(recovered.getByRole("status")).toHaveText("Timer running.");
+    await expect(recovered.getByText(/Elapsed work/)).not.toHaveText(paused ?? "");
+    await recovered.getByRole("button", { name: "Stop timer" }).press("Enter");
+    await expect(recovered.getByRole("status")).toHaveText("No unfinished timer.");
+    await expect(tab.getByRole("list", { name: "Time entries" }).getByRole("link")).toHaveCount(2);
+    await expectNoHorizontalScroll(tab);
+  } finally {
+    await reopened.close();
+  }
+});
+
+test("retries a lost start and recovers a stale view of another project", async ({ page }) => {
+  const listPath = await openProjects(page, E2E_USERS.timerRetry);
+  const primary = await createProject(page, listPath, "Timer project");
+  const other = await createProject(page, listPath, "Other project");
+  const timePath = `${primary}/time-entries`;
+  const apiPath = listPath.replace(/^\/app/, "/api/v1").replace(/\/projects$/, "/timer");
+  const stale = await page.context().newPage();
+  try {
+    await stale.goto(`${other}/time-entries`);
+    await expect(timerSection(stale).getByRole("button", { name: "Start timer" })).toBeVisible();
+    await page.goto(timePath);
+    const timer = timerSection(page);
+    let firstRequest: unknown;
+    await page.route(
+      apiPath,
+      async (route) => {
+        firstRequest = route.request().postDataJSON();
+        expect((await route.fetch()).status()).toBe(200);
+        await route.abort();
+      },
+      { times: 1 },
+    );
+    await timer.getByRole("button", { name: "Start timer" }).press("Enter");
+    await expect(timer.getByRole("alert")).toContainText("Retry to check the result.");
+    await page.route(apiPath, (route) => route.abort(), { times: 1 });
+    const reload = timer.getByRole("button", { name: "Reload timer", exact: true });
+    await reload.press("Enter");
+    await expect(timer.getByRole("alert")).toContainText("Could not read the timer.");
+    await expect(reload).toHaveCount(1);
+    const replay = page.waitForResponse(
+      (response) =>
+        response.request().method() === "PATCH" && new URL(response.url()).pathname === apiPath,
+    );
+    await timer.getByRole("button", { name: "Retry timer change" }).press("Enter");
+    const response = await replay;
+    expect(response.status()).toBe(200);
+    expect(response.request().postDataJSON()).toEqual(firstRequest);
+    await expect(timer.getByRole("status")).toHaveText("Timer running.");
+
+    const otherTimer = timerSection(stale);
+    await otherTimer.getByRole("button", { name: "Start timer" }).press("Enter");
+    await expect(otherTimer.getByRole("alert")).toContainText("The timer changed");
+    await expect(otherTimer.getByRole("link", { name: "Timer project" })).toHaveAttribute(
+      "href",
+      timePath,
+    );
+    await expect(otherTimer.getByRole("button", { name: "Start timer" })).toHaveCount(0);
+
+    await page.getByRole("link", { name: "Back to project" }).press("Enter");
+    await page.getByRole("button", { name: "Archive project" }).press("Enter");
+    await expect(page.getByRole("main").getByRole("alert")).toContainText(
+      "Stop this project's timer",
+    );
+    await otherTimer.getByRole("button", { name: "Stop timer" }).press("Enter");
+    await expect(otherTimer.getByRole("button", { name: "Start timer" })).toBeEnabled();
+    await page.getByRole("button", { name: "Archive project" }).press("Enter");
+    await expect(page.getByText("Archived", { exact: true })).toBeVisible();
+    await expectNoHorizontalScroll(stale);
+  } finally {
+    await stale.close();
+  }
+});
+
+test("shows a stopped interval across the Sofia offset change and in Kathmandu", async ({
+  page,
+}) => {
+  const user = E2E_USERS.timerZone;
+  const listPath = await openProjects(page, user);
+  const project = await createProject(page, listPath, "Timer time zones");
+  await setE2eTimeZone(user.email, "Europe/Sofia");
+  await page.goto(`${project}/time-entries`);
+  const timer = timerSection(page);
+  await timer.getByRole("button", { name: "Start timer" }).press("Enter");
+  await timer.getByRole("button", { name: "Pause timer" }).press("Enter");
+  await expect(timer.getByRole("status")).toHaveText("Timer paused.");
+  await addE2eTimerInterval("2024-10-27T00:59:59Z", "2024-10-27T01:00:01Z");
+  await timer.getByRole("button", { name: "Stop timer" }).press("Enter");
+  const start = page.locator('time[datetime="2024-10-27T00:59:59Z"]');
+  const end = page.locator('time[datetime="2024-10-27T01:00:01Z"]');
+  await expect(start).toHaveText("2024-10-27 03:59:59 UTC+03:00");
+  await expect(end).toHaveText("2024-10-27 03:00:01 UTC+02:00");
+  await start.locator("xpath=ancestor::a").press("Enter");
+  await expect(page.getByRole("button", { name: "Save correction" })).toBeVisible();
+  await expect(page.getByRole("definition").filter({ hasText: /^2 s$/ })).toBeVisible();
+  await setE2eTimeZone(user.email, "Asia/Kathmandu");
+  await page.reload();
+  await expect(start).toHaveText("2024-10-27 06:44:59 UTC+05:45");
+  await expect(end).toHaveText("2024-10-27 06:45:01 UTC+05:45");
+});

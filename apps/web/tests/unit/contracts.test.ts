@@ -93,6 +93,7 @@ describe("buildOpenApiDocument", () => {
     "/api/v1/workspaces/{id}/projects/{projectId}/tasks/{taskId}": ["get", "patch"],
     "/api/v1/workspaces/{id}/projects/{projectId}/time-entries": ["get", "post"],
     "/api/v1/workspaces/{id}/projects/{projectId}/time-entries/{entryId}": ["get", "patch"],
+    "/api/v1/workspaces/{id}/timer": ["get", "patch"],
   };
 
   it("is OpenAPI 3.1 with Personal workspace and foundation routes", () => {
@@ -242,6 +243,22 @@ describe("buildOpenApiDocument", () => {
     expect(doc.components.schemas.TimeEntryItem).toMatchObject({
       properties: { durationSeconds: { type: "integer" } },
     });
+  });
+
+  it("documents timer read and transition responses and requires a write origin", () => {
+    const { get, patch } = doc.paths["/api/v1/workspaces/{id}/timer"];
+    expect(get.responses["200"].content).toMatchObject({
+      "application/json": { schema: { $ref: "#/components/schemas/TimerEnvelope" } },
+    });
+    expect(patch.parameters).toContainEqual(
+      expect.objectContaining({ name: "Origin", in: "header", required: true }),
+    );
+    expect(patch.requestBody).toMatchObject({
+      content: {
+        "application/json": { schema: { $ref: "#/components/schemas/UpdateTimerInput" } },
+      },
+    });
+    expect(patch.responses).toHaveProperty("409");
   });
 
   it("documents strict task write bodies, field limits, origin, and conflicts", () => {

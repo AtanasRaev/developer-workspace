@@ -154,6 +154,9 @@ export function TimeEntryForm({
     if (status === 409 && code === "overlap" && !retryOnly) {
       return "This interval overlaps another time entry. Change the start or end and try again.";
     }
+    if (status === 409 && code === "timer_overlap" && !retryOnly) {
+      return "This interval overlaps work in the unfinished timer. Change the start or end and try again.";
+    }
     if (status === 400 && code === "future_timestamp") {
       setInvalidField("End");
       return "End cannot be in the future.";

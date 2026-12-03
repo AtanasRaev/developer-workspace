@@ -1,0 +1,51 @@
+import { TimerSnapshot, UpdateTimerInput } from "@devws/contracts";
+import { describe, expect, it } from "vitest";
+
+const requestKey = "1bf0896f-4ca7-486b-9347-e14260a51d10";
+const projectId = "688daf12-b2fa-4402-b3d2-b9fbf013acc5";
+const input = { revision: 0, requestKey };
+
+describe("timer contracts", () => {
+  it("only accepts a project on start", () => {
+    expect(UpdateTimerInput.safeParse({ ...input, action: "start", projectId }).success).toBe(true);
+    for (const action of ["pause", "resume", "stop"]) {
+      expect(UpdateTimerInput.safeParse({ ...input, action }).success).toBe(true);
+      expect(UpdateTimerInput.safeParse({ ...input, action, projectId }).success).toBe(false);
+    }
+    expect(UpdateTimerInput.safeParse({ ...input, action: "start" }).success).toBe(false);
+  });
+
+  it("rejects client clock values, malformed keys, and invalid revisions", () => {
+    const stop = { ...input, action: "stop" };
+    for (const extra of [
+      { stoppedAt: "2025-01-01T12:00:00Z" },
+      { durationSeconds: 100 },
+      { requestKey: "x" },
+      { revision: -1 },
+      { revision: 0.1 },
+    ]) {
+      expect(UpdateTimerInput.safeParse({ ...stop, ...extra }).success).toBe(false);
+    }
+  });
+
+  it("requires a whole-second start on a running snapshot", () => {
+    const running = {
+      revision: 2,
+      state: "running",
+      projectId,
+      projectName: "Project",
+      recordedSeconds: 3,
+      serverNow: "2025-01-01T12:00:01.123Z",
+      runningSince: "2025-01-01T12:00:00Z",
+    };
+    expect(TimerSnapshot.safeParse(running).success).toBe(true);
+    expect(TimerSnapshot.safeParse({ ...running, runningSince: null }).success).toBe(false);
+    expect(
+      TimerSnapshot.safeParse({ ...running, runningSince: "2025-01-01T12:00:00.500Z" }).success,
+    ).toBe(false);
+    expect(
+      TimerSnapshot.safeParse({ ...running, state: "paused", runningSince: null }).success,
+    ).toBe(true);
+    expect(TimerSnapshot.safeParse({ ...running, state: "paused" }).success).toBe(false);
+  });
+});

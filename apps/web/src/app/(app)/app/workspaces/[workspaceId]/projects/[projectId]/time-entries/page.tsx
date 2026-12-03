@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { isSupportedTimeZone } from "@/components/app/time-entries/local-time";
+import { ProjectTimer } from "@/components/app/time-entries/project-timer";
 import { TimeEntryDetails, TimeEntryZone } from "@/components/app/time-entries/time-entry-details";
 import { TimeEntryForm } from "@/components/app/time-entries/time-entry-form";
 import { buttonVariants } from "@/components/ui/button";
@@ -10,6 +11,7 @@ import { requirePageSession } from "@/lib/page-session";
 import { getMe } from "@/modules/identity/me";
 import { getProject } from "@/modules/projects";
 import { listTimeEntries } from "@/modules/time-tracking";
+import { getProjectTimer } from "@/modules/time-tracking/timer";
 import { loadProjectPage } from "../../page-data";
 
 export const metadata: Metadata = { title: "Time · Developer Workspace" };
@@ -25,11 +27,12 @@ export default async function TimeEntriesPage({ params, searchParams }: TimeEntr
   const query = ListTimeEntriesQuery.safeParse({ cursor });
   if (!query.success) notFound();
 
-  const [project, { items, pagination }, me] = await loadProjectPage(() =>
+  const [project, { items, pagination }, me, timer] = await loadProjectPage(() =>
     Promise.all([
       getProject(principal, workspaceId, projectId),
       listTimeEntries(principal, workspaceId, projectId, query.data),
       getMe(principal),
+      getProjectTimer(principal, workspaceId),
     ]),
   );
   const projectPath = `/app/workspaces/${workspaceId}/projects/${projectId}`;
@@ -48,6 +51,12 @@ export default async function TimeEntriesPage({ params, searchParams }: TimeEntr
         <p className="text-sm wrap-anywhere text-muted-foreground">{project.name}</p>
         <TimeEntryZone timeZone={timeZone} supported={supported} />
       </header>
+      <ProjectTimer
+        workspaceId={workspaceId}
+        projectId={project.id}
+        archived={project.archivedAt !== null}
+        initial={timer}
+      />
       {project.archivedAt ? (
         <p className="text-sm text-muted-foreground">
           This project is archived. Time entries are read-only.

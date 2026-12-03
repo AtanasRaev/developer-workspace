@@ -38,7 +38,7 @@ export function TimeEntryZone({ timeZone, supported }: { timeZone: string; suppo
     <p className="text-sm wrap-anywhere text-muted-foreground">
       {supported
         ? `Time zone: ${timeZone}`
-        : "Your time zone is unavailable. Entries are shown in UTC. You cannot save changes."}
+        : "Your time zone is unavailable. Entries are shown in UTC. Manual changes require a supported time zone."}
     </p>
   );
 }

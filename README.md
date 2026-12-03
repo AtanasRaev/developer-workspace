@@ -18,7 +18,8 @@ Developer Workspace is an open-source workspace for developers. It will connect 
 | Projects and hourly-rate history                                                             | Implemented (v0.1)   |
 | Tasks in Projects                                                                            | Implemented (v0.1)   |
 | Manual time entries and corrections                                                          | Implemented (v0.1)   |
-| Timers and earnings                                                                          | Planned (v0.1)       |
+| Project timers                                                                               | Implemented (v0.1)   |
+| Earnings                                                                                     | Planned (v0.1)       |
 
 The [roadmap](docs/roadmap.md) lists the remaining work for v0.1.
 
@@ -184,22 +185,23 @@ Other packages (for example `apps/cli`) are added when a version needs them.
 
 ## Documentation
 
-| Document                                               | Content                                                                    |
-| ------------------------------------------------------ | -------------------------------------------------------------------------- |
-| [docs/vision.md](docs/vision.md)                       | Long-term product vision                                                   |
-| [docs/roadmap.md](docs/roadmap.md)                     | Versions and milestones                                                    |
-| [docs/projects-slice.md](docs/projects-slice.md)       | Projects and hourly-rate history                                           |
-| [docs/tasks-slice.md](docs/tasks-slice.md)             | Tasks in Projects                                                          |
-| [docs/manual-time-slice.md](docs/manual-time-slice.md) | Manual time entries and corrections                                        |
-| [docs/architecture.md](docs/architecture.md)           | Modules, request flow, planned event model                                 |
-| [docs/database.md](docs/database.md)                   | Database setup, schema, conventions, test database guard                   |
-| [docs/api.md](docs/api.md)                             | REST API conventions and routes                                            |
-| [docs/frontend.md](docs/frontend.md)                   | Pages, forms, components                                                   |
-| [docs/security.md](docs/security.md)                   | Authentication, authorization, logs, CSP, Deployment Protection            |
-| [docs/testing.md](docs/testing.md)                     | Tests and their safety rules                                               |
-| [docs/deployment.md](docs/deployment.md)               | CI, deployment, migration policy, rollback, external actions for the owner |
-| [AGENTS.md](AGENTS.md)                                 | Rules for AI coding agents                                                 |
-| [CHANGELOG.md](CHANGELOG.md)                           | Release history                                                            |
+| Document                                                     | Content                                                                    |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------- |
+| [docs/vision.md](docs/vision.md)                             | Long-term product vision                                                   |
+| [docs/roadmap.md](docs/roadmap.md)                           | Versions and milestones                                                    |
+| [docs/projects-slice.md](docs/projects-slice.md)             | Projects and hourly-rate history                                           |
+| [docs/tasks-slice.md](docs/tasks-slice.md)                   | Tasks in Projects                                                          |
+| [docs/manual-time-slice.md](docs/manual-time-slice.md)       | Manual time entries and corrections                                        |
+| [docs/project-timers-slice.md](docs/project-timers-slice.md) | Project timers                                                             |
+| [docs/architecture.md](docs/architecture.md)                 | Modules, request flow, planned event model                                 |
+| [docs/database.md](docs/database.md)                         | Database setup, schema, conventions, test database guard                   |
+| [docs/api.md](docs/api.md)                                   | REST API conventions and routes                                            |
+| [docs/frontend.md](docs/frontend.md)                         | Pages, forms, components                                                   |
+| [docs/security.md](docs/security.md)                         | Authentication, authorization, logs, CSP, Deployment Protection            |
+| [docs/testing.md](docs/testing.md)                           | Tests and their safety rules                                               |
+| [docs/deployment.md](docs/deployment.md)                     | CI, deployment, migration policy, rollback, external actions for the owner |
+| [AGENTS.md](AGENTS.md)                                       | Rules for AI coding agents                                                 |
+| [CHANGELOG.md](CHANGELOG.md)                                 | Release history                                                            |
 
 ## Known limitations
 

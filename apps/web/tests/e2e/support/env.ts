@@ -24,6 +24,9 @@ export const E2E_USERS = {
   taskRetry: { email: "e2e-task-retry@example.com", name: "E2E Task Retry Owner" },
   timeEntries: { email: "e2e-time-entries@example.com", name: "E2E Time Entry Owner" },
   timeRetry: { email: "e2e-time-retry@example.com", name: "E2E Time Retry Owner" },
+  timerRecovery: { email: "e2e-timer-recovery@example.com", name: "E2E Timer Owner" },
+  timerRetry: { email: "e2e-timer-retry@example.com", name: "E2E Timer Retry Owner" },
+  timerZone: { email: "e2e-timer-zone@example.com", name: "E2E Timer Zone Owner" },
   /** The no-JavaScript tests submit this email. The server must not create an account for it. */
   noScript: { email: "e2e-no-script@example.com", name: "E2E No Script User" },
 } as const;

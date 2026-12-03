@@ -106,9 +106,11 @@ model Workspace {
   createdAt DateTime      @default(now()) @db.Timestamptz(3)
   updatedAt DateTime      @updatedAt @db.Timestamptz(3)
 
-  owner    User              @relation(fields: [ownerId], references: [id], onDelete: Restrict)
-  members  WorkspaceMember[]
-  projects Project[]
+  owner         User                  @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  members       WorkspaceMember[]
+  projects      Project[]
+  projectTimer  ProjectTimer?
+  timerRequests ProjectTimerRequest[]
 
   @@index([ownerId])
 }
@@ -124,10 +126,11 @@ model Project {
   createdAt   DateTime  @default(now()) @db.Timestamptz(3)
   updatedAt   DateTime  @updatedAt @db.Timestamptz(3)
 
-  workspace   Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  workspace   Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   rates       ProjectRate[]
   tasks       Task[]
   timeEntries TimeEntry[]
+  timers      ProjectTimer[]
 
   @@unique([workspaceId, id])
   @@unique([workspaceId, creationKey])
@@ -170,7 +173,7 @@ model Task {
   @@index([workspaceId, projectId, id])
 }
 
-/// One completed manual interval in a project.
+/// One completed interval in a project.
 model TimeEntry {
   id          String   @id @default(uuid(7)) @db.Uuid
   workspaceId String   @db.Uuid
@@ -187,6 +190,47 @@ model TimeEntry {
   @@unique([workspaceId, projectId, creationKey])
   @@index([workspaceId, projectId, startsAt, id])
   @@index([workspaceId, endsAt])
+}
+
+/// One timer state per Personal workspace. Keep its revision when the timer is idle.
+model ProjectTimer {
+  workspaceId      String    @id @db.Uuid
+  projectId        String?   @db.Uuid
+  revision         Int
+  runningSince     DateTime? @db.Timestamptz(3)
+  lastTransitionAt DateTime? @db.Timestamptz(3)
+
+  workspace Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  project   Project?              @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: NoAction)
+  segments  ProjectTimerSegment[]
+
+  @@unique([workspaceId, projectId])
+}
+
+/// A positive interval closed by a pause and reserved until stop.
+model ProjectTimerSegment {
+  workspaceId String   @db.Uuid
+  projectId   String   @db.Uuid
+  startsAt    DateTime @db.Timestamptz(3)
+  endsAt      DateTime @db.Timestamptz(3)
+
+  timer ProjectTimer @relation(fields: [workspaceId, projectId], references: [workspaceId, projectId], onDelete: Cascade, onUpdate: Restrict)
+
+  @@id([workspaceId, startsAt])
+  @@index([workspaceId, projectId])
+}
+
+/// The input of a successful transition. This record identifies retries.
+model ProjectTimerRequest {
+  workspaceId   String  @db.Uuid
+  requestKey    String  @db.Uuid
+  inputRevision Int
+  action        String
+  projectId     String? @db.Uuid
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@id([workspaceId, requestKey])
 }
 
 /// Membership of one user in one workspace. The primary key prevents duplicate memberships.

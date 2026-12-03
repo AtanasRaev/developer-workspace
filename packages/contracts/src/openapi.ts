@@ -17,6 +17,7 @@ import {
   TimeEntryItem,
   UpdateTimeEntryInput,
 } from "./time-entries";
+import { TimerSnapshot, UpdateTimerInput } from "./timers";
 import {
   HealthResponse,
   ListWorkspacesQuery,
@@ -66,6 +67,8 @@ const components = {
   TimeEntryItem,
   TimeEntryEnvelope: dataEnvelope(TimeEntryItem),
   TimeEntryListEnvelope: listEnvelope(TimeEntryItem),
+  TimerSnapshot,
+  TimerEnvelope: dataEnvelope(TimerSnapshot),
 } as const;
 
 const writeSchemas = {
@@ -76,6 +79,7 @@ const writeSchemas = {
   UpdateTaskInput,
   CreateTimeEntryInput,
   UpdateTimeEntryInput,
+  UpdateTimerInput,
 };
 
 type ComponentName = keyof typeof components | keyof typeof writeSchemas;
@@ -222,7 +226,7 @@ const TIME_ENTRY_ERRORS = {
 };
 
 const timeOverlapDescription =
-  "An overlap has the detail code `overlap` and contains no data about the other entry.";
+  "An overlap has the detail code `overlap` for a completed entry or `timer_overlap` for an unfinished timer.";
 
 const writeBody = (schema: keyof typeof writeSchemas, maxBodyBytes = 4096) => ({
   required: true,
@@ -353,7 +357,9 @@ export function buildOpenApiDocument() {
           requestBody: writeBody("UpdateProjectInput"),
           responses: {
             "200": successResponse("The project.", "ProjectEnvelope"),
-            "409": errorResponse("The revision is stale or the project is archived."),
+            "409": errorResponse(
+              "The revision is stale, the project is archived, or it has an unfinished timer.",
+            ),
             ...PROJECT_ERRORS,
           },
         },
@@ -469,7 +475,7 @@ export function buildOpenApiDocument() {
         },
         patch: {
           operationId: "updateTimeEntry",
-          summary: "Correct a manual time entry in an active project.",
+          summary: "Correct a completed time entry in an active project.",
           security: SESSION_SECURITY,
           parameters: [workspaceIdParameter, projectIdParameter, entryIdParameter, originParameter],
           requestBody: writeBody("UpdateTimeEntryInput"),
@@ -479,6 +485,32 @@ export function buildOpenApiDocument() {
               `The revision is stale, the project is archived, or the interval overlaps. ${timeOverlapDescription}`,
             ),
             ...TIME_ENTRY_ERRORS,
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/timer": {
+        get: {
+          operationId: "getProjectTimer",
+          summary: "Read the current timer for the Personal workspace.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter],
+          responses: {
+            "200": successResponse("The current timer state.", "TimerEnvelope"),
+            ...PROJECT_ERRORS,
+          },
+        },
+        patch: {
+          operationId: "updateProjectTimer",
+          summary: "Start, pause, resume, or stop the workspace timer.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, originParameter],
+          requestBody: writeBody("UpdateTimerInput"),
+          responses: {
+            "200": successResponse("The current timer state.", "TimerEnvelope"),
+            "409": errorResponse(
+              "The request conflicts with the current timer, a prior request, or saved time.",
+            ),
+            ...PROJECT_ERRORS,
           },
         },
       },

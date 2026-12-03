@@ -42,7 +42,7 @@ function readMutationResult(
   return { id: id.parse(data.id), revision: revision.parse(data.revision) };
 }
 
-async function readIssueCode(response: Response): Promise<string | undefined> {
+export async function readIssueCode(response: Response): Promise<string | undefined> {
   try {
     const body: unknown = await response.json();
     if (typeof body !== "object" || body === null || !("error" in body)) return;

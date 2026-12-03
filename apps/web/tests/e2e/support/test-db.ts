@@ -95,3 +95,20 @@ export function setE2eTimeZone(email: string, timeZone: string): Promise<void> {
     if (result.rowCount !== 1) throw new Error("E2E: expected one set of user preferences.");
   });
 }
+
+/** Adds earlier work to the paused timer of the synthetic time-zone test user. */
+export function addE2eTimerInterval(startsAt: string, endsAt: string): Promise<void> {
+  return withTestDatabase(async (client) => {
+    const result = await client.query(
+      `INSERT INTO "ProjectTimerSegment" ("workspaceId", "projectId", "startsAt", "endsAt")
+       SELECT timer."workspaceId", timer."projectId", $2, $3
+       FROM "ProjectTimer" timer
+       JOIN "Workspace" workspace ON workspace."id" = timer."workspaceId"
+       JOIN "User" owner ON owner."id" = workspace."ownerId"
+       WHERE owner."email" = $1 AND workspace."type" = 'PERSONAL'
+         AND timer."projectId" IS NOT NULL AND timer."runningSince" IS NULL`,
+      [E2E_USERS.timerZone.email, startsAt, endsAt],
+    );
+    if (result.rowCount !== 1) throw new Error("E2E: expected one paused timer.");
+  });
+}

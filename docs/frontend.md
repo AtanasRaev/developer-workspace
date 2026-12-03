@@ -40,6 +40,13 @@ This document describes the web user interface of `apps/web`. The security rules
 - If a request does not confirm creation, retry from the open form. If creation conflicts, reload the list and check the entries. If a correction is stale, reload the entry before you edit it again. If the interval overlaps an existing entry, change its start or end.
 - Entries in archived projects are read-only.
 
+## Project timers (Implemented, v0.1 fourth slice)
+
+- Open **Time** from a project. Select **Start timer** to start work on that project. Use **Pause timer** and **Resume timer** to record separate intervals. The timer shows its project and elapsed work.
+- Select **Stop timer** to finish. The Time list shows each completed interval. Open an interval to correct it.
+- If another project's timer is unfinished, open its Time page from the timer panel or stop it from the current panel. A paused timer also blocks a new timer.
+- Closing the browser or signing out keeps a running timer active. Open **Time** again to read the saved state. If the server does not confirm a change, select **Retry timer change** or **Reload timer**.
+
 ## Data access (Implemented, v0.0.5)
 
 - Server components call the module functions directly: `getMe` (`src/modules/identity/me.ts`) and `listWorkspacesForUser` (`src/modules/workspaces/queries.ts`). The `/api/v1` routes use the same functions. Thus the user interface does not duplicate business logic (`AGENTS.md`: "Do not duplicate business logic between clients").

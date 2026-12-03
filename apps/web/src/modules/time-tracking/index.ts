@@ -8,12 +8,13 @@ import {
   type UpdateTimeEntryInput,
 } from "@devws/contracts";
 import { MAX_TIME_ENTRY_REVISION } from "@devws/contracts/time-entry-values";
-import { Prisma } from "@/generated/prisma/client";
+import type { Prisma } from "@/generated/prisma/client";
 import { decodeCursor, encodeCursor } from "@/lib/api/cursor";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
 import { isUniqueViolation } from "@/lib/prisma-errors";
 import { type Principal, requirePersonalWorkspaceOwner } from "@/modules/workspaces/authorization";
+import { lockTimeProject, lockWorkspaceForTimeWrite, timeWriteTransaction } from "./locks";
 
 type ProjectScope = { workspaceId: string; projectId: string };
 type EntryKey = ProjectScope & { id: string };
@@ -66,20 +67,8 @@ async function lockTimeEntryScope(
   transaction: Prisma.TransactionClient,
   { workspaceId, projectId }: ProjectScope,
 ) {
-  // Every time entry write must take this lock before its separate overlap query.
-  const [workspace] = await transaction.$queryRaw<{ id: string }[]>`
-    SELECT "id" FROM "Workspace" WHERE "id" = ${workspaceId}::uuid FOR NO KEY UPDATE
-  `;
-  if (!workspace) throw new ApiError("WORKSPACE_NOT_FOUND");
-  // The project lock makes the archived state stable through commit.
-  const [project] = await transaction.$queryRaw<{ archivedAt: Date | null }[]>`
-    SELECT "archivedAt"
-    FROM "Project"
-    WHERE "workspaceId" = ${workspaceId}::uuid AND "id" = ${projectId}::uuid
-    FOR SHARE
-  `;
-  if (!project) throw new ApiError("NOT_FOUND");
-  return project;
+  await lockWorkspaceForTimeWrite(transaction, workspaceId);
+  return lockTimeProject(transaction, workspaceId, projectId);
 }
 
 async function checkInterval(
@@ -107,6 +96,15 @@ async function checkInterval(
     select: { id: true },
   });
   if (overlap) throw new ApiError("CONFLICT", { details: [{ path: [], code: "overlap" }] });
+
+  const [timer] = await transaction.$queryRaw<{ overlap: boolean }[]>`
+    SELECT "time_entry_overlaps_project_timer"(
+      ${workspaceId}::uuid, ${startsAt.toISOString()}::timestamptz, ${endsAt.toISOString()}::timestamptz
+    ) AS "overlap"
+  `;
+  if (timer?.overlap) {
+    throw new ApiError("CONFLICT", { details: [{ path: [], code: "timer_overlap" }] });
+  }
 }
 
 async function findEntry(db: Pick<Prisma.TransactionClient, "timeEntry">, key: EntryKey) {
@@ -171,8 +169,6 @@ export async function getTimeEntry(
   return toEntryItem(await findEntry(getDb(), entryKey(scope, id)));
 }
 
-const transactionOptions = { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted };
-
 export async function createTimeEntry(
   principal: Principal,
   requestedWorkspaceId: string,
@@ -197,7 +193,7 @@ export async function createTimeEntry(
         select: entryFields,
       });
       return toEntryItem(row);
-    }, transactionOptions);
+    }, timeWriteTransaction);
   } catch (error) {
     if (isUniqueViolation(error, "TimeEntry_workspaceId_projectId_creationKey_key")) {
       throw new ApiError("CONFLICT");
@@ -237,5 +233,5 @@ export async function updateTimeEntry(
     });
     if (!updated) throw new ApiError("CONFLICT");
     return toEntryItem(updated);
-  }, transactionOptions);
+  }, timeWriteTransaction);
 }

@@ -23,18 +23,28 @@ const SCHEMA = `fresh_migration_${randomBytes(6).toString("hex")}`;
 const UPGRADE_SCHEMA = `upgrade_migration_${randomBytes(6).toString("hex")}`;
 const BASELINE_MIGRATIONS = ["20261130170000_init", "20261130200000_auth"];
 const PROJECTS_BASELINE_MIGRATIONS = [...BASELINE_MIGRATIONS, "20261202120000_projects"];
+const TASKS_BASELINE_MIGRATIONS = [...PROJECTS_BASELINE_MIGRATIONS, "20261202130000_tasks"];
 const PROJECT_UPGRADES = [
   {
     slice: "Projects",
     schema: `projects_upgrade_migration_${randomBytes(6).toString("hex")}`,
     migrations: PROJECTS_BASELINE_MIGRATIONS,
     preserveTasks: false,
+    preserveTimeEntries: false,
   },
   {
     slice: "Tasks",
     schema: `tasks_upgrade_migration_${randomBytes(6).toString("hex")}`,
-    migrations: [...PROJECTS_BASELINE_MIGRATIONS, "20261202130000_tasks"],
+    migrations: TASKS_BASELINE_MIGRATIONS,
     preserveTasks: true,
+    preserveTimeEntries: false,
+  },
+  {
+    slice: "Manual Time",
+    schema: `manual_time_upgrade_${randomBytes(6).toString("hex")}`,
+    migrations: [...TASKS_BASELINE_MIGRATIONS, "20261202220000_manual_time"],
+    preserveTasks: true,
+    preserveTimeEntries: true,
   },
 ];
 
@@ -147,6 +157,9 @@ describe("fresh migration", () => {
           "Account",
           "Project",
           "ProjectRate",
+          "ProjectTimer",
+          "ProjectTimerRequest",
+          "ProjectTimerSegment",
           "RateLimit",
           "Session",
           "Task",
@@ -183,6 +196,20 @@ describe("fresh migration", () => {
         "TimeEntry_revision_check",
         "TimeEntry_whole_seconds_check",
         "TimeEntry_workspaceId_projectId_fkey",
+      ]);
+
+      const guards = await db.$queryRaw<{ table_name: string; function_volatility: string }[]>`
+        SELECT t.relname AS table_name, p.provolatile::text AS function_volatility
+        FROM pg_trigger g
+        JOIN pg_class t ON t.oid = g.tgrelid
+        JOIN pg_namespace n ON n.oid = t.relnamespace
+        JOIN pg_proc p ON p.oid = g.tgfoid
+        WHERE n.nspname = ${SCHEMA} AND NOT g.tgisinternal AND g.tgenabled = 'O'
+          AND t.relname IN ('Project', 'TimeEntry')
+        ORDER BY t.relname`;
+      expect(guards).toEqual([
+        { table_name: "Project", function_volatility: "v" },
+        { table_name: "TimeEntry", function_volatility: "v" },
       ]);
     },
   );
@@ -257,150 +284,172 @@ describe("v0.0.7 migration upgrade", () => {
 });
 
 describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) => {
-  const { schema, migrations, preserveTasks } = fixture;
-  it(
-    "keeps the existing synthetic identity, active and archived projects, rate history, and tasks",
-    { timeout: 360_000 },
-    async () => {
-      await assertTestDatabase();
-      await db.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`);
-      const directory = await mkdtemp(join(tmpdir(), "devws-project-upgrade-"));
-      const client = new PrismaClient({
-        adapter: new PrismaPg(poolConfig(process.env.TEST_DATABASE_URL!), { schema }),
-      });
-      try {
-        const [target] = await client.$queryRaw<
-          { name: string }[]
-        >`SELECT current_database() AS name`;
-        assertConnectedToTestDatabase(target?.name ?? "");
-        await deployBaseline(schema, directory, migrations);
+  const { schema, migrations, preserveTasks, preserveTimeEntries } = fixture;
+  it("keeps the existing synthetic identity and project data", { timeout: 360_000 }, async () => {
+    await assertTestDatabase();
+    await db.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`);
+    const directory = await mkdtemp(join(tmpdir(), "devws-project-upgrade-"));
+    const client = new PrismaClient({
+      adapter: new PrismaPg(poolConfig(process.env.TEST_DATABASE_URL!), { schema }),
+    });
+    try {
+      const [target] = await client.$queryRaw<
+        { name: string }[]
+      >`SELECT current_database() AS name`;
+      assertConnectedToTestDatabase(target?.name ?? "");
+      await deployBaseline(schema, directory, migrations);
 
-        const email = "project-migration-owner@example.com";
-        const auth = createAuth({ ...getAuthEnv(), SIGNUP_ALLOWED_EMAILS: email }, client);
-        const credentials = { email, password: PASSWORD };
-        const signUp = await authRequest("/sign-up/email", {
-          auth,
-          body: { ...credentials, name: "Projects Migration Owner" },
+      const email = "project-migration-owner@example.com";
+      const auth = createAuth({ ...getAuthEnv(), SIGNUP_ALLOWED_EMAILS: email }, client);
+      const credentials = { email, password: PASSWORD };
+      const signUp = await authRequest("/sign-up/email", {
+        auth,
+        body: { ...credentials, name: "Projects Migration Owner" },
+      });
+      expect(signUp.status).toBe(200);
+      const user = await client.user.findUniqueOrThrow({
+        where: { email },
+        include: { ownedWorkspaces: true },
+      });
+      const workspaceId = user.ownedWorkspaces[0]!.id;
+      await client.userPreferences.update({
+        where: { userId: user.id },
+        data: { currency: "GBP", timezone: "Europe/Sofia" },
+      });
+      const active = await client.project.create({
+        data: { workspaceId, name: "Active fixture", creationKey: randomUUID(), revision: 2 },
+      });
+      const archived = await client.project.create({
+        data: {
+          workspaceId,
+          name: "Archived fixture",
+          creationKey: randomUUID(),
+          revision: 3,
+          archivedAt: new Date("2026-03-01T00:00:00Z"),
+        },
+      });
+      for (const project of [active, archived]) {
+        await client.projectRate.createMany({
+          data: [
+            {
+              workspaceId,
+              projectId: project.id,
+              revision: 1,
+              amount: "12.3456",
+              currency: "EUR",
+              effectiveAt: new Date("2026-01-01T00:00:00Z"),
+            },
+            {
+              workspaceId,
+              projectId: project.id,
+              revision: 2,
+              amount: "99.0000",
+              currency: "USD",
+              effectiveAt: new Date("2026-02-01T00:00:00Z"),
+            },
+          ],
         });
-        expect(signUp.status).toBe(200);
-        const user = await client.user.findUniqueOrThrow({
+      }
+      if (preserveTasks) {
+        await client.task.createMany({
+          data: [
+            {
+              workspaceId,
+              projectId: active.id,
+              creationKey: randomUUID(),
+              title: "Active fixture task",
+              description: "Keep both lines.\nKeep this text.",
+              type: "BUG",
+              priority: "HIGH",
+              status: "IN_PROGRESS",
+              revision: 1,
+            },
+            {
+              workspaceId,
+              projectId: archived.id,
+              creationKey: randomUUID(),
+              title: "Archived fixture task",
+              type: "FEATURE",
+              status: "DONE",
+              revision: 2,
+            },
+          ],
+        });
+      }
+      const readTasks = () =>
+        client.task.findMany({ where: { workspaceId }, orderBy: { id: "asc" } });
+      const tasksBefore = preserveTasks ? await readTasks() : [];
+      if (preserveTasks) expect(tasksBefore).toHaveLength(2);
+      if (preserveTimeEntries) {
+        await client.timeEntry.createMany({
+          data: [
+            {
+              workspaceId,
+              projectId: active.id,
+              creationKey: randomUUID(),
+              startsAt: new Date("2025-11-18T23:59:30Z"),
+              endsAt: new Date("2025-11-19T00:01:00Z"),
+              revision: 3,
+            },
+            {
+              workspaceId,
+              projectId: archived.id,
+              creationKey: randomUUID(),
+              startsAt: new Date("2025-11-22T09:00:00Z"),
+              endsAt: new Date("2025-11-22T11:30:45Z"),
+            },
+          ],
+        });
+      }
+      const readTimeEntries = () =>
+        client.timeEntry.findMany({ where: { workspaceId }, orderBy: { id: "asc" } });
+      const timeEntriesBefore = preserveTimeEntries ? await readTimeEntries() : [];
+      if (preserveTimeEntries) expect(timeEntriesBefore).toHaveLength(2);
+      const snapshot = () =>
+        client.user.findUniqueOrThrow({
           where: { email },
-          include: { ownedWorkspaces: true },
-        });
-        const workspaceId = user.ownedWorkspaces[0]!.id;
-        await client.userPreferences.update({
-          where: { userId: user.id },
-          data: { currency: "GBP", timezone: "Europe/Sofia" },
-        });
-        const active = await client.project.create({
-          data: { workspaceId, name: "Active fixture", creationKey: randomUUID(), revision: 2 },
-        });
-        const archived = await client.project.create({
-          data: {
-            workspaceId,
-            name: "Archived fixture",
-            creationKey: randomUUID(),
-            revision: 3,
-            archivedAt: new Date("2026-03-01T00:00:00Z"),
-          },
-        });
-        for (const project of [active, archived]) {
-          await client.projectRate.createMany({
-            data: [
-              {
-                workspaceId,
-                projectId: project.id,
-                revision: 1,
-                amount: "12.3456",
-                currency: "EUR",
-                effectiveAt: new Date("2026-01-01T00:00:00Z"),
-              },
-              {
-                workspaceId,
-                projectId: project.id,
-                revision: 2,
-                amount: "99.0000",
-                currency: "USD",
-                effectiveAt: new Date("2026-02-01T00:00:00Z"),
-              },
-            ],
-          });
-        }
-        if (preserveTasks) {
-          await client.task.createMany({
-            data: [
-              {
-                workspaceId,
-                projectId: active.id,
-                creationKey: randomUUID(),
-                title: "Active fixture task",
-                description: "Keep both lines.\nKeep this text.",
-                type: "BUG",
-                priority: "HIGH",
-                status: "IN_PROGRESS",
-                revision: 1,
-              },
-              {
-                workspaceId,
-                projectId: archived.id,
-                creationKey: randomUUID(),
-                title: "Archived fixture task",
-                type: "FEATURE",
-                status: "DONE",
-                revision: 2,
-              },
-            ],
-          });
-        }
-        const readTasks = () =>
-          client.task.findMany({ where: { workspaceId }, orderBy: { id: "asc" } });
-        const tasksBefore = preserveTasks ? await readTasks() : [];
-        if (preserveTasks) expect(tasksBefore).toHaveLength(2);
-        const snapshot = () =>
-          client.user.findUniqueOrThrow({
-            where: { email },
-            include: {
-              accounts: { orderBy: { id: "asc" } },
-              memberships: { orderBy: { workspaceId: "asc" } },
-              preferences: true,
-              ownedWorkspaces: {
-                orderBy: { id: "asc" },
-                include: {
-                  projects: {
-                    orderBy: { id: "asc" },
-                    include: { rates: { orderBy: { revision: "asc" } } },
-                  },
+          include: {
+            accounts: { orderBy: { id: "asc" } },
+            memberships: { orderBy: { workspaceId: "asc" } },
+            preferences: true,
+            ownedWorkspaces: {
+              orderBy: { id: "asc" },
+              include: {
+                projects: {
+                  orderBy: { id: "asc" },
+                  include: { rates: { orderBy: { revision: "asc" } } },
                 },
               },
             },
-          });
-        const before = await snapshot();
-        expect(before.accounts).toHaveLength(1);
-        expect(before.ownedWorkspaces).toMatchObject([{ id: workspaceId, type: "PERSONAL" }]);
-        expect(before.memberships).toMatchObject([{ workspaceId, role: "OWNER" }]);
-        expect(before.preferences).toMatchObject({ currency: "GBP", timezone: "Europe/Sofia" });
-        expect(before.ownedWorkspaces[0]!.projects).toHaveLength(2);
-        for (const project of before.ownedWorkspaces[0]!.projects)
-          expect(project.rates).toHaveLength(2);
+          },
+        });
+      const before = await snapshot();
+      expect(before.accounts).toHaveLength(1);
+      expect(before.ownedWorkspaces).toMatchObject([{ id: workspaceId, type: "PERSONAL" }]);
+      expect(before.memberships).toMatchObject([{ workspaceId, role: "OWNER" }]);
+      expect(before.preferences).toMatchObject({ currency: "GBP", timezone: "Europe/Sofia" });
+      expect(before.ownedWorkspaces[0]!.projects).toHaveLength(2);
+      for (const project of before.ownedWorkspaces[0]!.projects)
+        expect(project.rates).toHaveLength(2);
 
-        await deployMigrations(schema);
-        expect(await appliedMigrations(schema)).toEqual(MIGRATIONS);
-        expect(await snapshot()).toEqual(before);
-        expect(await readTasks()).toEqual(tasksBefore);
-        expect(await client.timeEntry.count()).toBe(0);
+      await deployMigrations(schema);
+      expect(await appliedMigrations(schema)).toEqual(MIGRATIONS);
+      expect(await snapshot()).toEqual(before);
+      expect(await readTasks()).toEqual(tasksBefore);
+      expect(await readTimeEntries()).toEqual(timeEntriesBefore);
 
-        const signIn = await authRequest("/sign-in/email", { auth, body: credentials });
-        expect(signIn.status).toBe(200);
-        expect(sessionCookie(signIn)).toBeDefined();
-        expect(await snapshot()).toEqual(before);
-        expect(await readTasks()).toEqual(tasksBefore);
+      const signIn = await authRequest("/sign-in/email", { auth, body: credentials });
+      expect(signIn.status).toBe(200);
+      expect(sessionCookie(signIn)).toBeDefined();
+      expect(await snapshot()).toEqual(before);
+      expect(await readTasks()).toEqual(tasksBefore);
+      expect(await readTimeEntries()).toEqual(timeEntriesBefore);
+    } finally {
+      try {
+        await client.$disconnect();
       } finally {
-        try {
-          await client.$disconnect();
-        } finally {
-          await rm(directory, { recursive: true, force: true });
-        }
+        await rm(directory, { recursive: true, force: true });
       }
-    },
-  );
+    }
+  });
 });

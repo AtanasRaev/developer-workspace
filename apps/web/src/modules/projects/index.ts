@@ -16,6 +16,7 @@ import { decodeCursor, encodeCursor } from "@/lib/api/cursor";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
 import { isUniqueViolation } from "@/lib/prisma-errors";
+import { lockWorkspaceForTimeWrite, timeWriteTransaction } from "@/modules/time-tracking/locks";
 import {
   type Principal,
   requirePersonalWorkspaceOwner as requireProjectAccess,
@@ -196,10 +197,28 @@ export async function updateProject(
   const { workspaceId } = await requireProjectAccess(principal, requestedWorkspaceId);
   const db = getDb();
   const key = projectKey(workspaceId, projectId);
-  const project = await editableProject(db, key, input.revision);
-  const change = "name" in input ? { name: input.name } : { archivedAt: new Date() };
-  if ("name" in input && input.name === project.name) return toProjectItem(project);
-  return toProjectItem(await advanceRevision(db, key, input.revision, change));
+  if ("name" in input) {
+    const project = await editableProject(db, key, input.revision);
+    return toProjectItem(
+      input.name === project.name
+        ? project
+        : await advanceRevision(db, key, input.revision, { name: input.name }),
+    );
+  }
+  return db.$transaction(async (transaction) => {
+    await lockWorkspaceForTimeWrite(transaction, workspaceId);
+    await editableProject(transaction, key, input.revision);
+    const timer = await transaction.projectTimer.findUnique({
+      where: { workspaceId, projectId: key.id },
+      select: { workspaceId: true },
+    });
+    if (timer) {
+      throw new ApiError("CONFLICT", { details: [{ path: [], code: "timer_unfinished" }] });
+    }
+    return toProjectItem(
+      await advanceRevision(transaction, key, input.revision, { archivedAt: new Date() }),
+    );
+  }, timeWriteTransaction);
 }
 
 export async function setProjectRate(

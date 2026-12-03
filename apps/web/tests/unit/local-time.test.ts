@@ -5,6 +5,7 @@ import {
   resolveLocalTime,
   selectTimeInstant,
   timeFieldFromInstant,
+  timerElapsedSeconds,
   toLocalTime,
 } from "@/components/app/time-entries/local-time";
 
@@ -103,4 +104,24 @@ it("keeps whole seconds in display durations", () => {
   expect(formatDuration(1)).toBe("1 s");
   expect(formatDuration(60)).toBe("1 min");
   expect(formatDuration(3671)).toBe("1 h 1 min 11 s");
+});
+
+it("keeps the open interval at zero until a reversed clock catches up", () => {
+  const sample = {
+    recordedSeconds: 30,
+    serverNow: "2026-12-03T12:00:00.500Z",
+    runningSince: "2026-12-03T12:00:10Z",
+  };
+  expect(timerElapsedSeconds(sample, 5000)).toBe(30);
+  expect(timerElapsedSeconds(sample, 10_400)).toBe(30);
+  expect(timerElapsedSeconds(sample, 10_500)).toBe(31);
+});
+
+it("does not add the browser tick while the timer is paused", () => {
+  const sample = {
+    recordedSeconds: 30,
+    serverNow: "2026-12-03T12:00:00.500Z",
+    runningSince: null,
+  };
+  expect(timerElapsedSeconds(sample, 3000)).toBe(30);
 });

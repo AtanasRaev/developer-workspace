@@ -85,7 +85,18 @@ export function EditProjectForms({
     if (disabled) return;
     setEdit("archive");
     setUnchanged(false);
-    void submit("PATCH", apiPath, { revision, archive: true }, conflictMessage, afterSave);
+    void submit(
+      "PATCH",
+      apiPath,
+      { revision, archive: true },
+      conflictMessage,
+      afterSave,
+      (status, code) => {
+        if (status === 409 && code === "timer_unfinished") {
+          return "Stop this project's timer in Time before you archive the project.";
+        }
+      },
+    );
   }
 
   return (

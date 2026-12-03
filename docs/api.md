@@ -105,6 +105,15 @@ Each route starts with `/api/v1/workspaces/{id}/projects/{projectId}/time-entrie
 - The API returns `400 VALIDATION_ERROR` for an end in the future or at or before the start. The API returns `409 CONFLICT` with detail code `overlap` for an interval that overlaps an entry in the same workspace. Adjacent intervals are valid.
 - A repeated creation key in the same project, a stale revision, or a write to an archived project gives `409 CONFLICT`. Use the same key if you retry an unconfirmed create request. Read the list after a create conflict. Read the current entry after a stale correction. A correction with the current revision and the same instants leaves the revision unchanged.
 
+## Project timer route (Implemented, v0.1 fourth slice)
+
+Use `/api/v1/workspaces/{id}/timer`. Only the actual Personal workspace owner with `OWNER` membership has access.
+
+- `GET` returns the revision, state, project ID and name, running start instant, closed work in seconds, and a database time sample. The idle response has no project or running instant. The paused response has no running instant.
+- `PATCH` requires `action`, `revision`, and `requestKey`. Send `projectId` only with `start`. The available actions are `start`, `pause`, `resume`, and `stop`. The API returns the current state after a successful change or an exact replay of a successful request.
+- Send the same body if the first response is lost. For a new change, send a new request key and the last read revision. After a conflict, read the current state. The API returns `409 CONFLICT` for stale revisions, illegal transitions, request key reuse with different input, overlaps, archived projects, or a clock that moved back during an unfinished timer.
+- Manual creation and correction return detail code `timer_overlap` when an unfinished timer reserves the interval. An archive request returns `timer_unfinished` if that project has an unfinished timer.
+
 ## Envelopes (Implemented, v0.0.4)
 
 Success:
