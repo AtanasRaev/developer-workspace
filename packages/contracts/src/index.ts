@@ -4,4 +4,5 @@ export * from "./projects";
 export * from "./tasks";
 export * from "./time-entries";
 export * from "./timers";
+export * from "./time-summary";
 export { buildOpenApiDocument } from "./openapi";

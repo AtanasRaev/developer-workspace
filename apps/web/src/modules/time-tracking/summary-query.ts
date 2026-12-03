@@ -1,0 +1,132 @@
+import "server-only";
+import { Prisma } from "@/generated/prisma/client";
+
+type DateSpans = ReadonlyArray<{ ranges: ReadonlyArray<{ start: Date; end: Date }> }>;
+
+export interface SummaryQueryRow {
+  totals: { day: number; seconds: number }[];
+  projectCursorValid: boolean;
+  entryCursorValid: boolean;
+  projects: {
+    projectId: string;
+    projectName: string;
+    projectArchived: boolean;
+    weekSeconds: number;
+    daySeconds: number;
+  }[];
+  entries: {
+    id: string;
+    projectId: string;
+    projectName: string;
+    projectArchived: boolean;
+    startsAt: string;
+    endsAt: string;
+    durationSeconds: number;
+    contributionSeconds: number;
+  }[];
+}
+
+export function timeSummarySql(
+  workspaceId: string,
+  days: DateSpans,
+  selectedDay: number,
+  limit: number,
+  projectCursorId: string | null,
+  entryCursorId: string | null,
+): Prisma.Sql {
+  const values = days.flatMap(({ ranges }, day) =>
+    ranges.map(({ start, end }) => {
+      // Use epoch seconds so PostgreSQL accepts UTC bounds outside years 1 through 9999.
+      return Prisma.sql`(
+        ${day}::integer,
+        to_timestamp(${start.getTime() / 1000}::double precision),
+        to_timestamp(${end.getTime() / 1000}::double precision)
+      )`;
+    }),
+  );
+
+  return Prisma.sql`
+    WITH day_spans (day, first_instant, after_last_instant) AS (VALUES ${Prisma.join(values)}),
+    contributions AS MATERIALIZED (
+      SELECT span.day, entry."id", entry."projectId", entry."startsAt", entry."endsAt",
+             EXTRACT(EPOCH FROM LEAST(entry."endsAt", span.after_last_instant)
+                              - GREATEST(entry."startsAt", span.first_instant))::integer AS seconds
+      FROM day_spans span
+      CROSS JOIN LATERAL (
+        SELECT e."id", e."projectId", e."startsAt", e."endsAt"
+        FROM "TimeEntry" e
+        WHERE e."workspaceId" = ${workspaceId}::uuid
+          AND e."endsAt" > span.first_instant
+          AND e."endsAt" <= span.after_last_instant
+        UNION ALL
+        -- Saved intervals do not overlap within a workspace. Only the first later-ending
+        -- entry can cross the end of this span, so this seek also handles very long entries.
+        SELECT next_entry."id", next_entry."projectId", next_entry."startsAt", next_entry."endsAt"
+        FROM (
+          SELECT e."id", e."projectId", e."startsAt", e."endsAt"
+          FROM "TimeEntry" e
+          WHERE e."workspaceId" = ${workspaceId}::uuid AND e."endsAt" > span.after_last_instant
+          ORDER BY e."endsAt"
+          LIMIT 1
+        ) next_entry
+        WHERE next_entry."startsAt" < span.after_last_instant
+      ) entry
+    ),
+    daily_totals AS (
+      SELECT day, SUM(seconds)::integer AS seconds FROM contributions GROUP BY day
+    ),
+    project_totals AS (
+      SELECT "projectId", SUM(seconds)::integer AS "weekSeconds",
+             COALESCE(SUM(seconds) FILTER (WHERE day = ${selectedDay}::integer), 0)::integer
+               AS "daySeconds"
+      FROM contributions GROUP BY "projectId"
+    ),
+    project_page AS (
+      SELECT totals.*, project."name" AS "projectName",
+             project."archivedAt" IS NOT NULL AS "projectArchived"
+      FROM (
+        SELECT * FROM project_totals
+        WHERE ${projectCursorId}::uuid IS NULL OR "projectId" < ${projectCursorId}::uuid
+        ORDER BY "projectId" DESC
+        LIMIT ${limit + 1}
+      ) totals
+      JOIN "Project" project ON project."id" = totals."projectId"
+                            AND project."workspaceId" = ${workspaceId}::uuid
+    ),
+    entries_for_day AS (
+      SELECT "id", "projectId", "startsAt", "endsAt", SUM(seconds)::integer AS "contributionSeconds"
+      FROM contributions
+      WHERE day = ${selectedDay}::integer
+      GROUP BY "id", "projectId", "startsAt", "endsAt"
+    ),
+    entry_page AS (
+      SELECT e."id", e."projectId", e."contributionSeconds", e."endsAt" AS page_end,
+             project."name" AS "projectName", project."archivedAt" IS NOT NULL AS "projectArchived",
+             to_char(e."startsAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS "startsAt",
+             to_char(e."endsAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS "endsAt",
+             EXTRACT(EPOCH FROM e."endsAt" - e."startsAt")::bigint AS "durationSeconds"
+      FROM (
+        SELECT * FROM entries_for_day
+        WHERE ${entryCursorId}::uuid IS NULL OR ("endsAt", "id") < (
+          SELECT "endsAt", "id" FROM entries_for_day WHERE "id" = ${entryCursorId}::uuid
+        )
+        ORDER BY "endsAt" DESC, "id" DESC
+        LIMIT ${limit + 1}
+      ) e
+      JOIN "Project" project ON project."id" = e."projectId"
+                            AND project."workspaceId" = ${workspaceId}::uuid
+    )
+    SELECT
+      COALESCE((SELECT jsonb_agg(daily_totals) FROM daily_totals), '[]'::jsonb) AS totals,
+      (${projectCursorId}::uuid IS NULL OR EXISTS (
+        SELECT 1 FROM project_totals WHERE "projectId" = ${projectCursorId}::uuid
+      )) AS "projectCursorValid",
+      (${entryCursorId}::uuid IS NULL OR EXISTS (
+        SELECT 1 FROM entries_for_day WHERE "id" = ${entryCursorId}::uuid
+      )) AS "entryCursorValid",
+      COALESCE((SELECT jsonb_agg(project_page ORDER BY "projectId" DESC)
+                FROM project_page), '[]'::jsonb) AS projects,
+      COALESCE((SELECT jsonb_agg(to_jsonb(entry_page) - 'page_end' ORDER BY page_end DESC, "id" DESC)
+                FROM entry_page), '[]'::jsonb) AS entries
+  `;
+}

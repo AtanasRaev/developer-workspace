@@ -94,6 +94,7 @@ describe("buildOpenApiDocument", () => {
     "/api/v1/workspaces/{id}/projects/{projectId}/time-entries": ["get", "post"],
     "/api/v1/workspaces/{id}/projects/{projectId}/time-entries/{entryId}": ["get", "patch"],
     "/api/v1/workspaces/{id}/timer": ["get", "patch"],
+    "/api/v1/workspaces/{id}/time-summary": ["get"],
   };
 
   it("is OpenAPI 3.1 with Personal workspace and foundation routes", () => {
@@ -259,6 +260,16 @@ describe("buildOpenApiDocument", () => {
       },
     });
     expect(patch.responses).toHaveProperty("409");
+  });
+
+  it("documents the calendar date and both Time summary cursors", () => {
+    const { get } = doc.paths["/api/v1/workspaces/{id}/time-summary"];
+    expect(get.responses["200"].content).toMatchObject({
+      "application/json": { schema: { $ref: "#/components/schemas/TimeSummaryEnvelope" } },
+    });
+    expect(
+      get.parameters.filter(({ in: location }) => location === "query").map(({ name }) => name),
+    ).toEqual(["date", "projectCursor", "entryCursor", "limit"]);
   });
 
   it("documents strict task write bodies, field limits, origin, and conflicts", () => {

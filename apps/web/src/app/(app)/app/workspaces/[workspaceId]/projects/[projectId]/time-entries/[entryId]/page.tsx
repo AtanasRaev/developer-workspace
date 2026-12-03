@@ -1,3 +1,4 @@
+import { TimeSummaryQuery } from "@devws/contracts";
 import type { Metadata } from "next";
 import Link from "next/link";
 import {
@@ -16,11 +17,16 @@ export const metadata: Metadata = { title: "Time entry · Developer Workspace" }
 
 interface TimeEntryPageProps {
   params: Promise<{ workspaceId: string; projectId: string; entryId: string }>;
+  searchParams: Promise<{ overviewDate?: string | string[] }>;
 }
 
-export default async function TimeEntryPage({ params }: TimeEntryPageProps) {
+export default async function TimeEntryPage({ params, searchParams }: TimeEntryPageProps) {
   const principal = await requirePageSession();
-  const { workspaceId, projectId, entryId } = await params;
+  const [{ workspaceId, projectId, entryId }, { overviewDate }] = await Promise.all([
+    params,
+    searchParams,
+  ]);
+  const returnDate = TimeSummaryQuery.shape.date.safeParse(overviewDate).data;
   const [project, entry, me] = await loadProjectPage(() =>
     Promise.all([
       getProject(principal, workspaceId, projectId),
@@ -36,9 +42,20 @@ export default async function TimeEntryPage({ params }: TimeEntryPageProps) {
 
   return (
     <main className="grid gap-6">
-      <Link href={listPath} className="w-fit text-sm underline underline-offset-4">
-        Back to time entries
-      </Link>
+      <nav aria-label="Time navigation" className="flex flex-wrap gap-3 text-sm">
+        <Link href={listPath} className="underline underline-offset-4">
+          Back to time entries
+        </Link>
+        {returnDate ? (
+          <Link
+            href={`/app/workspaces/${workspaceId}/time?${new URLSearchParams({ date: returnDate })}`}
+            prefetch={false}
+            className="underline underline-offset-4"
+          >
+            Back to time overview
+          </Link>
+        ) : null}
+      </nav>
       <header className="grid gap-1">
         <h1 className="text-2xl font-semibold tracking-tight">Time entry</h1>
         <p className="text-sm wrap-anywhere text-muted-foreground">{project.name}</p>

@@ -114,6 +114,15 @@ Use `/api/v1/workspaces/{id}/timer`. Only the actual Personal workspace owner wi
 - Send the same body if the first response is lost. For a new change, send a new request key and the last read revision. After a conflict, read the current state. The API returns `409 CONFLICT` for stale revisions, illegal transitions, request key reuse with different input, overlaps, archived projects, or a clock that moved back during an unfinished timer.
 - Manual creation and correction return detail code `timer_overlap` when an unfinished timer reserves the interval. An archive request returns `timer_unfinished` if that project has an unfinished timer.
 
+## Time summary route (Implemented, v0.1 fifth slice)
+
+Use `GET /api/v1/workspaces/{id}/time-summary`. Only the actual Personal workspace owner with `OWNER` membership has access.
+
+- Set `date` to select a local date and its Monday through Sunday week. The default is today in the owner's time zone. `timeZoneFallback: true` means that the reader used UTC because the saved time zone is unavailable.
+- The response contains seven daily totals, a week total, project totals for the week and selected date, and entries for the selected date. Each entry has its original start and end and the seconds counted for the selected date. Archived projects appear with `projectArchived: true`. Timer intervals count after the stop operation saves the entries.
+- Set `limit` to a number from 1 to 100. The default is 20 for each list. Use `projectCursor` for the value from `data.projects.nextCursor`. Use `entryCursor` for the value from `data.selectedDay.entries.nextCursor`. A null cursor marks the last page. The two cursors advance independently. All totals include every matching entry.
+- Use a project cursor for the same workspace, time zone, and week. Use an entry cursor for the same workspace, time zone, and date. A cursor that is outside its scope or refers to an entry that no longer contributes gives `400 VALIDATION_ERROR`. Reload the first page when that occurs.
+
 ## Envelopes (Implemented, v0.0.4)
 
 Success:

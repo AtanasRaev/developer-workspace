@@ -19,6 +19,7 @@ Developer Workspace is an open-source workspace for developers. It will connect 
 | Tasks in Projects                                                                            | Implemented (v0.1)   |
 | Manual time entries and corrections                                                          | Implemented (v0.1)   |
 | Project timers                                                                               | Implemented (v0.1)   |
+| Weekly time summaries and calendar                                                           | Implemented (v0.1)   |
 | Earnings                                                                                     | Planned (v0.1)       |
 
 The [roadmap](docs/roadmap.md) lists the remaining work for v0.1.
@@ -193,6 +194,7 @@ Other packages (for example `apps/cli`) are added when a version needs them.
 | [docs/tasks-slice.md](docs/tasks-slice.md)                   | Tasks in Projects                                                          |
 | [docs/manual-time-slice.md](docs/manual-time-slice.md)       | Manual time entries and corrections                                        |
 | [docs/project-timers-slice.md](docs/project-timers-slice.md) | Project timers                                                             |
+| [docs/time-summaries-slice.md](docs/time-summaries-slice.md) | Weekly time summaries and calendar                                         |
 | [docs/architecture.md](docs/architecture.md)                 | Modules, request flow, planned event model                                 |
 | [docs/database.md](docs/database.md)                         | Database setup, schema, conventions, test database guard                   |
 | [docs/api.md](docs/api.md)                                   | REST API conventions and routes                                            |

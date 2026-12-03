@@ -17,6 +17,7 @@ import {
   TimeEntryItem,
   UpdateTimeEntryInput,
 } from "./time-entries";
+import { TimeSummary, TimeSummaryQuery } from "./time-summary";
 import { TimerSnapshot, UpdateTimerInput } from "./timers";
 import {
   HealthResponse,
@@ -69,6 +70,8 @@ const components = {
   TimeEntryListEnvelope: listEnvelope(TimeEntryItem),
   TimerSnapshot,
   TimerEnvelope: dataEnvelope(TimerSnapshot),
+  TimeSummary,
+  TimeSummaryEnvelope: dataEnvelope(TimeSummary),
 } as const;
 
 const writeSchemas = {
@@ -159,14 +162,15 @@ const SESSION_COOKIE_SCHEME = "sessionCookie";
 const SESSION_SECURITY = [{ [SESSION_COOKIE_SCHEME]: [] }];
 
 const listQuery = ListWorkspacesQuery.shape;
+const limitParameter = {
+  name: "limit",
+  in: "query",
+  required: false,
+  description: "Page size from 1 to 100. The default is 20.",
+  schema: parameterSchema(listQuery.limit),
+};
 const listParameters = [
-  {
-    name: "limit",
-    in: "query",
-    required: false,
-    description: "Page size from 1 to 100. The default is 20.",
-    schema: parameterSchema(listQuery.limit),
-  },
+  limitParameter,
   {
     name: "cursor",
     in: "query",
@@ -511,6 +515,48 @@ export function buildOpenApiDocument() {
               "The request conflicts with the current timer, a prior request, or saved time.",
             ),
             ...PROJECT_ERRORS,
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/time-summary": {
+        get: {
+          operationId: "getTimeSummary",
+          summary: "Read a week of saved time for the Personal workspace.",
+          security: SESSION_SECURITY,
+          parameters: [
+            workspaceIdParameter,
+            {
+              name: "date",
+              in: "query",
+              required: false,
+              description:
+                "Local ISO calendar date from 0000-12-31 through +010000-01-01. The default is today in the owner's time zone.",
+              schema: parameterSchema(TimeSummaryQuery.shape.date),
+            },
+            {
+              name: "projectCursor",
+              in: "query",
+              required: false,
+              description: "Opaque cursor from `data.projects.nextCursor` for the same week.",
+              schema: parameterSchema(TimeSummaryQuery.shape.projectCursor),
+            },
+            {
+              name: "entryCursor",
+              in: "query",
+              required: false,
+              description:
+                "Opaque cursor from `data.selectedDay.entries.nextCursor` for the same date.",
+              schema: parameterSchema(TimeSummaryQuery.shape.entryCursor),
+            },
+            limitParameter,
+          ],
+          responses: {
+            "200": successResponse(
+              "Complete totals with one page from each list.",
+              "TimeSummaryEnvelope",
+            ),
+            ...PROJECT_ERRORS,
+            "404": errorResponse("The Personal workspace was not found."),
           },
         },
       },

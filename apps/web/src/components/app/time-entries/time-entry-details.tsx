@@ -10,7 +10,13 @@ function LocalDateTime({ instant, timeZone }: { instant: string; timeZone: strin
   );
 }
 
-export function TimeEntryDetails({ entry, timeZone }: { entry: TimeEntryItem; timeZone: string }) {
+export function TimeEntryDetails({
+  entry,
+  timeZone,
+}: {
+  entry: Pick<TimeEntryItem, "startsAt" | "endsAt" | "durationSeconds">;
+  timeZone: string;
+}) {
   return (
     <dl className="grid gap-3 text-sm sm:grid-cols-[1fr_1fr_auto]">
       <div className="min-w-0 wrap-anywhere">

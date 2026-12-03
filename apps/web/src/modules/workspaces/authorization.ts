@@ -115,7 +115,7 @@ const workspaceIdSchema = z.uuid();
 export async function requireWorkspaceMember(
   principal: Principal,
   workspaceId: string,
-  db: PrismaClient = getDb(),
+  db: Pick<PrismaClient, "workspaceMember"> = getDb(),
 ): Promise<WorkspaceAccess> {
   if (!workspaceIdSchema.safeParse(workspaceId).success) {
     throw new ApiError("WORKSPACE_NOT_FOUND");
@@ -138,7 +138,7 @@ export async function requireWorkspaceRole(
   principal: Principal,
   workspaceId: string,
   allowedRoles: readonly WorkspaceRole[],
-  db: PrismaClient = getDb(),
+  db: Pick<PrismaClient, "workspaceMember"> = getDb(),
 ): Promise<WorkspaceAccess> {
   const access = await requireWorkspaceMember(principal, workspaceId, db);
   if (!allowedRoles.includes(access.role)) {
@@ -151,7 +151,7 @@ export async function requireWorkspaceRole(
 export async function requirePersonalWorkspaceOwner(
   principal: Principal,
   requestedWorkspaceId: string,
-  db: PrismaClient = getDb(),
+  db: Pick<PrismaClient, "workspaceMember" | "workspace"> = getDb(),
 ): Promise<WorkspaceAccess> {
   const access = await requireWorkspaceRole(principal, requestedWorkspaceId, ["OWNER"], db);
   const workspace = await db.workspace.findFirst({

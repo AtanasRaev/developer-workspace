@@ -40,12 +40,21 @@ export default async function OverviewPage() {
                   Your role: <span className="font-medium">{ROLE_LABELS[workspace.role]}</span>
                 </p>
                 {workspace.type === "PERSONAL" && workspace.role === "OWNER" ? (
-                  <Link
-                    href={`/app/workspaces/${workspace.id}/projects`}
-                    className={buttonVariants({ variant: "outline" })}
-                  >
-                    Projects
-                  </Link>
+                  <div className="flex flex-wrap gap-2">
+                    <Link
+                      href={`/app/workspaces/${workspace.id}/projects`}
+                      className={buttonVariants({ variant: "outline" })}
+                    >
+                      Projects
+                    </Link>
+                    <Link
+                      href={`/app/workspaces/${workspace.id}/time`}
+                      prefetch={false}
+                      className={buttonVariants({ variant: "outline" })}
+                    >
+                      Time overview
+                    </Link>
+                  </div>
                 ) : null}
               </CardContent>
             </Card>

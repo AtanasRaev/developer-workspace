@@ -47,6 +47,12 @@ This document describes the web user interface of `apps/web`. The security rules
 - If another project's timer is unfinished, open its Time page from the timer panel or stop it from the current panel. A paused timer also blocks a new timer.
 - Closing the browser or signing out keeps a running timer active. Open **Time** again to read the saved state. If the server does not confirm a change, select **Retry timer change** or **Reload timer**.
 
+## Time summaries and calendar (Implemented, v0.1 fifth slice)
+
+- Open **Time overview** on the Personal workspace card. The calendar shows the current week in the owner's time zone and selects today.
+- Select a date in the week to see its saved entries. Use **Previous week**, **Next week**, **Today**, or **Go to date** to select a different week.
+- Open a saved entry to see its details or correct it. Select **Back to time overview** to return to the same date.
+
 ## Data access (Implemented, v0.0.5)
 
 - Server components call the module functions directly: `getMe` (`src/modules/identity/me.ts`) and `listWorkspacesForUser` (`src/modules/workspaces/queries.ts`). The `/api/v1` routes use the same functions. Thus the user interface does not duplicate business logic (`AGENTS.md`: "Do not duplicate business logic between clients").
