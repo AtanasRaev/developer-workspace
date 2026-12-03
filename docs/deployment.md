@@ -398,6 +398,16 @@ A reviewer must check each migration for these changes by hand, also when the ch
 - Migrations are forward-only. To undo a migration, make a new migration that reverses it, with the normal check.
 - The Neon Free plan has a restore window of up to 6 hours (https://neon.com/docs/introduction/plans). Use it only for data loss. A restore also removes the changes of the local development work, because both use `devws_dev`.
 
+### Project timer recovery (Implemented, v0.1 fourth slice)
+
+The Manual Time build can serve requests after `20261203120000_project_timers` is applied. The migration adds the timer tables and guards in one transaction. Its locks can delay writes while the migration runs. If a timer is unfinished, the guards reject manual entries and corrections that overlap its work. They also reject an archive of its project. The old build can return a generic server error for these requests. A rejected request leaves the existing data and timer state intact.
+
+If deployment fails after the migration, inspect the failed workflow step. Check which deployment the stable URL serves. If there is a generated URL, check which deployment it serves. Use read-only checks to inspect the timer tables and guards and the finished and rolled-back status in `_prisma_migrations`. Compare the applied checksum with the committed migration. If the migration finished, the checksum matches, and the objects are present, keep the expanded schema. Fix the deployment failure, then use the normal review, Verify, and deployment procedure. If the ledger has an unfinished failure, the checksum differs, or the database objects do not match the ledger, stop and ask the owner before you take recovery action.
+
+Before an application rollback, identify a compatible deployment by its ID and SHA. Check for unfinished timers with a read-only count of rows in `ProjectTimer` that have a project ID. When possible, have the owner decide whether to stop their timer in **Time** before rollback. Check the count again after the stable URL changes, because a timer can start during the change. Rollback keeps the expanded schema and all timer data. Running timers continue, and paused timers stay paused. The old build has no timer controls. If rollback must happen first, keep the guards in place. Follow the application recovery procedure above to restore a verified build with timer controls on the stable URL. After rollback or recovery, check the deployed SHA, deployment status, URL assignments, Vercel Authentication, and authorized health and readiness. After recovery, the owner can manage the timer in **Time**.
+
+Keep the timer migration in each forward fix. Keep the existing timer state, saved intervals, request receipts, and completed entries. Ask the owner before any destructive recovery.
+
 ## Definition of done, items 8 to 10 (Planned check after the external actions)
 
 The items are changed for the owner decision (private repository on GitHub Free). The plan text is in the plan file. The changed text is the reference for v0.0.7.
