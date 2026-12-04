@@ -60,6 +60,20 @@ const PROJECT_UPGRADES = [
     preserveTimeEntries: true,
     preserveTimers: true,
   },
+  {
+    slice: "Monthly Dashboard",
+    schema: `links_upgrade_${randomBytes(6).toString("hex")}`,
+    migrations: [
+      ...TASKS_BASELINE_MIGRATIONS,
+      "20261202220000_manual_time",
+      "20261203120000_project_timers",
+      "20261204120000_billable_earnings",
+    ],
+    preserveTasks: true,
+    preserveTimeEntries: true,
+    preserveTimers: true,
+    preservePrices: true,
+  },
 ];
 
 const MIGRATIONS = readdirSync("prisma/migrations", { withFileTypes: true })
@@ -172,12 +186,14 @@ describe("fresh migration", () => {
           "Account",
           "Project",
           "ProjectRate",
+          "ProjectRepositoryLink",
           "ProjectTimer",
           "ProjectTimerRequest",
           "ProjectTimerSegment",
           "RateLimit",
           "Session",
           "Task",
+          "TaskPullRequestLink",
           "TimeEntry",
           "TimeEntryPriceSegment",
           "User",
@@ -324,7 +340,8 @@ describe("v0.0.7 migration upgrade", () => {
 });
 
 describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) => {
-  const { schema, migrations, preserveTasks, preserveTimeEntries, preserveTimers } = fixture;
+  const { schema, migrations, preserveTasks, preserveTimeEntries, preserveTimers, preservePrices } =
+    fixture;
   it("keeps the existing synthetic identity and project data", { timeout: 360_000 }, async () => {
     await assertTestDatabase();
     await db.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`);
@@ -494,8 +511,34 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
         );
       }
       const timersBefore = preserveTimers ? await readTimers() : null;
+      const readBilling = () =>
+        client.timeEntry.findMany({
+          where: { workspaceId },
+          orderBy: { id: "asc" },
+          include: { priceSegments: true },
+        });
+      if (preservePrices) {
+        const saved = await client.timeEntry.findFirstOrThrow({
+          where: { workspaceId, projectId: active.id },
+        });
+        await client.$transaction(async (transaction) => {
+          await transaction.timeEntry.update({ where: { id: saved.id }, data: { billable: true } });
+          await transaction.timeEntryPriceSegment.create({
+            data: {
+              workspaceId,
+              entryId: saved.id,
+              startsAt: saved.startsAt,
+              endsAt: saved.endsAt,
+              currency: "EUR",
+              rateAmount: "12.3456",
+              rateRevision: 1,
+            },
+          });
+        });
+      }
       const timeEntriesBefore = preserveTimeEntries ? await readTimeEntries() : [];
       if (preserveTimeEntries) expect(timeEntriesBefore).toHaveLength(2);
+      const billingBefore = preservePrices ? await readBilling() : null;
       const snapshot = () =>
         client.user.findUniqueOrThrow({
           where: { email },
@@ -528,8 +571,9 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
       expect(await snapshot()).toEqual(before);
       expect(await readTasks()).toEqual(tasksBefore);
       expect(await readTimeEntries()).toEqual(timeEntriesBefore);
-      if (timersBefore) {
-        expect(await readTimers()).toEqual(timersBefore);
+      if (timersBefore) expect(await readTimers()).toEqual(timersBefore);
+      if (billingBefore) expect(await readBilling()).toEqual(billingBefore);
+      if (timersBefore && !preservePrices) {
         expect(await client.timeEntry.count({ where: { workspaceId, billable: null } })).toBe(2);
         expect(await client.timeEntryPriceSegment.count()).toBe(0);
         const saved = timeEntriesBefore.find((entry) => entry.projectId === active.id)!;
@@ -576,7 +620,9 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
       expect(sessionCookie(signIn)).toBeDefined();
       expect(await snapshot()).toEqual(before);
       expect(await readTasks()).toEqual(tasksBefore);
-      if (!preserveTimers) expect(await readTimeEntries()).toEqual(timeEntriesBefore);
+      if (!preserveTimers || preservePrices)
+        expect(await readTimeEntries()).toEqual(timeEntriesBefore);
+      if (billingBefore) expect(await readBilling()).toEqual(billingBefore);
     } finally {
       try {
         await client.$disconnect();

@@ -1,0 +1,370 @@
+"use client";
+
+import type { ManualLinkItem } from "@devws/contracts";
+import {
+  MANUAL_LINK_LABEL_MAX_LENGTH,
+  MANUAL_LINK_LIMIT,
+  MANUAL_LINK_URL_MAX_LENGTH,
+  ManualLinkId,
+  ManualLinkLabel,
+  ManualLinkRevision,
+  PullRequestLinkUrl,
+  RepositoryLinkUrl,
+} from "@devws/contracts/manual-link-values";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { MutationFeedback, SAVE_NO_SCRIPT, useResourceMutation } from "../resource-mutation";
+
+const COPY = {
+  repository: {
+    heading: "Repository links",
+    empty: "No repository links.",
+    hint: "Use https://github.com/OWNER/REPO.",
+    invalid: "Enter a valid GitHub repository URL.",
+  },
+  pullRequest: {
+    heading: "Pull requests",
+    empty: "No pull-request links.",
+    hint: "Use https://github.com/OWNER/REPO/pull/NUMBER.",
+    invalid: "Enter a valid GitHub pull-request URL.",
+  },
+};
+
+type Selection = { mode: "edit" | "remove"; link: ManualLinkItem };
+type CreateAttempt = { url: string; label: string | null; creationKey: string };
+
+export function ManualLinksSection({
+  kind,
+  links,
+  archived,
+  pagePath,
+  apiPath,
+}: {
+  kind: keyof typeof COPY;
+  links: ManualLinkItem[];
+  archived: boolean;
+  pagePath: string;
+  apiPath: string;
+}) {
+  const sectionId = useId();
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const attempt = useRef<CreateAttempt | null>(null);
+  const [selection, setSelection] = useState<Selection | null>(null);
+  const [invalidField, setInvalidField] = useState<"url" | "label">();
+  const [retryAdd, setRetryAdd] = useState(false);
+  const [notice, setNotice] = useState("");
+  const { issue, setIssue, pending, blocked, refresh, submit } = useResourceMutation(
+    ManualLinkId,
+    ManualLinkRevision,
+  );
+  const copy = COPY[kind];
+  const edit = selection?.mode === "edit" ? selection.link : undefined;
+  const remove = selection?.mode === "remove" ? selection.link : undefined;
+  const cannotSubmit = pending || blocked || (selection !== null && issue?.kind === "unknown");
+  const cannotSelect = cannotSubmit || selection !== null || retryAdd;
+  const alertId = `${sectionId}-alert`;
+  const hintId = `${sectionId}-hint`;
+
+  useEffect(() => {
+    if (edit) formRef.current?.querySelector<HTMLInputElement>('input[name="url"]')?.focus();
+    if (remove) cancelRef.current?.focus();
+  }, [edit, remove]);
+
+  function clearFields() {
+    attempt.current = null;
+    setRetryAdd(false);
+    setInvalidField(undefined);
+    formRef.current?.reset();
+  }
+
+  function reload() {
+    clearFields();
+    setSelection(null);
+    setNotice("");
+    headingRef.current?.focus();
+    refresh();
+  }
+
+  function complete(message: string) {
+    clearFields();
+    setSelection(null);
+    setNotice(message);
+    headingRef.current?.focus();
+    refresh();
+  }
+
+  function cancel() {
+    setIssue(null);
+    setInvalidField(undefined);
+    setSelection(null);
+    headingRef.current?.focus();
+  }
+
+  function select(mode: Selection["mode"], link: ManualLinkItem) {
+    setIssue(null);
+    setInvalidField(undefined);
+    setNotice("");
+    setSelection({ mode, link });
+  }
+
+  function describeIssue(_status: number, code: string | undefined) {
+    switch (code) {
+      case "link_duplicate":
+        setInvalidField("url");
+        return "This URL is already saved here.";
+      case "link_archived":
+        return { kind: "conflict" as const, message: "The project is archived. Reload links." };
+      case "link_limit":
+        return {
+          kind: "conflict" as const,
+          message: `The limit is ${MANUAL_LINK_LIMIT} links. Reload links to see the saved list.`,
+        };
+      case "link_create_removed":
+        return {
+          kind: "conflict" as const,
+          message: "This request already added a link that was later removed. Reload links.",
+        };
+    }
+  }
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (cannotSubmit) return;
+    setNotice("");
+    setInvalidField(undefined);
+
+    if (remove) {
+      const outcome = await submit(
+        "DELETE",
+        `${apiPath}/${remove.id}`,
+        { revision: remove.revision },
+        "The link or project changed. Reload links.",
+        () => complete("Link removed."),
+        describeIssue,
+      );
+      showSelectedIssue(outcome);
+      return;
+    }
+
+    if (!edit && attempt.current) {
+      await add(attempt.current);
+      return;
+    }
+    const form = event.currentTarget;
+    const urlSchema = kind === "repository" ? RepositoryLinkUrl : PullRequestLinkUrl;
+    const url = urlSchema.safeParse(
+      form.querySelector<HTMLInputElement>('input[name="url"]')?.value,
+    );
+    if (!url.success) {
+      setInvalidField("url");
+      setIssue({ kind: "invalid", message: copy.invalid });
+      return;
+    }
+    const label = ManualLinkLabel.safeParse(
+      form.querySelector<HTMLInputElement>('input[name="label"]')?.value,
+    );
+    if (!label.success) {
+      setInvalidField("label");
+      setIssue({ kind: "invalid", message: "Enter a valid label." });
+      return;
+    }
+    if (!edit) {
+      attempt.current = { url: url.data, label: label.data, creationKey: crypto.randomUUID() };
+      await add(attempt.current);
+      return;
+    }
+    const outcome = await submit(
+      "PATCH",
+      `${apiPath}/${edit.id}`,
+      { url: url.data, label: label.data, revision: edit.revision },
+      "The link or project changed. Reload links.",
+      () => complete("Link saved."),
+      describeIssue,
+    );
+    showSelectedIssue(outcome);
+  }
+
+  function showSelectedIssue(outcome: NonNullable<typeof issue>["kind"] | undefined) {
+    if (outcome === "unknown") {
+      setIssue({
+        kind: "unknown",
+        message: "The server did not confirm the change. Reload links to check the result.",
+      });
+    }
+    if (outcome === "rejected") {
+      setIssue({ kind: "conflict", message: "The link is unavailable. Reload links." });
+    }
+  }
+
+  async function add(payload: CreateAttempt) {
+    const outcome = await submit(
+      "POST",
+      apiPath,
+      payload,
+      "The request or project changed. Reload links to check the result.",
+      () => complete("Link added."),
+      describeIssue,
+    );
+    if (outcome === "unknown") setRetryAdd(true);
+    if (outcome === "invalid" || outcome === "rejected") {
+      if (retryAdd) {
+        setIssue({
+          kind: "conflict",
+          message:
+            "The server did not confirm the first request. Reload links to check the result.",
+        });
+      } else {
+        attempt.current = null;
+      }
+    }
+  }
+
+  return (
+    <section aria-labelledby={`${sectionId}-heading`} className="grid min-w-0 gap-3">
+      <h2 id={`${sectionId}-heading`} ref={headingRef} tabIndex={-1} className="font-semibold">
+        {copy.heading}
+      </h2>
+      {links.length ? (
+        <ul className="divide-y divide-border rounded-lg border border-border">
+          {links.map((link) => {
+            const linkId = `${sectionId}-${link.id}`;
+            return (
+              <li key={link.id} className="grid min-w-0 gap-2 px-4 py-3 text-sm">
+                <a
+                  id={linkId}
+                  href={link.url}
+                  referrerPolicy="no-referrer"
+                  className="w-fit max-w-full wrap-anywhere underline underline-offset-4 focus-visible:ring-3 focus-visible:ring-ring"
+                >
+                  {link.label ? <bdi className="block font-medium">{link.label}</bdi> : null}
+                  {link.url}
+                </a>
+                {archived ? null : (
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      variant="outline"
+                      aria-describedby={linkId}
+                      disabled={cannotSelect}
+                      onClick={() => select("edit", link)}
+                    >
+                      Edit link
+                    </Button>
+                    <Button
+                      variant="outline"
+                      aria-describedby={linkId}
+                      disabled={cannotSelect}
+                      onClick={() => select("remove", link)}
+                    >
+                      Remove link
+                    </Button>
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <p className="text-sm text-muted-foreground">{copy.empty}</p>
+      )}
+      <p role="status" className={notice ? "text-sm" : "sr-only"}>
+        {notice}
+      </p>
+      {archived ? (
+        <p className="text-sm text-muted-foreground">Links in an archived project are read-only.</p>
+      ) : (
+        <>
+          <noscript>
+            <p className="text-sm">{SAVE_NO_SCRIPT}</p>
+          </noscript>
+          <MutationFeedback
+            issue={issue}
+            reloadLabel="Reload links"
+            onReload={reload}
+            pending={pending}
+            alertId={alertId}
+            reloadOnUnknown
+          />
+          {selection || retryAdd || links.length < MANUAL_LINK_LIMIT ? (
+            <form
+              key={selection ? `${selection.mode}/${selection.link.id}` : "add"}
+              ref={formRef}
+              method="post"
+              action={pagePath}
+              noValidate
+              aria-busy={pending}
+              onSubmit={save}
+              className="grid min-w-0 gap-3 rounded-lg border border-border p-4"
+            >
+              {remove ? (
+                <p className="text-sm wrap-anywhere">Remove this link? {remove.url}</p>
+              ) : (
+                <fieldset disabled={cannotSubmit || retryAdd} className="grid min-w-0 gap-3">
+                  <div className="grid min-w-0 gap-2">
+                    <Label htmlFor={`${sectionId}-url`}>GitHub URL</Label>
+                    <Input
+                      id={`${sectionId}-url`}
+                      name="url"
+                      inputMode="url"
+                      autoComplete="off"
+                      defaultValue={edit?.url}
+                      maxLength={MANUAL_LINK_URL_MAX_LENGTH}
+                      required
+                      aria-invalid={invalidField === "url" || undefined}
+                      aria-describedby={invalidField === "url" ? `${hintId} ${alertId}` : hintId}
+                    />
+                    <p id={hintId} className="text-sm wrap-anywhere text-muted-foreground">
+                      {copy.hint}
+                    </p>
+                  </div>
+                  <div className="grid min-w-0 gap-2">
+                    <Label htmlFor={`${sectionId}-label`}>Label (optional)</Label>
+                    <Input
+                      id={`${sectionId}-label`}
+                      name="label"
+                      autoComplete="off"
+                      defaultValue={edit?.label ?? ""}
+                      maxLength={MANUAL_LINK_LABEL_MAX_LENGTH}
+                      aria-invalid={invalidField === "label" || undefined}
+                      aria-describedby={invalidField === "label" ? alertId : undefined}
+                    />
+                  </div>
+                </fieldset>
+              )}
+              <div className="flex flex-wrap gap-2">
+                <Button type="submit" disabled={cannotSubmit}>
+                  {pending
+                    ? "Saving…"
+                    : remove
+                      ? "Confirm remove"
+                      : edit
+                        ? "Save link"
+                        : retryAdd
+                          ? "Retry add"
+                          : "Add link"}
+                </Button>
+                {selection ? (
+                  <Button
+                    ref={cancelRef}
+                    variant="outline"
+                    disabled={cannotSubmit}
+                    onClick={cancel}
+                  >
+                    Cancel
+                  </Button>
+                ) : null}
+              </div>
+            </form>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              The limit is {MANUAL_LINK_LIMIT} links. Remove a link before you add another.
+            </p>
+          )}
+        </>
+      )}
+    </section>
+  );
+}

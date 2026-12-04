@@ -29,6 +29,11 @@ export const E2E_USERS = {
   timerZone: { email: "e2e-timer-zone@example.com", name: "E2E Timer Zone Owner" },
   earnings: { email: "e2e-earnings@example.com", name: "E2E Earnings Owner" },
   monthlyDashboard: { email: "e2e-monthly@example.com", name: "E2E Monthly Dashboard Owner" },
+  manualLinks: { email: "e2e-manual-links@example.com", name: "E2E Manual Links Owner" },
+  manualLinksRetry: {
+    email: "e2e-manual-links-retry@example.com",
+    name: "E2E Manual Links Retry Owner",
+  },
   timeSummary: { email: "e2e-time-summary@example.com", name: "E2E Time Summary Owner" },
   /** The no-JavaScript tests submit this email. The server must not create an account for it. */
   noScript: { email: "e2e-no-script@example.com", name: "E2E No Script User" },

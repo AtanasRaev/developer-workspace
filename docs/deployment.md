@@ -422,6 +422,14 @@ If a deployment fails after the migration, identify the build that the stable UR
 
 If the ledger has an unfinished failure or the checksum or schema differs, stop and ask the owner before recovery. Keep the migration and coverage guard in each forward fix.
 
+### Manual link recovery (Implemented, v0.1 eighth slice)
+
+The Monthly Dashboard build can serve requests after the manual link migration. The migration adds link tables and a task index. It can delay task writes while it holds locks. It does not update saved records. The Monthly Dashboard build does not display the new links. An application rollback keeps the tables, saved links, and creation keys.
+
+If deployment fails after the migration, identify the build that the stable URL serves. Inspect the failed workflow step. Use read-only checks to compare the applied checksum, ledger status, tables, foreign keys, and indexes with the committed migration. If the migration finished and the checks agree, keep the expanded schema. Use the normal review, Verify, and deployment procedure to restore a build with manual link support. Check the deployed SHA, URL assignments, deployment protection, health, and readiness after recovery.
+
+If the ledger has an unfinished failure or the checksum or schema differs, stop and ask the owner before recovery. Keep the link tables and creation keys in each forward fix.
+
 ## Definition of done, items 8 to 10 (Planned check after the external actions)
 
 The items are changed for the owner decision (private repository on GitHub Free). The plan text is in the plan file. The changed text is the reference for v0.0.7.

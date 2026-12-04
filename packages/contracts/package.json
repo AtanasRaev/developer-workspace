@@ -6,6 +6,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./manual-link-values": "./src/manual-link-values.ts",
     "./project-values": "./src/project-values.ts",
     "./task-values": "./src/task-values.ts",
     "./time-entry-values": "./src/time-entry-values.ts"

@@ -1,6 +1,16 @@
 import { z } from "zod";
 import { ErrorCode, ErrorResponse, IssueDetail } from "./errors";
 import {
+  CreatePullRequestLinkInput,
+  CreateRepositoryLinkInput,
+  ManualLinkItem,
+  RemoveManualLinkInput,
+  RemovedManualLink,
+  RepositoryLinkIdParams,
+  UpdatePullRequestLinkInput,
+  UpdateRepositoryLinkInput,
+} from "./manual-links";
+import {
   CreateProjectInput,
   ListProjectsQuery,
   ProjectIdParams,
@@ -65,6 +75,10 @@ const components = {
   TaskItem,
   TaskListEnvelope: listEnvelope(TaskListItem),
   TaskEnvelope: dataEnvelope(TaskItem),
+  ManualLinkItem,
+  ManualLinkEnvelope: dataEnvelope(ManualLinkItem),
+  ManualLinkListEnvelope: dataEnvelope(ManualLinkItem.array()),
+  RemovedManualLinkEnvelope: dataEnvelope(RemovedManualLink),
   TimeEntryItem,
   TimeEntryEnvelope: dataEnvelope(TimeEntryItem),
   TimeEntryListEnvelope: listEnvelope(TimeEntryItem),
@@ -80,6 +94,11 @@ const writeSchemas = {
   SetProjectRateInput,
   CreateTaskInput,
   UpdateTaskInput,
+  CreateRepositoryLinkInput,
+  CreatePullRequestLinkInput,
+  UpdateRepositoryLinkInput,
+  UpdatePullRequestLinkInput,
+  RemoveManualLinkInput,
   CreateTimeEntryInput,
   UpdateTimeEntryInput,
   UpdateTimerInput,
@@ -198,6 +217,12 @@ const taskIdParameter = {
   required: true,
   schema: parameterSchema(TaskIdParams.shape.taskId),
 };
+const linkIdParameter = {
+  name: "linkId",
+  in: "path",
+  required: true,
+  schema: parameterSchema(RepositoryLinkIdParams.shape.linkId),
+};
 const entryIdParameter = {
   name: "entryId",
   in: "path",
@@ -237,6 +262,80 @@ const writeBody = (schema: keyof typeof writeSchemas, maxBodyBytes = 4096) => ({
   description: `UTF-8 JSON, up to ${maxBodyBytes} bytes.`,
   content: jsonContent(schema),
 });
+
+function manualLinkPaths(linkType: "RepositoryLink" | "PullRequestLink") {
+  const isRepository = linkType === "RepositoryLink";
+  const path = isRepository
+    ? "/api/v1/workspaces/{id}/projects/{projectId}/repository-links"
+    : "/api/v1/workspaces/{id}/projects/{projectId}/tasks/{taskId}/pull-request-links";
+  const parentParameters = isRepository
+    ? [workspaceIdParameter, projectIdParameter]
+    : [workspaceIdParameter, projectIdParameter, taskIdParameter];
+  const itemWriteParameters = [...parentParameters, linkIdParameter, originParameter];
+  const errors = {
+    ...PROJECT_ERRORS,
+    "404": errorResponse("The workspace, project, task, or link was not found."),
+  };
+  const itemConflict = errorResponse("The revision is stale or the project is archived.");
+
+  return {
+    [path]: {
+      get: {
+        operationId: `list${linkType}s`,
+        summary: "List up to 20 links, newest first.",
+        security: SESSION_SECURITY,
+        parameters: parentParameters,
+        responses: {
+          "200": successResponse("The links.", "ManualLinkListEnvelope"),
+          ...errors,
+        },
+      },
+      post: {
+        operationId: `create${linkType}`,
+        summary: "Add a link to an active project.",
+        security: SESSION_SECURITY,
+        parameters: [...parentParameters, originParameter],
+        requestBody: writeBody(`Create${linkType}Input`),
+        responses: {
+          "201": successResponse(
+            "The new link or the current link on replay.",
+            "ManualLinkEnvelope",
+          ),
+          "409": errorResponse(
+            "The URL or creation key conflicts, the limit was reached, or the project is archived.",
+          ),
+          ...errors,
+        },
+      },
+    },
+    [`${path}/{linkId}`]: {
+      patch: {
+        operationId: `update${linkType}`,
+        summary: "Edit a link in an active project.",
+        security: SESSION_SECURITY,
+        parameters: itemWriteParameters,
+        requestBody: writeBody(`Update${linkType}Input`),
+        responses: {
+          "200": successResponse("The updated link.", "ManualLinkEnvelope"),
+          "409": errorResponse("The URL or revision conflicts, or the project is archived."),
+          ...errors,
+        },
+      },
+      delete: {
+        operationId: `remove${linkType}`,
+        summary: "Remove a link from an active project.",
+        security: SESSION_SECURITY,
+        parameters: itemWriteParameters,
+        requestBody: writeBody("RemoveManualLinkInput"),
+        responses: {
+          "200": successResponse("The removed link ID and revision.", "RemovedManualLinkEnvelope"),
+          "409": itemConflict,
+          ...errors,
+        },
+      },
+    },
+  };
+}
 
 /** Builds the OpenAPI 3.1 document of `/api/v1` from the shared contracts. */
 export function buildOpenApiDocument() {
@@ -440,6 +539,8 @@ export function buildOpenApiDocument() {
           },
         },
       },
+      ...manualLinkPaths("RepositoryLink"),
+      ...manualLinkPaths("PullRequestLink"),
       "/api/v1/workspaces/{id}/projects/{projectId}/time-entries": {
         get: {
           operationId: "listTimeEntries",

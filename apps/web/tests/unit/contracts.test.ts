@@ -93,6 +93,16 @@ describe("buildOpenApiDocument", () => {
     "/api/v1/workspaces/{id}/projects/{projectId}/tasks/{taskId}": ["get", "patch"],
     "/api/v1/workspaces/{id}/projects/{projectId}/time-entries": ["get", "post"],
     "/api/v1/workspaces/{id}/projects/{projectId}/time-entries/{entryId}": ["get", "patch"],
+    "/api/v1/workspaces/{id}/projects/{projectId}/repository-links": ["get", "post"],
+    "/api/v1/workspaces/{id}/projects/{projectId}/repository-links/{linkId}": ["delete", "patch"],
+    "/api/v1/workspaces/{id}/projects/{projectId}/tasks/{taskId}/pull-request-links": [
+      "get",
+      "post",
+    ],
+    "/api/v1/workspaces/{id}/projects/{projectId}/tasks/{taskId}/pull-request-links/{linkId}": [
+      "delete",
+      "patch",
+    ],
     "/api/v1/workspaces/{id}/timer": ["get", "patch"],
     "/api/v1/workspaces/{id}/time-summary": ["get"],
   };

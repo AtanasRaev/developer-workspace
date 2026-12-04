@@ -60,6 +60,11 @@ export function getOnlyRouteHandlers(route: string) {
 /** Gives an explicit `Allow` header for a route with GET and an optional write method. */
 export function getRouteFallbackHandlers(route: string, writeMethod?: "POST" | "PATCH") {
   const allow = writeMethod ? `${GET_ONLY_ALLOW}, ${writeMethod}` : GET_ONLY_ALLOW;
+  return getExplicitRouteFallbackHandlers(route, allow);
+}
+
+/** Gives an explicit `Allow` header for a route with its own method set. */
+export function getExplicitRouteFallbackHandlers(route: string, allow: string) {
   const methodNotAllowed = fixedResponse(
     route,
     (requestId) => errorResponse("METHOD_NOT_ALLOWED", requestId),
@@ -68,6 +73,8 @@ export function getRouteFallbackHandlers(route: string, writeMethod?: "POST" | "
   const options = fixedResponse(route, () => new Response(null, { status: 204 }), allow);
   return {
     OPTIONS: options,
+    GET: methodNotAllowed,
+    HEAD: methodNotAllowed,
     POST: methodNotAllowed,
     PUT: methodNotAllowed,
     PATCH: methodNotAllowed,

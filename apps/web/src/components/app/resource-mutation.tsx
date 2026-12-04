@@ -74,12 +74,15 @@ export function useResourceMutation(id: Parser<string>, revision: Parser<number>
   }
 
   async function submit(
-    method: "POST" | "PATCH",
+    method: "POST" | "PATCH" | "DELETE",
     path: string,
     body: object,
     conflictMessage: string,
     onSuccess: (saved: MutationResult) => void,
-    describeCorrectableIssue?: (status: 400 | 409, code: string | undefined) => string | undefined,
+    describeIssue?: (
+      status: 400 | 409,
+      code: string | undefined,
+    ) => string | MutationIssue | undefined,
   ): Promise<IssueKind | undefined> {
     if (running.current || refreshing || blocked) return;
     running.current = true;
@@ -104,9 +107,11 @@ export function useResourceMutation(id: Parser<string>, revision: Parser<number>
         return "rejected";
       }
       if (response.status === 400 || response.status === 409) {
-        const message = describeCorrectableIssue?.(response.status, await readIssueCode(response));
-        if (message) {
-          outcome = { kind: "invalid", message };
+        const detail = describeIssue?.(response.status, await readIssueCode(response));
+        if (typeof detail === "string") {
+          outcome = { kind: "invalid", message: detail };
+        } else if (detail) {
+          outcome = detail;
         } else if (response.status === 409) {
           outcome = { kind: "conflict", message: conflictMessage };
         } else {
@@ -137,12 +142,14 @@ export function MutationFeedback({
   onReload,
   pending,
   alertId,
+  reloadOnUnknown = false,
 }: {
   issue: MutationIssue | null;
   reloadLabel: string;
   onReload: () => void;
   pending: boolean;
   alertId?: string;
+  reloadOnUnknown?: boolean;
 }) {
   const alertRef = useRef<HTMLDivElement>(null);
 
@@ -156,7 +163,7 @@ export function MutationFeedback({
       <Alert id={alertId} ref={alertRef} role="alert" tabIndex={-1}>
         {issue.message}
       </Alert>
-      {issue.kind === "conflict" ? (
+      {issue.kind === "conflict" || (reloadOnUnknown && issue.kind === "unknown") ? (
         <Button type="button" variant="outline" onClick={onReload} disabled={pending}>
           {reloadLabel}
         </Button>

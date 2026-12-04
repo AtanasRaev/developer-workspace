@@ -126,11 +126,12 @@ model Project {
   createdAt   DateTime  @default(now()) @db.Timestamptz(3)
   updatedAt   DateTime  @updatedAt @db.Timestamptz(3)
 
-  workspace   Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  rates       ProjectRate[]
-  tasks       Task[]
-  timeEntries TimeEntry[]
-  timers      ProjectTimer[]
+  workspace       Workspace               @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  rates           ProjectRate[]
+  tasks           Task[]
+  timeEntries     TimeEntry[]
+  timers          ProjectTimer[]
+  repositoryLinks ProjectRepositoryLink[]
 
   @@unique([workspaceId, id])
   @@unique([workspaceId, creationKey])
@@ -168,10 +169,55 @@ model Task {
   createdAt   DateTime     @default(now()) @db.Timestamptz(3)
   updatedAt   DateTime     @updatedAt @db.Timestamptz(3)
 
-  project Project @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade)
+  project          Project               @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade)
+  pullRequestLinks TaskPullRequestLink[]
 
   @@unique([workspaceId, projectId, creationKey])
+  @@unique([workspaceId, projectId, id])
   @@index([workspaceId, projectId, id])
+}
+
+/// One manual repository link. A removal keeps its original creation identity.
+model ProjectRepositoryLink {
+  id                  String    @id @default(uuid(7)) @db.Uuid
+  workspaceId         String    @db.Uuid
+  projectId           String    @db.Uuid
+  creationKey         String    @db.Uuid
+  creationFingerprint String    @db.VarChar(64)
+  url                 String?   @db.VarChar(512)
+  label               String?   @db.VarChar(120)
+  revision            Int       @default(0)
+  createdAt           DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime  @updatedAt @db.Timestamptz(3)
+  removedAt           DateTime? @db.Timestamptz(3)
+
+  project Project @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade)
+
+  @@unique([workspaceId, projectId, creationKey], map: "ProjectRepositoryLink_scope_creationKey_key")
+  @@unique([workspaceId, projectId, url], map: "ProjectRepositoryLink_scope_url_key")
+  @@index([workspaceId, projectId, removedAt, createdAt, id], map: "ProjectRepositoryLink_scope_removedAt_createdAt_id_idx")
+}
+
+/// One manual pull-request link. The task relation enforces its workspace and project.
+model TaskPullRequestLink {
+  id                  String    @id @default(uuid(7)) @db.Uuid
+  workspaceId         String    @db.Uuid
+  projectId           String    @db.Uuid
+  taskId              String    @db.Uuid
+  creationKey         String    @db.Uuid
+  creationFingerprint String    @db.VarChar(64)
+  url                 String?   @db.VarChar(512)
+  label               String?   @db.VarChar(120)
+  revision            Int       @default(0)
+  createdAt           DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime  @updatedAt @db.Timestamptz(3)
+  removedAt           DateTime? @db.Timestamptz(3)
+
+  task Task @relation(fields: [workspaceId, projectId, taskId], references: [workspaceId, projectId, id], onDelete: Cascade)
+
+  @@unique([workspaceId, projectId, taskId, creationKey], map: "TaskPullRequestLink_scope_creationKey_key")
+  @@unique([workspaceId, projectId, taskId, url], map: "TaskPullRequestLink_scope_url_key")
+  @@index([workspaceId, projectId, taskId, removedAt, createdAt, id], map: "TaskPullRequestLink_scope_removedAt_createdAt_id_idx")
 }
 
 /// One completed interval in a project.
@@ -241,11 +287,11 @@ model ProjectTimerSegment {
 
 /// The input of a successful transition. This record identifies retries.
 model ProjectTimerRequest {
-  workspaceId   String  @db.Uuid
-  requestKey    String  @db.Uuid
+  workspaceId   String   @db.Uuid
+  requestKey    String   @db.Uuid
   inputRevision Int
   action        String
-  projectId     String? @db.Uuid
+  projectId     String?  @db.Uuid
   billable      Boolean?
 
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)

@@ -128,6 +128,22 @@ describe("OPTIONS on /api/v1 routes", () => {
   );
 });
 
+describe("fallbacks on manual link item routes", () => {
+  it("reports only OPTIONS, PATCH and DELETE without session or database work", async () => {
+    const { GET, OPTIONS } =
+      await import("@/app/api/v1/workspaces/[id]/projects/[projectId]/repository-links/[linkId]/route");
+    const path = "/workspaces/one/projects/two/repository-links/three";
+    const rejected = await apiRequest(GET, path, { cookie: COOKIE });
+    expect(rejected.headers.get("allow")).toBe("OPTIONS, PATCH, DELETE");
+    await expectEnvelope(rejected, 405, "METHOD_NOT_ALLOWED");
+    const options = await apiRequest(OPTIONS, path, { method: "OPTIONS", cookie: COOKIE });
+    expect(options.status).toBe(204);
+    expect(options.headers.get("allow")).toBe("OPTIONS, PATCH, DELETE");
+    expect(options.headers.get("cache-control")).toBe("no-store");
+    await expectNoWork();
+  });
+});
+
 describe("unknown /api/v1 paths", () => {
   const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"] as const;
 

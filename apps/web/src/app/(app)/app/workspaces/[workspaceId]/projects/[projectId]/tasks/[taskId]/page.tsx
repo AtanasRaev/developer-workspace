@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { ManualLinksSection } from "@/components/app/manual-links/manual-links-section";
 import { TaskForm } from "@/components/app/tasks/task-form";
 import {
   TASK_PRIORITY_LABELS,
@@ -7,6 +8,7 @@ import {
   TASK_TYPE_LABELS,
 } from "@/components/app/tasks/task-labels";
 import { requirePageSession } from "@/lib/page-session";
+import { listPullRequestLinks } from "@/modules/manual-links";
 import { getProject } from "@/modules/projects";
 import { getTask } from "@/modules/tasks";
 import { loadProjectPage } from "../../../page-data";
@@ -20,10 +22,11 @@ interface TaskPageProps {
 export default async function TaskPage({ params }: TaskPageProps) {
   const principal = await requirePageSession();
   const { workspaceId, projectId, taskId } = await params;
-  const [project, task] = await loadProjectPage(() =>
+  const [project, task, pullRequestLinks] = await loadProjectPage(() =>
     Promise.all([
       getProject(principal, workspaceId, projectId),
       getTask(principal, workspaceId, projectId, taskId),
+      listPullRequestLinks(principal, workspaceId, projectId, taskId),
     ]),
   );
   const listPath = `/app/workspaces/${workspaceId}/projects/${projectId}/tasks`;
@@ -64,6 +67,13 @@ export default async function TaskPage({ params }: TaskPageProps) {
           </dd>
         </div>
       </dl>
+      <ManualLinksSection
+        kind="pullRequest"
+        links={pullRequestLinks}
+        archived={project.archivedAt !== null}
+        pagePath={pagePath}
+        apiPath={`${apiPath}/pull-request-links`}
+      />
       {project.archivedAt ? null : (
         <section aria-labelledby="edit-task" className="grid gap-3">
           <h2 id="edit-task" className="font-semibold">

@@ -6,21 +6,23 @@ Developer Workspace is an open-source workspace for developers. It will connect 
 
 **Version v0.1 (Personal workspace). Work in progress.**
 
-| Area                                                                                         | Status               |
-| -------------------------------------------------------------------------------------------- | -------------------- |
-| Repository, toolchain, web app shell                                                         | Implemented (v0.0.1) |
-| Database connection, schema, migrations, test database guard                                 | Implemented (v0.0.2) |
-| Authentication, restricted registration, sessions, rate limits, personal workspace bootstrap | Implemented (v0.0.3) |
-| Workspace access checks, API foundation, logging                                             | Implemented (v0.0.4) |
-| Frontend foundation: sign-up, sign-in, overview, Content Security Policy                     | Implemented (v0.0.5) |
-| Tests: unit, integration, E2E (Playwright), fresh migration                                  | Implemented (v0.0.6) |
-| CI, deployment of the development environment, migration check, documentation                | Implemented (v0.0.7) |
-| Projects and hourly-rate history                                                             | Implemented (v0.1)   |
-| Tasks in Projects                                                                            | Implemented (v0.1)   |
-| Manual time entries and corrections                                                          | Implemented (v0.1)   |
-| Project timers                                                                               | Implemented (v0.1)   |
-| Weekly time summaries and calendar                                                           | Implemented (v0.1)   |
-| Billable hours and estimated earnings                                                        | Implemented (v0.1)   |
+| Area                                                                                         | Status                                                   |
+| -------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| Repository, toolchain, web app shell                                                         | Implemented (v0.0.1)                                     |
+| Database connection, schema, migrations, test database guard                                 | Implemented (v0.0.2)                                     |
+| Authentication, restricted registration, sessions, rate limits, personal workspace bootstrap | Implemented (v0.0.3)                                     |
+| Workspace access checks, API foundation, logging                                             | Implemented (v0.0.4)                                     |
+| Frontend foundation: sign-up, sign-in, overview, Content Security Policy                     | Implemented (v0.0.5)                                     |
+| Tests: unit, integration, E2E (Playwright), fresh migration                                  | Implemented (v0.0.6)                                     |
+| CI, deployment of the development environment, migration check, documentation                | Implemented (v0.0.7)                                     |
+| Projects and hourly-rate history                                                             | Implemented (v0.1)                                       |
+| Tasks in Projects                                                                            | Implemented (v0.1)                                       |
+| Manual time entries and corrections                                                          | Implemented (v0.1)                                       |
+| Project timers                                                                               | Implemented (v0.1)                                       |
+| Weekly time summaries and calendar                                                           | Implemented (v0.1)                                       |
+| Billable hours and estimated earnings                                                        | Implemented (v0.1)                                       |
+| Monthly Personal workspace dashboard                                                         | Implemented and deployed (v0.1)                          |
+| Manual repository and pull-request links                                                     | Implemented on the slice branch. Release pending (v0.1). |
 
 The [roadmap](docs/roadmap.md) lists the remaining work for v0.1.
 
@@ -196,6 +198,7 @@ Other packages (for example `apps/cli`) are added when a version needs them.
 | [docs/project-timers-slice.md](docs/project-timers-slice.md)       | Project timers                                                             |
 | [docs/time-summaries-slice.md](docs/time-summaries-slice.md)       | Weekly time summaries and calendar                                         |
 | [docs/billable-earnings-slice.md](docs/billable-earnings-slice.md) | Billable hours and estimated earnings                                      |
+| [docs/manual-links-slice.md](docs/manual-links-slice.md)           | Manual repository and pull-request links                                   |
 | [docs/architecture.md](docs/architecture.md)                       | Modules, request flow, planned event model                                 |
 | [docs/database.md](docs/database.md)                               | Database setup, schema, conventions, test database guard                   |
 | [docs/api.md](docs/api.md)                                         | REST API conventions and routes                                            |

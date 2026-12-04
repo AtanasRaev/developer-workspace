@@ -89,6 +89,24 @@ Each route starts with `/api/v1/workspaces/{id}/projects/{projectId}/tasks`. Acc
 - The default page limit is 20. The maximum is 100. A cursor that is outside the project or workspace gives `400 VALIDATION_ERROR`.
 - A project or task ID outside the authorized scope gives `404 NOT_FOUND`. Reusing a client-generated creation UUID in the same project, editing with a stale revision, or writing to an archived project gives `409 CONFLICT`. A task starts at revision 0. Saving the current values at the current revision leaves the revision unchanged.
 
+## Manual link routes (Implemented, v0.1 eighth slice)
+
+Repository link routes use `/api/v1/workspaces/{id}/projects/{projectId}/repository-links`.
+Pull-request link routes use `/api/v1/workspaces/{id}/projects/{projectId}/tasks/{taskId}/pull-request-links`.
+Access requires the actual Personal workspace owner with `OWNER` membership. Archived projects and their tasks permit reads only.
+
+| Method   | Path        | Body                                   | Result                                                      |
+| -------- | ----------- | -------------------------------------- | ----------------------------------------------------------- |
+| `GET`    | Collection  | None                                   | `200` with up to 20 links, newest first.                    |
+| `POST`   | Collection  | `url`, optional `label`, `creationKey` | `201` with the created link or its current state on replay. |
+| `PATCH`  | `/{linkId}` | `url`, optional `label`, `revision`    | `200` with the updated link.                                |
+| `DELETE` | `/{linkId}` | `revision`                             | `200` with the removed link ID and final revision.          |
+
+- Each link has `id`, `url`, `label`, `revision`, `createdAt`, and `updatedAt`. An edit keeps the original list position. Omit the label in an edit to keep it. Send null or a blank label to clear it.
+- Send a client-generated UUID as the creation key and use it to retry the same input. A repeat with different input or a repeat after removal returns `409 CONFLICT`. A successful edit increases the revision. An unchanged edit keeps the revision. Send the current revision when you edit or remove a link.
+- A duplicate canonical URL, the 20-link limit, a stale revision, or a write to an archived project returns `409 CONFLICT`. A missing or removed link returns `404 NOT_FOUND`. Read the list after an unknown result.
+- Refer to the [approved slice](manual-links-slice.md) for the address format and normalization rules. All three write methods use same-origin JSON with the standard body limit.
+
 ## Manual time entry routes (Implemented, v0.1 third slice)
 
 Each route starts with `/api/v1/workspaces/{id}/projects/{projectId}/time-entries`. Access requires the owner of the Personal workspace to have `OWNER` membership. The owner can read entries in archived projects. Only active projects permit writes.

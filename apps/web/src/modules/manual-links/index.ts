@@ -1,0 +1,282 @@
+import "server-only";
+import { createHash } from "node:crypto";
+import {
+  ProjectIdParams,
+  TaskIdParams,
+  type CreateRepositoryLinkInput,
+  type ManualLinkItem,
+  type UpdateRepositoryLinkInput,
+} from "@devws/contracts";
+import {
+  MANUAL_LINK_LIMIT,
+  MAX_MANUAL_LINK_REVISION,
+  ManualLinkId,
+  PullRequestLinkUrl,
+  RepositoryLinkUrl,
+} from "@devws/contracts/manual-link-values";
+import { Prisma } from "@/generated/prisma/client";
+import { ApiError } from "@/lib/api/errors";
+import { getDb } from "@/lib/db";
+import { isUniqueViolation } from "@/lib/prisma-errors";
+import { type Principal, requirePersonalWorkspaceOwner } from "@/modules/workspaces/authorization";
+
+type LinkTarget = { projectId: string; taskId?: string };
+type LinkScope = LinkTarget & { workspaceId: string };
+type LinkDb = Pick<Prisma.TransactionClient, "projectRepositoryLink" | "taskPullRequestLink">;
+type FindLink = { id: string; removedAt: null } | { creationKey: string };
+
+const linkFields = {
+  id: true,
+  url: true,
+  label: true,
+  revision: true,
+  createdAt: true,
+  updatedAt: true,
+} as const;
+const receiptFields = { ...linkFields, creationFingerprint: true, removedAt: true } as const;
+type LinkRow = Prisma.ProjectRepositoryLinkGetPayload<{ select: typeof linkFields }>;
+
+const conflict = (code: string) => new ApiError("CONFLICT", { details: [{ path: [], code }] });
+
+async function authorize(
+  principal: Principal,
+  requestedWorkspaceId: string,
+  target: LinkTarget,
+  db: Pick<Prisma.TransactionClient, "workspaceMember" | "workspace">,
+): Promise<LinkScope> {
+  const { workspaceId } = await requirePersonalWorkspaceOwner(principal, requestedWorkspaceId, db);
+  if (
+    !ProjectIdParams.shape.projectId.safeParse(target.projectId).success ||
+    (target.taskId !== undefined && !TaskIdParams.shape.taskId.safeParse(target.taskId).success)
+  ) {
+    throw new ApiError("NOT_FOUND");
+  }
+  return { workspaceId, projectId: target.projectId, taskId: target.taskId };
+}
+
+async function requireTask(
+  db: Pick<Prisma.TransactionClient, "task">,
+  { workspaceId, projectId, taskId }: LinkScope,
+): Promise<void> {
+  if (taskId === undefined) return;
+  const task = await db.task.findUnique({
+    where: { id: taskId, workspaceId, projectId },
+    select: { id: true },
+  });
+  if (!task) throw new ApiError("NOT_FOUND");
+}
+
+function toLinkItem(scope: LinkScope, row: LinkRow): ManualLinkItem {
+  const urlSchema = scope.taskId === undefined ? RepositoryLinkUrl : PullRequestLinkUrl;
+  const url = urlSchema.safeParse(row.url);
+  if (!url.success || url.data !== row.url) throw new ApiError("INTERNAL_ERROR");
+  return {
+    id: row.id,
+    url: url.data,
+    label: row.label,
+    revision: row.revision,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+async function listLinks(
+  principal: Principal,
+  requestedWorkspaceId: string,
+  target: LinkTarget,
+): Promise<ManualLinkItem[]> {
+  const db = getDb();
+  const scope = await authorize(principal, requestedWorkspaceId, target, db);
+  const { workspaceId, projectId, taskId } = scope;
+  const project = await db.project.findUnique({
+    where: { workspaceId_id: { workspaceId, id: projectId } },
+    select: { id: true },
+  });
+  if (!project) throw new ApiError("NOT_FOUND");
+  await requireTask(db, scope);
+  const orderBy = [
+    { createdAt: "desc" },
+    { id: "desc" },
+  ] satisfies Prisma.ProjectRepositoryLinkOrderByWithRelationInput[];
+  const select = linkFields;
+  const rows =
+    taskId === undefined
+      ? await db.projectRepositoryLink.findMany({
+          where: { workspaceId, projectId, removedAt: null },
+          select,
+          orderBy,
+          take: MANUAL_LINK_LIMIT,
+        })
+      : await db.taskPullRequestLink.findMany({
+          where: { workspaceId, projectId, taskId, removedAt: null },
+          select,
+          orderBy,
+          take: MANUAL_LINK_LIMIT,
+        });
+  return rows.map((row) => toLinkItem(scope, row));
+}
+
+export function listRepositoryLinks(principal: Principal, workspaceId: string, projectId: string) {
+  return listLinks(principal, workspaceId, { projectId });
+}
+
+export function listPullRequestLinks(
+  principal: Principal,
+  workspaceId: string,
+  projectId: string,
+  taskId: string,
+) {
+  return listLinks(principal, workspaceId, { projectId, taskId });
+}
+
+async function writeLink<T>(
+  principal: Principal,
+  requestedWorkspaceId: string,
+  target: LinkTarget,
+  write: (transaction: LinkDb, scope: LinkScope, archivedAt: Date | null) => Promise<T>,
+): Promise<T> {
+  try {
+    return await getDb().$transaction(
+      async (transaction) => {
+        const scope = await authorize(principal, requestedWorkspaceId, target, transaction);
+        const { workspaceId, projectId } = scope;
+        // Link writes serialize at the project. They never lock the workspace or a time row.
+        const [project] = await transaction.$queryRaw<{ archivedAt: Date | null }[]>`
+        SELECT "archivedAt"
+        FROM "Project"
+        WHERE "workspaceId" = ${workspaceId}::uuid AND "id" = ${projectId}::uuid
+        FOR NO KEY UPDATE
+      `;
+        if (!project) throw new ApiError("NOT_FOUND");
+        await requireTask(transaction, scope);
+        return write(transaction, scope, project.archivedAt);
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+    );
+  } catch (error) {
+    if (
+      isUniqueViolation(error, "ProjectRepositoryLink_scope_url_key") ||
+      isUniqueViolation(error, "TaskPullRequestLink_scope_url_key")
+    ) {
+      throw conflict("link_duplicate");
+    }
+    throw error;
+  }
+}
+
+function findLink(db: LinkDb, { workspaceId, projectId, taskId }: LinkScope, filter: FindLink) {
+  return taskId === undefined
+    ? db.projectRepositoryLink.findFirst({
+        where: { workspaceId, projectId, ...filter },
+        select: receiptFields,
+      })
+    : db.taskPullRequestLink.findFirst({
+        where: { workspaceId, projectId, taskId, ...filter },
+        select: receiptFields,
+      });
+}
+
+export function createManualLink(
+  principal: Principal,
+  workspaceId: string,
+  target: LinkTarget,
+  { url, label = null, creationKey }: CreateRepositoryLinkInput,
+): Promise<ManualLinkItem> {
+  return writeLink(principal, workspaceId, target, async (db, scope, archivedAt) => {
+    if (archivedAt !== null) throw conflict("link_archived");
+    const creationFingerprint = createHash("sha256")
+      .update(JSON.stringify([url, label]))
+      .digest("hex");
+    const original = await findLink(db, scope, { creationKey });
+    if (original) {
+      if (original.creationFingerprint !== creationFingerprint)
+        throw conflict("link_creation_key_reused");
+      if (original.removedAt !== null) throw conflict("link_create_removed");
+      return toLinkItem(scope, original);
+    }
+
+    const { workspaceId, projectId, taskId } = scope;
+    const parent = { workspaceId, projectId };
+    const count =
+      taskId === undefined
+        ? await db.projectRepositoryLink.count({ where: { ...parent, removedAt: null } })
+        : await db.taskPullRequestLink.count({ where: { ...parent, taskId, removedAt: null } });
+    if (count >= MANUAL_LINK_LIMIT) throw conflict("link_limit");
+    const data = { ...parent, url, label, creationKey, creationFingerprint };
+    const link =
+      taskId === undefined
+        ? await db.projectRepositoryLink.create({ data, select: linkFields })
+        : await db.taskPullRequestLink.create({ data: { ...data, taskId }, select: linkFields });
+    return toLinkItem(scope, link);
+  });
+}
+
+async function findEditableLink(
+  db: LinkDb,
+  scope: LinkScope,
+  linkId: string,
+  revision: number,
+  archivedAt: Date | null,
+): Promise<LinkRow> {
+  if (!ManualLinkId.safeParse(linkId).success) throw new ApiError("NOT_FOUND");
+  const link = await findLink(db, scope, { id: linkId, removedAt: null });
+  if (!link) throw new ApiError("NOT_FOUND");
+  if (archivedAt !== null) throw conflict("link_archived");
+  if (link.revision !== revision) throw conflict("link_stale");
+  return link;
+}
+
+async function advanceLink(
+  db: LinkDb,
+  { workspaceId, projectId, taskId }: LinkScope,
+  { id, revision }: LinkRow,
+  change: { url: string | null; label: string | null; removedAt?: Date },
+): Promise<LinkRow> {
+  if (revision === MAX_MANUAL_LINK_REVISION) throw conflict("link_stale");
+  const where = { workspaceId, projectId, id, revision, removedAt: null };
+  const data = { ...change, revision: { increment: 1 } };
+  const [updated] =
+    taskId === undefined
+      ? await db.projectRepositoryLink.updateManyAndReturn({ where, data, select: linkFields })
+      : await db.taskPullRequestLink.updateManyAndReturn({
+          where: { ...where, taskId },
+          data,
+          select: linkFields,
+        });
+  if (!updated) throw conflict("link_stale");
+  return updated;
+}
+
+export function updateManualLink(
+  principal: Principal,
+  workspaceId: string,
+  target: LinkTarget,
+  linkId: string,
+  { url, label, revision }: UpdateRepositoryLinkInput,
+): Promise<ManualLinkItem> {
+  return writeLink(principal, workspaceId, target, async (db, scope, archivedAt) => {
+    const link = await findEditableLink(db, scope, linkId, revision, archivedAt);
+    const nextLabel = label === undefined ? link.label : label;
+    if (link.url === url && link.label === nextLabel) return toLinkItem(scope, link);
+    const updated = await advanceLink(db, scope, link, { url, label: nextLabel });
+    return toLinkItem(scope, updated);
+  });
+}
+
+export function removeManualLink(
+  principal: Principal,
+  workspaceId: string,
+  target: LinkTarget,
+  linkId: string,
+  revision: number,
+) {
+  return writeLink(principal, workspaceId, target, async (db, scope, archivedAt) => {
+    const link = await findEditableLink(db, scope, linkId, revision, archivedAt);
+    const { id, revision: removedRevision } = await advanceLink(db, scope, link, {
+      url: null,
+      label: null,
+      removedAt: new Date(),
+    });
+    return { id, revision: removedRevision };
+  });
+}

@@ -2,10 +2,12 @@ import { ListProjectRatesQuery, ProjectCurrency, type ProjectRateItem } from "@d
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { ManualLinksSection } from "@/components/app/manual-links/manual-links-section";
 import { EditProjectForms } from "@/components/app/projects/edit-project-forms";
 import { buttonVariants } from "@/components/ui/button";
 import { requirePageSession } from "@/lib/page-session";
 import { getMe } from "@/modules/identity/me";
+import { listRepositoryLinks } from "@/modules/manual-links";
 import { getProject, listProjectRates } from "@/modules/projects";
 import { loadProjectPage } from "../page-data";
 
@@ -35,24 +37,28 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
   const [{ workspaceId, projectId }, { cursor }] = await Promise.all([params, searchParams]);
   const query = ListProjectRatesQuery.safeParse({ cursor });
   if (!query.success) notFound();
-  const { project, rates, currentRate, preferredCurrency } = await loadProjectPage(async () => {
-    // Read the project revision first. If a rate changes during the page load, a write
-    // using the earlier revision cannot overwrite that change.
-    const project = await getProject(principal, workspaceId, projectId);
-    const [rates, currentRates, me] = await Promise.all([
-      listProjectRates(principal, workspaceId, projectId, query.data),
-      query.data.cursor
-        ? listProjectRates(principal, workspaceId, projectId, { limit: 1 })
-        : undefined,
-      project.archivedAt === null ? getMe(principal) : undefined,
-    ]);
-    return {
-      project,
-      rates,
-      currentRate: (currentRates ?? rates).items[0],
-      preferredCurrency: ProjectCurrency.safeParse(me?.preferences.currency).data,
-    };
-  });
+  const { project, rates, currentRate, preferredCurrency, repositoryLinks } = await loadProjectPage(
+    async () => {
+      // Read the project revision first. If a rate changes during the page load, a write
+      // using the earlier revision cannot overwrite that change.
+      const project = await getProject(principal, workspaceId, projectId);
+      const [rates, currentRates, me, repositoryLinks] = await Promise.all([
+        listProjectRates(principal, workspaceId, projectId, query.data),
+        query.data.cursor
+          ? listProjectRates(principal, workspaceId, projectId, { limit: 1 })
+          : undefined,
+        project.archivedAt === null ? getMe(principal) : undefined,
+        listRepositoryLinks(principal, workspaceId, projectId),
+      ]);
+      return {
+        project,
+        rates,
+        currentRate: (currentRates ?? rates).items[0],
+        preferredCurrency: ProjectCurrency.safeParse(me?.preferences.currency).data,
+        repositoryLinks,
+      };
+    },
+  );
 
   const listPath = `/app/workspaces/${workspaceId}/projects`;
   const pagePath = `${listPath}/${projectId}`;
@@ -75,6 +81,13 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
           Time
         </Link>
       </nav>
+      <ManualLinksSection
+        kind="repository"
+        links={repositoryLinks}
+        archived={project.archivedAt !== null}
+        pagePath={pagePath}
+        apiPath={`/api/v1/workspaces/${workspaceId}/projects/${projectId}/repository-links`}
+      />
       <section aria-labelledby="current-hourly-rate" className="grid gap-1">
         <h2 id="current-hourly-rate" className="font-semibold">
           Current hourly rate
