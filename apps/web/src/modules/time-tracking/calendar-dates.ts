@@ -141,3 +141,70 @@ export async function resolveCalendarWeek(
     days,
   };
 }
+
+async function findMonthBoundarySpans(
+  boundary: number,
+  formatMonth: Intl.DateTimeFormat["format"],
+  month: string,
+): Promise<CalendarSpan[]> {
+  const firstProbe = boundary - DAY_MS;
+  const afterLastProbe = boundary + DAY_MS;
+  const ranges: CalendarSpan[] = [];
+  let spanStart: number | undefined;
+
+  for (let batchStart = firstProbe; batchStart < afterLastProbe; batchStart += BATCH_MS) {
+    const batchEnd = Math.min(batchStart + BATCH_MS, afterLastProbe);
+    for (let instant = batchStart; instant < batchEnd; instant += SECOND_MS) {
+      if (formatMonth(instant) === month) {
+        spanStart ??= instant;
+      } else if (spanStart !== undefined) {
+        ranges.push(span(spanStart, instant));
+        spanStart = undefined;
+      }
+    }
+    if (batchEnd < afterLastProbe) await setImmediate();
+  }
+  if (spanStart !== undefined) ranges.push(span(spanStart, afterLastProbe));
+  return ranges;
+}
+
+/** Resolve the local calendar month for the database clock sample. */
+export async function resolveCalendarMonth(databaseNow: Date, savedTimeZone: string) {
+  const { timeZone, timeZoneFallback, formatter } = calendarFormat(savedTimeZone);
+  const firstDay = Temporal.Instant.fromEpochMilliseconds(databaseNow.getTime())
+    .toZonedDateTimeISO(timeZone)
+    .toPlainDate()
+    .with({ day: 1 });
+  const firstMidnight = Date.parse(`${firstDay}T00:00:00Z`);
+  const nextMidnight = Date.parse(`${firstDay.add({ months: 1 })}T00:00:00Z`);
+  const startDate = firstDay.toString();
+  const offset = fixedOffsetMs(formatter.resolvedOptions().timeZone);
+  if (offset !== undefined) {
+    return {
+      timeZone,
+      timeZoneFallback,
+      startDate,
+      ranges: [span(firstMidnight - offset, nextMidnight - offset)],
+    };
+  }
+
+  const formatMonth = new Intl.DateTimeFormat("en", {
+    ...dateFormat,
+    day: undefined,
+    timeZone,
+  }).format;
+  const month = formatMonth(databaseNow);
+  // Offsets are shorter than one day. Only these two windows can cross a local month
+  // boundary. The interior belongs to the month even when its clock offset changes.
+  const early = await findMonthBoundarySpans(firstMidnight, formatMonth, month);
+  const interior = span(firstMidnight + DAY_MS, nextMidnight - DAY_MS);
+  const late = await findMonthBoundarySpans(nextMidnight, formatMonth, month);
+  const ranges: CalendarSpan[] = [];
+  for (const range of [...early, interior, ...late]) {
+    const previous = ranges.at(-1);
+    if (previous?.end.getTime() === range.start.getTime()) previous.end = range.end;
+    else ranges.push(range);
+  }
+
+  return { timeZone, timeZoneFallback, startDate, ranges };
+}

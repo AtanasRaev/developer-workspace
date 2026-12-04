@@ -1,10 +1,12 @@
+import type { WorkspaceListItem } from "@devws/contracts";
 import type { Metadata } from "next";
-import Link from "next/link";
+import { MonthlyDashboard } from "@/components/app/monthly-dashboard";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { withPageErrors } from "@/lib/page-errors";
 import { requirePageSession } from "@/lib/page-session";
 import { getMe } from "@/modules/identity/me";
+import { getMonthlyDashboard } from "@/modules/time-tracking/monthly-dashboard";
 import { listWorkspacesForUser } from "@/modules/workspaces/queries";
 
 export const metadata: Metadata = { title: "Overview · Developer Workspace" };
@@ -12,13 +14,27 @@ export const metadata: Metadata = { title: "Overview · Developer Workspace" };
 const ROLE_LABELS = { OWNER: "Owner", ADMIN: "Admin", MEMBER: "Member", VIEWER: "Viewer" } as const;
 const TYPE_LABELS = { PERSONAL: "Personal", TEAM: "Team" } as const;
 
-/** The overview: the user name and the workspaces with the role of the user. */
 export default async function OverviewPage() {
   // The page checks the session itself: Next.js can render a page and its layout in parallel.
   const principal = await requirePageSession();
-  const [me, workspaces] = await withPageErrors(() =>
-    Promise.all([getMe(principal), listWorkspacesForUser(principal, { limit: 20 })]),
+  const [me, workspaces, dashboard] = await withPageErrors(() =>
+    Promise.all([
+      getMe(principal),
+      listWorkspacesForUser(principal, { limit: 20 }),
+      getMonthlyDashboard(principal),
+    ]),
   );
+  const workspaceCards: Pick<WorkspaceListItem, "id" | "name" | "role" | "type">[] = [
+    ...workspaces.items,
+  ];
+  if (!workspaceCards.some(({ id }) => id === dashboard.workspaceId)) {
+    workspaceCards.unshift({
+      id: dashboard.workspaceId,
+      name: dashboard.workspaceName,
+      role: "OWNER",
+      type: "PERSONAL",
+    });
+  }
   return (
     <main className="grid grid-cols-[minmax(0,1fr)] gap-6">
       <div className="grid gap-1">
@@ -28,7 +44,7 @@ export default async function OverviewPage() {
         <p className="text-sm text-muted-foreground">Your workspaces</p>
       </div>
       <ul className="grid grid-cols-[minmax(0,1fr)] gap-3" aria-label="Workspaces">
-        {workspaces.items.map((workspace) => (
+        {workspaceCards.map((workspace) => (
           <li key={workspace.id}>
             <Card>
               <CardHeader>
@@ -39,29 +55,31 @@ export default async function OverviewPage() {
                 <p className="text-sm">
                   Your role: <span className="font-medium">{ROLE_LABELS[workspace.role]}</span>
                 </p>
-                {workspace.type === "PERSONAL" && workspace.role === "OWNER" ? (
-                  <div className="flex flex-wrap gap-2">
-                    <Link
-                      href={`/app/workspaces/${workspace.id}/projects`}
-                      className={buttonVariants({ variant: "outline" })}
-                    >
-                      Projects
-                    </Link>
-                    <Link
-                      href={`/app/workspaces/${workspace.id}/time`}
-                      prefetch={false}
-                      className={buttonVariants({ variant: "outline" })}
-                    >
-                      Time overview
-                    </Link>
-                  </div>
+                {dashboard.workspaceId === workspace.id ? (
+                  <>
+                    <nav aria-label="Personal workspace" className="flex flex-wrap gap-2">
+                      <a
+                        href={`/app/workspaces/${workspace.id}/projects`}
+                        className={buttonVariants({ variant: "outline" })}
+                      >
+                        Projects
+                      </a>
+                      <a
+                        href={`/app/workspaces/${workspace.id}/time`}
+                        className={buttonVariants({ variant: "outline" })}
+                      >
+                        Time overview
+                      </a>
+                    </nav>
+                    <MonthlyDashboard dashboard={dashboard} />
+                  </>
                 ) : null}
               </CardContent>
             </Card>
           </li>
         ))}
       </ul>
-      {workspaces.items.length === 0 ? (
+      {workspaceCards.length === 0 ? (
         <p className="text-sm text-muted-foreground">You have no workspaces.</p>
       ) : null}
       {workspaces.pagination.nextCursor ? (

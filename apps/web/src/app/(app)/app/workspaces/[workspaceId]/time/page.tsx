@@ -1,6 +1,7 @@
 import { type EarningsTotal, TimeSummaryQuery, TimeSummaryQueryDate } from "@devws/contracts";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { OverviewLink } from "@/components/app/overview-link";
 import { formatDuration } from "@/components/app/time-entries/local-time";
 import { TimeEntryDetails, TimeEntryZone } from "@/components/app/time-entries/time-entry-details";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -147,9 +148,9 @@ export default async function TimeOverviewPage({ params, searchParams }: TimeOve
 
   return (
     <main className="grid min-w-0 gap-6">
-      <Link href="/app" className="w-fit text-sm underline underline-offset-4">
+      <OverviewLink className="w-fit text-sm underline underline-offset-4">
         Back to overview
-      </Link>
+      </OverviewLink>
       <header className="grid gap-1">
         <h1 className="text-2xl font-semibold tracking-tight">Time overview</h1>
         <TimeEntryZone timeZone={summary.timeZone} supported={!summary.timeZoneFallback} />

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveCalendarWeek } from "@/modules/time-tracking/calendar-dates";
+import { resolveCalendarMonth, resolveCalendarWeek } from "@/modules/time-tracking/calendar-dates";
 
 const databaseNow = new Date("2026-03-01T18:20:00Z");
 
@@ -153,5 +153,96 @@ describe("calendar dates", () => {
     expect(early.previousDate).toBe("0000-12-31");
     const late = await resolveCalendarWeek("9999-12-26", databaseNow, "UTC");
     expect(late.nextDate).toBe("+010000-01-01");
+  });
+});
+
+describe("calendar months", () => {
+  it("uses the saved numeric offset to select the month at the exact rollover", async () => {
+    const before = await resolveCalendarMonth(new Date("2024-02-29T18:14:59.999Z"), "+0545");
+    const after = await resolveCalendarMonth(new Date("2024-02-29T18:15:00Z"), "+0545");
+
+    expect(before).toEqual({
+      timeZone: "+0545",
+      timeZoneFallback: false,
+      startDate: "2024-02-01",
+      ranges: [{ start: new Date("2024-01-31T18:15:00Z"), end: new Date("2024-02-29T18:15:00Z") }],
+    });
+    expect(after).toEqual({
+      timeZone: "+0545",
+      timeZoneFallback: false,
+      startDate: "2024-03-01",
+      ranges: [{ start: new Date("2024-02-29T18:15:00Z"), end: new Date("2024-03-31T18:15:00Z") }],
+    });
+  });
+
+  it("uses UTC with a fallback label when the saved zone is unavailable", async () => {
+    expect(await resolveCalendarMonth(databaseNow, "Asia/Unavailable")).toEqual({
+      timeZone: "UTC",
+      timeZoneFallback: true,
+      startDate: "2026-03-01",
+      ranges: [{ start: new Date("2026-03-01T00:00:00Z"), end: new Date("2026-04-01T00:00:00Z") }],
+    });
+  });
+
+  it.each([
+    ["2024-03-01", "2024-02-29T22:00:00Z", "2024-03-31T21:00:00Z"],
+    ["2024-10-01", "2024-09-30T21:00:00Z", "2024-10-31T22:00:00Z"],
+  ])(
+    "includes actual elapsed time through Sofia's offset change in %s",
+    async (startDate, start, end) => {
+      const month = await resolveCalendarMonth(new Date(`${startDate}T12:00:00Z`), "Europe/Sofia");
+      expect(month.startDate).toBe(startDate);
+      expect(month.ranges).toEqual([{ start: new Date(start), end: new Date(end) }]);
+    },
+  );
+
+  it("keeps disjoint month spans across Newfoundland's return to the previous month", async () => {
+    const earlyNovember = await resolveCalendarMonth(
+      new Date("2009-11-01T02:30:59.999Z"),
+      "America/St_Johns",
+    );
+    expect(earlyNovember.startDate).toBe("2009-11-01");
+    expect(earlyNovember.ranges).toEqual([
+      { start: new Date("2009-11-01T02:30:00Z"), end: new Date("2009-11-01T02:31:00Z") },
+      { start: new Date("2009-11-01T03:30:00Z"), end: new Date("2009-12-01T03:30:00Z") },
+    ]);
+
+    const lateOctober = await resolveCalendarMonth(
+      new Date("2009-11-01T02:31:00Z"),
+      "America/St_Johns",
+    );
+    expect(lateOctober.startDate).toBe("2009-10-01");
+    expect(lateOctober.ranges).toEqual([
+      { start: new Date("2009-10-01T02:30:00Z"), end: new Date("2009-11-01T02:30:00Z") },
+      { start: new Date("2009-11-01T02:31:00Z"), end: new Date("2009-11-01T03:30:00Z") },
+    ]);
+  });
+
+  it("shares the exact second at Manila's date skip with the next month", async () => {
+    const december = await resolveCalendarMonth(new Date("1844-12-31T15:56:07Z"), "Asia/Manila");
+    expect(december.startDate).toBe("1844-12-01");
+    expect(december.ranges).toEqual([
+      { start: new Date("1844-12-01T15:56:08Z"), end: new Date("1844-12-31T15:56:08Z") },
+    ]);
+
+    const january = await resolveCalendarMonth(new Date("1844-12-31T15:56:08Z"), "Asia/Manila");
+    expect(january.startDate).toBe("1845-01-01");
+    expect(january.ranges).toEqual([
+      { start: new Date("1844-12-31T15:56:08Z"), end: new Date("1845-01-31T15:56:08Z") },
+    ]);
+  });
+
+  it("resolves the UTC spans of months in local years zero and 10000", async () => {
+    const early = await resolveCalendarMonth(new Date("0001-01-01T00:00:00Z"), "US/Eastern");
+    expect(early.startDate).toBe("0000-12-01");
+    expect(early.ranges).toEqual([
+      { start: new Date("0000-12-01T04:56:02Z"), end: new Date("0001-01-01T04:56:02Z") },
+    ]);
+
+    const late = await resolveCalendarMonth(new Date("9999-12-31T18:15:00Z"), "Asia/Kathmandu");
+    expect(late.startDate).toBe("+010000-01-01");
+    expect(late.ranges).toEqual([
+      { start: new Date("9999-12-31T18:15:00Z"), end: new Date("+010000-01-31T18:15:00Z") },
+    ]);
   });
 });

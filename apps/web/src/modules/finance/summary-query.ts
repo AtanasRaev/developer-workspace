@@ -1,8 +1,8 @@
 import "server-only";
 import { Prisma } from "@/generated/prisma/client";
 
-// Use the Time summary's bounded contributions and project page in the same snapshot.
-export function earningsSummaryCtes(workspaceId: string, selectedDay: number) {
+// Read the saved prices that intersect each contribution span.
+export function pricedContributionsCte(workspaceId: string): Prisma.Sql {
   return Prisma.sql`
     priced_contributions AS (
       SELECT contribution.day, contribution."projectId", segment.currency,
@@ -19,7 +19,7 @@ export function earningsSummaryCtes(workspaceId: string, selectedDay: number) {
           AND price."startsAt" >= contribution.first_instant
           AND price."startsAt" < contribution.after_last_instant
         UNION ALL
-        -- Only one earlier segment can cross the start of this day span.
+        -- Only one earlier segment can cross the start of this span.
         SELECT earlier."startsAt", earlier."endsAt", earlier."rateAmount", earlier.currency
         FROM (
           SELECT price."startsAt", price."endsAt", price."rateAmount", price.currency
@@ -33,7 +33,14 @@ export function earningsSummaryCtes(workspaceId: string, selectedDay: number) {
         WHERE earlier."endsAt" > contribution.first_instant
       ) segment
       WHERE contribution.billable IS TRUE
-    ),
+    )
+  `;
+}
+
+// Use the Time summary's bounded contributions and project page in the same snapshot.
+export function earningsSummaryCtes(workspaceId: string, selectedDay: number): Prisma.Sql {
+  return Prisma.sql`
+    ${pricedContributionsCte(workspaceId)},
     earnings_totals AS (
       SELECT page."projectId", price.currency, SUM(price.seconds)::integer AS "weekSeconds",
              COALESCE(SUM(price.seconds) FILTER (WHERE price.day = ${selectedDay}::integer), 0)::integer

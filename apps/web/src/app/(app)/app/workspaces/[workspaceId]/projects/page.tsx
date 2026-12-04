@@ -2,6 +2,7 @@ import { ListProjectsQuery } from "@devws/contracts";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { OverviewLink } from "@/components/app/overview-link";
 import { CreateProjectForm } from "@/components/app/projects/create-project-form";
 import { buttonVariants } from "@/components/ui/button";
 import { requirePageSession } from "@/lib/page-session";
@@ -33,9 +34,9 @@ export default async function ProjectListPage({ params, searchParams }: ProjectL
 
   return (
     <main className="grid gap-6">
-      <Link href="/app" className="w-fit text-sm underline underline-offset-4">
+      <OverviewLink className="w-fit text-sm underline underline-offset-4">
         Back to overview
-      </Link>
+      </OverviewLink>
       <h1 className="text-2xl font-semibold tracking-tight">Projects</h1>
       <nav aria-label="Project lists" className="flex flex-wrap gap-2">
         <Link

@@ -1,5 +1,5 @@
-import Link from "next/link";
 import type { ReactNode } from "react";
+import { OverviewLink } from "@/components/app/overview-link";
 import { SessionKeepAlive } from "@/components/app/session-keep-alive";
 import { SignOutButton } from "@/components/app/sign-out-button";
 import { withPageErrors } from "@/lib/page-errors";
@@ -17,9 +17,7 @@ export default async function AppLayout({ children }: Readonly<{ children: React
     <div className="flex min-h-dvh flex-col">
       <header className="border-b border-border">
         <div className="mx-auto flex w-full max-w-3xl flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <Link href="/app" className="font-semibold">
-            Developer Workspace
-          </Link>
+          <OverviewLink className="font-semibold">Developer Workspace</OverviewLink>
           <div className="flex min-w-0 items-center gap-3">
             <span className="truncate text-sm text-muted-foreground">{me.user.name}</span>
             <SignOutButton />

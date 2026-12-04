@@ -9,13 +9,12 @@ This document describes the web user interface of `apps/web`. The security rules
 | `/`        | `src/app/page.tsx`           | All             | Product name and links to sign-in and sign-up. With a valid session: a link to `/app`. |
 | `/sign-up` | `src/app/sign-up/page.tsx`   | All             | Registration form (name, email, password). With a valid session: a link to `/app`.     |
 | `/sign-in` | `src/app/sign-in/page.tsx`   | All             | Sign-in form (email, password). With a valid session: a link to `/app`.                |
-| `/app`     | `src/app/(app)/app/page.tsx` | Signed-in users | The name of the user and the workspaces of the user with the role                      |
+| `/app`     | `src/app/(app)/app/page.tsx` | Signed-in users | User name, workspaces and roles, and the Personal workspace dashboard                  |
 | Unknown    | `src/app/not-found.tsx`      | All             | "Page not found" (`404`) and a link to `/`                                             |
 
 - The `(app)` layout (`src/app/(app)/layout.tsx`) checks the session on the server. Without a valid session, it redirects to `/sign-in`. The layout shows the product name, the name of the user and a sign-out button.
 - `src/app/(app)/loading.tsx` shows a loading state. `src/app/(app)/error.tsx` and `src/app/error.tsx` show a generic message and a retry button. They never show the error message. The heading of the error page is its `h1`. The root `error.tsx` is necessary because the `error.tsx` of a segment does not catch errors from the layout of the same segment.
-- The overview shows the first 20 workspaces. When more workspaces exist, it shows "More workspaces exist."
-- The overview has no dashboard or chart.
+- The overview shows the first 20 workspaces. When more workspaces exist, it shows "More workspaces exist." The owner's Personal workspace is always shown.
 
 ## Projects and hourly-rate history (Implemented, v0.1 first slice)
 
@@ -52,6 +51,13 @@ This document describes the web user interface of `apps/web`. The security rules
 - Open **Time overview** on the Personal workspace card. The calendar shows the current week in the owner's time zone and selects today.
 - Select a date in the week to see its saved entries. Use **Previous week**, **Next week**, **Today**, or **Go to date** to select a different week.
 - Open a saved entry to see its details or correct it. Select **Back to time overview** to return to the same date.
+
+## Monthly Personal workspace dashboard (Implemented, v0.1 seventh slice)
+
+- **This month** shows recorded time, billable time, billable time without a rate, and estimated earnings for the current month in the owner's time zone. If the time zone is unavailable, the dashboard shows a message and uses UTC.
+- The totals include saved time from archived projects. For work across a month boundary, each month includes only its part of the saved time and its earnings. The dashboard shows an estimate for each currency with a saved rate.
+- The timer state is shown separately from the totals. Select the timer's project name to open its **Time** page.
+- The dashboard loads current data when you open it or return to it. Select **Refresh** to update the snapshot in an open tab.
 
 ## Data access (Implemented, v0.0.5)
 

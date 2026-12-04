@@ -1,0 +1,122 @@
+import type { Locator, Page } from "@playwright/test";
+import { E2E_USERS } from "./support/env";
+import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
+import { setE2eTimeZone } from "./support/test-db";
+
+test.use({
+  viewport: { width: 320, height: 640 },
+  timezoneId: "America/Los_Angeles",
+  launchOptions: { ignoreDefaultArgs: ["--disable-back-forward-cache"] },
+});
+
+function dashboard(page: Page) {
+  return page.getByRole("region", { name: "This month" });
+}
+
+function figure(month: Locator, name: string) {
+  return month.getByText(name, { exact: true }).locator("xpath=following-sibling::dd");
+}
+
+test("refreshes the monthly dashboard after edits and timer actions, including Back at 320 px", async ({
+  page,
+}) => {
+  const owner = E2E_USERS.monthlyDashboard;
+  await signUp(page, owner);
+  await expect(page).toHaveURL("/app");
+  const month = dashboard(page);
+  await expect(month.getByText("No time recorded this month.")).toBeVisible();
+  await expect(figure(month, "Estimated earnings")).toHaveText("No estimate available");
+  await expect(month.getByText("No unfinished timer.")).toBeVisible();
+
+  // Keep the synthetic entry and the live timer away from a local month boundary.
+  const now = new Date();
+  const nearStart = now.getUTCDate() === 1 && now.getUTCHours() < 2;
+  const nearEnd =
+    now.getUTCDate() !== 1 && new Date(now.getTime() + 2 * 3600_000).getUTCDate() === 1;
+  const offset = nearStart ? 12 : nearEnd ? -12 : 0;
+  const timeZone = offset === 12 ? "+12:00" : offset === -12 ? "-12:00" : "UTC";
+  const date = `${new Date(now.getTime() + offset * 3600_000).toISOString().slice(0, 7)}-01`;
+  await setE2eTimeZone(owner.email, timeZone);
+  await month.getByRole("button", { name: "Refresh" }).press("Enter");
+  await expect(month.getByText(`Time zone: ${timeZone}`)).toBeVisible();
+  await expect(month.locator(`time[datetime="${date.slice(0, 7)}"]`)).toBeVisible();
+
+  const projects = page.getByRole("link", { name: "Projects", exact: true });
+  await projects.focus();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("link", { name: "Time overview", exact: true })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(month.getByRole("button", { name: "Refresh" })).toBeFocused();
+  await projects.press("Enter");
+  const projectName = "SyntheticDashboardProject".repeat(4);
+  await page.getByLabel("Project name").fill(projectName);
+  await page.getByRole("button", { name: "Create project" }).press("Enter");
+  await expect(page.getByRole("heading", { name: projectName, exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Time", exact: true }).press("Enter");
+
+  const create = page.getByRole("region", { name: "New time entry" });
+  await create.getByLabel("Start", { exact: true }).fill(`${date} 00:00:00`);
+  await create.getByLabel("End", { exact: true }).fill(`${date} 00:00:02`);
+  await create.getByRole("button", { name: "Create time entry" }).press("Enter");
+  await expect(page.getByRole("heading", { name: "Time entry", exact: true })).toBeVisible();
+  const entryPath = new URL(page.url()).pathname;
+  const overview = page.getByRole("link", { name: "Developer Workspace", exact: true });
+  await overview.press("Enter");
+  await expect(figure(month, "Recorded time")).toHaveText("2 s");
+  await expect(figure(month, "Billable time")).toHaveText("0 s");
+
+  await page.goBack();
+  await expect(page).toHaveURL(entryPath);
+  await page.getByRole("checkbox", { name: "Billable", exact: true }).check();
+  await page.getByRole("button", { name: "Save correction" }).press("Enter");
+  await expect(page.getByText("Billable · Time without a rate", { exact: true })).toBeVisible();
+  await overview.press("Enter");
+  await expect(figure(month, "Recorded time")).toHaveText("2 s");
+  await expect(figure(month, "Billable time")).toHaveText("2 s");
+  await expect(figure(month, "Billable time without a rate")).toHaveText("2 s");
+
+  await page.goBack();
+  await expect(page).toHaveURL(entryPath);
+  await page.getByLabel("End", { exact: true }).fill(`${date} 00:00:03`);
+  await page.getByRole("button", { name: "Save correction" }).press("Enter");
+  await expect(page.getByRole("definition").filter({ hasText: /^3 s$/ })).toBeVisible();
+  await page.goForward();
+  await expect(figure(month, "Recorded time")).toHaveText("3 s");
+  await expect(figure(month, "Billable time")).toHaveText("3 s");
+
+  await page.goBack();
+  await page.getByRole("link", { name: "Back to time entries" }).press("Enter");
+  const timer = page.getByRole("region", { name: "Project timer" });
+  const start = timer.getByRole("button", { name: "Start timer" });
+  await expect(start).toBeVisible();
+  const timePath = new URL(page.url()).pathname;
+  await start.press("Enter");
+  await expect(timer.getByRole("status")).toHaveText("Timer running.");
+  await expect(timer.getByText(/Elapsed work/)).not.toHaveText("Elapsed work 0 s");
+  await overview.press("Enter");
+  const dashboardTimer = month.getByRole("region", { name: "Timer" });
+  const timerLink = dashboardTimer.getByRole("link", { name: projectName });
+  await expect(dashboardTimer).toContainText("Running");
+  await expect(timerLink).toHaveAttribute("href", timePath);
+  await expect(figure(month, "Recorded time")).toHaveText("3 s");
+  await expectNoHorizontalScroll(page);
+  await timerLink.press("Enter");
+  await timer.getByRole("button", { name: "Pause timer" }).press("Enter");
+  await expect(timer.getByRole("status")).toHaveText("Timer paused.");
+  await page.goBack();
+  await expect(dashboardTimer).toContainText("Paused");
+  await expect(figure(month, "Recorded time")).toHaveText("3 s");
+  await timerLink.press("Enter");
+  await timer.getByRole("button", { name: "Stop timer" }).press("Enter");
+  await expect(timer.getByRole("status")).toHaveText("No unfinished timer.");
+  await page.goBack();
+  await expect(dashboardTimer.getByText("No unfinished timer.")).toBeVisible();
+  await expect(figure(month, "Recorded time")).not.toHaveText("3 s");
+  await expect(figure(month, "Billable time")).toHaveText("3 s");
+
+  await setE2eTimeZone(owner.email, "Etc/UTC");
+  await expect(month.getByText(`Time zone: ${timeZone}`)).toBeVisible();
+  await month.getByRole("button", { name: "Refresh" }).press("Enter");
+  await expect(month.getByText("Time zone: Etc/UTC")).toBeVisible();
+  await expectPageCsp(page, await page.reload());
+});

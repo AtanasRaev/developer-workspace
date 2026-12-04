@@ -51,11 +51,12 @@ interface EarningsByPeriod {
   day: EarningsTotal;
 }
 
+function emptyEarningsTotal(): EarningsTotal {
+  return { billableSeconds: 0, noRateSeconds: 0, amounts: [] };
+}
+
 export function emptyEarnings(): EarningsByPeriod {
-  return {
-    week: { billableSeconds: 0, noRateSeconds: 0, amounts: [] },
-    day: { billableSeconds: 0, noRateSeconds: 0, amounts: [] },
-  };
+  return { week: emptyEarningsTotal(), day: emptyEarningsTotal() };
 }
 
 function addCurrencyTotal(
@@ -72,6 +73,20 @@ function addCurrencyTotal(
     if (rateUnitsSeconds === null) throw new Error("Missing earnings numerator.");
     total.amounts.push({ currency, amount: roundEarnings(rateUnitsSeconds, currency) });
   }
+}
+
+export interface EarningsCurrencyRow {
+  currency: ProjectCurrency | null;
+  seconds: number;
+  rateUnitsSeconds: string | null;
+}
+
+export function readCurrencyEarnings(rows: EarningsCurrencyRow[]): EarningsTotal {
+  const total = emptyEarningsTotal();
+  for (const { currency, seconds, rateUnitsSeconds } of rows) {
+    addCurrencyTotal(total, currency, seconds, rateUnitsSeconds);
+  }
+  return total;
 }
 
 export function readEarningsTotals(rows: EarningsQueryRow[]): Map<string | null, EarningsByPeriod> {

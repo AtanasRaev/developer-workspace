@@ -1,9 +1,10 @@
 import "server-only";
 import { Prisma } from "@/generated/prisma/client";
-import { earningsSummaryCtes } from "@/modules/finance/summary-query";
-import type { EarningsQueryRow } from "@/modules/finance/summary-totals";
+import { earningsSummaryCtes, pricedContributionsCte } from "@/modules/finance/summary-query";
+import type { EarningsCurrencyRow, EarningsQueryRow } from "@/modules/finance/summary-totals";
 
-type DateSpans = ReadonlyArray<{ ranges: ReadonlyArray<{ start: Date; end: Date }> }>;
+type InstantRanges = ReadonlyArray<{ start: Date; end: Date }>;
+type DateSpans = ReadonlyArray<{ ranges: InstantRanges }>;
 
 export interface SummaryQueryRow {
   totals: { day: number; seconds: number }[];
@@ -31,15 +32,8 @@ export interface SummaryQueryRow {
   }[];
 }
 
-export function timeSummarySql(
-  workspaceId: string,
-  days: DateSpans,
-  selectedDay: number,
-  limit: number,
-  projectCursorId: string | null,
-  entryCursorId: string | null,
-): Prisma.Sql {
-  const values = days.flatMap(({ ranges }, day) =>
+function timeContributionsCtes(workspaceId: string, periods: DateSpans): Prisma.Sql {
+  const values = periods.flatMap(({ ranges }, day) =>
     ranges.map(({ start, end }) => {
       // Use epoch seconds so PostgreSQL accepts UTC bounds outside years 1 through 9999.
       return Prisma.sql`(
@@ -51,13 +45,13 @@ export function timeSummarySql(
   );
 
   return Prisma.sql`
-    WITH day_spans (day, first_instant, after_last_instant) AS (VALUES ${Prisma.join(values)}),
+    date_spans (day, first_instant, after_last_instant) AS (VALUES ${Prisma.join(values)}),
     contributions AS MATERIALIZED (
       SELECT span.day, entry."id", entry."projectId", entry."startsAt", entry."endsAt",
              entry.billable, span.first_instant, span.after_last_instant,
              EXTRACT(EPOCH FROM LEAST(entry."endsAt", span.after_last_instant)
                               - GREATEST(entry."startsAt", span.first_instant))::integer AS seconds
-      FROM day_spans span
+      FROM date_spans span
       CROSS JOIN LATERAL (
         SELECT e."id", e."projectId", e."startsAt", e."endsAt", e.billable
         FROM "TimeEntry" e
@@ -78,7 +72,20 @@ export function timeSummarySql(
         ) next_entry
         WHERE next_entry."startsAt" < span.after_last_instant
       ) entry
-    ),
+    )
+  `;
+}
+
+export function timeSummarySql(
+  workspaceId: string,
+  days: DateSpans,
+  selectedDay: number,
+  limit: number,
+  projectCursorId: string | null,
+  entryCursorId: string | null,
+): Prisma.Sql {
+  return Prisma.sql`
+    WITH ${timeContributionsCtes(workspaceId, days)},
     daily_totals AS (
       SELECT day, SUM(seconds)::integer AS seconds FROM contributions GROUP BY day
     ),
@@ -144,5 +151,26 @@ export function timeSummarySql(
                 FROM project_page), '[]'::jsonb) AS projects,
       COALESCE((SELECT jsonb_agg(to_jsonb(entry_page) - 'page_end' ORDER BY page_end DESC, "id" DESC)
                 FROM entry_page), '[]'::jsonb) AS entries
+  `;
+}
+
+export interface MonthlyDashboardQueryRow {
+  durationSeconds: number;
+  earnings: EarningsCurrencyRow[];
+}
+
+export function monthlyDashboardSql(workspaceId: string, ranges: InstantRanges): Prisma.Sql {
+  return Prisma.sql`
+    WITH ${timeContributionsCtes(workspaceId, [{ ranges }])},
+    ${pricedContributionsCte(workspaceId)},
+    earnings_totals AS (
+      SELECT currency, SUM(seconds)::integer AS seconds,
+             trunc(SUM(seconds * rate_units))::text AS "rateUnitsSeconds"
+      FROM priced_contributions GROUP BY currency
+    )
+    SELECT
+      COALESCE((SELECT SUM(seconds)::integer FROM contributions), 0) AS "durationSeconds",
+      COALESCE((SELECT jsonb_agg(earnings_totals ORDER BY currency)
+                FROM earnings_totals), '[]'::jsonb) AS earnings
   `;
 }
