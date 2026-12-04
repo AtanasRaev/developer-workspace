@@ -1,6 +1,7 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import type {
+  TerminalControlResult,
   TerminalStartResult,
   TerminalTimerSnapshot,
   TimerSnapshot,
@@ -97,6 +98,7 @@ async function terminalTimerScope(
   principal: TerminalPrincipal,
   requestedWorkspaceId: string,
   projectId: string | undefined,
+  db?: Prisma.TransactionClient,
 ): Promise<{ workspaceId: string; projectId: string }> {
   if (principal.workspaceId !== requestedWorkspaceId.toLowerCase()) {
     throw new ApiError("WORKSPACE_NOT_FOUND");
@@ -109,7 +111,7 @@ async function terminalTimerScope(
   if (principal.projectId !== projectId.toLowerCase()) {
     throw new ApiError("NOT_FOUND");
   }
-  const access = await requirePersonalWorkspaceOwner(principal, requestedWorkspaceId);
+  const access = await requirePersonalWorkspaceOwner(principal, requestedWorkspaceId, db);
   return { workspaceId: access.workspaceId, projectId: principal.projectId };
 }
 
@@ -118,9 +120,14 @@ export async function getTerminalProjectTimer(
   requestedWorkspaceId: string,
   projectId: string | undefined,
 ): Promise<TerminalTimerSnapshot> {
-  const scope = await terminalTimerScope(principal, requestedWorkspaceId, projectId);
   return getDb().$transaction(
     async (transaction) => {
+      const scope = await terminalTimerScope(
+        principal,
+        requestedWorkspaceId,
+        projectId,
+        transaction,
+      );
       const project = await transaction.project.findUnique({
         where: { workspaceId_id: { workspaceId: scope.workspaceId, id: scope.projectId } },
         select: { archivedAt: true },
@@ -135,6 +142,8 @@ export async function getTerminalProjectTimer(
 
       return {
         revision: timer?.revision ?? 0,
+        projectMatches: timer?.projectId === scope.projectId,
+        control: principal.control,
         state:
           timer?.projectId == null ? "idle" : timer.runningSince === null ? "paused" : "running",
       };
@@ -244,38 +253,56 @@ export async function updateProjectTimer(
   return (await applyTimerTransition(workspaceId, input)).snapshot;
 }
 
-export async function startTerminalProjectTimer(
+export async function updateTerminalProjectTimer(
   principal: TerminalPrincipal,
   requestedWorkspaceId: string,
+  controlProjectId: string | undefined,
   input: UpdateTimerInput,
-): Promise<TerminalStartResult> {
-  if (input.action !== "start") throw new ApiError("FORBIDDEN");
-  if (!input.gitContext) {
+): Promise<TerminalStartResult | TerminalControlResult> {
+  const start = input.action === "start";
+  if (!start && (!principal.control || (input.action === "stop" && input.billable))) {
+    throw new ApiError("FORBIDDEN");
+  }
+  if (start && !input.gitContext) {
     throw new ApiError("VALIDATION_ERROR", {
       details: [{ path: ["gitContext"], code: "terminal_context_required" }],
     });
   }
 
-  const scope = await terminalTimerScope(principal, requestedWorkspaceId, input.projectId);
-  const { snapshot, startedRequest } = await applyTimerTransition(
+  const scope = await terminalTimerScope(
+    principal,
+    requestedWorkspaceId,
+    start ? input.projectId : controlProjectId,
+  );
+  const { snapshot, startedRequest, replayed } = await applyTimerTransition(
     scope.workspaceId,
     input,
-    scope.projectId,
+    principal,
   );
-  return { revision: snapshot.revision, state: snapshot.state, startedRequest };
+  const data = {
+    revision: snapshot.revision,
+    state: snapshot.state,
+    projectMatches: snapshot.projectId === scope.projectId,
+    control: principal.control,
+    replayed,
+  };
+  return start ? { ...data, startedRequest } : data;
 }
 
 async function applyTimerTransition(
   workspaceId: string,
   input: UpdateTimerInput,
-  terminalProjectId?: string,
-): Promise<{ snapshot: TimerSnapshot; startedRequest: boolean }> {
+  principal?: TerminalPrincipal,
+): Promise<{ snapshot: TimerSnapshot; startedRequest: boolean; replayed: boolean }> {
   return getDb().$transaction(async (transaction) => {
     await lockWorkspaceForTimeWrite(transaction, workspaceId);
-    // Keep the authorized terminal target stable until an exact replay or a new start completes.
+    // Keep ownership and the authorized project in the transaction that accepts the receipt.
+    const terminalProjectId = principal?.projectId;
+    if (principal) await requirePersonalWorkspaceOwner(principal, workspaceId, transaction);
     const terminalProject = terminalProjectId
       ? await lockTimeProject(transaction, workspaceId, terminalProjectId)
       : undefined;
+    const receiptProjectId = input.action === "start" ? null : (terminalProjectId ?? null);
 
     const receiptKey = { workspaceId, requestKey: input.requestKey };
     const request = await transaction.projectTimerRequest.findUnique({
@@ -283,6 +310,7 @@ async function applyTimerTransition(
       select: {
         action: true,
         inputRevision: true,
+        terminalProjectId: true,
         projectId: true,
         billable: true,
         gitCheckoutState: true,
@@ -299,6 +327,7 @@ async function applyTimerTransition(
         request.action !== input.action ||
         request.inputRevision !== input.revision ||
         request.projectId !== requestedProjectId ||
+        request.terminalProjectId !== receiptProjectId ||
         request.gitCheckoutState !== gitCheckoutState ||
         request.gitBranch !== gitBranch ||
         (input.action === "stop" && (request.billable ?? false) !== billable)
@@ -308,7 +337,7 @@ async function applyTimerTransition(
       const snapshot = await readTimer(transaction, workspaceId);
       // A later start can be on the same project. An intervening stop receipt distinguishes it.
       const stopped =
-        terminalProjectId && snapshot.projectId === terminalProjectId
+        input.action === "start" && terminalProjectId && snapshot.projectId === terminalProjectId
           ? await transaction.projectTimerRequest.findFirst({
               where: { workspaceId, action: "stop", inputRevision: { gt: input.revision } },
               select: { requestKey: true },
@@ -316,6 +345,7 @@ async function applyTimerTransition(
           : undefined;
       return {
         snapshot,
+        replayed: true,
         startedRequest:
           terminalProjectId !== undefined &&
           snapshot.projectId === terminalProjectId &&
@@ -334,6 +364,14 @@ async function applyTimerTransition(
     const lastRevision = input.action === "stop" ? MAX_REVISION : MAX_REVISION - 1;
     if (revision >= lastRevision) throw conflict("timer_revision_limit");
 
+    if (
+      terminalProjectId &&
+      input.action !== "start" &&
+      timer?.projectId != null &&
+      timer.projectId !== terminalProjectId
+    ) {
+      throw conflict("timer_project_scope");
+    }
     const projectId = transitionProject(timer, input);
     const project = terminalProject ?? (await lockTimeProject(transaction, workspaceId, projectId));
     if (project.archivedAt !== null) throw conflict("timer_project_archived");
@@ -386,6 +424,7 @@ async function applyTimerTransition(
         action: input.action,
         inputRevision: input.revision,
         projectId: requestedProjectId,
+        terminalProjectId: receiptProjectId,
         billable,
         gitCheckoutState,
         gitBranch,
@@ -394,6 +433,7 @@ async function applyTimerTransition(
     return {
       snapshot: await readTimer(transaction, workspaceId),
       startedRequest: terminalProjectId !== undefined,
+      replayed: false,
     };
   }, timeWriteTransaction);
 }

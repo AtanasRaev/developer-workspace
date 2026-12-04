@@ -35,7 +35,7 @@ Completion criterion: the application can replace spreadsheets and other time-tr
 
 ## v0.2 — CLI, API tokens and agent skills (Planned)
 
-- The [first slice](terminal-start-slice.md) covers explicit project setup, terminal timer start, project tokens, and the saved branch at start. The web app still manages the rest of the timer session.
+- The [first slice](terminal-start-slice.md) covers explicit project setup, terminal timer start, project tokens, and the saved branch at start. The [second slice](cli-timer-lifecycle-slice.md) adds status, pause, resume, and non-billable stop with opt-in timer control tokens.
 - CLI (`workspace login`, `setup`, `start`, `pause`, `resume`, `stop`, `status`, `tasks`). It finds Git repositories and the current project and branch. It uses the REST API.
 - Revocable API tokens.
 - Agent skills that use the CLI.

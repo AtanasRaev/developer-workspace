@@ -56,4 +56,4 @@ If deployment fails after the migration, check which build the stable URL serves
 
 The previous application can use the expanded schema with its existing project and timer controls. It cannot issue or use terminal tokens. Active timers continue with their saved state. An application rollback keeps the token records and receipt context. Check the state and expiration of existing tokens before restoring a build that accepts them. Follow the [deployment procedure](deployment.md) to restore a verified build. Do not reverse the migration.
 
-Terminal pause, resume, stop, task commands, stored credentials, and agent skills remain planned for later work.
+The [second slice](cli-timer-lifecycle-slice.md) adds terminal pause, resume, and stop. Task commands, stored credentials, and agent skills remain planned.

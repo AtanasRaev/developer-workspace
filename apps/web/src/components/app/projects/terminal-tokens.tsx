@@ -67,7 +67,7 @@ export function TerminalTokens({
     if (secret) secretInput.current?.focus();
   }, [secret]);
 
-  async function change(method: "POST" | "DELETE", id?: string) {
+  async function change(method: "POST" | "DELETE", id?: string, control = false) {
     if (operation.current) return;
     const controller = new AbortController();
     operation.current = controller;
@@ -82,7 +82,7 @@ export function TerminalTokens({
         cache: "no-store",
         redirect: "error",
         signal: controller.signal,
-        body: "{}",
+        body: method === "POST" ? JSON.stringify({ control }) : "{}",
       });
       if (!result.ok) throw new Error();
       if (method === "POST") {
@@ -112,21 +112,26 @@ export function TerminalTokens({
         Terminal tokens
       </h2>
       <p className="text-sm text-muted-foreground">
-        A token can check timer state and start a timer for this project. It expires after 30 days.
-        Use Time to pause, resume, or stop.
+        Both token types can check timer state and start a timer for this project. A timer control
+        token can also pause, resume, and stop with non-billable time. Tokens expire after 30 days.
       </p>
       <noscript>
         <p className="text-sm">Enable JavaScript to create or revoke a terminal token.</p>
       </noscript>
       {!archived && (
-        <Button
-          type="button"
-          className="w-fit"
-          disabled={pending}
-          onClick={() => void change("POST")}
-        >
-          Create terminal token
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" disabled={pending} onClick={() => void change("POST")}>
+            Create terminal token
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={pending}
+            onClick={() => void change("POST", undefined, true)}
+          >
+            Create timer control token
+          </Button>
+        </div>
       )}
       {error && (
         <p ref={alert} role="alert" tabIndex={-1} className="text-sm">
@@ -168,6 +173,7 @@ export function TerminalTokens({
             >
               <div>
                 <p>Token {token.id.slice(0, 8)}</p>
+                <p>{token.control ? "Timer control" : "Read and start"}</p>
                 <p>
                   Created{" "}
                   <time dateTime={token.createdAt}>

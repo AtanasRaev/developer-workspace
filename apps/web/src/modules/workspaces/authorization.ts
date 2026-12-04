@@ -19,6 +19,7 @@ export interface TerminalPrincipal {
   readonly authMethod: "token";
   readonly workspaceId: string;
   readonly projectId: string;
+  readonly control: boolean;
 }
 
 export type Principal = SessionPrincipal | TerminalPrincipal;

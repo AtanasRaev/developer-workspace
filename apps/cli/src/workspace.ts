@@ -9,11 +9,11 @@ import { CliError } from "./error.ts";
 import { openGitWorktree } from "./git.ts";
 import { promptToken } from "./prompt.ts";
 import { openWorkspaceState, parseTarget } from "./state.ts";
-import type { PendingStart, Target } from "./state.ts";
-import { readTimer, sendStart } from "./timer-api.ts";
+import type { PendingMutation, Target } from "./state.ts";
+import { readTimer, sendMutation } from "./timer-api.ts";
 
 const usage =
-  "Use workspace setup --server <origin> --workspace <id> --project <id>, or workspace start.";
+  "Use workspace setup --server <origin> --workspace <id> --project <id>, or workspace start, status, pause, resume, or stop.";
 
 function parseSetup(args: readonly string[], allowLoopback: boolean) {
   const options = new Map<string, string>();
@@ -68,7 +68,19 @@ export async function runWorkspace(args: readonly string[], options: Options = {
     output(usage);
     return;
   }
-  if (command !== "setup" && !(command === "start" && rest.length === 0)) throw new CliError(usage);
+  if (
+    command !== "setup" &&
+    !(
+      (command === "start" ||
+        command === "status" ||
+        command === "pause" ||
+        command === "resume" ||
+        command === "stop") &&
+      rest.length === 0
+    )
+  ) {
+    throw new CliError(usage);
+  }
 
   requirePrivateDiagnostics();
   const cwd = options.cwd ?? process.cwd();
@@ -86,60 +98,131 @@ export async function runWorkspace(args: readonly string[], options: Options = {
     return value.data;
   }
 
-  if (setupTarget) {
-    if (pending) throw new CliError("Retry the saved timer start before you change the mapping.");
+  if (command === "setup" && setupTarget) {
+    if (pending)
+      throw new CliError(
+        `Retry the saved timer ${pending.input.action} before you change the mapping.`,
+      );
     await readTimer(setupTarget, await getToken(setupTarget));
     await state.saveTarget(setupTarget);
     output("Saved the worktree mapping.");
     return;
   }
 
+  if (command === "setup") throw new CliError(usage);
   const mapped = pending?.target ?? (await state.readTarget());
   if (!mapped) throw new CliError("No project is mapped to this worktree. Run workspace setup.");
 
-  if (pending) output("Retrying the saved start request with its original branch snapshot.");
-  // A retry does not read the branch. It uses the branch in the original request.
-  const context = pending?.input.gitContext ?? (await git.snapshot());
-  if (context.state === "detached") output("Detached HEAD");
-  else output(`${context.state === "unborn" ? "Unborn branch" : "Branch"} ${context.branch}`);
-  const token = await getToken(mapped);
-
-  let start: PendingStart;
-  if (pending) {
-    start = pending;
-  } else {
-    const current = await readTimer(mapped, token);
-    if (current.state !== "idle") {
-      throw new CliError(
-        `A timer is ${current.state}. Stop it in the web app before starting another timer.`,
-      );
-    }
-    start = {
-      target: mapped,
-      input: TerminalStartInput.parse({
-        action: "start",
-        projectId: mapped.project,
-        revision: current.revision,
-        requestKey: randomUUID(),
-        gitContext: context,
-      }),
-    };
-    await state.savePending(start);
+  if (command === "status") {
+    const current = await readTimer(mapped, await getToken(mapped));
+    if (current.state === "idle") output("No unfinished timer.");
+    else if (current.projectMatches === true) output(`The mapped timer is ${current.state}.`);
+    else if (current.projectMatches === false) output("Another project has an unfinished timer.");
+    else output("There is an unfinished timer. The server did not confirm its project.");
+    if (pending) output(`A saved ${pending.input.action} request is pending.`);
+    return;
   }
 
-  const result = await sendStart(start, token).catch((error: unknown) => {
+  if (pending && pending.input.action !== command) {
+    throw new CliError(`Run workspace ${pending.input.action} to retry the saved request first.`);
+  }
+  if (pending) output(`Retrying the saved ${pending.input.action} request.`);
+  // Only a new start reads the branch. A retry uses its saved snapshot.
+  const context =
+    pending?.input.action === "start"
+      ? pending.input.gitContext
+      : command === "start"
+        ? await git.snapshot()
+        : undefined;
+  if (context?.state === "detached") output("Detached HEAD");
+  else if (context)
+    output(`${context.state === "unborn" ? "Unborn branch" : "Branch"} ${context.branch}`);
+  const token = await getToken(mapped);
+
+  let mutation: PendingMutation;
+  if (pending) {
+    mutation = pending;
+  } else {
+    const current = await readTimer(mapped, token);
+    const transition = { revision: current.revision, requestKey: randomUUID() };
+    if (command === "start") {
+      if (current.state !== "idle") {
+        if (current.projectMatches === false) {
+          throw new CliError(
+            "Another project has an unfinished timer. Stop it before starting a timer.",
+          );
+        }
+        if (current.projectMatches === true) {
+          throw new CliError(
+            `The mapped timer is ${current.state}. Stop it before starting a timer.`,
+          );
+        }
+        throw new CliError("There is an unfinished timer. The server did not confirm its project.");
+      }
+      mutation = {
+        target: mapped,
+        input: TerminalStartInput.parse({
+          action: "start",
+          projectId: mapped.project,
+          ...transition,
+          gitContext: context,
+        }),
+      };
+    } else {
+      if (current.projectMatches === undefined || current.control === undefined) {
+        throw new CliError("This server does not confirm terminal timer control support.");
+      }
+      if (!current.control) throw new CliError("Use a timer control token for this action.");
+      if (current.state === "idle") throw new CliError("There is no unfinished timer.");
+      if (!current.projectMatches) throw new CliError("Another project has an unfinished timer.");
+      if (command === "pause" && current.state !== "running") {
+        throw new CliError("The mapped timer is already paused.");
+      }
+      if (command === "resume" && current.state !== "paused") {
+        throw new CliError("The mapped timer is already running.");
+      }
+
+      mutation = {
+        target: mapped,
+        input:
+          command === "stop"
+            ? { action: command, ...transition, billable: false }
+            : { action: command, ...transition },
+      };
+    }
+    if (await state.readPending()) {
+      throw new CliError("Another timer request is pending. Run workspace status.");
+    }
+    await state.savePending(mutation);
+  }
+
+  const action = mutation.input.action;
+  if (action === "stop") output("Stop saves worked time as non-billable.");
+  const result = await sendMutation(mutation, token).catch((error: unknown) => {
     const detail =
       error instanceof CliError ? error.message : "The timer server could not confirm the result.";
-    throw new CliError(`${detail} Run workspace start to retry the saved request.`);
+    throw new CliError(`${detail} Run workspace ${action} to retry the saved request.`);
   });
 
-  await state.clearPending(start.input.requestKey);
+  await state.clearPending(mutation);
   if (result.rejected) throw result.rejected;
-  output(
-    result.data.startedRequest
-      ? "Timer started."
-      : `Start was already recorded. Current timer state is ${result.data.state}.`,
-  );
+  if (
+    result.data.replayed === true ||
+    ("startedRequest" in result.data && result.data.startedRequest === false)
+  ) {
+    output(`The ${action} request was already recorded. No new action was taken.`);
+  } else if (pending && result.data.replayed === undefined) {
+    output("The original start request is confirmed.");
+  } else {
+    output(
+      {
+        start: "Timer started.",
+        pause: "Timer paused.",
+        resume: "Timer resumed.",
+        stop: "Timer stopped.",
+      }[action],
+    );
+  }
 }
 
 function invokedDirectly(path: string | undefined) {

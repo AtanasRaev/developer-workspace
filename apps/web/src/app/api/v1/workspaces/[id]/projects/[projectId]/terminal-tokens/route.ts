@@ -2,7 +2,7 @@ import {
   IssuedTerminalToken,
   ProjectIdParams,
   TerminalTokenList,
-  TerminalTokenWriteInput,
+  TerminalTokenIssueInput,
 } from "@devws/contracts";
 import { getRouteFallbackHandlers } from "@/lib/api/fallback";
 import { apiHandler } from "@/lib/api/handler";
@@ -24,11 +24,13 @@ export const POST = apiHandler({
   route,
   auth: true,
   params: ProjectIdParams,
-  body: TerminalTokenWriteInput,
+  body: TerminalTokenIssueInput,
   response: IssuedTerminalToken,
   successStatus: 201,
-  async handle({ principal, params }) {
-    return { data: await issueProjectTerminalToken(principal, params.id, params.projectId) };
+  async handle({ principal, params, body }) {
+    return {
+      data: await issueProjectTerminalToken(principal, params.id, params.projectId, body.control),
+    };
   },
 });
 

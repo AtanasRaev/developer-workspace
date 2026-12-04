@@ -90,6 +90,24 @@ const PROJECT_UPGRADES = [
     preservePrices: true,
     preserveLinks: true,
   },
+  {
+    slice: "Terminal Start",
+    schema: `terminal_control_upgrade_${randomBytes(6).toString("hex")}`,
+    migrations: [
+      ...TASKS_BASELINE_MIGRATIONS,
+      "20261202220000_manual_time",
+      "20261203120000_project_timers",
+      "20261204120000_billable_earnings",
+      "20261205120000_manual_links",
+      "20261206120000_terminal_start",
+    ],
+    preserveTasks: true,
+    preserveTimeEntries: true,
+    preserveTimers: true,
+    preservePrices: true,
+    preserveLinks: true,
+    preserveTerminal: true,
+  },
 ];
 
 const MIGRATIONS = readdirSync("prisma/migrations", { withFileTypes: true })
@@ -250,6 +268,7 @@ describe("fresh migration", () => {
         "ProjectTimerRequest_billable_check",
         "ProjectTimerRequest_git_context_check",
         "ProjectTimerRequest_revision_check",
+        "ProjectTimerRequest_terminal_control_check",
         "ProjectTimerRequest_workspaceId_fkey",
       ]);
       const terminalIndexes = await db.$queryRaw<{ indexname: string }[]>`
@@ -392,6 +411,7 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
     preserveTimers,
     preservePrices,
     preserveLinks,
+    preserveTerminal,
   } = fixture;
   it("keeps the existing synthetic identity and project data", { timeout: 360_000 }, async () => {
     await assertTestDatabase();
@@ -561,7 +581,6 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
           active.id,
         );
       }
-      const timersBefore = preserveTimers ? await readTimers() : null;
       const readBilling = () =>
         client.timeEntry.findMany({
           where: { workspaceId },
@@ -619,6 +638,31 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
           },
         });
       }
+      const legacyTokenId = randomUUID();
+      const legacyDigest = randomBytes(32);
+      const legacyStartKey = randomUUID();
+      const seedLegacyToken = (id: string) =>
+        client.$executeRawUnsafe(
+          `INSERT INTO "${schema}"."ProjectTerminalToken"
+          ("id", "workspaceId", "projectId", "userId", "digest", "createdAt", "expiresAt")
+          VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, '2026-01-01'::timestamptz, '2026-01-31'::timestamptz)`,
+          id,
+          workspaceId,
+          active.id,
+          user.id,
+          legacyDigest,
+        );
+      if (preserveTerminal) {
+        await seedLegacyToken(legacyTokenId);
+        await client.$executeRawUnsafe(
+          `UPDATE "${schema}"."ProjectTimerRequest"
+            SET "requestKey" = $2::uuid, "gitCheckoutState" = 'named', "gitBranch" = 'legacy/branch'
+            WHERE "workspaceId" = $1::uuid AND "action" = 'start'`,
+          workspaceId,
+          legacyStartKey,
+        );
+      }
+      const timersBefore = preserveTimers ? await readTimers() : null;
       const linksBefore = preserveLinks ? await readLinks() : [];
       const snapshot = () =>
         client.user.findUniqueOrThrow({
@@ -654,8 +698,68 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
       expect(await readTimeEntries()).toEqual(timeEntriesBefore);
       if (timersBefore) expect(await readTimers()).toEqual(timersBefore);
       if (billingBefore) expect(await readBilling()).toEqual(billingBefore);
-      if (preserveLinks) {
-        expect(await readLinks()).toEqual(linksBefore);
+      if (preserveLinks) expect(await readLinks()).toEqual(linksBefore);
+      if (preserveTerminal) {
+        const token = (id: string) =>
+          client.projectTerminalToken.findUniqueOrThrow({ where: { id } });
+        expect(await token(legacyTokenId)).toMatchObject({
+          digest: Uint8Array.from(legacyDigest),
+          workspaceId,
+          projectId: active.id,
+          control: false,
+        });
+        const oldIssuedId = randomUUID();
+        await seedLegacyToken(oldIssuedId);
+        expect((await token(oldIssuedId)).control).toBe(false);
+
+        const priorStart = () =>
+          client.projectTimerRequest.findUniqueOrThrow({
+            where: { workspaceId_requestKey: { workspaceId, requestKey: legacyStartKey } },
+          });
+        expect(await priorStart()).toMatchObject({
+          gitCheckoutState: "named",
+          gitBranch: "legacy/branch",
+          terminalProjectId: null,
+        });
+        const controlStopKey = randomUUID();
+        const controlStop = {
+          workspaceId,
+          requestKey: controlStopKey,
+          inputRevision: 2,
+          terminalProjectId: active.id,
+          action: "stop",
+        };
+        await expect(
+          client.projectTimerRequest.create({ data: { ...controlStop, billable: true } }),
+        ).rejects.toThrow();
+        await expect(client.projectTimerRequest.create({ data: controlStop })).rejects.toThrow();
+        await client.projectTimerRequest.create({ data: { ...controlStop, billable: false } });
+
+        // Use the previous build's column set when reads and writes cross this migration.
+        const oldReceipt = await client.$queryRawUnsafe(
+          `SELECT "action", "billable" FROM "${schema}"."ProjectTimerRequest"
+            WHERE "workspaceId" = $1::uuid AND "requestKey" = $2::uuid`,
+          workspaceId,
+          controlStopKey,
+        );
+        expect(oldReceipt).toEqual([{ action: "stop", billable: false }]);
+        const browserKey = randomUUID();
+        await client.$executeRawUnsafe(
+          `INSERT INTO "${schema}"."ProjectTimerRequest" ("workspaceId", "requestKey", "inputRevision", "action")
+            VALUES ($1::uuid, $2::uuid, 3, 'resume')`,
+          workspaceId,
+          browserKey,
+        );
+        expect(
+          (
+            await client.projectTimerRequest.findUniqueOrThrow({
+              where: { workspaceId_requestKey: { workspaceId, requestKey: browserKey } },
+            })
+          ).terminalProjectId,
+        ).toBeNull();
+        expect((await priorStart()).gitBranch).toBe("legacy/branch");
+      }
+      if (preserveLinks && !preserveTerminal) {
         expect(await client.projectTerminalToken.count()).toBe(0);
         expect(
           await client.projectTimerRequest.findMany({

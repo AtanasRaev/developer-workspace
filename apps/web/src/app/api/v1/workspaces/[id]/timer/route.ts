@@ -1,4 +1,5 @@
 import {
+  TerminalControlResult,
   TerminalStartResult,
   TerminalTimerQuery,
   TerminalTimerSnapshot,
@@ -13,7 +14,7 @@ import { authenticateTerminalToken } from "@/modules/terminal-tokens";
 import {
   getProjectTimer,
   getTerminalProjectTimer,
-  startTerminalProjectTimer,
+  updateTerminalProjectTimer,
   updateProjectTimer,
 } from "@/modules/time-tracking/timer";
 
@@ -41,11 +42,16 @@ export const PATCH = apiHandler({
   authenticateBearer: authenticateTerminalToken,
   params: WorkspaceIdParams,
   body: UpdateTimerInput,
-  response: z.union([TimerSnapshot, TerminalStartResult]),
-  async handle({ principal, params, body }) {
+  response: z.union([TimerSnapshot, TerminalStartResult, TerminalControlResult]),
+  async handle({ principal, params, body, request }) {
     const data =
       principal.authMethod === "token"
-        ? await startTerminalProjectTimer(principal, params.id, body)
+        ? await updateTerminalProjectTimer(
+            principal,
+            params.id,
+            body.action === "start" ? undefined : readTerminalQuery(request).projectId,
+            body,
+          )
         : await updateProjectTimer(principal, params.id, body);
     return { data };
   },

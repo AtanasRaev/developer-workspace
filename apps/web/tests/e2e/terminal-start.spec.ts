@@ -4,7 +4,7 @@ import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from ".
 
 test.use({ viewport: { width: 320, height: 640 } });
 
-test("issues a token once by keyboard and stops a terminal timer in the browser", async ({
+test("issues a control token by keyboard, pauses a timer with it, and stops in the browser", async ({
   page,
   playwright,
 }) => {
@@ -21,7 +21,7 @@ test("issues a token once by keyboard and stops a terminal timer in the browser"
     .replace(/^\/app/, "/api/v1")
     .replace(/\/projects\/[^/]+$/, "/timer");
   const section = page.getByRole("region", { name: "Terminal tokens" });
-  const create = section.getByRole("button", { name: "Create terminal token" });
+  const create = section.getByRole("button", { name: "Create timer control token" });
   const secretField = section.getByRole("textbox", { name: "New terminal token" });
   const hide = section.getByRole("button", { name: "Hide token" });
   const revoke = section.getByRole("button", { name: "Revoke terminal token" });
@@ -45,6 +45,7 @@ test("issues a token once by keyboard and stops a terminal timer in the browser"
     const headers = { authorization: `Bearer ${token}` };
     const read = await cli.get(`${timerEndpoint}?projectId=${projectId}`, { headers });
     expect(read.status()).toBe(200);
+    expect((await read.json()).data).toMatchObject({ control: true, projectMatches: false });
     const started = await cli.patch(timerEndpoint, {
       headers,
       data: {
@@ -56,9 +57,14 @@ test("issues a token once by keyboard and stops a terminal timer in the browser"
       },
     });
     expect(started.status()).toBe(200);
+    const paused = await cli.patch(`${timerEndpoint}?projectId=${projectId}`, {
+      headers,
+      data: { action: "pause", revision: 1, requestKey: randomUUID() },
+    });
+    expect(paused.status()).toBe(200);
     await expectPageCsp(page, await page.goto(`${projectUrl.pathname}/time-entries`));
     const timer = page.getByRole("region", { name: "Project timer" });
-    await expect(timer.getByRole("status")).toHaveText("Timer running.");
+    await expect(timer.getByRole("status")).toHaveText("Timer paused.");
     await timer.getByRole("button", { name: "Stop timer" }).press("Enter");
     await expect(timer.getByRole("status")).toHaveText("No unfinished timer.");
 

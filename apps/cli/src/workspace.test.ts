@@ -325,14 +325,17 @@ test("does not follow redirects or replace a rejected start automatically", asyn
   assert.equal(conflict.requests.filter((req) => req.method === "PATCH").length, 1);
 });
 
-test("keeps running and paused timers in the web app", async (t) => {
-  const { opts } = await fixture(t);
+test("keeps unfinished timer details private when the older server cannot confirm the project", async (t) => {
+  const { opts, stdout } = await fixture(t);
   let state = "running";
   const server = await listen(t, (_req, res) => json(res, { data: { state, revision: 10 } }));
   await runWorkspace(setup(server.origin), opts);
-  await assert.rejects(runWorkspace(["start"], opts), /timer is running/);
+  await assert.rejects(runWorkspace(["start"], opts), /unfinished timer.*did not confirm/);
   state = "paused";
-  await assert.rejects(runWorkspace(["start"], opts), /timer is paused/);
+  await assert.rejects(runWorkspace(["start"], opts), /unfinished timer.*did not confirm/);
+  await runWorkspace(["status"], opts);
+  assert.match(stdout.at(-1) ?? "", /unfinished timer/);
+  assert.doesNotMatch(stdout.at(-1) ?? "", /running|paused/);
   assert.equal(server.requests.filter((req) => req.method === "PATCH").length, 0);
 });
 
@@ -356,4 +359,105 @@ test("refuses Node request, terminal, and TLS diagnostics before prompting", asy
   assert.ok(!trace.output.includes(syntheticToken));
   assert.equal(trap.requests.length, 0);
   await assert.rejects(access(keyLog), { code: "ENOENT" });
+});
+
+test("uses read-only status and refuses a timer on another project or a basic token", async (t) => {
+  const { opts, root, stdout } = await fixture(t);
+  let snapshot = { state: "running", revision: 10, projectMatches: false, control: true };
+  const server = await listen(t, (_req, res) => json(res, { data: snapshot }));
+  await runWorkspace(setup(server.origin), opts);
+  await assert.rejects(runWorkspace(["start"], opts), /Another project has an unfinished timer/);
+  git(root, "symbolic-ref", "HEAD", "refs/heads/unsafe\u202ebranch");
+  await runWorkspace(["status"], opts);
+  assert.equal(stdout.at(-1), "Another project has an unfinished timer.");
+  await assert.rejects(runWorkspace(["pause"], opts), /Another project/);
+  snapshot = { ...snapshot, projectMatches: true, control: false };
+  await runWorkspace(["status"], opts);
+  assert.equal(stdout.at(-1), "The mapped timer is running.");
+  await assert.rejects(runWorkspace(["pause"], opts), /timer control token/);
+  snapshot = { ...snapshot, control: true };
+  await assert.rejects(runWorkspace(["resume"], opts), /already running/);
+  snapshot = { ...snapshot, state: "paused" };
+  await assert.rejects(runWorkspace(["pause"], opts), /already paused/);
+  assert.equal(server.requests.filter((req) => req.method === "PATCH").length, 0);
+});
+
+for (const action of ["pause", "resume", "stop"] as const) {
+  test(`retries an exact ${action} after response loss, revocation and restart`, async (t) => {
+    const { opts, cwd, root, env, configRoot, stdout } = await fixture(t);
+    const initial = action === "resume" ? "paused" : "running";
+    let patches = 0;
+    const server = await listen(t, (req, res) => {
+      if (req.method === "GET") {
+        return json(res, {
+          data: { state: initial, revision: 10, projectMatches: true, control: true },
+        });
+      }
+      switch (++patches) {
+        case 1:
+          return res.destroy();
+        case 2:
+          return json(res, { error: { code: "UNAUTHENTICATED" } }, 401);
+        default:
+          return json(res, {
+            data: { state: "running", revision: 99, projectMatches: true, replayed: true },
+          });
+      }
+    });
+    await runWorkspace(setup(server.origin), opts);
+    await assert.rejects(runWorkspace([action], opts), /retry the saved request/);
+    const directory = join(configRoot, "developer-workspace");
+    const file = (await readdir(directory)).find((name) => name.includes(`-${action}-`));
+    assert.ok(file);
+    const contents = await readFile(join(directory, file), "utf8");
+    assert.ok(!contents.includes(syntheticToken) && !contents.includes(root));
+    assert.equal(JSON.parse(contents).input.billable, action === "stop" ? false : undefined);
+    git(root, "checkout", "-b", "changed");
+    await runWorkspace(["status"], opts);
+    assert.match(stdout.at(-1) ?? "", /is pending/);
+    await assert.rejects(runWorkspace(["start"], opts), new RegExp(`workspace ${action}`));
+
+    const revoked = await runNewProcess(cwd, env, [action]);
+    assert.equal(revoked.code, 1);
+    assert.match(revoked.output, /expired, or revoked/);
+    assert.equal(await readFile(join(directory, file), "utf8"), contents);
+    const replay = await runNewProcess(cwd, env, [action]);
+    assert.equal(replay.code, 0, replay.output);
+    assert.match(replay.output, /already recorded. No new action was taken/);
+    if (action === "stop") assert.match(replay.output, /non-billable/);
+    assert.doesNotMatch(replay.output, /Timer (paused|resumed|stopped)\./);
+    assert.ok(!replay.output.includes(syntheticToken));
+    await assert.rejects(access(join(directory, file)), { code: "ENOENT" });
+    const mutations = server.requests.filter((req) => req.method === "PATCH");
+    assert.equal(mutations.length, 3);
+    for (const req of mutations) {
+      assert.equal(req.url, `${resource}?projectId=${projectId}`);
+      assert.equal(req.body, mutations[0]!.body);
+    }
+    const input = JSON.parse(mutations[0]!.body);
+    assert.equal(input.revision, 10);
+    assert.equal(input.action, action);
+    assert.equal(input.billable, action === "stop" ? false : undefined);
+    assert.equal(input.gitContext, undefined);
+  });
+}
+
+test("reports a new control action and leaves a stale request rejected", async (t) => {
+  const { opts, stdout } = await fixture(t);
+  const server = await listen(t, (req, res) => {
+    if (req.method === "GET") {
+      return json(res, {
+        data: { state: "running", revision: 10, projectMatches: true, control: true },
+      });
+    }
+    if (JSON.parse(req.body).action === "pause") {
+      return json(res, { data: { state: "paused", revision: 11, replayed: false } });
+    }
+    json(res, { error: { code: "CONFLICT", requestId: workspaceId } }, 409);
+  });
+  await runWorkspace(setup(server.origin), opts);
+  await runWorkspace(["pause"], opts);
+  assert.equal(stdout.at(-1), "Timer paused.");
+  await assert.rejects(runWorkspace(["stop"], opts), /workspace status/);
+  assert.equal(server.requests.filter((req) => req.method === "PATCH").length, 2);
 });

@@ -60,8 +60,8 @@ function tokens(
   );
 }
 
-async function newToken(owner: Fixture) {
-  const response = await tokens(owner, "POST");
+async function newToken(owner: Fixture, control = false) {
+  const response = await tokens(owner, "POST", { body: JSON.stringify({ control }) });
   expect(response.status).toBe(201);
   expect(response.headers.get("cache-control")).toBe("no-store");
   return (await response.json()).data as {
@@ -70,6 +70,7 @@ async function newToken(owner: Fixture) {
     createdAt: string;
     expiresAt: string;
     revokedAt: string | null;
+    control: boolean;
   };
 }
 
@@ -85,8 +86,14 @@ function readTimer(owner: Fixture, token: string, options: Parameters<typeof api
   );
 }
 
-function transition(owner: Fixture, body: object, options: Parameters<typeof apiRequest>[2] = {}) {
-  return apiRequest(patchTimer, `/workspaces/${owner.workspaceId}/timer`, {
+function transition(
+  owner: Fixture,
+  body: object,
+  options: Parameters<typeof apiRequest>[2] = {},
+  projectId?: string,
+) {
+  const query = projectId ? `?projectId=${projectId}` : "";
+  return apiRequest(patchTimer, `/workspaces/${owner.workspaceId}/timer${query}`, {
     params: { id: owner.workspaceId },
     method: "PATCH",
     body: JSON.stringify(body),
@@ -151,7 +158,9 @@ describe("project terminal tokens", () => {
     const foreign = await fixture("foreign-terminal-owner@example.com");
     const { token } = await newToken(owner);
     const valid = await readTimer(owner, token);
-    expect(await valid.json()).toEqual({ data: { revision: 0, state: "idle" } });
+    expect(await valid.json()).toEqual({
+      data: { revision: 0, state: "idle", projectMatches: false, control: false },
+    });
     expect(valid.headers.get("cache-control")).toBe("no-store");
     expect(valid.headers.get("set-cookie")).toBeNull();
 
@@ -227,7 +236,14 @@ describe("terminal starts", () => {
     expect(running.status).toBe(200);
     expect(running.headers.get("set-cookie")).toBeNull();
     expect(await running.json()).toEqual({
-      data: { revision: 1, state: "running", startedRequest: true },
+      data: {
+        revision: 1,
+        state: "running",
+        startedRequest: true,
+        replayed: false,
+        projectMatches: true,
+        control: false,
+      },
     });
 
     expect((await transition(owner, request, bearer(wrongProjectToken))).status).toBe(404);
@@ -257,7 +273,14 @@ describe("terminal starts", () => {
     const replay = await transition(owner, request, bearer(token));
     expect(replay.status).toBe(200);
     expect(await replay.json()).toEqual({
-      data: { revision: 2, state: "idle", startedRequest: false },
+      data: {
+        revision: 2,
+        state: "idle",
+        startedRequest: false,
+        replayed: true,
+        projectMatches: false,
+        control: false,
+      },
     });
     expect(
       await db.projectTimerRequest.findFirstOrThrow({ where: { requestKey: request.requestKey } }),
@@ -267,7 +290,14 @@ describe("terminal starts", () => {
     const detachedStart = { ...start(owner, 2), gitContext: { state: "detached" } };
     const detached = await transition(owner, detachedStart, bearer(token));
     expect(await detached.json()).toEqual({
-      data: { revision: 3, state: "running", startedRequest: true },
+      data: {
+        revision: 3,
+        state: "running",
+        startedRequest: true,
+        replayed: false,
+        projectMatches: true,
+        control: false,
+      },
     });
     expect(
       await db.projectTimerRequest.findFirstOrThrow({
@@ -276,7 +306,14 @@ describe("terminal starts", () => {
     ).toMatchObject({ gitCheckoutState: "detached", gitBranch: null });
     const originalDuringLaterSession = await transition(owner, request, bearer(token));
     expect(await originalDuringLaterSession.json()).toEqual({
-      data: { revision: 3, state: "running", startedRequest: false },
+      data: {
+        revision: 3,
+        state: "running",
+        startedRequest: false,
+        replayed: true,
+        projectMatches: true,
+        control: false,
+      },
     });
     expect(
       (
@@ -290,7 +327,14 @@ describe("terminal starts", () => {
     await db.project.update({ where: { id: owner.projectId }, data: { archivedAt: new Date() } });
     const originalAfterArchive = await transition(owner, request, bearer(token));
     expect(await originalAfterArchive.json()).toEqual({
-      data: { revision: 4, state: "idle", startedRequest: false },
+      data: {
+        revision: 4,
+        state: "idle",
+        startedRequest: false,
+        replayed: true,
+        projectMatches: false,
+        control: false,
+      },
     });
     expect(
       (await transition(owner, { ...detachedStart, ...start(owner, 4) }, bearer(token))).status,
@@ -335,5 +379,173 @@ describe("terminal starts", () => {
       ).status,
     ).toBe(409);
     expect(await db.projectTimerRequest.count()).toBe(2);
+  });
+});
+
+describe("terminal timer control", () => {
+  const request = (action: "pause" | "resume" | "stop", revision: number) => ({
+    action,
+    revision,
+    requestKey: randomUUID(),
+    ...(action === "stop" ? { billable: false } : {}),
+  });
+
+  function apply(owner: Fixture, token: string, input: object) {
+    return transition(owner, input, bearer(token), owner.projectId);
+  }
+
+  it("binds permissions and replay to the authorized project and preserves browser receipts", async () => {
+    const owner = await fixture();
+    const other = { ...owner, projectId: owner.otherProjectId };
+    const foreign = await fixture("foreign-control@example.com");
+    const basic = await newToken(owner);
+    const control = await newToken(owner, true);
+    const otherToken = await newToken(other, true);
+    expect(basic.control).toBe(false);
+    expect(control.control).toBe(true);
+    expect((await transition(owner, start(owner), { cookie: owner.cookie })).status).toBe(200);
+
+    const otherStatus = await readTimer(other, otherToken.token);
+    expect(await otherStatus.json()).toEqual({
+      data: { revision: 1, state: "running", projectMatches: false, control: true },
+    });
+    const pause = request("pause", 1);
+    expect((await apply(owner, basic.token, pause)).status).toBe(403);
+    expect((await apply(foreign, control.token, pause)).status).toBe(404);
+    expect((await apply(other, control.token, pause)).status).toBe(404);
+    expect((await apply(other, otherToken.token, pause)).status).toBe(409);
+    expect(
+      (await apply(owner, control.token, { ...request("stop", 1), billable: true })).status,
+    ).toBe(403);
+    expect(
+      (
+        await transition(
+          owner,
+          pause,
+          { ...bearer(control.token), cookie: owner.cookie },
+          owner.projectId,
+        )
+      ).status,
+    ).toBe(400);
+    expect(
+      (await transition(owner, pause, { headers: crossOrigin, cookie: owner.cookie })).status,
+    ).toBe(403);
+    expect(await db.projectTimerRequest.count()).toBe(1);
+
+    expect((await transition(owner, pause, { cookie: owner.cookie })).status).toBe(200);
+    expect((await apply(owner, control.token, pause)).status).toBe(409);
+    const resume = request("resume", 2);
+    const competing = request("stop", 2);
+    const responses = await Promise.all([
+      apply(owner, control.token, resume),
+      transition(owner, competing, { cookie: owner.cookie }),
+    ]);
+    expect(responses.map(({ status }) => status).sort()).toEqual([200, 409]);
+    const winner = responses[0]!.status === 200 ? resume : competing;
+    expect(
+      await db.projectTimerRequest.findFirst({ where: { requestKey: winner.requestKey } }),
+    ).not.toBeNull();
+    expect(await db.projectTimerRequest.count()).toBe(3);
+  });
+
+  it("saves separate non-billable intervals and never replays against a later timer", async () => {
+    const owner = await fixture();
+    const control = await newToken(owner, true);
+    const gitContext = { state: "named", branch: "original/<branch>" };
+    const original = { ...start(owner), gitContext };
+    expect((await apply(owner, control.token, original)).status).toBe(200);
+    const ends = new Date(Math.floor(Date.now() / 1000) * 1000);
+    const first = new Date(+ends - 120_000);
+    await db.projectTimer.update({
+      where: { workspaceId: owner.workspaceId },
+      data: { runningSince: first, lastTransitionAt: first },
+    });
+    const pause = request("pause", 1);
+    expect(await (await apply(owner, control.token, pause)).json()).toEqual({
+      data: { revision: 2, state: "paused", projectMatches: true, control: true, replayed: false },
+    });
+    const wrongProjectToken = await newToken({ ...owner, projectId: owner.otherProjectId }, true);
+    expect(
+      (await apply({ ...owner, projectId: owner.otherProjectId }, wrongProjectToken.token, pause))
+        .status,
+    ).toBe(409);
+    expect((await transition(owner, pause, { cookie: owner.cookie })).status).toBe(409);
+    const segment = await db.projectTimerSegment.findFirstOrThrow({
+      where: { workspaceId: owner.workspaceId },
+    });
+    expect(segment.startsAt).toEqual(first);
+    expect(+segment.endsAt % 1000).toBe(0);
+    // Give the synthetic closed interval a deterministic gap before resume.
+    const firstEnd = new Date(+first + 10_000);
+    await db.projectTimerSegment.update({
+      where: { workspaceId_startsAt: { workspaceId: owner.workspaceId, startsAt: first } },
+      data: { endsAt: firstEnd },
+    });
+    const resume = request("resume", 2);
+    expect((await apply(owner, control.token, resume)).status).toBe(200);
+    const second = new Date(+firstEnd + 10_000);
+    await db.projectTimer.update({
+      where: { workspaceId: owner.workspaceId },
+      data: { runningSince: second, lastTransitionAt: second },
+    });
+    const stop = request("stop", 3);
+    const stopped = await apply(owner, control.token, stop);
+    expect(await stopped.json()).toEqual({
+      data: { revision: 4, state: "idle", projectMatches: false, control: true, replayed: false },
+    });
+    const saved = () =>
+      db.timeEntry.findMany({
+        where: { workspaceId: owner.workspaceId },
+        orderBy: { startsAt: "asc" },
+      });
+    const entries = await saved();
+    expect(entries).toMatchObject([
+      { startsAt: first, endsAt: firstEnd, billable: false },
+      { startsAt: second, billable: false },
+    ]);
+    const seconds = entries.reduce(
+      (sum, entry) => sum + (+entry.endsAt - +entry.startsAt) / 1000,
+      0,
+    );
+    expect(seconds).toBe((+entries[1]!.endsAt - +first) / 1000 - 10);
+    expect(Number.isInteger(seconds)).toBe(true);
+    expect(await db.timeEntryPriceSegment.count()).toBe(0);
+
+    const later = { ...start(owner, 4), gitContext: { state: "detached" } };
+    expect((await apply(owner, control.token, later)).status).toBe(200);
+    const before = await db.projectTimer.findUniqueOrThrow({
+      where: { workspaceId: owner.workspaceId },
+    });
+    expect((await tokens(owner, "DELETE", { tokenId: control.id })).status).toBe(200);
+    expect((await apply(owner, control.token, stop)).status).toBe(401);
+    const replacement = await newToken(owner, true);
+    for (const previous of [pause, resume, stop]) {
+      expect(await (await apply(owner, replacement.token, previous)).json()).toEqual({
+        data: {
+          revision: 5,
+          state: "running",
+          projectMatches: true,
+          control: true,
+          replayed: true,
+        },
+      });
+    }
+    expect(
+      (await apply(owner, replacement.token, { ...stop, requestKey: randomUUID() })).status,
+    ).toBe(409);
+    expect(await saved()).toEqual(entries);
+    expect(
+      await db.projectTimer.findUniqueOrThrow({ where: { workspaceId: owner.workspaceId } }),
+    ).toEqual(before);
+    expect(
+      await db.projectTimerRequest.findUniqueOrThrow({
+        where: {
+          workspaceId_requestKey: {
+            workspaceId: owner.workspaceId,
+            requestKey: original.requestKey,
+          },
+        },
+      }),
+    ).toMatchObject({ gitCheckoutState: "named", gitBranch: gitContext.branch });
   });
 });

@@ -1,9 +1,13 @@
 import { Agent as HttpAgent, request as httpRequest } from "node:http";
 import type { IncomingMessage } from "node:http";
 import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
-import { TerminalStartResult, TerminalTimerSnapshot } from "@devws/contracts/terminal";
+import {
+  TerminalControlResult,
+  TerminalStartResult,
+  TerminalTimerSnapshot,
+} from "@devws/contracts/terminal";
 import { CliError } from "./error.ts";
-import type { PendingStart, Target } from "./state.ts";
+import type { PendingMutation, Target } from "./state.ts";
 
 const maxResponse = 16_384;
 const httpsAgent = new HttpsAgent({ keepAlive: false, rejectUnauthorized: true });
@@ -20,9 +24,9 @@ async function readJson(response: IncomingMessage): Promise<unknown> {
   return JSON.parse(Buffer.concat(parts).toString("utf8")) as unknown;
 }
 
-function request(target: Target, token: string, input?: PendingStart["input"]) {
+function request(target: Target, token: string, input?: PendingMutation["input"]) {
   const url = new URL(`/api/v1/workspaces/${target.workspace}/timer`, target.server);
-  if (!input) url.searchParams.set("projectId", target.project);
+  if (input?.action !== "start") url.searchParams.set("projectId", target.project);
   const secure = url.protocol === "https:";
   const send = secure ? httpsRequest : httpRequest;
 
@@ -87,14 +91,16 @@ function rejection(status: number, body: unknown) {
     return new TimerRejection("The project token is invalid, expired, or revoked.");
   }
   if (status === 403 && code === "FORBIDDEN") {
-    return new TimerRejection("This token does not have permission for the mapped project.");
+    return new TimerRejection(
+      "This token does not have permission for the mapped project or action.",
+    );
   }
   if (status === 404 && (code === "WORKSPACE_NOT_FOUND" || code === "NOT_FOUND")) {
     return new TimerRejection("The mapped workspace or project was not found.");
   }
   if (status === 409 && code === "CONFLICT") {
     return new TimerRejection(
-      "The timer request conflicts with current state. Check the project and timer in the web app.",
+      "The timer request conflicts with current state. Run workspace status to check the timer.",
       apiError,
     );
   }
@@ -112,7 +118,7 @@ export async function readTimer(target: Target, token: string) {
   return timer.data;
 }
 
-export async function sendStart(pending: PendingStart, token: string) {
+export async function sendMutation(pending: PendingMutation, token: string) {
   const { status, body } = await request(pending.target, token, pending.input);
   if (status !== 200) {
     const error = rejection(status, body);
@@ -120,7 +126,8 @@ export async function sendStart(pending: PendingStart, token: string) {
     throw error;
   }
 
-  const result = TerminalStartResult.safeParse(field(body, "data"));
-  if (!result.success) throw new CliError("The timer server could not confirm the start.");
+  const schema = pending.input.action === "start" ? TerminalStartResult : TerminalControlResult;
+  const result = schema.safeParse(field(body, "data"));
+  if (!result.success) throw new CliError("The timer server could not confirm the action.");
   return { data: result.data };
 }

@@ -200,13 +200,14 @@ model ProjectRepositoryLink {
   @@index([workspaceId, projectId, removedAt, createdAt, id], map: "ProjectRepositoryLink_scope_removedAt_createdAt_id_idx")
 }
 
-/// A short-lived token that can read timer state and start a timer for one project.
+/// A short-lived token with timer permissions for one project.
 model ProjectTerminalToken {
   id          String    @id @default(uuid(7)) @db.Uuid
   workspaceId String    @db.Uuid
   projectId   String    @db.Uuid
   userId      String    @db.Uuid
   digest      Bytes
+  control     Boolean   @default(false)
   createdAt   DateTime  @default(now()) @db.Timestamptz(3)
   expiresAt   DateTime  @db.Timestamptz(3)
   revokedAt   DateTime? @db.Timestamptz(3)
@@ -315,6 +316,7 @@ model ProjectTimerRequest {
   billable         Boolean?
   gitCheckoutState String?  @db.VarChar(8)
   gitBranch        String?  @db.VarChar(200)
+  terminalProjectId String? @db.Uuid
 
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 

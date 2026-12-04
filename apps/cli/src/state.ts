@@ -4,12 +4,12 @@ import { constants } from "node:fs";
 import { lstat, mkdir, open, readdir, realpath, rename, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
-import { TerminalStartInput } from "@devws/contracts/terminal";
+import { TerminalControlInput, TerminalStartInput } from "@devws/contracts/terminal";
 import { inside } from "./git.ts";
 
 export type Target = { server: string; workspace: string; project: string };
-export type StartRequest = ReturnType<typeof TerminalStartInput.parse>;
-export type PendingStart = { target: Target; input: StartRequest };
+export type PendingMutation = { target: Target; input: TerminalStartInput | TerminalControlInput };
+type TimerAction = PendingMutation["input"]["action"];
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const maxStateBytes = 8192;
@@ -93,7 +93,7 @@ async function readJson(path: string): Promise<unknown> {
   }
 }
 
-async function writeJson(path: string, value: Target | PendingStart) {
+async function writeJson(path: string, value: Target | PendingMutation) {
   const temp = join(dirname(path), `temp-${randomUUID()}`);
   const file = await open(temp, "wx", 0o600);
   try {
@@ -164,9 +164,8 @@ export async function openWorkspaceState(
 
   const key = createHash("sha256").update(root).digest("hex");
   const mapPath = join(destination, `${key}.json`);
-  const pendingPrefix = `${key}-start-`;
-  const pendingPath = (requestKey: string) =>
-    join(destination, `${pendingPrefix}${requestKey}.json`);
+  const pendingPath = (action: TimerAction, requestKey: string) =>
+    join(destination, `${key}-${action}-${requestKey}.json`);
 
   return {
     async readTarget() {
@@ -176,36 +175,42 @@ export async function openWorkspaceState(
     saveTarget(target: Target) {
       return writeJson(mapPath, target);
     },
-    async readPending(): Promise<PendingStart | undefined> {
+    async readPending(): Promise<PendingMutation | undefined> {
       for (const name of (await readdir(destination)).sort()) {
-        if (!name.startsWith(pendingPrefix) || !name.endsWith(".json")) continue;
-        const requestKey = name.slice(pendingPrefix.length, -".json".length);
+        if (!name.startsWith(`${key}-`) || !name.endsWith(".json")) continue;
+        const match = /^(start|pause|resume|stop)-(.+)$/.exec(name.slice(key.length + 1, -5));
+        if (!match) continue;
+        const action = match[1] as TimerAction;
+        const requestKey = match[2] ?? "";
         if (!uuid.test(requestKey)) continue;
-        const value = await readJson(pendingPath(requestKey));
+        const value = await readJson(pendingPath(action, requestKey));
         if (value === undefined) continue;
         const pending = stateObject(value);
         if (!("target" in pending && "input" in pending) || Object.keys(pending).length !== 2) {
-          throw new CliError("The saved timer start request is invalid.");
+          throw new CliError("The saved timer request is invalid.");
         }
         const target = readTarget(pending.target, allowLoopback);
-        const input = TerminalStartInput.safeParse(pending.input);
+        const input =
+          action === "start"
+            ? TerminalStartInput.safeParse(pending.input)
+            : TerminalControlInput.safeParse(pending.input);
         if (
           !input.success ||
-          input.data.projectId !== target.project ||
-          input.data.requestKey !== requestKey
+          input.data.action !== action ||
+          input.data.requestKey !== requestKey ||
+          (input.data.action === "start" && input.data.projectId !== target.project)
         ) {
-          throw new CliError("The saved timer start request is invalid.");
+          throw new CliError("The saved timer request is invalid.");
         }
         return { target, input: input.data };
       }
     },
-    savePending(pending: PendingStart) {
-      return writeJson(pendingPath(pending.input.requestKey), pending);
+    savePending({ target, input }: PendingMutation) {
+      return writeJson(pendingPath(input.action, input.requestKey), { target, input });
     },
-    async clearPending(requestKey: string) {
-      await unlink(pendingPath(requestKey)).catch((error: unknown) => {
-        if (!isMissing(error))
-          throw new CliError("The saved timer start request could not be cleared.");
+    async clearPending({ input }: PendingMutation) {
+      await unlink(pendingPath(input.action, input.requestKey)).catch((error: unknown) => {
+        if (!isMissing(error)) throw new CliError("The saved timer request could not be cleared.");
       });
     },
   };

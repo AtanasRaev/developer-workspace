@@ -37,13 +37,27 @@ export type TerminalStartInput = z.infer<typeof TerminalStartInput>;
 
 export const TerminalTimerQuery = z.object({ projectId: z.uuid().optional() });
 
+const terminalTransition = { revision: TimerRevision, requestKey: z.uuid() };
+export const TerminalControlInput = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.enum(["pause", "resume"]), ...terminalTransition }),
+  z.strictObject({ action: z.literal("stop"), ...terminalTransition, billable: z.literal(false) }),
+]);
+export type TerminalControlInput = z.infer<typeof TerminalControlInput>;
+
 export const TerminalTimerSnapshot = z.object({
   revision: TimerRevision,
   state: z.enum(["idle", "running", "paused"]),
+  projectMatches: z.boolean().optional(),
+  control: z.boolean().optional(),
 });
 export type TerminalTimerSnapshot = z.infer<typeof TerminalTimerSnapshot>;
 
-export const TerminalStartResult = TerminalTimerSnapshot.extend({ startedRequest: z.boolean() });
+export const TerminalControlResult = TerminalTimerSnapshot.extend({ replayed: z.boolean() });
+export type TerminalControlResult = z.infer<typeof TerminalControlResult>;
+export const TerminalStartResult = TerminalTimerSnapshot.extend({
+  startedRequest: z.boolean(),
+  replayed: z.boolean().optional(),
+});
 export type TerminalStartResult = z.infer<typeof TerminalStartResult>;
 
 export const TerminalTokenSecret = z
@@ -55,11 +69,14 @@ export const TerminalTokenSummary = z.object({
   createdAt: z.iso.datetime(),
   expiresAt: z.iso.datetime(),
   revokedAt: z.iso.datetime().nullable(),
+  control: z.boolean(),
 });
 export type TerminalTokenSummary = z.infer<typeof TerminalTokenSummary>;
 
 export const TerminalTokenList = z.array(TerminalTokenSummary);
 export const IssuedTerminalToken = TerminalTokenSummary.extend({ token: TerminalTokenSecret });
 export type IssuedTerminalToken = z.infer<typeof IssuedTerminalToken>;
+
+export const TerminalTokenIssueInput = z.strictObject({ control: z.boolean().default(false) });
 
 export const TerminalTokenWriteInput = z.strictObject({});

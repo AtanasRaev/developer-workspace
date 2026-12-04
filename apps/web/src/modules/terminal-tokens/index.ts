@@ -27,12 +27,14 @@ const tokenFields = {
   createdAt: true,
   expiresAt: true,
   revokedAt: true,
+  control: true,
 } as const;
 type TokenSummary = Prisma.ProjectTerminalTokenGetPayload<{ select: typeof tokenFields }>;
 
 function summary(token: TokenSummary): TerminalTokenSummary {
   return {
     id: token.id,
+    control: token.control,
     createdAt: token.createdAt.toISOString(),
     expiresAt: token.expiresAt.toISOString(),
     revokedAt: token.revokedAt?.toISOString() ?? null,
@@ -54,6 +56,7 @@ export async function authenticateTerminalToken(authorization: string): Promise<
     where: { id },
     select: {
       digest: true,
+      control: true,
       expiresAt: true,
       revokedAt: true,
       userId: true,
@@ -77,6 +80,7 @@ export async function authenticateTerminalToken(authorization: string): Promise<
     userId: token.userId,
     workspaceId: token.workspaceId,
     projectId: token.projectId,
+    control: token.control,
   };
 }
 
@@ -132,6 +136,7 @@ export async function issueProjectTerminalToken(
   principal: Principal,
   requestedWorkspaceId: string,
   projectId: string,
+  control: boolean,
 ): Promise<IssuedTerminalToken> {
   const scope = await tokenScope(principal, requestedWorkspaceId, projectId);
   return getDb().$transaction(async (transaction) => {
@@ -160,6 +165,7 @@ export async function issueProjectTerminalToken(
         ...scope,
         id,
         digest: digest(token),
+        control,
         createdAt,
         expiresAt: new Date(createdAt.getTime() + TOKEN_LIFETIME_MS),
       },

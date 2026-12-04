@@ -134,6 +134,14 @@ Use `/api/v1/workspaces/{id}/timer`. Only the actual Personal workspace owner wi
 - Manual creation and correction return detail code `timer_overlap` when an unfinished timer reserves the interval. An archive request returns `timer_unfinished` if that project has an unfinished timer.
 - A stop can include `billable`. The default is false. Use the same billing choice when you retry the same request key. (Implemented, v0.1 sixth slice)
 
+### Terminal timer access (Implemented, v0.2)
+
+- Use a project token in the Bearer authorization header. Do not send session cookies with it. An invalid bearer token fails authentication.
+- Send `?projectId=<project-id>` with a bearer `GET`. The response has the revision and timer state, `projectMatches`, and `control`. It does not contain project identifiers, names, branch names, or timestamps. The state field keeps the original workspace-level timer contract. The CLI shows only the presence of a timer when the project does not match.
+- For bearer `start`, send the project ID and Git context in the body. For bearer `pause`, `resume`, and `stop`, send `?projectId=<project-id>` and the existing action payload. A control token is required for these three actions. A bearer stop saves non-billable work.
+- A successful bearer `PATCH` includes `replayed`. A replay confirms the original request and does not change the current timer. A bearer control request cannot replay a browser receipt or a receipt bound to another project.
+- A signed-in owner can issue a token with `POST /api/v1/workspaces/{id}/projects/{projectId}/terminal-tokens`. Send `{"control":true}` for a control token. An empty object issues a read/start token. List and revoke tokens through the existing project token routes.
+
 ## Time summary route (Implemented, v0.1 fifth slice)
 
 Use `GET /api/v1/workspaces/{id}/time-summary`. Only the actual Personal workspace owner with `OWNER` membership has access.
