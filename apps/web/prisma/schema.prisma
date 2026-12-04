@@ -80,6 +80,7 @@ model User {
   memberships     WorkspaceMember[]
   sessions        Session[]
   accounts        Account[]
+  terminalTokens  ProjectTerminalToken[]
 }
 
 /// Display and calculation settings of one user.
@@ -132,6 +133,7 @@ model Project {
   timeEntries     TimeEntry[]
   timers          ProjectTimer[]
   repositoryLinks ProjectRepositoryLink[]
+  terminalTokens  ProjectTerminalToken[]
 
   @@unique([workspaceId, id])
   @@unique([workspaceId, creationKey])
@@ -196,6 +198,24 @@ model ProjectRepositoryLink {
   @@unique([workspaceId, projectId, creationKey], map: "ProjectRepositoryLink_scope_creationKey_key")
   @@unique([workspaceId, projectId, url], map: "ProjectRepositoryLink_scope_url_key")
   @@index([workspaceId, projectId, removedAt, createdAt, id], map: "ProjectRepositoryLink_scope_removedAt_createdAt_id_idx")
+}
+
+/// A short-lived token that can read timer state and start a timer for one project.
+model ProjectTerminalToken {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  workspaceId String    @db.Uuid
+  projectId   String    @db.Uuid
+  userId      String    @db.Uuid
+  digest      Bytes
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  expiresAt   DateTime  @db.Timestamptz(3)
+  revokedAt   DateTime? @db.Timestamptz(3)
+
+  project Project @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, projectId, userId, revokedAt, expiresAt], map: "ProjectTerminalToken_scope_validity_idx")
+  @@index([userId])
 }
 
 /// One manual pull-request link. The task relation enforces its workspace and project.
@@ -287,16 +307,19 @@ model ProjectTimerSegment {
 
 /// The input of a successful transition. This record identifies retries.
 model ProjectTimerRequest {
-  workspaceId   String   @db.Uuid
-  requestKey    String   @db.Uuid
-  inputRevision Int
-  action        String
-  projectId     String?  @db.Uuid
-  billable      Boolean?
+  workspaceId      String   @db.Uuid
+  requestKey       String   @db.Uuid
+  inputRevision    Int
+  action           String
+  projectId        String?  @db.Uuid
+  billable         Boolean?
+  gitCheckoutState String?  @db.VarChar(8)
+  gitBranch        String?  @db.VarChar(200)
 
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
   @@id([workspaceId, requestKey])
+  @@index([workspaceId, action, inputRevision], map: "ProjectTimerRequest_scope_transition_idx")
 }
 
 /// Membership of one user in one workspace. The primary key prevents duplicate memberships.

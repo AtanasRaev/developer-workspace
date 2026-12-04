@@ -1,0 +1,359 @@
+import { execFileSync, spawn } from "node:child_process";
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import {
+  access,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { test } from "node:test";
+import type { TestContext } from "node:test";
+import { openGitWorktree } from "./git.ts";
+import { runWorkspace } from "./workspace.ts";
+
+const workspaceId = "11111111-1111-4111-8111-111111111111";
+const projectId = "22222222-2222-4222-8222-222222222222";
+const syntheticToken = ["dwst", workspaceId, "A".repeat(43)].join("_");
+const resource = `/api/v1/workspaces/${workspaceId}/timer`;
+
+function git(cwd: string, ...args: string[]) {
+  return execFileSync("git", args, {
+    cwd,
+    env: {
+      ...process.env,
+      GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null",
+      GIT_CONFIG_NOSYSTEM: "1",
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+}
+
+function commit(cwd: string) {
+  git(
+    cwd,
+    "-c",
+    "user.name=CLI Test",
+    "-c",
+    "user.email=cli@example.invalid",
+    "commit",
+    "--allow-empty",
+    "-m",
+    "fixture",
+  );
+}
+
+async function fixture(t: TestContext) {
+  const temp = await mkdtemp(join(tmpdir(), "devws-cli-"));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  const root = join(temp, "project dir ü");
+  const configRoot = join(temp, "config");
+  const cwd = join(root, "nested");
+  await mkdir(cwd, { recursive: true });
+  git(root, "init", "-b", "first-brånch");
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    XDG_CONFIG_HOME: configRoot,
+    LOCALAPPDATA: configRoot,
+  };
+  const stdout: string[] = [];
+  const opts = {
+    cwd,
+    env,
+    allowLoopback: true,
+    readToken: async () => syntheticToken,
+    output: (message: string) => stdout.push(message),
+  };
+  return { temp, root, cwd, configRoot, env, stdout, opts };
+}
+
+function json(response: ServerResponse, data: unknown, status = 200) {
+  response.writeHead(status, { "content-type": "application/json" });
+  response.end(JSON.stringify(data));
+}
+
+type Request = { method?: string; url?: string; auth?: string; body: string };
+
+async function listen(
+  t: TestContext,
+  handle: (request: Request, response: ServerResponse) => void,
+) {
+  const requests: Request[] = [];
+  const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
+    let body = "";
+    for await (const chunk of req as AsyncIterable<Buffer>) body += chunk.toString("utf8");
+    const request = { method: req.method, url: req.url, auth: req.headers.authorization, body };
+    requests.push(request);
+    handle(request, res);
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  return { origin: `http://127.0.0.1:${address.port}`, requests };
+}
+
+function setup(origin: string, project = projectId) {
+  return ["setup", "--server", origin, "--workspace", workspaceId, "--project", project];
+}
+
+function runNewProcess(
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  args = ["start"],
+  nodeArgs: string[] = [],
+) {
+  const url = new URL("./workspace.ts", import.meta.url).href;
+  const source = `
+    import { runWorkspace } from ${JSON.stringify(url)};
+    try {
+      const fixtureId = "11111111-1111-4111-8111-111111111111";
+      const syntheticToken = ["dwst", fixtureId, "A".repeat(43)].join("_");
+      await runWorkspace(${JSON.stringify(args)}, { allowLoopback: true, readToken: async () => {
+        console.log("Test token prompt called");
+        return syntheticToken;
+      } });
+    } catch (error) {
+      process.stderr.write(error.message);
+      process.exitCode = 1;
+    }
+  `;
+  return new Promise<{ code: number | null; output: string }>((resolve, reject) => {
+    const child = spawn(process.execPath, [...nodeArgs, "--input-type=module", "--eval", source], {
+      cwd,
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let output = "";
+    child.stdout.on("data", (chunk: Buffer) => {
+      output += chunk.toString("utf8");
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      output += chunk.toString("utf8");
+    });
+    child.once("error", reject);
+    child.once("close", (code) => resolve({ code, output }));
+  });
+}
+
+test("finds linked and nested Git worktrees with Unicode paths, and distinguishes HEAD states", async (t) => {
+  const { root, env, cwd, temp } = await fixture(t);
+  const worktree = await openGitWorktree(cwd, env);
+  assert.equal(worktree.root, await realpath(root));
+  assert.deepEqual(await worktree.snapshot(), { state: "unborn", branch: "first-brånch" });
+  commit(root);
+  assert.deepEqual(await worktree.snapshot(), { state: "named", branch: "first-brånch" });
+  const linked = join(temp, "linked ü");
+  git(root, "worktree", "add", "-b", "linked", linked);
+  const secondWorktree = await openGitWorktree(linked, env);
+  assert.equal(secondWorktree.root, await realpath(linked));
+  assert.deepEqual(await secondWorktree.snapshot(), { state: "named", branch: "linked" });
+  git(linked, "checkout", "--detach");
+  assert.deepEqual(await secondWorktree.snapshot(), { state: "detached" });
+  assert.deepEqual(await worktree.snapshot(), { state: "named", branch: "first-brånch" });
+});
+
+test("rejects non-Git, bare, missing-Git, and untrusted branch names before asking for a token", async (t) => {
+  const { temp, root, env } = await fixture(t);
+  await assert.rejects(openGitWorktree(temp, env), /inside a Git worktree/);
+  const bare = join(temp, "bare");
+  git(temp, "init", "--bare", bare);
+  await assert.rejects(openGitWorktree(bare, env), /inside a Git worktree/);
+  await assert.rejects(openGitWorktree(root, { PATH: "" }), /Git was not found/);
+  git(root, "symbolic-ref", "HEAD", "refs/heads/unsafe\u202ebranch");
+  const worktree = await openGitWorktree(root, env);
+  await assert.rejects(worktree.snapshot(), /cannot be sent safely/);
+});
+
+test("disregards remotes, hooks, repo executables, and Git environment overrides", async (t) => {
+  const { temp, root, env, cwd } = await fixture(t);
+  git(root, "remote", "add", "origin", "https://nobody:synthetic@example.invalid/remote");
+  git(root, "remote", "add", "backup", "file:///nonexistent");
+  const hooks = join(temp, "hooks");
+  const marker = join(cwd, "hook-ran");
+  git(root, "config", "core.fsmonitor", join(hooks, "fsmonitor"));
+  git(root, "config", "core.hooksPath", hooks);
+  if (process.platform !== "win32") {
+    await mkdir(hooks);
+    const script = "#!/bin/sh\nprintf ran > hook-ran\nexit 88\n";
+    await writeFile(join(hooks, "fsmonitor"), script, { mode: 0o700 });
+    await writeFile(join(hooks, "reference-transaction"), script, { mode: 0o700 });
+    await writeFile(join(cwd, "git"), "#!/bin/sh\nexit 99\n", { mode: 0o700 });
+  }
+  const worktree = await openGitWorktree(cwd, {
+    ...env,
+    PATH: `${cwd}${delimiter}${env.PATH}`,
+    GIT_DIR: join(temp, "wrong-repo"),
+    GIT_WORK_TREE: temp,
+    GIT_CONFIG_COUNT: "1",
+  });
+  assert.equal(worktree.root, await realpath(root));
+  assert.deepEqual(await worktree.snapshot(), { state: "unborn", branch: "first-brånch" });
+  await assert.rejects(access(marker), { code: "ENOENT" });
+});
+
+test("binds setup to an explicit project, refuses repository state and unsafe app origins", async (t) => {
+  const { opts, env, root, configRoot, temp } = await fixture(t);
+  const server = await listen(t, (req, res) => {
+    if (req.url === `${resource}?projectId=${projectId}`)
+      json(res, { data: { state: "idle", revision: 4 } });
+    else json(res, { error: { code: "FORBIDDEN", message: syntheticToken } }, 403);
+  });
+  await assert.rejects(runWorkspace(["start"], opts), /No project is mapped/);
+  await assert.rejects(runWorkspace(setup("http://192.0.2.1:1010"), opts), /must use HTTPS/);
+  await assert.rejects(
+    runWorkspace(setup("https://test:secret@example.invalid"), opts),
+    /without credentials/,
+  );
+  await assert.rejects(
+    runWorkspace(setup(server.origin), { ...opts, allowLoopback: false }),
+    /must use HTTPS/,
+  );
+  const inside = join(root, "would-be-config");
+  await assert.rejects(
+    runWorkspace(setup(server.origin), {
+      ...opts,
+      env: { ...env, XDG_CONFIG_HOME: inside, LOCALAPPDATA: inside },
+    }),
+    /outside the Git worktree/,
+  );
+  if (process.platform !== "win32") {
+    const alias = join(temp, "inside-alias");
+    await symlink(root, alias);
+    await assert.rejects(
+      runWorkspace(setup(server.origin), { ...opts, env: { ...env, XDG_CONFIG_HOME: alias } }),
+      /outside the Git worktree/,
+    );
+  }
+  const wrong = "33333333-3333-4333-8333-333333333333";
+  await assert.rejects(runWorkspace(setup(server.origin, wrong), opts), /does not have permission/);
+  await assert.rejects(runWorkspace(["start"], opts), /No project is mapped/);
+  await runWorkspace(setup(server.origin), opts);
+  assert.equal(server.requests.length, 2);
+  assert.equal(server.requests[1]?.auth, `Bearer ${syntheticToken}`);
+  const files = await readdir(join(configRoot, "developer-workspace"));
+  assert.equal(files.length, 1);
+  const mapping = await readFile(join(configRoot, "developer-workspace", files[0]!), "utf8");
+  assert.deepEqual(JSON.parse(mapping), {
+    server: server.origin,
+    workspace: workspaceId,
+    project: projectId,
+  });
+  assert.ok(!mapping.includes(root) && !mapping.includes(syntheticToken));
+});
+
+test("uses the exact saved start across a lost response and a new process after checkout changes", async (t) => {
+  const { opts, root, cwd, env, configRoot, stdout } = await fixture(t);
+  commit(root);
+  let patches = 0;
+  const server = await listen(t, (req, res) => {
+    if (req.method === "GET") return json(res, { data: { state: "idle", revision: 6 } });
+    if (++patches === 1) return res.destroy();
+    json(res, { data: { state: "paused", revision: 8, startedRequest: false } });
+  });
+  await runWorkspace(setup(server.origin), opts);
+  await assert.rejects(runWorkspace(["start"], opts), /retry the saved request/);
+  const saved = (await readdir(join(configRoot, "developer-workspace"))).find((name) =>
+    name.includes("-start-"),
+  );
+  assert.ok(saved);
+  const content = await readFile(join(configRoot, "developer-workspace", saved), "utf8");
+  assert.ok(!content.includes(syntheticToken) && !content.includes(root));
+  assert.deepEqual(JSON.parse(content).input.gitContext, {
+    state: "named",
+    branch: "first-brånch",
+  });
+  git(root, "checkout", "-b", "another");
+  await assert.rejects(runWorkspace(setup(server.origin), opts), /retry the saved timer start/i);
+  const restarted = await runNewProcess(cwd, env);
+  assert.equal(restarted.code, 0, restarted.output);
+  const mutations = server.requests.filter((req) => req.method === "PATCH");
+  assert.equal(mutations.length, 2);
+  assert.equal(mutations[0]?.body, mutations[1]?.body);
+  assert.deepEqual(Object.keys(JSON.parse(mutations[0]!.body)), [
+    "action",
+    "projectId",
+    "revision",
+    "requestKey",
+    "gitContext",
+  ]);
+  assert.match(restarted.output, /already recorded/);
+  assert.match(restarted.output, /Branch first-brånch/);
+  assert.doesNotMatch(restarted.output, /Branch another/);
+  assert.ok(!restarted.output.includes(syntheticToken) && !stdout.join().includes(syntheticToken));
+  assert.ok(
+    !(await readdir(join(configRoot, "developer-workspace"))).some((name) =>
+      name.includes("-start-"),
+    ),
+  );
+});
+
+test("does not follow redirects or replace a rejected start automatically", async (t) => {
+  const { opts } = await fixture(t);
+  const destination = await listen(t, (_req, res) => json(res, null));
+  const redirect = await listen(t, (_req, res) => {
+    res.writeHead(308, { location: destination.origin });
+    res.end();
+  });
+  await assert.rejects(runWorkspace(setup(redirect.origin), opts), /Redirects are refused/);
+  assert.equal(destination.requests.length, 0);
+
+  const conflict = await listen(t, (req, res) => {
+    if (req.method === "GET") json(res, { data: { state: "idle", revision: 6 } });
+    else
+      json(
+        res,
+        { error: { code: "CONFLICT", message: syntheticToken, requestId: workspaceId } },
+        409,
+      );
+  });
+  await runWorkspace(setup(conflict.origin), opts);
+  await assert.rejects(runWorkspace(["start"], opts), /conflicts with current state/);
+  assert.equal(conflict.requests.filter((req) => req.method === "PATCH").length, 1);
+});
+
+test("keeps running and paused timers in the web app", async (t) => {
+  const { opts } = await fixture(t);
+  let state = "running";
+  const server = await listen(t, (_req, res) => json(res, { data: { state, revision: 10 } }));
+  await runWorkspace(setup(server.origin), opts);
+  await assert.rejects(runWorkspace(["start"], opts), /timer is running/);
+  state = "paused";
+  await assert.rejects(runWorkspace(["start"], opts), /timer is paused/);
+  assert.equal(server.requests.filter((req) => req.method === "PATCH").length, 0);
+});
+
+test("refuses Node request, terminal, and TLS diagnostics before prompting", async (t) => {
+  const { root, env, temp } = await fixture(t);
+  const trap = await listen(t, (_req, res) => json(res, null));
+  const args = setup(trap.origin.replace("http:", "https:"));
+  for (const NODE_DEBUG of ["hTtP*", "stream", "net", "child_process"]) {
+    const attempt = await runNewProcess(root, { ...env, NODE_DEBUG }, args);
+    assert.equal(attempt.code, 1);
+    assert.match(attempt.output, /Disable Node diagnostics/);
+    assert.doesNotMatch(attempt.output, /Test token prompt called/);
+    assert.ok(!attempt.output.includes(syntheticToken));
+  }
+
+  const keyLog = join(temp, "key-log");
+  const trace = await runNewProcess(root, env, args, [`--tls-keylog=${keyLog}`]);
+  assert.equal(trace.code, 1);
+  assert.match(trace.output, /Disable Node diagnostics/);
+  assert.doesNotMatch(trace.output, /Test token prompt called/);
+  assert.ok(!trace.output.includes(syntheticToken));
+  assert.equal(trap.requests.length, 0);
+  await assert.rejects(access(keyLog), { code: "ENOENT" });
+});

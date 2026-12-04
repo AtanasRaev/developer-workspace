@@ -27,6 +27,15 @@ import {
   TimeEntryItem,
   UpdateTimeEntryInput,
 } from "./time-entries";
+import {
+  IssuedTerminalToken,
+  TerminalStartResult,
+  TerminalTimerQuery,
+  TerminalTimerSnapshot,
+  TerminalTokenList,
+  TerminalTokenSummary,
+  TerminalTokenWriteInput,
+} from "./terminal";
 import { TimeSummary, TimeSummaryQuery } from "./time-summary";
 import { TimerSnapshot, UpdateTimerInput } from "./timers";
 import {
@@ -84,6 +93,11 @@ const components = {
   TimeEntryListEnvelope: listEnvelope(TimeEntryItem),
   TimerSnapshot,
   TimerEnvelope: dataEnvelope(TimerSnapshot),
+  TerminalTimerEnvelope: dataEnvelope(TerminalTimerSnapshot),
+  TerminalStartEnvelope: dataEnvelope(TerminalStartResult),
+  TerminalTokenEnvelope: dataEnvelope(TerminalTokenSummary),
+  TerminalTokenListEnvelope: dataEnvelope(TerminalTokenList),
+  IssuedTerminalTokenEnvelope: dataEnvelope(IssuedTerminalToken),
   TimeSummary,
   TimeSummaryEnvelope: dataEnvelope(TimeSummary),
 } as const;
@@ -102,6 +116,7 @@ const writeSchemas = {
   CreateTimeEntryInput,
   UpdateTimeEntryInput,
   UpdateTimerInput,
+  TerminalTokenWriteInput,
 };
 
 type ComponentName = keyof typeof components | keyof typeof writeSchemas;
@@ -179,6 +194,15 @@ const SESSION_COOKIE_SCHEME = "sessionCookie";
 
 /** Operations that need a session. */
 const SESSION_SECURITY = [{ [SESSION_COOKIE_SCHEME]: [] }];
+const TERMINAL_BEARER_SCHEME = "terminalBearer";
+const TIMER_SECURITY = [...SESSION_SECURITY, { [TERMINAL_BEARER_SCHEME]: [] }];
+
+const timerResponse = (terminalEnvelope: "TerminalTimerEnvelope" | "TerminalStartEnvelope") =>
+  response("The current timer state. The bearer response omits project details.", {
+    "application/json": {
+      schema: { anyOf: [ref("TimerEnvelope"), ref(terminalEnvelope)] },
+    },
+  });
 
 const listQuery = ListWorkspacesQuery.shape;
 const limitParameter = {
@@ -593,25 +617,96 @@ export function buildOpenApiDocument() {
           },
         },
       },
+      "/api/v1/workspaces/{id}/projects/{projectId}/terminal-tokens": {
+        get: {
+          operationId: "listProjectTerminalTokens",
+          summary: "List project terminal tokens without exposing their secrets.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, projectIdParameter],
+          responses: {
+            "200": successResponse("Token metadata.", "TerminalTokenListEnvelope"),
+            ...PROJECT_ERRORS,
+          },
+        },
+        post: {
+          operationId: "issueProjectTerminalToken",
+          summary: "Issue a terminal token for an active project.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, projectIdParameter, originParameter],
+          requestBody: writeBody("TerminalTokenWriteInput"),
+          responses: {
+            "201": successResponse(
+              "Token metadata and one-time secret.",
+              "IssuedTerminalTokenEnvelope",
+            ),
+            "409": errorResponse("The project is archived or has 20 active tokens."),
+            ...PROJECT_ERRORS,
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/projects/{projectId}/terminal-tokens/{tokenId}": {
+        delete: {
+          operationId: "revokeProjectTerminalToken",
+          summary: "Revoke a project terminal token.",
+          security: SESSION_SECURITY,
+          parameters: [
+            workspaceIdParameter,
+            projectIdParameter,
+            {
+              name: "tokenId",
+              in: "path",
+              required: true,
+              schema: parameterSchema(TerminalTokenSummary.shape.id),
+            },
+            originParameter,
+          ],
+          requestBody: writeBody("TerminalTokenWriteInput"),
+          responses: {
+            "200": successResponse("Revoked token metadata.", "TerminalTokenEnvelope"),
+            ...PROJECT_ERRORS,
+            "404": errorResponse("The workspace, project, or token was not found."),
+          },
+        },
+      },
       "/api/v1/workspaces/{id}/timer": {
         get: {
           operationId: "getProjectTimer",
           summary: "Read the current timer for the Personal workspace.",
-          security: SESSION_SECURITY,
-          parameters: [workspaceIdParameter],
+          security: TIMER_SECURITY,
+          parameters: [
+            workspaceIdParameter,
+            {
+              name: "projectId",
+              in: "query",
+              required: false,
+              description: "Required for bearer requests. Must match the token's active project.",
+              schema: parameterSchema(TerminalTimerQuery.shape.projectId),
+            },
+          ],
           responses: {
-            "200": successResponse("The current timer state.", "TimerEnvelope"),
+            "200": timerResponse("TerminalTimerEnvelope"),
+            "409": errorResponse("The bearer token's project is archived."),
             ...PROJECT_ERRORS,
           },
         },
         patch: {
           operationId: "updateProjectTimer",
           summary: "Start, pause, resume, or stop the workspace timer.",
-          security: SESSION_SECURITY,
-          parameters: [workspaceIdParameter, originParameter],
+          description:
+            "Bearer credentials permit start only for their project and require gitContext. Cookie sessions omit gitContext. Do not send both credentials.",
+          security: TIMER_SECURITY,
+          parameters: [
+            workspaceIdParameter,
+            {
+              ...originParameter,
+              required: false,
+              description:
+                "Required with cookie authentication. Must match the configured application origin.",
+            },
+          ],
           requestBody: writeBody("UpdateTimerInput"),
           responses: {
-            "200": successResponse("The current timer state.", "TimerEnvelope"),
+            "200": timerResponse("TerminalStartEnvelope"),
             "409": errorResponse(
               "The request conflicts with the current timer, a prior request, or saved time.",
             ),
@@ -677,6 +772,11 @@ export function buildOpenApiDocument() {
     components: {
       schemas: buildComponentSchemas(),
       securitySchemes: {
+        [TERMINAL_BEARER_SCHEME]: {
+          type: "http",
+          scheme: "bearer",
+          description: "A project terminal token. Only the timer endpoints accept this credential.",
+        },
         [SESSION_COOKIE_SCHEME]: {
           type: "apiKey",
           in: "cookie",

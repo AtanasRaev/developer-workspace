@@ -1,0 +1,77 @@
+import { randomUUID } from "node:crypto";
+import { E2E_USERS } from "./support/env";
+import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
+
+test.use({ viewport: { width: 320, height: 640 } });
+
+test("issues a token once by keyboard and stops a terminal timer in the browser", async ({
+  page,
+  playwright,
+}) => {
+  await signUp(page, E2E_USERS.terminalStart);
+  await expect(page).toHaveURL("/app");
+  await page.getByRole("link", { name: "Projects", exact: true }).press("Enter");
+  await page.getByLabel("Project name").fill("Synthetic terminal project");
+  await page.getByRole("button", { name: "Create project" }).press("Enter");
+  await expect(page.getByRole("heading", { name: "Synthetic terminal project" })).toBeVisible();
+
+  const projectUrl = new URL(page.url());
+  const projectId = projectUrl.pathname.split("/").at(-1)!;
+  const timerEndpoint = projectUrl.pathname
+    .replace(/^\/app/, "/api/v1")
+    .replace(/\/projects\/[^/]+$/, "/timer");
+  const section = page.getByRole("region", { name: "Terminal tokens" });
+  const create = section.getByRole("button", { name: "Create terminal token" });
+  const secretField = section.getByRole("textbox", { name: "New terminal token" });
+  const hide = section.getByRole("button", { name: "Hide token" });
+  const revoke = section.getByRole("button", { name: "Revoke terminal token" });
+  const issuance = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" && response.url().endsWith("/terminal-tokens"),
+  );
+  await create.press("Enter");
+  const issued = await issuance;
+  expect(issued.status()).toBe(201);
+  expect(issued.headers()["cache-control"]).toBe("no-store");
+  await expect(secretField).toBeVisible();
+  await expectNoHorizontalScroll(page);
+  const token = await secretField.inputValue();
+  expect(token.startsWith("dwst_")).toBe(true);
+  await hide.press("Enter");
+  await expect(secretField).toHaveCount(0);
+
+  const cli = await playwright.request.newContext({ baseURL: projectUrl.origin });
+  try {
+    const headers = { authorization: `Bearer ${token}` };
+    const read = await cli.get(`${timerEndpoint}?projectId=${projectId}`, { headers });
+    expect(read.status()).toBe(200);
+    const started = await cli.patch(timerEndpoint, {
+      headers,
+      data: {
+        action: "start",
+        projectId,
+        revision: 0,
+        requestKey: randomUUID(),
+        gitContext: { state: "named", branch: "feature/<tag>" },
+      },
+    });
+    expect(started.status()).toBe(200);
+    await expectPageCsp(page, await page.goto(`${projectUrl.pathname}/time-entries`));
+    const timer = page.getByRole("region", { name: "Project timer" });
+    await expect(timer.getByRole("status")).toHaveText("Timer running.");
+    await timer.getByRole("button", { name: "Stop timer" }).press("Enter");
+    await expect(timer.getByRole("status")).toHaveText("No unfinished timer.");
+
+    await expectPageCsp(page, await page.goto(projectUrl.pathname));
+    await expect(secretField).toHaveCount(0);
+    await expect(revoke).toHaveCount(1);
+    await revoke.press("Enter");
+    await expect(revoke).toHaveCount(0);
+    expect((await cli.get(`${timerEndpoint}?projectId=${projectId}`, { headers })).status()).toBe(
+      401,
+    );
+    await expectNoHorizontalScroll(page);
+  } finally {
+    await cli.dispose();
+  }
+});

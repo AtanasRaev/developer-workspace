@@ -27,6 +27,7 @@ export const E2E_USERS = {
   timerRecovery: { email: "e2e-timer-recovery@example.com", name: "E2E Timer Owner" },
   timerRetry: { email: "e2e-timer-retry@example.com", name: "E2E Timer Retry Owner" },
   timerZone: { email: "e2e-timer-zone@example.com", name: "E2E Timer Zone Owner" },
+  terminalStart: { email: "e2e-terminal-start@example.com", name: "E2E Terminal Owner" },
   earnings: { email: "e2e-earnings@example.com", name: "E2E Earnings Owner" },
   monthlyDashboard: { email: "e2e-monthly@example.com", name: "E2E Monthly Dashboard Owner" },
   manualLinks: { email: "e2e-manual-links@example.com", name: "E2E Manual Links Owner" },

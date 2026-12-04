@@ -1,11 +1,20 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import type { TimerSnapshot, UpdateTimerInput } from "@devws/contracts";
+import type {
+  TerminalStartResult,
+  TerminalTimerSnapshot,
+  TimerSnapshot,
+  UpdateTimerInput,
+} from "@devws/contracts";
 import type { Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
 import { saveBillableEntryPrices } from "@/modules/finance/pricing";
-import { type Principal, requirePersonalWorkspaceOwner } from "@/modules/workspaces/authorization";
+import {
+  type Principal,
+  type TerminalPrincipal,
+  requirePersonalWorkspaceOwner,
+} from "@/modules/workspaces/authorization";
 import { lockTimeProject, lockWorkspaceForTimeWrite, timeWriteTransaction } from "./locks";
 
 const MAX_REVISION = 2147483647;
@@ -82,6 +91,56 @@ export async function getProjectTimer(
 ): Promise<TimerSnapshot> {
   const { workspaceId } = await requirePersonalWorkspaceOwner(principal, requestedWorkspaceId);
   return readTimer(getDb(), workspaceId);
+}
+
+async function terminalTimerScope(
+  principal: TerminalPrincipal,
+  requestedWorkspaceId: string,
+  projectId: string | undefined,
+): Promise<{ workspaceId: string; projectId: string }> {
+  if (principal.workspaceId !== requestedWorkspaceId.toLowerCase()) {
+    throw new ApiError("WORKSPACE_NOT_FOUND");
+  }
+  if (projectId === undefined) {
+    throw new ApiError("VALIDATION_ERROR", {
+      details: [{ path: ["projectId"], code: "terminal_project_required" }],
+    });
+  }
+  if (principal.projectId !== projectId.toLowerCase()) {
+    throw new ApiError("NOT_FOUND");
+  }
+  const access = await requirePersonalWorkspaceOwner(principal, requestedWorkspaceId);
+  return { workspaceId: access.workspaceId, projectId: principal.projectId };
+}
+
+export async function getTerminalProjectTimer(
+  principal: TerminalPrincipal,
+  requestedWorkspaceId: string,
+  projectId: string | undefined,
+): Promise<TerminalTimerSnapshot> {
+  const scope = await terminalTimerScope(principal, requestedWorkspaceId, projectId);
+  return getDb().$transaction(
+    async (transaction) => {
+      const project = await transaction.project.findUnique({
+        where: { workspaceId_id: { workspaceId: scope.workspaceId, id: scope.projectId } },
+        select: { archivedAt: true },
+      });
+      if (!project) throw new ApiError("NOT_FOUND");
+      if (project.archivedAt !== null) throw conflict("timer_project_archived");
+
+      const timer = await transaction.projectTimer.findUnique({
+        where: { workspaceId: scope.workspaceId },
+        select: { revision: true, projectId: true, runningSince: true },
+      });
+
+      return {
+        revision: timer?.revision ?? 0,
+        state:
+          timer?.projectId == null ? "idle" : timer.runningSince === null ? "paused" : "running",
+      };
+    },
+    { isolationLevel: "RepeatableRead" },
+  );
 }
 
 function transitionProject(timer: Timer | null, input: UpdateTimerInput): string {
@@ -175,29 +234,96 @@ export async function updateProjectTimer(
   requestedWorkspaceId: string,
   input: UpdateTimerInput,
 ): Promise<TimerSnapshot> {
+  if (principal.authMethod !== "session") throw new ApiError("FORBIDDEN");
+  if (input.action === "start" && input.gitContext) {
+    throw new ApiError("VALIDATION_ERROR", {
+      details: [{ path: ["gitContext"], code: "terminal_context_only" }],
+    });
+  }
   const { workspaceId } = await requirePersonalWorkspaceOwner(principal, requestedWorkspaceId);
+  return (await applyTimerTransition(workspaceId, input)).snapshot;
+}
+
+export async function startTerminalProjectTimer(
+  principal: TerminalPrincipal,
+  requestedWorkspaceId: string,
+  input: UpdateTimerInput,
+): Promise<TerminalStartResult> {
+  if (input.action !== "start") throw new ApiError("FORBIDDEN");
+  if (!input.gitContext) {
+    throw new ApiError("VALIDATION_ERROR", {
+      details: [{ path: ["gitContext"], code: "terminal_context_required" }],
+    });
+  }
+
+  const scope = await terminalTimerScope(principal, requestedWorkspaceId, input.projectId);
+  const { snapshot, startedRequest } = await applyTimerTransition(
+    scope.workspaceId,
+    input,
+    scope.projectId,
+  );
+  return { revision: snapshot.revision, state: snapshot.state, startedRequest };
+}
+
+async function applyTimerTransition(
+  workspaceId: string,
+  input: UpdateTimerInput,
+  terminalProjectId?: string,
+): Promise<{ snapshot: TimerSnapshot; startedRequest: boolean }> {
   return getDb().$transaction(async (transaction) => {
     await lockWorkspaceForTimeWrite(transaction, workspaceId);
+    // Keep the authorized terminal target stable until an exact replay or a new start completes.
+    const terminalProject = terminalProjectId
+      ? await lockTimeProject(transaction, workspaceId, terminalProjectId)
+      : undefined;
 
     const receiptKey = { workspaceId, requestKey: input.requestKey };
     const request = await transaction.projectTimerRequest.findUnique({
       where: { workspaceId_requestKey: receiptKey },
-      select: { action: true, inputRevision: true, projectId: true, billable: true },
+      select: {
+        action: true,
+        inputRevision: true,
+        projectId: true,
+        billable: true,
+        gitCheckoutState: true,
+        gitBranch: true,
+      },
     });
     const requestedProjectId = input.action === "start" ? input.projectId.toLowerCase() : null;
     const billable = input.action === "stop" ? (input.billable ?? false) : null;
+    const gitContext = input.action === "start" ? input.gitContext : undefined;
+    const gitCheckoutState = gitContext?.state ?? null;
+    const gitBranch = gitContext && gitContext.state !== "detached" ? gitContext.branch : null;
     if (request) {
       if (
         request.action !== input.action ||
         request.inputRevision !== input.revision ||
         request.projectId !== requestedProjectId ||
+        request.gitCheckoutState !== gitCheckoutState ||
+        request.gitBranch !== gitBranch ||
         (input.action === "stop" && (request.billable ?? false) !== billable)
       ) {
         throw conflict("timer_request_key");
       }
-      return readTimer(transaction, workspaceId);
+      const snapshot = await readTimer(transaction, workspaceId);
+      // A later start can be on the same project. An intervening stop receipt distinguishes it.
+      const stopped =
+        terminalProjectId && snapshot.projectId === terminalProjectId
+          ? await transaction.projectTimerRequest.findFirst({
+              where: { workspaceId, action: "stop", inputRevision: { gt: input.revision } },
+              select: { requestKey: true },
+            })
+          : undefined;
+      return {
+        snapshot,
+        startedRequest:
+          terminalProjectId !== undefined &&
+          snapshot.projectId === terminalProjectId &&
+          stopped === null,
+      };
     }
 
+    if (terminalProject?.archivedAt != null) throw conflict("timer_project_archived");
     const timer = await transaction.projectTimer.findUnique({
       where: { workspaceId },
       select: timerFields,
@@ -209,7 +335,7 @@ export async function updateProjectTimer(
     if (revision >= lastRevision) throw conflict("timer_revision_limit");
 
     const projectId = transitionProject(timer, input);
-    const project = await lockTimeProject(transaction, workspaceId, projectId);
+    const project = terminalProject ?? (await lockTimeProject(transaction, workspaceId, projectId));
     if (project.archivedAt !== null) throw conflict("timer_project_archived");
     const instant = await transitionTime(transaction, timer?.lastTransitionAt ?? null);
     const scope = { workspaceId, projectId };
@@ -261,8 +387,13 @@ export async function updateProjectTimer(
         inputRevision: input.revision,
         projectId: requestedProjectId,
         billable,
+        gitCheckoutState,
+        gitBranch,
       },
     });
-    return readTimer(transaction, workspaceId);
+    return {
+      snapshot: await readTimer(transaction, workspaceId),
+      startedRequest: terminalProjectId !== undefined,
+    };
   }, timeWriteTransaction);
 }

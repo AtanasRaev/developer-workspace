@@ -2,7 +2,7 @@ import "server-only";
 import type { Pagination } from "@devws/contracts";
 import { z } from "zod";
 import { ApiError, errorResponse, validationError } from "@/lib/api/errors";
-import { readMutationBody } from "@/lib/api/mutation-body";
+import { assertMutationOrigin, readMutationBody } from "@/lib/api/mutation-body";
 import { getLogger, reduceLogArg } from "@/lib/logger";
 import {
   REQUEST_ID_HEADER,
@@ -10,7 +10,11 @@ import {
   runWithRequestContext,
   setRequestUserId,
 } from "@/lib/request-context";
-import { type Principal, requireAuth } from "@/modules/workspaces/authorization";
+import {
+  type Principal,
+  type TerminalPrincipal,
+  requireAuth,
+} from "@/modules/workspaces/authorization";
 
 /** The second argument of a Next.js route handler. `params` is a Promise in Next.js 16. */
 export interface RouteContext {
@@ -34,6 +38,8 @@ export interface ApiRouteConfig<P, Q, A extends boolean, B> {
   route: string;
   /** If true, the handler requires an authenticated principal (401 before validation). */
   auth: A;
+  /** Explicit opt-in for project terminal credentials. The normal mode requires a session. */
+  authenticateBearer?: (authorization: string) => Promise<TerminalPrincipal>;
   params?: z.ZodType<P>;
   query?: z.ZodType<Q>;
   body?: z.ZodType<B>;
@@ -80,6 +86,12 @@ function parseOrThrow<T>(schema: z.ZodType<T>, value: unknown): T {
   return result.data;
 }
 
+/** Makes a reader for a route's query parameters. */
+export function apiQuery<Q>(schema: z.ZodType<Q>): (request: Request) => Q {
+  const keys = schemaKeys(schema);
+  return (request) => parseOrThrow(schema, queryObject(request.url, keys));
+}
+
 /**
  * Makes a Next.js route handler for `/api/v1`. For each request it:
  * 1. Makes a request context with the request ID.
@@ -93,7 +105,7 @@ function parseOrThrow<T>(schema: z.ZodType<T>, value: unknown): T {
 export function apiHandler<P = undefined, Q = undefined, A extends boolean = false, B = undefined>(
   config: ApiRouteConfig<P, Q, A, B>,
 ): (request: Request, context?: RouteContext) => Promise<Response> {
-  const queryKeys = config.query ? schemaKeys(config.query) : new Set<string>();
+  const readQuery = config.query && apiQuery(config.query);
   return async (request, context) => {
     const start = performance.now();
     const requestId = resolveRequestId(request.headers);
@@ -103,15 +115,25 @@ export function apiHandler<P = undefined, Q = undefined, A extends boolean = fal
       try {
         let principal: Principal | undefined;
         if (config.auth) {
-          principal = await requireAuth(request.headers, { responseHeaders });
+          const authorization = request.headers.get("authorization");
+          if (authorization === null) {
+            principal = await requireAuth(request.headers, { responseHeaders });
+          } else {
+            if (request.headers.has("cookie")) {
+              throw new ApiError("VALIDATION_ERROR", {
+                details: [{ path: [], code: "mixed_credentials" }],
+              });
+            }
+            if (!config.authenticateBearer) throw new ApiError("UNAUTHENTICATED");
+            principal = await config.authenticateBearer(authorization);
+          }
           setRequestUserId(principal.userId);
         }
         const params = config.params
           ? parseOrThrow(config.params, await (context?.params ?? Promise.resolve({})))
           : (undefined as P);
-        const query = config.query
-          ? parseOrThrow(config.query, queryObject(request.url, queryKeys))
-          : (undefined as Q);
+        const query = readQuery ? readQuery(request) : (undefined as Q);
+        if (config.body && principal?.authMethod !== "token") assertMutationOrigin(request);
         const body = config.body
           ? parseOrThrow(config.body, await readMutationBody(request, config.maxBodyBytes))
           : (undefined as B);

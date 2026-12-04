@@ -74,6 +74,22 @@ const PROJECT_UPGRADES = [
     preserveTimers: true,
     preservePrices: true,
   },
+  {
+    slice: "Manual Links",
+    schema: `terminal_upgrade_${randomBytes(6).toString("hex")}`,
+    migrations: [
+      ...TASKS_BASELINE_MIGRATIONS,
+      "20261202220000_manual_time",
+      "20261203120000_project_timers",
+      "20261204120000_billable_earnings",
+      "20261205120000_manual_links",
+    ],
+    preserveTasks: true,
+    preserveTimeEntries: true,
+    preserveTimers: true,
+    preservePrices: true,
+    preserveLinks: true,
+  },
 ];
 
 const MIGRATIONS = readdirSync("prisma/migrations", { withFileTypes: true })
@@ -187,6 +203,7 @@ describe("fresh migration", () => {
           "Project",
           "ProjectRate",
           "ProjectRepositoryLink",
+          "ProjectTerminalToken",
           "ProjectTimer",
           "ProjectTimerRequest",
           "ProjectTimerSegment",
@@ -216,6 +233,33 @@ describe("fresh migration", () => {
         SELECT c.conname FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace
         WHERE n.nspname = ${SCHEMA} AND c.conname = 'UserPreferences_currency_iso4217_check'`;
       expect(check).toHaveLength(1);
+
+      const terminalConstraints = await db.$queryRaw<{ conname: string }[]>`
+        SELECT c.conname FROM pg_constraint c
+        JOIN pg_class t ON t.oid = c.conrelid
+        JOIN pg_namespace n ON n.oid = t.relnamespace
+        WHERE n.nspname = ${SCHEMA} AND t.relname IN ('ProjectTerminalToken', 'ProjectTimerRequest')
+          AND c.contype IN ('c', 'f')
+        ORDER BY c.conname`;
+      expect(terminalConstraints.map(({ conname }) => conname)).toEqual([
+        "ProjectTerminalToken_digest_check",
+        "ProjectTerminalToken_expiry_check",
+        "ProjectTerminalToken_userId_fkey",
+        "ProjectTerminalToken_workspaceId_projectId_fkey",
+        "ProjectTimerRequest_action_check",
+        "ProjectTimerRequest_billable_check",
+        "ProjectTimerRequest_git_context_check",
+        "ProjectTimerRequest_revision_check",
+        "ProjectTimerRequest_workspaceId_fkey",
+      ]);
+      const terminalIndexes = await db.$queryRaw<{ indexname: string }[]>`
+        SELECT indexname FROM pg_indexes WHERE schemaname = ${SCHEMA}
+        AND indexname IN ('ProjectTerminalToken_scope_validity_idx', 'ProjectTimerRequest_scope_transition_idx')
+        ORDER BY indexname`;
+      expect(terminalIndexes.map(({ indexname }) => indexname)).toEqual([
+        "ProjectTerminalToken_scope_validity_idx",
+        "ProjectTimerRequest_scope_transition_idx",
+      ]);
 
       const timeConstraints = await db.$queryRaw<{ conname: string }[]>`
         SELECT c.conname FROM pg_constraint c
@@ -340,8 +384,15 @@ describe("v0.0.7 migration upgrade", () => {
 });
 
 describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) => {
-  const { schema, migrations, preserveTasks, preserveTimeEntries, preserveTimers, preservePrices } =
-    fixture;
+  const {
+    schema,
+    migrations,
+    preserveTasks,
+    preserveTimeEntries,
+    preserveTimers,
+    preservePrices,
+    preserveLinks,
+  } = fixture;
   it("keeps the existing synthetic identity and project data", { timeout: 360_000 }, async () => {
     await assertTestDatabase();
     await db.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`);
@@ -539,6 +590,36 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
       const timeEntriesBefore = preserveTimeEntries ? await readTimeEntries() : [];
       if (preserveTimeEntries) expect(timeEntriesBefore).toHaveLength(2);
       const billingBefore = preservePrices ? await readBilling() : null;
+      const readLinks = () =>
+        Promise.all([
+          client.projectRepositoryLink.findMany({ where: { workspaceId, projectId: active.id } }),
+          client.taskPullRequestLink.findMany({ where: { workspaceId, projectId: archived.id } }),
+        ]);
+      if (preserveLinks) {
+        await client.projectRepositoryLink.create({
+          data: {
+            workspaceId,
+            projectId: active.id,
+            creationKey: randomUUID(),
+            creationFingerprint: "a".repeat(64),
+            url: "https://github.com/devws/synthetic",
+          },
+        });
+        const task = await client.task.findFirstOrThrow({
+          where: { workspaceId, projectId: archived.id },
+        });
+        await client.taskPullRequestLink.create({
+          data: {
+            workspaceId,
+            projectId: archived.id,
+            taskId: task.id,
+            creationKey: randomUUID(),
+            creationFingerprint: "b".repeat(64),
+            url: "https://github.com/devws/synthetic/pull/42",
+          },
+        });
+      }
+      const linksBefore = preserveLinks ? await readLinks() : [];
       const snapshot = () =>
         client.user.findUniqueOrThrow({
           where: { email },
@@ -573,6 +654,102 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
       expect(await readTimeEntries()).toEqual(timeEntriesBefore);
       if (timersBefore) expect(await readTimers()).toEqual(timersBefore);
       if (billingBefore) expect(await readBilling()).toEqual(billingBefore);
+      if (preserveLinks) {
+        expect(await readLinks()).toEqual(linksBefore);
+        expect(await client.projectTerminalToken.count()).toBe(0);
+        expect(
+          await client.projectTimerRequest.findMany({
+            where: { workspaceId },
+            select: { gitCheckoutState: true, gitBranch: true },
+          }),
+        ).toEqual([{ gitCheckoutState: null, gitBranch: null }]);
+
+        const requestKey = randomUUID();
+        await client.projectTimerRequest.create({
+          data: {
+            workspaceId,
+            requestKey,
+            action: "start",
+            inputRevision: 1,
+            projectId: active.id,
+            gitCheckoutState: "named",
+            gitBranch: "upgrade/safe",
+          },
+        });
+        const invalidReceipt = (gitCheckoutState: string, gitBranch: string | null) =>
+          client.projectTimerRequest.create({
+            data: {
+              workspaceId,
+              requestKey: randomUUID(),
+              action: "start",
+              inputRevision: 0,
+              projectId: active.id,
+              gitCheckoutState,
+              gitBranch,
+            },
+          });
+        await expect(invalidReceipt("named", null)).rejects.toThrow();
+        await expect(invalidReceipt("detached", "unwanted")).rejects.toThrow();
+        await expect(invalidReceipt("unknown", null)).rejects.toThrow();
+
+        // The previous writer reads and inserts only its own receipt columns.
+        const oldRead = await client.$queryRawUnsafe<{ action: string; projectId: string }[]>(
+          `SELECT "action", "projectId" FROM "${schema}"."ProjectTimerRequest"
+           WHERE "workspaceId" = $1::uuid AND "requestKey" = $2::uuid`,
+          workspaceId,
+          requestKey,
+        );
+        expect(oldRead).toEqual([{ action: "start", projectId: active.id }]);
+        const oldStopKey = randomUUID();
+        await client.$transaction(async (legacy) => {
+          const segments = await legacy.$queryRawUnsafe<{ startsAt: Date; endsAt: Date }[]>(
+            `SELECT "startsAt", "endsAt" FROM "${schema}"."ProjectTimerSegment"
+             WHERE "workspaceId" = $1::uuid`,
+            workspaceId,
+          );
+          expect(segments).toHaveLength(1);
+          await legacy.$executeRawUnsafe(
+            `DELETE FROM "${schema}"."ProjectTimerSegment" WHERE "workspaceId" = $1::uuid`,
+            workspaceId,
+          );
+          await legacy.$executeRawUnsafe(
+            `UPDATE "${schema}"."ProjectTimer"
+             SET "projectId" = NULL, "runningSince" = NULL, "lastTransitionAt" = NULL,
+                 "revision" = "revision" + 1
+             WHERE "workspaceId" = $1::uuid`,
+            workspaceId,
+          );
+          await legacy.$executeRawUnsafe(
+            `INSERT INTO "${schema}"."ProjectTimerRequest"
+              ("workspaceId", "requestKey", "inputRevision", "action", "billable")
+             VALUES ($1::uuid, $2::uuid, 2, 'stop', false)`,
+            workspaceId,
+            oldStopKey,
+          );
+          await legacy.$executeRawUnsafe(
+            `INSERT INTO "${schema}"."TimeEntry"
+              ("id", "workspaceId", "projectId", "creationKey", "startsAt", "endsAt", "updatedAt", "billable")
+             VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6, now(), false)`,
+            randomUUID(),
+            workspaceId,
+            active.id,
+            randomUUID(),
+            segments[0]!.startsAt,
+            segments[0]!.endsAt,
+          );
+        });
+        const readContext = (key: string) =>
+          client.projectTimerRequest.findUniqueOrThrow({
+            where: { workspaceId_requestKey: { workspaceId, requestKey: key } },
+            select: { gitCheckoutState: true, gitBranch: true },
+          });
+        expect(await readContext(requestKey)).toEqual({
+          gitCheckoutState: "named",
+          gitBranch: "upgrade/safe",
+        });
+        expect(await readContext(oldStopKey)).toEqual({ gitCheckoutState: null, gitBranch: null });
+        expect(await client.timeEntry.count({ where: { workspaceId } })).toBe(3);
+      }
       if (timersBefore && !preservePrices) {
         expect(await client.timeEntry.count({ where: { workspaceId, billable: null } })).toBe(2);
         expect(await client.timeEntryPriceSegment.count()).toBe(0);
@@ -620,9 +797,9 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
       expect(sessionCookie(signIn)).toBeDefined();
       expect(await snapshot()).toEqual(before);
       expect(await readTasks()).toEqual(tasksBefore);
-      if (!preserveTimers || preservePrices)
+      if ((!preserveTimers || preservePrices) && !preserveLinks)
         expect(await readTimeEntries()).toEqual(timeEntriesBefore);
-      if (billingBefore) expect(await readBilling()).toEqual(billingBefore);
+      if (billingBefore && !preserveLinks) expect(await readBilling()).toEqual(billingBefore);
     } finally {
       try {
         await client.$disconnect();

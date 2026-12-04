@@ -4,11 +4,13 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ManualLinksSection } from "@/components/app/manual-links/manual-links-section";
 import { EditProjectForms } from "@/components/app/projects/edit-project-forms";
+import { TerminalTokens } from "@/components/app/projects/terminal-tokens";
 import { buttonVariants } from "@/components/ui/button";
 import { requirePageSession } from "@/lib/page-session";
 import { getMe } from "@/modules/identity/me";
 import { listRepositoryLinks } from "@/modules/manual-links";
 import { getProject, listProjectRates } from "@/modules/projects";
+import { listProjectTerminalTokens } from "@/modules/terminal-tokens";
 import { loadProjectPage } from "../page-data";
 
 export const metadata: Metadata = { title: "Project · Developer Workspace" };
@@ -37,18 +39,19 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
   const [{ workspaceId, projectId }, { cursor }] = await Promise.all([params, searchParams]);
   const query = ListProjectRatesQuery.safeParse({ cursor });
   if (!query.success) notFound();
-  const { project, rates, currentRate, preferredCurrency, repositoryLinks } = await loadProjectPage(
-    async () => {
+  const { project, rates, currentRate, preferredCurrency, repositoryLinks, terminalTokens } =
+    await loadProjectPage(async () => {
       // Read the project revision first. If a rate changes during the page load, a write
       // using the earlier revision cannot overwrite that change.
       const project = await getProject(principal, workspaceId, projectId);
-      const [rates, currentRates, me, repositoryLinks] = await Promise.all([
+      const [rates, currentRates, me, repositoryLinks, terminalTokens] = await Promise.all([
         listProjectRates(principal, workspaceId, projectId, query.data),
         query.data.cursor
           ? listProjectRates(principal, workspaceId, projectId, { limit: 1 })
           : undefined,
         project.archivedAt === null ? getMe(principal) : undefined,
         listRepositoryLinks(principal, workspaceId, projectId),
+        listProjectTerminalTokens(principal, workspaceId, projectId),
       ]);
       return {
         project,
@@ -56,9 +59,9 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
         currentRate: (currentRates ?? rates).items[0],
         preferredCurrency: ProjectCurrency.safeParse(me?.preferences.currency).data,
         repositoryLinks,
+        terminalTokens,
       };
-    },
-  );
+    });
 
   const listPath = `/app/workspaces/${workspaceId}/projects`;
   const pagePath = `${listPath}/${projectId}`;
@@ -87,6 +90,12 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
         archived={project.archivedAt !== null}
         pagePath={pagePath}
         apiPath={`/api/v1/workspaces/${workspaceId}/projects/${projectId}/repository-links`}
+      />
+      <TerminalTokens
+        key={project.id}
+        apiPath={`/api/v1/workspaces/${workspaceId}/projects/${projectId}/terminal-tokens`}
+        archived={project.archivedAt !== null}
+        tokens={terminalTokens}
       />
       <section aria-labelledby="current-hourly-rate" className="grid gap-1">
         <h2 id="current-hourly-rate" className="font-semibold">

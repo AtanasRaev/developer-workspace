@@ -8,12 +8,20 @@ import { getDb } from "@/lib/db";
 import { ensurePersonalWorkspace, hasCompletePersonalSetup } from "@/modules/identity/bootstrap";
 
 /** The authenticated caller. It never holds the session token. */
-export interface Principal {
+export interface SessionPrincipal {
   readonly userId: string;
-  /** v0.2 adds "token" for API tokens. */
   readonly authMethod: "session";
   readonly sessionId: string;
 }
+
+export interface TerminalPrincipal {
+  readonly userId: string;
+  readonly authMethod: "token";
+  readonly workspaceId: string;
+  readonly projectId: string;
+}
+
+export type Principal = SessionPrincipal | TerminalPrincipal;
 
 export interface RequireAuthOptions {
   /** Receives the `set-cookie` values of a session refresh or a cleared session cookie. */
@@ -73,7 +81,7 @@ function copySetCookies(source: unknown, target: Headers | undefined): void {
 export async function requireAuth(
   headers: Headers,
   options: RequireAuthOptions = {},
-): Promise<Principal> {
+): Promise<SessionPrincipal> {
   const auth = options.auth ?? getAuth();
   const result = await auth.api
     .getSession({

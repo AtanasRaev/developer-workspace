@@ -1,0 +1,65 @@
+import { z } from "zod";
+
+export const GitBranchName = z
+  .string()
+  .min(1)
+  .max(200)
+  .regex(/^[^\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp} ~^:?*[\\]+$/u)
+  .refine(
+    (branch) =>
+      branch !== "HEAD" &&
+      !branch.startsWith("-") &&
+      !branch.endsWith(".") &&
+      !branch.includes("..") &&
+      !branch.includes("@{") &&
+      branch
+        .split("/")
+        .every((part) => part.length > 0 && !part.startsWith(".") && !part.endsWith(".lock")),
+  );
+
+export const GitContext = z.discriminatedUnion("state", [
+  z.strictObject({ state: z.literal("named"), branch: GitBranchName }),
+  z.strictObject({ state: z.literal("detached") }),
+  z.strictObject({ state: z.literal("unborn"), branch: GitBranchName }),
+]);
+export type GitContext = z.infer<typeof GitContext>;
+
+export const TimerRevision = z.int().nonnegative().max(2147483647);
+
+export const TerminalStartInput = z.strictObject({
+  action: z.literal("start"),
+  projectId: z.uuid(),
+  revision: TimerRevision,
+  requestKey: z.uuid(),
+  gitContext: GitContext,
+});
+export type TerminalStartInput = z.infer<typeof TerminalStartInput>;
+
+export const TerminalTimerQuery = z.object({ projectId: z.uuid().optional() });
+
+export const TerminalTimerSnapshot = z.object({
+  revision: TimerRevision,
+  state: z.enum(["idle", "running", "paused"]),
+});
+export type TerminalTimerSnapshot = z.infer<typeof TerminalTimerSnapshot>;
+
+export const TerminalStartResult = TerminalTimerSnapshot.extend({ startedRequest: z.boolean() });
+export type TerminalStartResult = z.infer<typeof TerminalStartResult>;
+
+export const TerminalTokenSecret = z
+  .string()
+  .regex(/^dwst_[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}_[A-Za-z0-9_-]{43}$/);
+
+export const TerminalTokenSummary = z.object({
+  id: z.uuid(),
+  createdAt: z.iso.datetime(),
+  expiresAt: z.iso.datetime(),
+  revokedAt: z.iso.datetime().nullable(),
+});
+export type TerminalTokenSummary = z.infer<typeof TerminalTokenSummary>;
+
+export const TerminalTokenList = z.array(TerminalTokenSummary);
+export const IssuedTerminalToken = TerminalTokenSummary.extend({ token: TerminalTokenSecret });
+export type IssuedTerminalToken = z.infer<typeof IssuedTerminalToken>;
+
+export const TerminalTokenWriteInput = z.strictObject({});

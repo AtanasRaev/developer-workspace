@@ -5,7 +5,7 @@ import { z } from "zod";
 import { ApiError } from "@/lib/api/errors";
 import { apiHandler } from "@/lib/api/handler";
 import { getLogger } from "@/lib/logger";
-import { type Principal, requireAuth } from "@/modules/workspaces/authorization";
+import { type SessionPrincipal, requireAuth } from "@/modules/workspaces/authorization";
 import { apiRequest } from "../setup/api-request";
 import { type CapturedLogs, captureLogs } from "../setup/logs";
 
@@ -16,7 +16,7 @@ const USER_ID = "01890000-0000-7000-8000-0000000000a1";
 const REQUEST_ID = "01890000-0000-7000-8000-0000000000b1";
 const UUID_V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-function principal(userId = USER_ID): Principal {
+function principal(userId = USER_ID): SessionPrincipal {
   return { userId, authMethod: "session", sessionId: `session-${userId}` };
 }
 

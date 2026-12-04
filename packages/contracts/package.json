@@ -8,6 +8,7 @@
     ".": "./src/index.ts",
     "./manual-link-values": "./src/manual-link-values.ts",
     "./project-values": "./src/project-values.ts",
+    "./terminal": "./src/terminal.ts",
     "./task-values": "./src/task-values.ts",
     "./time-entry-values": "./src/time-entry-values.ts"
   },

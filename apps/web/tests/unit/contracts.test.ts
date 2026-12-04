@@ -89,6 +89,8 @@ describe("buildOpenApiDocument", () => {
     "/api/v1/workspaces/{id}/projects": ["get", "post"],
     "/api/v1/workspaces/{id}/projects/{projectId}": ["get", "patch"],
     "/api/v1/workspaces/{id}/projects/{projectId}/rates": ["get", "post"],
+    "/api/v1/workspaces/{id}/projects/{projectId}/terminal-tokens": ["get", "post"],
+    "/api/v1/workspaces/{id}/projects/{projectId}/terminal-tokens/{tokenId}": ["delete"],
     "/api/v1/workspaces/{id}/projects/{projectId}/tasks": ["get", "post"],
     "/api/v1/workspaces/{id}/projects/{projectId}/tasks/{taskId}": ["get", "patch"],
     "/api/v1/workspaces/{id}/projects/{projectId}/time-entries": ["get", "post"],
@@ -156,13 +158,14 @@ describe("buildOpenApiDocument", () => {
       Object.values(ops as Record<string, Operation>).map((op) => [path, op] as const),
     );
 
-  it("declares the session cookie and uses it on the authenticated routes only", () => {
+  it("declares authentication mechanisms and limits bearer tokens to the timer route", () => {
     expect(doc.components.securitySchemes).toEqual({
       sessionCookie: expect.objectContaining({
         type: "apiKey",
         in: "cookie",
         name: "better-auth.session_token",
       }),
+      terminalBearer: expect.objectContaining({ type: "http", scheme: "bearer" }),
     });
     const authenticated = [
       "/api/v1/me",
@@ -171,7 +174,9 @@ describe("buildOpenApiDocument", () => {
       ...Object.keys(personalWorkspacePaths),
     ];
     for (const [path, operation] of operations()) {
-      if (authenticated.includes(path)) {
+      if (path === "/api/v1/workspaces/{id}/timer") {
+        expect(operation.security).toEqual([{ sessionCookie: [] }, { terminalBearer: [] }]);
+      } else if (authenticated.includes(path)) {
         expect(operation.security).toEqual([{ sessionCookie: [] }]);
       } else {
         expect(operation.security).toBeUndefined();
@@ -256,13 +261,35 @@ describe("buildOpenApiDocument", () => {
     });
   });
 
-  it("documents timer read and transition responses and requires a write origin", () => {
+  it("documents both timer response shapes and requires a write origin for cookie requests", () => {
     const { get, patch } = doc.paths["/api/v1/workspaces/{id}/timer"];
     expect(get.responses["200"].content).toMatchObject({
-      "application/json": { schema: { $ref: "#/components/schemas/TimerEnvelope" } },
+      "application/json": {
+        schema: {
+          anyOf: [
+            { $ref: "#/components/schemas/TimerEnvelope" },
+            { $ref: "#/components/schemas/TerminalTimerEnvelope" },
+          ],
+        },
+      },
+    });
+    expect(patch.responses["200"].content).toMatchObject({
+      "application/json": {
+        schema: {
+          anyOf: [
+            { $ref: "#/components/schemas/TimerEnvelope" },
+            { $ref: "#/components/schemas/TerminalStartEnvelope" },
+          ],
+        },
+      },
     });
     expect(patch.parameters).toContainEqual(
-      expect.objectContaining({ name: "Origin", in: "header", required: true }),
+      expect.objectContaining({
+        name: "Origin",
+        in: "header",
+        required: false,
+        description: expect.stringMatching(/session|cookie/i),
+      }),
     );
     expect(patch.requestBody).toMatchObject({
       content: {

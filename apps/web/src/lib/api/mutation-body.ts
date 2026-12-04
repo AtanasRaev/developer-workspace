@@ -4,14 +4,17 @@ import { getAuthEnv } from "@/lib/env/server";
 
 const MAX_BODY_BYTES = 4096;
 
-/** Reads a bounded UTF-8 JSON body from a same-origin request. */
+export function assertMutationOrigin(request: Request): void {
+  if (request.headers.get("origin") !== getAuthEnv().BETTER_AUTH_URL) {
+    throw new ApiError("FORBIDDEN");
+  }
+}
+
+/** Reads a bounded UTF-8 JSON body. Check authentication and origin before calling it. */
 export async function readMutationBody(
   request: Request,
   maxBodyBytes = MAX_BODY_BYTES,
 ): Promise<unknown> {
-  if (request.headers.get("origin") !== getAuthEnv().BETTER_AUTH_URL) {
-    throw new ApiError("FORBIDDEN");
-  }
   const mediaType = request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
   if (mediaType !== "application/json") {
     throw invalidBody("unsupported_media_type");

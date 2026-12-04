@@ -1,4 +1,4 @@
-import { TimerSnapshot, UpdateTimerInput } from "@devws/contracts";
+import { GitContext, TimerSnapshot, UpdateTimerInput } from "@devws/contracts";
 import { describe, expect, it } from "vitest";
 
 const requestKey = "1bf0896f-4ca7-486b-9347-e14260a51d10";
@@ -39,6 +39,37 @@ describe("timer contracts", () => {
       const request = action === "start" ? { ...input, action, projectId } : { ...input, action };
       expect(UpdateTimerInput.safeParse({ ...request, billable: false }).success).toBe(false);
     }
+  });
+
+  it("keeps the branch spelling and permits only bounded context on start", () => {
+    const branch = "Feature/e\u0301-<tag>";
+    for (const gitContext of [
+      { state: "named", branch },
+      { state: "unborn", branch },
+      { state: "detached" },
+    ]) {
+      expect(GitContext.parse(gitContext)).toEqual(gitContext);
+      expect(UpdateTimerInput.parse({ ...input, action: "start", projectId, gitContext })).toEqual({
+        ...input,
+        action: "start",
+        projectId,
+        gitContext,
+      });
+      expect(UpdateTimerInput.safeParse({ ...input, action: "stop", gitContext }).success).toBe(
+        false,
+      );
+    }
+    for (const invalid of [
+      "",
+      "a".repeat(201),
+      "é\u202e",
+      "a\uD800",
+      "prefix/../branch",
+      "word\nwrap",
+    ]) {
+      expect(GitContext.safeParse({ state: "named", branch: invalid }).success).toBe(false);
+    }
+    expect(GitContext.safeParse({ state: "detached", oid: "not-sent" }).success).toBe(false);
   });
 
   it("requires a whole-second start on a running snapshot", () => {
