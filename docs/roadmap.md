@@ -18,11 +18,13 @@ Goal: the architecture, the development environment, the tests and the deploymen
 
 Completion criterion: the application is deployed to a development environment, users can authenticate, migrations work, the automated tests run and workspaces are isolated. The definition of done has 12 items. Items 8 to 10 need the external setup. For the owner decision (private repository on GitHub Free), items 8 to 10 are changed: CI green on `main` with a procedural review before merge (no branch protection), a manual deployment behind Vercel Deployment Protection, and two quick manual deploy runs where the second waits. Refer to [docs/deployment.md](deployment.md), "Definition of done, items 8 to 10".
 
-## v0.1 — Personal workspace (Planned)
+## v0.1 — Personal workspace (Implemented, acceptance pending)
 
 The first version for daily use.
 
-The first slice is [Projects and hourly-rate history](projects-slice.md). The second slice is [Tasks in Projects](tasks-slice.md). The third slice is [Manual time entries and corrections](manual-time-slice.md). The fourth slice is [Project timers](project-timers-slice.md). The fifth slice is [Time summaries and calendar](time-summaries-slice.md). The sixth slice is [Billable hours and estimated earnings](billable-earnings-slice.md). The seventh slice is the Monthly Personal workspace dashboard. It is deployed to the development environment. The owner accepted it. The eighth slice is [Manual repository and pull-request links](manual-links-slice.md). It is implemented on the slice branch. Release is pending.
+The first slice is [Projects and hourly-rate history](projects-slice.md). The second slice is [Tasks in Projects](tasks-slice.md). The third slice is [Manual time entries and corrections](manual-time-slice.md). The fourth slice is [Project timers](project-timers-slice.md). The fifth slice is [Time summaries and calendar](time-summaries-slice.md). The sixth slice is [Billable hours and estimated earnings](billable-earnings-slice.md). The seventh slice is the Monthly Personal workspace dashboard. It is deployed to the development environment. The owner accepted it. The eighth slice is [Manual repository and pull-request links](manual-links-slice.md).
+
+Development run [47370736659](https://github.com/AtanasRaev/developer-workspace/actions/runs/47370736659) deployed Manual Links at commit `b40d83edb83a0e6ecfe373676ebf590c6cfc6655`. Atanas validated both link types in the browser.
 
 - Projects: create, edit, archive, hourly rates with history.
 - Tasks: features, bugs, priorities, descriptions, statuses.
@@ -32,6 +34,8 @@ The first slice is [Projects and hourly-rate history](projects-slice.md). The se
 - Manual links to pull requests and repositories.
 
 Completion criterion: the application can replace spreadsheets and other time-tracking tools.
+
+The completion audit found no remaining v0.1 implementation requirement. Keep v0.1 open until Atanas confirms that the application meets the completion criterion in daily use.
 
 ## v0.2 — CLI, API tokens and agent skills (Planned)
 

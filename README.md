@@ -4,7 +4,7 @@ Developer Workspace is an open-source workspace for developers. It will connect 
 
 ## Status
 
-**Version v0.1 (Personal workspace). Work in progress.**
+**Version v0.1 (Personal workspace) stays open pending Atanas’s daily-use acceptance.**
 
 | Area                                                                                         | Status                                                   |
 | -------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
@@ -22,9 +22,11 @@ Developer Workspace is an open-source workspace for developers. It will connect 
 | Weekly time summaries and calendar                                                           | Implemented (v0.1)                                       |
 | Billable hours and estimated earnings                                                        | Implemented (v0.1)                                       |
 | Monthly Personal workspace dashboard                                                         | Implemented and deployed (v0.1)                          |
-| Manual repository and pull-request links                                                     | Implemented on the slice branch. Release pending (v0.1). |
+| Manual repository and pull-request links                                                     | Development deployment and browser checks passed (v0.1). |
 
-The [roadmap](docs/roadmap.md) lists the remaining work for v0.1.
+Development run [47370736659](https://github.com/AtanasRaev/developer-workspace/actions/runs/47370736659) deployed Manual Links at commit `b40d83edb83a0e6ecfe373676ebf590c6cfc6655`.
+
+The completion audit found no remaining v0.1 implementation requirement. The [roadmap](docs/roadmap.md) describes the daily-use acceptance criterion.
 
 ### Contribution workflow (Implemented, v0.0.7)
 
