@@ -127,13 +127,14 @@ model Project {
   createdAt   DateTime  @default(now()) @db.Timestamptz(3)
   updatedAt   DateTime  @updatedAt @db.Timestamptz(3)
 
-  workspace       Workspace               @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  rates           ProjectRate[]
-  tasks           Task[]
-  timeEntries     TimeEntry[]
-  timers          ProjectTimer[]
-  repositoryLinks ProjectRepositoryLink[]
-  terminalTokens  ProjectTerminalToken[]
+  workspace        Workspace                @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  rates            ProjectRate[]
+  tasks            Task[]
+  timeEntries      TimeEntry[]
+  timers           ProjectTimer[]
+  repositoryLinks  ProjectRepositoryLink[]
+  githubRepository ProjectGitHubRepository?
+  terminalTokens   ProjectTerminalToken[]
 
   @@unique([workspaceId, id])
   @@unique([workspaceId, creationKey])
@@ -198,6 +199,24 @@ model ProjectRepositoryLink {
   @@unique([workspaceId, projectId, creationKey], map: "ProjectRepositoryLink_scope_creationKey_key")
   @@unique([workspaceId, projectId, url], map: "ProjectRepositoryLink_scope_url_key")
   @@index([workspaceId, projectId, removedAt, createdAt, id], map: "ProjectRepositoryLink_scope_removedAt_createdAt_id_idx")
+}
+
+/// A workspace-scoped GitHub connection slot. Disconnect clears metadata and keeps the revision.
+model ProjectGitHubRepository {
+  workspaceId  String    @db.Uuid
+  projectId    String    @db.Uuid
+  revision     Int
+  binding      String?   @db.VarChar(64)
+  repositoryId String?   @db.VarChar(16)
+  name         String?   @db.VarChar(140)
+  url          String?   @db.VarChar(159)
+  verifiedAt   DateTime? @db.Timestamptz(3)
+  accessLost   Boolean   @default(false)
+
+  project Project @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade, map: "ProjectGitHubRepository_project_fkey")
+
+  @@id([workspaceId, projectId])
+  @@unique([workspaceId, repositoryId], map: "ProjectGitHubRepository_workspace_repository_key")
 }
 
 enum ProjectTerminalTokenPurpose {

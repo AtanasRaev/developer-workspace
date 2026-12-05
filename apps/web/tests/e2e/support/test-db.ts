@@ -130,3 +130,20 @@ export function addE2eUnreviewedEntry(): Promise<void> {
     if (result.rowCount !== 1) throw new Error("E2E: expected one synthetic earnings project.");
   });
 }
+
+/** Adds a synthetic saved connection to the GitHub pilot browser fixture. */
+export async function seedGitHubRepository(projectId: string): Promise<void> {
+  await withTestDatabase(async (client) => {
+    const { rowCount } = await client.query(
+      `INSERT INTO "ProjectGitHubRepository"
+         ("workspaceId", "projectId", "revision", "binding", "repositoryId", "name", "url", "verifiedAt")
+       SELECT p."workspaceId", p.id, 1, repeat('a', 64), '44', 'Synthetic/Repo',
+         'https://github.com/Synthetic/Repo', now()
+       FROM "Project" p JOIN "Workspace" w ON w.id = p."workspaceId"
+       JOIN "User" u ON u.id = w."ownerId"
+       WHERE p.id = $1::uuid AND u.email = $2`,
+      [projectId, E2E_USERS.githubRepository.email],
+    );
+    if (rowCount !== 1) throw new Error("Missing synthetic GitHub project");
+  });
+}

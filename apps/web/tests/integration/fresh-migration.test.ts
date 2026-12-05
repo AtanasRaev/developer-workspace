@@ -128,6 +128,28 @@ const PROJECT_UPGRADES = [
     preserveTerminal: true,
     preserveControl: true,
   },
+  {
+    slice: "CLI Login",
+    schema: `github_repository_upgrade_${randomBytes(6).toString("hex")}`,
+    migrations: [
+      ...TASKS_BASELINE_MIGRATIONS,
+      "20261202220000_manual_time",
+      "20261203120000_project_timers",
+      "20261204120000_billable_earnings",
+      "20261205120000_manual_links",
+      "20261206120000_terminal_start",
+      "20261207120000_terminal_timer_control",
+      "20261208120000_terminal_task_read",
+    ],
+    preserveTasks: true,
+    preserveTimeEntries: true,
+    preserveTimers: true,
+    preservePrices: true,
+    preserveLinks: true,
+    preserveTerminal: true,
+    preserveControl: true,
+    githubRepositoryUpgrade: true,
+  },
 ];
 
 const MIGRATIONS = readdirSync("prisma/migrations", { withFileTypes: true })
@@ -241,6 +263,7 @@ describe("fresh migration", () => {
           "Project",
           "ProjectRate",
           "ProjectRepositoryLink",
+          "ProjectGitHubRepository",
           "ProjectTerminalToken",
           "ProjectTimer",
           "ProjectTimerRequest",
@@ -931,6 +954,45 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
         }
       }
 
+      if ("githubRepositoryUpgrade" in fixture) {
+        expect(await client.projectGitHubRepository.count()).toBe(0);
+        const connection = {
+          workspaceId,
+          projectId: active.id,
+          revision: 1,
+          binding: "a".repeat(64),
+          repositoryId: "44",
+          name: "Synthetic/Repo",
+          url: "https://github.com/Synthetic/Repo",
+          verifiedAt: new Date("2026-12-01T12:00:00Z"),
+        };
+        await client.projectGitHubRepository.create({ data: connection });
+        await expect(
+          client.projectGitHubRepository.update({
+            where: { workspaceId_projectId: { workspaceId, projectId: active.id } },
+            data: { url: null },
+          }),
+        ).rejects.toThrow();
+        await expect(
+          client.projectGitHubRepository.create({
+            data: { ...connection, projectId: archived.id },
+          }),
+        ).rejects.toThrow();
+        const saved = await client.projectGitHubRepository.findMany();
+        await client.$executeRawUnsafe(
+          `UPDATE "${schema}"."Project" SET name = $1 WHERE id = $2::uuid AND "workspaceId" = $3::uuid`,
+          "Edited by previous writer",
+          active.id,
+          workspaceId,
+        );
+        expect(await client.projectGitHubRepository.findMany()).toEqual(saved);
+        await client.$executeRawUnsafe(
+          `UPDATE "${schema}"."Project" SET name = $1 WHERE id = $2::uuid AND "workspaceId" = $3::uuid`,
+          active.name,
+          active.id,
+          workspaceId,
+        );
+      }
       const signIn = await authRequest("/sign-in/email", { auth, body: credentials });
       expect(signIn.status).toBe(200);
       expect(sessionCookie(signIn)).toBeDefined();

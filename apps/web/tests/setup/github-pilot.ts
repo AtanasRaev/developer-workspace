@@ -1,0 +1,86 @@
+import { generateKeyPairSync } from "node:crypto";
+import { vi } from "vitest";
+
+const key = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({
+  format: "pem",
+  type: "pkcs8",
+});
+
+export const token = "synthetic-token-never-log-this";
+export const repositoryUrl = "https://github.com/TestOwner/TestRepo";
+
+export function configureGitHubPilot(workspaceId: string, extra = {}) {
+  vi.stubEnv("GITHUB_PILOT_PRIVATE_KEY", key.toString());
+  vi.stubEnv(
+    "GITHUB_PILOT_BINDING",
+    JSON.stringify({
+      workspaceId,
+      appId: 11,
+      installationId: 22,
+      accountId: 33,
+      accountType: "User",
+      repositoryId: 44,
+      ...extra,
+    }),
+  );
+}
+
+export const installation = {
+  id: 22,
+  app_id: 11,
+  account: { id: 33, type: "User" },
+  suspended_at: null,
+  repository_selection: "selected",
+  permissions: { metadata: "read" },
+};
+
+export function repository(fullName = "TestOwner/TestRepo", extra = {}) {
+  return {
+    id: 44,
+    owner: { id: 33, type: "User" },
+    full_name: fullName,
+    html_url: `https://github.com/${fullName}`,
+    ...extra,
+  };
+}
+
+export function mockGitHub(
+  overrides: {
+    installation?: () => Response | Promise<Response>;
+    issue?: () => Response | Promise<Response>;
+    repositories?: () => Response | Promise<Response>;
+  } = {},
+) {
+  const request = vi.fn(async (url: string, init?: RequestInit) => {
+    if (new URL(url).origin !== "https://api.github.com" || init?.redirect !== "error") {
+      throw new Error("Unexpected GitHub destination");
+    }
+    switch (new URL(url).pathname) {
+      case "/app/installations/22":
+        return overrides.installation?.() ?? Response.json(installation);
+      case "/app/installations/22/access_tokens":
+        return (
+          overrides.issue?.() ??
+          Response.json(
+            {
+              token,
+              expires_at: new Date(Date.now() + 3600000).toISOString(),
+              permissions: { metadata: "read" },
+            },
+            { status: 201 },
+          )
+        );
+      case "/installation/repositories":
+        return (
+          overrides.repositories?.() ??
+          Response.json({ total_count: 1, repositories: [repository()] })
+        );
+      case "/installation/token":
+        return new Response(null, { status: 204 });
+      default:
+        throw new Error("Unexpected GitHub endpoint");
+    }
+  });
+  vi.stubGlobal("fetch", request);
+  return request;
+}

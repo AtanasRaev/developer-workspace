@@ -30,6 +30,7 @@ export const E2E_USERS = {
   terminalStart: { email: "e2e-terminal-start@example.com", name: "E2E Terminal Owner" },
   earnings: { email: "e2e-earnings@example.com", name: "E2E Earnings Owner" },
   monthlyDashboard: { email: "e2e-monthly@example.com", name: "E2E Monthly Dashboard Owner" },
+  githubRepository: { email: "e2e-github-repository@example.com", name: "E2E GitHub Owner" },
   manualLinks: { email: "e2e-manual-links@example.com", name: "E2E Manual Links Owner" },
   manualLinksRetry: {
     email: "e2e-manual-links-retry@example.com",

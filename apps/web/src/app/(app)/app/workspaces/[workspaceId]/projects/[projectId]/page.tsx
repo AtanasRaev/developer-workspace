@@ -4,9 +4,11 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ManualLinksSection } from "@/components/app/manual-links/manual-links-section";
 import { EditProjectForms } from "@/components/app/projects/edit-project-forms";
+import { GitHubRepository } from "@/components/app/projects/github-repository";
 import { TerminalTokens } from "@/components/app/projects/terminal-tokens";
 import { buttonVariants } from "@/components/ui/button";
 import { requirePageSession } from "@/lib/page-session";
+import { readGitHubRepository } from "@/modules/github-repositories";
 import { getMe } from "@/modules/identity/me";
 import { listRepositoryLinks } from "@/modules/manual-links";
 import { getProject, listProjectRates } from "@/modules/projects";
@@ -39,12 +41,20 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
   const [{ workspaceId, projectId }, { cursor }] = await Promise.all([params, searchParams]);
   const query = ListProjectRatesQuery.safeParse({ cursor });
   if (!query.success) notFound();
-  const { project, rates, currentRate, preferredCurrency, repositoryLinks, terminalTokens } =
-    await loadProjectPage(async () => {
-      // Read the project revision first. If a rate changes during the page load, a write
-      // using the earlier revision cannot overwrite that change.
-      const project = await getProject(principal, workspaceId, projectId);
-      const [rates, currentRates, me, repositoryLinks, terminalTokens] = await Promise.all([
+  const {
+    project,
+    rates,
+    currentRate,
+    preferredCurrency,
+    repositoryLinks,
+    terminalTokens,
+    githubRepository,
+  } = await loadProjectPage(async () => {
+    // Read the project revision first. If a rate changes during the page load, a write
+    // using the earlier revision cannot overwrite that change.
+    const project = await getProject(principal, workspaceId, projectId);
+    const [rates, currentRates, me, repositoryLinks, terminalTokens, githubRepository] =
+      await Promise.all([
         listProjectRates(principal, workspaceId, projectId, query.data),
         query.data.cursor
           ? listProjectRates(principal, workspaceId, projectId, { limit: 1 })
@@ -52,16 +62,18 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
         project.archivedAt === null ? getMe(principal) : undefined,
         listRepositoryLinks(principal, workspaceId, projectId),
         listProjectTerminalTokens(principal, workspaceId, projectId),
+        readGitHubRepository(principal, workspaceId, projectId),
       ]);
-      return {
-        project,
-        rates,
-        currentRate: (currentRates ?? rates).items[0],
-        preferredCurrency: ProjectCurrency.safeParse(me?.preferences.currency).data,
-        repositoryLinks,
-        terminalTokens,
-      };
-    });
+    return {
+      project,
+      rates,
+      currentRate: (currentRates ?? rates).items[0],
+      preferredCurrency: ProjectCurrency.safeParse(me?.preferences.currency).data,
+      repositoryLinks,
+      terminalTokens,
+      githubRepository,
+    };
+  });
 
   const listPath = `/app/workspaces/${workspaceId}/projects`;
   const pagePath = `${listPath}/${projectId}`;
@@ -90,6 +102,11 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
         archived={project.archivedAt !== null}
         pagePath={pagePath}
         apiPath={`/api/v1/workspaces/${workspaceId}/projects/${projectId}/repository-links`}
+      />
+      <GitHubRepository
+        key={`github-repository/${project.id}`}
+        apiPath={`/api/v1/workspaces/${workspaceId}/projects/${projectId}/github-repository`}
+        state={githubRepository}
       />
       <TerminalTokens
         key={project.id}

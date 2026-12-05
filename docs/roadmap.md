@@ -47,6 +47,8 @@ Completion criterion: a developer can manage a complete work session without the
 
 ## v0.3 — GitHub integration (Planned)
 
+The first slice is a [read-only GitHub repository pilot](github-repository-pilot.md) for one Personal workspace project. Live verification is pending.
+
 GitHub App authentication, repositories, branches, pull requests, commits, issues and webhooks. Development activity is connected to tasks and sessions with explicit links and reliable rules.
 
 Completion criterion: developers do not copy most GitHub links manually.

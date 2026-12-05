@@ -113,6 +113,16 @@ Access requires the actual Personal workspace owner with `OWNER` membership. Arc
 - A duplicate canonical URL, the 20-link limit, a stale revision, or a write to an archived project returns `409 CONFLICT`. A missing or removed link returns `404 NOT_FOUND`. Read the list after an unknown result.
 - Refer to the [approved slice](manual-links-slice.md) for the address format and normalization rules. All three write methods use same-origin JSON with the standard body limit.
 
+## GitHub repository connection (Implemented, v0.3 first slice)
+
+Use `/api/v1/workspaces/{id}/projects/{projectId}/github-repository` with a browser session for the Personal workspace owner. Only the configured workspace can verify a repository. The server selects the installation and repository from its configuration.
+
+- `GET` reads the saved state. It makes no GitHub request.
+- `POST` takes `action` and the current slot `revision`. Use `preview` to review the repository. Send the returned `confirmation` with `connect`. Use `check` to verify a saved connection or `disconnect` to clear it. Disconnect also works offline and on archived projects.
+- A stale revision gives `409 CONFLICT`. Read the current state before you try another change. A temporary verification failure gives `503 SERVICE_UNAVAILABLE` and keeps the saved state. A check that confirms access loss removes the link from the saved state.
+
+Refer to [GitHub repository pilot](github-repository-pilot.md) for configuration and recovery.
+
 ## Manual time entry routes (Implemented, v0.1 third slice)
 
 Each route starts with `/api/v1/workspaces/{id}/projects/{projectId}/time-entries`. Access requires the owner of the Personal workspace to have `OWNER` membership. The owner can read entries in archived projects. Only active projects permit writes.

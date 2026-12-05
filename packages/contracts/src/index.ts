@@ -3,6 +3,8 @@ export * from "./v1";
 export * from "./projects";
 export * from "./tasks";
 export * from "./manual-links";
+export * from "./github-repositories";
+export { githubRepositoryUrl } from "./github-repository-values";
 export * from "./time-entries";
 export * from "./timers";
 export * from "./terminal";

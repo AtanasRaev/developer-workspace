@@ -1,6 +1,11 @@
 import { z } from "zod";
 import { ErrorCode, ErrorResponse, IssueDetail } from "./errors";
 import {
+  GitHubRepositoryResult,
+  GitHubRepositoryState,
+  GitHubRepositoryWrite,
+} from "./github-repositories";
+import {
   CreatePullRequestLinkInput,
   CreateRepositoryLinkInput,
   ManualLinkItem,
@@ -85,6 +90,8 @@ const components = {
   TaskItem,
   TaskListEnvelope: listEnvelope(TaskListItem),
   TaskEnvelope: dataEnvelope(TaskItem),
+  GitHubRepositoryStateEnvelope: dataEnvelope(GitHubRepositoryState),
+  GitHubRepositoryResultEnvelope: dataEnvelope(GitHubRepositoryResult),
   ManualLinkItem,
   ManualLinkEnvelope: dataEnvelope(ManualLinkItem),
   ManualLinkListEnvelope: dataEnvelope(ManualLinkItem.array()),
@@ -104,6 +111,7 @@ const components = {
 } as const;
 
 const writeSchemas = {
+  GitHubRepositoryWrite,
   CreateProjectInput,
   UpdateProjectInput,
   SetProjectRateInput,
@@ -564,6 +572,34 @@ export function buildOpenApiDocument() {
             "200": successResponse("The task.", "TaskEnvelope"),
             "409": errorResponse("The revision is stale or the project is archived."),
             ...TASK_ERRORS,
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/projects/{projectId}/github-repository": {
+        get: {
+          operationId: "getGitHubRepositoryConnection",
+          summary: "Read the saved GitHub repository connection.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, projectIdParameter],
+          responses: {
+            "200": successResponse("The saved connection.", "GitHubRepositoryStateEnvelope"),
+            ...PROJECT_ERRORS,
+          },
+        },
+        post: {
+          operationId: "changeGitHubRepositoryConnection",
+          summary: "Review, connect, check or disconnect one verified GitHub repository.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, projectIdParameter, originParameter],
+          requestBody: writeBody("GitHubRepositoryWrite", 512),
+          responses: {
+            "200": successResponse(
+              "The connection state and optional preview.",
+              "GitHubRepositoryResultEnvelope",
+            ),
+            "409": errorResponse("The repository or project connection cannot change."),
+            "503": errorResponse("GitHub verification is temporarily unavailable."),
+            ...PROJECT_ERRORS,
           },
         },
       },

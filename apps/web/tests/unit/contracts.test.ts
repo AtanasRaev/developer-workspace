@@ -88,6 +88,7 @@ describe("buildOpenApiDocument", () => {
   const personalWorkspacePaths = {
     "/api/v1/workspaces/{id}/projects": ["get", "post"],
     "/api/v1/workspaces/{id}/projects/{projectId}": ["get", "patch"],
+    "/api/v1/workspaces/{id}/projects/{projectId}/github-repository": ["get", "post"],
     "/api/v1/workspaces/{id}/projects/{projectId}/rates": ["get", "post"],
     "/api/v1/workspaces/{id}/projects/{projectId}/terminal-tokens": ["get", "post"],
     "/api/v1/workspaces/{id}/projects/{projectId}/terminal-tokens/{tokenId}": ["delete"],
