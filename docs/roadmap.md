@@ -31,7 +31,7 @@ The first slice is [Projects and hourly-rate history](projects-slice.md). The se
 - Finances: billable hours and estimated earnings.
 - Manual links to pull requests and repositories.
 
-Completion criterion: the application can replace spreadsheets and other time-tracking tools.
+Completion criterion: the application can replace spreadsheets and other time-tracking tools. The owner's daily-use acceptance remains open.
 
 ## v0.2 — CLI, API tokens and agent skills (Planned)
 
@@ -47,7 +47,7 @@ Completion criterion: a developer can manage a complete work session without the
 
 ## v0.3 — GitHub integration (Planned)
 
-The first slice is a [read-only GitHub repository pilot](github-repository-pilot.md) for one Personal workspace project. Live verification is pending.
+The first slice is a [read-only GitHub repository pilot](github-repository-pilot.md) for one Personal workspace project. The live pilot passed in the development environment. The full v0.3 milestone remains open.
 
 GitHub App authentication, repositories, branches, pull requests, commits, issues and webhooks. Development activity is connected to tasks and sessions with explicit links and reliable rules.
 

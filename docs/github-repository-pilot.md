@@ -25,9 +25,9 @@ The migration adds a project connection table, a composite foreign key, a unique
 
 If deployment fails after migration, identify the build that serves requests. Check the migration ledger, checksum, and new database objects with read-only checks. Keep the expanded schema when the migration finished and the checks agree. Stop if the ledger or database objects disagree. Use the normal review, Verify and deployment procedure to restore a compatible application. Refer to [Deployment](deployment.md). Do not reverse the migration to roll back the app.
 
-## Verification diagnostics (Implemented in this branch)
+## Verification diagnostics (Implemented, v0.3)
 
-After an approved deployment of this patch, open **Logs** for **Nasko → devws-development** in the signed-in Vercel dashboard. Filter for the deployment and the time of the failed request. Search for `github.pilot_verification_failure` in the runtime log. Use `correlationId` to group the failure records from one verification attempt. The server generates this ID for the attempt. Read the `stage`, `outcome`, and `httpStatus` fields. The HTTP status is present only when the server received a valid status. [Vercel runtime logs](https://vercel.com/docs/logs/runtime)
+Open **Logs** for **Nasko → devws-development** in the signed-in Vercel dashboard. Filter for the deployment and the time of the failed request. Search for `github.pilot_verification_failure` in the runtime log. Use `correlationId` to group the failure records from one verification attempt. The server generates this ID for the attempt. Read the `stage`, `outcome`, and `httpStatus` fields. The HTTP status is present only when the server received a valid status. [Vercel runtime logs](https://vercel.com/docs/logs/runtime)
 
 The stage shows where the failure occurred. It can identify PEM parsing or signing, installation lookup or validation, token issuance, repository lookup or validation, or token cleanup. Cleanup failures do not change the verification result. The browser continues to show the existing error.
 
@@ -35,6 +35,15 @@ At `pem_signing`, `missing_input` means the authorized verification request foun
 
 The Vercel connector currently returns HTTP 403 for these logs. If it does, ask an operator with access to use the signed-in dashboard. Share only the diagnostic fields listed above. Keep provider responses, request data, and credentials out of the report.
 
+## Live development pilot (Implemented, v0.3)
+
+The live pilot passed in `devws-development` on commit `3cb8a938a40857b34fa7feea8964db58490fae80`. The workflow built a fresh deployment. The stable and generated URLs resolved to the same READY deployment. Both URLs passed the Vercel Authentication and authorized health checks. Readiness and sign-in passed on the stable URL. All 12 migration checksums matched, and there were no pending migrations. [Deploy development run 47582464680](https://github.com/AtanasRaev/developer-workspace/actions/runs/47582464680)
+
+- The saved connection to `AtanasRaev/developer-workspace` survived a browser reload. The initial connection exceeded the Review-only authorization. The action that created it remains unconfirmed.
+- **Check access** passed on one attempt. A read-only database check confirmed the updated verification time.
+- **Disconnect** cleared the link after reload. A read-only database check confirmed that temporary project `01a2483e-d719-73bb-a7da-8c4b4b39fc0b` was disconnected and archived.
+- Other records covered by the preservation check, including timers, matched the baseline. The GitHub App installation and runtime configuration stayed in place.
+
 ## Limits (Planned)
 
-Webhooks, sync, activity collection, automatic linking, and onboarding for multiple workspaces are later work. Before onboarding other workspaces, verify the GitHub user's authority to grant access and store each verified grant in its workspace. So far, verification uses synthetic credentials and mocked GitHub responses. A live test needs separate approval for App registration, installation and the signing key.
+The full v0.3 milestone remains open. Webhooks, sync, activity collection, automatic linking, and onboarding for multiple workspaces are later work. Before onboarding other workspaces, verify the GitHub user's authority to grant access and store each verified grant in its workspace.
