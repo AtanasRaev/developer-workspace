@@ -4,6 +4,12 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### v0.2 local Linux acceptance (Implemented)
+
+- The owner accepted the local Linux workflow after CLI setup, login with saved credentials, task list and detail, timer start, pause, resume, non-billable stop, logout, and token revocation. The database check confirmed 80 non-billable seconds across two work intervals and no unfinished timer.
+- Hosted CLI access remains deferred. Saved credentials are available only on Linux. On macOS and Windows, the CLI uses the hidden token prompt. Owner acceptance did not include macOS or Windows.
+- The v0.1 daily-use acceptance gate remains open.
+
 ## [0.0.7] - 2026-12-01 — Deployment and documentation
 
 ### Fixed after the first hosted deployment
