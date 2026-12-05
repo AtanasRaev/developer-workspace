@@ -40,6 +40,8 @@ Completion criterion: the application can replace spreadsheets and other time-tr
 - Revocable API tokens.
 - Agent skills that use the CLI.
 
+Hosted CLI access remains deferred. The Hobby dashboard for `devws-development` does not show the control to allow `Development → Production` in the project's Trusted Sources rules. The cause is unresolved. Use the hosted app in the browser and the CLI locally.
+
 Completion criterion: a developer can manage a complete work session without the web dashboard.
 
 ## v0.3 — GitHub integration (Planned)
