@@ -108,6 +108,26 @@ const PROJECT_UPGRADES = [
     preserveLinks: true,
     preserveTerminal: true,
   },
+  {
+    slice: "Terminal Timer Lifecycle",
+    schema: `terminal_tasks_upgrade_${randomBytes(6).toString("hex")}`,
+    migrations: [
+      ...TASKS_BASELINE_MIGRATIONS,
+      "20261202220000_manual_time",
+      "20261203120000_project_timers",
+      "20261204120000_billable_earnings",
+      "20261205120000_manual_links",
+      "20261206120000_terminal_start",
+      "20261207120000_terminal_timer_control",
+    ],
+    preserveTasks: true,
+    preserveTimeEntries: true,
+    preserveTimers: true,
+    preservePrices: true,
+    preserveLinks: true,
+    preserveTerminal: true,
+    preserveControl: true,
+  },
 ];
 
 const MIGRATIONS = readdirSync("prisma/migrations", { withFileTypes: true })
@@ -262,6 +282,7 @@ describe("fresh migration", () => {
       expect(terminalConstraints.map(({ conname }) => conname)).toEqual([
         "ProjectTerminalToken_digest_check",
         "ProjectTerminalToken_expiry_check",
+        "ProjectTerminalToken_purpose_control_check",
         "ProjectTerminalToken_userId_fkey",
         "ProjectTerminalToken_workspaceId_projectId_fkey",
         "ProjectTimerRequest_action_check",
@@ -412,6 +433,7 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
     preservePrices,
     preserveLinks,
     preserveTerminal,
+    preserveControl,
   } = fixture;
   it("keeps the existing synthetic identity and project data", { timeout: 360_000 }, async () => {
     await assertTestDatabase();
@@ -654,6 +676,12 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
         );
       if (preserveTerminal) {
         await seedLegacyToken(legacyTokenId);
+        if (preserveControl) {
+          await client.$executeRawUnsafe(
+            `UPDATE "${schema}"."ProjectTerminalToken" SET "control" = true WHERE "id" = $1::uuid`,
+            legacyTokenId,
+          );
+        }
         await client.$executeRawUnsafe(
           `UPDATE "${schema}"."ProjectTimerRequest"
             SET "requestKey" = $2::uuid, "gitCheckoutState" = 'named', "gitBranch" = 'legacy/branch'
@@ -706,11 +734,18 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
           digest: Uint8Array.from(legacyDigest),
           workspaceId,
           projectId: active.id,
-          control: false,
+          control: preserveControl === true,
+          purpose: "TIMER",
         });
         const oldIssuedId = randomUUID();
         await seedLegacyToken(oldIssuedId);
-        expect((await token(oldIssuedId)).control).toBe(false);
+        expect(await token(oldIssuedId)).toMatchObject({ control: false, purpose: "TIMER" });
+        await expect(
+          client.projectTerminalToken.update({
+            where: { id: oldIssuedId },
+            data: { control: true, purpose: "TASK_READ" },
+          }),
+        ).rejects.toThrow();
 
         const priorStart = () =>
           client.projectTimerRequest.findUniqueOrThrow({

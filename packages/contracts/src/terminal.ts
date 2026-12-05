@@ -64,19 +64,36 @@ export const TerminalTokenSecret = z
   .string()
   .regex(/^dwst_[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}_[A-Za-z0-9_-]{43}$/);
 
+export const TaskReadTokenSecret = z
+  .string()
+  .regex(/^dwsq_[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}_[A-Za-z0-9_-]{43}$/);
+
+export const TerminalTokenPurpose = z.enum(["TIMER", "TASK_READ"]);
+export type TerminalTokenPurpose = z.infer<typeof TerminalTokenPurpose>;
+
 export const TerminalTokenSummary = z.object({
   id: z.uuid(),
   createdAt: z.iso.datetime(),
   expiresAt: z.iso.datetime(),
   revokedAt: z.iso.datetime().nullable(),
+  purpose: TerminalTokenPurpose,
   control: z.boolean(),
 });
 export type TerminalTokenSummary = z.infer<typeof TerminalTokenSummary>;
 
 export const TerminalTokenList = z.array(TerminalTokenSummary);
-export const IssuedTerminalToken = TerminalTokenSummary.extend({ token: TerminalTokenSecret });
+export const IssuedTerminalToken = TerminalTokenSummary.extend({
+  token: z.union([TerminalTokenSecret, TaskReadTokenSecret]),
+});
 export type IssuedTerminalToken = z.infer<typeof IssuedTerminalToken>;
 
-export const TerminalTokenIssueInput = z.strictObject({ control: z.boolean().default(false) });
+export const TerminalTokenIssueInput = z.union([
+  z.strictObject({
+    purpose: z.literal("TIMER").default("TIMER"),
+    control: z.boolean().default(false),
+  }),
+  z.strictObject({ purpose: z.literal("TASK_READ"), control: z.literal(false).default(false) }),
+]);
+export type TerminalTokenIssueInput = z.infer<typeof TerminalTokenIssueInput>;
 
 export const TerminalTokenWriteInput = z.strictObject({});

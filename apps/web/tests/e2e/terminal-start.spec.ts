@@ -4,7 +4,7 @@ import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from ".
 
 test.use({ viewport: { width: 320, height: 640 } });
 
-test("issues a control token by keyboard, pauses a timer with it, and stops in the browser", async ({
+test("issues a control token by keyboard, uses it to pause a timer, and issues a separate task token", async ({
   page,
   playwright,
 }) => {
@@ -76,6 +76,22 @@ test("issues a control token by keyboard, pauses a timer with it, and stops in t
     expect((await cli.get(`${timerEndpoint}?projectId=${projectId}`, { headers })).status()).toBe(
       401,
     );
+    await section.getByRole("button", { name: "Create task read token" }).press("Enter");
+    await expect(secretField).toBeVisible();
+    const taskToken = await secretField.inputValue();
+    expect(taskToken.startsWith("dwsq_")).toBe(true);
+    const taskHeaders = { authorization: `Bearer ${taskToken}` };
+    const tasksEndpoint = `${projectUrl.pathname.replace(/^\/app/, "/api/v1")}/tasks`;
+    expect((await cli.get(tasksEndpoint, { headers: taskHeaders })).status()).toBe(200);
+    expect(
+      (await cli.get(`${timerEndpoint}?projectId=${projectId}`, { headers: taskHeaders })).status(),
+    ).toBe(401);
+    await expectPageCsp(page, await page.reload());
+    await expect(secretField).toHaveCount(0);
+    await expect(section.getByText("Task read", { exact: true })).toBeVisible();
+    await revoke.press("Enter");
+    await expect(revoke).toHaveCount(0);
+    expect((await cli.get(tasksEndpoint, { headers: taskHeaders })).status()).toBe(401);
     await expectNoHorizontalScroll(page);
   } finally {
     await cli.dispose();

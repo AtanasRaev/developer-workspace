@@ -1,76 +1,18 @@
-import { Agent as HttpAgent, request as httpRequest } from "node:http";
-import type { IncomingMessage } from "node:http";
-import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
 import {
   TerminalControlResult,
   TerminalStartResult,
   TerminalTimerSnapshot,
 } from "@devws/contracts/terminal";
+import { field, requestJson } from "./api.ts";
 import { CliError } from "./error.ts";
 import type { PendingMutation, Target } from "./state.ts";
 
 const maxResponse = 16_384;
-const httpsAgent = new HttpsAgent({ keepAlive: false, rejectUnauthorized: true });
-const httpAgent = new HttpAgent({ keepAlive: false });
-
-async function readJson(response: IncomingMessage): Promise<unknown> {
-  const parts: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of response as AsyncIterable<Buffer>) {
-    size += chunk.length;
-    if (size > maxResponse) throw new CliError("The timer server response was too large.");
-    parts.push(chunk);
-  }
-  return JSON.parse(Buffer.concat(parts).toString("utf8")) as unknown;
-}
 
 function request(target: Target, token: string, input?: PendingMutation["input"]) {
   const url = new URL(`/api/v1/workspaces/${target.workspace}/timer`, target.server);
   if (input?.action !== "start") url.searchParams.set("projectId", target.project);
-  const secure = url.protocol === "https:";
-  const send = secure ? httpsRequest : httpRequest;
-
-  return new Promise<{ status: number; body: unknown }>((resolve, reject) => {
-    const body = input ? JSON.stringify(input) : undefined;
-    const outgoing = send(
-      url,
-      {
-        agent: secure ? httpsAgent : httpAgent,
-        signal: AbortSignal.timeout(10_000),
-        method: input ? "PATCH" : "GET",
-        headers: {
-          Accept: "application/json",
-          ...(body
-            ? { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) }
-            : {}),
-        },
-      },
-      async (response) => {
-        const status = response.statusCode ?? 0;
-        if (status >= 300 && status < 400) {
-          response.destroy();
-          reject(new CliError("The timer server redirected the request. Redirects are refused."));
-          return;
-        }
-
-        try {
-          resolve({ status, body: await readJson(response) });
-        } catch {
-          reject(new CliError("The timer server did not return a valid response."));
-        }
-      },
-    );
-    outgoing.once("error", () =>
-      reject(new CliError("The timer server could not be reached safely.")),
-    );
-    outgoing.setHeader("Authorization", `Bearer ${token}`);
-    outgoing.end(body);
-  });
-}
-
-function field(value: unknown, key: string): unknown {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
-  return (value as Record<string, unknown>)[key];
+  return requestJson(url, token, "timer", maxResponse, input ? JSON.stringify(input) : undefined);
 }
 
 class TimerRejection extends CliError {

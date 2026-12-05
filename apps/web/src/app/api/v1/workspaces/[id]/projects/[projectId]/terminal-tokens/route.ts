@@ -29,7 +29,7 @@ export const POST = apiHandler({
   successStatus: 201,
   async handle({ principal, params, body }) {
     return {
-      data: await issueProjectTerminalToken(principal, params.id, params.projectId, body.control),
+      data: await issueProjectTerminalToken(principal, params.id, params.projectId, body),
     };
   },
 });

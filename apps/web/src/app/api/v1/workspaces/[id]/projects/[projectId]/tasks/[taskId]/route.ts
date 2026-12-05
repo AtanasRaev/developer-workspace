@@ -3,12 +3,14 @@ import { TASK_WRITE_MAX_BODY_BYTES } from "@devws/contracts/task-values";
 import { getRouteFallbackHandlers } from "@/lib/api/fallback";
 import { apiHandler } from "@/lib/api/handler";
 import { getTask, updateTask } from "@/modules/tasks";
+import { authenticateTaskReadToken } from "@/modules/terminal-tokens";
 
 const route = "/api/v1/workspaces/[id]/projects/[projectId]/tasks/[taskId]";
 
 export const GET = apiHandler({
   route,
   auth: true,
+  authenticateBearer: authenticateTaskReadToken,
   params: TaskIdParams,
   response: TaskItem,
   async handle({ principal, params }) {

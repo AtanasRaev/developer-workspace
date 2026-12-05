@@ -200,17 +200,23 @@ model ProjectRepositoryLink {
   @@index([workspaceId, projectId, removedAt, createdAt, id], map: "ProjectRepositoryLink_scope_removedAt_createdAt_id_idx")
 }
 
-/// A short-lived token with timer permissions for one project.
+enum ProjectTerminalTokenPurpose {
+  TIMER
+  TASK_READ
+}
+
+/// A short-lived timer or task-read token for one project.
 model ProjectTerminalToken {
-  id          String    @id @default(uuid(7)) @db.Uuid
-  workspaceId String    @db.Uuid
-  projectId   String    @db.Uuid
-  userId      String    @db.Uuid
+  id          String                      @id @default(uuid(7)) @db.Uuid
+  workspaceId String                      @db.Uuid
+  projectId   String                      @db.Uuid
+  userId      String                      @db.Uuid
   digest      Bytes
-  control     Boolean   @default(false)
-  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
-  expiresAt   DateTime  @db.Timestamptz(3)
-  revokedAt   DateTime? @db.Timestamptz(3)
+  purpose     ProjectTerminalTokenPurpose @default(TIMER)
+  control     Boolean                     @default(false)
+  createdAt   DateTime                    @default(now()) @db.Timestamptz(3)
+  expiresAt   DateTime                    @db.Timestamptz(3)
+  revokedAt   DateTime?                   @db.Timestamptz(3)
 
   project Project @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade)
   user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)

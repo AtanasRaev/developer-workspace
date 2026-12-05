@@ -1,5 +1,5 @@
 import "server-only";
-import type { WorkspaceRole } from "@devws/contracts";
+import type { TerminalTokenPurpose, WorkspaceRole } from "@devws/contracts";
 import { z } from "zod";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
@@ -19,6 +19,7 @@ export interface TerminalPrincipal {
   readonly authMethod: "token";
   readonly workspaceId: string;
   readonly projectId: string;
+  readonly purpose: TerminalTokenPurpose;
   readonly control: boolean;
 }
 

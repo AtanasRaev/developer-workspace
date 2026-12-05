@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { CliError } from "./error.ts";
 import { openGitWorktree } from "./git.ts";
 import { runWorkspace } from "./workspace.ts";
 
@@ -25,6 +26,15 @@ const workspaceId = "11111111-1111-4111-8111-111111111111";
 const projectId = "22222222-2222-4222-8222-222222222222";
 const syntheticToken = ["dwst", workspaceId, "A".repeat(43)].join("_");
 const resource = `/api/v1/workspaces/${workspaceId}/timer`;
+const syntheticTaskToken = ["dwsq", workspaceId, "B".repeat(43)].join("_");
+const taskResource = `/api/v1/workspaces/${workspaceId}/projects/${projectId}/tasks`;
+const task = {
+  id: "abcdef00-2222-4222-8222-222222222222",
+  title: "Prüfen",
+  type: "BUG",
+  priority: "HIGH",
+  status: "IN_PROGRESS",
+};
 
 function git(cwd: string, ...args: string[]) {
   return execFileSync("git", args, {
@@ -460,4 +470,138 @@ test("reports a new control action and leaves a stale request rejected", async (
   assert.equal(stdout.at(-1), "Timer paused.");
   await assert.rejects(runWorkspace(["stop"], opts), /workspace status/);
   assert.equal(server.requests.filter((req) => req.method === "PATCH").length, 2);
+});
+
+test("reads the mapped tasks, paginates explicitly, and preserves a pending timer request", async (t) => {
+  const { opts, configRoot, stdout } = await fixture(t);
+  const cursor = Buffer.from(task.id).toString("base64url");
+  const server = await listen(t, (req, res) => {
+    if (req.method === "PATCH") return res.destroy();
+    if (req.url === `${resource}?projectId=${projectId}`) {
+      return json(res, { data: { state: "idle", revision: 6 } });
+    }
+    if (req.url === `${taskResource}?limit=20`) {
+      return json(res, { data: [task], pagination: { nextCursor: cursor } });
+    }
+    if (req.url === `${taskResource}?limit=20&cursor=${cursor}`) {
+      return json(res, { data: [], pagination: { nextCursor: null } });
+    }
+    if (req.url === `${taskResource}/${task.id}`) {
+      return json(res, { data: { ...task, description: "First line\nSecond line" } });
+    }
+    json(res, null, 404);
+  });
+  await runWorkspace(setup(server.origin), opts);
+  await assert.rejects(runWorkspace(["start"], opts), /retry the saved request/);
+  const directory = join(configRoot, "developer-workspace");
+  const files = await readdir(directory);
+  const saved = files.find((name) => name.includes("-start-"));
+  assert.ok(saved);
+  const contents = await readFile(join(directory, saved), "utf8");
+
+  const readToken = async () => {
+    assert.equal(
+      stdout.at(-1),
+      `Server ${server.origin}\nWorkspace ${workspaceId}\nProject ${projectId}`,
+    );
+    return syntheticTaskToken;
+  };
+  await runWorkspace(["tasks"], { ...opts, readToken });
+  assert.match(stdout.at(-1) ?? "", /BUG  HIGH  IN_PROGRESS  Prüfen/);
+  assert.ok(stdout.at(-1)?.endsWith(`workspace tasks --cursor ${cursor}`));
+  assert.equal(server.requests.at(-1)?.url, `${taskResource}?limit=20`);
+  await runWorkspace(["tasks", "--cursor", cursor], { ...opts, readToken });
+  assert.equal(stdout.at(-1), "No tasks on this page.");
+  await runWorkspace(["tasks", "show", task.id.toUpperCase()], { ...opts, readToken });
+  assert.match(stdout.at(-1) ?? "", /Description:\n  First line\n  Second line/);
+  const requests = server.requests.filter((request) => request.url?.startsWith(taskResource));
+  assert.equal(requests.length, 3);
+  for (const request of requests) {
+    assert.equal(request.body, "");
+    assert.equal(request.method, "GET");
+    assert.equal(request.auth, `Bearer ${syntheticTaskToken}`);
+  }
+  assert.deepEqual(await readdir(directory), files);
+  assert.equal(await readFile(join(directory, saved), "utf8"), contents);
+  assert.ok(!stdout.join().includes(syntheticTaskToken));
+});
+
+test("checks task arguments and mapping before prompting and never sends a cancelled or timer token", async (t) => {
+  const { opts } = await fixture(t);
+  const server = await listen(t, (_req, res) =>
+    json(res, { data: { state: "idle", revision: 0 } }),
+  );
+  let prompts = 0;
+  let cancel = true;
+  const readToken = async () => {
+    prompts++;
+    if (cancel) throw new CliError("Token entry was cancelled.");
+    return syntheticToken;
+  };
+  const withPrompt = { ...opts, readToken };
+  await assert.rejects(runWorkspace(["tasks"], withPrompt), /No project is mapped/);
+  await assert.rejects(runWorkspace(["tasks", "show", "../other"], withPrompt), /task UUID/);
+  await assert.rejects(
+    runWorkspace(["tasks", "--cursor", "other\x1b[2J"], withPrompt),
+    /page cursor/,
+  );
+  await assert.rejects(runWorkspace(["tasks", "--cursor", "x\n"], withPrompt), /page cursor/);
+  assert.equal(prompts, 0);
+
+  await runWorkspace(setup(server.origin), opts);
+  await assert.rejects(runWorkspace(["tasks"], withPrompt), /entry was cancelled/);
+  cancel = false;
+  await assert.rejects(runWorkspace(["tasks"], withPrompt), /Use a task read token/);
+  assert.equal(prompts, 2);
+  assert.equal(server.requests.length, 1);
+});
+
+test("bounds task responses, refuses redirects, and prints only terminal-safe text", async (t) => {
+  const { opts, stdout } = await fixture(t);
+  const trap = await listen(t, (_req, res) => json(res, null));
+  let handle = (_req: Request, response: ServerResponse) =>
+    json(response, {
+      data: {
+        ...task,
+        title: "\x1b[2Jfaux\nheader\u202e",
+        description: `\x1b]8;;https://example.invalid\x07line\n\rNext\u009b☀\u2028${syntheticTaskToken}`,
+      },
+    });
+  const server = await listen(t, (req, res) => {
+    if (req.url?.startsWith(resource)) json(res, { data: { state: "idle", revision: 0 } });
+    else handle(req, res);
+  });
+  await runWorkspace(setup(server.origin), opts);
+  const readOpts = { ...opts, readToken: async () => syntheticTaskToken };
+  const show = ["tasks", "show", task.id];
+  await runWorkspace(show, readOpts);
+  const output = stdout.at(-1) ?? "";
+  assert.ok(!output.includes(syntheticTaskToken));
+  assert.ok(
+    output.includes("Title: \\u{1b}[2Jfaux\\u{a}header\\u{202e}") &&
+      output.includes("\\u{7}line\n  \\u{d}Next\\u{9b}☀\\u{2028}[redacted]"),
+    output,
+  );
+  assert.doesNotMatch(output.replaceAll("\n", ""), /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
+
+  handle = (_req, res) => {
+    res.writeHead(308, { location: trap.origin });
+    res.end();
+  };
+  await assert.rejects(runWorkspace(show, readOpts), /Redirects are refused/);
+  assert.equal(trap.requests.length, 0);
+
+  handle = (_req, res) =>
+    json(res, { error: { code: "FORBIDDEN", message: syntheticTaskToken } }, 403);
+  await assert.rejects(runWorkspace(show, readOpts), {
+    message: "This token does not have task read permission for the mapped project.",
+  });
+  handle = (_req, res) => json(res, { data: { ...task, description: "A".repeat(65_536) } });
+  await assert.rejects(runWorkspace(show, readOpts), /did not return a valid response/);
+  handle = (_req, res) =>
+    json(res, { data: Array(21).fill(task), pagination: { nextCursor: null } });
+  await assert.rejects(runWorkspace(["tasks"], readOpts), /did not return valid task data/);
+  handle = (_req, res) =>
+    json(res, { data: [task], pagination: { nextCursor: "fake;touch file" } });
+  await assert.rejects(runWorkspace(["tasks"], readOpts), /did not return valid task data/);
 });

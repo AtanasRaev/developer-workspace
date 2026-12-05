@@ -67,31 +67,32 @@ export function TerminalTokens({
     if (secret) secretInput.current?.focus();
   }, [secret]);
 
-  async function change(method: "POST" | "DELETE", id?: string, control = false) {
+  async function change(input: { id: string } | { control: boolean } | { purpose: "TASK_READ" }) {
     if (operation.current) return;
+    const revoke = "id" in input;
     const controller = new AbortController();
     operation.current = controller;
     setError("");
     setPending(true);
-    if (method === "POST") setSecret(null);
+    if (!revoke) setSecret(null);
     try {
-      const result = await fetch(id ? `${apiPath}/${id}` : apiPath, {
-        method,
+      const result = await fetch(revoke ? `${apiPath}/${input.id}` : apiPath, {
+        method: revoke ? "DELETE" : "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
         cache: "no-store",
         redirect: "error",
         signal: controller.signal,
-        body: method === "POST" ? JSON.stringify({ control }) : "{}",
+        body: revoke ? "{}" : JSON.stringify(input),
       });
       if (!result.ok) throw new Error();
-      if (method === "POST") {
+      if (!revoke) {
         const issued = readIssuedSecret(await result.json());
         if (!issued) throw new Error();
         if (!controller.signal.aborted) setSecret(issued);
       } else {
         await result.body?.cancel();
-        setSecret((shown) => (shown?.id === id ? null : shown));
+        setSecret((shown) => (shown?.id === input.id ? null : shown));
       }
     } catch {
       if (!controller.signal.aborted) {
@@ -112,24 +113,33 @@ export function TerminalTokens({
         Terminal tokens
       </h2>
       <p className="text-sm text-muted-foreground">
-        Both token types can check timer state and start a timer for this project. A timer control
-        token can also pause, resume, and stop with non-billable time. Tokens expire after 30 days.
+        Timer tokens can check timer state and start a timer for this project. A timer control token
+        can also pause, resume, and stop with non-billable time. Task read tokens can list and view
+        tasks for this project. Tokens expire after 30 days.
       </p>
       <noscript>
         <p className="text-sm">Enable JavaScript to create or revoke a terminal token.</p>
       </noscript>
       {!archived && (
         <div className="flex flex-wrap gap-2">
-          <Button type="button" disabled={pending} onClick={() => void change("POST")}>
+          <Button type="button" disabled={pending} onClick={() => void change({ control: false })}>
             Create terminal token
           </Button>
           <Button
             type="button"
             variant="outline"
             disabled={pending}
-            onClick={() => void change("POST", undefined, true)}
+            onClick={() => void change({ control: true })}
           >
             Create timer control token
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={pending}
+            onClick={() => void change({ purpose: "TASK_READ" })}
+          >
+            Create task read token
           </Button>
         </div>
       )}
@@ -173,7 +183,13 @@ export function TerminalTokens({
             >
               <div>
                 <p>Token {token.id.slice(0, 8)}</p>
-                <p>{token.control ? "Timer control" : "Read and start"}</p>
+                <p>
+                  {token.purpose === "TASK_READ"
+                    ? "Task read"
+                    : token.control
+                      ? "Timer control"
+                      : "Read and start"}
+                </p>
                 <p>
                   Created{" "}
                   <time dateTime={token.createdAt}>
@@ -194,7 +210,7 @@ export function TerminalTokens({
                   type="button"
                   variant="outline"
                   disabled={pending}
-                  onClick={() => void change("DELETE", token.id)}
+                  onClick={() => void change({ id: token.id })}
                 >
                   Revoke terminal token
                 </Button>

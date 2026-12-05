@@ -32,6 +32,7 @@ import {
   TerminalStartResult,
   TerminalTimerQuery,
   TerminalTimerSnapshot,
+  TerminalTokenIssueInput,
   TerminalTokenList,
   TerminalTokenSummary,
   TerminalTokenWriteInput,
@@ -116,6 +117,7 @@ const writeSchemas = {
   CreateTimeEntryInput,
   UpdateTimeEntryInput,
   UpdateTimerInput,
+  TerminalTokenIssueInput,
   TerminalTokenWriteInput,
 };
 
@@ -196,6 +198,8 @@ const SESSION_COOKIE_SCHEME = "sessionCookie";
 const SESSION_SECURITY = [{ [SESSION_COOKIE_SCHEME]: [] }];
 const TERMINAL_BEARER_SCHEME = "terminalBearer";
 const TIMER_SECURITY = [...SESSION_SECURITY, { [TERMINAL_BEARER_SCHEME]: [] }];
+const TASK_READ_BEARER_SCHEME = "taskReadBearer";
+const TASK_READ_SECURITY = [...SESSION_SECURITY, { [TASK_READ_BEARER_SCHEME]: [] }];
 
 const timerResponse = (terminalEnvelope: "TerminalTimerEnvelope" | "TerminalStartEnvelope") =>
   response("The current timer state. The bearer response omits project details.", {
@@ -519,7 +523,7 @@ export function buildOpenApiDocument() {
         get: {
           operationId: "listTasks",
           summary: "List tasks in one project from newest to oldest.",
-          security: SESSION_SECURITY,
+          security: TASK_READ_SECURITY,
           parameters: [workspaceIdParameter, projectIdParameter, ...listParameters],
           responses: {
             "200": successResponse("One page of tasks.", "TaskListEnvelope"),
@@ -543,7 +547,7 @@ export function buildOpenApiDocument() {
         get: {
           operationId: "getTask",
           summary: "Get one task in a project.",
-          security: SESSION_SECURITY,
+          security: TASK_READ_SECURITY,
           parameters: [workspaceIdParameter, projectIdParameter, taskIdParameter],
           responses: {
             "200": successResponse("The task.", "TaskEnvelope"),
@@ -633,7 +637,7 @@ export function buildOpenApiDocument() {
           summary: "Issue a terminal token for an active project.",
           security: SESSION_SECURITY,
           parameters: [workspaceIdParameter, projectIdParameter, originParameter],
-          requestBody: writeBody("TerminalTokenWriteInput"),
+          requestBody: writeBody("TerminalTokenIssueInput"),
           responses: {
             "201": successResponse(
               "Token metadata and one-time secret.",
@@ -776,6 +780,11 @@ export function buildOpenApiDocument() {
           type: "http",
           scheme: "bearer",
           description: "A project terminal token. Only the timer endpoints accept this credential.",
+        },
+        [TASK_READ_BEARER_SCHEME]: {
+          type: "http",
+          scheme: "bearer",
+          description: "A project task read token. Use it to list or get tasks in that project.",
         },
         [SESSION_COOKIE_SCHEME]: {
           type: "apiKey",

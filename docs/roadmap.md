@@ -37,7 +37,7 @@ Completion criterion: the application can replace spreadsheets and other time-tr
 
 - The [first slice](terminal-start-slice.md) covers explicit project setup, terminal timer start, project tokens, and the saved branch at start. The [second slice](cli-timer-lifecycle-slice.md) adds status, pause, resume, and non-billable stop with opt-in timer control tokens.
 - CLI (`workspace login`, `setup`, `start`, `pause`, `resume`, `stop`, `status`, `tasks`). It finds Git repositories and the current project and branch. It uses the REST API.
-- Revocable API tokens.
+- Revocable API tokens. The [CLI task reads slice](cli-tasks-slice.md) adds list and detail commands for the mapped project with an explicit task read token.
 - Agent skills that use the CLI.
 
 Hosted CLI access remains deferred. The Hobby dashboard for `devws-development` does not show the control to allow `Development → Production` in the project's Trusted Sources rules. The cause is unresolved. Use the hosted app in the browser and the CLI locally.

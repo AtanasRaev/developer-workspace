@@ -2,6 +2,9 @@ import "server-only";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import {
   type IssuedTerminalToken,
+  TaskReadTokenSecret,
+  type TerminalTokenIssueInput,
+  type TerminalTokenPurpose,
   TerminalTokenSecret,
   type TerminalTokenSummary,
 } from "@devws/contracts";
@@ -27,6 +30,7 @@ const tokenFields = {
   createdAt: true,
   expiresAt: true,
   revokedAt: true,
+  purpose: true,
   control: true,
 } as const;
 type TokenSummary = Prisma.ProjectTerminalTokenGetPayload<{ select: typeof tokenFields }>;
@@ -34,6 +38,7 @@ type TokenSummary = Prisma.ProjectTerminalTokenGetPayload<{ select: typeof token
 function summary(token: TokenSummary): TerminalTokenSummary {
   return {
     id: token.id,
+    purpose: token.purpose,
     control: token.control,
     createdAt: token.createdAt.toISOString(),
     expiresAt: token.expiresAt.toISOString(),
@@ -45,17 +50,27 @@ function digest(secret: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(createHash("sha256").update(secret, "utf8").digest());
 }
 
-export async function authenticateTerminalToken(authorization: string): Promise<TerminalPrincipal> {
+const credentialFormats = {
+  TIMER: { prefix: "dwst_", schema: TerminalTokenSecret },
+  TASK_READ: { prefix: "dwsq_", schema: TaskReadTokenSecret },
+} as const;
+
+async function authenticateProjectToken(
+  authorization: string,
+  purpose: TerminalTokenPurpose,
+): Promise<TerminalPrincipal> {
   const credential = authorization.slice(7);
-  if (!/^Bearer /i.test(authorization) || !TerminalTokenSecret.safeParse(credential).success) {
+  const { prefix, schema } = credentialFormats[purpose];
+  if (!/^Bearer /i.test(authorization) || !schema.safeParse(credential).success) {
     throw new ApiError("UNAUTHENTICATED");
   }
 
-  const id = credential.slice(5, 41);
+  const id = credential.slice(prefix.length, prefix.length + 36);
   const token = await getDb().projectTerminalToken.findUnique({
     where: { id },
     select: {
       digest: true,
+      purpose: true,
       control: true,
       expiresAt: true,
       revokedAt: true,
@@ -67,6 +82,7 @@ export async function authenticateTerminalToken(authorization: string): Promise<
   const expected = digest(credential);
   if (
     !token ||
+    token.purpose !== purpose ||
     token.digest.length !== expected.length ||
     !timingSafeEqual(token.digest, expected) ||
     token.revokedAt !== null ||
@@ -80,8 +96,17 @@ export async function authenticateTerminalToken(authorization: string): Promise<
     userId: token.userId,
     workspaceId: token.workspaceId,
     projectId: token.projectId,
+    purpose: token.purpose,
     control: token.control,
   };
+}
+
+export function authenticateTerminalToken(authorization: string): Promise<TerminalPrincipal> {
+  return authenticateProjectToken(authorization, "TIMER");
+}
+
+export function authenticateTaskReadToken(authorization: string): Promise<TerminalPrincipal> {
+  return authenticateProjectToken(authorization, "TASK_READ");
 }
 
 async function tokenScope(principal: Principal, requestedWorkspaceId: string, projectId: string) {
@@ -136,7 +161,7 @@ export async function issueProjectTerminalToken(
   principal: Principal,
   requestedWorkspaceId: string,
   projectId: string,
-  control: boolean,
+  { purpose, control }: TerminalTokenIssueInput,
 ): Promise<IssuedTerminalToken> {
   const scope = await tokenScope(principal, requestedWorkspaceId, projectId);
   return getDb().$transaction(async (transaction) => {
@@ -159,12 +184,13 @@ export async function issueProjectTerminalToken(
     }
 
     const id = randomUUID();
-    const token = `dwst_${id}_${randomBytes(32).toString("base64url")}`;
+    const token = `${credentialFormats[purpose].prefix}${id}_${randomBytes(32).toString("base64url")}`;
     const saved = await transaction.projectTerminalToken.create({
       data: {
         ...scope,
         id,
         digest: digest(token),
+        purpose,
         control,
         createdAt,
         expiresAt: new Date(createdAt.getTime() + TOKEN_LIFETIME_MS),

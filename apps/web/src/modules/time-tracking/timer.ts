@@ -90,6 +90,7 @@ export async function getProjectTimer(
   principal: Principal,
   requestedWorkspaceId: string,
 ): Promise<TimerSnapshot> {
+  if (principal.authMethod !== "session") throw new ApiError("FORBIDDEN");
   const { workspaceId } = await requirePersonalWorkspaceOwner(principal, requestedWorkspaceId);
   return readTimer(getDb(), workspaceId);
 }
@@ -100,6 +101,7 @@ async function terminalTimerScope(
   projectId: string | undefined,
   db?: Prisma.TransactionClient,
 ): Promise<{ workspaceId: string; projectId: string }> {
+  if (principal.purpose !== "TIMER") throw new ApiError("FORBIDDEN");
   if (principal.workspaceId !== requestedWorkspaceId.toLowerCase()) {
     throw new ApiError("WORKSPACE_NOT_FOUND");
   }

@@ -158,7 +158,7 @@ describe("buildOpenApiDocument", () => {
       Object.values(ops as Record<string, Operation>).map((op) => [path, op] as const),
     );
 
-  it("declares authentication mechanisms and limits bearer tokens to the timer route", () => {
+  it("limits each bearer token to its own operations", () => {
     expect(doc.components.securitySchemes).toEqual({
       sessionCookie: expect.objectContaining({
         type: "apiKey",
@@ -166,6 +166,7 @@ describe("buildOpenApiDocument", () => {
         name: "better-auth.session_token",
       }),
       terminalBearer: expect.objectContaining({ type: "http", scheme: "bearer" }),
+      taskReadBearer: expect.objectContaining({ type: "http", scheme: "bearer" }),
     });
     const authenticated = [
       "/api/v1/me",
@@ -173,9 +174,15 @@ describe("buildOpenApiDocument", () => {
       "/api/v1/workspaces/{id}",
       ...Object.keys(personalWorkspacePaths),
     ];
+    const taskReads = new Set<Operation>([
+      doc.paths["/api/v1/workspaces/{id}/projects/{projectId}/tasks"].get,
+      doc.paths["/api/v1/workspaces/{id}/projects/{projectId}/tasks/{taskId}"].get,
+    ]);
     for (const [path, operation] of operations()) {
       if (path === "/api/v1/workspaces/{id}/timer") {
         expect(operation.security).toEqual([{ sessionCookie: [] }, { terminalBearer: [] }]);
+      } else if (taskReads.has(operation)) {
+        expect(operation.security).toEqual([{ sessionCookie: [] }, { taskReadBearer: [] }]);
       } else if (authenticated.includes(path)) {
         expect(operation.security).toEqual([{ sessionCookie: [] }]);
       } else {

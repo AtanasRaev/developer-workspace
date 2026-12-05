@@ -89,6 +89,12 @@ Each route starts with `/api/v1/workspaces/{id}/projects/{projectId}/tasks`. Acc
 - The default page limit is 20. The maximum is 100. A cursor that is outside the project or workspace gives `400 VALIDATION_ERROR`.
 - A project or task ID outside the authorized scope gives `404 NOT_FOUND`. Reusing a client-generated creation UUID in the same project, editing with a stale revision, or writing to an archived project gives `409 CONFLICT`. A task starts at revision 0. Saving the current values at the current revision leaves the revision unchanged.
 
+### Terminal task reads (Implemented, v0.2)
+
+- The list and detail GET routes accept a project-scoped task read token in the Bearer authorization header. Do not send session cookies with it.
+- A signed-in owner can issue a task read token through the project token route with `{"purpose":"TASK_READ"}`. The token works only for its project, including after archive. New tokens require an active project.
+- Timer tokens keep their existing permissions. Task read tokens have no timer access or task write access.
+
 ## Manual link routes (Implemented, v0.1 eighth slice)
 
 Repository link routes use `/api/v1/workspaces/{id}/projects/{projectId}/repository-links`.

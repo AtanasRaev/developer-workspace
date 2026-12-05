@@ -4,16 +4,21 @@ import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { realpathSync } from "node:fs";
 import { debuglog } from "node:util";
-import { TerminalStartInput, TerminalTokenSecret } from "@devws/contracts/terminal";
+import {
+  TaskReadTokenSecret,
+  TerminalStartInput,
+  TerminalTokenSecret,
+} from "@devws/contracts/terminal";
 import { CliError } from "./error.ts";
 import { openGitWorktree } from "./git.ts";
 import { promptToken } from "./prompt.ts";
 import { openWorkspaceState, parseTarget } from "./state.ts";
 import type { PendingMutation, Target } from "./state.ts";
+import { parseTasks, readTasks } from "./tasks.ts";
 import { readTimer, sendMutation } from "./timer-api.ts";
 
 const usage =
-  "Use workspace setup --server <origin> --workspace <id> --project <id>, or workspace start, status, pause, resume, or stop.";
+  "Use workspace setup --server <origin> --workspace <id> --project <id>, or workspace start, status, pause, resume, stop, tasks [--cursor <cursor>], or tasks show <task-id>.";
 
 function parseSetup(args: readonly string[], allowLoopback: boolean) {
   const options = new Map<string, string>();
@@ -70,6 +75,7 @@ export async function runWorkspace(args: readonly string[], options: Options = {
   }
   if (
     command !== "setup" &&
+    command !== "tasks" &&
     !(
       (command === "start" ||
         command === "status" ||
@@ -89,15 +95,28 @@ export async function runWorkspace(args: readonly string[], options: Options = {
   const setupTarget = command === "setup" ? parseSetup(rest, allowLoopback) : undefined;
   const git = await openGitWorktree(cwd, env);
   const state = await openWorkspaceState(git.root, env, allowLoopback);
-  const pending = await state.readPending();
 
-  async function getToken(target: Target) {
+  async function getToken(target: Target, forTasks = false) {
     output(`Server ${target.server}\nWorkspace ${target.workspace}\nProject ${target.project}`);
-    const value = TerminalTokenSecret.safeParse(await (options.readToken ?? promptToken)());
-    if (!value.success) throw new CliError("The project token format is invalid.");
+    const schema = forTasks ? TaskReadTokenSecret : TerminalTokenSecret;
+    const value = schema.safeParse(await (options.readToken ?? promptToken)());
+    if (!value.success) {
+      throw new CliError(
+        forTasks ? "Use a task read token." : "The project token format is invalid.",
+      );
+    }
     return value.data;
   }
 
+  if (command === "tasks") {
+    const tasks = parseTasks(rest);
+    const target = await state.readTarget();
+    if (!target) throw new CliError("No project is mapped to this worktree. Run workspace setup.");
+    await readTasks(target, await getToken(target, true), tasks, output);
+    return;
+  }
+
+  const pending = await state.readPending();
   if (command === "setup" && setupTarget) {
     if (pending)
       throw new CliError(

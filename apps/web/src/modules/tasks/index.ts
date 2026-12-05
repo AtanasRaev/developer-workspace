@@ -39,6 +39,13 @@ async function requireTaskScope(
   requestedWorkspaceId: string,
   projectId: string,
 ): Promise<TaskScope> {
+  if (principal.authMethod === "token") {
+    if (principal.purpose !== "TASK_READ") throw new ApiError("FORBIDDEN");
+    if (principal.workspaceId !== requestedWorkspaceId.toLowerCase()) {
+      throw new ApiError("WORKSPACE_NOT_FOUND");
+    }
+    if (principal.projectId !== projectId.toLowerCase()) throw new ApiError("NOT_FOUND");
+  }
   const { workspaceId } = await requirePersonalWorkspaceOwner(principal, requestedWorkspaceId);
   if (!TaskIdParams.shape.projectId.safeParse(projectId).success) throw new ApiError("NOT_FOUND");
   return { workspaceId, projectId };
@@ -135,6 +142,7 @@ export async function createTask(
   projectId: string,
   input: CreateTaskInput,
 ): Promise<TaskItem> {
+  if (principal.authMethod !== "session") throw new ApiError("FORBIDDEN");
   const scope = await requireTaskScope(principal, requestedWorkspaceId, projectId);
   try {
     return await getDb().$transaction(async (transaction) => {
@@ -161,6 +169,7 @@ export async function updateTask(
   taskId: string,
   input: UpdateTaskInput,
 ): Promise<TaskItem> {
+  if (principal.authMethod !== "session") throw new ApiError("FORBIDDEN");
   const scope = await requireTaskScope(principal, requestedWorkspaceId, projectId);
   const key = taskKey(scope, taskId);
   return getDb().$transaction(async (transaction) => {
