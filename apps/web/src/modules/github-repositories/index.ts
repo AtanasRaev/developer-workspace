@@ -81,7 +81,7 @@ async function readContext(principal: Principal, requestedWorkspaceId: string, p
     select: { archivedAt: true, githubRepository: true },
   });
   if (!project) throw new ApiError("NOT_FOUND");
-  return { project, slot: project.githubRepository, pilot: getGitHubPilot(scope.workspaceId) };
+  return { project, slot: project.githubRepository, workspaceId: scope.workspaceId };
 }
 
 export async function readGitHubRepository(
@@ -89,8 +89,8 @@ export async function readGitHubRepository(
   workspaceId: string,
   projectId: string,
 ): Promise<GitHubRepositoryState> {
-  const { project, slot, pilot } = await readContext(principal, workspaceId, projectId);
-  return state(slot, project, pilot);
+  const context = await readContext(principal, workspaceId, projectId);
+  return state(context.slot, context.project, getGitHubPilot(context.workspaceId));
 }
 
 function checkChange(input: GitHubRepositoryWrite, slot: Slot | null, project: ProjectState) {
@@ -127,9 +127,12 @@ export async function changeGitHubRepository(
   let checkedBinding: string | undefined;
   let verification: Awaited<ReturnType<typeof verifyGitHubRepository>> | undefined;
   if (input.action !== "disconnect") {
-    const { slot, project, pilot } = await readContext(principal, workspaceId, projectId);
-    checkChange(input, slot, project);
-    const config = requireBinding(pilot, slot);
+    const context = await readContext(principal, workspaceId, projectId);
+    checkChange(input, context.slot, context.project);
+    const config = requireBinding(
+      getGitHubPilot(context.workspaceId, { diagnoseMissingKey: true }),
+      context.slot,
+    );
     checkedBinding = config.fingerprint;
     verification = await verifyGitHubRepository(config);
   }

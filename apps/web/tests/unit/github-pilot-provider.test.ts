@@ -1,3 +1,4 @@
+import { generateKeyPairSync, sign, verify as verifySignature } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runWithRequestContext } from "@/lib/request-context";
 import { getGitHubPilot, verifyGitHubRepository } from "@/modules/github-repositories/provider";
@@ -11,6 +12,11 @@ import {
 } from "../setup/github-pilot";
 
 const workspaceId = "e94f86a3-b94b-40cb-99a2-302b8f5b0d64";
+
+vi.mock("node:crypto", async (importOriginal) => {
+  const crypto = await importOriginal<typeof import("node:crypto")>();
+  return { ...crypto, sign: vi.fn(crypto.sign) };
+});
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -64,8 +70,88 @@ describe("GitHub pilot diagnostics", () => {
     expect(fetch).not.toHaveBeenCalled();
     const entries = read();
     expect(entries).toHaveLength(1);
+    assertFailure(entries[0], "pem_signing", "pem_parse_error");
+  });
+
+  it.each([undefined, ""])("reports a missing key only for an attempted verification", (input) => {
+    const read = capture();
+    const fetch = mockGitHub();
+    configureGitHubPilot(workspaceId);
+    vi.stubEnv("GITHUB_PILOT_PRIVATE_KEY", input);
+    expect(getGitHubPilot(workspaceId)).toBeNull();
+    expect(getGitHubPilot(userId, { diagnoseMissingKey: true })).toBeNull();
+    expect(read()).toHaveLength(0);
+    expect(getGitHubPilot(workspaceId, { diagnoseMissingKey: true })).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+    const entries = read();
+    expect(entries).toHaveLength(1);
+    assertFailure(entries[0], "pem_signing", "missing_input");
+  });
+
+  it("reports an unsupported key type without naming or using the key", async () => {
+    const read = capture();
+    const fetch = mockGitHub();
+    configureGitHubPilot(workspaceId);
+    const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey;
+    vi.stubEnv("GITHUB_PILOT_PRIVATE_KEY", key.export({ type: "pkcs8", format: "pem" }).toString());
+    expect(await verifyGitHubRepository(getGitHubPilot(workspaceId)!)).toEqual({
+      status: "temporary_failure",
+    });
+    expect(fetch).not.toHaveBeenCalled();
+    const entries = read();
+    expect(entries).toHaveLength(1);
+    assertFailure(entries[0], "pem_signing", "unsupported_key_type");
+  });
+
+  it("reports a signing exception after parsing an RSA key", async () => {
+    const read = capture();
+    const fetch = mockGitHub();
+    vi.mocked(sign).mockImplementationOnce(() => {
+      throw new Error(marker);
+    });
+    expect(await verify()).toEqual({ status: "temporary_failure" });
+    expect(fetch).not.toHaveBeenCalled();
+    const entries = read();
+    expect(entries).toHaveLength(1);
     assertFailure(entries[0], "pem_signing", "signing_error");
   });
+
+  it.each(["pkcs1", "pkcs8"] as const)(
+    "distinguishes real and escaped newlines in %s RSA PEM",
+    async (type) => {
+      const read = capture();
+      const fetch = mockGitHub();
+      const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+      const pem = privateKey.export({ type, format: "pem" }).toString();
+      configureGitHubPilot(workspaceId);
+      vi.stubEnv("GITHUB_PILOT_PRIVATE_KEY", pem.replaceAll("\n", "\\n"));
+      expect(await verifyGitHubRepository(getGitHubPilot(workspaceId)!)).toEqual({
+        status: "temporary_failure",
+      });
+      expect(fetch).not.toHaveBeenCalled();
+      const entries = read();
+      expect(entries).toHaveLength(1);
+      assertFailure(entries[0], "pem_signing", "pem_parse_error");
+
+      vi.stubEnv("GITHUB_PILOT_PRIVATE_KEY", pem);
+      expect(await verifyGitHubRepository(getGitHubPilot(workspaceId)!)).toEqual({
+        status: "verified",
+        name: "TestOwner/TestRepo",
+        url: repositoryUrl,
+      });
+      const authorization = new Headers(fetch.mock.calls[0]?.[1]?.headers).get("authorization");
+      const [header, payload, signature] = authorization!.slice(7).split(".");
+      expect(
+        verifySignature(
+          "RSA-SHA256",
+          Buffer.from(`${header}.${payload}`),
+          publicKey,
+          Buffer.from(signature!, "base64url"),
+        ),
+      ).toBe(true);
+      expect(read()).toHaveLength(1);
+    },
+  );
 
   it.each([
     [

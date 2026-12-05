@@ -31,6 +31,8 @@ After an approved deployment of this patch, open **Logs** for **Nasko → devws-
 
 The stage shows where the failure occurred. It can identify PEM parsing or signing, installation lookup or validation, token issuance, repository lookup or validation, or token cleanup. Cleanup failures do not change the verification result. The browser continues to show the existing error.
 
+At `pem_signing`, `missing_input` means the authorized verification request found no key for its configured workspace. `pem_parse_error` means the runtime could not parse the key. `unsupported_key_type` means the parsed key is not RSA. `signing_error` means token signing or preparation failed after parsing. These outcomes occur before any request to GitHub.
+
 The Vercel connector currently returns HTTP 403 for these logs. If it does, ask an operator with access to use the signed-in dashboard. Share only the diagnostic fields listed above. Keep provider responses, request data, and credentials out of the report.
 
 ## Limits (Planned)

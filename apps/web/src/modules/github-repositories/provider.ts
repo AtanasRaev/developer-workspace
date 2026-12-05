@@ -1,5 +1,5 @@
 import "server-only";
-import { createHash, createPrivateKey, randomUUID, sign } from "node:crypto";
+import { createHash, createPrivateKey, randomUUID, sign, type KeyObject } from "node:crypto";
 import { GitHubRepositoryName, githubRepositoryUrl } from "@devws/contracts";
 import { z } from "zod";
 import { getLogger } from "@/lib/logger";
@@ -19,13 +19,23 @@ const bindingSchema = z.strictObject({
 type Binding = z.infer<typeof bindingSchema>;
 type Pilot = { binding: Binding; fingerprint: string; privateKey: string };
 
-export function getGitHubPilot(workspaceId: string): Pilot | null {
+export function getGitHubPilot(
+  workspaceId: string,
+  { diagnoseMissingKey = false } = {},
+): Pilot | null {
   const raw = process.env.GITHUB_PILOT_BINDING;
-  const privateKey = process.env.GITHUB_PILOT_PRIVATE_KEY;
-  if (!raw || raw.length > 1024 || !privateKey || privateKey.length > 16384) return null;
+  if (!raw || raw.length > 1024) return null;
   try {
     const binding = bindingSchema.parse(JSON.parse(raw));
     if (binding.workspaceId !== workspaceId) return null;
+    const privateKey = process.env.GITHUB_PILOT_PRIVATE_KEY;
+    if (!privateKey) {
+      if (diagnoseMissingKey) {
+        logVerificationFailure(randomUUID(), "pem_signing", "missing_input");
+      }
+      return null;
+    }
+    if (privateKey.length > 16384) return null;
     const fingerprint = createHash("sha256").update(JSON.stringify(binding)).digest("hex");
     return { binding, fingerprint, privateKey };
   } catch {
@@ -83,6 +93,9 @@ type VerificationStage =
   | "token_cleanup";
 
 type VerificationOutcome =
+  | "missing_input"
+  | "pem_parse_error"
+  | "unsupported_key_type"
   | "signing_error"
   | "request_error"
   | "unexpected_http_status"
@@ -112,13 +125,11 @@ function logVerificationFailure(
   }
 }
 
-function appToken(pilot: Pilot) {
+function appToken(appId: number, key: KeyObject) {
   const now = Math.floor(Date.now() / 1000);
-  const claims = { iss: pilot.binding.appId, iat: now - 60, exp: now + 120 };
+  const claims = { iss: appId, iat: now - 60, exp: now + 120 };
   const encoded = (data: object) => Buffer.from(JSON.stringify(data)).toString("base64url");
   const payload = `${encoded({ alg: "RS256", typ: "JWT" })}.${encoded(claims)}`;
-  const key = createPrivateKey(pilot.privateKey);
-  if (key.asymmetricKeyType !== "rsa") throw new Error("Invalid pilot signing key");
   return `${payload}.${sign("RSA-SHA256", Buffer.from(payload), key).toString("base64url")}`;
 }
 
@@ -171,13 +182,20 @@ export async function verifyGitHubRepository(pilot: Pilot): Promise<Verification
   const installationPath = `/app/installations/${binding.installationId}`;
   const correlationId = randomUUID();
   let stage: VerificationStage = "pem_signing";
+  let signingFailure: "pem_parse_error" | "signing_error" = "pem_parse_error";
   let httpStatus: number | undefined;
   let token: string | undefined;
   const logFailure = (outcome: VerificationOutcome) =>
     logVerificationFailure(correlationId, stage, outcome, httpStatus);
 
   try {
-    const jwt = appToken(pilot);
+    const key = createPrivateKey(pilot.privateKey);
+    signingFailure = "signing_error";
+    if (key.asymmetricKeyType !== "rsa") {
+      logFailure("unsupported_key_type");
+      return { status: "temporary_failure" };
+    }
+    const jwt = appToken(binding.appId, key);
     stage = "installation_lookup";
     const installResponse = await request(installationPath, jwt, signal);
     httpStatus = installResponse.status;
@@ -261,7 +279,7 @@ export async function verifyGitHubRepository(pilot: Pilot): Promise<Verification
     return { status: "verified", name: repository.full_name, url };
   } catch {
     // Exceptions can contain credentials. Record only the stage and a fixed outcome.
-    if (stage === "pem_signing") logFailure("signing_error");
+    if (stage === "pem_signing") logFailure(signingFailure);
     else logFailure(httpStatus === undefined ? "request_error" : "invalid_response");
     return { status: "temporary_failure" };
   } finally {
