@@ -199,6 +199,7 @@ Other packages (for example `apps/cli`) are added when a version needs them.
 | [docs/time-summaries-slice.md](docs/time-summaries-slice.md)       | Weekly time summaries and calendar                                         |
 | [docs/billable-earnings-slice.md](docs/billable-earnings-slice.md) | Billable hours and estimated earnings                                      |
 | [docs/manual-links-slice.md](docs/manual-links-slice.md)           | Manual repository and pull-request links                                   |
+| [docs/cli-login-slice.md](docs/cli-login-slice.md)                 | Local CLI login and saved credentials on Linux                             |
 | [docs/architecture.md](docs/architecture.md)                       | Modules, request flow, planned event model                                 |
 | [docs/database.md](docs/database.md)                               | Database setup, schema, conventions, test database guard                   |
 | [docs/api.md](docs/api.md)                                         | REST API conventions and routes                                            |

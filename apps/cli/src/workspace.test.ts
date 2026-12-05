@@ -18,8 +18,10 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import type { CredentialPurpose, CredentialStore } from "./credential-store.ts";
 import { CliError } from "./error.ts";
 import { openGitWorktree } from "./git.ts";
+import type { Target } from "./state.ts";
 import { runWorkspace } from "./workspace.ts";
 
 const workspaceId = "11111111-1111-4111-8111-111111111111";
@@ -119,6 +121,170 @@ async function listen(
 function setup(origin: string, project = projectId) {
   return ["setup", "--server", origin, "--workspace", workspaceId, "--project", project];
 }
+
+function memoryCredentials() {
+  const credentials = new Map<string, string>();
+  const operations: string[] = [];
+  function key(target: Target, purpose: CredentialPurpose) {
+    return JSON.stringify([target.server, target.workspace, target.project, purpose]);
+  }
+  const store: CredentialStore = {
+    async save(target, purpose, token) {
+      operations.push(`save:${purpose}`);
+      credentials.set(key(target, purpose), token);
+    },
+    async read(target, purpose) {
+      operations.push(`read:${purpose}`);
+      const credential = credentials.get(key(target, purpose));
+      if (!credential) throw new CliError("No saved credential is accessible.");
+      return credential;
+    },
+    async remove(target, purpose) {
+      operations.push(`remove:${purpose}`);
+      credentials.delete(key(target, purpose));
+    },
+  };
+  return { credentials, key, operations, store };
+}
+
+test("validates login before storing and opts in to separate credentials per mapped target", async (t) => {
+  const { opts, stdout } = await fixture(t);
+  const { operations, store } = memoryCredentials();
+  const targetProject = "33333333-3333-4333-8333-333333333333";
+  const cursor = Buffer.from(task.id).toString("base64url");
+  let hasControl = false;
+  const server = await listen(t, (req, res) => {
+    if (req.url === `${resource}?projectId=${projectId}` && req.auth === `Bearer ${syntheticToken}`)
+      return json(res, { data: { state: "idle", revision: 6, control: hasControl } });
+    if (req.url === `${resource}?projectId=${targetProject}`)
+      return json(res, { data: { state: "idle", revision: 6, control: false } });
+    if (req.url?.startsWith(taskResource) && req.auth === `Bearer ${syntheticTaskToken}`)
+      return json(res, { data: [task], pagination: { nextCursor: cursor } });
+    json(res, { error: { code: "FORBIDDEN", message: syntheticTaskToken } }, 403);
+  });
+  const withStore = { ...opts, credentialStore: store };
+  const noPrompt = {
+    ...withStore,
+    readToken: () => assert.fail("This command must not prompt."),
+  };
+  await assert.rejects(
+    runWorkspace(["login", "--kind", "timer"], noPrompt),
+    /No project is mapped/,
+  );
+  await runWorkspace(setup(server.origin), withStore);
+  assert.deepEqual(operations, []);
+  await assert.rejects(
+    runWorkspace(["login", "--kind", "timer-control"], withStore),
+    /did not confirm timer control permission/,
+  );
+  assert.deepEqual(operations, []);
+  await runWorkspace(["login", "--kind", "timer"], withStore);
+  hasControl = true;
+  await assert.rejects(
+    runWorkspace(["login", "--kind", "timer"], withStore),
+    /did not confirm timer read and start permission/,
+  );
+  const beforeCancel = server.requests.length;
+  await assert.rejects(
+    runWorkspace(["login", "--kind", "timer-control"], {
+      ...withStore,
+      readToken: async () => {
+        throw new CliError("Token entry was cancelled.");
+      },
+    }),
+    /was cancelled/,
+  );
+  assert.equal(server.requests.length, beforeCancel);
+  assert.deepEqual(operations, ["save:timer"]);
+  await runWorkspace(["login", "--kind", "timer-control"], withStore);
+  const beforeTaskLogin = stdout.length;
+  await runWorkspace(["login", "--kind", "tasks"], {
+    ...withStore,
+    readToken: async () => syntheticTaskToken,
+  });
+  assert.equal(server.requests.at(-1)?.url, `${taskResource}?limit=1`);
+  assert.ok(!stdout.slice(beforeTaskLogin).join().includes(task.title));
+  assert.deepEqual(operations, ["save:timer", "save:timer", "save:tasks"]);
+  await runWorkspace(["status"], withStore);
+  assert.equal(operations.at(-1), "save:tasks");
+  await runWorkspace(["tasks", "--saved"], noPrompt);
+  assert.ok(stdout.at(-1)?.endsWith(`workspace tasks --cursor ${cursor} --saved`));
+  await runWorkspace(["status", "--saved"], noPrompt);
+  assert.deepEqual(operations.slice(-2), ["read:tasks", "read:timer"]);
+  const beforeLogout = server.requests.length;
+  await runWorkspace(["logout", "--kind", "tasks"], noPrompt);
+  assert.equal(server.requests.length, beforeLogout);
+  await assert.rejects(runWorkspace(["tasks", "--saved"], noPrompt), /No saved credential/);
+  await runWorkspace(["status", "--saved"], noPrompt);
+  await runWorkspace(setup(server.origin, targetProject), withStore);
+  const beforeOtherProject = server.requests.length;
+  await assert.rejects(runWorkspace(["status", "--saved"], noPrompt), /No saved credential/);
+  assert.equal(server.requests.length, beforeOtherProject);
+  await assert.rejects(
+    runWorkspace(["login", "--kind", "tasks"], {
+      ...withStore,
+      readToken: async () => syntheticTaskToken,
+    }),
+    /does not have task read permission/,
+  );
+  assert.equal(operations.filter((operation) => operation === "save:tasks").length, 1);
+  assert.ok(!stdout.join().includes(syntheticToken) && !stdout.join().includes(syntheticTaskToken));
+});
+
+test("uses a replacement saved credential for the original pending request after loss and revocation", async (t) => {
+  const { opts, configRoot, root, stdout } = await fixture(t);
+  const { credentials, key, store } = memoryCredentials();
+  const replacement = ["dwst", projectId, "C".repeat(43)].join("_");
+  let patches = 0;
+  const server = await listen(t, (req, res) => {
+    if (req.method === "GET")
+      return json(res, { data: { state: "idle", revision: 6, control: false } });
+    if (++patches === 1) return res.destroy();
+    if (req.auth !== `Bearer ${replacement}`) {
+      return json(res, { error: { code: "UNAUTHENTICATED", message: syntheticToken } }, 401);
+    }
+    return json(res, {
+      data: { state: "paused", revision: 73, startedRequest: false, replayed: true },
+    });
+  });
+  const withStore = { ...opts, credentialStore: store };
+  const noPrompt = {
+    ...withStore,
+    readToken: () => assert.fail("This command must not prompt."),
+  };
+  await runWorkspace(setup(server.origin), withStore);
+  await runWorkspace(["login", "--kind", "timer"], withStore);
+  await assert.rejects(runWorkspace(["start", "--saved"], noPrompt), /workspace start --saved/);
+  const directory = join(configRoot, "developer-workspace");
+  const file = (await readdir(directory)).find((name) => name.includes("-start-"));
+  assert.ok(file);
+  const original = await readFile(join(directory, file), "utf8");
+  assert.ok(!original.includes(syntheticToken) && !original.includes(replacement));
+  git(root, "symbolic-ref", "HEAD", "refs/heads/changed");
+  await assert.rejects(runWorkspace(["start", "--saved"], noPrompt), /expired, or revoked/);
+  await runWorkspace(["logout", "--kind", "timer"], noPrompt);
+  await assert.rejects(runWorkspace(["start", "--saved"], noPrompt), /No saved credential/);
+  const target = { server: server.origin, workspace: workspaceId, project: projectId };
+  credentials.set(key(target, "timer"), "malformed saved token");
+  await assert.rejects(runWorkspace(["start", "--saved"], noPrompt), /saved credential is invalid/);
+  assert.equal(await readFile(join(directory, file), "utf8"), original);
+  await runWorkspace(["login", "--kind", "timer"], {
+    ...withStore,
+    readToken: async () => replacement,
+  });
+  assert.equal(await readFile(join(directory, file), "utf8"), original);
+  await runWorkspace(["start", "--saved"], noPrompt);
+  assert.match(stdout.at(-1) ?? "", /already recorded/);
+  assert.ok(!stdout.join().includes(syntheticToken) && !stdout.join().includes(replacement));
+  await assert.rejects(access(join(directory, file)), { code: "ENOENT" });
+  const mutations = server.requests.filter((req) => req.method === "PATCH");
+  assert.equal(mutations.length, 3);
+  assert.ok(mutations.every((req) => req.body === mutations[0]!.body));
+  assert.deepEqual(
+    mutations.map((req) => req.auth),
+    [`Bearer ${syntheticToken}`, `Bearer ${syntheticToken}`, `Bearer ${replacement}`],
+  );
+});
 
 function runNewProcess(
   cwd: string,

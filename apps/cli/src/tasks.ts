@@ -81,23 +81,44 @@ function rejection(status: number, body: unknown) {
   return new CliError("The task server could not complete the request.");
 }
 
+function taskUrl(target: Target, taskId?: string) {
+  const path = `/api/v1/workspaces/${target.workspace}/projects/${target.project}/tasks`;
+  return new URL(taskId ? `${path}/${taskId}` : path, target.server);
+}
+
+async function taskResponse(url: URL, token: string) {
+  const { status, body } = await requestJson(url, token, "task", maxResponse);
+  if (status !== 200) throw rejection(status, body);
+  return body;
+}
+
+async function taskPage(target: Target, token: string, limit: number, next?: string) {
+  const url = taskUrl(target);
+  url.searchParams.set("limit", String(limit));
+  if (next !== undefined) url.searchParams.set("cursor", next);
+  const body = await taskResponse(url, token);
+  const data = field(body, "data");
+  const cursor = field(field(body, "pagination"), "nextCursor");
+  if (!Array.isArray(data) || data.length > limit || (cursor !== null && !isCursor(cursor))) {
+    throw new CliError(invalidResponse);
+  }
+  return { tasks: data.map((item: unknown) => taskFields(item, token)), cursor };
+}
+
+export async function checkTaskToken(target: Target, token: string) {
+  await taskPage(target, token, 1);
+}
+
 export async function readTasks(
   target: Target,
   token: string,
   command: TasksCommand,
   output: (message: string) => void,
+  useSaved = false,
 ) {
-  const path = `/api/v1/workspaces/${target.workspace}/projects/${target.project}/tasks`;
-  const url = new URL(command.kind === "show" ? `${path}/${command.id}` : path, target.server);
-  if (command.kind === "list") {
-    url.searchParams.set("limit", String(pageLimit));
-    if (command.cursor !== undefined) url.searchParams.set("cursor", command.cursor);
-  }
-  const { status, body } = await requestJson(url, token, "task", maxResponse);
-  if (status !== 200) throw rejection(status, body);
-  const data = field(body, "data");
-
   if (command.kind === "show") {
+    const body = await taskResponse(taskUrl(target, command.id), token);
+    const data = field(body, "data");
     const task = taskFields(data, token);
     const description = field(data, "description");
     if (
@@ -122,15 +143,13 @@ export async function readTasks(
     return;
   }
 
-  const cursor = field(field(body, "pagination"), "nextCursor");
-  if (!Array.isArray(data) || data.length > pageLimit || (cursor !== null && !isCursor(cursor))) {
-    throw new CliError(invalidResponse);
-  }
-  const rows = data.map((item: unknown) => {
-    const task = taskFields(item, token);
-    return `${task.id}  ${task.type}  ${task.priority}  ${task.status}  ${task.title}`;
-  });
+  const { tasks, cursor } = await taskPage(target, token, pageLimit, command.cursor);
+  const rows = tasks.map(
+    (task) => `${task.id}  ${task.type}  ${task.priority}  ${task.status}  ${task.title}`,
+  );
   if (!rows.length) rows.push("No tasks on this page.");
-  if (cursor !== null) rows.push(`Next page: workspace tasks --cursor ${cursor}`);
+  if (cursor !== null) {
+    rows.push(`Next page: workspace tasks --cursor ${cursor}${useSaved ? " --saved" : ""}`);
+  }
   output(rows.join("\n"));
 }

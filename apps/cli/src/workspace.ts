@@ -9,16 +9,18 @@ import {
   TerminalStartInput,
   TerminalTokenSecret,
 } from "@devws/contracts/terminal";
+import { createSecretToolStore } from "./credential-store.ts";
+import type { CredentialPurpose, CredentialStore } from "./credential-store.ts";
 import { CliError } from "./error.ts";
 import { openGitWorktree } from "./git.ts";
 import { promptToken } from "./prompt.ts";
 import { openWorkspaceState, parseTarget } from "./state.ts";
 import type { PendingMutation, Target } from "./state.ts";
-import { parseTasks, readTasks } from "./tasks.ts";
+import { checkTaskToken, parseTasks, readTasks } from "./tasks.ts";
 import { readTimer, sendMutation } from "./timer-api.ts";
 
 const usage =
-  "Use workspace setup --server <origin> --workspace <id> --project <id>, or workspace start, status, pause, resume, stop, tasks [--cursor <cursor>], or tasks show <task-id>.";
+  "Use workspace setup --server <origin> --workspace <id> --project <id>, workspace login --kind <timer|timer-control|tasks>, or workspace logout --kind <timer|tasks>. Add --saved at the end of a start, status, pause, resume, stop, tasks [--cursor <cursor>], or tasks show <task-id> command to use a saved credential.";
 
 function parseSetup(args: readonly string[], allowLoopback: boolean) {
   const options = new Map<string, string>();
@@ -49,6 +51,7 @@ type Options = {
   /** Tests can use an in-process server bound to a literal loopback address. */
   allowLoopback?: boolean;
   readToken?: () => Promise<string>;
+  credentialStore?: CredentialStore;
   output?: (message: string) => void;
 };
 
@@ -67,24 +70,33 @@ function requirePrivateDiagnostics() {
 }
 
 export async function runWorkspace(args: readonly string[], options: Options = {}) {
-  const [command, ...rest] = args;
+  const [command, ...commandArgs] = args;
   const output = options.output ?? ((message: string) => process.stdout.write(`${message}\n`));
-  if (command === "--help" && rest.length === 0) {
+  if (command === "--help" && commandArgs.length === 0) {
     output(usage);
     return;
   }
-  if (
-    command !== "setup" &&
-    command !== "tasks" &&
-    !(
-      (command === "start" ||
-        command === "status" ||
-        command === "pause" ||
-        command === "resume" ||
-        command === "stop") &&
-      rest.length === 0
-    )
-  ) {
+  const timerCommand =
+    command === "start" ||
+    command === "status" ||
+    command === "pause" ||
+    command === "resume" ||
+    command === "stop";
+  const useSaved = (timerCommand || command === "tasks") && commandArgs.at(-1) === "--saved";
+  const rest = useSaved ? commandArgs.slice(0, -1) : commandArgs;
+  if (command === "login" || command === "logout") {
+    if (
+      rest.length !== 2 ||
+      rest[0] !== "--kind" ||
+      !(
+        rest[1] === "timer" ||
+        rest[1] === "tasks" ||
+        (command === "login" && rest[1] === "timer-control")
+      )
+    ) {
+      throw new CliError(usage);
+    }
+  } else if (command !== "setup" && command !== "tasks" && !(timerCommand && rest.length === 0)) {
     throw new CliError(usage);
   }
 
@@ -96,23 +108,66 @@ export async function runWorkspace(args: readonly string[], options: Options = {
   const git = await openGitWorktree(cwd, env);
   const state = await openWorkspaceState(git.root, env, allowLoopback);
 
-  async function getToken(target: Target, forTasks = false) {
+  function showTarget(target: Target) {
     output(`Server ${target.server}\nWorkspace ${target.workspace}\nProject ${target.project}`);
-    const schema = forTasks ? TaskReadTokenSecret : TerminalTokenSecret;
-    const value = schema.safeParse(await (options.readToken ?? promptToken)());
+  }
+
+  function store() {
+    return options.credentialStore ?? createSecretToolStore({ env });
+  }
+
+  async function getToken(target: Target, purpose: CredentialPurpose = "timer") {
+    showTarget(target);
+    const schema = purpose === "tasks" ? TaskReadTokenSecret : TerminalTokenSecret;
+    const token = useSaved
+      ? await store().read(target, purpose)
+      : await (options.readToken ?? promptToken)();
+    const value = schema.safeParse(token);
     if (!value.success) {
+      if (useSaved) throw new CliError("The saved credential is invalid. Run workspace login.");
       throw new CliError(
-        forTasks ? "Use a task read token." : "The project token format is invalid.",
+        purpose === "tasks" ? "Use a task read token." : "The project token format is invalid.",
       );
     }
     return value.data;
+  }
+
+  if (command === "login" || command === "logout") {
+    const target = await state.readTarget();
+    if (!target) throw new CliError("No project is mapped to this worktree. Run workspace setup.");
+    const credentialStore = store();
+    const purpose = rest[1] === "tasks" ? "tasks" : "timer";
+    if (command === "logout") {
+      showTarget(target);
+      await credentialStore.remove(target, purpose);
+      output(
+        `Removed the saved ${purpose === "tasks" ? "task read" : "timer"} credential from the accessible keyring. Revoke the token in the browser to prevent further use.`,
+      );
+      return;
+    }
+    const control = rest[1] === "timer-control";
+    const permission =
+      purpose === "tasks" ? "task read" : control ? "timer control" : "timer read and start";
+    output(`Save or replace the ${permission} credential for this target.`);
+    const token = await getToken(target, purpose);
+    if (purpose === "tasks") {
+      await checkTaskToken(target, token);
+    } else {
+      const current = await readTimer(target, token);
+      if (current.control !== control) {
+        throw new CliError(`The server did not confirm ${permission} permission for this token.`);
+      }
+    }
+    await credentialStore.save(target, purpose, token);
+    output("Saved the credential in your keyring.");
+    return;
   }
 
   if (command === "tasks") {
     const tasks = parseTasks(rest);
     const target = await state.readTarget();
     if (!target) throw new CliError("No project is mapped to this worktree. Run workspace setup.");
-    await readTasks(target, await getToken(target, true), tasks, output);
+    await readTasks(target, await getToken(target, "tasks"), tasks, output, useSaved);
     return;
   }
 
@@ -220,7 +275,9 @@ export async function runWorkspace(args: readonly string[], options: Options = {
   const result = await sendMutation(mutation, token).catch((error: unknown) => {
     const detail =
       error instanceof CliError ? error.message : "The timer server could not confirm the result.";
-    throw new CliError(`${detail} Run workspace ${action} to retry the saved request.`);
+    throw new CliError(
+      `${detail} Run workspace ${action}${useSaved ? " --saved" : ""} to retry the saved request.`,
+    );
   });
 
   await state.clearPending(mutation);
