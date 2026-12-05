@@ -1,7 +1,8 @@
 import "server-only";
-import { createHash, createPrivateKey, sign } from "node:crypto";
+import { createHash, createPrivateKey, randomUUID, sign } from "node:crypto";
 import { GitHubRepositoryName, githubRepositoryUrl } from "@devws/contracts";
 import { z } from "zod";
+import { getLogger } from "@/lib/logger";
 
 const githubId = z.int().positive();
 const accountType = z.enum(["User", "Organization"]);
@@ -72,6 +73,45 @@ type Verification =
   | { status: "verified"; name: string; url: string }
   | { status: "access_lost" | "temporary_failure" };
 
+type VerificationStage =
+  | "pem_signing"
+  | "installation_lookup"
+  | "installation_validation"
+  | "token_issuance"
+  | "repository_lookup"
+  | "repository_validation"
+  | "token_cleanup";
+
+type VerificationOutcome =
+  | "signing_error"
+  | "request_error"
+  | "unexpected_http_status"
+  | "invalid_response"
+  | "scope_mismatch"
+  | "expired_token"
+  | "invalid_repository_url"
+  | "cleanup_error";
+
+function logVerificationFailure(
+  correlationId: string,
+  stage: VerificationStage,
+  outcome: VerificationOutcome,
+  status?: number,
+) {
+  const httpStatus =
+    status !== undefined && Number.isInteger(status) && status >= 100 && status <= 599
+      ? status
+      : undefined;
+  try {
+    getLogger({ bindRequest: false }).warn(
+      { event: "github.pilot_verification_failure", correlationId, stage, outcome, httpStatus },
+      "GitHub pilot verification stage failed",
+    );
+  } catch {
+    // A diagnostic write must not change the verification result.
+  }
+}
+
 function appToken(pilot: Pilot) {
   const now = Math.floor(Date.now() / 1000);
   const claims = { iss: pilot.binding.appId, iat: now - 60, exp: now + 120 };
@@ -129,11 +169,24 @@ export async function verifyGitHubRepository(pilot: Pilot): Promise<Verification
   const { binding } = pilot;
   const signal = AbortSignal.timeout(6000);
   const installationPath = `/app/installations/${binding.installationId}`;
+  const correlationId = randomUUID();
+  let stage: VerificationStage = "pem_signing";
+  let httpStatus: number | undefined;
   let token: string | undefined;
+  const logFailure = (outcome: VerificationOutcome) =>
+    logVerificationFailure(correlationId, stage, outcome, httpStatus);
+
   try {
     const jwt = appToken(pilot);
+    stage = "installation_lookup";
     const installResponse = await request(installationPath, jwt, signal);
-    if (installResponse.status !== 200) return await unavailable(installResponse);
+    httpStatus = installResponse.status;
+    if (httpStatus !== 200) {
+      logFailure("unexpected_http_status");
+      return await unavailable(installResponse);
+    }
+
+    stage = "installation_validation";
     const installation = installationSchema.parse(await readJson(installResponse));
     if (
       installation.id !== binding.installationId ||
@@ -144,26 +197,47 @@ export async function verifyGitHubRepository(pilot: Pilot): Promise<Verification
       installation.repository_selection !== "selected" ||
       !metadataRead.safeParse(installation.permissions).success
     ) {
+      logFailure("scope_mismatch");
       return { status: "access_lost" };
     }
 
+    stage = "token_issuance";
+    httpStatus = undefined;
     const tokenResponse = await request(`${installationPath}/access_tokens`, jwt, signal, "POST", {
       repository_ids: [binding.repositoryId],
       permissions: { metadata: "read" },
     });
-    if (tokenResponse.status !== 201) return await unavailable(tokenResponse);
+    httpStatus = tokenResponse.status;
+    if (httpStatus !== 201) {
+      logFailure("unexpected_http_status");
+      return await unavailable(tokenResponse);
+    }
     const tokenBody = await readJson(tokenResponse);
     token = tokenCredential.parse(tokenBody).token;
     const issued = tokenDetails.parse(tokenBody);
-    if (!metadataRead.safeParse(issued.permissions).success) return { status: "access_lost" };
-    if (Date.parse(issued.expires_at) <= Date.now()) return { status: "temporary_failure" };
+    if (!metadataRead.safeParse(issued.permissions).success) {
+      logFailure("scope_mismatch");
+      return { status: "access_lost" };
+    }
+    if (Date.parse(issued.expires_at) <= Date.now()) {
+      logFailure("expired_token");
+      return { status: "temporary_failure" };
+    }
 
+    stage = "repository_lookup";
+    httpStatus = undefined;
     const repositoryResponse = await request(
       "/installation/repositories?per_page=2",
       token,
       signal,
     );
-    if (repositoryResponse.status !== 200) return await unavailable(repositoryResponse);
+    httpStatus = repositoryResponse.status;
+    if (httpStatus !== 200) {
+      logFailure("unexpected_http_status");
+      return await unavailable(repositoryResponse);
+    }
+
+    stage = "repository_validation";
     const { total_count, repositories } = repositoriesSchema.parse(
       await readJson(repositoryResponse),
     );
@@ -176,16 +250,24 @@ export async function verifyGitHubRepository(pilot: Pilot): Promise<Verification
       repository.owner.id !== binding.accountId ||
       repository.owner.type !== binding.accountType
     ) {
+      logFailure("scope_mismatch");
       return { status: "access_lost" };
     }
     const url = githubRepositoryUrl(repository.full_name, repository.html_url);
-    if (!url) return { status: "temporary_failure" };
+    if (!url) {
+      logFailure("invalid_repository_url");
+      return { status: "temporary_failure" };
+    }
     return { status: "verified", name: repository.full_name, url };
   } catch {
-    // Network, signing and parsing errors can contain credentials. Return a fixed result.
+    // Exceptions can contain credentials. Record only the stage and a fixed outcome.
+    if (stage === "pem_signing") logFailure("signing_error");
+    else logFailure(httpStatus === undefined ? "request_error" : "invalid_response");
     return { status: "temporary_failure" };
   } finally {
     if (token) {
+      stage = "token_cleanup";
+      httpStatus = undefined;
       try {
         const response = await request(
           "/installation/token",
@@ -193,9 +275,12 @@ export async function verifyGitHubRepository(pilot: Pilot): Promise<Verification
           AbortSignal.timeout(1000),
           "DELETE",
         );
+        httpStatus = response.status;
         await response.body?.cancel();
+        if (httpStatus !== 204) logFailure("unexpected_http_status");
       } catch {
         // GitHub also expires the token. Never return or log it.
+        logFailure("cleanup_error");
       }
     }
   }

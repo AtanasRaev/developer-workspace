@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { runWithRequestContext } from "@/lib/request-context";
 import { getGitHubPilot, verifyGitHubRepository } from "@/modules/github-repositories/provider";
 import {
   configureGitHubPilot,
@@ -8,13 +9,167 @@ import {
   repositoryUrl,
   token,
 } from "../setup/github-pilot";
-import { vi } from "vitest";
 
 const workspaceId = "e94f86a3-b94b-40cb-99a2-302b8f5b0d64";
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+});
+
+describe("GitHub pilot diagnostics", () => {
+  const marker = "synthetic-provider-data-never-log-this";
+  const userId = "3b9491d3-6725-4eab-9f8c-bb4d7ceb2129";
+
+  function capture() {
+    const lines: string[] = [];
+    vi.spyOn(process.stdout, "write").mockImplementation((line) => {
+      lines.push(String(line));
+      return true;
+    });
+    return () => {
+      const output = lines.join("");
+      for (const secret of [marker, token, userId, "BEGIN PRIVATE KEY", repositoryUrl]) {
+        expect(output).not.toContain(secret);
+      }
+      return lines.map((line) => JSON.parse(line));
+    };
+  }
+
+  function assertFailure(entry: unknown, stage: string, outcome: string, httpStatus?: number) {
+    expect(entry).toEqual({
+      level: "warn",
+      time: expect.any(String),
+      event: "github.pilot_verification_failure",
+      correlationId: expect.stringMatching(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+      ),
+      stage,
+      outcome,
+      ...(httpStatus !== undefined && { httpStatus }),
+      msg: "GitHub pilot verification stage failed",
+    });
+  }
+
+  it("reports invalid PEM before any request and omits the request context", async () => {
+    const read = capture();
+    const fetch = mockGitHub();
+    configureGitHubPilot(workspaceId);
+    vi.stubEnv("GITHUB_PILOT_PRIVATE_KEY", marker);
+    const outcome = await runWithRequestContext({ requestId: marker, userId }, () =>
+      verifyGitHubRepository(getGitHubPilot(workspaceId)!),
+    );
+    expect(outcome).toEqual({ status: "temporary_failure" });
+    expect(fetch).not.toHaveBeenCalled();
+    const entries = read();
+    expect(entries).toHaveLength(1);
+    assertFailure(entries[0], "pem_signing", "signing_error");
+  });
+
+  it.each([
+    [
+      "installation_lookup",
+      "unexpected_http_status",
+      401,
+      { installation: () => new Response(marker, { status: 401 }) },
+      "temporary_failure",
+    ],
+    [
+      "installation_validation",
+      "invalid_response",
+      200,
+      { installation: () => Response.json({ id: marker }) },
+      "temporary_failure",
+    ],
+    [
+      "installation_validation",
+      "scope_mismatch",
+      200,
+      {
+        installation: () =>
+          Response.json({ ...installation, permissions: { metadata: "read", contents: marker } }),
+      },
+      "access_lost",
+    ],
+    [
+      "token_issuance",
+      "unexpected_http_status",
+      403,
+      { issue: () => new Response(marker, { status: 403 }) },
+      "temporary_failure",
+    ],
+    [
+      "token_issuance",
+      "invalid_response",
+      201,
+      { issue: () => Response.json({ token, expires_at: marker }, { status: 201 }) },
+      "temporary_failure",
+    ],
+    [
+      "repository_lookup",
+      "request_error",
+      undefined,
+      {
+        repositories: () => {
+          throw new Error(marker);
+        },
+      },
+      "temporary_failure",
+    ],
+    [
+      "repository_validation",
+      "invalid_repository_url",
+      200,
+      {
+        repositories: () =>
+          Response.json({
+            total_count: 1,
+            repositories: [repository(undefined, { html_url: marker })],
+          }),
+      },
+      "temporary_failure",
+    ],
+  ] as const)(
+    "reports %s %s with only safe fields",
+    async (stage, outcome, status, overrides, result) => {
+      const read = capture();
+      mockGitHub(overrides);
+      expect(await verify()).toEqual({ status: result });
+      const entries = read();
+      expect(entries).toHaveLength(1);
+      assertFailure(entries[0], stage, outcome, status);
+    },
+  );
+
+  it("reports cleanup HTTP failure without changing a verified result", async () => {
+    const read = capture();
+    mockGitHub({ cleanup: () => new Response(marker, { status: 503 }) });
+    expect(await verify()).toEqual({
+      status: "verified",
+      name: "TestOwner/TestRepo",
+      url: repositoryUrl,
+    });
+    const entries = read();
+    expect(entries).toHaveLength(1);
+    assertFailure(entries[0], "token_cleanup", "unexpected_http_status", 503);
+  });
+
+  it("correlates verification and cleanup failures without logging exceptions", async () => {
+    const read = capture();
+    mockGitHub({
+      repositories: () => new Response(marker, { status: 404 }),
+      cleanup: () => {
+        throw new Error(marker);
+      },
+    });
+    expect(await verify()).toEqual({ status: "access_lost" });
+    const entries = read();
+    expect(entries).toHaveLength(2);
+    assertFailure(entries[0], "repository_lookup", "unexpected_http_status", 404);
+    assertFailure(entries[1], "token_cleanup", "cleanup_error");
+    expect(entries[0].correlationId).toBe(entries[1].correlationId);
+  });
 });
 
 function verify() {

@@ -25,6 +25,14 @@ The migration adds a project connection table, a composite foreign key, a unique
 
 If deployment fails after migration, identify the build that serves requests. Check the migration ledger, checksum, and new database objects with read-only checks. Keep the expanded schema when the migration finished and the checks agree. Stop if the ledger or database objects disagree. Use the normal review, Verify and deployment procedure to restore a compatible application. Refer to [Deployment](deployment.md). Do not reverse the migration to roll back the app.
 
+## Verification diagnostics (Implemented in this branch)
+
+After an approved deployment of this patch, open **Logs** for **Nasko → devws-development** in the signed-in Vercel dashboard. Filter for the deployment and the time of the failed request. Search for `github.pilot_verification_failure` in the runtime log. Use `correlationId` to group the failure records from one verification attempt. The server generates this ID for the attempt. Read the `stage`, `outcome`, and `httpStatus` fields. The HTTP status is present only when the server received a valid status. [Vercel runtime logs](https://vercel.com/docs/logs/runtime)
+
+The stage shows where the failure occurred. It can identify PEM parsing or signing, installation lookup or validation, token issuance, repository lookup or validation, or token cleanup. Cleanup failures do not change the verification result. The browser continues to show the existing error.
+
+The Vercel connector currently returns HTTP 403 for these logs. If it does, ask an operator with access to use the signed-in dashboard. Share only the diagnostic fields listed above. Keep provider responses, request data, and credentials out of the report.
+
 ## Limits (Planned)
 
 Webhooks, sync, activity collection, automatic linking, and onboarding for multiple workspaces are later work. Before onboarding other workspaces, verify the GitHub user's authority to grant access and store each verified grant in its workspace. So far, verification uses synthetic credentials and mocked GitHub responses. A live test needs separate approval for App registration, installation and the signing key.

@@ -49,6 +49,7 @@ export function mockGitHub(
     installation?: () => Response | Promise<Response>;
     issue?: () => Response | Promise<Response>;
     repositories?: () => Response | Promise<Response>;
+    cleanup?: () => Response | Promise<Response>;
   } = {},
 ) {
   const request = vi.fn(async (url: string, init?: RequestInit) => {
@@ -76,7 +77,7 @@ export function mockGitHub(
           Response.json({ total_count: 1, repositories: [repository()] })
         );
       case "/installation/token":
-        return new Response(null, { status: 204 });
+        return overrides.cleanup?.() ?? new Response(null, { status: 204 });
       default:
         throw new Error("Unexpected GitHub endpoint");
     }

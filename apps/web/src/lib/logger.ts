@@ -99,9 +99,9 @@ let rootLogger: Logger | undefined;
  * Returns a logger for the current request. Each line has the `requestId` and, after
  * authentication, the `userId` of the request. Outside a request it returns the root logger.
  */
-export function getLogger(): Logger {
+export function getLogger({ bindRequest = true } = {}): Logger {
   rootLogger ??= createLogger(stdoutDestination);
-  const context = getRequestContext();
+  const context = bindRequest ? getRequestContext() : undefined;
   if (!context) {
     return rootLogger;
   }
