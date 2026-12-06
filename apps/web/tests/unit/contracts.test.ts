@@ -134,6 +134,9 @@ describe("buildOpenApiDocument", () => {
       "delete",
       "patch",
     ],
+    "/api/v1/workspaces/{id}/projects/{projectId}/tasks/{taskId}/pull-request-links/from-github": [
+      "post",
+    ],
     "/api/v1/workspaces/{id}/timer": ["get", "patch"],
     "/api/v1/workspaces/{id}/time-summary": ["get"],
   };

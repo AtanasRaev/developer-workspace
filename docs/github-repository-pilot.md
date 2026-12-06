@@ -35,6 +35,12 @@ After separate approval for the permission change, grant **Pull requests: Read-o
 
 Before a separately approved rollback to the Metadata-only pilot build, restore the installation to **Metadata: read** only. The list then becomes unavailable. The rollback does not require a database change.
 
+## Link a pull request to a task (Implemented, v0.3)
+
+On a task in the active connected project, select **Link an open pull request**. Select **Link PR** beside the pull request to save it. The picker opens on request and does not save PR metadata. The server verifies that the selected PR is open in the connected repository and saves its canonical URL in the existing task-link list.
+
+A saved link uses the same limit, duplicate checks, edit and remove actions as a manual link. It stays in the task when the PR closes or the owner disconnects the repository. Archived project links are read-only. The previous build can display, edit and remove these links. This slice needs no migration or additional permission.
+
 ## Verification diagnostics (Implemented in this branch)
 
 After an approved deployment of this patch, open **Logs** for **Nasko → devws-development** in the signed-in Vercel dashboard. Filter for the deployment and the time of the failed request. Search for `github.pilot_verification_failure` in the runtime log. Use `correlationId` to group the failure records from one verification attempt. The server generates this ID for the attempt. Read the `stage`, `outcome`, and `httpStatus` fields. The HTTP status is present only when the server received a valid status. [Vercel runtime logs](https://vercel.com/docs/logs/runtime)

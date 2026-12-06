@@ -113,26 +113,36 @@ function requireBinding(pilot: Pilot | null, slot: Slot | null): Pilot {
   return pilot;
 }
 
-async function authorizePullRequestListing(
-  principal: Principal,
+export function requireGitHubPullRequestConnection(
   workspaceId: string,
-  projectId: string,
+  project: ProjectState,
+  slot: Slot | null,
   revision: number,
-): Promise<Pilot> {
-  const context = await readContext(principal, workspaceId, projectId);
-  const { project, slot } = context;
+): Pilot {
   if (project.archivedAt !== null) throw conflict("github_archived");
   if (!slot?.binding) throw conflict("github_connection_changed");
   if (slot.revision !== revision) throw conflict("github_revision");
-  const pilot = requireBinding(
-    getGitHubPilot(context.workspaceId, { diagnoseMissingKey: true }),
-    slot,
-  );
+  const pilot = requireBinding(getGitHubPilot(workspaceId, { diagnoseMissingKey: true }), slot);
   if (slot.repositoryId !== String(pilot.binding.repositoryId)) {
     throw conflict("github_binding_unavailable");
   }
   if (slot.accessLost) throw conflict("github_pr_access_lost");
   return pilot;
+}
+
+async function authorizePullRequestListing(
+  principal: Principal,
+  workspaceId: string,
+  projectId: string,
+  revision: number,
+) {
+  const context = await readContext(principal, workspaceId, projectId);
+  return requireGitHubPullRequestConnection(
+    context.workspaceId,
+    context.project,
+    context.slot,
+    revision,
+  );
 }
 
 export async function readGitHubPullRequests(

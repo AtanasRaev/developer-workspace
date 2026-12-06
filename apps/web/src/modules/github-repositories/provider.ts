@@ -8,6 +8,7 @@ import {
   githubRepositoryUrl,
   type GitHubPullRequestItem,
 } from "@devws/contracts";
+import { PullRequestLinkUrl } from "@devws/contracts/manual-link-values";
 import { z } from "zod";
 import { getLogger } from "@/lib/logger";
 
@@ -109,6 +110,18 @@ type PullRequestListing =
   | { status: "listed"; items: GitHubPullRequestItem[]; hasNext: boolean }
   | { status: "permission_missing" }
   | ProviderFailure;
+
+type PullRequestSelection =
+  | { status: "selected"; url: string }
+  | { status: "permission_missing" | "unavailable" }
+  | ProviderFailure;
+type PullRequestOperation = { page: number } | { number: number };
+const selectedPullRequestSchema = z.object({
+  number: githubId,
+  html_url: z.string().max(512),
+  state: z.enum(["open", "closed"]),
+  base: z.object({ repo: z.object({ id: githubId }) }),
+});
 
 type VerificationStage =
   | "pem_signing"
@@ -253,15 +266,29 @@ export function listGitHubPullRequests(pilot: Pilot, page: number): Promise<Pull
   if (!Number.isInteger(page) || page < 1 || page > GITHUB_PULL_REQUEST_MAX_PAGE) {
     return Promise.resolve({ status: "temporary_failure" });
   }
-  return withVerifiedRepository(pilot, page);
+  return withVerifiedRepository(pilot, { page });
+}
+
+export function verifyGitHubPullRequest(
+  pilot: Pilot,
+  number: number,
+): Promise<PullRequestSelection> {
+  return withVerifiedRepository(pilot, { number });
 }
 
 function withVerifiedRepository(pilot: Pilot): Promise<Verification>;
-function withVerifiedRepository(pilot: Pilot, page: number): Promise<PullRequestListing>;
+function withVerifiedRepository(
+  pilot: Pilot,
+  operation: { page: number },
+): Promise<PullRequestListing>;
+function withVerifiedRepository(
+  pilot: Pilot,
+  operation: { number: number },
+): Promise<PullRequestSelection>;
 async function withVerifiedRepository(
   pilot: Pilot,
-  page?: number,
-): Promise<Verification | PullRequestListing> {
+  operation?: PullRequestOperation,
+): Promise<Verification | PullRequestListing | PullRequestSelection> {
   const { binding } = pilot;
   const signal = AbortSignal.timeout(6000);
   const installationPath = `/app/installations/${binding.installationId}`;
@@ -304,15 +331,17 @@ async function withVerifiedRepository(
       logFailure("scope_mismatch");
       return { status: "access_lost" };
     }
-    if (page !== undefined && !hasPullRequestsRead) return { status: "permission_missing" };
+    if (operation && !hasPullRequestsRead) return { status: "permission_missing" };
 
     stage = "token_issuance";
     httpStatus = undefined;
-    const tokenPermissions = page === undefined ? metadataRead : pullRequestsRead;
+    const tokenPermissions = operation === undefined ? metadataRead : pullRequestsRead;
     const tokenResponse = await request(`${installationPath}/access_tokens`, jwt, signal, "POST", {
       repository_ids: [binding.repositoryId],
       permissions:
-        page === undefined ? { metadata: "read" } : { metadata: "read", pull_requests: "read" },
+        operation === undefined
+          ? { metadata: "read" }
+          : { metadata: "read", pull_requests: "read" },
     });
     httpStatus = tokenResponse.status;
     if (httpStatus !== 201) {
@@ -365,10 +394,46 @@ async function withVerifiedRepository(
       logFailure("invalid_repository_url");
       return { status: "temporary_failure" };
     }
-    if (page === undefined) return { status: "verified", name: repository.full_name, url };
+    if (operation === undefined) return { status: "verified", name: repository.full_name, url };
 
     stage = "pull_request_lookup";
     httpStatus = undefined;
+    if ("number" in operation) {
+      const expected = githubPullRequestUrl(repository.full_name, operation.number);
+      const canonical = PullRequestLinkUrl.safeParse(expected);
+      if (!canonical.success) {
+        logFailure("invalid_response");
+        return { status: "temporary_failure" };
+      }
+
+      const response = await request(
+        `/repos/${repository.full_name}/pulls/${operation.number}`,
+        token,
+        signal,
+      );
+      httpStatus = response.status;
+      if (httpStatus !== 200) {
+        logFailure("unexpected_http_status");
+        await response.body?.cancel().catch(() => undefined);
+        return { status: httpStatus === 404 ? "unavailable" : "temporary_failure" };
+      }
+      stage = "pull_request_validation";
+      const pr = selectedPullRequestSchema.parse(
+        await readJson(response, MAX_PULL_REQUEST_RESPONSE_BYTES),
+      );
+      if (
+        pr.number !== operation.number ||
+        pr.base.repo.id !== binding.repositoryId ||
+        pr.html_url !== expected
+      ) {
+        logFailure("scope_mismatch");
+        return { status: "temporary_failure" };
+      }
+      return pr.state === "open"
+        ? { status: "selected", url: canonical.data }
+        : { status: "unavailable" };
+    }
+    const { page } = operation;
     const query = new URLSearchParams(pullRequestQuery(page));
     const response = await request(`/repos/${repository.full_name}/pulls?${query}`, token, signal);
     httpStatus = response.status;

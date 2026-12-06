@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import {
   ProjectIdParams,
   TaskIdParams,
+  type CreateConnectedPullRequestLinkInput,
   type CreateRepositoryLinkInput,
   type ManualLinkItem,
   type UpdateRepositoryLinkInput,
@@ -18,6 +19,8 @@ import { Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
 import { isUniqueViolation } from "@/lib/prisma-errors";
+import { requireGitHubPullRequestConnection } from "@/modules/github-repositories";
+import { verifyGitHubPullRequest } from "@/modules/github-repositories/provider";
 import { type Principal, requirePersonalWorkspaceOwner } from "@/modules/workspaces/authorization";
 
 type LinkTarget = { projectId: string; taskId?: string };
@@ -133,7 +136,11 @@ async function writeLink<T>(
   principal: Principal,
   requestedWorkspaceId: string,
   target: LinkTarget,
-  write: (transaction: LinkDb, scope: LinkScope, archivedAt: Date | null) => Promise<T>,
+  write: (
+    transaction: Prisma.TransactionClient,
+    scope: LinkScope,
+    archivedAt: Date | null,
+  ) => Promise<T>,
 ): Promise<T> {
   try {
     return await getDb().$transaction(
@@ -187,27 +194,106 @@ export function createManualLink(
     const creationFingerprint = createHash("sha256")
       .update(JSON.stringify([url, label]))
       .digest("hex");
-    const original = await findLink(db, scope, { creationKey });
-    if (original) {
-      if (original.creationFingerprint !== creationFingerprint)
-        throw conflict("link_creation_key_reused");
-      if (original.removedAt !== null) throw conflict("link_create_removed");
-      return toLinkItem(scope, original);
-    }
+    const replay = await readCreationReceipt(db, scope, creationKey, creationFingerprint);
+    return replay ?? insertLink(db, scope, { url, label, creationKey, creationFingerprint });
+  });
+}
 
-    const { workspaceId, projectId, taskId } = scope;
-    const parent = { workspaceId, projectId };
-    const count =
-      taskId === undefined
-        ? await db.projectRepositoryLink.count({ where: { ...parent, removedAt: null } })
-        : await db.taskPullRequestLink.count({ where: { ...parent, taskId, removedAt: null } });
-    if (count >= MANUAL_LINK_LIMIT) throw conflict("link_limit");
-    const data = { ...parent, url, label, creationKey, creationFingerprint };
-    const link =
-      taskId === undefined
-        ? await db.projectRepositoryLink.create({ data, select: linkFields })
-        : await db.taskPullRequestLink.create({ data: { ...data, taskId }, select: linkFields });
-    return toLinkItem(scope, link);
+async function readCreationReceipt(
+  db: LinkDb,
+  scope: LinkScope,
+  creationKey: string,
+  fingerprint: string,
+) {
+  const original = await findLink(db, scope, { creationKey });
+  if (!original) return null;
+  if (original.creationFingerprint !== fingerprint) throw conflict("link_creation_key_reused");
+  if (original.removedAt !== null) throw conflict("link_create_removed");
+  return toLinkItem(scope, original);
+}
+
+async function insertLink(
+  db: LinkDb,
+  scope: LinkScope,
+  fields: { url: string; label: string | null; creationKey: string; creationFingerprint: string },
+) {
+  const { workspaceId, projectId, taskId } = scope;
+  const parent = { workspaceId, projectId };
+  const count =
+    taskId === undefined
+      ? await db.projectRepositoryLink.count({ where: { ...parent, removedAt: null } })
+      : await db.taskPullRequestLink.count({ where: { ...parent, taskId, removedAt: null } });
+  if (count >= MANUAL_LINK_LIMIT) throw conflict("link_limit");
+  const data = { ...parent, ...fields };
+  const link =
+    taskId === undefined
+      ? await db.projectRepositoryLink.create({ data, select: linkFields })
+      : await db.taskPullRequestLink.create({ data: { ...data, taskId }, select: linkFields });
+  return toLinkItem(scope, link);
+}
+
+export async function createConnectedPullRequestLink(
+  principal: Principal,
+  workspaceId: string,
+  target: { projectId: string; taskId: string },
+  { number, connectionRevision, creationKey }: CreateConnectedPullRequestLinkInput,
+): Promise<ManualLinkItem> {
+  if (principal.authMethod !== "session") throw new ApiError("UNAUTHENTICATED");
+  const creationFingerprint = createHash("sha256")
+    .update(JSON.stringify(["github_pull_request", number, connectionRevision]))
+    .digest("hex");
+
+  // Both phases use the same project lock as link writes, archive, and connection changes.
+  // Read an existing receipt before asking GitHub, including after disconnect or access loss.
+  async function checkSelection(
+    db: Prisma.TransactionClient,
+    scope: LinkScope,
+    archivedAt: Date | null,
+  ) {
+    await authorize(principal, workspaceId, target, db);
+    const replay = await readCreationReceipt(db, scope, creationKey, creationFingerprint);
+    if (replay) return { replay };
+    const slot = await db.projectGitHubRepository.findUnique({
+      where: {
+        workspaceId_projectId: { workspaceId: scope.workspaceId, projectId: scope.projectId },
+      },
+    });
+    return {
+      pilot: requireGitHubPullRequestConnection(
+        scope.workspaceId,
+        { archivedAt },
+        slot,
+        connectionRevision,
+      ),
+    };
+  }
+
+  const original = await writeLink(principal, workspaceId, target, checkSelection);
+  if (original.replay) return original.replay;
+  const result = await verifyGitHubPullRequest(original.pilot, number);
+  return writeLink(principal, workspaceId, target, async (db, scope, archivedAt) => {
+    const current = await checkSelection(db, scope, archivedAt);
+    if (current.replay) return current.replay;
+    if (current.pilot.fingerprint !== original.pilot.fingerprint) {
+      throw conflict("github_binding_unavailable");
+    }
+    if (result.status === "permission_missing") throw conflict("github_pr_permission");
+    if (result.status === "access_lost") throw conflict("github_pr_access_lost");
+    if (result.status === "unavailable") throw conflict("github_pr_unavailable");
+    if (result.status !== "selected") throw new ApiError("SERVICE_UNAVAILABLE");
+    const { url } = result;
+    const existing = await db.taskPullRequestLink.findFirst({
+      where: {
+        workspaceId: scope.workspaceId,
+        projectId: scope.projectId,
+        taskId: target.taskId,
+        url,
+        removedAt: null,
+      },
+      select: { id: true },
+    });
+    if (existing) throw conflict("link_duplicate");
+    return insertLink(db, scope, { url, label: null, creationKey, creationFingerprint });
   });
 }
 

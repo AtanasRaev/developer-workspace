@@ -5,6 +5,7 @@ import {
   getGitHubPilot,
   listGitHubPullRequests,
   verifyGitHubRepository,
+  verifyGitHubPullRequest,
 } from "@/modules/github-repositories/provider";
 import {
   configureGitHubPilot,
@@ -388,7 +389,7 @@ describe("GitHub pilot provider", () => {
   });
 });
 
-describe("GitHub pilot pull-request listing", () => {
+describe("GitHub pilot pull-request reads", () => {
   const permissions = { metadata: "read", pull_requests: "read" };
   const openPullRequest = {
     number: 7,
@@ -404,6 +405,7 @@ describe("GitHub pilot pull-request listing", () => {
   function mockPullRequests(
     listResponse = () => Response.json([openPullRequest], { headers: { link: next } }),
     overrides: Parameters<typeof mockGitHub>[0] = {},
+    selectionResponse?: () => Response,
   ) {
     const fetchRepository = mockGitHub({
       installation: () => Response.json({ ...installation, permissions }),
@@ -414,9 +416,16 @@ describe("GitHub pilot pull-request listing", () => {
         ),
       ...overrides,
     });
-    const fetch = vi.fn(async (url: string, init?: RequestInit) =>
-      new URL(url).pathname.endsWith("/pulls") ? listResponse() : fetchRepository(url, init),
-    );
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      const expected = new URL(url);
+      if (expected.pathname.endsWith("/pulls")) return listResponse();
+      if (expected.pathname === "/repos/TestOwner/TestRepo/pulls/7" && selectionResponse) {
+        expect(expected.origin).toBe("https://api.github.com");
+        expect(init).toMatchObject({ method: "GET", credentials: "omit", redirect: "error" });
+        return selectionResponse();
+      }
+      return fetchRepository(url, init);
+    });
     vi.stubGlobal("fetch", fetch);
     return fetch;
   }
@@ -425,6 +434,62 @@ describe("GitHub pilot pull-request listing", () => {
     configureGitHubPilot(workspaceId);
     return listGitHubPullRequests(getGitHubPilot(workspaceId)!, page);
   }
+
+  it("derives the selected link and sanitizes oversized or unsafe responses", async () => {
+    configureGitHubPilot(workspaceId);
+    const pilot = getGitHubPilot(workspaceId)!;
+    const valid = { ...openPullRequest, html_url: `${repositoryUrl}/pull/7` };
+    mockPullRequests(undefined, {}, () => Response.json(valid));
+    expect(await verifyGitHubPullRequest(pilot, 7)).toEqual({
+      status: "selected",
+      url: valid.html_url.toLowerCase(),
+    });
+
+    const lines: string[] = [];
+    vi.spyOn(process.stdout, "write").mockImplementation((entry) => {
+      lines.push(String(entry));
+      return true;
+    });
+    const fetch = mockPullRequests(undefined, {}, () =>
+      Response.json({ ...valid, body: "x".repeat(2 * 1024 * 1024) + token }),
+    );
+    expect(await verifyGitHubPullRequest(pilot, 7)).toEqual({ status: "temporary_failure" });
+    expect(fetch.mock.calls.at(-1)?.[1]?.method).toBe("DELETE");
+    mockPullRequests(undefined, {}, () =>
+      Response.json({
+        ...valid,
+        html_url: `https://${token}@github.com/TestOwner/TestRepo/pull/7`,
+      }),
+    );
+    expect(await verifyGitHubPullRequest(pilot, 7)).toEqual({ status: "temporary_failure" });
+    expect(lines.map((line) => JSON.parse(line))).toMatchObject([
+      { stage: "pull_request_validation", outcome: "invalid_response", httpStatus: 200 },
+      { stage: "pull_request_validation", outcome: "scope_mismatch", httpStatus: 200 },
+    ]);
+    for (const secret of [token, repositoryUrl, openPullRequest.title]) {
+      expect(lines.join("")).not.toContain(secret);
+    }
+  });
+
+  it("rejects a provider repository name that cannot produce a stored link", async () => {
+    configureGitHubPilot(workspaceId);
+    const fetch = mockPullRequests(undefined, {
+      repositories: () =>
+        Response.json({
+          total_count: 1,
+          repositories: [repository("invalid--owner/TestRepo")],
+        }),
+    });
+    expect(await verifyGitHubPullRequest(getGitHubPilot(workspaceId)!, 7)).toEqual({
+      status: "temporary_failure",
+    });
+    expect(fetch.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
+      "/app/installations/22",
+      "/app/installations/22/access_tokens",
+      "/installation/repositories",
+      "/installation/token",
+    ]);
+  });
 
   it("keeps repository verification tokens Metadata-only with PR permission installed", async () => {
     const fetch = mockPullRequests(undefined, {

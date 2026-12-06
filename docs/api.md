@@ -131,6 +131,12 @@ Use `GET /api/v1/workspaces/{id}/projects/{projectId}/github-repository/pull-req
 - A `409 CONFLICT` response covers changes to the project or connection, unavailable repository access, and missing Pull requests read permission. A `503 SERVICE_UNAVAILABLE` response indicates a temporary GitHub failure.
 - A list request does not change the saved connection or manual links. The response has `Cache-Control: no-store`.
 
+### Link an open pull request to a task (Implemented, v0.3)
+
+Use `POST .../tasks/{taskId}/pull-request-links/from-github`. Send `number`, `connectionRevision`, and `creationKey`. A new request needs a browser session, a current verified connection, an active project, and an open PR in the connected repository. The server derives the canonical URL. It saves a normal task link with no label. Manual URL requests keep their existing format.
+
+An exact retry reads the creation receipt with current workspace and task authorization. The PR can be closed and the repository can be disconnected. A removed link returns a conflict. A stale connection, missing permission, or unavailable PR also returns a conflict. A temporary provider failure returns `503 SERVICE_UNAVAILABLE`. No provider failure changes the saved connection.
+
 ## Manual time entry routes (Implemented, v0.1 third slice)
 
 Each route starts with `/api/v1/workspaces/{id}/projects/{projectId}/time-entries`. Access requires the owner of the Personal workspace to have `OWNER` membership. The owner can read entries in archived projects. Only active projects permit writes.

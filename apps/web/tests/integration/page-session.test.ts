@@ -25,7 +25,10 @@ describe("readPageSession (server components)", () => {
   it("returns null for a tampered cookie", async () => {
     const user = await createSignedInUser(db, "owner@example.com");
     const [name, value] = user.cookie.split("=", 2) as [string, string];
-    expect(await readPageSession(cookieHeaders(`${name}=x${value.slice(1)}`))).toBeNull();
+    const replacement = value.startsWith("x") ? "y" : "x";
+    expect(
+      await readPageSession(cookieHeaders(`${name}=${replacement}${value.slice(1)}`)),
+    ).toBeNull();
   });
 
   it("returns null for an expired session", async () => {

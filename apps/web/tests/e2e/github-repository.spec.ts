@@ -1,6 +1,10 @@
 import { E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
-import { bindE2eGitHubPullRequestWorkspace, seedGitHubRepository } from "./support/test-db";
+import {
+  bindE2eGitHubPullRequestWorkspace,
+  deleteE2eUsers,
+  seedGitHubRepository,
+} from "./support/test-db";
 
 test.use({ viewport: { width: 320, height: 640 } });
 
@@ -193,4 +197,105 @@ test("loads open pull requests on demand and clears stale rows at 320 px", async
     releaseRequest?.();
   }
   await expect(pullRequests).toHaveCount(0);
+});
+
+test("links a PR from a populated second page with the keyboard at 320 px", async ({ page }) => {
+  await deleteE2eUsers([E2E_USERS.githubPullRequests.email]);
+  await signUp(page, E2E_USERS.githubPullRequests);
+  await expect(page).toHaveURL("/app");
+  await bindE2eGitHubPullRequestWorkspace();
+  await page.reload();
+  await page.getByRole("link", { name: "Projects", exact: true }).press("Enter");
+  await page.getByLabel("Project name").fill("Synthetic picker project");
+  await page.getByRole("button", { name: "Create project" }).press("Enter");
+  await expect(page.getByRole("heading", { name: "Synthetic picker project" })).toBeVisible();
+  const projectPath = new URL(page.url()).pathname;
+  await seedGitHubRepository(projectPath.split("/").at(-1)!, true);
+  await page.getByRole("link", { name: "Tasks", exact: true }).press("Enter");
+  await page.getByLabel("Title").fill("Synthetic picker task");
+  await page.getByLabel("Type", { exact: true }).selectOption("FEATURE");
+  await page.getByRole("button", { name: "Create task" }).press("Enter");
+  await expect(page.getByRole("heading", { name: "Synthetic picker task" })).toBeVisible();
+  const taskPath = new URL(page.url()).pathname;
+  const pages: string[] = [];
+  const item = (number: number) => ({
+    number,
+    title: `Synthetic pull request ${number}`,
+    draft: false,
+    url: `https://github.com/Synthetic/Repo/pull/${number}`,
+  });
+  await page.route("**/github-repository/pull-requests?*", async (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    expect(query.get("revision")).toBe("1");
+    const pageNumber = query.get("page")!;
+    pages.push(pageNumber);
+    const first = pageNumber === "1";
+    await route.fulfill({
+      json: {
+        data: {
+          items: first ? Array.from({ length: 20 }, (_, i) => item(42 - i)) : [item(22)],
+          hasNext: first,
+        },
+      },
+    });
+  });
+  const savedUrl = "https://github.com/synthetic/repo/pull/22";
+  const attempts: object[] = [];
+  await page.route("**/pull-request-links/from-github", async (route) => {
+    const request = route.request();
+    expect(request.method()).toBe("POST");
+    const payload = request.postDataJSON();
+    expect(payload).toEqual({ number: 22, connectionRevision: 1, creationKey: expect.any(String) });
+    attempts.push(payload);
+    // The integration suite covers provider verification. Use the existing manual write path
+    // to persist the browser fixture without making a GitHub request from the E2E server.
+    const response = await route.fetch({
+      url: request.url().replace(/\/from-github$/, ""),
+      postData: JSON.stringify({ url: savedUrl, creationKey: payload.creationKey }),
+    });
+    expect(response.status()).toBe(201);
+    if (attempts.length === 1) await route.abort();
+    else await route.fulfill({ response });
+  });
+
+  const picker = page.getByRole("region", { name: "Open pull requests" });
+  const links = page.getByRole("region", { name: "Pull requests", exact: true });
+  await expect(picker.getByRole("button", { name: "Link an open pull request" })).toBeVisible();
+  expect(pages).toEqual([]);
+  await picker.getByRole("button", { name: "Link an open pull request" }).press("Enter");
+  await expect(picker.getByRole("listitem")).toHaveCount(20);
+  await picker.getByRole("button", { name: "Next", exact: true }).press("Enter");
+  await expect(picker.getByRole("link")).toHaveAttribute("href", item(22).url);
+  await picker.getByRole("button", { name: "Previous", exact: true }).press("Enter");
+  await expect(picker.getByRole("listitem")).toHaveCount(20);
+  await picker.getByRole("button", { name: "Next", exact: true }).press("Enter");
+  await expectNoHorizontalScroll(page);
+  await picker.getByRole("button", { name: "Link PR #22", exact: true }).press("Enter");
+  const pickerAlert = page.getByRole("main").getByRole("alert");
+  await expect(pickerAlert).toContainText("did not confirm");
+  await expect(pickerAlert).toBeFocused();
+  await page.getByRole("button", { name: "Retry linking pull request" }).press("Enter");
+  await expect(links.getByRole("link")).toHaveAttribute("href", savedUrl);
+  await expect(picker.getByText("Already linked")).toBeVisible();
+  expect(attempts).toHaveLength(2);
+  expect(attempts[1]).toEqual(attempts[0]);
+  expect(pages).toEqual(["1", "2", "1", "2"]);
+
+  await expectPageCsp(page, await page.reload());
+  await expect(links.getByRole("link")).toHaveAttribute("href", savedUrl);
+  await expect(picker.getByRole("listitem")).toHaveCount(0);
+  expect(pages).toEqual(["1", "2", "1", "2"]);
+  await links.getByRole("button", { name: "Edit link" }).press("Enter");
+  await links.getByLabel("Label (optional)").fill("Reviewed");
+  await links.getByRole("button", { name: "Save link" }).press("Enter");
+  await expect(links.getByRole("link")).toContainText("Reviewed");
+  await links.getByRole("button", { name: "Remove link" }).press("Enter");
+  await links.getByRole("button", { name: "Confirm remove" }).press("Enter");
+  await expect(links.getByRole("link")).toHaveCount(0);
+  await page.goto(projectPath);
+  await page.getByRole("button", { name: "Archive project" }).press("Enter");
+  await expect(page.getByText("Archived", { exact: true })).toBeVisible();
+  await page.goto(taskPath);
+  await expect(page.getByText("Links in an archived project are read-only.")).toBeVisible();
+  await expect(picker).toHaveCount(0);
 });

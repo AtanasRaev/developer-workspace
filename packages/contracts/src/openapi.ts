@@ -9,6 +9,7 @@ import {
 import { GITHUB_PULL_REQUEST_MAX_PAGE } from "./github-repository-values";
 import {
   CreatePullRequestLinkInput,
+  CreateConnectedPullRequestLinkInput,
   CreateRepositoryLinkInput,
   ManualLinkItem,
   RemoveManualLinkInput,
@@ -122,6 +123,7 @@ const writeSchemas = {
   UpdateTaskInput,
   CreateRepositoryLinkInput,
   CreatePullRequestLinkInput,
+  CreateConnectedPullRequestLinkInput,
   UpdateRepositoryLinkInput,
   UpdatePullRequestLinkInput,
   RemoveManualLinkInput,
@@ -648,6 +650,33 @@ export function buildOpenApiDocument() {
       },
       ...manualLinkPaths("RepositoryLink"),
       ...manualLinkPaths("PullRequestLink"),
+      "/api/v1/workspaces/{id}/projects/{projectId}/tasks/{taskId}/pull-request-links/from-github":
+        {
+          post: {
+            operationId: "createConnectedPullRequestLink",
+            summary: "Verify and link an open pull request from the connected repository.",
+            security: SESSION_SECURITY,
+            parameters: [
+              workspaceIdParameter,
+              projectIdParameter,
+              taskIdParameter,
+              originParameter,
+            ],
+            requestBody: writeBody("CreateConnectedPullRequestLinkInput"),
+            responses: {
+              "201": successResponse(
+                "The new link or the current link on replay.",
+                "ManualLinkEnvelope",
+              ),
+              "409": errorResponse(
+                "The link or connection conflicts, or the pull request is unavailable.",
+              ),
+              "503": errorResponse("GitHub is temporarily unavailable."),
+              ...TASK_ERRORS,
+            },
+          },
+        },
+
       "/api/v1/workspaces/{id}/projects/{projectId}/time-entries": {
         get: {
           operationId: "listTimeEntries",

@@ -4,6 +4,9 @@ import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import { GET as getPullRequests } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/github-repository/pull-requests/route";
 import * as github from "@/app/api/v1/workspaces/[id]/projects/[projectId]/github-repository/route";
 import { PATCH as patchProject } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/route";
+import { POST as saveManualPullRequestLink } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/tasks/[taskId]/pull-request-links/route";
+import { POST as savePullRequestLink } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/tasks/[taskId]/pull-request-links/from-github/route";
+import { DELETE as removePullRequestLink } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/tasks/[taskId]/pull-request-links/[linkId]/route";
 import { POST as issueTerminalToken } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/terminal-tokens/route";
 import { getDb } from "@/lib/db";
 import { apiRequest } from "../setup/api-request";
@@ -118,7 +121,10 @@ const pull = {
   body: token,
 };
 
-function mockPullRequests(response: (url: URL) => Response | Promise<Response>) {
+function mockPullRequests(
+  response: (url: URL) => Response | Promise<Response>,
+  selection?: () => Response | Promise<Response>,
+) {
   const permissions = { metadata: "read", pull_requests: "read" };
   const metadataFetch = mockGitHub({
     installation: () => Response.json({ ...installation, permissions }),
@@ -136,6 +142,12 @@ function mockPullRequests(response: (url: URL) => Response | Promise<Response>) 
       expect(parsed.searchParams.get("per_page")).toBe("20");
       expect(parsed.searchParams.get("state")).toBe("open");
       return response(parsed);
+    }
+    if (parsed.pathname === "/repos/TestOwner/TestRepo/pulls/31" && selection) {
+      expect(parsed.origin).toBe("https://api.github.com");
+      expect(init?.redirect).toBe("error");
+      expect(init?.method).toBe("GET");
+      return selection();
     }
     return metadataFetch(url, init);
   });
@@ -519,4 +531,289 @@ it("discards a late access check after disconnect and reconnect", async () => {
     url: "https://github.com/TestOwner/NewResult",
     revision: 3,
   });
+});
+
+async function taskTarget(target: Target) {
+  const task = await db.task.create({
+    data: {
+      workspaceId: target.id,
+      projectId: target.projectId,
+      title: "Synthetic picker task",
+      type: "FEATURE",
+      creationKey: randomUUID(),
+    },
+  });
+  return { ...target, taskId: task.id };
+}
+
+type TaskTarget = Awaited<ReturnType<typeof taskTarget>>;
+function linkPath({ id, projectId, taskId }: TaskTarget) {
+  return `/workspaces/${id}/projects/${projectId}/tasks/${taskId}/pull-request-links`;
+}
+function saveSelection(target: TaskTarget, body: object, extraHeaders = {}) {
+  return apiRequest(savePullRequestLink, `${linkPath(target)}/from-github`, {
+    method: "POST",
+    body: JSON.stringify(body),
+    headers: { ...headers, ...extraHeaders },
+    cookie: target.cookie || undefined,
+    params: target,
+  });
+}
+function mockSelection(selection: () => Response | Promise<Response> = () => Response.json(pull)) {
+  return mockPullRequests(() => {
+    throw new Error("Unrequested PR list");
+  }, selection);
+}
+function selection() {
+  return { number: pull.number, connectionRevision: 1, creationKey: randomUUID() };
+}
+
+it("saves the verified canonical URL and resolves exact receipts offline, including tombstones", async () => {
+  const target = await taskTarget(await owner());
+  configureGitHubPilot(target.id);
+  mockGitHub();
+  await connect(target);
+
+  const provider = mockSelection();
+  const input = selection();
+  const concurrent = await Promise.all([
+    saveSelection(target, input),
+    saveSelection(target, input),
+  ]);
+  const [saved, duplicate] = await Promise.all(concurrent.map((r) => data(r, 201)));
+  expect(saved).toEqual(duplicate);
+  expect(saved.url).toBe("https://github.com/testowner/testrepo/pull/31");
+  expect(saved.label).toBeNull();
+  const issuance = provider.mock.calls.find(([url]) => url.endsWith("/access_tokens"));
+  expect(JSON.parse(String(issuance?.[1]?.body))).toEqual({
+    repository_ids: [44],
+    permissions: { metadata: "read", pull_requests: "read" },
+  });
+  await listError(
+    await saveSelection(target, { ...input, creationKey: randomUUID() }),
+    409,
+    "CONFLICT",
+    "link_duplicate",
+  );
+  expect((await post(target, "disconnect", 1)).status).toBe(200);
+  vi.stubEnv("GITHUB_PILOT_PRIVATE_KEY", "");
+  const offline = mockGitHub();
+  expect(await data(await saveSelection(target, input), 201)).toEqual(saved);
+  await listError(
+    await saveSelection(target, { ...input, number: 32 }),
+    409,
+    "CONFLICT",
+    "link_creation_key_reused",
+  );
+
+  const other = await owner("second@example.com");
+  await listError(
+    await saveSelection({ ...target, cookie: other.cookie }, input),
+    404,
+    "WORKSPACE_NOT_FOUND",
+  );
+  const removed = await apiRequest(removePullRequestLink, `${linkPath(target)}/${saved.id}`, {
+    method: "DELETE",
+    headers,
+    cookie: target.cookie,
+    params: { ...target, linkId: saved.id },
+    body: JSON.stringify({ revision: saved.revision }),
+  });
+  expect(removed.status).toBe(200);
+  await listError(await saveSelection(target, input), 409, "CONFLICT", "link_create_removed");
+  expect(offline).not.toHaveBeenCalled();
+  expect(
+    await db.taskPullRequestLink.count({ where: { taskId: target.taskId, removedAt: null } }),
+  ).toBe(0);
+});
+
+it("checks session, Origin, task scope and PR identity before saving", async () => {
+  const target = await taskTarget(await owner());
+  const other = await taskTarget({ ...target, projectId: (await createProject(target.id)).id });
+  configureGitHubPilot(target.id);
+  mockGitHub();
+  await connect(target);
+  const offline = mockGitHub();
+  await listError(
+    await saveSelection({ ...target, cookie: "" }, selection()),
+    401,
+    "UNAUTHENTICATED",
+  );
+  expect(
+    (await saveSelection(target, selection(), { origin: "https://invalid.example" })).status,
+  ).toBe(403);
+  await listError(
+    await saveSelection({ ...target, taskId: other.taskId }, selection()),
+    404,
+    "NOT_FOUND",
+  );
+  await listError(
+    await saveSelection(target, { ...selection(), connectionRevision: 0 }),
+    409,
+    "CONFLICT",
+    "github_revision",
+  );
+  expect(offline).not.toHaveBeenCalled();
+
+  for (const invalid of [
+    { ...pull, number: 32 },
+    { ...pull, base: { repo: { id: 45 } } },
+    { ...pull, html_url: "https://example.invalid/pull/31" },
+    { ...pull, html_url: `${pull.html_url}?query=1` },
+  ]) {
+    mockSelection(() => Response.json(invalid));
+    await listError(await saveSelection(target, selection()), 503, "SERVICE_UNAVAILABLE");
+  }
+  mockSelection(() => Response.json({ ...pull, state: "closed" }));
+  await listError(
+    await saveSelection(target, selection()),
+    409,
+    "CONFLICT",
+    "github_pr_unavailable",
+  );
+  mockSelection(() => new Response(null, { status: 404 }));
+  await listError(
+    await saveSelection(target, selection()),
+    409,
+    "CONFLICT",
+    "github_pr_unavailable",
+  );
+  mockSelection(() => new Response(null, { status: 503 }));
+  await listError(await saveSelection(target, selection()), 503, "SERVICE_UNAVAILABLE");
+  mockGitHub();
+  await listError(
+    await saveSelection(target, selection()),
+    409,
+    "CONFLICT",
+    "github_pr_permission",
+  );
+  expect(await db.taskPullRequestLink.count({ where: { taskId: target.taskId } })).toBe(0);
+});
+
+it.each(["disconnect", "archive", "check"] as const)(
+  "rejects a selection when %s wins during provider verification",
+  async (change) => {
+    const target = await taskTarget(await owner());
+    configureGitHubPilot(target.id);
+    mockGitHub();
+    await connect(target);
+    let signalStarted!: () => void;
+    let release!: () => void;
+    const started = new Promise<void>((resolve) => {
+      signalStarted = resolve;
+    });
+    const waiting = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    mockSelection(async () => {
+      signalStarted();
+      await waiting;
+      return Response.json(pull);
+    });
+    const mutation = saveSelection(target, selection());
+    try {
+      await started;
+      mockGitHub();
+      const response = change === "archive" ? await archive(target) : await post(target, change, 1);
+      expect(response.status).toBe(200);
+    } finally {
+      // The verification request may still need its token cleanup after the competing write.
+      release();
+    }
+    await listError(
+      await mutation,
+      409,
+      "CONFLICT",
+      change === "archive"
+        ? "github_archived"
+        : change === "disconnect"
+          ? "github_connection_changed"
+          : "github_revision",
+    );
+    expect(await db.taskPullRequestLink.count({ where: { taskId: target.taskId } })).toBe(0);
+  },
+);
+
+it("shares the manual duplicate rule and task link limit without changing existing links", async () => {
+  const target = await taskTarget(await owner());
+  configureGitHubPilot(target.id);
+  mockGitHub();
+  await connect(target);
+
+  const manualRequest = (body: object) =>
+    apiRequest(saveManualPullRequestLink, linkPath(target), {
+      method: "POST",
+      headers,
+      cookie: target.cookie,
+      params: target,
+      body: JSON.stringify(body),
+    });
+  const invalid = await manualRequest({ url: 42, creationKey: randomUUID() });
+  expect(invalid.status).toBe(400);
+  const { error } = ErrorResponse.parse(await invalid.json());
+  expect(error.details).toEqual([{ path: ["url"], code: "invalid_type" }]);
+  const manual = await data(
+    await manualRequest({
+      url: pull.html_url,
+      label: "Existing link",
+      creationKey: randomUUID(),
+    }),
+    201,
+  );
+  mockSelection();
+  await listError(await saveSelection(target, selection()), 409, "CONFLICT", "link_duplicate");
+  expect((await db.taskPullRequestLink.findUniqueOrThrow({ where: { id: manual.id } })).label).toBe(
+    "Existing link",
+  );
+
+  const other = await taskTarget(target);
+  await db.taskPullRequestLink.createMany({
+    data: Array.from({ length: 20 }, (_, i) => ({
+      taskId: other.taskId,
+      projectId: other.projectId,
+      workspaceId: other.id,
+      url: `https://github.com/testowner/testrepo/pull/${i + 1}`,
+      creationKey: randomUUID(),
+      creationFingerprint: "a".repeat(64),
+    })),
+  });
+  await listError(await saveSelection(other, selection()), 409, "CONFLICT", "link_limit");
+  expect(await db.taskPullRequestLink.count({ where: { taskId: other.taskId } })).toBe(20);
+});
+
+it("returns a newly committed receipt even if a concurrent exact retry cannot verify the PR", async () => {
+  const target = await taskTarget(await owner());
+  configureGitHubPilot(target.id);
+  mockGitHub();
+  await connect(target);
+
+  let signalStarted!: () => void;
+  let release!: () => void;
+  const started = new Promise<void>((resolve) => {
+    signalStarted = resolve;
+  });
+  const waiting = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let calls = 0;
+  mockSelection(async () => {
+    calls += 1;
+    if (calls === 1) {
+      signalStarted();
+      await waiting;
+      return new Response(null, { status: 503 });
+    }
+    return Response.json(pull);
+  });
+  const input = selection();
+  const slow = saveSelection(target, input);
+  let saved: unknown;
+  try {
+    await started;
+    saved = await data(await saveSelection(target, input), 201);
+  } finally {
+    release();
+  }
+  expect(await data(await slow, 201)).toEqual(saved);
+  expect(await db.taskPullRequestLink.count({ where: { taskId: target.taskId } })).toBe(1);
 });

@@ -41,6 +41,15 @@ export const CreatePullRequestLinkInput = z.strictObject({
 });
 export type CreatePullRequestLinkInput = z.infer<typeof CreatePullRequestLinkInput>;
 
+export const CreateConnectedPullRequestLinkInput = z.strictObject({
+  number: z.int().positive(),
+  connectionRevision: z.int().min(0).max(2147483647),
+  creationKey,
+});
+export type CreateConnectedPullRequestLinkInput = z.infer<
+  typeof CreateConnectedPullRequestLinkInput
+>;
+
 export const UpdateRepositoryLinkInput = z.strictObject({
   url: RepositoryLinkUrl,
   label,

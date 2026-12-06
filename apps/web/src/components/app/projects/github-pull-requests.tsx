@@ -1,11 +1,11 @@
 "use client";
 
-import type { GitHubPullRequestPage } from "@devws/contracts";
+import type { GitHubPullRequestItem, GitHubPullRequestPage } from "@devws/contracts";
 import {
   GITHUB_PULL_REQUEST_MAX_PAGE,
   githubPullRequestUrl,
 } from "@devws/contracts/github-repository-values";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { readIssueCode } from "@/components/app/resource-mutation";
 import { Button } from "@/components/ui/button";
 
@@ -63,7 +63,20 @@ function isPage(value: unknown): value is GitHubPullRequestPage {
   );
 }
 
-export function GitHubPullRequests({ apiPath, revision }: { apiPath: string; revision: number }) {
+export function GitHubPullRequests({
+  apiPath,
+  revision,
+  picker,
+}: {
+  apiPath: string;
+  revision: number;
+  picker?: {
+    disabled: boolean;
+    savedUrls: Set<string>;
+    onSelect: (number: GitHubPullRequestItem["number"]) => void;
+  };
+}) {
+  const headingId = useId();
   const [list, setList] = useState<ListState | null>(null);
   const request = useRef<AbortController | null>(null);
   const pending = list?.status === "loading";
@@ -105,18 +118,22 @@ export function GitHubPullRequests({ apiPath, revision }: { apiPath: string; rev
   }
 
   return (
-    <section aria-labelledby="github-open-pull-requests" className="grid gap-2">
-      <h3 id="github-open-pull-requests" className="text-sm font-semibold">
+    <section aria-labelledby={headingId} className="grid gap-2">
+      <h3 id={headingId} className="text-sm font-semibold">
         Open pull requests
       </h3>
       <div>
         <Button
           variant="outline"
-          aria-disabled={pending}
+          aria-disabled={pending || picker?.disabled}
           className="aria-disabled:opacity-50"
-          onClick={() => void load(list?.status === "error" ? page : 1)}
+          onClick={() => !picker?.disabled && void load(list?.status === "error" ? page : 1)}
         >
-          {list?.status === "error" ? "Retry loading pull requests" : "Load pull requests"}
+          {list?.status === "error"
+            ? "Retry loading pull requests"
+            : picker
+              ? "Link an open pull request"
+              : "Load pull requests"}
         </Button>
       </div>
       <p role="status" className="text-sm">
@@ -148,6 +165,19 @@ export function GitHubPullRequests({ apiPath, revision }: { apiPath: string; rev
                 #{item.number} <bdi>{item.title}</bdi>
               </a>
               {item.draft && <span className="text-muted-foreground">Draft</span>}
+              {picker &&
+                (picker.savedUrls.has(item.url.toLowerCase()) ? (
+                  <span>Already linked</span>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={picker.disabled}
+                    onClick={() => picker.onSelect(item.number)}
+                  >
+                    Link PR #{item.number}
+                  </Button>
+                ))}
             </li>
           ))}
         </ul>
@@ -156,17 +186,17 @@ export function GitHubPullRequests({ apiPath, revision }: { apiPath: string; rev
         <nav aria-label="Pull request pages" className="flex flex-wrap gap-2">
           <Button
             variant="outline"
-            aria-disabled={!canGoBack}
+            aria-disabled={!canGoBack || picker?.disabled}
             className="aria-disabled:opacity-50"
-            onClick={() => canGoBack && void load(page - 1)}
+            onClick={() => canGoBack && !picker?.disabled && void load(page - 1)}
           >
             Previous
           </Button>
           <Button
             variant="outline"
-            aria-disabled={!canGoNext}
+            aria-disabled={!canGoNext || picker?.disabled}
             className="aria-disabled:opacity-50"
-            onClick={() => canGoNext && void load(page + 1)}
+            onClick={() => canGoNext && !picker?.disabled && void load(page + 1)}
           >
             Next
           </Button>
