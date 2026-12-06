@@ -1,7 +1,11 @@
 import { generateKeyPairSync, sign, verify as verifySignature } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runWithRequestContext } from "@/lib/request-context";
-import { getGitHubPilot, verifyGitHubRepository } from "@/modules/github-repositories/provider";
+import {
+  getGitHubPilot,
+  listGitHubPullRequests,
+  verifyGitHubRepository,
+} from "@/modules/github-repositories/provider";
 import {
   configureGitHubPilot,
   installation,
@@ -381,5 +385,242 @@ describe("GitHub pilot provider", () => {
       },
     });
     expect(await verify()).toEqual({ status: "temporary_failure" });
+  });
+});
+
+describe("GitHub pilot pull-request listing", () => {
+  const permissions = { metadata: "read", pull_requests: "read" };
+  const openPullRequest = {
+    number: 7,
+    title: "<script>unsafeMarkup()</script>",
+    state: "open",
+    draft: true,
+    base: { repo: { id: 44 } },
+    html_url: "https://evil.example/ignored",
+    body: "synthetic-pr-body-never-return-this",
+  };
+  const next = '<https://api.github.com/repositories/44/pulls?per_page=20&page=2>; rel="next"';
+
+  function mockPullRequests(
+    listResponse = () => Response.json([openPullRequest], { headers: { link: next } }),
+    overrides: Parameters<typeof mockGitHub>[0] = {},
+  ) {
+    const fetchRepository = mockGitHub({
+      installation: () => Response.json({ ...installation, permissions }),
+      issue: () =>
+        Response.json(
+          { token, expires_at: new Date(Date.now() + 60_000).toISOString(), permissions },
+          { status: 201 },
+        ),
+      ...overrides,
+    });
+    const fetch = vi.fn(async (url: string, init?: RequestInit) =>
+      new URL(url).pathname.endsWith("/pulls") ? listResponse() : fetchRepository(url, init),
+    );
+    vi.stubGlobal("fetch", fetch);
+    return fetch;
+  }
+
+  function list(page = 1) {
+    configureGitHubPilot(workspaceId);
+    return listGitHubPullRequests(getGitHubPilot(workspaceId)!, page);
+  }
+
+  it("keeps repository verification tokens Metadata-only with PR permission installed", async () => {
+    const fetch = mockPullRequests(undefined, {
+      issue: () =>
+        Response.json(
+          {
+            token,
+            expires_at: new Date(Date.now() + 60_000).toISOString(),
+            permissions: { metadata: "read" },
+          },
+          { status: 201 },
+        ),
+    });
+    expect(await verify()).toEqual({
+      status: "verified",
+      name: "TestOwner/TestRepo",
+      url: repositoryUrl,
+    });
+    expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toEqual({
+      repository_ids: [44],
+      permissions: { metadata: "read" },
+    });
+    expect(fetch).toHaveBeenCalledTimes(4);
+  });
+
+  it("mints PR read access only for the verified repository and returns bounded fields", async () => {
+    const fetch = mockPullRequests();
+    expect(await list()).toEqual({
+      status: "listed",
+      items: [
+        { number: 7, title: openPullRequest.title, draft: true, url: `${repositoryUrl}/pull/7` },
+      ],
+      hasNext: true,
+    });
+    expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toEqual({
+      repository_ids: [44],
+      permissions,
+    });
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      "https://api.github.com/app/installations/22",
+      "https://api.github.com/app/installations/22/access_tokens",
+      "https://api.github.com/installation/repositories?per_page=2",
+      "https://api.github.com/repos/TestOwner/TestRepo/pulls?state=open&sort=created&direction=desc&per_page=20&page=1",
+      "https://api.github.com/installation/token",
+    ]);
+    expect(fetch.mock.calls[3]?.[1]).toMatchObject({
+      method: "GET",
+      redirect: "error",
+      credentials: "omit",
+      cache: "no-store",
+      signal: expect.any(AbortSignal),
+      headers: expect.objectContaining({ authorization: `Bearer ${token}` }),
+    });
+  });
+
+  it("builds links and the list request from a freshly verified repository rename", async () => {
+    const fetch = mockPullRequests(
+      () => Response.json([{ ...openPullRequest, draft: undefined }]),
+      {
+        repositories: () =>
+          Response.json({ total_count: 1, repositories: [repository("TestOwner/Renamed")] }),
+      },
+    );
+    expect(await list()).toEqual({
+      status: "listed",
+      items: [
+        {
+          number: 7,
+          title: openPullRequest.title,
+          draft: false,
+          url: "https://github.com/TestOwner/Renamed/pull/7",
+        },
+      ],
+      hasNext: false,
+    });
+    expect(new URL(fetch.mock.calls[3]![0]).pathname).toBe("/repos/TestOwner/Renamed/pulls");
+  });
+
+  it("returns an explicit missing permission before minting a token", async () => {
+    const fetch = mockGitHub();
+    expect(await list()).toEqual({ status: "permission_missing" });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { metadata: "read", pull_requests: "write" },
+    { metadata: "read", pull_requests: "read", contents: "read" },
+  ])("rejects broader installation permissions %j", async (granted) => {
+    const fetch = mockPullRequests(undefined, {
+      installation: () => Response.json({ ...installation, permissions: granted }),
+    });
+    expect(await list()).toEqual({ status: "access_lost" });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([{ metadata: "read" }, { ...permissions, contents: "read" }])(
+    "rejects a token with unexpected permissions %j and revokes it",
+    async (issued) => {
+      const fetch = mockPullRequests(undefined, {
+        issue: () =>
+          Response.json(
+            { token, expires_at: new Date(Date.now() + 60_000).toISOString(), permissions: issued },
+            { status: 201 },
+          ),
+      });
+      expect(await list()).toEqual({ status: "access_lost" });
+      expect(fetch).toHaveBeenCalledTimes(3);
+      expect(fetch.mock.calls.at(-1)?.[1]?.method).toBe("DELETE");
+    },
+  );
+
+  it("returns an empty later page without a next page", async () => {
+    const fetch = mockPullRequests(() => Response.json([]));
+    expect(await list(2)).toEqual({ status: "listed", items: [], hasNext: false });
+    expect(new URL(fetch.mock.calls[3]![0]).searchParams.get("page")).toBe("2");
+  });
+
+  it.each([
+    '<https://evil.example/repositories/44/pulls?per_page=20&page=2>; rel="next"',
+    '<https://user@api.github.com/repositories/44/pulls?page=2>; rel="next"',
+    '<https://api.github.com/repositories/45/pulls?page=2>; rel="next"',
+    '<https://api.github.com/repositories/44/pulls?page=3>; rel="next"',
+    '<https://api.github.com/repositories/44/pulls?page=2&page=3>; rel="next"',
+    '<https://api.github.com/repos/TestOwner/TestRepo/pulls?state=all&page=2>; rel="next"',
+    '<https://api.github.com/repos/TestOwner/TestRepo/pulls?page=2&extra=unsafe>; rel="next"',
+  ])("ignores an invalid next-page link", async (link) => {
+    const fetch = mockPullRequests(() => Response.json([openPullRequest], { headers: { link } }));
+    expect(await list()).toMatchObject({ status: "listed", hasNext: false });
+    expect(fetch).toHaveBeenCalledTimes(5);
+  });
+
+  it("does not offer a page beyond the limit", async () => {
+    const link = '<https://api.github.com/repositories/44/pulls?page=51>; rel="next"';
+    const fetch = mockPullRequests(() => Response.json([openPullRequest], { headers: { link } }));
+    expect(await list(50)).toMatchObject({ status: "listed", hasNext: false });
+    fetch.mockClear();
+    expect(await list(51)).toEqual({ status: "temporary_failure" });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each(
+    [
+      [{ ...openPullRequest, base: { repo: { id: 45 } } }],
+      [{ ...openPullRequest, title: "x".repeat(257) }],
+      [{ ...openPullRequest, state: "closed" }],
+      [openPullRequest, openPullRequest],
+      Array.from({ length: 21 }, (_, index) => ({ ...openPullRequest, number: index + 1 })),
+    ].map((rows) => ({ rows })),
+  )("rejects malformed, oversized or wrong-repository result sets", async ({ rows }) => {
+    const fetch = mockPullRequests(() => Response.json(rows));
+    expect(await list()).toEqual({ status: "temporary_failure" });
+    expect(fetch.mock.calls.at(-1)?.[1]?.method).toBe("DELETE");
+  });
+
+  it.each([301, 401, 403, 404, 429, 503])(
+    "treats a list response with status %s as temporary",
+    async (status) => {
+      mockPullRequests(() => new Response(token, { status }));
+      expect(await list()).toEqual({ status: "temporary_failure" });
+    },
+  );
+
+  it("separates a confirmed installation loss from a failed list", async () => {
+    const fetch = mockPullRequests(undefined, {
+      installation: () => new Response(null, { status: 404 }),
+    });
+    expect(await list()).toEqual({ status: "access_lost" });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("bounds the provider body, logs no raw provider data, and revokes after a transport failure", async () => {
+    const logs: string[] = [];
+    vi.spyOn(process.stdout, "write").mockImplementation((line) => {
+      logs.push(String(line));
+      return true;
+    });
+    mockPullRequests(() =>
+      Response.json([{ ...openPullRequest, body: "x".repeat(2 * 1024 * 1024) }]),
+    );
+    expect(await list()).toEqual({ status: "temporary_failure" });
+    const fetch = mockPullRequests(() => {
+      throw new DOMException(`Timed out with credential ${token}`, "TimeoutError");
+    });
+    expect(await list()).toEqual({ status: "temporary_failure" });
+    expect(fetch.mock.calls.at(-1)?.[1]?.method).toBe("DELETE");
+    mockPullRequests(undefined, { cleanup: () => new Response(token, { status: 503 }) });
+    expect(await list()).toMatchObject({ status: "listed" });
+    const entries = logs.map((line) => JSON.parse(line));
+    expect(entries).toMatchObject([
+      { stage: "pull_request_validation", outcome: "invalid_response", httpStatus: 200 },
+      { stage: "pull_request_lookup", outcome: "request_error" },
+      { stage: "token_cleanup", outcome: "unexpected_http_status", httpStatus: 503 },
+    ]);
+    expect(logs.join("")).not.toContain(token);
+    expect(logs.join("")).not.toContain(openPullRequest.body);
+    expect(logs.join("")).not.toContain(openPullRequest.title);
+    expect(logs.join("")).not.toContain(repositoryUrl);
   });
 });

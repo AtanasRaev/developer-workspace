@@ -123,6 +123,14 @@ Use `/api/v1/workspaces/{id}/projects/{projectId}/github-repository` with a brow
 
 Refer to [GitHub repository pilot](github-repository-pilot.md) for configuration and recovery.
 
+### Open GitHub pull requests (Implemented, v0.3)
+
+Use `GET /api/v1/workspaces/{id}/projects/{projectId}/github-repository/pull-requests` with a browser session for the Personal workspace owner. Send the current connection `revision` and an optional `page` from 1 to 50. The default page is 1. This route requires an active project with a verified connection that matches the server configuration.
+
+- A `200` response contains `data.items` and `data.hasNext`. Each item has `number`, `title`, `draft`, and `url`. There are up to 20 open pull requests per page, newest first. The list can change between requests.
+- A `409 CONFLICT` response covers changes to the project or connection, unavailable repository access, and missing Pull requests read permission. A `503 SERVICE_UNAVAILABLE` response indicates a temporary GitHub failure.
+- A list request does not change the saved connection or manual links. The response has `Cache-Control: no-store`.
+
 ## Manual time entry routes (Implemented, v0.1 third slice)
 
 Each route starts with `/api/v1/workspaces/{id}/projects/{projectId}/time-entries`. Access requires the owner of the Personal workspace to have `OWNER` membership. The owner can read entries in archived projects. Only active projects permit writes.

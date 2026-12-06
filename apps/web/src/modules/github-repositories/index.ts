@@ -4,6 +4,8 @@ import {
   GitHubRepositoryName,
   githubRepositoryUrl,
   ProjectIdParams,
+  type GitHubPullRequestPage,
+  type GitHubPullRequestQuery,
   type GitHubRepositoryResult,
   type GitHubRepositoryState,
   type GitHubRepositoryWrite,
@@ -13,7 +15,7 @@ import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
 import { isUniqueViolation } from "@/lib/prisma-errors";
 import { requirePersonalWorkspaceOwner, type Principal } from "@/modules/workspaces/authorization";
-import { getGitHubPilot, verifyGitHubRepository } from "./provider";
+import { getGitHubPilot, listGitHubPullRequests, verifyGitHubRepository } from "./provider";
 
 type Scope = { workspaceId: string; projectId: string };
 type ProjectState = { archivedAt: Date | null };
@@ -109,6 +111,61 @@ function requireBinding(pilot: Pilot | null, slot: Slot | null): Pilot {
     throw conflict("github_binding_unavailable");
   }
   return pilot;
+}
+
+async function authorizePullRequestListing(
+  principal: Principal,
+  workspaceId: string,
+  projectId: string,
+  revision: number,
+): Promise<Pilot> {
+  const context = await readContext(principal, workspaceId, projectId);
+  const { project, slot } = context;
+  if (project.archivedAt !== null) throw conflict("github_archived");
+  if (!slot?.binding) throw conflict("github_connection_changed");
+  if (slot.revision !== revision) throw conflict("github_revision");
+  const pilot = requireBinding(
+    getGitHubPilot(context.workspaceId, { diagnoseMissingKey: true }),
+    slot,
+  );
+  if (slot.repositoryId !== String(pilot.binding.repositoryId)) {
+    throw conflict("github_binding_unavailable");
+  }
+  if (slot.accessLost) throw conflict("github_pr_access_lost");
+  return pilot;
+}
+
+export async function readGitHubPullRequests(
+  principal: Principal,
+  workspaceId: string,
+  projectId: string,
+  query: GitHubPullRequestQuery,
+): Promise<GitHubPullRequestPage> {
+  const pilot = await authorizePullRequestListing(
+    principal,
+    workspaceId,
+    projectId,
+    query.revision,
+  );
+  const result = await listGitHubPullRequests(pilot, query.page);
+  // Recheck local authorization after the network request. Do not hold database locks during it.
+  const current = await authorizePullRequestListing(
+    principal,
+    workspaceId,
+    projectId,
+    query.revision,
+  );
+  if (current.fingerprint !== pilot.fingerprint) throw conflict("github_binding_unavailable");
+  switch (result.status) {
+    case "listed":
+      return { items: result.items, hasNext: result.hasNext };
+    case "permission_missing":
+      throw conflict("github_pr_permission");
+    case "access_lost":
+      throw conflict("github_pr_access_lost");
+    case "temporary_failure":
+      throw new ApiError("SERVICE_UNAVAILABLE");
+  }
 }
 
 function fingerprint(pilot: Pilot, projectId: string, revision: number, name: string) {

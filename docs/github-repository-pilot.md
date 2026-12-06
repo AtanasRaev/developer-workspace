@@ -25,6 +25,16 @@ The migration adds a project connection table, a composite foreign key, a unique
 
 If deployment fails after migration, identify the build that serves requests. Check the migration ledger, checksum, and new database objects with read-only checks. Keep the expanded schema when the migration finished and the checks agree. Stop if the ledger or database objects disagree. Use the normal review, Verify and deployment procedure to restore a compatible application. Refer to [Deployment](deployment.md). Do not reverse the migration to roll back the app.
 
+## Open pull requests (Implemented, v0.3)
+
+On an active project with a verified connection, select **Load pull requests** to read up to 20 open pull requests per page. The app does not load the list when you open the project. The list does not save pull requests or change manual task links. Use **Check access** to update the saved verification state.
+
+The existing pilot build accepts only **Metadata: read**. Deploy the build that supports the list before you change the installation permissions. This build accepts **Metadata: read** alone or with **Pull requests: read**. Repository verification tokens continue to use only Metadata read. List tokens add Pull requests read and use the same single repository.
+
+After separate approval for the permission change, grant **Pull requests: Read-only** on the existing private App. Approve the new permission on the existing installation. Keep its repository selection and webhook settings. Confirm repository verification still works, then load the pull requests. [GitHub permission approval](https://docs.github.com/en/apps/using-github-apps/approving-updated-permissions-for-a-github-app)
+
+Before a separately approved rollback to the Metadata-only pilot build, restore the installation to **Metadata: read** only. The list then becomes unavailable. The rollback does not require a database change.
+
 ## Verification diagnostics (Implemented in this branch)
 
 After an approved deployment of this patch, open **Logs** for **Nasko → devws-development** in the signed-in Vercel dashboard. Filter for the deployment and the time of the failed request. Search for `github.pilot_verification_failure` in the runtime log. Use `correlationId` to group the failure records from one verification attempt. The server generates this ID for the attempt. Read the `stage`, `outcome`, and `httpStatus` fields. The HTTP status is present only when the server received a valid status. [Vercel runtime logs](https://vercel.com/docs/logs/runtime)

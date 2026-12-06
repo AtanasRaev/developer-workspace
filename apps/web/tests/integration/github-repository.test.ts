@@ -1,12 +1,16 @@
 import { randomUUID } from "node:crypto";
+import { ErrorResponse } from "@devws/contracts";
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
+import { GET as getPullRequests } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/github-repository/pull-requests/route";
 import * as github from "@/app/api/v1/workspaces/[id]/projects/[projectId]/github-repository/route";
 import { PATCH as patchProject } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/route";
+import { POST as issueTerminalToken } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/terminal-tokens/route";
 import { getDb } from "@/lib/db";
 import { apiRequest } from "../setup/api-request";
 import { BASE_URL } from "../setup/auth-request";
 import {
   configureGitHubPilot,
+  installation,
   mockGitHub,
   repository,
   repositoryUrl,
@@ -63,6 +67,14 @@ function get(target: Target) {
     params: { id, projectId },
   });
 }
+function list(target: Target, query = "revision=1", extraHeaders = {}) {
+  const { id, projectId, cookie } = target;
+  return apiRequest(
+    getPullRequests,
+    `/workspaces/${id}/projects/${projectId}/github-repository/pull-requests?${query}`,
+    { cookie: cookie || undefined, headers: extraHeaders, params: { id, projectId } },
+  );
+}
 function archive(target: Target) {
   const { id, projectId, cookie } = target;
   return apiRequest(patchProject, `/workspaces/${id}/projects/${projectId}`, {
@@ -78,6 +90,16 @@ async function data(response: Response, status = 200) {
   expect(response.headers.get("cache-control")).toBe("no-store");
   return (await response.json()).data;
 }
+async function listError(response: Response, status: number, code: string, detail?: string) {
+  expect(response.status).toBe(status);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  const body: unknown = await response.json();
+  const { error } = ErrorResponse.parse(body);
+  expect(error.code).toBe(code);
+  expect(body).not.toHaveProperty("data");
+  if (detail) expect(error.details).toContainEqual({ path: [], code: detail });
+  expect(JSON.stringify(body)).not.toContain(token);
+}
 async function preview(target: Target, revision = 0) {
   return (await data(await post(target, "preview", revision))).preview;
 }
@@ -85,6 +107,147 @@ async function connect(target: Target, revision = 0) {
   const { confirmation } = await preview(target, revision);
   return data(await post(target, "connect", revision, { confirmation }));
 }
+
+const pull = {
+  number: 31,
+  title: "Synthetic draft pull request",
+  state: "open",
+  draft: true,
+  base: { repo: { id: 44 } },
+  html_url: `${repositoryUrl}/pull/31`,
+  body: token,
+};
+
+function mockPullRequests(response: (url: URL) => Response | Promise<Response>) {
+  const permissions = { metadata: "read", pull_requests: "read" };
+  const metadataFetch = mockGitHub({
+    installation: () => Response.json({ ...installation, permissions }),
+    issue: () =>
+      Response.json(
+        { token, expires_at: new Date(Date.now() + 3600000).toISOString(), permissions },
+        { status: 201 },
+      ),
+  });
+  const fetch = vi.fn((url: string, init?: RequestInit) => {
+    const parsed = new URL(url);
+    if (parsed.pathname === "/repos/TestOwner/TestRepo/pulls") {
+      expect(parsed.origin).toBe("https://api.github.com");
+      expect(init?.redirect).toBe("error");
+      expect(parsed.searchParams.get("per_page")).toBe("20");
+      expect(parsed.searchParams.get("state")).toBe("open");
+      return response(parsed);
+    }
+    return metadataFetch(url, init);
+  });
+  vi.stubGlobal("fetch", fetch);
+  return fetch;
+}
+
+it("rejects unauthorized or stale pull-request listings before GitHub", async () => {
+  const target = await owner();
+  const other = await owner("second@example.com");
+  configureGitHubPilot(target.id);
+  mockGitHub();
+  await connect(target);
+  const issued = await apiRequest(
+    issueTerminalToken,
+    `/workspaces/${target.id}/projects/${target.projectId}/terminal-tokens`,
+    { method: "POST", headers, cookie: target.cookie, params: target, body: "{}" },
+  );
+  const { token: terminalToken } = await data(issued, 201);
+  const bearer = { authorization: `Bearer ${terminalToken}` };
+  const fetch = mockGitHub();
+  await listError(await list({ ...target, cookie: "" }), 401, "UNAUTHENTICATED");
+  await listError(
+    await list({ ...target, cookie: "" }, "revision=1", bearer),
+    401,
+    "UNAUTHENTICATED",
+  );
+  await listError(
+    await list(target, "revision=1", bearer),
+    400,
+    "VALIDATION_ERROR",
+    "mixed_credentials",
+  );
+  await listError(await list({ ...target, cookie: other.cookie }), 404, "WORKSPACE_NOT_FOUND");
+  await listError(await list({ ...target, projectId: other.projectId }), 404, "NOT_FOUND");
+  for (const query of [
+    "page=1",
+    "revision=1&page=0",
+    "revision=1&page=51",
+    "revision=1&page=1&page=2",
+  ]) {
+    await listError(await list(target, query), 400, "VALIDATION_ERROR");
+  }
+  await listError(await list(target, "revision=0"), 409, "CONFLICT", "github_revision");
+  await listError(await list(other, "revision=0"), 409, "CONFLICT", "github_connection_changed");
+  configureGitHubPilot(target.id, { installationId: 55 });
+  await listError(await list(target), 409, "CONFLICT", "github_binding_unavailable");
+  configureGitHubPilot(target.id);
+  expect((await archive(target)).status).toBe(200);
+  await listError(await list(target), 409, "CONFLICT", "github_archived");
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("returns bounded pages, preserves the saved connection and manual PR link on errors", async () => {
+  const target = await owner();
+  configureGitHubPilot(target.id);
+  mockGitHub();
+  await connect(target);
+  const scope = { projectId: target.projectId, workspaceId: target.id };
+  const saved = await db.projectGitHubRepository.findUniqueOrThrow({
+    where: { workspaceId_projectId: scope },
+  });
+  const task = await db.task.create({
+    data: { ...scope, title: "Synthetic task", type: "FEATURE", creationKey: randomUUID() },
+  });
+  const manual = await db.taskPullRequestLink.create({
+    data: {
+      ...scope,
+      taskId: task.id,
+      url: pull.html_url,
+      label: "Manual reference",
+      creationKey: randomUUID(),
+      creationFingerprint: "a".repeat(64),
+    },
+  });
+  const pageItems = Array.from({ length: 20 }, (_, index) => {
+    const number = pull.number - index;
+    return { ...pull, number, html_url: `${repositoryUrl}/pull/${number}` };
+  });
+  mockPullRequests((url) => {
+    if (url.searchParams.get("page") === "1") {
+      url.searchParams.set("page", "2");
+      return Response.json(pageItems, { headers: { link: `<${url.href}>; rel="next"` } });
+    }
+    expect(url.searchParams.get("page")).toBe("2");
+    return Response.json([]);
+  });
+  expect(await data(await list(target))).toEqual({
+    items: pageItems.map(({ number, title, draft, html_url }) => ({
+      number,
+      title,
+      draft,
+      url: html_url,
+    })),
+    hasNext: true,
+  });
+  expect(await data(await list(target, "revision=1&page=2"))).toEqual({
+    items: [],
+    hasNext: false,
+  });
+
+  mockGitHub();
+  await listError(await list(target), 409, "CONFLICT", "github_pr_permission");
+  mockGitHub({ installation: () => new Response(token, { status: 404 }) });
+  await listError(await list(target), 409, "CONFLICT", "github_pr_access_lost");
+  mockPullRequests(() => new Response(token, { status: 503 }));
+  await listError(await list(target), 503, "SERVICE_UNAVAILABLE");
+  expect(
+    await db.projectGitHubRepository.findUnique({ where: { workspaceId_projectId: scope } }),
+  ).toEqual(saved);
+  expect(await db.taskPullRequestLink.findUnique({ where: { id: manual.id } })).toEqual(manual);
+});
 
 it("authorizes the browser owner and exact workspace/project before GitHub or slot writes", async () => {
   const primary = await owner();
@@ -224,6 +387,49 @@ function gate() {
   });
   return { wait, open };
 }
+
+it.each(["disconnect", "archive", "ownership loss"] as const)(
+  "discards a pull-request page in flight at %s",
+  async (change) => {
+    const target = await owner();
+    configureGitHubPilot(target.id);
+    mockGitHub();
+    await connect(target);
+    const entered = gate();
+    const resume = gate();
+    mockPullRequests(async () => {
+      entered.open();
+      await resume.wait;
+      return Response.json([pull]);
+    });
+
+    const pending = list(target);
+    try {
+      await Promise.race([
+        entered.wait,
+        pending.then((response) => {
+          throw new Error(
+            `The listing finished before its provider response was released (HTTP ${response.status}).`,
+          );
+        }),
+      ]);
+      if (change === "disconnect") expect((await post(target, "disconnect", 1)).status).toBe(200);
+      if (change === "archive") expect((await archive(target)).status).toBe(200);
+      if (change === "ownership loss") {
+        await db.workspaceMember.delete({
+          where: { workspaceId_userId: { workspaceId: target.id, userId: target.userId } },
+        });
+      }
+    } finally {
+      resume.open();
+    }
+    await listError(
+      await pending,
+      change === "ownership loss" ? 404 : 409,
+      change === "ownership loss" ? "WORKSPACE_NOT_FOUND" : "CONFLICT",
+    );
+  },
+);
 
 it.each(["disconnect", "archive", "ownership loss"] as const)(
   "rejects a connect result already in flight at %s",

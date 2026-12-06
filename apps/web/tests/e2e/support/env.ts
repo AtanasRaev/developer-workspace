@@ -31,6 +31,10 @@ export const E2E_USERS = {
   earnings: { email: "e2e-earnings@example.com", name: "E2E Earnings Owner" },
   monthlyDashboard: { email: "e2e-monthly@example.com", name: "E2E Monthly Dashboard Owner" },
   githubRepository: { email: "e2e-github-repository@example.com", name: "E2E GitHub Owner" },
+  githubPullRequests: {
+    email: "e2e-github-pull-requests@example.com",
+    name: "E2E GitHub Pull Request Owner",
+  },
   manualLinks: { email: "e2e-manual-links@example.com", name: "E2E Manual Links Owner" },
   manualLinksRetry: {
     email: "e2e-manual-links-retry@example.com",
@@ -46,6 +50,15 @@ export const E2E_PASSWORD = "e2e-only-password-not-a-secret-0001";
 
 /** A synthetic secret for the E2E server only. It is not a secret. */
 const E2E_AUTH_SECRET = "e2e-only-secret-not-for-production-use-0001";
+
+export const E2E_GITHUB_BINDING = {
+  workspaceId: "00000000-0000-4000-8000-000000000044",
+  appId: 11,
+  installationId: 22,
+  accountId: 33,
+  accountType: "User",
+  repositoryId: 44,
+};
 
 const ENV_FILE = join(import.meta.dirname, "..", "..", "..", ".env");
 
@@ -97,6 +110,9 @@ export function serverEnv(databaseUrl: string = testDatabaseUrl()): Record<strin
       .join(","),
     // The default. All clients share one rate-limit counter for each path.
     AUTH_TRUSTED_PROXY: "none",
+    GITHUB_PILOT_BINDING: JSON.stringify(E2E_GITHUB_BINDING),
+    // The browser test intercepts the listing API. An unparseable key prevents any real calls.
+    GITHUB_PILOT_PRIVATE_KEY: "e2e-unparseable-key-for-browser-tests",
   };
 }
 

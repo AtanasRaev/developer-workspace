@@ -1,5 +1,10 @@
 import { z } from "zod";
-import { isGitHubRepositoryName } from "./github-repository-values";
+import {
+  GITHUB_PULL_REQUEST_MAX_PAGE,
+  GITHUB_PULL_REQUEST_PAGE_SIZE,
+  githubPullRequestUrl,
+  isGitHubRepositoryName,
+} from "./github-repository-values";
 
 export const GitHubRepositoryName = z.string().max(140).refine(isGitHubRepositoryName);
 
@@ -29,3 +34,33 @@ export const GitHubRepositoryResult = z.object({
   preview: z.object({ name: GitHubRepositoryName, confirmation }).optional(),
 });
 export type GitHubRepositoryResult = z.infer<typeof GitHubRepositoryResult>;
+
+const queryInteger = z
+  .string()
+  .regex(/^(0|[1-9][0-9]{0,9})(?![\s\S])/)
+  .transform(Number);
+
+export const GitHubPullRequestQuery = z.strictObject({
+  revision: queryInteger.pipe(revision),
+  page: queryInteger.pipe(z.int().min(1).max(GITHUB_PULL_REQUEST_MAX_PAGE)).default(1),
+});
+export type GitHubPullRequestQuery = z.infer<typeof GitHubPullRequestQuery>;
+
+export const GitHubPullRequestItem = z
+  .object({
+    number: z.int().positive(),
+    title: z.string().min(1).max(256),
+    draft: z.boolean(),
+    url: z.string().max(181),
+  })
+  .refine(({ number, url }) => {
+    const name = url.split("/").slice(3, 5).join("/");
+    return githubPullRequestUrl(name, number) === url;
+  });
+export type GitHubPullRequestItem = z.infer<typeof GitHubPullRequestItem>;
+
+export const GitHubPullRequestPage = z.object({
+  items: GitHubPullRequestItem.array().max(GITHUB_PULL_REQUEST_PAGE_SIZE),
+  hasNext: z.boolean(),
+});
+export type GitHubPullRequestPage = z.infer<typeof GitHubPullRequestPage>;

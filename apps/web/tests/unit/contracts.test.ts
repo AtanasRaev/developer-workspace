@@ -2,6 +2,8 @@ import {
   ERROR_MESSAGES,
   ERROR_STATUS,
   ErrorCode,
+  GitHubPullRequestPage,
+  GitHubPullRequestQuery,
   ListWorkspacesQuery,
   WorkspaceIdParams,
   buildOpenApiDocument,
@@ -70,6 +72,31 @@ describe("WorkspaceIdParams", () => {
   });
 });
 
+describe("GitHub pull request listing", () => {
+  it("uses the first page by default and bounds the query", () => {
+    expect(GitHubPullRequestQuery.parse({ revision: "0" })).toEqual({ revision: 0, page: 1 });
+    expect(GitHubPullRequestQuery.parse({ revision: "2147483647", page: "50" })).toEqual({
+      revision: 2147483647,
+      page: 50,
+    });
+    for (const page of ["0", "51", "1e1", "01", "2\n"]) {
+      expect(GitHubPullRequestQuery.safeParse({ revision: "0", page }).success).toBe(false);
+    }
+    expect(GitHubPullRequestQuery.safeParse({ page: "1" }).success).toBe(false);
+    expect(GitHubPullRequestQuery.safeParse({ revision: "2147483648" }).success).toBe(false);
+  });
+
+  it("accepts only canonical GitHub links with the expected pull request number", () => {
+    const item = { number: 12, title: "<b>Plain text</b>", draft: true };
+    const parse = (url: string) =>
+      GitHubPullRequestPage.safeParse({ items: [{ ...item, url }], hasNext: false });
+    expect(parse("https://github.com/example/repo/pull/12").success).toBe(true);
+    expect(parse("https://github.com/example/repo/pull/13").success).toBe(false);
+    expect(parse("https://github.com@example.org/example/repo/pull/12").success).toBe(false);
+    expect(parse("https://github.com/example/repo/pull/12?extra=1").success).toBe(false);
+  });
+});
+
 function collectRefs(value: unknown, refs: string[] = []): string[] {
   if (Array.isArray(value)) {
     for (const item of value) collectRefs(item, refs);
@@ -89,6 +116,7 @@ describe("buildOpenApiDocument", () => {
     "/api/v1/workspaces/{id}/projects": ["get", "post"],
     "/api/v1/workspaces/{id}/projects/{projectId}": ["get", "patch"],
     "/api/v1/workspaces/{id}/projects/{projectId}/github-repository": ["get", "post"],
+    "/api/v1/workspaces/{id}/projects/{projectId}/github-repository/pull-requests": ["get"],
     "/api/v1/workspaces/{id}/projects/{projectId}/rates": ["get", "post"],
     "/api/v1/workspaces/{id}/projects/{projectId}/terminal-tokens": ["get", "post"],
     "/api/v1/workspaces/{id}/projects/{projectId}/terminal-tokens/{tokenId}": ["delete"],

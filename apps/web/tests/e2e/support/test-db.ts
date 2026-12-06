@@ -1,6 +1,7 @@
+import { createHash } from "node:crypto";
 import pg from "pg";
 import { assertConnectedToTestDatabase } from "../../../prisma/db-target-guard";
-import { E2E_USERS, testDatabaseUrl } from "./env";
+import { E2E_GITHUB_BINDING, E2E_USERS, testDatabaseUrl } from "./env";
 
 /**
  * Runs `fn` with a connection to the test database. The connection URL passed the guard, and the
@@ -131,18 +132,36 @@ export function addE2eUnreviewedEntry(): Promise<void> {
   });
 }
 
-/** Adds a synthetic saved connection to the GitHub pilot browser fixture. */
-export async function seedGitHubRepository(projectId: string): Promise<void> {
+/** Sets the ID of the synthetic owner's empty Personal workspace to the E2E binding. */
+export async function bindE2eGitHubPullRequestWorkspace(): Promise<void> {
+  await withTestDatabase(async (client) => {
+    const { rowCount } = await client.query(
+      `UPDATE "Workspace" AS w SET id = $1::uuid
+       FROM "User" AS u
+       WHERE w."ownerId" = u.id AND u.email = $2 AND w.type = 'PERSONAL'
+         AND NOT EXISTS (SELECT 1 FROM "Project" p WHERE p."workspaceId" = w.id)`,
+      [E2E_GITHUB_BINDING.workspaceId, E2E_USERS.githubPullRequests.email],
+    );
+    if (rowCount !== 1) throw new Error("Missing empty synthetic GitHub workspace");
+  });
+}
+
+/** Adds a synthetic saved connection to a GitHub pilot browser fixture. */
+export async function seedGitHubRepository(projectId: string, configured = false): Promise<void> {
+  const email = configured ? E2E_USERS.githubPullRequests.email : E2E_USERS.githubRepository.email;
+  const binding = configured
+    ? createHash("sha256").update(JSON.stringify(E2E_GITHUB_BINDING)).digest("hex")
+    : "a".repeat(64);
   await withTestDatabase(async (client) => {
     const { rowCount } = await client.query(
       `INSERT INTO "ProjectGitHubRepository"
          ("workspaceId", "projectId", "revision", "binding", "repositoryId", "name", "url", "verifiedAt")
-       SELECT p."workspaceId", p.id, 1, repeat('a', 64), '44', 'Synthetic/Repo',
+       SELECT p."workspaceId", p.id, 1, $3, '44', 'Synthetic/Repo',
          'https://github.com/Synthetic/Repo', now()
        FROM "Project" p JOIN "Workspace" w ON w.id = p."workspaceId"
        JOIN "User" u ON u.id = w."ownerId"
        WHERE p.id = $1::uuid AND u.email = $2`,
-      [projectId, E2E_USERS.githubRepository.email],
+      [projectId, email, binding],
     );
     if (rowCount !== 1) throw new Error("Missing synthetic GitHub project");
   });

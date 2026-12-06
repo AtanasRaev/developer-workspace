@@ -1,10 +1,12 @@
 import { z } from "zod";
 import { ErrorCode, ErrorResponse, IssueDetail } from "./errors";
 import {
+  GitHubPullRequestPage,
   GitHubRepositoryResult,
   GitHubRepositoryState,
   GitHubRepositoryWrite,
 } from "./github-repositories";
+import { GITHUB_PULL_REQUEST_MAX_PAGE } from "./github-repository-values";
 import {
   CreatePullRequestLinkInput,
   CreateRepositoryLinkInput,
@@ -92,6 +94,7 @@ const components = {
   TaskEnvelope: dataEnvelope(TaskItem),
   GitHubRepositoryStateEnvelope: dataEnvelope(GitHubRepositoryState),
   GitHubRepositoryResultEnvelope: dataEnvelope(GitHubRepositoryResult),
+  GitHubPullRequestPageEnvelope: dataEnvelope(GitHubPullRequestPage),
   ManualLinkItem,
   ManualLinkEnvelope: dataEnvelope(ManualLinkItem),
   ManualLinkListEnvelope: dataEnvelope(ManualLinkItem.array()),
@@ -599,6 +602,46 @@ export function buildOpenApiDocument() {
             ),
             "409": errorResponse("The repository or project connection cannot change."),
             "503": errorResponse("GitHub verification is temporarily unavailable."),
+            ...PROJECT_ERRORS,
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/projects/{projectId}/github-repository/pull-requests": {
+        get: {
+          operationId: "listGitHubPullRequests",
+          summary: "List open pull requests for the active project's verified GitHub repository.",
+          security: SESSION_SECURITY,
+          parameters: [
+            workspaceIdParameter,
+            projectIdParameter,
+            {
+              name: "revision",
+              in: "query",
+              required: true,
+              description: "The current GitHub repository connection revision.",
+              schema: { type: "integer", minimum: 0, maximum: 2147483647 },
+            },
+            {
+              name: "page",
+              in: "query",
+              required: false,
+              schema: {
+                type: "integer",
+                minimum: 1,
+                maximum: GITHUB_PULL_REQUEST_MAX_PAGE,
+                default: 1,
+              },
+            },
+          ],
+          responses: {
+            "200": successResponse(
+              "One page of open pull requests.",
+              "GitHubPullRequestPageEnvelope",
+            ),
+            "409": errorResponse(
+              "The connection, project, or GitHub permission does not permit listing.",
+            ),
+            "503": errorResponse("GitHub pull requests are temporarily unavailable."),
             ...PROJECT_ERRORS,
           },
         },

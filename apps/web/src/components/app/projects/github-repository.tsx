@@ -5,6 +5,7 @@ import { githubRepositoryUrl } from "@devws/contracts/github-repository-values";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
+import { GitHubPullRequests } from "./github-pull-requests";
 
 const utcTime = new Intl.DateTimeFormat("en", {
   dateStyle: "medium",
@@ -197,6 +198,9 @@ export function GitHubRepository({
           Disconnect removes this project connection. Remove the installation in GitHub to withdraw
           access there.
         </p>
+      )}
+      {state.canVerify && url && !busy && (
+        <GitHubPullRequests key={state.revision} apiPath={apiPath} revision={state.revision} />
       )}
     </section>
   );

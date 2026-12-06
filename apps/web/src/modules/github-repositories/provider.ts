@@ -1,12 +1,23 @@
 import "server-only";
 import { createHash, createPrivateKey, randomUUID, sign, type KeyObject } from "node:crypto";
-import { GitHubRepositoryName, githubRepositoryUrl } from "@devws/contracts";
+import {
+  GITHUB_PULL_REQUEST_MAX_PAGE,
+  GITHUB_PULL_REQUEST_PAGE_SIZE,
+  GitHubRepositoryName,
+  githubPullRequestUrl,
+  githubRepositoryUrl,
+  type GitHubPullRequestItem,
+} from "@devws/contracts";
 import { z } from "zod";
 import { getLogger } from "@/lib/logger";
 
 const githubId = z.int().positive();
 const accountType = z.enum(["User", "Organization"]);
 const metadataRead = z.strictObject({ metadata: z.literal("read") });
+const pullRequestsRead = z.strictObject({
+  metadata: z.literal("read"),
+  pull_requests: z.literal("read"),
+});
 const bindingSchema = z.strictObject({
   workspaceId: z.uuid(),
   appId: githubId,
@@ -75,13 +86,29 @@ const repositoriesSchema = z.object({
     )
     .max(2),
 });
+const pullRequestsSchema = z
+  .array(
+    z.object({
+      number: githubId,
+      title: z.string().min(1).max(256),
+      draft: z.boolean().default(false),
+      state: z.literal("open"),
+      base: z.object({ repo: z.object({ id: githubId }) }),
+    }),
+  )
+  .max(GITHUB_PULL_REQUEST_PAGE_SIZE);
 
 const API_ORIGIN = "https://api.github.com";
 const MAX_RESPONSE_BYTES = 64 * 1024;
+// A list response includes fields that are not displayed, such as the PR body.
+const MAX_PULL_REQUEST_RESPONSE_BYTES = 2 * 1024 * 1024;
 
-type Verification =
-  | { status: "verified"; name: string; url: string }
-  | { status: "access_lost" | "temporary_failure" };
+type ProviderFailure = { status: "access_lost" } | { status: "temporary_failure" };
+type Verification = { status: "verified"; name: string; url: string } | ProviderFailure;
+type PullRequestListing =
+  | { status: "listed"; items: GitHubPullRequestItem[]; hasNext: boolean }
+  | { status: "permission_missing" }
+  | ProviderFailure;
 
 type VerificationStage =
   | "pem_signing"
@@ -90,6 +117,8 @@ type VerificationStage =
   | "token_issuance"
   | "repository_lookup"
   | "repository_validation"
+  | "pull_request_lookup"
+  | "pull_request_validation"
   | "token_cleanup";
 
 type VerificationOutcome =
@@ -150,7 +179,7 @@ function request(path: string, token: string, signal: AbortSignal, method = "GET
   });
 }
 
-async function readJson(response: Response): Promise<unknown> {
+async function readJson(response: Response, maxBytes = MAX_RESPONSE_BYTES): Promise<unknown> {
   const reader = response.body?.getReader();
   if (!reader) throw new Error("Missing GitHub response");
   const chunks: Uint8Array[] = [];
@@ -160,7 +189,7 @@ async function readJson(response: Response): Promise<unknown> {
       const { done, value } = await reader.read();
       if (done) break;
       length += value.byteLength;
-      if (length > MAX_RESPONSE_BYTES) throw new Error("GitHub response exceeds limit");
+      if (length > maxBytes) throw new Error("GitHub response exceeds limit");
       chunks.push(value);
     }
     return JSON.parse(Buffer.concat(chunks).toString("utf8"));
@@ -170,13 +199,69 @@ async function readJson(response: Response): Promise<unknown> {
   }
 }
 
-async function unavailable(response: Response): Promise<Verification> {
+async function unavailable(response: Response): Promise<ProviderFailure> {
   await response.body?.cancel().catch(() => undefined);
   // A rate limit, invalid credential or ambiguous validation error does not prove access loss.
   return { status: response.status === 404 ? "access_lost" : "temporary_failure" };
 }
 
-export async function verifyGitHubRepository(pilot: Pilot): Promise<Verification> {
+function pullRequestQuery(page: number) {
+  return {
+    state: "open",
+    sort: "created",
+    direction: "desc",
+    per_page: String(GITHUB_PULL_REQUEST_PAGE_SIZE),
+    page: String(page),
+  };
+}
+
+function hasNextPullRequestPage(
+  header: string | null,
+  repositoryName: string,
+  repositoryId: number,
+  page: number,
+): boolean {
+  if (!header || header.length > 8192 || page >= GITHUB_PULL_REQUEST_MAX_PAGE) return false;
+  const expected = pullRequestQuery(page + 1);
+  return header.split(",").some((entry) => {
+    const target = /^\s*<([^>]+)>\s*;\s*rel="next"\s*$/.exec(entry)?.[1];
+    const url = target ? URL.parse(target) : null;
+    if (!url || url.origin !== API_ORIGIN || url.username || url.password || url.hash) return false;
+    if (
+      url.pathname !== `/repos/${repositoryName}/pulls` &&
+      url.pathname !== `/repositories/${repositoryId}/pulls`
+    ) {
+      return false;
+    }
+    return (
+      url.searchParams.get("page") === expected.page &&
+      [...url.searchParams.keys()].every(
+        (key) =>
+          Object.hasOwn(expected, key) &&
+          url.searchParams.getAll(key).length === 1 &&
+          url.searchParams.get(key) === expected[key as keyof typeof expected],
+      )
+    );
+  });
+}
+
+export function verifyGitHubRepository(pilot: Pilot): Promise<Verification> {
+  return withVerifiedRepository(pilot);
+}
+
+export function listGitHubPullRequests(pilot: Pilot, page: number): Promise<PullRequestListing> {
+  if (!Number.isInteger(page) || page < 1 || page > GITHUB_PULL_REQUEST_MAX_PAGE) {
+    return Promise.resolve({ status: "temporary_failure" });
+  }
+  return withVerifiedRepository(pilot, page);
+}
+
+function withVerifiedRepository(pilot: Pilot): Promise<Verification>;
+function withVerifiedRepository(pilot: Pilot, page: number): Promise<PullRequestListing>;
+async function withVerifiedRepository(
+  pilot: Pilot,
+  page?: number,
+): Promise<Verification | PullRequestListing> {
   const { binding } = pilot;
   const signal = AbortSignal.timeout(6000);
   const installationPath = `/app/installations/${binding.installationId}`;
@@ -206,6 +291,7 @@ export async function verifyGitHubRepository(pilot: Pilot): Promise<Verification
 
     stage = "installation_validation";
     const installation = installationSchema.parse(await readJson(installResponse));
+    const hasPullRequestsRead = pullRequestsRead.safeParse(installation.permissions).success;
     if (
       installation.id !== binding.installationId ||
       installation.app_id !== binding.appId ||
@@ -213,17 +299,20 @@ export async function verifyGitHubRepository(pilot: Pilot): Promise<Verification
       installation.account.type !== binding.accountType ||
       installation.suspended_at !== null ||
       installation.repository_selection !== "selected" ||
-      !metadataRead.safeParse(installation.permissions).success
+      (!hasPullRequestsRead && !metadataRead.safeParse(installation.permissions).success)
     ) {
       logFailure("scope_mismatch");
       return { status: "access_lost" };
     }
+    if (page !== undefined && !hasPullRequestsRead) return { status: "permission_missing" };
 
     stage = "token_issuance";
     httpStatus = undefined;
+    const tokenPermissions = page === undefined ? metadataRead : pullRequestsRead;
     const tokenResponse = await request(`${installationPath}/access_tokens`, jwt, signal, "POST", {
       repository_ids: [binding.repositoryId],
-      permissions: { metadata: "read" },
+      permissions:
+        page === undefined ? { metadata: "read" } : { metadata: "read", pull_requests: "read" },
     });
     httpStatus = tokenResponse.status;
     if (httpStatus !== 201) {
@@ -233,7 +322,7 @@ export async function verifyGitHubRepository(pilot: Pilot): Promise<Verification
     const tokenBody = await readJson(tokenResponse);
     token = tokenCredential.parse(tokenBody).token;
     const issued = tokenDetails.parse(tokenBody);
-    if (!metadataRead.safeParse(issued.permissions).success) {
+    if (!tokenPermissions.safeParse(issued.permissions).success) {
       logFailure("scope_mismatch");
       return { status: "access_lost" };
     }
@@ -276,7 +365,45 @@ export async function verifyGitHubRepository(pilot: Pilot): Promise<Verification
       logFailure("invalid_repository_url");
       return { status: "temporary_failure" };
     }
-    return { status: "verified", name: repository.full_name, url };
+    if (page === undefined) return { status: "verified", name: repository.full_name, url };
+
+    stage = "pull_request_lookup";
+    httpStatus = undefined;
+    const query = new URLSearchParams(pullRequestQuery(page));
+    const response = await request(`/repos/${repository.full_name}/pulls?${query}`, token, signal);
+    httpStatus = response.status;
+    if (httpStatus !== 200) {
+      logFailure("unexpected_http_status");
+      await response.body?.cancel().catch(() => undefined);
+      // The listing endpoint alone cannot distinguish scope changes from provider failures.
+      return { status: "temporary_failure" };
+    }
+
+    stage = "pull_request_validation";
+    const pullRequests = pullRequestsSchema.parse(
+      await readJson(response, MAX_PULL_REQUEST_RESPONSE_BYTES),
+    );
+    const items: GitHubPullRequestItem[] = [];
+    const numbers = new Set<number>();
+    for (const { number, title, draft, base } of pullRequests) {
+      const link = githubPullRequestUrl(repository.full_name, number);
+      if (base.repo.id !== binding.repositoryId || numbers.has(number) || !link) {
+        logFailure("scope_mismatch");
+        return { status: "temporary_failure" };
+      }
+      numbers.add(number);
+      items.push({ number, title, draft, url: link });
+    }
+    return {
+      status: "listed",
+      items,
+      hasNext: hasNextPullRequestPage(
+        response.headers.get("link"),
+        repository.full_name,
+        binding.repositoryId,
+        page,
+      ),
+    };
   } catch {
     // Exceptions can contain credentials. Record only the stage and a fixed outcome.
     if (stage === "pem_signing") logFailure(signingFailure);
