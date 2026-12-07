@@ -1,10 +1,15 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { Client, Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import type { Prisma } from "@/generated/prisma/client";
 import { getDb, poolConfig } from "@/lib/db";
 import { assertConnectedToTestDatabase, databaseIdentity } from "../../prisma/db-target-guard";
 import { webhookRoleOperation } from "../../scripts/webhook-db-roles";
+import {
+  createReceiverDatabase,
+  receiverDatabaseConfig,
+} from "../../../github-webhook/src/database";
+import { createVercelWebhookHandler } from "../../../github-webhook/src/vercel";
 import { resetTestDatabase } from "../setup/reset-db";
 
 const db = getDb();
@@ -199,6 +204,68 @@ async function receipts() {
     ORDER BY "deliveryId"
   `;
 }
+
+it("handles signed Vercel deliveries with the restricted receiver and refuses app credentials", async () => {
+  const target = await connectedProject();
+  await bindWorkspace(target.workspaceId);
+  const repository = { id: 44, owner: { id: 33 } };
+  const body = JSON.stringify({
+    action: "closed",
+    installation: { id: 22 },
+    repository,
+    number: 7,
+    pull_request: {
+      number: 7,
+      state: "closed",
+      merged: true,
+      merged_at: "2026-02-01T10:11:12Z",
+      base: { repo: repository },
+    },
+  });
+  const secret = randomBytes(32);
+  const id = randomUUID();
+  function request(deliveryId = id) {
+    return new Request("https://receiver.example/api/github/webhook", {
+      method: "POST",
+      body,
+      headers: {
+        "content-type": "application/json",
+        "x-github-event": "pull_request",
+        "x-github-delivery": deliveryId,
+        "x-hub-signature-256": `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`,
+      },
+    });
+  }
+  function adapter(raw: string) {
+    const loopback = new URL(raw);
+    if (loopback.hostname === "localhost") loopback.hostname = "127.0.0.1";
+    const database = createReceiverDatabase(receiverDatabaseConfig(loopback.href), "devws_webhook");
+    return {
+      fetch: createVercelWebhookHandler(() => ({ secret, ingest: database.ingest })),
+      end: database.end,
+    };
+  }
+  const receiver = adapter(receiverUrl);
+  const app = adapter(runtimeUrl);
+  try {
+    const refused = await app.fetch(request());
+    expect(refused.status).toBe(503);
+    expect(await refused.json()).toEqual({ outcome: "temporarily_unavailable" });
+    expect(await receipts()).toEqual([]);
+    const first = await receiver.fetch(request());
+    expect(first.status).toBe(200);
+    expect(await first.json()).toEqual({ outcome: "accepted" });
+    for (const retry of [request(), request(randomUUID())]) {
+      const result = await receiver.fetch(retry);
+      expect(result.status).toBe(200);
+      expect(await result.json()).toEqual({ outcome: "duplicate" });
+    }
+    expect(await receipts()).toMatchObject([{ deliveryId: id }]);
+    expect(await db.gitHubPullRequestMerge.count()).toBe(1);
+  } finally {
+    await Promise.all([receiver.end(), app.end()]);
+  }
+});
 
 it("uses the trusted binding and scopes a merge to one workspace and project", async () => {
   const other = await connectedProject();

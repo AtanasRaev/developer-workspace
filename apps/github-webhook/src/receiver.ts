@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 
 export const webhookPath = "/github/webhook";
 export const maxBodyBytes = 1024 * 1024;
-const defaultBodyTimeoutMs = 2_500;
+export const defaultBodyTimeoutMs = 2_500;
 const maxHeaderBytes = 8 * 1024;
 
 export type MergeDelivery = {
@@ -18,7 +18,7 @@ export type MergeDelivery = {
 
 export type IngestResult = "accepted" | "duplicate" | "conflict" | "ignored";
 
-const diagnostics = {
+export const webhookStatuses = {
   accepted: 200,
   duplicate: 200,
   ignored: 200,
@@ -34,10 +34,12 @@ const diagnostics = {
   temporarily_unavailable: 503,
 } as const;
 
-type Diagnostic = keyof typeof diagnostics;
+export type Diagnostic = keyof typeof webhookStatuses;
+export type BodyResult = Buffer | "invalid_payload" | "body_timeout" | "body_too_large";
+export type Ingest = (delivery: MergeDelivery) => Promise<IngestResult>;
 
 function send(response: ServerResponse, outcome: Diagnostic) {
-  response.writeHead(diagnostics[outcome], {
+  response.writeHead(webhookStatuses[outcome], {
     "Cache-Control": "no-store",
     "Content-Type": "application/json; charset=utf-8",
     Connection: "close",
@@ -46,18 +48,13 @@ function send(response: ServerResponse, outcome: Diagnostic) {
   response.end(JSON.stringify({ outcome }));
 }
 
-function header(request: IncomingMessage, name: string) {
-  const values = request.headersDistinct[name];
-  return values?.length === 1 ? values[0] : undefined;
-}
-
 function readBody(request: IncomingMessage, timeoutMs: number) {
-  return new Promise<Buffer | "invalid_payload" | "body_timeout" | "body_too_large">((resolve) => {
+  return new Promise<BodyResult>((resolve) => {
     const chunks: Buffer[] = [];
     let total = 0;
     const timeout = setTimeout(() => finish("body_timeout"), timeoutMs);
 
-    function finish(result: Buffer | "invalid_payload" | "body_timeout" | "body_too_large") {
+    function finish(result: BodyResult) {
       clearTimeout(timeout);
       request.pause();
       request.off("data", onData);
@@ -153,63 +150,79 @@ function readMerge(body: Buffer, event: string, deliveryId: string) {
   } satisfies MergeDelivery;
 }
 
+export async function verifyWebhook(
+  secret: Buffer,
+  ingest: Ingest,
+  getHeader: (name: string) => string | undefined,
+  read: () => Promise<BodyResult>,
+): Promise<Diagnostic> {
+  const contentType = getHeader("content-type");
+  if (
+    !contentType ||
+    !/^application\/json(?:\s*;\s*charset=(?:utf-8|"utf-8"))?$/i.test(contentType) ||
+    getHeader("content-encoding") !== undefined
+  ) {
+    return "unsupported_media_type";
+  }
+  const length = getHeader("content-length");
+  if (length !== undefined) {
+    if (!/^\d+$/.test(length)) return "invalid_payload";
+    if (Number(length) > maxBodyBytes) return "body_too_large";
+  }
+  const signature = getHeader("x-hub-signature-256");
+  if (!signature || !/^sha256=[a-f0-9]{64}$/.test(signature)) return "invalid_signature";
+  const body = await read();
+  if (!Buffer.isBuffer(body)) return body;
+  const expected = createHmac("sha256", secret).update(body).digest();
+  if (!timingSafeEqual(expected, Buffer.from(signature.slice(7), "hex"))) {
+    return "invalid_signature";
+  }
+  // GitHub signs the body only. Derive the scope and merge identity from the signed body.
+  const event = getHeader("x-github-event");
+  const deliveryId = getHeader("x-github-delivery");
+  if (
+    !event ||
+    !/^[a-z][a-z0-9_]{0,49}$/.test(event) ||
+    !deliveryId ||
+    !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(deliveryId)
+  ) {
+    return "invalid_payload";
+  }
+  const merge = readMerge(body, event, deliveryId.toLowerCase());
+  if (typeof merge === "string") return merge;
+  const outcome = await ingest(merge);
+  if (
+    outcome === "accepted" ||
+    outcome === "duplicate" ||
+    outcome === "conflict" ||
+    outcome === "ignored"
+  ) {
+    return outcome;
+  }
+  return "temporarily_unavailable";
+}
+
 export function createWebhookServer({
   secret,
   ingest,
   bodyTimeoutMs = defaultBodyTimeoutMs,
 }: {
   secret: Buffer;
-  ingest: (delivery: MergeDelivery) => Promise<IngestResult>;
+  ingest: Ingest;
   bodyTimeoutMs?: number;
 }) {
   async function handle(request: IncomingMessage, response: ServerResponse) {
     if (request.url !== webhookPath) return send(response, "unknown_path");
     if (request.method !== "POST") return send(response, "invalid_method");
-    const contentType = header(request, "content-type");
-    if (
-      !contentType ||
-      !/^application\/json(?:\s*;\s*charset=(?:utf-8|"utf-8"))?$/i.test(contentType) ||
-      request.headersDistinct["content-encoding"] !== undefined
-    ) {
-      return send(response, "unsupported_media_type");
-    }
-    const length = header(request, "content-length");
-    if (length !== undefined && Number(length) > maxBodyBytes) {
-      return send(response, "body_too_large");
-    }
-    const signature = header(request, "x-hub-signature-256");
-    if (!signature || !/^sha256=[a-f0-9]{64}$/.test(signature)) {
-      return send(response, "invalid_signature");
-    }
-    const body = await readBody(request, bodyTimeoutMs);
-    if (!Buffer.isBuffer(body)) return send(response, body);
-    const expected = createHmac("sha256", secret).update(body).digest();
-    if (!timingSafeEqual(expected, Buffer.from(signature.slice(7), "hex"))) {
-      return send(response, "invalid_signature");
-    }
-    // These headers are not covered by GitHub's body signature. Require their normal formats,
-    // and derive the scope and semantic merge identity exclusively from the signed body.
-    const event = header(request, "x-github-event");
-    const deliveryId = header(request, "x-github-delivery");
-    if (
-      !event ||
-      !/^[a-z][a-z0-9_]{0,49}$/.test(event) ||
-      !deliveryId ||
-      !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(deliveryId)
-    ) {
-      return send(response, "invalid_payload");
-    }
-    const merge = readMerge(body, event, deliveryId.toLowerCase());
-    if (typeof merge === "string") return send(response, merge);
-    const outcome = await ingest(merge);
-    if (
-      outcome !== "accepted" &&
-      outcome !== "duplicate" &&
-      outcome !== "conflict" &&
-      outcome !== "ignored"
-    ) {
-      return send(response, "temporarily_unavailable");
-    }
+    const outcome = await verifyWebhook(
+      secret,
+      ingest,
+      (name) => {
+        const values = request.headersDistinct[name];
+        return values !== undefined && values.length !== 1 ? "" : values?.[0];
+      },
+      () => readBody(request, bodyTimeoutMs),
+    );
     send(response, outcome);
   }
 
