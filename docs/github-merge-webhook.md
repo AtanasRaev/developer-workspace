@@ -34,19 +34,19 @@ The installer removes ambient `PUBLIC` access to the application schema and sche
 
    ```sh
    pnpm --filter @devws/web exec node scripts/webhook-db-roles.ts provision --test
-   pnpm --filter @devws/web exec node scripts/webhook-db-roles.ts install --test
    ```
 
-   `provision` creates missing roles without passwords. It checks the attributes of existing roles. `install` creates or updates the function with receiver execution disabled. It removes existing non-owner function grants, including grants from PostgreSQL default privileges. Stop the receiver and disable delivery before you run `install` again.
+   `provision` creates missing roles without passwords. It checks the attributes of existing roles and grants the required app table access. It does not install the function.
 
 4. In a private `psql` session, use `\password devws_app_runtime` and `\password devws_webhook_receiver`. Use a different secret for each login. Do not put passwords in a command, SQL file, repository file, or diagnostic log.
-5. Set the test app runtime connection in `DEVWS_TEST_RUNTIME_DATABASE_URL`. Run the read-only preflight.
+5. Start the app with the new runtime login. Verify health, readiness, sign-in, and representative app operations. Set the verified runtime connection in `DEVWS_TEST_RUNTIME_DATABASE_URL`. Install the function and run the read-only preflight.
 
    ```sh
+   pnpm --filter @devws/web exec node scripts/webhook-db-roles.ts install --test
    pnpm --filter @devws/web exec node scripts/webhook-db-roles.ts check --test
    ```
 
-   The preflight connects as the configured runtime on the same endpoint. It checks the function owner, the fixed search path, the grants, and effective role privileges. Check that receiver execution is disabled. Start the app with the runtime login. Verify health, readiness, sign-in, and representative app operations before enabling the receiver.
+   The installer and preflight connect as the configured runtime on the same endpoint. The installer creates or updates the function with receiver execution disabled. It removes existing non-owner function grants, including grants from PostgreSQL default privileges. Stop the receiver and disable delivery before you run `install` again. The preflight checks schema and function ownership, the fixed search path, and effective role and table privileges. Check that receiver execution is disabled.
 
 6. As the operator, add a synthetic `GitHubWebhookBinding` row for a Personal workspace, owner, verified project repository, and explicit session association. Set `installationId`, `repositoryId`, and `accountId` to the synthetic IDs. Set `binding` to the fingerprint of the same synthetic server binding used by the verified repository.
 7. Run `enable --test` with the same operator and runtime configuration. This command checks the disabled state and grants only ingest execution to the receiver. Run `check --test` again to verify the enabled state. Run `disable --test` to remove receiver execution. The disable command does not need runtime credentials.
@@ -58,10 +58,10 @@ Integration role tests require a disposable loopback cluster and an operator tha
 
 Hosted provisioning needs approval. First verify the database endpoint and inventory its roles and clients. Verify that the existing migration login has the required operator privileges. Use `DIRECT_URL` and `--development` for the reviewed development target. Use `DATABASE_URL` for the candidate app runtime connection during `check` and `enable`. Keep the direct migration connection separate. On a managed service, create limited roles with SQL. A dashboard-created administrator role has too many privileges for runtime or receiver use.
 
-Apply the data-only migration. Install the function with receiver execution disabled. Deploy the application with the new runtime credential only after a read-only preflight passes. Verify the actual runtime identity and app operations before allowing receiver execution. If required privileges are unavailable, stop before activation.
+Apply the data-only migration and run `provision`. Move the application to the new runtime login first. Verify the active runtime identity and app operations. Stop or retire any app instance that still uses the migration login and remove its access to that credential. Then install the function and run the read-only preflight. Keep receiver execution disabled until these checks pass. If required privileges are unavailable, stop before activation.
 
 ## Hosted ingress and recovery (Planned)
 
 Hosted ingress, credentials, and GitHub event subscription require separate approval. Use an isolated HTTPS receiver that cannot access the app's general database interface. Keep the GitHub webhook URL free of Vercel automation bypass credentials. Keep browser Deployment Protection in place.
 
-If migration succeeds and deployment fails, check the serving build, migration ledger, checksum, and database objects before retrying. Keep the expanded schema and saved facts. Before an application rollback, disable webhook delivery and stop the receiver. Run the operator disable command and verify receiver execution is denied. Keep the separate runtime login, the expanded schema, the receipts, and the merge facts. Use a verified compatible build that passes checks with the limited runtime login. If the role transition fails, keep delivery disabled and restore the last verified app configuration. Do not reverse the migration. Queues, an outbox, scheduled retries, and synchronization are deferred.
+If migration succeeds and deployment fails, check the serving build, migration ledger, checksum, and database objects before retrying. Keep the expanded schema and saved facts. Before an application rollback, disable webhook delivery and stop the receiver. Run the operator disable command and verify receiver execution is denied. Keep the separate runtime login, the expanded schema, the receipts, and the merge facts. Use a verified compatible build that passes checks with the limited runtime login. If the role transition fails before function installation, keep delivery disabled. Restore the last verified app configuration. After function installation, keep migration credentials out of the app. If a rollback build cannot use the limited runtime login, stop for operator recovery. Do not reverse the migration. Queues, an outbox, scheduled retries, and synchronization are deferred.

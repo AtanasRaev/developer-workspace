@@ -29,19 +29,58 @@ const appTables = {
   User: "SELECT, INSERT, UPDATE",
   UserPreferences: "SELECT, INSERT, UPDATE",
   Verification: "SELECT, INSERT, UPDATE, DELETE",
-  Workspace: 'SELECT, INSERT, UPDATE ("name")',
+  Workspace: "SELECT, INSERT",
   WorkspaceMember: "SELECT, INSERT, UPDATE",
 };
 
-const ownerGrants = [
-  'SELECT ("ownerId", "id", "type"), UPDATE ("type") ON public."Workspace"',
-  'SELECT ("workspaceId", "userId", "role"), UPDATE ("role") ON public."WorkspaceMember"',
-  'SELECT ("workspaceId", "id", "archivedAt"), UPDATE ("archivedAt") ON public."Project"',
-  'SELECT ("projectId", "workspaceId", "repositoryId", "binding", "accessLost", "verifiedAt") ON public."ProjectGitHubRepository"',
-  'SELECT ("workspaceId", "projectId", "repositoryId", "number", "removedAt") ON public."CompletedTimerSessionPullRequest"',
-  'SELECT ("singleton", "workspaceId", "installationId", "repositoryId", "accountId", "binding"), UPDATE ("singleton") ON public."GitHubWebhookBinding"',
-  'SELECT ("deliveryId", "bodyDigest"), INSERT ("deliveryId", "workspaceId", "bodyDigest") ON public."GitHubWebhookDelivery"',
-  'SELECT ("workspaceId", "repositoryId", "number", "mergedAt"), INSERT ("workspaceId", "projectId", "repositoryId", "number", "mergedAt") ON public."GitHubPullRequestMerge"',
+type Grant = { table: string; privilege: string; columns?: string[] };
+
+const runtimeGrants: Grant[] = [
+  ...Object.entries(appTables).flatMap(([table, privileges]) =>
+    privileges.split(", ").map((privilege) => ({ table, privilege })),
+  ),
+  { table: "Workspace", privilege: "UPDATE", columns: ["name"] },
+];
+
+const ownerGrants: Grant[] = [
+  { table: "Workspace", privilege: "SELECT", columns: ["ownerId", "id", "type"] },
+  { table: "Workspace", privilege: "UPDATE", columns: ["type"] },
+  { table: "WorkspaceMember", privilege: "SELECT", columns: ["workspaceId", "userId", "role"] },
+  { table: "WorkspaceMember", privilege: "UPDATE", columns: ["role"] },
+  { table: "Project", privilege: "SELECT", columns: ["workspaceId", "id", "archivedAt"] },
+  { table: "Project", privilege: "UPDATE", columns: ["archivedAt"] },
+  {
+    table: "ProjectGitHubRepository",
+    privilege: "SELECT",
+    columns: ["projectId", "workspaceId", "repositoryId", "binding", "accessLost", "verifiedAt"],
+  },
+  {
+    table: "CompletedTimerSessionPullRequest",
+    privilege: "SELECT",
+    columns: ["workspaceId", "projectId", "repositoryId", "number", "removedAt"],
+  },
+  {
+    table: "GitHubWebhookBinding",
+    privilege: "SELECT",
+    columns: ["singleton", "workspaceId", "installationId", "repositoryId", "accountId", "binding"],
+  },
+  { table: "GitHubWebhookBinding", privilege: "UPDATE", columns: ["singleton"] },
+  { table: "GitHubWebhookDelivery", privilege: "SELECT", columns: ["deliveryId", "bodyDigest"] },
+  {
+    table: "GitHubWebhookDelivery",
+    privilege: "INSERT",
+    columns: ["deliveryId", "workspaceId", "bodyDigest"],
+  },
+  {
+    table: "GitHubPullRequestMerge",
+    privilege: "SELECT",
+    columns: ["workspaceId", "repositoryId", "number", "mergedAt"],
+  },
+  {
+    table: "GitHubPullRequestMerge",
+    privilege: "INSERT",
+    columns: ["workspaceId", "projectId", "repositoryId", "number", "mergedAt"],
+  },
 ];
 
 function identifier(value: string) {
@@ -62,14 +101,26 @@ async function requireRoles(db: Client) {
 
 class RoleError extends Error {}
 
-async function provisionWebhookRoles(db: Client) {
+async function grantTables(db: Client, role: string, grants: Grant[]) {
+  const statements = grants.map(({ table, privilege, columns }) => {
+    const columnList = columns ? ` (${columns.map(identifier).join(", ")})` : "";
+    return `GRANT ${privilege}${columnList} ON public.${identifier(table)} TO ${role}`;
+  });
+  await db.query(statements.join(";\n"));
+}
+
+async function provisionWebhookRoles(db: Client, database: string) {
   // The trusted operator explicitly invokes this command. No migration creates roles.
-  await db.query("SET LOCAL createrole_self_grant = 'set'");
   for (const [name, access] of [
     [runtime, "LOGIN"],
-    [owner, "NOLOGIN"],
     [receiver, "LOGIN"],
+    [owner, "NOLOGIN"],
   ]) {
+    await db.query(
+      name === owner
+        ? "SET LOCAL createrole_self_grant = 'set'"
+        : "SET LOCAL createrole_self_grant = ''",
+    );
     await db.query(`DO $$ BEGIN
       IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '${name}') THEN
         CREATE ROLE ${name} ${access} NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
@@ -84,6 +135,14 @@ async function provisionWebhookRoles(db: Client) {
   if (!rows[0]?.can_set) {
     await db.query(`GRANT ${owner} TO CURRENT_USER WITH INHERIT FALSE, SET TRUE`);
   }
+  // Prepare the app identity before the operator installs an executable ingest function.
+  await db.query(`REVOKE CREATE, TEMPORARY ON DATABASE ${identifier(database)} FROM PUBLIC;
+    GRANT CONNECT ON DATABASE ${identifier(database)} TO ${runtime}, ${receiver};
+    REVOKE ALL ON SCHEMA public FROM PUBLIC;
+    GRANT USAGE ON SCHEMA public TO ${runtime}`);
+  await grantTables(db, runtime, runtimeGrants);
+  await checkTableGrants(db, runtime, runtimeGrants);
+  await checkRoleBoundaries(db);
 }
 
 async function assertOperator(db: Client, target: string) {
@@ -99,22 +158,20 @@ async function assertOperator(db: Client, target: string) {
     throw new RoleError("unexpected_operator_or_database");
 }
 
-async function configureWebhook(db: Client, database: string) {
+async function configureWebhook(db: Client) {
   await requireRoles(db);
-  // Remove ambient DDL and app-schema access in this dedicated database. The receiver uses its own
-  // schema and does not inherit privileges of the migration role or the function owner.
-  await db.query(`REVOKE CREATE, TEMPORARY ON DATABASE ${identifier(database)} FROM PUBLIC;
-    GRANT CONNECT ON DATABASE ${identifier(database)} TO ${runtime}, ${receiver};
-    REVOKE ALL ON SCHEMA public FROM PUBLIC;
-    CREATE SCHEMA IF NOT EXISTS devws_webhook;
-    REVOKE ALL ON SCHEMA devws_webhook FROM PUBLIC;
-    GRANT USAGE ON SCHEMA public TO ${runtime}, ${owner};
+  await db.query("CREATE SCHEMA IF NOT EXISTS devws_webhook");
+  const { rows } = await db.query<{ trusted: boolean }>(`
+    SELECT pg_get_userbyid(nspowner) = current_user AS trusted
+    FROM pg_namespace WHERE nspname = 'devws_webhook'
+  `);
+  if (!rows[0]?.trusted) throw new RoleError("unexpected_webhook_schema_owner");
+  // The receiver uses its own schema. Only the owner can read the app rows used by ingest.
+  await db.query(`REVOKE ALL ON SCHEMA devws_webhook FROM PUBLIC;
+    GRANT USAGE ON SCHEMA public TO ${owner};
     GRANT USAGE ON SCHEMA devws_webhook TO ${receiver};
     GRANT USAGE, CREATE ON SCHEMA devws_webhook TO ${owner}`);
-  for (const [table, privileges] of Object.entries(appTables)) {
-    await db.query(`GRANT ${privileges} ON public.${identifier(table)} TO ${runtime}`);
-  }
-  for (const privileges of ownerGrants) await db.query(`GRANT ${privileges} TO ${owner}`);
+  await grantTables(db, owner, ownerGrants);
   await db.query(`SET LOCAL ROLE ${owner}`);
   await db.query(await readFile(new URL("../prisma/webhook/ingest.sql", import.meta.url), "utf8"));
   // Custom default privileges can name roles in addition to PUBLIC. Drop every non-owner
@@ -134,39 +191,44 @@ async function configureWebhook(db: Client, database: string) {
   await checkWebhook(db, false);
 }
 
-async function checkWebhook(db: Client, enabled?: boolean) {
-  await requireRoles(db);
-  const required = Object.entries(appTables).flatMap(([table, privileges]) =>
-    privileges.split(", ").map((privilege) => ({ table, privilege })),
-  );
-  const { rows: requiredPrivileges } = await db.query<{ safe: boolean }>(
-    `SELECT bool_and(CASE WHEN grant_needed.privilege = 'UPDATE ("name")'
-        THEN has_column_privilege('${runtime}', rel.id, 'name', 'UPDATE')
-        ELSE has_table_privilege('${runtime}', rel.id, grant_needed.privilege) END
-        IS TRUE) AS safe
-      FROM jsonb_to_recordset($1::jsonb) AS grant_needed("table" text, privilege text)
-      CROSS JOIN LATERAL (SELECT to_regclass(format('public.%I', grant_needed."table")) AS id) rel`,
-    [JSON.stringify(required)],
-  );
-  if (!requiredPrivileges[0]?.safe) throw new RoleError("runtime_table_privileges_missing");
-  const { rows } = await db.query<{ safe: boolean; enabled: boolean }>(`
-    SELECT pg_get_userbyid(p.proowner) = '${owner}' AND p.prosecdef
-      AND 'search_path=pg_catalog, pg_temp' = ANY(p.proconfig)
-      AND NOT has_function_privilege('${runtime}', p.oid, 'EXECUTE')
-      AND NOT has_schema_privilege('${receiver}', 'public', 'USAGE')
-      AND has_schema_privilege('${receiver}', 'devws_webhook', 'USAGE')
-      AND has_schema_privilege('${runtime}', 'public', 'USAGE')
-      AND has_database_privilege('${runtime}', current_database(), 'CONNECT')
-      AND has_database_privilege('${receiver}', current_database(), 'CONNECT')
-      AND has_table_privilege('${runtime}', 'public."GitHubPullRequestMerge"', 'SELECT')
-      AND NOT has_any_column_privilege('${runtime}', 'public."GitHubPullRequestMerge"', 'INSERT, UPDATE, REFERENCES')
-      AND NOT has_table_privilege('${runtime}', 'public."GitHubPullRequestMerge"', 'DELETE, TRUNCATE, TRIGGER, MAINTAIN')
+async function checkTableGrants(db: Client, role: string, grants: Grant[]) {
+  const { rows } = await db.query<{ safe: boolean }>(
+    `WITH expected AS (
+      SELECT * FROM jsonb_to_recordset($2::jsonb) AS grant_needed("table" text, privilege text, columns text[])
+    ), relations AS (
+      SELECT c.oid, c.relname, n.nspname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
+        AND c.relkind IN ('r', 'v', 'm', 'f', 'p')
+    ), operations(privilege, column_privilege) AS (
+      VALUES ('SELECT', true), ('INSERT', true), ('UPDATE', true), ('REFERENCES', true),
+             ('DELETE', false), ('TRUNCATE', false), ('TRIGGER', false), ('MAINTAIN', false)
+    )
+    SELECT
+      NOT EXISTS (SELECT FROM expected e WHERE NOT EXISTS (
+        SELECT FROM relations r WHERE r.nspname = 'public' AND r.relname = e."table"
+      ))
       AND NOT EXISTS (
-        SELECT FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-        WHERE n.nspname = 'public' AND c.relname IN ('GitHubWebhookBinding', 'GitHubWebhookDelivery', '_prisma_migrations')
-          AND (has_any_column_privilege('${runtime}', c.oid, 'SELECT, INSERT, UPDATE, REFERENCES')
-            OR has_table_privilege('${runtime}', c.oid, 'DELETE, TRUNCATE, TRIGGER, MAINTAIN'))
-      )
+        SELECT FROM relations r CROSS JOIN operations o
+        LEFT JOIN expected e ON r.nspname = 'public' AND r.relname = e."table" AND o.privilege = e.privilege
+        WHERE has_table_privilege($1, r.oid, o.privilege || ' WITH GRANT OPTION')
+          OR has_table_privilege($1, r.oid, o.privilege) <> (e.privilege IS NOT NULL AND e.columns IS NULL)
+          OR CASE WHEN o.column_privilege THEN EXISTS (
+            SELECT FROM pg_attribute a
+            WHERE a.attrelid = r.oid AND a.attnum > 0 AND NOT a.attisdropped AND (
+              has_column_privilege($1, r.oid, a.attnum, o.privilege || ' WITH GRANT OPTION')
+              OR has_column_privilege($1, r.oid, a.attnum, o.privilege)
+                <> (e.privilege IS NOT NULL AND (e.columns IS NULL OR a.attname = ANY(e.columns)))
+            )
+          ) ELSE false END
+      ) AS safe`,
+    [role, JSON.stringify(grants)],
+  );
+  if (!rows[0]?.safe) throw new RoleError("unexpected_table_privileges");
+}
+
+async function checkRoleBoundaries(db: Client) {
+  const { rows } = await db.query<{ safe: boolean }>(`
+    SELECT true
       AND NOT EXISTS (
         SELECT FROM pg_namespace n CROSS JOIN pg_roles r
         WHERE r.rolname IN ('${runtime}', '${receiver}', '${owner}')
@@ -181,20 +243,42 @@ async function checkWebhook(db: Client, enabled?: boolean) {
         WHERE d.refclassid = 'pg_authid'::regclass AND d.deptype = 'o' AND d.classid <> 'pg_default_acl'::regclass
           AND d.dbid IN (0, (SELECT oid FROM pg_database WHERE datname = current_database()))
           AND (r.rolname IN ('${runtime}', '${receiver}')
-            OR (r.rolname = '${owner}' AND (d.classid <> 'pg_proc'::regclass OR d.objid <> p.oid)))
+            OR (r.rolname = '${owner}' AND NOT EXISTS (
+              SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+              WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid
+                AND n.nspname = 'devws_webhook' AND p.proname = 'github_webhook_ingest'
+                AND oidvectortypes(p.proargtypes) = 'uuid, text, text, text, text, bigint, timestamp with time zone'
+            )))
+      )
+      AS safe
+  `);
+  if (!rows[0]?.safe) throw new RoleError("unexpected_role_ownership_or_ddl");
+}
+
+async function checkWebhook(db: Client, enabled?: boolean) {
+  await requireRoles(db);
+  await checkTableGrants(db, runtime, runtimeGrants);
+  await checkTableGrants(db, owner, ownerGrants);
+  await checkTableGrants(db, receiver, []);
+  await checkRoleBoundaries(db);
+  const { rows } = await db.query<{ safe: boolean; enabled: boolean }>(`
+    SELECT pg_get_userbyid(p.proowner) = '${owner}' AND p.prosecdef
+      AND 'search_path=pg_catalog, pg_temp' = ANY(p.proconfig)
+      AND NOT has_function_privilege('${runtime}', p.oid, 'EXECUTE')
+      AND NOT has_schema_privilege('${receiver}', 'public', 'USAGE')
+      AND has_schema_privilege('${receiver}', 'devws_webhook', 'USAGE')
+      AND has_schema_privilege('${runtime}', 'public', 'USAGE')
+      AND has_database_privilege('${runtime}', current_database(), 'CONNECT')
+      AND has_database_privilege('${receiver}', current_database(), 'CONNECT')
+      AND EXISTS (
+        SELECT FROM pg_namespace n WHERE n.oid = p.pronamespace
+          AND pg_get_userbyid(n.nspowner) = current_user
       )
       AND NOT EXISTS (
         SELECT FROM pg_proc f JOIN pg_namespace n ON n.oid = f.pronamespace
         WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' AND f.oid <> p.oid
           AND has_schema_privilege('${receiver}', n.oid, 'USAGE')
           AND has_function_privilege('${receiver}', f.oid, 'EXECUTE')
-      )
-      AND NOT EXISTS (
-        SELECT FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-        WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
-          AND c.relkind IN ('r', 'v', 'm', 'f', 'p')
-          AND (has_any_column_privilege('${receiver}', c.oid, 'SELECT, INSERT, UPDATE, REFERENCES')
-            OR has_table_privilege('${receiver}', c.oid, 'DELETE, TRUNCATE, TRIGGER, MAINTAIN'))
       )
       AND NOT EXISTS (
         SELECT FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
@@ -221,10 +305,10 @@ export async function webhookRoleOperation(db: Client, target: string, action: A
     let enabled = false;
     switch (action) {
       case "provision":
-        await provisionWebhookRoles(db);
+        await provisionWebhookRoles(db, target);
         break;
       case "install":
-        await configureWebhook(db, target);
+        await configureWebhook(db);
         break;
       case "enable":
         await checkWebhook(db, false);
@@ -280,7 +364,7 @@ async function main() {
   });
   try {
     await db.connect();
-    if (action === "check" || action === "enable") {
+    if (action === "install" || action === "check" || action === "enable") {
       const runtimeUrl =
         process.env[mode === "--test" ? "DEVWS_TEST_RUNTIME_DATABASE_URL" : "DATABASE_URL"];
       const web = databaseIdentity(runtimeUrl ?? "");

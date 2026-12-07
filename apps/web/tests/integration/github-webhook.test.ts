@@ -490,6 +490,30 @@ it("separates the actual runtime and receiver connections from the ingest owner"
     await denied(receiver, 'SELECT * FROM public."Project"');
     await denied(receiver, 'SELECT * FROM public."GitHubPullRequestMerge"');
     expect(await webhookRoleOperation(operator, target.database, "check")).toBe(true);
+    for (const [permission, table, role] of [
+      ["SELECT", "User", "devws_webhook_owner"],
+      ['SELECT ("email")', "User", "devws_webhook_owner"],
+      ["TRUNCATE", "Project", "devws_app_runtime"],
+    ]) {
+      await operator.query(`GRANT ${permission} ON public."${table}" TO ${role}`);
+      try {
+        await expect(webhookRoleOperation(operator, target.database, "check")).rejects.toThrow(
+          "unexpected_table_privileges",
+        );
+      } finally {
+        await operator.query(`REVOKE ${permission} ON public."${table}" FROM ${role}`);
+      }
+    }
+    await operator.query('GRANT SELECT ON public."Project" TO devws_app_runtime WITH GRANT OPTION');
+    try {
+      await expect(webhookRoleOperation(operator, target.database, "check")).rejects.toThrow(
+        "unexpected_table_privileges",
+      );
+    } finally {
+      await operator.query(
+        'REVOKE GRANT OPTION FOR SELECT ON public."Project" FROM devws_app_runtime',
+      );
+    }
     const signature = `${routine}(uuid,text,text,text,text,bigint,timestamptz)`;
     await operator.query(
       `SET ROLE devws_webhook_owner; GRANT EXECUTE ON FUNCTION ${signature} TO PUBLIC; RESET ROLE`,
