@@ -3,11 +3,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { runWithRequestContext } from "@/lib/request-context";
 import {
   getGitHubPilot,
+  listGitHubBranches,
   listGitHubPullRequests,
   verifyGitHubRepository,
   verifyGitHubPullRequest,
 } from "@/modules/github-repositories/provider";
 import {
+  branchInstallationPermissions,
+  branchTokenPermissions,
   configureGitHubPilot,
   installation,
   mockGitHub,
@@ -577,7 +580,7 @@ describe("GitHub pilot pull-request reads", () => {
 
   it.each([
     { metadata: "read", pull_requests: "write" },
-    { metadata: "read", pull_requests: "read", contents: "read" },
+    { ...branchInstallationPermissions, contents: "write" },
   ])("rejects broader installation permissions %j", async (granted) => {
     const fetch = mockPullRequests(undefined, {
       installation: () => Response.json({ ...installation, permissions: granted }),
@@ -689,4 +692,188 @@ describe("GitHub pilot pull-request reads", () => {
     expect(logs.join("")).not.toContain(openPullRequest.title);
     expect(logs.join("")).not.toContain(repositoryUrl);
   });
+});
+
+describe("GitHub pilot branch reads", () => {
+  function pilot() {
+    configureGitHubPilot(workspaceId);
+    return getGitHubPilot(workspaceId)!;
+  }
+
+  function mockBranches(
+    branches: NonNullable<Parameters<typeof mockGitHub>[0]>["branches"] = () => Response.json([]),
+    overrides: Parameters<typeof mockGitHub>[0] = {},
+  ) {
+    return mockGitHub({
+      installation: () =>
+        Response.json({ ...installation, permissions: branchInstallationPermissions }),
+      issue: () =>
+        Response.json(
+          {
+            token,
+            expires_at: new Date(Date.now() + 60_000).toISOString(),
+            permissions: branchTokenPermissions,
+          },
+          { status: 201 },
+        ),
+      branches,
+      ...overrides,
+    });
+  }
+
+  it.each([
+    [{ metadata: "read" }, "permission_missing"],
+    [{ metadata: "read", pull_requests: "read" }, "permission_missing"],
+    [branchTokenPermissions, "access_lost"],
+    [{ ...branchInstallationPermissions, issues: "read" }, "access_lost"],
+    [{ ...branchInstallationPermissions, pull_requests: "write" }, "access_lost"],
+    [{ ...branchInstallationPermissions, contents: "write" }, "access_lost"],
+    [{ ...branchInstallationPermissions, metadata: "write" }, "access_lost"],
+  ])(
+    "checks the exact installed permissions %j before token issuance",
+    async (permissions, status) => {
+      const fetch = mockBranches(undefined, {
+        installation: () => Response.json({ ...installation, permissions }),
+      });
+      expect(await listGitHubBranches(pilot(), 1)).toEqual({ status });
+      expect(fetch).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each(["verify", "PR list"] as const)(
+    "keeps %s token scope with Contents installed",
+    async (operation) => {
+      const prPermissions = { metadata: "read", pull_requests: "read" };
+      const permissions = operation === "verify" ? installation.permissions : prPermissions;
+      const providerFetch = mockBranches(undefined, {
+        issue: () =>
+          Response.json(
+            {
+              token,
+              expires_at: new Date(Date.now() + 60_000).toISOString(),
+              permissions,
+            },
+            { status: 201 },
+          ),
+      });
+      const fetch = vi.fn((url: string, init?: RequestInit) =>
+        new URL(url).pathname === "/repos/TestOwner/TestRepo/pulls"
+          ? Promise.resolve(Response.json([]))
+          : providerFetch(url, init),
+      );
+      vi.stubGlobal("fetch", fetch);
+      const config = pilot();
+      const result =
+        operation === "verify"
+          ? await verifyGitHubRepository(config)
+          : await listGitHubPullRequests(config, 1);
+      expect(result.status).toBe(operation === "verify" ? "verified" : "listed");
+      expect(JSON.parse(String(providerFetch.mock.calls[1]?.[1]?.body))).toEqual({
+        repository_ids: [44],
+        permissions,
+      });
+    },
+  );
+
+  it("uses the current repository name, the bounded page, and the narrow token", async () => {
+    const names = [
+      "feature/scoped",
+      "<img/onerror=alert(1)>",
+      ...Array.from({ length: 18 }, (_, i) => `feature/${i}`),
+    ];
+    const fetch = mockBranches(
+      (url) => {
+        expect(url.href).toBe(
+          "https://api.github.com/repos/TestOwner/Renamed/branches?per_page=20&page=1",
+        );
+        return Response.json(
+          names.map((name) => ({ name, commit: { sha: token }, protected: false })),
+          {
+            headers: {
+              link: '<https://api.github.com/repositories/44/branches?page=2>; rel="next"',
+            },
+          },
+        );
+      },
+      {
+        repositories: () =>
+          Response.json({ total_count: 1, repositories: [repository("TestOwner/Renamed")] }),
+      },
+    );
+    expect(await listGitHubBranches(pilot(), 1)).toEqual({
+      status: "listed",
+      names,
+      hasNext: true,
+      limitReached: false,
+    });
+    expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toEqual({
+      repository_ids: [44],
+      permissions: branchTokenPermissions,
+    });
+    expect(fetch.mock.calls[3]?.[1]).toMatchObject({
+      method: "GET",
+      signal: expect.any(AbortSignal),
+      redirect: "error",
+      cache: "no-store",
+      credentials: "omit",
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(fetch.mock.calls[4]?.[1]?.method).toBe("DELETE");
+  });
+
+  it("rejects a broadened token and revokes it without reading repositories", async () => {
+    const fetch = mockBranches(undefined, {
+      issue: () =>
+        Response.json(
+          {
+            token,
+            expires_at: new Date(Date.now() + 60_000).toISOString(),
+            permissions: branchInstallationPermissions,
+          },
+          { status: 201 },
+        ),
+    });
+    expect(await listGitHubBranches(pilot(), 1)).toEqual({ status: "access_lost" });
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(fetch.mock.calls.at(-1)?.[1]?.method).toBe("DELETE");
+  });
+
+  it.each([
+    '<https://api.github.com/repositories/44/branches?page=51>; rel="next"',
+    '<https://wrong.example/repositories/44/branches?page=51>; rel="next"',
+    '<https://api.github.com/repositories/45/branches?page=51>; rel="next"',
+    '<https://api.github.com/repositories/44/branches?page=51&page=51>; rel="next"',
+    '<https://api.github.com/repositories/44/branches?page=51&per_page=100>; rel="next"',
+  ])("caps pagination and validates the next page indication (%#)", async (link) => {
+    const fetch = mockBranches(() => Response.json([], { headers: { link } }));
+    const config = pilot();
+    expect(await listGitHubBranches(config, 50)).toEqual({
+      status: "listed",
+      names: [],
+      hasNext: false,
+      limitReached:
+        link === '<https://api.github.com/repositories/44/branches?page=51>; rel="next"',
+    });
+    expect(fetch).toHaveBeenCalledTimes(5);
+    expect(await listGitHubBranches(config, 51)).toEqual({ status: "temporary_failure" });
+    expect(fetch).toHaveBeenCalledTimes(5);
+  });
+
+  it.each([
+    () => Response.json([{ name: "broken\nname" }]),
+    () => Response.json([{ name: "same" }, { name: "same" }]),
+    () => Response.json(Array.from({ length: 21 }, (_, i) => ({ name: `branch-${i}` }))),
+    () => Response.json([{ name: "release/1", body: "A".repeat(65536) }]),
+    () => new Response(null, { status: 302, headers: { location: "https://wrong.example" } }),
+    () => new Response(null, { status: 404 }),
+    () => new Response(null, { status: 429 }),
+  ])(
+    "discards malformed, oversized, redirected or unavailable branch results (%#)",
+    async (response) => {
+      const fetch = mockBranches(response);
+      expect(await listGitHubBranches(pilot(), 1)).toEqual({ status: "temporary_failure" });
+      expect(fetch).toHaveBeenCalledTimes(5);
+      expect(fetch.mock.calls.at(-1)?.[1]?.method).toBe("DELETE");
+    },
+  );
 });

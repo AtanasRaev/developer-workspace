@@ -29,7 +29,7 @@ If deployment fails after migration, identify the build that serves requests. Ch
 
 On an active project with a verified connection, select **Load pull requests** to read up to 20 open pull requests per page. The app does not load the list when you open the project. The list does not save pull requests or change manual task links. Use **Check access** to update the saved verification state.
 
-The existing pilot build accepts only **Metadata: read**. Deploy the build that supports the list before you change the installation permissions. This build accepts **Metadata: read** alone or with **Pull requests: read**. Repository verification tokens continue to use only Metadata read. List tokens add Pull requests read and use the same single repository.
+The original pilot build accepts only **Metadata: read**. The first build with the pull-request list accepts **Metadata: read** alone or with **Pull requests: read**. Deploy a build that supports the list before you add Pull requests read. Repository verification tokens continue to use only Metadata read. List tokens add Pull requests read and use the same single repository.
 
 After separate approval for the permission change, grant **Pull requests: Read-only** on the existing private App. Approve the new permission on the existing installation. Keep its repository selection and webhook settings. Confirm repository verification still works, then load the pull requests. [GitHub permission approval](https://docs.github.com/en/apps/using-github-apps/approving-updated-permissions-for-a-github-app)
 
@@ -40,6 +40,20 @@ Before a separately approved rollback to the Metadata-only pilot build, restore 
 On a task in the active connected project, select **Link an open pull request**. Select **Link PR** beside the pull request to save it. The picker opens on request and does not save PR metadata. The server verifies that the selected PR is open in the connected repository and saves its canonical URL in the existing task-link list.
 
 A saved link uses the same limit, duplicate checks, edit and remove actions as a manual link. It stays in the task when the PR closes or the owner disconnects the repository. Archived project links are read-only. The previous build can display, edit and remove these links. This slice needs no migration or additional permission.
+
+## Repository branches (Implemented, v0.3)
+
+On an active project with a verified connection, select **Load branches**. The app reads up to 20 names per page and shows them as text. Use **Previous** and **Next** to change pages. If the list has more results after page 50, the app shows the limit. The app reads the current page on each request. Changes on GitHub can move a branch between pages.
+
+Only the signed-in Personal workspace owner can load a page. The server verifies the installation and repository ID. After GitHub replies, the server checks the owner, active project, connection revision, and binding again. The app does not save branches or change timer branch snapshots. There is no database migration.
+
+### Permission rollout and rollback (Planned)
+
+Deploy compatible code before you approve Contents access. This build accepts three installation permission sets: **Metadata: read** only, **Metadata: read** with **Pull requests: read**, or those two permissions with **Contents: read**. It rejects other permissions and write access. Repository verification keeps Metadata-only tokens. Pull-request operations keep their current token permissions. Branch requests use only Metadata and Contents read on the configured repository.
+
+**Contents: Read-only** grants access to repository contents beyond branch names. Obtain separate approval before you add it to the private App and approve it on the existing installation. Keep the sole selected repository and the disabled webhook settings. Check the repository connection and pull-request list before you load branches. [GitHub branch API](https://docs.github.com/en/rest/branches/branches#list-branches)
+
+Before an approved rollback to build `b044d636daeedb694b943f7c7c0166bd8c02a7b4`, restore the App and installation to **Metadata: read** plus **Pull requests: read**. Verify that set on the installation before the rollback. The older build rejects the Contents grant. Keep the database and saved links.
 
 ## Verification diagnostics (Implemented in this branch)
 

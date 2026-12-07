@@ -393,3 +393,104 @@ test("links and removes a completed timer session PR with the keyboard at 320 px
   await expect(saved).toHaveCount(0);
   expect(pages).toEqual(["1", "2"]);
 });
+
+test("loads branches only on request, with keyboard paging at 320 px", async ({ page }) => {
+  await deleteE2eUsers([E2E_USERS.githubPullRequests.email]);
+  await signUp(page, E2E_USERS.githubPullRequests);
+  await expect(page).toHaveURL("/app");
+  await bindE2eGitHubPullRequestWorkspace();
+  await page.reload();
+  await page.getByRole("link", { name: "Projects", exact: true }).press("Enter");
+  await page.getByLabel("Project name").fill("Synthetic branch project");
+  await page.getByRole("button", { name: "Create project" }).press("Enter");
+  await expect(page.getByRole("heading", { name: "Synthetic branch project" })).toBeVisible();
+  const projectId = new URL(page.url()).pathname.split("/").at(-1)!;
+  await seedGitHubRepository(projectId, true);
+
+  const hostileName = `feature/<img/onerror=alert(1)>-${"W".repeat(300)}`;
+  const requests: string[] = [];
+  let reason: string | null = null;
+  let empty = false;
+  await page.route("**/github-repository/branches?*", async (route) => {
+    const request = route.request();
+    expect(request.method()).toBe("GET");
+    const query = new URL(request.url()).searchParams;
+    expect(query.get("revision")).toBe("1");
+    const requestedPage = query.get("page")!;
+    requests.push(requestedPage);
+
+    if (reason) {
+      await route.fulfill({
+        status: reason === "temporary" ? 503 : 409,
+        json: { error: { details: [{ code: reason }] } },
+      });
+      return;
+    }
+    await route.fulfill({
+      json: {
+        data: {
+          names: empty ? [] : requestedPage === "1" ? [hostileName] : ["release/second-page"],
+          hasNext: !empty && requestedPage === "1",
+          limitReached: false,
+        },
+      },
+    });
+  });
+  await expectPageCsp(page, await page.reload());
+  const branches = page.getByRole("region", { name: "Branches", exact: true });
+  const load = branches.getByRole("button", { name: "Load branches", exact: true });
+  const next = branches.getByRole("button", { name: "Next", exact: true });
+  const previous = branches.getByRole("button", { name: "Previous", exact: true });
+  const retry = branches.getByRole("button", { name: "Retry loading branches" });
+  await expect(load).toBeVisible();
+  expect(requests).toEqual([]);
+  await load.press("Enter");
+  await expect(branches.getByRole("listitem")).toHaveText(hostileName);
+  await expect(branches.getByRole("link")).toHaveCount(0);
+  await expect(branches.locator("img")).toHaveCount(0);
+  await expectNoHorizontalScroll(page);
+
+  await expect(previous).toBeDisabled();
+  await load.press("Tab");
+  await previous.press("Tab");
+  await expect(next).toBeFocused();
+  reason = "temporary";
+  await next.press("Enter");
+  await expect(branches.getByRole("alert")).toHaveText(
+    "Branches are temporarily unavailable. Try again later.",
+  );
+  reason = null;
+  await retry.press("Enter");
+  await expect(branches.getByRole("listitem")).toHaveText("release/second-page");
+  await expect(next).toBeDisabled();
+  await previous.press("Space");
+  await expect(branches.getByRole("listitem")).toHaveText(hostileName);
+  expect(requests).toEqual(["1", "2", "2", "1"]);
+
+  reason = "github_branch_permission";
+  await load.press("Enter");
+  await expect(branches.getByRole("alert")).toHaveText(
+    "The GitHub App needs Contents: Read-only permission.",
+  );
+  reason = "github_branch_access_lost";
+  await retry.press("Enter");
+  await expect(branches.getByRole("alert")).toHaveText(
+    "GitHub did not confirm access to this repository.",
+  );
+  reason = "github_revision";
+  await retry.press("Enter");
+  await expect(branches.getByRole("alert")).toHaveText(
+    "The repository connection changed. Reload the project to check it.",
+  );
+  reason = null;
+  empty = true;
+  await retry.press("Enter");
+  await expect(branches.getByRole("status")).toHaveText("No branches.");
+  expect(requests).toEqual(["1", "2", "2", "1", "1", "1", "1", "1"]);
+
+  await expectPageCsp(page, await page.reload());
+  await expect(load).toBeVisible();
+  await expect(branches.getByRole("listitem")).toHaveCount(0);
+  expect(requests).toHaveLength(8);
+  await expectNoHorizontalScroll(page);
+});

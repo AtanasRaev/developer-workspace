@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { ErrorResponse } from "@devws/contracts";
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
+import { GET as getBranches } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/github-repository/branches/route";
 import { GET as getPullRequests } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/github-repository/pull-requests/route";
 import * as github from "@/app/api/v1/workspaces/[id]/projects/[projectId]/github-repository/route";
 import { PATCH as patchProject } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/route";
@@ -12,6 +13,8 @@ import { getDb } from "@/lib/db";
 import { apiRequest } from "../setup/api-request";
 import { BASE_URL } from "../setup/auth-request";
 import {
+  branchInstallationPermissions,
+  branchTokenPermissions,
   configureGitHubPilot,
   installation,
   mockGitHub,
@@ -77,6 +80,31 @@ function list(target: Target, query = "revision=1", extraHeaders = {}) {
     `/workspaces/${id}/projects/${projectId}/github-repository/pull-requests?${query}`,
     { cookie: cookie || undefined, headers: extraHeaders, params: { id, projectId } },
   );
+}
+function listBranches(target: Target, query = "revision=1", extraHeaders = {}) {
+  const { id, projectId, cookie } = target;
+  return apiRequest(
+    getBranches,
+    `/workspaces/${id}/projects/${projectId}/github-repository/branches?${query}`,
+    { cookie: cookie || undefined, headers: extraHeaders, params: { id, projectId } },
+  );
+}
+
+function mockBranches(branches: NonNullable<Parameters<typeof mockGitHub>[0]>["branches"]) {
+  return mockGitHub({
+    installation: () =>
+      Response.json({ ...installation, permissions: branchInstallationPermissions }),
+    issue: () =>
+      Response.json(
+        {
+          token,
+          expires_at: new Date(Date.now() + 60_000).toISOString(),
+          permissions: branchTokenPermissions,
+        },
+        { status: 201 },
+      ),
+    branches,
+  });
 }
 function archive(target: Target) {
   const { id, projectId, cookie } = target;
@@ -399,6 +427,95 @@ function gate() {
   });
   return { wait, open };
 }
+
+it("requires a current owner session and repository revision before reading branches", async () => {
+  const target = await owner();
+  const outsider = await owner("outsider@example.com");
+  configureGitHubPilot(target.id);
+  mockGitHub();
+  await connect(target);
+
+  const fetch = mockBranches(() => Response.json([]));
+  await listError(await listBranches({ ...target, cookie: "" }), 401, "UNAUTHENTICATED");
+  await listError(
+    await listBranches(target, "revision=1", { authorization: `Bearer ${token}` }),
+    400,
+    "VALIDATION_ERROR",
+  );
+  await listError(
+    await listBranches({ ...target, cookie: outsider.cookie }),
+    404,
+    "WORKSPACE_NOT_FOUND",
+  );
+  await listError(
+    await listBranches({ ...target, projectId: outsider.projectId }),
+    404,
+    "NOT_FOUND",
+  );
+  await listError(await listBranches(target, "revision=0"), 409, "CONFLICT", "github_revision");
+  await listError(await listBranches(target, "revision=1&page=51"), 400, "VALIDATION_ERROR");
+  expect(fetch).not.toHaveBeenCalled();
+
+  const before = await db.projectGitHubRepository.findFirstOrThrow({
+    where: { projectId: target.projectId },
+  });
+  const result = await data(await listBranches(target, "revision=1&page=2"));
+  expect(result).toEqual({ names: [], hasNext: false, limitReached: false });
+  expect(fetch.mock.calls[3]?.[0]).toContain("per_page=20&page=2");
+  expect(
+    await db.projectGitHubRepository.findFirstOrThrow({ where: { projectId: target.projectId } }),
+  ).toEqual(before);
+});
+
+it.each(["disconnect", "archive", "ownership loss", "binding change"] as const)(
+  "discards a branch page in flight at %s",
+  async (change) => {
+    const target = await owner();
+    configureGitHubPilot(target.id);
+    mockGitHub();
+    await connect(target);
+    const entered = gate();
+    const resume = gate();
+    mockBranches(async () => {
+      entered.open();
+      await resume.wait;
+      return Response.json([{ name: "release/one" }]);
+    });
+
+    const pending = listBranches(target);
+    try {
+      await Promise.race([
+        entered.wait,
+        pending.then((response) => {
+          throw new Error(
+            `The branch listing finished before its provider response was released (HTTP ${response.status}).`,
+          );
+        }),
+      ]);
+      if (change === "disconnect") expect((await post(target, "disconnect", 1)).status).toBe(200);
+      if (change === "archive") expect((await archive(target)).status).toBe(200);
+      if (change === "ownership loss") {
+        await db.workspaceMember.delete({
+          where: { workspaceId_userId: { workspaceId: target.id, userId: target.userId } },
+        });
+      }
+      if (change === "binding change") configureGitHubPilot(target.id, { installationId: 99 });
+    } finally {
+      resume.open();
+    }
+    await listError(
+      await pending,
+      change === "ownership loss" ? 404 : 409,
+      change === "ownership loss" ? "WORKSPACE_NOT_FOUND" : "CONFLICT",
+      {
+        disconnect: "github_connection_changed",
+        archive: "github_archived",
+        "ownership loss": undefined,
+        "binding change": "github_binding_unavailable",
+      }[change],
+    );
+  },
+);
 
 it.each(["disconnect", "archive", "ownership loss"] as const)(
   "discards a pull-request page in flight at %s",

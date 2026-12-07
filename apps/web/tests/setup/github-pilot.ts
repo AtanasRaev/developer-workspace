@@ -44,11 +44,19 @@ export function repository(fullName = "TestOwner/TestRepo", extra = {}) {
   };
 }
 
+export const branchInstallationPermissions = {
+  metadata: "read",
+  pull_requests: "read",
+  contents: "read",
+};
+export const branchTokenPermissions = { metadata: "read", contents: "read" };
+
 export function mockGitHub(
   overrides: {
     installation?: () => Response | Promise<Response>;
     issue?: () => Response | Promise<Response>;
     repositories?: () => Response | Promise<Response>;
+    branches?: (url: URL) => Response | Promise<Response>;
     cleanup?: () => Response | Promise<Response>;
   } = {},
 ) {
@@ -56,7 +64,11 @@ export function mockGitHub(
     if (new URL(url).origin !== "https://api.github.com" || init?.redirect !== "error") {
       throw new Error("Unexpected GitHub destination");
     }
-    switch (new URL(url).pathname) {
+    const target = new URL(url);
+    if (overrides.branches && target.pathname.endsWith("/branches")) {
+      return overrides.branches(target);
+    }
+    switch (target.pathname) {
       case "/app/installations/22":
         return overrides.installation?.() ?? Response.json(installation);
       case "/app/installations/22/access_tokens":

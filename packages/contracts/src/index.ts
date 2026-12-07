@@ -6,6 +6,8 @@ export * from "./manual-links";
 export * from "./github-repositories";
 export * from "./completed-timer-sessions";
 export {
+  GITHUB_BRANCH_MAX_PAGE,
+  GITHUB_BRANCH_PAGE_SIZE,
   GITHUB_PULL_REQUEST_MAX_PAGE,
   GITHUB_PULL_REQUEST_PAGE_SIZE,
   githubPullRequestUrl,

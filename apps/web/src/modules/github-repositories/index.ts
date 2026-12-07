@@ -4,6 +4,8 @@ import {
   GitHubRepositoryName,
   githubRepositoryUrl,
   ProjectIdParams,
+  type GitHubBranchPage,
+  type GitHubBranchQuery,
   type GitHubPullRequestPage,
   type GitHubPullRequestQuery,
   type GitHubRepositoryResult,
@@ -15,7 +17,12 @@ import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
 import { isUniqueViolation } from "@/lib/prisma-errors";
 import { requirePersonalWorkspaceOwner, type Principal } from "@/modules/workspaces/authorization";
-import { getGitHubPilot, listGitHubPullRequests, verifyGitHubRepository } from "./provider";
+import {
+  getGitHubPilot,
+  listGitHubBranches,
+  listGitHubPullRequests,
+  verifyGitHubRepository,
+} from "./provider";
 
 type Scope = { workspaceId: string; projectId: string };
 type ProjectState = { archivedAt: Date | null };
@@ -119,6 +126,22 @@ export function requireGitHubPullRequestConnection(
   slot: Slot | null,
   revision: number,
 ): Pilot {
+  return requireGitHubListingConnection(
+    workspaceId,
+    project,
+    slot,
+    revision,
+    "github_pr_access_lost",
+  );
+}
+
+function requireGitHubListingConnection(
+  workspaceId: string,
+  project: ProjectState,
+  slot: Slot | null,
+  revision: number,
+  accessLost: "github_pr_access_lost" | "github_branch_access_lost",
+): Pilot {
   if (project.archivedAt !== null) throw conflict("github_archived");
   if (!slot?.binding) throw conflict("github_connection_changed");
   if (slot.revision !== revision) throw conflict("github_revision");
@@ -126,22 +149,24 @@ export function requireGitHubPullRequestConnection(
   if (slot.repositoryId !== String(pilot.binding.repositoryId)) {
     throw conflict("github_binding_unavailable");
   }
-  if (slot.accessLost) throw conflict("github_pr_access_lost");
+  if (slot.accessLost) throw conflict(accessLost);
   return pilot;
 }
 
-async function authorizePullRequestListing(
+async function authorizeListing(
   principal: Principal,
   workspaceId: string,
   projectId: string,
   revision: number,
+  accessLost: "github_pr_access_lost" | "github_branch_access_lost",
 ) {
   const context = await readContext(principal, workspaceId, projectId);
-  return requireGitHubPullRequestConnection(
+  return requireGitHubListingConnection(
     context.workspaceId,
     context.project,
     context.slot,
     revision,
+    accessLost,
   );
 }
 
@@ -151,19 +176,21 @@ export async function readGitHubPullRequests(
   projectId: string,
   query: GitHubPullRequestQuery,
 ): Promise<GitHubPullRequestPage> {
-  const pilot = await authorizePullRequestListing(
+  const pilot = await authorizeListing(
     principal,
     workspaceId,
     projectId,
     query.revision,
+    "github_pr_access_lost",
   );
   const result = await listGitHubPullRequests(pilot, query.page);
   // Recheck local authorization after the network request. Do not hold database locks during it.
-  const current = await authorizePullRequestListing(
+  const current = await authorizeListing(
     principal,
     workspaceId,
     projectId,
     query.revision,
+    "github_pr_access_lost",
   );
   if (current.fingerprint !== pilot.fingerprint) throw conflict("github_binding_unavailable");
   switch (result.status) {
@@ -173,6 +200,36 @@ export async function readGitHubPullRequests(
       throw conflict("github_pr_permission");
     case "access_lost":
       throw conflict("github_pr_access_lost");
+    case "temporary_failure":
+      throw new ApiError("SERVICE_UNAVAILABLE");
+  }
+}
+
+export async function readGitHubBranches(
+  principal: Principal,
+  workspaceId: string,
+  projectId: string,
+  query: GitHubBranchQuery,
+): Promise<GitHubBranchPage> {
+  const authorize = () =>
+    authorizeListing(
+      principal,
+      workspaceId,
+      projectId,
+      query.revision,
+      "github_branch_access_lost",
+    );
+  const pilot = await authorize();
+  const result = await listGitHubBranches(pilot, query.page);
+  const current = await authorize();
+  if (current.fingerprint !== pilot.fingerprint) throw conflict("github_binding_unavailable");
+  switch (result.status) {
+    case "listed":
+      return { names: result.names, hasNext: result.hasNext, limitReached: result.limitReached };
+    case "permission_missing":
+      throw conflict("github_branch_permission");
+    case "access_lost":
+      throw conflict("github_branch_access_lost");
     case "temporary_failure":
       throw new ApiError("SERVICE_UNAVAILABLE");
   }

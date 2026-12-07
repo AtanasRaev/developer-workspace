@@ -1,11 +1,15 @@
 import "server-only";
 import { createHash, createPrivateKey, randomUUID, sign, type KeyObject } from "node:crypto";
 import {
+  GITHUB_BRANCH_MAX_PAGE,
+  GITHUB_BRANCH_PAGE_SIZE,
   GITHUB_PULL_REQUEST_MAX_PAGE,
   GITHUB_PULL_REQUEST_PAGE_SIZE,
+  GitHubBranchName,
   GitHubRepositoryName,
   githubPullRequestUrl,
   githubRepositoryUrl,
+  type GitHubBranchPage,
   type GitHubPullRequestItem,
 } from "@devws/contracts";
 import { PullRequestLinkUrl } from "@devws/contracts/manual-link-values";
@@ -14,10 +18,16 @@ import { getLogger } from "@/lib/logger";
 
 const githubId = z.int().positive();
 const accountType = z.enum(["User", "Organization"]);
-const metadataRead = z.strictObject({ metadata: z.literal("read") });
-const pullRequestsRead = z.strictObject({
-  metadata: z.literal("read"),
-  pull_requests: z.literal("read"),
+const metadataPermission = { metadata: "read" } as const;
+const pullRequestPermissions = { ...metadataPermission, pull_requests: "read" } as const;
+const branchPermissions = { ...metadataPermission, contents: "read" } as const;
+const metadataRead = z.strictObject({ metadata: z.literal(metadataPermission.metadata) });
+const pullRequestsRead = metadataRead.extend({
+  pull_requests: z.literal(pullRequestPermissions.pull_requests),
+});
+const contentsRead = metadataRead.extend({ contents: z.literal(branchPermissions.contents) });
+const pullRequestsAndContentsRead = pullRequestsRead.extend({
+  contents: contentsRead.shape.contents,
 });
 const bindingSchema = z.strictObject({
   workspaceId: z.uuid(),
@@ -99,6 +109,8 @@ const pullRequestsSchema = z
   )
   .max(GITHUB_PULL_REQUEST_PAGE_SIZE);
 
+const branchesSchema = z.array(z.object({ name: GitHubBranchName })).max(GITHUB_BRANCH_PAGE_SIZE);
+
 const API_ORIGIN = "https://api.github.com";
 const MAX_RESPONSE_BYTES = 64 * 1024;
 // A list response includes fields that are not displayed, such as the PR body.
@@ -115,7 +127,10 @@ type PullRequestSelection =
   | { status: "selected"; url: string; repositoryName: string }
   | { status: "permission_missing" | "unavailable" }
   | ProviderFailure;
-type PullRequestOperation = { page: number } | { number: number };
+type BranchListing =
+  ({ status: "listed" } & GitHubBranchPage) | { status: "permission_missing" } | ProviderFailure;
+type BranchOperation = { branchPage: number };
+type RepositoryOperation = { page: number } | { number: number } | BranchOperation;
 const selectedPullRequestSchema = z.object({
   number: githubId,
   html_url: z.string().max(512),
@@ -132,6 +147,8 @@ type VerificationStage =
   | "repository_validation"
   | "pull_request_lookup"
   | "pull_request_validation"
+  | "branch_lookup"
+  | "branch_validation"
   | "token_cleanup";
 
 type VerificationOutcome =
@@ -228,21 +245,21 @@ function pullRequestQuery(page: number) {
   };
 }
 
-function hasNextPullRequestPage(
+function hasNextPage(
   header: string | null,
   repositoryName: string,
   repositoryId: number,
-  page: number,
+  resource: "pulls" | "branches",
+  expected: Record<string, string>,
 ): boolean {
-  if (!header || header.length > 8192 || page >= GITHUB_PULL_REQUEST_MAX_PAGE) return false;
-  const expected = pullRequestQuery(page + 1);
+  if (!header || header.length > 8192) return false;
   return header.split(",").some((entry) => {
     const target = /^\s*<([^>]+)>\s*;\s*rel="next"\s*$/.exec(entry)?.[1];
     const url = target ? URL.parse(target) : null;
     if (!url || url.origin !== API_ORIGIN || url.username || url.password || url.hash) return false;
     if (
-      url.pathname !== `/repos/${repositoryName}/pulls` &&
-      url.pathname !== `/repositories/${repositoryId}/pulls`
+      url.pathname !== `/repos/${repositoryName}/${resource}` &&
+      url.pathname !== `/repositories/${repositoryId}/${resource}`
     ) {
       return false;
     }
@@ -252,10 +269,21 @@ function hasNextPullRequestPage(
         (key) =>
           Object.hasOwn(expected, key) &&
           url.searchParams.getAll(key).length === 1 &&
-          url.searchParams.get(key) === expected[key as keyof typeof expected],
+          url.searchParams.get(key) === expected[key],
       )
     );
   });
+}
+
+function branchQuery(page: number) {
+  return { per_page: String(GITHUB_BRANCH_PAGE_SIZE), page: String(page) };
+}
+
+export function listGitHubBranches(pilot: Pilot, page: number): Promise<BranchListing> {
+  if (!Number.isInteger(page) || page < 1 || page > GITHUB_BRANCH_MAX_PAGE) {
+    return Promise.resolve({ status: "temporary_failure" });
+  }
+  return withVerifiedRepository(pilot, { branchPage: page });
 }
 
 export function verifyGitHubRepository(pilot: Pilot): Promise<Verification> {
@@ -285,10 +313,11 @@ function withVerifiedRepository(
   pilot: Pilot,
   operation: { number: number },
 ): Promise<PullRequestSelection>;
+function withVerifiedRepository(pilot: Pilot, operation: BranchOperation): Promise<BranchListing>;
 async function withVerifiedRepository(
   pilot: Pilot,
-  operation?: PullRequestOperation,
-): Promise<Verification | PullRequestListing | PullRequestSelection> {
+  operation?: RepositoryOperation,
+): Promise<Verification | PullRequestListing | PullRequestSelection | BranchListing> {
   const { binding } = pilot;
   const signal = AbortSignal.timeout(6000);
   const installationPath = `/app/installations/${binding.installationId}`;
@@ -318,7 +347,9 @@ async function withVerifiedRepository(
 
     stage = "installation_validation";
     const installation = installationSchema.parse(await readJson(installResponse));
-    const hasPullRequestsRead = pullRequestsRead.safeParse(installation.permissions).success;
+    const hasContentsRead = pullRequestsAndContentsRead.safeParse(installation.permissions).success;
+    const hasPullRequestsRead =
+      hasContentsRead || pullRequestsRead.safeParse(installation.permissions).success;
     if (
       installation.id !== binding.installationId ||
       installation.app_id !== binding.appId ||
@@ -331,17 +362,25 @@ async function withVerifiedRepository(
       logFailure("scope_mismatch");
       return { status: "access_lost" };
     }
-    if (operation && !hasPullRequestsRead) return { status: "permission_missing" };
+    const isBranchListing = operation !== undefined && "branchPage" in operation;
+    if (operation && !(isBranchListing ? hasContentsRead : hasPullRequestsRead)) {
+      return { status: "permission_missing" };
+    }
 
     stage = "token_issuance";
     httpStatus = undefined;
-    const tokenPermissions = operation === undefined ? metadataRead : pullRequestsRead;
+    const tokenPermissions = isBranchListing
+      ? contentsRead
+      : operation
+        ? pullRequestsRead
+        : metadataRead;
     const tokenResponse = await request(`${installationPath}/access_tokens`, jwt, signal, "POST", {
       repository_ids: [binding.repositoryId],
-      permissions:
-        operation === undefined
-          ? { metadata: "read" }
-          : { metadata: "read", pull_requests: "read" },
+      permissions: isBranchListing
+        ? branchPermissions
+        : operation
+          ? pullRequestPermissions
+          : metadataPermission,
     });
     httpStatus = tokenResponse.status;
     if (httpStatus !== 201) {
@@ -395,6 +434,44 @@ async function withVerifiedRepository(
       return { status: "temporary_failure" };
     }
     if (operation === undefined) return { status: "verified", name: repository.full_name, url };
+
+    if ("branchPage" in operation) {
+      const page = operation.branchPage;
+      stage = "branch_lookup";
+      httpStatus = undefined;
+      const query = new URLSearchParams(branchQuery(page));
+      const response = await request(
+        `/repos/${repository.full_name}/branches?${query}`,
+        token,
+        signal,
+      );
+      httpStatus = response.status;
+      if (httpStatus !== 200) {
+        logFailure("unexpected_http_status");
+        await response.body?.cancel().catch(() => undefined);
+        return { status: "temporary_failure" };
+      }
+
+      stage = "branch_validation";
+      const names = branchesSchema.parse(await readJson(response)).map(({ name }) => name);
+      if (new Set(names).size !== names.length) {
+        logFailure("invalid_response");
+        return { status: "temporary_failure" };
+      }
+      const more = hasNextPage(
+        response.headers.get("link"),
+        repository.full_name,
+        binding.repositoryId,
+        "branches",
+        branchQuery(page + 1),
+      );
+      return {
+        status: "listed",
+        names,
+        hasNext: more && page < GITHUB_BRANCH_MAX_PAGE,
+        limitReached: more && page === GITHUB_BRANCH_MAX_PAGE,
+      };
+    }
 
     stage = "pull_request_lookup";
     httpStatus = undefined;
@@ -462,12 +539,15 @@ async function withVerifiedRepository(
     return {
       status: "listed",
       items,
-      hasNext: hasNextPullRequestPage(
-        response.headers.get("link"),
-        repository.full_name,
-        binding.repositoryId,
-        page,
-      ),
+      hasNext:
+        page < GITHUB_PULL_REQUEST_MAX_PAGE &&
+        hasNextPage(
+          response.headers.get("link"),
+          repository.full_name,
+          binding.repositoryId,
+          "pulls",
+          pullRequestQuery(page + 1),
+        ),
     };
   } catch {
     // Exceptions can contain credentials. Record only the stage and a fixed outcome.

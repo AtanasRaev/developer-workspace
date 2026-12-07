@@ -1,8 +1,11 @@
 import { z } from "zod";
 import {
+  GITHUB_BRANCH_MAX_PAGE,
+  GITHUB_BRANCH_PAGE_SIZE,
   GITHUB_PULL_REQUEST_MAX_PAGE,
   GITHUB_PULL_REQUEST_PAGE_SIZE,
   githubPullRequestUrl,
+  isGitHubBranchName,
   isGitHubRepositoryName,
 } from "./github-repository-values";
 
@@ -64,3 +67,18 @@ export const GitHubPullRequestPage = z.object({
   hasNext: z.boolean(),
 });
 export type GitHubPullRequestPage = z.infer<typeof GitHubPullRequestPage>;
+
+export const GitHubBranchQuery = z.strictObject({
+  revision: queryInteger.pipe(revision),
+  page: queryInteger.pipe(z.int().min(1).max(GITHUB_BRANCH_MAX_PAGE)).default(1),
+});
+export type GitHubBranchQuery = z.infer<typeof GitHubBranchQuery>;
+
+export const GitHubBranchName = z.string().min(1).max(1024).refine(isGitHubBranchName);
+
+export const GitHubBranchPage = z.object({
+  names: GitHubBranchName.array().max(GITHUB_BRANCH_PAGE_SIZE),
+  hasNext: z.boolean(),
+  limitReached: z.boolean(),
+});
+export type GitHubBranchPage = z.infer<typeof GitHubBranchPage>;
