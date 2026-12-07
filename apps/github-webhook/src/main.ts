@@ -9,7 +9,7 @@ try {
     throw new Error("invalid_configuration");
   const db = createReceiverDatabase(
     receiverDatabaseConfig(process.env.GITHUB_WEBHOOK_DATABASE_URL),
-    process.env.GITHUB_WEBHOOK_DATABASE_SCHEMA ?? "public",
+    process.env.GITHUB_WEBHOOK_DATABASE_SCHEMA ?? "devws_webhook",
   );
   const server = createWebhookServer({ secret: Buffer.from(secret), ingest: db.ingest });
   server.maxConnections = 32;

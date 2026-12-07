@@ -168,6 +168,20 @@ const PROJECT_UPGRADES = [
     preserveControl: true,
     preserveGitHubConnection: true,
   },
+  {
+    slice: "GitHub Issues",
+    schema: `webhook_upgrade_${randomBytes(6).toString("hex")}`,
+    migrations: MIGRATIONS.filter((migration) => migration <= COMPLETED_TIMER_SESSIONS_MIGRATION),
+    preserveTasks: true,
+    preserveTimeEntries: true,
+    preserveTimers: true,
+    preservePrices: true,
+    preserveLinks: true,
+    preserveTerminal: true,
+    preserveControl: true,
+    preserveGitHubConnection: true,
+    preserveCompletedSessions: true,
+  },
 ];
 
 async function assertTestDatabase(): Promise<void> {
@@ -301,16 +315,10 @@ describe("fresh migration", () => {
         ].sort(),
       );
 
-      const webhook = await db.$queryRaw<{ definer: boolean; configuration: string[] }[]>`
-        SELECT p.prosecdef AS definer, p.proconfig AS configuration
-        FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+      const webhook = await db.$queryRaw<{ count: bigint }[]>`
+        SELECT count(*) AS count FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
         WHERE n.nspname = ${SCHEMA} AND p.proname = 'github_webhook_ingest'`;
-      expect(webhook).toEqual([
-        {
-          definer: true,
-          configuration: expect.arrayContaining(["search_path=pg_catalog, pg_temp"]),
-        },
-      ]);
+      expect(webhook).toEqual([{ count: 0n }]);
 
       // The manual constraints (docs/database.md) exist in the new schema.
       const index = await db.$queryRaw<{ indexdef: string }[]>`
@@ -757,6 +765,30 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
               },
             })
           : null;
+      const sessionLink =
+        "preserveCompletedSessions" in fixture
+          ? await client.completedTimerSessionPullRequest.create({
+              data: {
+                workspaceId,
+                projectId: active.id,
+                repositoryId: "44",
+                repositoryName: "Synthetic/Repo",
+                number: 7n,
+                connectionRevision: 1,
+                creationKey: randomUUID(),
+                sessionId: (
+                  await client.completedTimerSession.create({
+                    data: {
+                      workspaceId,
+                      projectId: active.id,
+                      startRequestKey: legacyStartKey,
+                      stoppedAt: new Date("2026-12-01T12:00:00Z"),
+                    },
+                  })
+                ).id,
+              },
+            })
+          : null;
       const timersBefore = preserveTimers ? await readTimers() : null;
       const linksBefore = preserveLinks ? await readLinks() : [];
       const snapshot = () =>
@@ -794,8 +826,12 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
       if (timersBefore) expect(await readTimers()).toEqual(timersBefore);
       if (connection) {
         expect(await client.projectGitHubRepository.findMany()).toEqual([connection]);
-        expect(await client.completedTimerSession.count()).toBe(0);
-        expect(await client.completedTimerSessionPullRequest.count()).toBe(0);
+        expect(await client.completedTimerSession.count()).toBe(sessionLink ? 1 : 0);
+        expect(await client.completedTimerSessionPullRequest.findMany()).toEqual(
+          sessionLink ? [sessionLink] : [],
+        );
+        expect(await client.gitHubWebhookDelivery.count()).toBe(0);
+        expect(await client.gitHubPullRequestMerge.count()).toBe(0);
       }
       if (billingBefore) expect(await readBilling()).toEqual(billingBefore);
       if (preserveLinks) expect(await readLinks()).toEqual(linksBefore);

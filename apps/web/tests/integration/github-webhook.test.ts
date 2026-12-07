@@ -1,9 +1,10 @@
-import { randomUUID } from "node:crypto";
-import { Client } from "pg";
-import { afterAll, beforeEach, expect, it } from "vitest";
+import { randomBytes, randomUUID } from "node:crypto";
+import { Client, Pool } from "pg";
+import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import type { Prisma } from "@/generated/prisma/client";
 import { getDb, poolConfig } from "@/lib/db";
-import { assertConnectedToTestDatabase } from "../../prisma/db-target-guard";
+import { assertConnectedToTestDatabase, databaseIdentity } from "../../prisma/db-target-guard";
+import { webhookRoleOperation } from "../../scripts/webhook-db-roles";
 import { resetTestDatabase } from "../setup/reset-db";
 
 const db = getDb();
@@ -12,14 +13,55 @@ const digest = "b".repeat(64);
 const otherDigest = "c".repeat(64);
 const mergedAt = new Date("2026-02-01T10:11:12.000Z");
 const differentMergeTime = new Date("2026-02-01T10:11:13.000Z");
-const signature = "(uuid, text, text, text, text, bigint, timestamptz)";
+const routine = "devws_webhook.github_webhook_ingest";
+let receiverPool: Pool;
+let runtimeUrl: string;
+let receiverUrl: string;
 const disconnect = `UPDATE "ProjectGitHubRepository"
   SET "binding" = NULL, "repositoryId" = NULL, "name" = NULL, "url" = NULL, "verifiedAt" = NULL,
       "revision" = "revision" + 1
   WHERE "projectId" = $1 AND "workspaceId" = $2`;
 
+beforeAll(async () => {
+  const identity = databaseIdentity(process.env.TEST_DATABASE_URL!);
+  if (!["localhost", "127.0.0.1", "::1"].includes(identity.host)) {
+    throw new Error("Webhook role tests require an isolated loopback PostgreSQL cluster.");
+  }
+  const { connection } = await connectToTestDatabase();
+  try {
+    await webhookRoleOperation(connection, identity.database, "provision");
+    await webhookRoleOperation(connection, identity.database, "provision");
+    // Install must remove direct default grants as well as the normal PUBLIC default.
+    await connection.query(`SET ROLE devws_webhook_owner;
+      ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO devws_app_runtime;
+      RESET ROLE`);
+    try {
+      await webhookRoleOperation(connection, identity.database, "install");
+    } finally {
+      await connection.query(`SET ROLE devws_webhook_owner;
+        ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM devws_app_runtime;
+        RESET ROLE`);
+    }
+    for (const role of ["devws_app_runtime", "devws_webhook_receiver"]) {
+      const password = randomBytes(24).toString("hex");
+      await connection.query(`ALTER ROLE ${role} PASSWORD '${password}'`);
+      const url = new URL(process.env.TEST_DATABASE_URL!);
+      url.username = role;
+      url.password = password;
+      if (role === "devws_app_runtime") runtimeUrl = url.toString();
+      else receiverUrl = url.toString();
+    }
+    await webhookRoleOperation(connection, identity.database, "enable");
+    receiverPool = new Pool(poolConfig(receiverUrl));
+  } finally {
+    await connection.end();
+  }
+});
 beforeEach(() => resetTestDatabase(db));
-afterAll(() => db.$disconnect());
+afterAll(async () => {
+  await receiverPool?.end();
+  await db.$disconnect();
+});
 
 async function connectedProject() {
   const key = randomUUID();
@@ -124,18 +166,31 @@ function delivery(
   };
 }
 
-async function ingest(
-  input: ReturnType<typeof delivery>,
-  client: Pick<Prisma.TransactionClient, "$queryRaw"> = db,
-) {
-  const [row] = await client.$queryRaw<{ result: string }[]>`
-    SELECT github_webhook_ingest(
-      ${input.id}::uuid, ${input.digest}::text, ${input.installation}::text,
-      ${input.repository}::text, ${input.owner}::text, ${input.number}::bigint,
-      ${input.mergedAt}::timestamptz
-    ) AS result
-  `;
-  return row?.result;
+async function ingest(input: ReturnType<typeof delivery>, client?: Prisma.TransactionClient) {
+  if (client) {
+    await client.$executeRaw`SET LOCAL ROLE devws_webhook_owner`;
+    const [row] = await client.$queryRaw<{ result: string }[]>`
+      SELECT devws_webhook.github_webhook_ingest(
+        ${input.id}::uuid, ${input.digest}::text, ${input.installation}::text,
+        ${input.repository}::text, ${input.owner}::text, ${input.number}::bigint,
+        ${input.mergedAt}::timestamptz
+      ) AS result`;
+    await client.$executeRaw`RESET ROLE`;
+    return row?.result;
+  }
+  const result = await receiverPool.query<{ result: string }>(
+    `SELECT ${routine}($1::uuid, $2::text, $3::text, $4::text, $5::text, $6::bigint, $7::timestamptz) AS result`,
+    [
+      input.id,
+      input.digest,
+      input.installation,
+      input.repository,
+      input.owner,
+      input.number,
+      input.mergedAt,
+    ],
+  );
+  return result.rows[0]?.result;
 }
 
 async function receipts() {
@@ -396,7 +451,7 @@ it("keeps the ingest routine private and uses a fixed search path", async () => 
       EXISTS (SELECT 1 FROM aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) acl
         WHERE acl.grantee = 0 AND acl.privilege_type = 'EXECUTE') AS "publicExecute"
     FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-    WHERE n.nspname = current_schema() AND p.proname = 'github_webhook_ingest'
+    WHERE n.nspname = 'devws_webhook' AND p.proname = 'github_webhook_ingest'
   `;
   expect(routine).toMatchObject({ definer: true, publicExecute: false });
   expect(routine?.config).toContainEqual(
@@ -404,67 +459,74 @@ it("keeps the ingest routine private and uses a fixed search path", async () => 
   );
 });
 
-// CI and the isolated local cluster can create roles. The normal Neon test owner cannot.
-// The role and its grants are created inside a transaction and are rolled back.
-it("allows only the granted operation and ignores caller schema shadowing", async (context) => {
-  const [permission] = await db.$queryRaw<{ canCreateTestRole: boolean; schema: string }[]>`
-    SELECT rolsuper AS "canCreateTestRole", current_schema() AS schema
-    FROM pg_roles WHERE rolname = current_user
-  `;
-  if (!permission?.canCreateTestRole) context.skip("This test needs an isolated PostgreSQL admin.");
+it("separates the actual runtime and receiver connections from the ingest owner", async () => {
   const { workspaceId } = await connectedProject();
   await bindWorkspace(workspaceId);
-  const { connection } = await connectToTestDatabase();
-  const role = `"webhook_test_${randomUUID().replaceAll("-", "")}"`;
-  const schema = `"${permission!.schema.replaceAll('"', '""')}"`;
-  const routine = `${schema}.github_webhook_ingest`;
+  const target = databaseIdentity(process.env.TEST_DATABASE_URL!);
+  const { connection: operator } = await connectToTestDatabase();
+  const runtime = new Client(poolConfig(runtimeUrl));
+  const receiver = new Client(poolConfig(receiverUrl));
+  const denied = (client: Client, sql: string) =>
+    expect(client.query(sql)).rejects.toMatchObject({ code: "42501" });
   const call = (id: string, time: Date | string = mergedAt) =>
-    connection.query<{ result: string }>(
+    receiver.query<{ result: string }>(
       `SELECT ${routine}($1::uuid, $2::text, '22', '44', '33', 7::bigint, $3::timestamptz) AS result`,
       [id, digest, time],
     );
-  async function denied(operation: () => Promise<unknown>) {
-    await connection.query("SAVEPOINT denied_operation");
-    await expect(operation()).rejects.toMatchObject({ code: "42501" });
-    await connection.query("ROLLBACK TO SAVEPOINT denied_operation");
-    await connection.query("RELEASE SAVEPOINT denied_operation");
-  }
   try {
-    await connection.query("BEGIN");
-    await connection.query(`CREATE ROLE ${role} NOLOGIN NOINHERIT`);
-    await connection.query(`GRANT USAGE ON SCHEMA ${schema} TO ${role}`);
-    await connection.query(`SET LOCAL ROLE ${role}`);
-    await denied(() => call(randomUUID()));
-    await connection.query("RESET ROLE");
-    await connection.query(`GRANT EXECUTE ON FUNCTION ${routine}${signature} TO ${role}`);
-    await connection.query(`SET LOCAL ROLE ${role}`);
-    for (const table of [
-      "User",
-      "Project",
-      "GitHubWebhookBinding",
-      "GitHubWebhookDelivery",
-      "GitHubPullRequestMerge",
-    ]) {
-      await denied(() => connection.query(`SELECT * FROM ${schema}."${table}"`));
+    await runtime.connect();
+    await receiver.connect();
+    for (const client of [runtime, receiver]) {
+      await denied(client, "SET ROLE devws_webhook_owner");
+      await denied(client, `SET ROLE "${target.user.replaceAll('"', '""')}"`);
+      await denied(client, "CREATE TABLE public.webhook_shadow (id integer)");
+      await denied(client, "CREATE TEMP TABLE webhook_shadow (id integer)");
+      await denied(client, 'SELECT * FROM public."GitHubWebhookDelivery"');
+      await denied(client, 'SELECT * FROM public."GitHubWebhookBinding"');
     }
-    await denied(() => connection.query(`DELETE FROM ${schema}."Project"`));
-    await denied(() => connection.query(`DELETE FROM ${schema}."GitHubPullRequestMerge"`));
-    await denied(() => connection.query(`CREATE TABLE ${schema}.webhook_shadow (id integer)`));
-    await connection.query('CREATE TEMP TABLE "ProjectGitHubRepository" (wrong_column integer)');
-    await connection.query(`SET LOCAL search_path = pg_temp, ${schema}, pg_catalog`);
-    const deliveryId = randomUUID();
-    expect((await call(deliveryId, "10000-01-01T00:00:00Z")).rows).toEqual([{ result: "ignored" }]);
-    expect((await call(deliveryId, "0001-01-01 00:00:00+00 BC")).rows).toEqual([
-      { result: "ignored" },
-    ]);
-    expect((await call(deliveryId)).rows).toEqual([{ result: "accepted" }]);
-    expect((await call(deliveryId)).rows).toEqual([{ result: "duplicate" }]);
-  } finally {
+    await denied(runtime, `SELECT ${routine}(NULL,NULL,NULL,NULL,NULL,NULL,NULL)`);
+    await denied(runtime, 'INSERT INTO public."GitHubPullRequestMerge" DEFAULT VALUES');
+    await runtime.query('SELECT "mergedAt" FROM public."GitHubPullRequestMerge"');
+    await denied(receiver, 'SELECT * FROM public."Project"');
+    await denied(receiver, 'SELECT * FROM public."GitHubPullRequestMerge"');
+    expect(await webhookRoleOperation(operator, target.database, "check")).toBe(true);
+    const signature = `${routine}(uuid,text,text,text,text,bigint,timestamptz)`;
+    await operator.query(
+      `SET ROLE devws_webhook_owner; GRANT EXECUTE ON FUNCTION ${signature} TO PUBLIC; RESET ROLE`,
+    );
     try {
-      await connection.query("ROLLBACK");
+      await expect(webhookRoleOperation(operator, target.database, "check")).rejects.toThrow(
+        "unsafe_webhook_privileges",
+      );
     } finally {
-      await connection.end();
+      await operator.query(
+        `SET ROLE devws_webhook_owner; REVOKE EXECUTE ON FUNCTION ${signature} FROM PUBLIC; RESET ROLE`,
+      );
+    }
+    await webhookRoleOperation(operator, target.database, "disable");
+    expect(await webhookRoleOperation(operator, target.database, "check")).toBe(false);
+    await expect(call(randomUUID())).rejects.toMatchObject({ code: "42501" });
+    await webhookRoleOperation(operator, target.database, "enable");
+    // Give this synthetic caller a temporary schema to test the fixed paths in the function body.
+    await operator.query(
+      `GRANT TEMPORARY ON DATABASE "${target.database.replaceAll('"', '""')}" TO devws_webhook_receiver`,
+    );
+    await receiver.query('CREATE TEMP TABLE "ProjectGitHubRepository" (wrong_column integer)');
+    await receiver.query("SET search_path = pg_temp, public, pg_catalog");
+    const id = randomUUID();
+    expect((await call(id, "10000-01-01T00:00:00Z")).rows).toEqual([{ result: "ignored" }]);
+    expect((await call(id)).rows).toEqual([{ result: "accepted" }]);
+    expect((await call(id)).rows).toEqual([{ result: "duplicate" }]);
+  } finally {
+    await receiver.end();
+    await runtime.end();
+    try {
+      await operator.query(
+        `REVOKE TEMPORARY ON DATABASE "${target.database.replaceAll('"', '""')}" FROM devws_webhook_receiver`,
+      );
+    } finally {
+      await operator.end();
     }
   }
-  expect(await db.gitHubPullRequestMerge.count()).toBe(0);
+  expect(await db.gitHubPullRequestMerge.count()).toBe(1);
 });

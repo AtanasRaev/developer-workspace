@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseEnv } from "node:util";
-import { assertTestDatabaseUrl } from "../../../prisma/db-target-guard";
+import { assertTestDatabaseUrl, databaseIdentity } from "../../../prisma/db-target-guard";
 import { SERVER_LOG_KEY } from "./start-server";
 
 /**
@@ -88,6 +88,24 @@ export function testDatabaseUrl(): string {
   return checkedUrl;
 }
 
+function runtimeDatabaseUrl(): string {
+  const test = testDatabaseUrl();
+  const runtime = process.env.DEVWS_TEST_RUNTIME_DATABASE_URL;
+  if (!runtime) return test;
+  const expected = databaseIdentity(test);
+  const local = databaseIdentity(assertTestDatabaseUrl(runtime, databaseUrls().others));
+  if (
+    !["127.0.0.1", "::1"].includes(local.host) ||
+    local.host !== expected.host ||
+    local.port !== expected.port ||
+    local.database !== expected.database ||
+    local.user !== "devws_app_runtime"
+  ) {
+    throw new Error("E2E: runtime must use the dedicated role in the same loopback test database.");
+  }
+  return runtime;
+}
+
 /**
  * The environment of the E2E server (`next build` and `next start`). `start-server.ts` gives the
  * server only these values and a few system variables (`PASSTHROUGH_KEYS`). The server does not
@@ -96,7 +114,7 @@ export function testDatabaseUrl(): string {
  * `__NEXT_PROCESSED_ENV` stops Next.js from loading apps/web/.env (`@next/env` skips the files
  * when this value is set).
  */
-export function serverEnv(databaseUrl: string = testDatabaseUrl()): Record<string, string> {
+export function serverEnv(databaseUrl: string = runtimeDatabaseUrl()): Record<string, string> {
   return {
     __NEXT_PROCESSED_ENV: "true",
     NEXT_TELEMETRY_DISABLED: "1",

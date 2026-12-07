@@ -35,7 +35,7 @@ Run these commands in the repository root.
    pnpm test
    ```
 
-2. Make sure that `TEST_DATABASE_URL` is in `apps/web/.env` and that the migrations are applied to the test database. Refer to "Neon setup" in [docs/database.md](database.md).
+2. For the complete integration suite, use a disposable loopback PostgreSQL 17 or later cluster. Apply the migrations to its guarded test database. Use an operator login that owns the test database and can create roles. The GitHub webhook tests provision synthetic roles. Refer to [Database roles](github-merge-webhook.md#database-roles-implemented-locally).
 
 3. Run the integration tests:
 
@@ -287,7 +287,7 @@ The CI job `Verify` (`.github/workflows/ci.yml`) runs all tests for each push an
 
 ### Run the CI sequence locally (Implemented, v0.0.7)
 
-There is no Docker in some development environments. Then use the Neon `test` branch in place of the service container. This is the same command sequence:
+Use a disposable loopback PostgreSQL cluster if Docker is unavailable. The complete integration suite includes tests that create roles and change grants in the test database. The commands run in the same order as in CI:
 
 ```sh
 pnpm install --frozen-lockfile

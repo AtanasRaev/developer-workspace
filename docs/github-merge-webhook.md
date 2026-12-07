@@ -16,25 +16,52 @@ Use a webhook signing secret distinct from the GitHub App private key. Give the 
 
 Store the first accepted delivery receipt and the merge fact in one transaction. The first accepted fact fixes the merge timestamp. An exact accepted delivery retry succeeds without an additional write, even if the project later disconnects. A reused accepted delivery ID with a different body digest conflicts. A new delivery ID for the same merge returns a duplicate outcome without writing a receipt or a fact. Return success for a write after the database commits. After a temporary failure, inspect the fixed outcome and use GitHub's manual redelivery control. GitHub does not automatically redeliver failed deliveries.
 
-Use a throwaway PostgreSQL database on loopback. Apply the migrations with the repository's guarded test migration command. The new migration creates empty tables and an ingest function. It also adds a partial lookup index for active session associations. The index build can briefly block writes to that table. The previous application can use the expanded schema.
+## Database roles (Implemented locally)
 
-As the operator in the test database, create a synthetic Personal workspace, owner, project, verified repository slot, and explicit session association. Insert one `GitHubWebhookBinding` row for that workspace. Set `installationId`, `repositoryId`, and `accountId` to the synthetic installation, repository, and owner IDs. Set `binding` to the fingerprint of the same synthetic server binding used by the verified repository slot.
+Use an isolated PostgreSQL 17 or later database for tests. The ordinary migration adds empty tables and an index. It does not create roles, create the ingest function, or grant access. The index build can briefly block writes to the association table. The previous application can use the expanded schema.
 
-Create a dedicated login for the receiver in the throwaway cluster. Keep its password in the receiver's environment. Grant it only database connect, schema usage, and execute on the ingest function. Use the actual test schema in place of `public` when necessary.
+Use three separate login identities. Keep the existing database owner for migrations. Use `devws_app_runtime` to run the application. Use `devws_webhook_receiver` in the receiver only. The `devws_webhook_owner` role has `NOLOGIN`. It owns only the ingest function in schema `devws_webhook`. The app and receiver cannot assume this role. The operator permits the migration identity to assume this role to install the function and manage its grants.
 
-```sql
-GRANT USAGE ON SCHEMA public TO devws_webhook_receiver;
-GRANT EXECUTE ON FUNCTION public.github_webhook_ingest(
-  uuid, text, text, text, text, bigint, timestamptz
-) TO devws_webhook_receiver;
-```
+The installer grants the app the table operations it needs. It grants the app read access to merge facts. It gives the app no access to the binding or delivery receipts. The function owner receives column privileges for its queries and inserts. PostgreSQL also requires an update privilege on at least one column of each table it locks. The installer removes the owner’s temporary schema create privilege after it installs the function.
 
-Give the login no table grants, elevated role attributes, role memberships, or schema creation rights. The function uses fixed schema references and a restricted search path. The migration removes its default public execute privilege in the same transaction. The function accepts calls in `READ COMMITTED` mode.
+The installer removes ambient `PUBLIC` access to the application schema and schema creation and temporary table privileges in the target database. Check for other database clients before running the installer. Give approved clients their required access explicitly. Use a database dedicated to this app. The preflight stops if the dedicated roles have another role membership or effective schema creation privileges.
 
-Set `GITHUB_WEBHOOK_DATABASE_URL` to the dedicated test login URL on literal loopback. The database name must end in `_test`. Set `GITHUB_WEBHOOK_SECRET` to a synthetic high-entropy secret of 43 to 128 base64url characters. If necessary, set `GITHUB_WEBHOOK_DATABASE_SCHEMA` to the test schema. Run `pnpm --filter @devws/github-webhook start`. Send a synthetic signed request to `http://127.0.0.1:3097/github/webhook`. The process binds only to loopback.
+## Operator procedure (Implemented locally)
+
+1. Verify the isolated database and its migration ledger. Use an operator login that owns the database and application objects. The login needs `CREATEROLE` when it first creates the dedicated roles, or admin access to the pre-provisioned roles. PostgreSQL superuser access is unnecessary. Use a direct connection.
+2. Apply the migration with the guarded migration command. Verify that the application schema is `public`.
+3. Supply the operator connection through `TEST_DATABASE_URL` using the process environment. The script does not read `.env`. Run the following commands from the repository root.
+
+   ```sh
+   pnpm --filter @devws/web exec node scripts/webhook-db-roles.ts provision --test
+   pnpm --filter @devws/web exec node scripts/webhook-db-roles.ts install --test
+   ```
+
+   `provision` creates missing roles without passwords. It checks the attributes of existing roles. `install` creates or updates the function with receiver execution disabled. It removes existing non-owner function grants, including grants from PostgreSQL default privileges. Stop the receiver and disable delivery before you run `install` again.
+
+4. In a private `psql` session, use `\password devws_app_runtime` and `\password devws_webhook_receiver`. Use a different secret for each login. Do not put passwords in a command, SQL file, repository file, or diagnostic log.
+5. Set the test app runtime connection in `DEVWS_TEST_RUNTIME_DATABASE_URL`. Run the read-only preflight.
+
+   ```sh
+   pnpm --filter @devws/web exec node scripts/webhook-db-roles.ts check --test
+   ```
+
+   The preflight connects as the configured runtime on the same endpoint. It checks the function owner, the fixed search path, the grants, and effective role privileges. Check that receiver execution is disabled. Start the app with the runtime login. Verify health, readiness, sign-in, and representative app operations before enabling the receiver.
+
+6. As the operator, add a synthetic `GitHubWebhookBinding` row for a Personal workspace, owner, verified project repository, and explicit session association. Set `installationId`, `repositoryId`, and `accountId` to the synthetic IDs. Set `binding` to the fingerprint of the same synthetic server binding used by the verified repository.
+7. Run `enable --test` with the same operator and runtime configuration. This command checks the disabled state and grants only ingest execution to the receiver. Run `check --test` again to verify the enabled state. Run `disable --test` to remove receiver execution. The disable command does not need runtime credentials.
+8. Set `GITHUB_WEBHOOK_DATABASE_URL` to the receiver login URL on literal loopback. The database name must end in `_test`. Set `GITHUB_WEBHOOK_SECRET` to a synthetic high-entropy secret of 43 to 128 base64url characters. The function schema is `devws_webhook`. Run `pnpm --filter @devws/github-webhook start`. Send a synthetic signed request to `http://127.0.0.1:3097/github/webhook`. The process binds only to loopback.
+
+Integration role tests require a disposable loopback cluster and an operator that can create roles. The tests assign synthetic passwords and use separate connections for the app and receiver. Never use a shared or hosted database for these role tests. For browser tests, `DEVWS_TEST_RUNTIME_DATABASE_URL` runs the web server as the test app login. The fixture connection still uses `TEST_DATABASE_URL`.
+
+## Existing installation transition (Planned)
+
+Hosted provisioning needs approval. First verify the database endpoint and inventory its roles and clients. Verify that the existing migration login has the required operator privileges. Use `DIRECT_URL` and `--development` for the reviewed development target. Use `DATABASE_URL` for the candidate app runtime connection during `check` and `enable`. Keep the direct migration connection separate. On a managed service, create limited roles with SQL. A dashboard-created administrator role has too many privileges for runtime or receiver use.
+
+Apply the data-only migration. Install the function with receiver execution disabled. Deploy the application with the new runtime credential only after a read-only preflight passes. Verify the actual runtime identity and app operations before allowing receiver execution. If required privileges are unavailable, stop before activation.
 
 ## Hosted ingress and recovery (Planned)
 
 Hosted ingress, credentials, and GitHub event subscription require separate approval. Use an isolated HTTPS receiver that cannot access the app's general database interface. Keep the GitHub webhook URL free of Vercel automation bypass credentials. Keep browser Deployment Protection in place.
 
-If migration succeeds and deployment fails, check the serving build, migration ledger, checksum, and database objects before retrying. Keep the expanded schema and saved facts. Before an application rollback, disable webhook delivery and stop the receiver. Preserve the receipts. Use only a verified compatible build. Do not reverse the migration. Queues, an outbox, scheduled retries, and synchronization are deferred.
+If migration succeeds and deployment fails, check the serving build, migration ledger, checksum, and database objects before retrying. Keep the expanded schema and saved facts. Before an application rollback, disable webhook delivery and stop the receiver. Run the operator disable command and verify receiver execution is denied. Keep the separate runtime login, the expanded schema, the receipts, and the merge facts. Use a verified compatible build that passes checks with the limited runtime login. If the role transition fails, keep delivery disabled and restore the last verified app configuration. Do not reverse the migration. Queues, an outbox, scheduled retries, and synchronization are deferred.
