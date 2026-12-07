@@ -388,6 +388,7 @@ it("replays creation offline after rename and disconnect, protects replacement f
     repositoryName: originalName,
     number: 31,
     canOpen: true,
+    mergedAt: null,
   });
   const prProvider = provider({ name: renamed });
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
@@ -430,6 +431,7 @@ it("replays creation offline after rename and disconnect, protects replacement f
     repositoryName: originalName,
     number: 31,
     canOpen: true,
+    mergedAt: null,
   });
   await responseData(await disconnect(target, 1));
   expect((await listed(target))[0]?.pullRequest).toMatchObject({
@@ -490,6 +492,52 @@ it("replays creation offline after rename and disconnect, protects replacement f
     await resolve(target, session.id, replacement.id),
     `https://github.com/${renamed}/pull/32`,
   );
+});
+
+it("keeps a merge marker on only the matching explicit link after disconnect and archive", async () => {
+  const target = await owner();
+  const otherOwner = await owner("other@example.com");
+  const linked = await complete(target);
+  const secondStart = await start(target, 2);
+  await db.timeEntry.updateMany({
+    where: { workspaceId: target.id },
+    data: {
+      startsAt: new Date("2020-01-01T10:00:00Z"),
+      endsAt: new Date("2020-01-01T10:00:10Z"),
+    },
+  });
+  await moveRunningTimeBack(target, 10);
+  await responseData(await stop(target, 3));
+  const unrelated = await db.completedTimerSession.findUniqueOrThrow({
+    where: {
+      workspaceId_startRequestKey: { workspaceId: target.id, startRequestKey: secondStart },
+    },
+  });
+  await configureConnection(target);
+  provider();
+  await responseData(await select(target, linked.id, selection(31)), 201);
+  await responseData(await select(target, unrelated.id, selection(32)), 201);
+
+  const mergedAt = "2026-07-01T12:34:56.000Z";
+  await db.gitHubPullRequestMerge.create({
+    data: {
+      workspaceId: target.id,
+      projectId: target.projectId,
+      repositoryId: "44",
+      number: 31,
+      mergedAt: new Date(mergedAt),
+    },
+  });
+  await responseData(await disconnect(target, 1));
+  await responseData(await archive(target));
+  const items = await listed(target);
+  expect(items.find((item) => item.id === linked.id)?.pullRequest).toMatchObject({
+    canOpen: false,
+    mergedAt,
+  });
+  expect(items.find((item) => item.id === unrelated.id)?.pullRequest?.mergedAt).toBeNull();
+  await failure(await list({ ...target, cookie: otherOwner.cookie }), 404);
+  await failure(await list({ ...target, cookie: "" }), 401);
 });
 
 it("validates current authorization, provider identity and URL, and verified connection revision", async () => {

@@ -1,0 +1,233 @@
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+
+export const webhookPath = "/github/webhook";
+export const maxBodyBytes = 1024 * 1024;
+const defaultBodyTimeoutMs = 2_500;
+const maxHeaderBytes = 8 * 1024;
+
+export type MergeDelivery = {
+  deliveryId: string;
+  digest: string;
+  installationId: string;
+  repositoryId: string;
+  ownerId: string;
+  number: number;
+  mergedAt: string;
+};
+
+export type IngestResult = "accepted" | "duplicate" | "conflict" | "ignored";
+
+const diagnostics = {
+  accepted: 200,
+  duplicate: 200,
+  ignored: 200,
+  ping: 200,
+  invalid_payload: 400,
+  invalid_signature: 401,
+  unknown_path: 404,
+  invalid_method: 405,
+  body_timeout: 408,
+  conflict: 409,
+  body_too_large: 413,
+  unsupported_media_type: 415,
+  temporarily_unavailable: 503,
+} as const;
+
+type Diagnostic = keyof typeof diagnostics;
+
+function send(response: ServerResponse, outcome: Diagnostic) {
+  response.writeHead(diagnostics[outcome], {
+    "Cache-Control": "no-store",
+    "Content-Type": "application/json; charset=utf-8",
+    Connection: "close",
+    ...(outcome === "invalid_method" ? { Allow: "POST" } : {}),
+  });
+  response.end(JSON.stringify({ outcome }));
+}
+
+function header(request: IncomingMessage, name: string) {
+  const values = request.headersDistinct[name];
+  return values?.length === 1 ? values[0] : undefined;
+}
+
+function readBody(request: IncomingMessage, timeoutMs: number) {
+  return new Promise<Buffer | "invalid_payload" | "body_timeout" | "body_too_large">((resolve) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    const timeout = setTimeout(() => finish("body_timeout"), timeoutMs);
+
+    function finish(result: Buffer | "invalid_payload" | "body_timeout" | "body_too_large") {
+      clearTimeout(timeout);
+      request.pause();
+      request.off("data", onData);
+      request.off("end", onEnd);
+      request.off("close", onClose);
+      resolve(result);
+    }
+
+    function onData(chunk: Buffer) {
+      total += chunk.byteLength;
+      if (total > maxBodyBytes) return finish("body_too_large");
+      chunks.push(chunk);
+    }
+
+    function onEnd() {
+      finish(Buffer.concat(chunks, total));
+    }
+
+    function onClose() {
+      finish("invalid_payload");
+    }
+
+    request.on("data", onData);
+    request.once("end", onEnd);
+    request.once("close", onClose);
+  });
+}
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+function positiveInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+function mergedInstant(value: unknown): value is string {
+  if (
+    typeof value !== "string" ||
+    !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(value) ||
+    value.startsWith("0000-")
+  ) {
+    return false;
+  }
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) && date.toISOString() === `${value.slice(0, -1)}.000Z`;
+}
+
+function readMerge(body: Buffer, event: string, deliveryId: string) {
+  let payload: Record<string, unknown> | undefined;
+  try {
+    payload = record(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body)));
+  } catch {
+    return "invalid_payload";
+  }
+  if (!payload) return "invalid_payload";
+  if (event === "ping") return "ping";
+  if (event !== "pull_request" || payload.action !== "closed") return "ignored";
+
+  const pr = record(payload.pull_request);
+  if (!pr || typeof pr.merged !== "boolean") return "invalid_payload";
+  if (!pr.merged) return "ignored";
+
+  const installationId = record(payload.installation)?.id;
+  const repository = record(payload.repository);
+  const repositoryId = repository?.id;
+  const ownerId = record(repository?.owner)?.id;
+  const baseRepo = record(record(pr.base)?.repo);
+  const number = payload.number;
+  if (
+    pr.state !== "closed" ||
+    !positiveInteger(installationId) ||
+    !positiveInteger(repositoryId) ||
+    !positiveInteger(ownerId) ||
+    baseRepo?.id !== repositoryId ||
+    record(baseRepo?.owner)?.id !== ownerId ||
+    !positiveInteger(number) ||
+    pr.number !== number ||
+    !mergedInstant(pr.merged_at)
+  ) {
+    return "invalid_payload";
+  }
+  return {
+    deliveryId,
+    digest: createHash("sha256").update(body).digest("hex"),
+    installationId: String(installationId),
+    repositoryId: String(repositoryId),
+    ownerId: String(ownerId),
+    number,
+    mergedAt: pr.merged_at,
+  } satisfies MergeDelivery;
+}
+
+export function createWebhookServer({
+  secret,
+  ingest,
+  bodyTimeoutMs = defaultBodyTimeoutMs,
+}: {
+  secret: Buffer;
+  ingest: (delivery: MergeDelivery) => Promise<IngestResult>;
+  bodyTimeoutMs?: number;
+}) {
+  async function handle(request: IncomingMessage, response: ServerResponse) {
+    if (request.url !== webhookPath) return send(response, "unknown_path");
+    if (request.method !== "POST") return send(response, "invalid_method");
+    const contentType = header(request, "content-type");
+    if (
+      !contentType ||
+      !/^application\/json(?:\s*;\s*charset=(?:utf-8|"utf-8"))?$/i.test(contentType) ||
+      request.headersDistinct["content-encoding"] !== undefined
+    ) {
+      return send(response, "unsupported_media_type");
+    }
+    const length = header(request, "content-length");
+    if (length !== undefined && Number(length) > maxBodyBytes) {
+      return send(response, "body_too_large");
+    }
+    const signature = header(request, "x-hub-signature-256");
+    if (!signature || !/^sha256=[a-f0-9]{64}$/.test(signature)) {
+      return send(response, "invalid_signature");
+    }
+    const body = await readBody(request, bodyTimeoutMs);
+    if (!Buffer.isBuffer(body)) return send(response, body);
+    const expected = createHmac("sha256", secret).update(body).digest();
+    if (!timingSafeEqual(expected, Buffer.from(signature.slice(7), "hex"))) {
+      return send(response, "invalid_signature");
+    }
+    // These headers are not covered by GitHub's body signature. Require their normal formats,
+    // and derive the scope and semantic merge identity exclusively from the signed body.
+    const event = header(request, "x-github-event");
+    const deliveryId = header(request, "x-github-delivery");
+    if (
+      !event ||
+      !/^[a-z][a-z0-9_]{0,49}$/.test(event) ||
+      !deliveryId ||
+      !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(deliveryId)
+    ) {
+      return send(response, "invalid_payload");
+    }
+    const merge = readMerge(body, event, deliveryId.toLowerCase());
+    if (typeof merge === "string") return send(response, merge);
+    const outcome = await ingest(merge);
+    if (
+      outcome !== "accepted" &&
+      outcome !== "duplicate" &&
+      outcome !== "conflict" &&
+      outcome !== "ignored"
+    ) {
+      return send(response, "temporarily_unavailable");
+    }
+    send(response, outcome);
+  }
+
+  return createServer(
+    {
+      headersTimeout: 2_500,
+      requestTimeout: 5_000,
+      connectionsCheckingInterval: 250,
+      maxHeaderSize: maxHeaderBytes,
+      keepAliveTimeout: 1_000,
+    },
+    (request, response) => {
+      request.on("error", () => {
+        // Socket failures are connection failures. They have no safe request diagnostic.
+      });
+      void handle(request, response).catch(() => {
+        if (!response.headersSent && !response.destroyed) send(response, "temporarily_unavailable");
+      });
+    },
+  );
+}

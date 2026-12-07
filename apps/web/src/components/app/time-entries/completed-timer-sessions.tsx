@@ -44,6 +44,8 @@ export function CompletedTimerSessions({
             const local = toLocalTime(stoppedAt, timeZone);
             const path = `${apiBase}/completed-timer-sessions/${id}/pull-request`;
             const name = pullRequest ? `${pullRequest.repositoryName} #${pullRequest.number}` : "";
+            const mergedAt = pullRequest?.mergedAt ?? undefined;
+            const mergeTime = mergedAt ? toLocalTime(mergedAt, timeZone) : null;
             return (
               <li key={id} className="grid min-w-0 gap-2 rounded-lg border p-3 text-sm">
                 <p>
@@ -77,6 +79,14 @@ export function CompletedTimerSessions({
                       </a>
                     ) : (
                       <p className="wrap-anywhere">{name} · Saved link destination unavailable</p>
+                    )}
+                    {mergeTime && (
+                      <p>
+                        Merged{" "}
+                        <time dateTime={mergedAt}>
+                          {mergeTime.value} UTC{mergeTime.offset}
+                        </time>
+                      </p>
                     )}
                     {!archived && (
                       <RemoveSessionPullRequest path={path} associationId={pullRequest.id} />

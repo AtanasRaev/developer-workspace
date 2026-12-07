@@ -6,6 +6,7 @@ import {
   deleteE2eUsers,
   seedGitHubRepository,
   seedSessionPullRequest,
+  seedSessionPullRequestMerge,
 } from "./support/test-db";
 
 test.use({ viewport: { width: 320, height: 640 } });
@@ -383,11 +384,18 @@ test("links and removes a completed timer session PR with the keyboard at 320 px
   await expect(saved).toHaveAttribute("href", destinationPath);
   expect(attempts).toHaveLength(2);
   expect(attempts[1]).toEqual(attempts[0]);
+  const merged = sessions.getByText(/^Merged /);
+  await expect(merged).toHaveCount(0);
+  await seedSessionPullRequestMerge(projectId, 22);
   await expectPageCsp(page, await page.reload());
   await expect(saved).toHaveAttribute("href", destinationPath);
+  await expect(merged).toBeVisible();
+  await expect(merged.locator("time")).toHaveAttribute("datetime", "2026-07-01T12:34:56.000Z");
+  await expectNoHorizontalScroll(page);
   expect(pages).toEqual(["1", "2"]);
   await sessions.getByRole("button", { name: "Remove pull request" }).press("Enter");
   await expect(saved).toHaveCount(0);
+  await expect(merged).toHaveCount(0);
   await expect(load).toBeVisible();
   await page.reload();
   await expect(saved).toHaveCount(0);

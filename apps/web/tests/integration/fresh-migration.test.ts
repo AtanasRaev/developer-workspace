@@ -275,6 +275,9 @@ describe("fresh migration", () => {
           "Account",
           "CompletedTimerSession",
           "CompletedTimerSessionPullRequest",
+          "GitHubPullRequestMerge",
+          "GitHubWebhookBinding",
+          "GitHubWebhookDelivery",
           "Project",
           "ProjectRate",
           "ProjectRepositoryLink",
@@ -297,6 +300,17 @@ describe("fresh migration", () => {
           "_prisma_migrations",
         ].sort(),
       );
+
+      const webhook = await db.$queryRaw<{ definer: boolean; configuration: string[] }[]>`
+        SELECT p.prosecdef AS definer, p.proconfig AS configuration
+        FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = ${SCHEMA} AND p.proname = 'github_webhook_ingest'`;
+      expect(webhook).toEqual([
+        {
+          definer: true,
+          configuration: expect.arrayContaining(["search_path=pg_catalog, pg_temp"]),
+        },
+      ]);
 
       // The manual constraints (docs/database.md) exist in the new schema.
       const index = await db.$queryRaw<{ indexdef: string }[]>`

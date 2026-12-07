@@ -24,6 +24,7 @@ export const CompletedTimerSessionItem = z.object({
       repositoryName: GitHubRepositoryName,
       number: z.int().positive(),
       canOpen: z.boolean(),
+      mergedAt: z.iso.datetime().nullable(),
     })
     .nullable(),
 });

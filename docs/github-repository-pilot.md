@@ -93,4 +93,4 @@ The Vercel connector currently returns HTTP 403 for these logs. If it does, ask 
 
 ## Limits (Planned)
 
-Webhooks, sync, activity collection, automatic linking, and onboarding for multiple workspaces are later work. Before onboarding other workspaces, verify the GitHub user's authority to grant access and store each verified grant in its workspace. So far, verification uses synthetic credentials and mocked GitHub responses. A live test needs separate approval for App registration, installation and the signing key.
+The [local merge webhook receiver](github-merge-webhook.md) can mark an explicitly linked pull request as merged in a completed timer session. Hosted ingress is deferred. General sync, activity collection, automatic linking, and onboarding for multiple workspaces are later work. Before onboarding other workspaces, verify the GitHub user's authority to grant access and store each verified grant in its workspace.

@@ -157,6 +157,22 @@ export function seedSessionPullRequest(
   });
 }
 
+/** Adds a merge fact for the synthetic browser project. Integration tests exercise ingest. */
+export function seedSessionPullRequestMerge(projectId: string, number: number): Promise<void> {
+  return withTestDatabase(async (client) => {
+    const { rowCount } = await client.query(
+      `INSERT INTO "GitHubPullRequestMerge"
+         ("workspaceId", "projectId", "repositoryId", "number", "mergedAt")
+       SELECT p."workspaceId", p.id, '44', $2, '2026-07-01T12:34:56Z'::timestamptz
+       FROM "Project" p JOIN "Workspace" w ON w.id = p."workspaceId"
+       JOIN "User" u ON u.id = w."ownerId"
+       WHERE p.id = $1::uuid AND u.email = $3`,
+      [projectId, number, E2E_USERS.githubPullRequests.email],
+    );
+    if (rowCount !== 1) throw new Error("Missing synthetic project for the merge fact");
+  });
+}
+
 /** Adds one historical entry written by the previous app for the synthetic Earnings test. */
 export function addE2eUnreviewedEntry(): Promise<void> {
   return withTestDatabase(async (client) => {

@@ -101,7 +101,24 @@ export function listCompletedTimerSessions(
           },
         },
       });
-      const items: CompletedTimerSessionItem[] = rows.slice(0, pageSize).map((row) => {
+      const page = rows.slice(0, pageSize);
+      const links = page.flatMap((row) => row.pullRequests);
+      const merges = links.length
+        ? await db.gitHubPullRequestMerge.findMany({
+            where: {
+              ...scope,
+              OR: links.map(({ repositoryId, number }) => ({ repositoryId, number })),
+            },
+            select: { repositoryId: true, number: true, mergedAt: true },
+          })
+        : [];
+      const mergeTimes = new Map(
+        merges.map(({ repositoryId, number, mergedAt }) => [
+          `${repositoryId}/${number}`,
+          mergedAt.toISOString(),
+        ]),
+      );
+      const items: CompletedTimerSessionItem[] = page.map((row) => {
         const { gitCheckoutState, gitBranch } = row.startRequest;
         const gitContext =
           GitContext.safeParse({
@@ -119,6 +136,7 @@ export function listCompletedTimerSessions(
                 repositoryName: link.repositoryName,
                 number: Number(link.number),
                 canOpen: available && link.repositoryId === slot?.repositoryId,
+                mergedAt: mergeTimes.get(`${link.repositoryId}/${link.number}`) ?? null,
               }
             : null,
         };

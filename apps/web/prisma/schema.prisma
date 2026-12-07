@@ -107,11 +107,13 @@ model Workspace {
   createdAt DateTime      @default(now()) @db.Timestamptz(3)
   updatedAt DateTime      @updatedAt @db.Timestamptz(3)
 
-  owner         User                  @relation(fields: [ownerId], references: [id], onDelete: Restrict)
-  members       WorkspaceMember[]
-  projects      Project[]
-  projectTimer  ProjectTimer?
-  timerRequests ProjectTimerRequest[]
+  owner                   User                    @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  members                 WorkspaceMember[]
+  projects                Project[]
+  projectTimer            ProjectTimer?
+  timerRequests           ProjectTimerRequest[]
+  githubWebhookBindings   GitHubWebhookBinding[]
+  githubWebhookDeliveries GitHubWebhookDelivery[]
 
   @@index([ownerId])
 }
@@ -127,15 +129,16 @@ model Project {
   createdAt   DateTime  @default(now()) @db.Timestamptz(3)
   updatedAt   DateTime  @updatedAt @db.Timestamptz(3)
 
-  workspace              Workspace                @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  rates                  ProjectRate[]
-  tasks                  Task[]
-  timeEntries            TimeEntry[]
-  timers                 ProjectTimer[]
-  repositoryLinks        ProjectRepositoryLink[]
-  githubRepository       ProjectGitHubRepository?
-  terminalTokens         ProjectTerminalToken[]
-  completedTimerSessions CompletedTimerSession[]
+  workspace               Workspace                @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  rates                   ProjectRate[]
+  tasks                   Task[]
+  timeEntries             TimeEntry[]
+  timers                  ProjectTimer[]
+  repositoryLinks         ProjectRepositoryLink[]
+  githubRepository        ProjectGitHubRepository?
+  terminalTokens          ProjectTerminalToken[]
+  completedTimerSessions  CompletedTimerSession[]
+  githubPullRequestMerges GitHubPullRequestMerge[]
 
   @@unique([workspaceId, id])
   @@unique([workspaceId, creationKey])
@@ -218,6 +221,47 @@ model ProjectGitHubRepository {
 
   @@id([workspaceId, projectId])
   @@unique([workspaceId, repositoryId], map: "ProjectGitHubRepository_workspace_repository_key")
+}
+
+/// One trusted operator binding for the receiver. The database enforces a single row.
+model GitHubWebhookBinding {
+  singleton      Boolean @id @default(true)
+  workspaceId    String  @db.Uuid
+  installationId String  @db.VarChar(16)
+  repositoryId   String  @db.VarChar(16)
+  accountId      String  @db.VarChar(16)
+  binding        String  @db.VarChar(64)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade, map: "GitHubWebhookBinding_workspace_fkey")
+
+  @@index([workspaceId], map: "GitHubWebhookBinding_workspace_idx")
+}
+
+/// One accepted delivery ID. The digest identifies a conflicting reuse of the ID.
+model GitHubWebhookDelivery {
+  deliveryId  String   @id @db.Uuid
+  workspaceId String   @db.Uuid
+  bodyDigest  String   @db.VarChar(64)
+  receivedAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade, map: "GitHubWebhookDelivery_workspace_fkey")
+
+  @@index([workspaceId], map: "GitHubWebhookDelivery_workspace_idx")
+}
+
+/// One immutable merge fact, visible on exact PR associations in the original project.
+model GitHubPullRequestMerge {
+  workspaceId  String   @db.Uuid
+  projectId    String   @db.Uuid
+  repositoryId String   @db.VarChar(16)
+  number       BigInt
+  mergedAt     DateTime @db.Timestamptz(3)
+  receivedAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  project Project @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade, map: "GitHubPullRequestMerge_project_fkey")
+
+  @@id([workspaceId, repositoryId, number])
+  @@index([workspaceId, projectId], map: "GitHubPullRequestMerge_project_idx")
 }
 
 enum ProjectTerminalTokenPurpose {

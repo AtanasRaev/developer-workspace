@@ -1,0 +1,32 @@
+import { createReceiverDatabase, receiverDatabaseConfig } from "./database.ts";
+import { createWebhookServer } from "./receiver.ts";
+
+try {
+  const secret = process.env.GITHUB_WEBHOOK_SECRET;
+  if (!secret || !/^[A-Za-z0-9_-]{43,128}$/.test(secret)) throw new Error("invalid_configuration");
+  const port = Number(process.env.GITHUB_WEBHOOK_PORT ?? "3097");
+  if (!Number.isInteger(port) || port < 1 || port > 65_535)
+    throw new Error("invalid_configuration");
+  const db = createReceiverDatabase(
+    receiverDatabaseConfig(process.env.GITHUB_WEBHOOK_DATABASE_URL),
+    process.env.GITHUB_WEBHOOK_DATABASE_SCHEMA ?? "public",
+  );
+  const server = createWebhookServer({ secret: Buffer.from(secret), ingest: db.ingest });
+  server.maxConnections = 32;
+  server.once("error", () => {
+    process.exitCode = 1;
+    void db.end();
+  });
+  let closing = false;
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    process.once(signal, () => {
+      if (closing) return;
+      closing = true;
+      server.close(() => void db.end());
+      server.closeAllConnections();
+    });
+  }
+  server.listen(port, "127.0.0.1");
+} catch {
+  process.exitCode = 1;
+}
