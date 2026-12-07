@@ -59,7 +59,7 @@ The [merge webhook receiver and Vercel adapter](github-merge-webhook.md) passed 
 
 ### Planned
 
-Hosted webhook delivery is on hold. The open checks are receiver database isolation, invalidation of the old owner's direct and pooled sessions, and hosted connectivity and latency. The owner must decide whether to submit the Neon support request. General background processing and synchronization remain in v0.5. Hosted CLI access remains deferred.
+Hosted webhook delivery is on hold. The owner accepts residual access to Neon-owned sibling databases and the limit on verification of idle pooled sessions in development. The open checks include restricting access to `neondb`, verifying the legacy credential cutover, and measuring hosted connectivity and latency. Each hosted change requires separate approval. General background processing and synchronization remain in v0.5. Hosted CLI access remains deferred.
 
 The v0.3 milestone remains open. The completion criterion is that developers do not copy most GitHub links manually.
 
