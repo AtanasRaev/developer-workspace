@@ -9,6 +9,23 @@ These rules apply to all agents that change this repository. Read them before yo
 - Do not make empty packages, empty modules or abstractions that nothing uses.
 - Do not create external resources (GitHub, Neon, Vercel) or deploy without approval.
 
+## Standing rules
+
+- Do not change production applications or production data.
+- Do hosted writes or change permissions or settings only when the current request explicitly approves the action.
+- Preserve `v0.1-completion-docs`, `v0.2-local-acceptance-docs`, and `v0.3-github-pilot-live-docs`.
+- Keep hosted CLI access deferred. Keep v0.1 daily-use acceptance and the full v0.3 milestone acceptance open.
+- Run database and browser suites sequentially against guarded synthetic test infrastructure.
+- Remove private baseline files after the preservation comparison.
+- Limit each report to approximately 10 bullets.
+
+## Current state (Implemented)
+
+- Development serves `d06ff2d50405be15b7d7ec05f00aa78fe5c936c1` with the open PR list, task PR picker, completed-session PR links, and branch list. Live tests passed for the PR empty states. Populated PR behavior is covered by synthetic tests and remains unverified live.
+- The live branch list test confirmed loading only on request, keyboard pagination, and all 30 branch names in order across two pages. Synthetic tests cover the 50-page cap, which remains unverified live.
+- GitHub App `6077506` has Metadata, Pull requests, and Contents read access on `AtanasRaev/developer-workspace` only. Webhooks are disabled.
+- This section records the development state. Each future deployment or permission change requires explicit approval.
+
 ## Dependencies
 
 - Use pnpm only. Do not use npm or yarn to install packages.
