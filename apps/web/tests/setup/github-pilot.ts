@@ -50,6 +50,8 @@ export const branchInstallationPermissions = {
   contents: "read",
 };
 export const branchTokenPermissions = { metadata: "read", contents: "read" };
+export const issueInstallationPermissions = { ...branchInstallationPermissions, issues: "read" };
+export const issueTokenPermissions = { metadata: "read", issues: "read" };
 
 export function mockGitHub(
   overrides: {
@@ -58,6 +60,7 @@ export function mockGitHub(
     repositories?: () => Response | Promise<Response>;
     branches?: (url: URL) => Response | Promise<Response>;
     commits?: (url: URL) => Response | Promise<Response>;
+    issues?: (url: URL) => Response | Promise<Response>;
     cleanup?: () => Response | Promise<Response>;
   } = {},
 ) {
@@ -71,6 +74,9 @@ export function mockGitHub(
     }
     if (overrides.commits && target.pathname.endsWith("/commits")) {
       return overrides.commits(target);
+    }
+    if (overrides.issues && target.pathname.endsWith("/issues")) {
+      return overrides.issues(target);
     }
     switch (target.pathname) {
       case "/app/installations/22":

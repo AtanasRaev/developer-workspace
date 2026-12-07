@@ -10,6 +10,7 @@ import { ErrorCode, ErrorResponse, IssueDetail } from "./errors";
 import {
   GitHubBranchPage,
   GitHubCommitPage,
+  GitHubIssuePage,
   GitHubPullRequestPage,
   GitHubRepositoryResult,
   GitHubRepositoryState,
@@ -18,6 +19,7 @@ import {
 import {
   GITHUB_BRANCH_MAX_PAGE,
   GITHUB_COMMIT_MAX_PAGE,
+  GITHUB_ISSUE_MAX_PAGE,
   GITHUB_PULL_REQUEST_MAX_PAGE,
 } from "./github-repository-values";
 import {
@@ -112,6 +114,7 @@ const components = {
   GitHubRepositoryResultEnvelope: dataEnvelope(GitHubRepositoryResult),
   GitHubBranchPageEnvelope: dataEnvelope(GitHubBranchPage),
   GitHubCommitPageEnvelope: dataEnvelope(GitHubCommitPage),
+  GitHubIssuePageEnvelope: dataEnvelope(GitHubIssuePage),
   GitHubPullRequestPageEnvelope: dataEnvelope(GitHubPullRequestPage),
   ManualLinkItem,
   ManualLinkEnvelope: dataEnvelope(ManualLinkItem),
@@ -744,6 +747,47 @@ export function buildOpenApiDocument() {
               "The connection, project, or GitHub permission does not permit listing.",
             ),
             "503": errorResponse("GitHub commits are temporarily unavailable."),
+            ...PROJECT_ERRORS,
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/projects/{projectId}/github-repository/issues": {
+        get: {
+          operationId: "listGitHubIssues",
+          summary:
+            "List open and closed issues for the active project's verified GitHub repository.",
+          security: SESSION_SECURITY,
+          parameters: [
+            workspaceIdParameter,
+            projectIdParameter,
+            {
+              name: "revision",
+              in: "query",
+              required: true,
+              description: "The current GitHub repository connection revision.",
+              schema: { type: "integer", minimum: 0, maximum: 2147483647 },
+            },
+            {
+              name: "page",
+              in: "query",
+              required: false,
+              schema: {
+                type: "integer",
+                minimum: 1,
+                maximum: GITHUB_ISSUE_MAX_PAGE,
+                default: 1,
+              },
+            },
+          ],
+          responses: {
+            "200": successResponse(
+              "One GitHub page with pull requests excluded.",
+              "GitHubIssuePageEnvelope",
+            ),
+            "409": errorResponse(
+              "The connection, project, or GitHub permission does not permit listing.",
+            ),
+            "503": errorResponse("GitHub issues are temporarily unavailable."),
             ...PROJECT_ERRORS,
           },
         },

@@ -11,10 +11,14 @@ export {
   GITHUB_COMMIT_MAX_PAGE,
   GITHUB_COMMIT_PAGE_SIZE,
   GITHUB_COMMIT_SUBJECT_LIMIT,
+  GITHUB_ISSUE_MAX_PAGE,
+  GITHUB_ISSUE_PAGE_SIZE,
+  GITHUB_ISSUE_TITLE_LIMIT,
   GITHUB_PULL_REQUEST_MAX_PAGE,
   GITHUB_PULL_REQUEST_PAGE_SIZE,
   githubPullRequestUrl,
   githubCommitUrl,
+  githubIssueUrl,
   githubRepositoryUrl,
 } from "./github-repository-values";
 export * from "./time-entries";

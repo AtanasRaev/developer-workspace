@@ -7,6 +7,10 @@ export const GITHUB_COMMIT_PAGE_SIZE = 20;
 export const GITHUB_COMMIT_MAX_PAGE = 50;
 export const GITHUB_COMMIT_SUBJECT_LIMIT = 256;
 
+export const GITHUB_ISSUE_PAGE_SIZE = 20;
+export const GITHUB_ISSUE_MAX_PAGE = 50;
+export const GITHUB_ISSUE_TITLE_LIMIT = 256;
+
 export const GITHUB_PULL_REQUEST_PAGE_SIZE = 20;
 export const GITHUB_PULL_REQUEST_MAX_PAGE = 50;
 
@@ -41,4 +45,9 @@ export function isGitHubCommitSha(value: unknown): value is string {
 export function githubCommitUrl(name: string, sha: string): string | null {
   if (!isGitHubRepositoryName(name) || !isGitHubCommitSha(sha)) return null;
   return `https://github.com/${name}/commit/${sha}`;
+}
+
+export function githubIssueUrl(name: string, number: number): string | null {
+  if (!isGitHubRepositoryName(name) || !Number.isSafeInteger(number) || number < 1) return null;
+  return `https://github.com/${name}/issues/${number}`;
 }

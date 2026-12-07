@@ -5,8 +5,12 @@ import {
   GITHUB_COMMIT_MAX_PAGE,
   GITHUB_COMMIT_PAGE_SIZE,
   GITHUB_COMMIT_SUBJECT_LIMIT,
+  GITHUB_ISSUE_MAX_PAGE,
+  GITHUB_ISSUE_PAGE_SIZE,
+  GITHUB_ISSUE_TITLE_LIMIT,
   GITHUB_PULL_REQUEST_MAX_PAGE,
   GITHUB_PULL_REQUEST_PAGE_SIZE,
+  githubIssueUrl,
   githubPullRequestUrl,
   githubCommitUrl,
   isGitHubBranchName,
@@ -114,3 +118,32 @@ export const GitHubCommitPage = z.object({
   limitReached: z.boolean(),
 });
 export type GitHubCommitPage = z.infer<typeof GitHubCommitPage>;
+
+export const GitHubIssueQuery = z.strictObject({
+  revision: queryInteger.pipe(revision),
+  page: queryInteger.pipe(z.int().min(1).max(GITHUB_ISSUE_MAX_PAGE)).default(1),
+});
+export type GitHubIssueQuery = z.infer<typeof GitHubIssueQuery>;
+
+const GitHubIssueItem = z
+  .object({
+    number: z.int().positive(),
+    title: z
+      .string()
+      .min(1)
+      .max(GITHUB_ISSUE_TITLE_LIMIT * 2),
+    state: z.enum(["open", "closed"]),
+    url: z.string().max(184),
+  })
+  .refine(({ number, url }) => {
+    const name = url.split("/").slice(3, 5).join("/");
+    return githubIssueUrl(name, number) === url;
+  });
+
+export const GitHubIssuePage = z.object({
+  items: GitHubIssueItem.array().max(GITHUB_ISSUE_PAGE_SIZE),
+  filteredPullRequests: z.int().min(0).max(GITHUB_ISSUE_PAGE_SIZE),
+  hasNext: z.boolean(),
+  limitReached: z.boolean(),
+});
+export type GitHubIssuePage = z.infer<typeof GitHubIssuePage>;

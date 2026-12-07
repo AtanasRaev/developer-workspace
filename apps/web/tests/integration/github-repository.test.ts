@@ -3,6 +3,7 @@ import { ErrorResponse } from "@devws/contracts";
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import { GET as getBranches } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/github-repository/branches/route";
 import { GET as getCommits } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/github-repository/commits/route";
+import { GET as getIssues } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/github-repository/issues/route";
 import { GET as getPullRequests } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/github-repository/pull-requests/route";
 import * as github from "@/app/api/v1/workspaces/[id]/projects/[projectId]/github-repository/route";
 import { PATCH as patchProject } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/route";
@@ -18,6 +19,8 @@ import {
   branchTokenPermissions,
   configureGitHubPilot,
   installation,
+  issueInstallationPermissions,
+  issueTokenPermissions,
   mockGitHub,
   repository,
   repositoryUrl,
@@ -95,6 +98,14 @@ function listCommits(target: Target, query = "revision=1", extraHeaders = {}) {
   return apiRequest(
     getCommits,
     `/workspaces/${id}/projects/${projectId}/github-repository/commits?${query}`,
+    { cookie: cookie || undefined, headers: extraHeaders, params: { id, projectId } },
+  );
+}
+function listIssues(target: Target, query = "revision=1", extraHeaders = {}) {
+  const { id, projectId, cookie } = target;
+  return apiRequest(
+    getIssues,
+    `/workspaces/${id}/projects/${projectId}/github-repository/issues?${query}`,
     { cookie: cookie || undefined, headers: extraHeaders, params: { id, projectId } },
   );
 }
@@ -619,9 +630,147 @@ it("requires a current owner session and repository revision before reading bran
   ).toEqual(before);
 });
 
+const issue = {
+  number: 42,
+  title: "Synthetic issue",
+  state: "open",
+  html_url: `${repositoryUrl}/issues/42`,
+  body: token,
+};
+
+function mockIssues(issues: NonNullable<Parameters<typeof mockGitHub>[0]>["issues"]) {
+  return mockGitHub({
+    installation: () =>
+      Response.json({ ...installation, permissions: issueInstallationPermissions }),
+    issue: () =>
+      Response.json(
+        {
+          token,
+          expires_at: new Date(Date.now() + 60_000).toISOString(),
+          permissions: issueTokenPermissions,
+        },
+        { status: 201 },
+      ),
+    issues,
+  });
+}
+
+it("rejects unauthorized and stale issue requests before contacting GitHub", async () => {
+  const target = await owner();
+  const outsider = await owner("outsider@example.com");
+  configureGitHubPilot(target.id);
+  mockGitHub();
+  await connect(target);
+
+  const issued = await apiRequest(
+    issueTerminalToken,
+    `/workspaces/${target.id}/projects/${target.projectId}/terminal-tokens`,
+    { method: "POST", headers, cookie: target.cookie, params: target, body: "{}" },
+  );
+  const { token: terminalToken } = await data(issued, 201);
+  const bearer = { authorization: `Bearer ${terminalToken}` };
+  const anonymous = { ...target, cookie: "" };
+  const fetch = mockIssues(() => Response.json([]));
+  await listError(await listIssues(anonymous), 401, "UNAUTHENTICATED");
+  await listError(await listIssues(anonymous, "revision=1", bearer), 401, "UNAUTHENTICATED");
+  await listError(
+    await listIssues(target, "revision=1", bearer),
+    400,
+    "VALIDATION_ERROR",
+    "mixed_credentials",
+  );
+  await listError(
+    await listIssues({ ...target, cookie: outsider.cookie }),
+    404,
+    "WORKSPACE_NOT_FOUND",
+  );
+  await listError(await listIssues({ ...target, projectId: outsider.projectId }), 404, "NOT_FOUND");
+  await listError(await listIssues(target, "revision=0"), 409, "CONFLICT", "github_revision");
+  for (const query of [
+    "page=1",
+    "revision=1&page=0",
+    "revision=1&page=51",
+    "revision=1&page=1&page=2",
+    "revision=1&state=closed",
+  ]) {
+    await listError(await listIssues(target, query), 400, "VALIDATION_ERROR");
+  }
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("filters pull requests without changing provider page boundaries or reading ahead", async () => {
+  const target = await owner();
+  configureGitHubPilot(target.id);
+  mockGitHub();
+  await connect(target);
+  const before = await db.projectGitHubRepository.findFirstOrThrow({
+    where: { projectId: target.projectId },
+  });
+
+  const pages: number[] = [];
+  const pullRow = { ...issue, number: 41, pull_request: { html_url: pull.html_url } };
+  const fetch = mockIssues((url) => {
+    expect(url.pathname).toBe("/repos/TestOwner/TestRepo/issues");
+    const page = Number(url.searchParams.get("page"));
+    pages.push(page);
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      state: "all",
+      sort: "created",
+      direction: "desc",
+      per_page: "20",
+      page: String(page),
+    });
+    const next = new URL(url);
+    next.searchParams.set("page", String(page + 1));
+    const link = `<${next}>; rel="next"`;
+    if (page === 1) return Response.json([pullRow], { headers: { link } });
+    if (page === 2)
+      return Response.json([pullRow, issue, { ...issue, number: 43, state: "closed" }]);
+    expect(page).toBe(50);
+    return Response.json([pullRow], { headers: { link } });
+  });
+  mockGitHub();
+  await listError(await listIssues(target), 409, "CONFLICT", "github_issue_permission");
+  vi.stubGlobal("fetch", fetch);
+  expect(await data(await listIssues(target))).toEqual({
+    items: [],
+    filteredPullRequests: 1,
+    hasNext: true,
+    limitReached: false,
+  });
+  expect(pages).toEqual([1]);
+  expect(await data(await listIssues(target, "revision=1&page=2"))).toEqual({
+    items: [
+      { number: 42, title: issue.title, state: "open", url: `${repositoryUrl}/issues/42` },
+      { number: 43, title: issue.title, state: "closed", url: `${repositoryUrl}/issues/43` },
+    ],
+    filteredPullRequests: 1,
+    hasNext: false,
+    limitReached: false,
+  });
+  expect(await data(await listIssues(target, "revision=1&page=50"))).toEqual({
+    items: [],
+    filteredPullRequests: 1,
+    hasNext: false,
+    limitReached: true,
+  });
+  expect(pages).toEqual([1, 2, 50]);
+  const issuanceCalls = fetch.mock.calls.filter(([url]) => url.endsWith("/access_tokens"));
+  expect(issuanceCalls).toHaveLength(3);
+  for (const [, init] of issuanceCalls) {
+    expect(JSON.parse(String(init?.body))).toEqual({
+      repository_ids: [44],
+      permissions: issueTokenPermissions,
+    });
+  }
+  expect(
+    await db.projectGitHubRepository.findFirstOrThrow({ where: { projectId: target.projectId } }),
+  ).toEqual(before);
+});
+
 const listingChanges = ["disconnect", "archive", "ownership loss", "binding change"] as const;
 it.each(
-  (["branches", "commits"] as const).flatMap((resource) =>
+  (["branches", "commits", "issues"] as const).flatMap((resource) =>
     listingChanges.map((change) => ({ resource, change })),
   ),
 )("discards $resource in flight at $change", async ({ resource, change }) => {
@@ -631,14 +780,19 @@ it.each(
   await connect(target);
   const entered = gate();
   const resume = gate();
-  const mock = resource === "branches" ? mockBranches : mockCommits;
+  const [mock, read, responseRows] = (
+    {
+      branches: [mockBranches, listBranches, [{ name: "release/one" }]],
+      commits: [mockCommits, listCommits, [commit]],
+      issues: [mockIssues, listIssues, [issue]],
+    } as const
+  )[resource];
   mock(async () => {
     entered.open();
     await resume.wait;
-    return Response.json(resource === "branches" ? [{ name: "release/one" }] : [commit]);
+    return Response.json(responseRows);
   });
 
-  const read = resource === "branches" ? listBranches : listCommits;
   const pending = read(target);
   try {
     await Promise.race([

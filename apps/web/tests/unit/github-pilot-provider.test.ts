@@ -5,6 +5,7 @@ import {
   getGitHubPilot,
   listGitHubBranches,
   listGitHubCommits,
+  listGitHubIssues,
   listGitHubPullRequests,
   verifyGitHubRepository,
   verifyGitHubPullRequest,
@@ -14,6 +15,8 @@ import {
   branchTokenPermissions,
   configureGitHubPilot,
   installation,
+  issueInstallationPermissions,
+  issueTokenPermissions,
   mockGitHub,
   repository,
   repositoryUrl,
@@ -726,7 +729,7 @@ describe("GitHub pilot branch reads", () => {
     [{ metadata: "read" }, "permission_missing"],
     [{ metadata: "read", pull_requests: "read" }, "permission_missing"],
     [branchTokenPermissions, "access_lost"],
-    [{ ...branchInstallationPermissions, issues: "read" }, "access_lost"],
+    [issueTokenPermissions, "access_lost"],
     [{ ...branchInstallationPermissions, pull_requests: "write" }, "access_lost"],
     [{ ...branchInstallationPermissions, contents: "write" }, "access_lost"],
     [{ ...branchInstallationPermissions, metadata: "write" }, "access_lost"],
@@ -1012,6 +1015,151 @@ describe("GitHub pilot default branch commit reads", () => {
   ])("fails safely and revokes the token on a rejected history response (%#)", async (commits) => {
     const fetch = mockCommits(commits);
     expect(await listGitHubCommits(pilot(), 1)).toEqual({ status: "temporary_failure" });
+    expect(fetch).toHaveBeenCalledTimes(5);
+    expect(fetch.mock.calls.at(-1)?.[1]?.method).toBe("DELETE");
+  });
+});
+
+describe("GitHub pilot issue reads", () => {
+  const raw = {
+    number: 42,
+    title: "<img>\u202e\u0000 Issue",
+    state: "open",
+    html_url: "https://wrong.example/issue",
+    body: token,
+  };
+
+  function pilot() {
+    configureGitHubPilot(workspaceId);
+    return getGitHubPilot(workspaceId)!;
+  }
+
+  function mockIssues(
+    issues: NonNullable<Parameters<typeof mockGitHub>[0]>["issues"] = () => Response.json([]),
+    overrides: Parameters<typeof mockGitHub>[0] = {},
+  ) {
+    return mockGitHub({
+      installation: () =>
+        Response.json({ ...installation, permissions: issueInstallationPermissions }),
+      issue: () =>
+        Response.json(
+          {
+            token,
+            expires_at: new Date(Date.now() + 60_000).toISOString(),
+            permissions: issueTokenPermissions,
+          },
+          { status: 201 },
+        ),
+      issues,
+      ...overrides,
+    });
+  }
+
+  it.each([
+    [installation.permissions, "permission_missing"],
+    [{ metadata: "read", pull_requests: "read" }, "permission_missing"],
+    [branchInstallationPermissions, "permission_missing"],
+    [issueTokenPermissions, "access_lost"],
+    [{ ...issueInstallationPermissions, issues: "write" }, "access_lost"],
+    [{ ...issueInstallationPermissions, actions: "read" }, "access_lost"],
+  ])("checks the exact issue installation grant %j", async (permissions, status) => {
+    const fetch = mockIssues(undefined, {
+      installation: () => Response.json({ ...installation, permissions }),
+    });
+    expect(await listGitHubIssues(pilot(), 1)).toEqual({ status });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["verify", installation.permissions],
+    ["pulls", { metadata: "read", pull_requests: "read" }],
+    ["branches", branchTokenPermissions],
+    ["commits", branchTokenPermissions],
+    ["issues", issueTokenPermissions],
+  ] as const)(
+    "keeps %s tokens narrow with the four-read installation",
+    async (resource, permissions) => {
+      const providerFetch = mockIssues(undefined, {
+        issue: () =>
+          Response.json(
+            {
+              token,
+              expires_at: new Date(Date.now() + 60_000).toISOString(),
+              permissions,
+            },
+            { status: 201 },
+          ),
+        branches: () => Response.json([]),
+        commits: () => Response.json([]),
+      });
+      if (resource === "pulls") {
+        vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+          new URL(url).pathname === "/repos/TestOwner/TestRepo/pulls"
+            ? Promise.resolve(Response.json([]))
+            : providerFetch(url, init),
+        );
+      }
+      const config = pilot();
+      const result = await {
+        verify: () => verifyGitHubRepository(config),
+        pulls: () => listGitHubPullRequests(config, 1),
+        branches: () => listGitHubBranches(config, 1),
+        commits: () => listGitHubCommits(config, 1),
+        issues: () => listGitHubIssues(config, 1),
+      }[resource]();
+      expect(result.status).toBe(resource === "verify" ? "verified" : "listed");
+      expect(JSON.parse(String(providerFetch.mock.calls[1]?.[1]?.body))).toEqual({
+        repository_ids: [44],
+        permissions,
+      });
+    },
+  );
+
+  it("uses the verified repository name and emits only safe issue fields", async () => {
+    mockIssues(() => Response.json([raw, { ...raw, number: 43, pull_request: null }]), {
+      repositories: () =>
+        Response.json({
+          total_count: 1,
+          repositories: [repository("TestOwner/Renamed")],
+        }),
+    });
+    expect(await listGitHubIssues(pilot(), 1)).toEqual({
+      status: "listed",
+      items: [
+        {
+          number: 42,
+          title: "<img>�� Issue",
+          state: "open",
+          url: "https://github.com/TestOwner/Renamed/issues/42",
+        },
+      ],
+      filteredPullRequests: 1,
+      hasNext: false,
+      limitReached: false,
+    });
+  });
+
+  it.each([
+    '<https://api.github.com/repositories/45/issues?page=2>; rel="next"',
+    '<https://wrong.example/repositories/44/issues?page=2>; rel="next"',
+    '<https://api.github.com/repositories/44/issues?state=closed&page=2>; rel="next"',
+    '<https://api.github.com/repositories/44/issues?page=2&page=2>; rel="next"',
+  ])("ignores an unsafe or inconsistent pagination hint (%#)", async (link) => {
+    const fetch = mockIssues(() => Response.json([raw], { headers: { link } }));
+    expect(await listGitHubIssues(pilot(), 1)).toMatchObject({ status: "listed", hasNext: false });
+    expect(fetch).toHaveBeenCalledTimes(5);
+  });
+
+  it.each([
+    () => new Response(null, { status: 404 }),
+    () => new Response(null, { status: 302, headers: { location: "https://wrong.example" } }),
+    () => Response.json([{ ...raw, state: "unknown" }]),
+    () => Response.json([raw, raw]),
+    () => Response.json(Array.from({ length: 21 }, (_, i) => ({ ...raw, number: i + 1 }))),
+    () => Response.json([{ ...raw, body: "x".repeat(2 * 1024 * 1024) }]),
+  ])("rejects invalid provider results and revokes the token (%#)", async (response) => {
+    const fetch = mockIssues(response);
+    expect(await listGitHubIssues(pilot(), 1)).toEqual({ status: "temporary_failure" });
     expect(fetch).toHaveBeenCalledTimes(5);
     expect(fetch.mock.calls.at(-1)?.[1]?.method).toBe("DELETE");
   });

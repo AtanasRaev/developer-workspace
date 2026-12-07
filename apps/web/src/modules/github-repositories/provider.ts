@@ -6,15 +6,20 @@ import {
   GITHUB_COMMIT_MAX_PAGE,
   GITHUB_COMMIT_PAGE_SIZE,
   GITHUB_COMMIT_SUBJECT_LIMIT,
+  GITHUB_ISSUE_MAX_PAGE,
+  GITHUB_ISSUE_PAGE_SIZE,
+  GITHUB_ISSUE_TITLE_LIMIT,
   GITHUB_PULL_REQUEST_MAX_PAGE,
   GITHUB_PULL_REQUEST_PAGE_SIZE,
   GitHubBranchName,
   GitHubCommitSha,
   GitHubRepositoryName,
+  githubIssueUrl,
   githubPullRequestUrl,
   githubRepositoryUrl,
   type GitHubBranchPage,
   type GitHubCommitPage,
+  type GitHubIssuePage,
   type GitHubPullRequestItem,
 } from "@devws/contracts";
 import { PullRequestLinkUrl } from "@devws/contracts/manual-link-values";
@@ -26,6 +31,7 @@ const accountType = z.enum(["User", "Organization"]);
 const metadataPermission = { metadata: "read" } as const;
 const pullRequestPermissions = { ...metadataPermission, pull_requests: "read" } as const;
 const contentsPermissions = { ...metadataPermission, contents: "read" } as const;
+const issuePermissions = { ...metadataPermission, issues: "read" } as const;
 const metadataRead = z.strictObject({ metadata: z.literal(metadataPermission.metadata) });
 const pullRequestsRead = metadataRead.extend({
   pull_requests: z.literal(pullRequestPermissions.pull_requests),
@@ -33,6 +39,10 @@ const pullRequestsRead = metadataRead.extend({
 const contentsRead = metadataRead.extend({ contents: z.literal(contentsPermissions.contents) });
 const pullRequestsAndContentsRead = pullRequestsRead.extend({
   contents: contentsRead.shape.contents,
+});
+const issuesRead = metadataRead.extend({ issues: z.literal(issuePermissions.issues) });
+const pullRequestsContentsAndIssuesRead = pullRequestsAndContentsRead.extend({
+  issues: issuesRead.shape.issues,
 });
 const bindingSchema = z.strictObject({
   workspaceId: z.uuid(),
@@ -126,6 +136,16 @@ const commitsSchema = z
     }),
   )
   .max(GITHUB_COMMIT_PAGE_SIZE);
+const issuesSchema = z
+  .array(
+    z.object({
+      number: githubId,
+      title: z.string().min(1),
+      state: z.enum(["open", "closed"]),
+      pull_request: z.unknown().optional(),
+    }),
+  )
+  .max(GITHUB_ISSUE_PAGE_SIZE);
 const emptyRepository = z.object({ message: z.literal("Git Repository is empty.") });
 
 const API_ORIGIN = "https://api.github.com";
@@ -134,6 +154,8 @@ const MAX_RESPONSE_BYTES = 64 * 1024;
 const MAX_PULL_REQUEST_RESPONSE_BYTES = 2 * 1024 * 1024;
 // GitHub includes full commit messages and signature data in this response.
 const MAX_COMMIT_RESPONSE_BYTES = 2 * 1024 * 1024;
+// The issues endpoint includes bodies and other fields that the panel does not display.
+const MAX_ISSUE_RESPONSE_BYTES = 2 * 1024 * 1024;
 
 type ProviderFailure = { status: "access_lost" } | { status: "temporary_failure" };
 type Verification = { status: "verified"; name: string; url: string } | ProviderFailure;
@@ -150,10 +172,13 @@ type BranchListing =
   ({ status: "listed" } & GitHubBranchPage) | { status: "permission_missing" } | ProviderFailure;
 type CommitListing =
   ({ status: "listed" } & GitHubCommitPage) | { status: "permission_missing" } | ProviderFailure;
+type IssueListing =
+  ({ status: "listed" } & GitHubIssuePage) | { status: "permission_missing" } | ProviderFailure;
+type IssueOperation = { issuePage: number };
 type BranchOperation = { branchPage: number };
 type CommitOperation = { commitPage: number };
 type RepositoryOperation =
-  { page: number } | { number: number } | BranchOperation | CommitOperation;
+  { page: number } | { number: number } | BranchOperation | CommitOperation | IssueOperation;
 const selectedPullRequestSchema = z.object({
   number: githubId,
   html_url: z.string().max(512),
@@ -174,6 +199,8 @@ type VerificationStage =
   | "branch_validation"
   | "commit_lookup"
   | "commit_validation"
+  | "issue_lookup"
+  | "issue_validation"
   | "token_cleanup";
 
 type VerificationOutcome =
@@ -274,7 +301,7 @@ function hasNextPage(
   header: string | null,
   repositoryName: string,
   repositoryId: number,
-  resource: "pulls" | "branches" | "commits",
+  resource: "pulls" | "branches" | "commits" | "issues",
   expected: Record<string, string>,
 ): boolean {
   if (!header || header.length > 8192) return false;
@@ -317,6 +344,31 @@ function commitSubject(message: string): string {
   );
   if (characters.length <= GITHUB_COMMIT_SUBJECT_LIMIT) return characters.join("");
   return characters.slice(0, GITHUB_COMMIT_SUBJECT_LIMIT - 1).join("") + "…";
+}
+
+function issueQuery(page: number) {
+  return {
+    state: "all",
+    sort: "created",
+    direction: "desc",
+    per_page: String(GITHUB_ISSUE_PAGE_SIZE),
+    page: String(page),
+  };
+}
+
+function issueTitle(title: string): string {
+  const characters = Array.from(
+    title.replace(/[\p{Cc}\p{Cs}\p{Bidi_Control}\u2028\u2029]/gu, "\uFFFD").trim(),
+  );
+  if (characters.length <= GITHUB_ISSUE_TITLE_LIMIT) return characters.join("") || "Untitled issue";
+  return characters.slice(0, GITHUB_ISSUE_TITLE_LIMIT - 1).join("") + "…";
+}
+
+export function listGitHubIssues(pilot: Pilot, page: number): Promise<IssueListing> {
+  if (!Number.isInteger(page) || page < 1 || page > GITHUB_ISSUE_MAX_PAGE) {
+    return Promise.resolve({ status: "temporary_failure" });
+  }
+  return withVerifiedRepository(pilot, { issuePage: page });
 }
 
 export function listGitHubCommits(pilot: Pilot, page: number): Promise<CommitListing> {
@@ -362,11 +414,17 @@ function withVerifiedRepository(
 ): Promise<PullRequestSelection>;
 function withVerifiedRepository(pilot: Pilot, operation: BranchOperation): Promise<BranchListing>;
 function withVerifiedRepository(pilot: Pilot, operation: CommitOperation): Promise<CommitListing>;
+function withVerifiedRepository(pilot: Pilot, operation: IssueOperation): Promise<IssueListing>;
 async function withVerifiedRepository(
   pilot: Pilot,
   operation?: RepositoryOperation,
 ): Promise<
-  Verification | PullRequestListing | PullRequestSelection | BranchListing | CommitListing
+  | Verification
+  | PullRequestListing
+  | PullRequestSelection
+  | BranchListing
+  | CommitListing
+  | IssueListing
 > {
   const { binding } = pilot;
   const signal = AbortSignal.timeout(6000);
@@ -397,7 +455,11 @@ async function withVerifiedRepository(
 
     stage = "installation_validation";
     const installation = installationSchema.parse(await readJson(installResponse));
-    const hasContentsRead = pullRequestsAndContentsRead.safeParse(installation.permissions).success;
+    const hasIssuesRead = pullRequestsContentsAndIssuesRead.safeParse(
+      installation.permissions,
+    ).success;
+    const hasContentsRead =
+      hasIssuesRead || pullRequestsAndContentsRead.safeParse(installation.permissions).success;
     const hasPullRequestsRead =
       hasContentsRead || pullRequestsRead.safeParse(installation.permissions).success;
     if (
@@ -413,24 +475,26 @@ async function withVerifiedRepository(
       return { status: "access_lost" };
     }
     const needsContents = operation && ("branchPage" in operation || "commitPage" in operation);
-    if (operation && !(needsContents ? hasContentsRead : hasPullRequestsRead)) {
+    const needsIssues = operation && "issuePage" in operation;
+    if (
+      operation &&
+      !(needsIssues ? hasIssuesRead : needsContents ? hasContentsRead : hasPullRequestsRead)
+    ) {
       return { status: "permission_missing" };
     }
 
     stage = "token_issuance";
     httpStatus = undefined;
-    const tokenPermissions = needsContents
-      ? contentsRead
-      : operation
-        ? pullRequestsRead
-        : metadataRead;
+    const tokenScope = needsIssues
+      ? { schema: issuesRead, permissions: issuePermissions }
+      : needsContents
+        ? { schema: contentsRead, permissions: contentsPermissions }
+        : operation
+          ? { schema: pullRequestsRead, permissions: pullRequestPermissions }
+          : { schema: metadataRead, permissions: metadataPermission };
     const tokenResponse = await request(`${installationPath}/access_tokens`, jwt, signal, "POST", {
       repository_ids: [binding.repositoryId],
-      permissions: needsContents
-        ? contentsPermissions
-        : operation
-          ? pullRequestPermissions
-          : metadataPermission,
+      permissions: tokenScope.permissions,
     });
     httpStatus = tokenResponse.status;
     if (httpStatus !== 201) {
@@ -440,7 +504,7 @@ async function withVerifiedRepository(
     const tokenBody = await readJson(tokenResponse);
     token = tokenCredential.parse(tokenBody).token;
     const issued = tokenDetails.parse(tokenBody);
-    if (!tokenPermissions.safeParse(issued.permissions).success) {
+    if (!tokenScope.schema.safeParse(issued.permissions).success) {
       logFailure("scope_mismatch");
       return { status: "access_lost" };
     }
@@ -484,6 +548,52 @@ async function withVerifiedRepository(
       return { status: "temporary_failure" };
     }
     if (operation === undefined) return { status: "verified", name: repository.full_name, url };
+
+    if ("issuePage" in operation) {
+      const { issuePage: page } = operation;
+      stage = "issue_lookup";
+      httpStatus = undefined;
+      const query = new URLSearchParams(issueQuery(page));
+      const response = await request(
+        `/repos/${repository.full_name}/issues?${query}`,
+        token,
+        signal,
+      );
+      httpStatus = response.status;
+      if (httpStatus !== 200) {
+        logFailure("unexpected_http_status");
+        await response.body?.cancel().catch(() => undefined);
+        return { status: "temporary_failure" };
+      }
+
+      stage = "issue_validation";
+      const entries = issuesSchema.parse(await readJson(response, MAX_ISSUE_RESPONSE_BYTES));
+      if (new Set(entries.map(({ number }) => number)).size !== entries.length) {
+        logFailure("invalid_response");
+        return { status: "temporary_failure" };
+      }
+      const issues = entries.filter((entry) => !Object.hasOwn(entry, "pull_request"));
+      const items = issues.map(({ number, title, state }) => ({
+        number,
+        title: issueTitle(title),
+        state,
+        url: githubIssueUrl(repository.full_name, number)!,
+      }));
+      const more = hasNextPage(
+        response.headers.get("link"),
+        repository.full_name,
+        binding.repositoryId,
+        "issues",
+        issueQuery(page + 1),
+      );
+      return {
+        status: "listed",
+        items,
+        filteredPullRequests: entries.length - items.length,
+        hasNext: more && page < GITHUB_ISSUE_MAX_PAGE,
+        limitReached: more && page === GITHUB_ISSUE_MAX_PAGE,
+      };
+    }
 
     if ("commitPage" in operation) {
       const { commitPage: page } = operation;

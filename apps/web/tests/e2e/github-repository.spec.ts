@@ -495,6 +495,125 @@ test("loads branches only on request, with keyboard paging at 320 px", async ({ 
   await expectNoHorizontalScroll(page);
 });
 
+test("loads issues on demand and keeps a filtered page navigable at 320 px", async ({ page }) => {
+  await deleteE2eUsers([E2E_USERS.githubPullRequests.email]);
+  await signUp(page, E2E_USERS.githubPullRequests);
+  await expect(page).toHaveURL("/app");
+  await bindE2eGitHubPullRequestWorkspace();
+  await page.reload();
+  await page.getByRole("link", { name: "Projects", exact: true }).press("Enter");
+  await page.getByLabel("Project name").fill("Synthetic issue project");
+  await page.getByRole("button", { name: "Create project" }).press("Enter");
+  await expect(page.getByRole("heading", { name: "Synthetic issue project" })).toBeVisible();
+  const projectId = new URL(page.url()).pathname.split("/").at(-1)!;
+  await seedGitHubRepository(projectId, true);
+
+  const hostileTitle = `<img alt="injected">${"W".repeat(180)}`;
+  const firstItem = {
+    number: 42,
+    title: hostileTitle,
+    state: "open",
+    url: "https://github.com/Synthetic/Repo/issues/42",
+  };
+  const lastItem = {
+    number: 11,
+    title: "An earlier issue",
+    state: "closed",
+    url: "https://github.com/Synthetic/Repo/issues/11",
+  };
+  const requests: string[] = [];
+  let mode: "list" | "unsafe" | "empty" = "list";
+  await page.route("**/github-repository/issues?*", async (route) => {
+    const request = route.request();
+    expect(request.method()).toBe("GET");
+    const query = new URL(request.url()).searchParams;
+    const requestedPage = query.get("page")!;
+    expect([...query.entries()].sort()).toEqual([
+      ["page", requestedPage],
+      ["revision", "1"],
+    ]);
+    requests.push(requestedPage);
+
+    const first = requestedPage === "1";
+    const middle = requestedPage === "2";
+    const items = first ? [firstItem] : middle ? [] : [lastItem];
+    await route.fulfill({
+      json: {
+        data: {
+          items:
+            mode === "unsafe"
+              ? [{ ...firstItem, url: "javascript:alert(1)" }]
+              : mode === "empty"
+                ? []
+                : items,
+          hasNext: mode === "list" && (first || middle),
+          limitReached: false,
+          filteredPullRequests: mode === "list" ? (middle ? 20 : first ? 19 : 0) : 0,
+        },
+      },
+    });
+  });
+
+  await expectPageCsp(page, await page.reload());
+  const issues = page.getByRole("region", { name: "Issues", exact: true });
+  const load = issues.getByRole("button", { name: "Load issues", exact: true });
+  const status = issues.getByRole("status");
+  const previous = issues.getByRole("button", { name: "Previous", exact: true });
+  const next = issues.getByRole("button", { name: "Next", exact: true });
+  const rows = issues.getByRole("listitem");
+  await expect(load).toBeVisible();
+  expect(requests).toEqual([]);
+  await load.press("Enter");
+  await expect(status).toContainText("Issues page 1");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText(hostileTitle);
+  await expect(rows.first()).toContainText("#42");
+  await expect(rows.first()).toContainText("Open");
+  const link = rows.first().getByRole("link");
+  await expect(link).toHaveAttribute("href", firstItem.url);
+  await expect(link).toHaveAttribute("referrerpolicy", "no-referrer");
+  await expect(issues.locator("img")).toHaveCount(0);
+  await expectNoHorizontalScroll(page);
+
+  await expect(previous).toBeDisabled();
+  await previous.focus();
+  await page.keyboard.press("Tab");
+  await expect(next).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(status).toContainText("Issues page 2");
+  await expect(issues).toContainText("No issues on this page.");
+  await expect(rows).toHaveCount(0);
+  await expect(previous).toBeEnabled();
+  await expect(next).toBeEnabled();
+  await expect(next).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(status).toContainText("Issues page 3");
+  await expect(rows.first()).toContainText(lastItem.title);
+  await expect(rows.first()).toContainText("Closed");
+  await expect(next).toBeDisabled();
+  await page.keyboard.press("Shift+Tab");
+  await expect(previous).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(status).toContainText("Issues page 2");
+  expect(requests).toEqual(["1", "2", "3", "2"]);
+
+  mode = "unsafe";
+  await load.press("Enter");
+  await expect(issues.getByRole("alert")).toBeVisible();
+  await expect(issues.getByRole("link")).toHaveCount(0);
+  mode = "empty";
+  await issues.getByRole("button", { name: "Retry loading issues" }).press("Enter");
+  await expect(issues).toContainText("No issues.");
+  await expect(next).toBeDisabled();
+  expect(requests).toEqual(["1", "2", "3", "2", "1", "1"]);
+
+  await expectPageCsp(page, await page.reload());
+  await expect(load).toBeVisible();
+  await expect(rows).toHaveCount(0);
+  expect(requests).toHaveLength(6);
+  await expectNoHorizontalScroll(page);
+});
+
 test("loads default branch commits on demand, with keyboard paging at 320 px", async ({ page }) => {
   await deleteE2eUsers([E2E_USERS.githubPullRequests.email]);
   await signUp(page, E2E_USERS.githubPullRequests);

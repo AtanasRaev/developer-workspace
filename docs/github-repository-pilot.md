@@ -67,6 +67,20 @@ The session, repository, and Contents permission checks follow the branch list p
 
 There are no saved commits or associations. This slice needs no migration or permission change. A rollback to `d06ff2d` can keep the three approved read permissions. For earlier builds that reject Contents read, use the permission rollback procedure above.
 
+## Repository issues (Implemented, v0.3)
+
+On an active project with a verified connection, select **Load issues**. The project does not load issues when it opens. The list shows the number, title, and state of open and closed issues. The server derives each GitHub link from the verified repository name and issue number. The app does not save issues. It uses the same owner, project, connection revision, and binding checks as the branch list.
+
+The server requests one GitHub page of up to 20 results, in order from newest to oldest creation time. The GitHub endpoint includes pull requests. The server removes them from the page. A page can show fewer than 20 issues or no issues. If GitHub indicates that another page exists, use **Next** to read it, even if the current page shows no issues. **Previous** and **Next** refer to GitHub pages. The app stops at page 50 and shows a message if more results exist. Changes on GitHub can move results between pages. [GitHub List repository issues API](https://docs.github.com/en/rest/issues/issues#list-repository-issues)
+
+### Issues permission rollout and rollback (Planned)
+
+Deploy code that supports Issues read before you approve the permission. With separate approval, add only **Issues: Read-only** on the private App and approve it on the existing installation. Keep the sole selected repository and leave webhooks disabled.
+
+The first build with the issues list accepts the three earlier sets and one new exact set: **Metadata: read**, **Pull requests: read**, **Contents: read**, and **Issues: read**. It rejects other combinations and write access. Issue tokens request only Metadata and Issues read for the configured repository. The other operations keep their current token permissions.
+
+Before an approved rollback to build `3ea985193dd9e18cb4b80d6d9843f6865117e116`, remove Issues read from the App. Confirm the installation has exactly Metadata, Pull requests, and Contents read. For older builds that reject Contents read, follow the branch permission rollback procedure. This slice needs no database migration. A rollback keeps the repository connection and existing links.
+
 ## Verification diagnostics (Implemented in this branch)
 
 After an approved deployment of this patch, open **Logs** for **Nasko → devws-development** in the signed-in Vercel dashboard. Filter for the deployment and the time of the failed request. Search for `github.pilot_verification_failure` in the runtime log. Use `correlationId` to group the failure records from one verification attempt. The server generates this ID for the attempt. Read the `stage`, `outcome`, and `httpStatus` fields. The HTTP status is present only when the server received a valid status. [Vercel runtime logs](https://vercel.com/docs/logs/runtime)

@@ -8,6 +8,8 @@ import {
   type GitHubBranchQuery,
   type GitHubCommitPage,
   type GitHubCommitQuery,
+  type GitHubIssuePage,
+  type GitHubIssueQuery,
   type GitHubPullRequestPage,
   type GitHubPullRequestQuery,
   type GitHubRepositoryResult,
@@ -23,12 +25,16 @@ import {
   getGitHubPilot,
   listGitHubBranches,
   listGitHubCommits,
+  listGitHubIssues,
   listGitHubPullRequests,
   verifyGitHubRepository,
 } from "./provider";
 
 type ListingAccessLost =
-  "github_pr_access_lost" | "github_branch_access_lost" | "github_commit_access_lost";
+  | "github_pr_access_lost"
+  | "github_branch_access_lost"
+  | "github_commit_access_lost"
+  | "github_issue_access_lost";
 
 type Scope = { workspaceId: string; projectId: string };
 type ProjectState = { archivedAt: Date | null };
@@ -266,6 +272,35 @@ export async function readGitHubCommits(
       throw conflict("github_commit_permission");
     case "access_lost":
       throw conflict("github_commit_access_lost");
+    case "temporary_failure":
+      throw new ApiError("SERVICE_UNAVAILABLE");
+  }
+}
+
+export async function readGitHubIssues(
+  principal: Principal,
+  workspaceId: string,
+  projectId: string,
+  query: GitHubIssueQuery,
+): Promise<GitHubIssuePage> {
+  const authorize = () =>
+    authorizeListing(principal, workspaceId, projectId, query.revision, "github_issue_access_lost");
+  const pilot = await authorize();
+  const result = await listGitHubIssues(pilot, query.page);
+  const current = await authorize();
+  if (current.fingerprint !== pilot.fingerprint) throw conflict("github_binding_unavailable");
+  switch (result.status) {
+    case "listed":
+      return {
+        items: result.items,
+        filteredPullRequests: result.filteredPullRequests,
+        hasNext: result.hasNext,
+        limitReached: result.limitReached,
+      };
+    case "permission_missing":
+      throw conflict("github_issue_permission");
+    case "access_lost":
+      throw conflict("github_issue_access_lost");
     case "temporary_failure":
       throw new ApiError("SERVICE_UNAVAILABLE");
   }
