@@ -21,9 +21,8 @@ These rules apply to all agents that change this repository. Read them before yo
 
 ## Current state (Implemented)
 
-- Development serves `d06ff2d50405be15b7d7ec05f00aa78fe5c936c1` with the open PR list, task PR picker, completed-session PR links, and branch list. Live tests passed for the PR empty states. Populated PR behavior is covered by synthetic tests and remains unverified live.
-- The live branch list test confirmed loading only on request, keyboard pagination, and all 30 branch names in order across two pages. Synthetic tests cover the 50-page cap, which remains unverified live.
-- GitHub App `6077506` has Metadata, Pull requests, and Contents read access on `AtanasRaev/developer-workspace` only. Webhooks are disabled.
+- The last verified development deployment is `031f98487cb773b69b6ba65d7edbf8616444b3bd`. See the [roadmap](docs/roadmap.md#v03--github-integration-planned) for implemented features, live checks, and coverage limits.
+- GitHub App `6077506` has Metadata, Pull requests, Contents, and Issues read access on `AtanasRaev/developer-workspace` only. Webhooks are disabled. The [webhook runbook](docs/github-merge-webhook.md#hosted-ingress-and-recovery-planned) records the remaining hosted checks.
 - This section records the development state. Each future deployment or permission change requires explicit approval.
 
 ## Dependencies

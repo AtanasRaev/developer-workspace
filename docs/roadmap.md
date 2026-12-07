@@ -47,11 +47,21 @@ Completion criterion: a developer can manage a complete work session without the
 
 ## v0.3 — GitHub integration (Planned)
 
-The first slice is a [read-only GitHub repository pilot](github-repository-pilot.md) for one Personal workspace project. Live verification is pending.
+### Implemented
 
-GitHub App authentication, repositories, branches, pull requests, commits, issues and webhooks. Development activity is connected to tasks and sessions with explicit links and reliable rules.
+The [GitHub repository pilot](github-repository-pilot.md) uses a private GitHub App and one explicitly selected repository. The owner of the configured Personal workspace can connect that repository to a project. The project can list open pull requests, branches, default-branch commits, and issues on request. The owner can also link a pull request to a task or to a completed timer session.
 
-Completion criterion: developers do not copy most GitHub links manually.
+The signed-in relay verified the repository connection, access check, disconnect, and archive in development. It verified that the branch list loaded on request and that keyboard navigation showed all 30 branch names across two pages. It verified empty results for the open pull-request list, task picker, completed-session picker, and Issues. The relay also verified that a practice timer saved two work intervals with the pause excluded, and that the completed session remained after archive.
+
+Synthetic tests cover populated pull-request results, pagination, and picker save and removal. They also cover populated and filtered issue pages, branch and issue page caps, and default-branch commits. Live checks did not cover populated pull-request or issue results, the 50-page caps, or the default-branch commit panel.
+
+The [merge webhook receiver and Vercel adapter](github-merge-webhook.md) passed local checks. The receiver can record a merge for an existing completed-session pull-request association.
+
+### Planned
+
+Hosted webhook delivery is on hold. The open checks are receiver database isolation, invalidation of the old owner's direct and pooled sessions, and hosted connectivity and latency. The owner must decide whether to submit the Neon support request. General background processing and synchronization remain in v0.5. Hosted CLI access remains deferred.
+
+The v0.3 milestone remains open. The completion criterion is that developers do not copy most GitHub links manually.
 
 ## v0.4 — Teams and collaboration (Planned)
 
