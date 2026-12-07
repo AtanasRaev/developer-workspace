@@ -382,6 +382,15 @@ describe("Personal workspace earnings", () => {
         },
       },
     });
+    await db.projectTimerRequest.create({
+      data: {
+        workspaceId: workspaceId,
+        projectId: projectId,
+        requestKey: randomUUID(),
+        inputRevision: 0,
+        action: "start",
+      },
+    });
     const query = { date: "2025-01-06" };
     expect((await summary(owner, query)).week.earnings.billableSeconds).toBe(0);
     const key = randomUUID();

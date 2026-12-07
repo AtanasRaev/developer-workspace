@@ -201,7 +201,7 @@ async function saveCompletedIntervals(
   runningSince: Date | null,
   instant: Date,
   billable: boolean,
-): Promise<void> {
+): Promise<boolean> {
   const intervals = await transaction.projectTimerSegment.findMany({
     where: scope,
     select: { startsAt: true, endsAt: true },
@@ -238,6 +238,7 @@ async function saveCompletedIntervals(
       await transaction.timeEntry.createMany({ data });
     }
   }
+  return intervals.length > 0;
 }
 
 export async function updateProjectTimer(
@@ -409,15 +410,29 @@ async function applyTimerTransition(
           data: { runningSince: null, lastTransitionAt: instant, revision: { increment: 1 } },
         });
         break;
-      case "stop":
-        await saveCompletedIntervals(
+      case "stop": {
+        const saved = await saveCompletedIntervals(
           transaction,
           scope,
           runningSince,
           instant,
           input.billable ?? false,
         );
+        if (saved) {
+          const start = await transaction.projectTimerRequest.findFirst({
+            where: { workspaceId, action: "start", inputRevision: { lt: revision } },
+            orderBy: { inputRevision: "desc" },
+            select: { requestKey: true, projectId: true },
+          });
+          if (!start || start.projectId !== projectId) {
+            throw new Error("Missing start receipt for completed timer");
+          }
+          await transaction.completedTimerSession.create({
+            data: { ...scope, startRequestKey: start.requestKey, stoppedAt: instant },
+          });
+        }
         break;
+      }
     }
 
     await transaction.projectTimerRequest.create({

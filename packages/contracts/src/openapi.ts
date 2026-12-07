@@ -1,4 +1,11 @@
 import { z } from "zod";
+import {
+  CompletedSessionAssociationParams,
+  CompletedSessionAssociationResult,
+  CompletedTimerSessionItem,
+  CompletedTimerSessionParams,
+  RemoveCompletedSessionAssociation,
+} from "./completed-timer-sessions";
 import { ErrorCode, ErrorResponse, IssueDetail } from "./errors";
 import {
   GitHubPullRequestPage,
@@ -68,6 +75,8 @@ const COMPONENT_PREFIX = "#/components/schemas/";
 
 /** Schemas that the document shows as named components. */
 const components = {
+  CompletedTimerSessionListEnvelope: listEnvelope(CompletedTimerSessionItem),
+  CompletedSessionAssociationEnvelope: dataEnvelope(CompletedSessionAssociationResult),
   ErrorCode,
   IssueDetail,
   ErrorResponse,
@@ -127,6 +136,7 @@ const writeSchemas = {
   UpdateRepositoryLinkInput,
   UpdatePullRequestLinkInput,
   RemoveManualLinkInput,
+  RemoveCompletedSessionAssociation,
   CreateTimeEntryInput,
   UpdateTimeEntryInput,
   UpdateTimerInput,
@@ -252,6 +262,13 @@ const projectIdParameter = {
   required: true,
   schema: parameterSchema(ProjectIdParams.shape.projectId),
 };
+const completedSessionIdParameter = {
+  name: "sessionId",
+  in: "path",
+  required: true,
+  schema: parameterSchema(CompletedTimerSessionParams.shape.sessionId),
+};
+
 const taskIdParameter = {
   name: "taskId",
   in: "path",
@@ -677,6 +694,111 @@ export function buildOpenApiDocument() {
           },
         },
 
+      "/api/v1/workspaces/{id}/projects/{projectId}/completed-timer-sessions": {
+        get: {
+          operationId: "listCompletedTimerSessions",
+          summary: "List up to 20 completed timer sessions by stop time.",
+          security: SESSION_SECURITY,
+          parameters: [
+            workspaceIdParameter,
+            projectIdParameter,
+            ...listParameters.filter(({ name }) => name === "cursor"),
+          ],
+          responses: {
+            "200": successResponse(
+              "Completed timer sessions.",
+              "CompletedTimerSessionListEnvelope",
+            ),
+            ...PROJECT_ERRORS,
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/projects/{projectId}/completed-timer-sessions/{sessionId}/pull-request":
+        {
+          post: {
+            operationId: "createCompletedSessionAssociation",
+            summary: "Link an open pull request to a completed timer session.",
+            security: SESSION_SECURITY,
+            parameters: [
+              workspaceIdParameter,
+              projectIdParameter,
+              completedSessionIdParameter,
+              originParameter,
+            ],
+            requestBody: writeBody("CreateConnectedPullRequestLinkInput"),
+            responses: {
+              "201": successResponse(
+                "The association creation receipt.",
+                "CompletedSessionAssociationEnvelope",
+              ),
+              "409": errorResponse(
+                "The association or connection conflicts, or the pull request is unavailable.",
+              ),
+              "503": errorResponse("GitHub is temporarily unavailable."),
+              ...PROJECT_ERRORS,
+              "404": errorResponse(
+                "The workspace, project, or completed timer session was not found.",
+              ),
+            },
+          },
+          delete: {
+            operationId: "removeCompletedSessionAssociation",
+            summary: "Remove the exact saved pull request association.",
+            security: SESSION_SECURITY,
+            parameters: [
+              workspaceIdParameter,
+              projectIdParameter,
+              completedSessionIdParameter,
+              originParameter,
+            ],
+            requestBody: writeBody("RemoveCompletedSessionAssociation"),
+            responses: {
+              "200": successResponse(
+                "The removed association receipt.",
+                "CompletedSessionAssociationEnvelope",
+              ),
+              "409": errorResponse("The project is archived."),
+              ...PROJECT_ERRORS,
+              "404": errorResponse(
+                "The workspace, project, or completed timer session was not found.",
+              ),
+            },
+          },
+        },
+      "/api/v1/workspaces/{id}/projects/{projectId}/completed-timer-sessions/{sessionId}/pull-request/{associationId}":
+        {
+          get: {
+            operationId: "resolveCompletedSessionPullRequest",
+            summary: "Verify and open the current destination of the saved pull request.",
+            security: SESSION_SECURITY,
+            parameters: [
+              workspaceIdParameter,
+              projectIdParameter,
+              completedSessionIdParameter,
+              {
+                name: "associationId",
+                in: "path",
+                required: true,
+                schema: parameterSchema(CompletedSessionAssociationParams.shape.associationId),
+              },
+            ],
+            responses: {
+              "303": {
+                description: "The verified GitHub pull request destination.",
+                headers: {
+                  ...RESPONSE_HEADERS,
+                  Location: { schema: { type: "string", format: "uri" } },
+                },
+              },
+              ...PROJECT_ERRORS,
+              "404": errorResponse(
+                "The workspace, project, completed timer session, or association was not found.",
+              ),
+              "409": errorResponse("The connection changed or GitHub did not confirm access."),
+              "503": errorResponse("GitHub is temporarily unavailable."),
+            },
+          },
+        },
       "/api/v1/workspaces/{id}/projects/{projectId}/time-entries": {
         get: {
           operationId: "listTimeEntries",

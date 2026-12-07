@@ -112,7 +112,7 @@ type PullRequestListing =
   | ProviderFailure;
 
 type PullRequestSelection =
-  | { status: "selected"; url: string }
+  | { status: "selected"; url: string; repositoryName: string }
   | { status: "permission_missing" | "unavailable" }
   | ProviderFailure;
 type PullRequestOperation = { page: number } | { number: number };
@@ -430,7 +430,7 @@ async function withVerifiedRepository(
         return { status: "temporary_failure" };
       }
       return pr.state === "open"
-        ? { status: "selected", url: canonical.data }
+        ? { status: "selected", url: canonical.data, repositoryName: repository.full_name }
         : { status: "unavailable" };
     }
     const { page } = operation;

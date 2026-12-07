@@ -127,14 +127,15 @@ model Project {
   createdAt   DateTime  @default(now()) @db.Timestamptz(3)
   updatedAt   DateTime  @updatedAt @db.Timestamptz(3)
 
-  workspace        Workspace                @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  rates            ProjectRate[]
-  tasks            Task[]
-  timeEntries      TimeEntry[]
-  timers           ProjectTimer[]
-  repositoryLinks  ProjectRepositoryLink[]
-  githubRepository ProjectGitHubRepository?
-  terminalTokens   ProjectTerminalToken[]
+  workspace              Workspace                @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  rates                  ProjectRate[]
+  tasks                  Task[]
+  timeEntries            TimeEntry[]
+  timers                 ProjectTimer[]
+  repositoryLinks        ProjectRepositoryLink[]
+  githubRepository       ProjectGitHubRepository?
+  terminalTokens         ProjectTerminalToken[]
+  completedTimerSessions CompletedTimerSession[]
 
   @@unique([workspaceId, id])
   @@unique([workspaceId, creationKey])
@@ -333,20 +334,57 @@ model ProjectTimerSegment {
 
 /// The input of a successful transition. This record identifies retries.
 model ProjectTimerRequest {
-  workspaceId      String   @db.Uuid
-  requestKey       String   @db.Uuid
-  inputRevision    Int
-  action           String
-  projectId        String?  @db.Uuid
-  billable         Boolean?
-  gitCheckoutState String?  @db.VarChar(8)
-  gitBranch        String?  @db.VarChar(200)
-  terminalProjectId String? @db.Uuid
+  workspaceId       String   @db.Uuid
+  requestKey        String   @db.Uuid
+  inputRevision     Int
+  action            String
+  projectId         String?  @db.Uuid
+  billable          Boolean?
+  gitCheckoutState  String?  @db.VarChar(8)
+  gitBranch         String?  @db.VarChar(200)
+  terminalProjectId String?  @db.Uuid
 
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
+  completedTimerSession CompletedTimerSession?
+
   @@id([workspaceId, requestKey])
   @@index([workspaceId, action, inputRevision], map: "ProjectTimerRequest_scope_transition_idx")
+}
+
+/// A timer stop that saved positive work. The original start receipt holds the branch snapshot.
+model CompletedTimerSession {
+  id              String   @id @default(uuid(7)) @db.Uuid
+  workspaceId     String   @db.Uuid
+  projectId       String   @db.Uuid
+  startRequestKey String   @db.Uuid
+  stoppedAt       DateTime @db.Timestamptz(3)
+
+  project      Project                            @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade, map: "CompletedTimerSession_project_fkey")
+  startRequest ProjectTimerRequest                @relation(fields: [workspaceId, startRequestKey], references: [workspaceId, requestKey], onDelete: NoAction, map: "CompletedTimerSession_start_fkey")
+  pullRequests CompletedTimerSessionPullRequest[]
+
+  @@unique([workspaceId, startRequestKey], map: "CompletedTimerSession_start_key")
+  @@unique([workspaceId, projectId, id], map: "CompletedTimerSession_scope_key")
+  @@index([workspaceId, projectId, stoppedAt, id], map: "CompletedTimerSession_page_idx")
+}
+
+/// An explicit association. Removed rows retain the exact creation request for retries.
+model CompletedTimerSessionPullRequest {
+  id                 String    @id @default(uuid(7)) @db.Uuid
+  workspaceId        String    @db.Uuid
+  projectId          String    @db.Uuid
+  sessionId          String    @db.Uuid
+  repositoryId       String    @db.VarChar(16)
+  repositoryName     String    @db.VarChar(140)
+  number             BigInt
+  connectionRevision Int
+  creationKey        String    @db.Uuid
+  removedAt          DateTime? @db.Timestamptz(3)
+
+  session CompletedTimerSession @relation(fields: [workspaceId, projectId, sessionId], references: [workspaceId, projectId, id], onDelete: Cascade, map: "CompletedTimerSessionPullRequest_session_fkey")
+
+  @@unique([workspaceId, projectId, sessionId, creationKey], map: "CompletedTimerSessionPullRequest_creation_key")
 }
 
 /// Membership of one user in one workspace. The primary key prevents duplicate memberships.

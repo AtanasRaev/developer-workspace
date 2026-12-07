@@ -26,6 +26,11 @@ const EARNINGS_LOCK_SCHEMA = `earnings_lock_${randomBytes(6).toString("hex")}`;
 const BASELINE_MIGRATIONS = ["20261130170000_init", "20261130200000_auth"];
 const PROJECTS_BASELINE_MIGRATIONS = [...BASELINE_MIGRATIONS, "20261202120000_projects"];
 const TASKS_BASELINE_MIGRATIONS = [...PROJECTS_BASELINE_MIGRATIONS, "20261202130000_tasks"];
+const COMPLETED_TIMER_SESSIONS_MIGRATION = "20261210120000_completed_timer_sessions";
+const MIGRATIONS = readdirSync("prisma/migrations", { withFileTypes: true })
+  .filter((entry) => entry.isDirectory())
+  .map((entry) => entry.name)
+  .sort();
 const PROJECT_UPGRADES = [
   {
     slice: "Projects",
@@ -150,12 +155,20 @@ const PROJECT_UPGRADES = [
     preserveControl: true,
     githubRepositoryUpgrade: true,
   },
+  {
+    slice: "Task PR Picker",
+    schema: `completed_timer_sessions_upgrade_${randomBytes(6).toString("hex")}`,
+    migrations: MIGRATIONS.filter((migration) => migration < COMPLETED_TIMER_SESSIONS_MIGRATION),
+    preserveTasks: true,
+    preserveTimeEntries: true,
+    preserveTimers: true,
+    preservePrices: true,
+    preserveLinks: true,
+    preserveTerminal: true,
+    preserveControl: true,
+    preserveGitHubConnection: true,
+  },
 ];
-
-const MIGRATIONS = readdirSync("prisma/migrations", { withFileTypes: true })
-  .filter((entry) => entry.isDirectory())
-  .map((entry) => entry.name)
-  .sort();
 
 async function assertTestDatabase(): Promise<void> {
   const [row] = await db.$queryRaw<{ name: string }[]>`SELECT current_database() AS name`;
@@ -260,6 +273,8 @@ describe("fresh migration", () => {
       expect(tables.map((t) => t.table_name)).toEqual(
         [
           "Account",
+          "CompletedTimerSession",
+          "CompletedTimerSessionPullRequest",
           "Project",
           "ProjectRate",
           "ProjectRepositoryLink",
@@ -713,6 +728,21 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
           legacyStartKey,
         );
       }
+      const connection =
+        "preserveGitHubConnection" in fixture
+          ? await client.projectGitHubRepository.create({
+              data: {
+                workspaceId,
+                projectId: active.id,
+                revision: 1,
+                binding: "a".repeat(64),
+                repositoryId: "44",
+                name: "Synthetic/Repo",
+                url: "https://github.com/Synthetic/Repo",
+                verifiedAt: new Date("2026-12-01T12:00:00Z"),
+              },
+            })
+          : null;
       const timersBefore = preserveTimers ? await readTimers() : null;
       const linksBefore = preserveLinks ? await readLinks() : [];
       const snapshot = () =>
@@ -748,6 +778,11 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
       expect(await readTasks()).toEqual(tasksBefore);
       expect(await readTimeEntries()).toEqual(timeEntriesBefore);
       if (timersBefore) expect(await readTimers()).toEqual(timersBefore);
+      if (connection) {
+        expect(await client.projectGitHubRepository.findMany()).toEqual([connection]);
+        expect(await client.completedTimerSession.count()).toBe(0);
+        expect(await client.completedTimerSessionPullRequest.count()).toBe(0);
+      }
       if (billingBefore) expect(await readBilling()).toEqual(billingBefore);
       if (preserveLinks) expect(await readLinks()).toEqual(linksBefore);
       if (preserveTerminal) {

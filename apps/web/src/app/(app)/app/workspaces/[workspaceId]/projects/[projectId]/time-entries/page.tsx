@@ -1,13 +1,15 @@
-import { ListTimeEntriesQuery } from "@devws/contracts";
+import { CompletedTimerSessionQuery, ListTimeEntriesQuery } from "@devws/contracts";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { CompletedTimerSessions } from "@/components/app/time-entries/completed-timer-sessions";
 import { isSupportedTimeZone } from "@/components/app/time-entries/local-time";
 import { ProjectTimer } from "@/components/app/time-entries/project-timer";
 import { TimeEntryDetails, TimeEntryZone } from "@/components/app/time-entries/time-entry-details";
 import { TimeEntryForm } from "@/components/app/time-entries/time-entry-form";
 import { buttonVariants } from "@/components/ui/button";
 import { requirePageSession } from "@/lib/page-session";
+import { listCompletedTimerSessions } from "@/modules/github-repositories/completed-sessions";
 import { getMe } from "@/modules/identity/me";
 import { getProject } from "@/modules/projects";
 import { listTimeEntries } from "@/modules/time-tracking";
@@ -23,21 +25,27 @@ interface TimeEntriesPageProps {
 
 export default async function TimeEntriesPage({ params, searchParams }: TimeEntriesPageProps) {
   const principal = await requirePageSession();
-  const [{ workspaceId, projectId }, { cursor }] = await Promise.all([params, searchParams]);
+  const [{ workspaceId, projectId }, { cursor, sessionCursor }] = await Promise.all([
+    params,
+    searchParams,
+  ]);
   const query = ListTimeEntriesQuery.safeParse({ cursor });
-  if (!query.success) notFound();
+  const sessionQuery = CompletedTimerSessionQuery.safeParse({ cursor: sessionCursor });
+  if (!query.success || !sessionQuery.success) notFound();
 
-  const [project, { items, pagination }, me, timer] = await loadProjectPage(() =>
+  const [project, { items, pagination }, me, timer, sessions] = await loadProjectPage(() =>
     Promise.all([
       getProject(principal, workspaceId, projectId),
       listTimeEntries(principal, workspaceId, projectId, query.data),
       getMe(principal),
       getProjectTimer(principal, workspaceId),
+      listCompletedTimerSessions(principal, workspaceId, projectId, sessionQuery.data),
     ]),
   );
   const projectPath = `/app/workspaces/${workspaceId}/projects/${projectId}`;
   const pagePath = `${projectPath}/time-entries`;
-  const apiPath = `/api/v1/workspaces/${workspaceId}/projects/${projectId}/time-entries`;
+  const apiBase = `/api/v1/workspaces/${workspaceId}/projects/${projectId}`;
+  const apiPath = `${apiBase}/time-entries`;
   const supported = isSupportedTimeZone(me.preferences.timezone);
   const timeZone = supported ? me.preferences.timezone : "UTC";
 
@@ -105,6 +113,19 @@ export default async function TimeEntriesPage({ params, searchParams }: TimeEntr
           ) : null}
         </nav>
       ) : null}
+      <CompletedTimerSessions
+        items={sessions.items}
+        timeZone={timeZone}
+        apiBase={apiBase}
+        pagePath={pagePath}
+        cursors={{
+          entries: query.data.cursor,
+          sessions: sessionQuery.data.cursor,
+          next: sessions.pagination.nextCursor,
+        }}
+        archived={project.archivedAt !== null}
+        connectionRevision={sessions.connectionRevision}
+      />
     </main>
   );
 }

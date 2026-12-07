@@ -309,6 +309,15 @@ describe("Personal workspace Time summary", () => {
         },
       },
     });
+    await db.projectTimerRequest.create({
+      data: {
+        workspaceId: owner.workspaceId,
+        projectId: project.id,
+        requestKey: randomUUID(),
+        inputRevision: 0,
+        action: "start",
+      },
+    });
     const query = { date: "2025-01-06" };
     expect((await summary(owner, query)).week.durationSeconds).toBe(0);
     const stopped = await apiRequest(changeTimer, `/workspaces/${owner.workspaceId}/timer`, {

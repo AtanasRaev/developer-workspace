@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ManualLinksSection } from "@/components/app/manual-links/manual-links-section";
-import { TaskPullRequestPicker } from "@/components/app/tasks/task-pull-request-picker";
+import { ConnectedPullRequestPicker } from "@/components/app/projects/connected-pull-request-picker";
 import { TaskForm } from "@/components/app/tasks/task-form";
 import {
   TASK_PRIORITY_LABELS,
@@ -78,7 +78,8 @@ export default async function TaskPage({ params }: TaskPageProps) {
         apiPath={`${apiPath}/pull-request-links`}
       />
       {repository.canVerify && repository.status === "verified" ? (
-        <TaskPullRequestPicker
+        <ConnectedPullRequestPicker
+          target="task"
           repositoryPath={`/api/v1/workspaces/${workspaceId}/projects/${projectId}/github-repository`}
           savePath={`${apiPath}/pull-request-links/from-github`}
           revision={repository.revision}

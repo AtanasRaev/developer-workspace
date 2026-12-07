@@ -442,6 +442,7 @@ describe("GitHub pilot pull-request reads", () => {
     mockPullRequests(undefined, {}, () => Response.json(valid));
     expect(await verifyGitHubPullRequest(pilot, 7)).toEqual({
       status: "selected",
+      repositoryName: "TestOwner/TestRepo",
       url: valid.html_url.toLowerCase(),
     });
 

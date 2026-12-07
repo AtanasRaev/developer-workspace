@@ -114,6 +114,49 @@ export function addE2eTimerInterval(startsAt: string, endsAt: string): Promise<v
   });
 }
 
+/** Moves the start of the selected synthetic browser timer back by ten seconds. */
+export function ageGitHubE2eTimer(projectId: string): Promise<void> {
+  return withTestDatabase(async (client) => {
+    const { rowCount } = await client.query(
+      `UPDATE "ProjectTimer" AS t
+       SET "runningSince" = t."runningSince" - interval '10 seconds',
+           "lastTransitionAt" = t."lastTransitionAt" - interval '10 seconds'
+       FROM "Workspace" AS w JOIN "User" AS u ON u.id = w."ownerId"
+       WHERE t."workspaceId" = w.id AND t."projectId" = $1::uuid
+         AND u.email = $2 AND t."runningSince" IS NOT NULL`,
+      [projectId, E2E_USERS.githubPullRequests.email],
+    );
+    if (rowCount !== 1) throw new Error("Missing synthetic running timer");
+  });
+}
+
+/** Persists the mocked browser selection. Integration tests exercise the real write handler. */
+export function seedSessionPullRequest(
+  sessionId: string,
+  projectId: string,
+  creationKey: string,
+  number: number,
+): Promise<string> {
+  return withTestDatabase(async (client) => {
+    const { rows } = await client.query<{ id: string }>(
+      `INSERT INTO "CompletedTimerSessionPullRequest"
+         ("id", "workspaceId", "projectId", "sessionId", "repositoryId", "repositoryName",
+          "number", "connectionRevision", "creationKey")
+       SELECT gen_random_uuid(), s."workspaceId", s."projectId", s.id, '44', 'Synthetic/Repo',
+         $4, 1, $3::uuid
+       FROM "CompletedTimerSession" s JOIN "Workspace" w ON w.id = s."workspaceId"
+       JOIN "User" u ON u.id = w."ownerId"
+       WHERE s.id = $1::uuid AND s."projectId" = $2::uuid AND u.email = $5
+       ON CONFLICT ("workspaceId", "projectId", "sessionId", "creationKey")
+       DO UPDATE SET "creationKey" = EXCLUDED."creationKey"
+       RETURNING id`,
+      [sessionId, projectId, creationKey, number, E2E_USERS.githubPullRequests.email],
+    );
+    if (!rows[0]) throw new Error("Missing synthetic completed timer session");
+    return rows[0].id;
+  });
+}
+
 /** Adds one historical entry written by the previous app for the synthetic Earnings test. */
 export function addE2eUnreviewedEntry(): Promise<void> {
   return withTestDatabase(async (client) => {

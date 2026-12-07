@@ -241,6 +241,15 @@ describe("monthly dashboard", () => {
         runningSince: before,
       },
     });
+    await db.projectTimerRequest.create({
+      data: {
+        workspaceId: workspaceId,
+        projectId: item.id,
+        requestKey: randomUUID(),
+        inputRevision: 0,
+        action: "start",
+      },
+    });
     const expectedTimer = { projectId: item.id, projectName: item.name };
     expect(await getMonthlyDashboard(principal)).toMatchObject({
       durationSeconds: 0,

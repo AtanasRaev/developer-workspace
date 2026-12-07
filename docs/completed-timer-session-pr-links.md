@@ -1,0 +1,25 @@
+# Completed timer sessions and pull requests
+
+## Scope (Implemented, v0.3)
+
+The project Time page shows completed timer sessions by stop time, 20 per page. A successful stop that saves positive work also saves one completed session in the same transaction. The session refers to the original start receipt and shows its branch snapshot, if present. It has no duration or saved-entry list. Corrections can change time entries independently. Manual entries and stops with no saved work do not create sessions. There is no backfill.
+
+The Personal workspace owner can link one open pull request from the project's connected repository. Load the picker on request. Keep the repository ID and pull request number as the identity. Keep the verified repository name as historical text. When the owner opens a saved link, the server verifies the repository ID again. It uses the current name to make the destination. The Time page does not contact GitHub to show saved links. An archived project is read-only. When the connection or access is unavailable, show the historical link as text. Removal on an active project works offline.
+
+## Transactions and retries (Implemented, v0.3)
+
+Stop takes the existing workspace lock and then the project lock. It binds the completed session to the latest successful start receipt for the active timer. A retry of the stop cannot create another session.
+
+Association writes take only the project lock. They check current owner authorization after they take the lock. A confirmed create retry resolves from the original receipt before any GitHub request. The receipt remains after removal and prevents the retry from restoring the link. Removal addresses the exact association ID and can be repeated. A new association verifies the open PR outside the transaction. It then checks the project, session, repository binding, and connection revision again under the project lock. Opening a saved link after a rename uses the verified new name and keeps the original association.
+
+## Migration and recovery (Implemented, v0.3)
+
+The migration adds the session and association tables, indexes, and constraints. It does not update existing rows. The previous build can continue to save time on the expanded schema. It does not create sessions for stops it handles. Changes to time entries during rollback do not change saved sessions.
+
+If deployment fails, check the serving build and migration ledger before retrying. Keep the expanded schema and saved links if the app rolls back. Restore an existing compatible deployment through the deployment runbook. The migration guard blocks a new deployment from a checkout that lacks an applied migration. The previous build cannot show completed sessions or their links. Keep Metadata and Pull requests read permissions for the immediate previous build. Follow the pilot guide if an earlier Metadata-only build is needed.
+
+## API (Implemented, v0.3)
+
+Use `GET .../projects/{projectId}/completed-timer-sessions` with an optional cursor. Use `POST .../completed-timer-sessions/{sessionId}/pull-request` with the PR number, connection revision, and creation key. Use `DELETE` on the same path with the association ID. Both write responses give the exact association ID and the connection revision from the creation receipt. Use a current browser session and the approved Origin for writes.
+
+The saved repository name is historical. The link opens through `GET .../pull-request/{associationId}`. This request verifies the repository with Metadata read permission and redirects to its current GitHub address. A closed pull request can still open. If the connection or access is unavailable, the server does not redirect. Confirmed retries still work after an archive or disconnect. A removed association stays removed.

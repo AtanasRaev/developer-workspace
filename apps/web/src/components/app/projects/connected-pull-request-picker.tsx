@@ -7,16 +7,18 @@ import { GitHubPullRequests } from "@/components/app/projects/github-pull-reques
 import { MutationFeedback, useResourceMutation } from "@/components/app/resource-mutation";
 import { Button } from "@/components/ui/button";
 
-export function TaskPullRequestPicker({
+export function ConnectedPullRequestPicker({
   repositoryPath,
   savePath,
   revision,
-  savedUrls,
+  savedUrls = [],
+  target,
 }: {
   repositoryPath: string;
   savePath: string;
   revision: number;
-  savedUrls: string[];
+  savedUrls?: string[];
+  target: "task" | "session";
 }) {
   const saving = useRef(false);
   const [attempt, setAttempt] = useState<CreateConnectedPullRequestLinkInput | null>(null);
@@ -35,13 +37,20 @@ export function TaskPullRequestPicker({
       "POST",
       savePath,
       payload,
-      "The task or repository connection changed. Reload the task.",
+      target === "task"
+        ? "The task or repository connection changed. Reload the task."
+        : "The session or repository connection changed. Reload Time.",
       () => {
         setNotice("Pull request linked.");
         refresh();
       },
       (_status, code) => {
         switch (code) {
+          case "session_pr_exists":
+            return {
+              kind: "conflict",
+              message: "This session already has a pull request. Reload the page to see it.",
+            };
           case "link_duplicate":
             return {
               kind: "conflict",
@@ -88,7 +97,7 @@ export function TaskPullRequestPicker({
       <MutationFeedback
         issue={issue}
         pending={pending}
-        reloadLabel="Reload task"
+        reloadLabel={target === "task" ? "Reload task" : "Reload Time"}
         onReload={() => {
           setAttempt(null);
           refresh();

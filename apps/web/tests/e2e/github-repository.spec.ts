@@ -1,9 +1,11 @@
 import { E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
 import {
+  ageGitHubE2eTimer,
   bindE2eGitHubPullRequestWorkspace,
   deleteE2eUsers,
   seedGitHubRepository,
+  seedSessionPullRequest,
 } from "./support/test-db";
 
 test.use({ viewport: { width: 320, height: 640 } });
@@ -298,4 +300,96 @@ test("links a PR from a populated second page with the keyboard at 320 px", asyn
   await page.goto(taskPath);
   await expect(page.getByText("Links in an archived project are read-only.")).toBeVisible();
   await expect(picker).toHaveCount(0);
+});
+
+test("links and removes a completed timer session PR with the keyboard at 320 px", async ({
+  page,
+}) => {
+  await deleteE2eUsers([E2E_USERS.githubPullRequests.email]);
+  await signUp(page, E2E_USERS.githubPullRequests);
+  await expect(page).toHaveURL("/app");
+  await bindE2eGitHubPullRequestWorkspace();
+  await page.reload();
+  await page.getByRole("link", { name: "Projects", exact: true }).press("Enter");
+  await page.getByLabel("Project name").fill("Synthetic timer session picker project");
+  await page.getByRole("button", { name: "Create project" }).press("Enter");
+  await expect(
+    page.getByRole("heading", { name: "Synthetic timer session picker project" }),
+  ).toBeVisible();
+  const projectPath = new URL(page.url()).pathname;
+  const projectId = projectPath.split("/").at(-1)!;
+  await seedGitHubRepository(projectId, true);
+
+  const pages: string[] = [];
+  const item = (number: number) => ({
+    number,
+    title: `<img alt="injected">${"long title ".repeat(18)}`,
+    draft: false,
+    url: `https://github.com/Synthetic/Repo/pull/${number}`,
+  });
+  await page.route("**/github-repository/pull-requests?*", async (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    expect(query.get("revision")).toBe("1");
+    const pageNumber = query.get("page")!;
+    pages.push(pageNumber);
+    const first = pageNumber === "1";
+    await route.fulfill({
+      json: {
+        data: {
+          items: first ? Array.from({ length: 20 }, (_, i) => item(42 - i)) : [item(22)],
+          hasNext: first,
+        },
+      },
+    });
+  });
+  const attempts: object[] = [];
+  await page.route("**/completed-timer-sessions/*/pull-request", async (route) => {
+    const request = route.request();
+    if (request.method() === "DELETE") return route.continue();
+    expect(request.method()).toBe("POST");
+    const input = request.postDataJSON();
+    expect(input).toEqual({ number: 22, connectionRevision: 1, creationKey: expect.any(String) });
+    attempts.push(input);
+    const sessionId = new URL(request.url()).pathname.split("/").at(-2)!;
+    const id = await seedSessionPullRequest(sessionId, projectId, input.creationKey, input.number);
+    if (attempts.length === 1) await route.abort();
+    else await route.fulfill({ status: 201, json: { data: { id, revision: 1 } } });
+  });
+
+  await page.getByRole("link", { name: "Time", exact: true }).press("Enter");
+  const sessions = page.getByRole("region", { name: "Completed timer sessions" });
+  await expect(sessions.getByText("No completed timer sessions on this page.")).toBeVisible();
+  await page.getByRole("button", { name: "Start timer" }).press("Enter");
+  await expect(page.getByRole("button", { name: "Stop timer" })).toBeVisible();
+  await ageGitHubE2eTimer(projectId);
+  await page.getByRole("button", { name: "Stop timer" }).press("Enter");
+  const load = sessions.getByRole("button", { name: "Link an open pull request" });
+  await expect(load).toBeVisible();
+  expect(pages).toEqual([]);
+  await load.press("Enter");
+  const picker = sessions.getByRole("region", { name: "Open pull requests" });
+  await expect(picker.getByRole("listitem")).toHaveCount(20);
+  await picker.getByRole("button", { name: "Next", exact: true }).press("Enter");
+  await expect(picker.getByRole("link")).toHaveAttribute("href", item(22).url);
+  await expect(picker.locator("img")).toHaveCount(0);
+  await expectNoHorizontalScroll(page);
+  await picker.getByRole("button", { name: "Link PR #22" }).press("Enter");
+  await expect(sessions.getByRole("alert")).toBeFocused();
+  await sessions.getByRole("button", { name: "Retry linking pull request" }).press("Enter");
+  const saved = sessions.getByRole("link", {
+    name: "Open saved pull request (Synthetic/Repo #22)",
+  });
+  const destinationPath = /\/completed-timer-sessions\/[a-f0-9-]+\/pull-request\/[a-f0-9-]+$/;
+  await expect(saved).toHaveAttribute("href", destinationPath);
+  expect(attempts).toHaveLength(2);
+  expect(attempts[1]).toEqual(attempts[0]);
+  await expectPageCsp(page, await page.reload());
+  await expect(saved).toHaveAttribute("href", destinationPath);
+  expect(pages).toEqual(["1", "2"]);
+  await sessions.getByRole("button", { name: "Remove pull request" }).press("Enter");
+  await expect(saved).toHaveCount(0);
+  await expect(load).toBeVisible();
+  await page.reload();
+  await expect(saved).toHaveCount(0);
+  expect(pages).toEqual(["1", "2"]);
 });
