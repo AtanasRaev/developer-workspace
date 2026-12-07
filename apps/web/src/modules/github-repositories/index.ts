@@ -6,6 +6,8 @@ import {
   ProjectIdParams,
   type GitHubBranchPage,
   type GitHubBranchQuery,
+  type GitHubCommitPage,
+  type GitHubCommitQuery,
   type GitHubPullRequestPage,
   type GitHubPullRequestQuery,
   type GitHubRepositoryResult,
@@ -20,9 +22,13 @@ import { requirePersonalWorkspaceOwner, type Principal } from "@/modules/workspa
 import {
   getGitHubPilot,
   listGitHubBranches,
+  listGitHubCommits,
   listGitHubPullRequests,
   verifyGitHubRepository,
 } from "./provider";
+
+type ListingAccessLost =
+  "github_pr_access_lost" | "github_branch_access_lost" | "github_commit_access_lost";
 
 type Scope = { workspaceId: string; projectId: string };
 type ProjectState = { archivedAt: Date | null };
@@ -140,7 +146,7 @@ function requireGitHubListingConnection(
   project: ProjectState,
   slot: Slot | null,
   revision: number,
-  accessLost: "github_pr_access_lost" | "github_branch_access_lost",
+  accessLost: ListingAccessLost,
 ): Pilot {
   if (project.archivedAt !== null) throw conflict("github_archived");
   if (!slot?.binding) throw conflict("github_connection_changed");
@@ -158,7 +164,7 @@ async function authorizeListing(
   workspaceId: string,
   projectId: string,
   revision: number,
-  accessLost: "github_pr_access_lost" | "github_branch_access_lost",
+  accessLost: ListingAccessLost,
 ) {
   const context = await readContext(principal, workspaceId, projectId);
   return requireGitHubListingConnection(
@@ -230,6 +236,36 @@ export async function readGitHubBranches(
       throw conflict("github_branch_permission");
     case "access_lost":
       throw conflict("github_branch_access_lost");
+    case "temporary_failure":
+      throw new ApiError("SERVICE_UNAVAILABLE");
+  }
+}
+
+export async function readGitHubCommits(
+  principal: Principal,
+  workspaceId: string,
+  projectId: string,
+  query: GitHubCommitQuery,
+): Promise<GitHubCommitPage> {
+  const authorize = () =>
+    authorizeListing(
+      principal,
+      workspaceId,
+      projectId,
+      query.revision,
+      "github_commit_access_lost",
+    );
+  const pilot = await authorize();
+  const result = await listGitHubCommits(pilot, query.page);
+  const current = await authorize();
+  if (current.fingerprint !== pilot.fingerprint) throw conflict("github_binding_unavailable");
+  switch (result.status) {
+    case "listed":
+      return { items: result.items, hasNext: result.hasNext, limitReached: result.limitReached };
+    case "permission_missing":
+      throw conflict("github_commit_permission");
+    case "access_lost":
+      throw conflict("github_commit_access_lost");
     case "temporary_failure":
       throw new ApiError("SERVICE_UNAVAILABLE");
   }

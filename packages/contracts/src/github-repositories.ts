@@ -2,10 +2,15 @@ import { z } from "zod";
 import {
   GITHUB_BRANCH_MAX_PAGE,
   GITHUB_BRANCH_PAGE_SIZE,
+  GITHUB_COMMIT_MAX_PAGE,
+  GITHUB_COMMIT_PAGE_SIZE,
+  GITHUB_COMMIT_SUBJECT_LIMIT,
   GITHUB_PULL_REQUEST_MAX_PAGE,
   GITHUB_PULL_REQUEST_PAGE_SIZE,
   githubPullRequestUrl,
+  githubCommitUrl,
   isGitHubBranchName,
+  isGitHubCommitSha,
   isGitHubRepositoryName,
 } from "./github-repository-values";
 
@@ -82,3 +87,30 @@ export const GitHubBranchPage = z.object({
   limitReached: z.boolean(),
 });
 export type GitHubBranchPage = z.infer<typeof GitHubBranchPage>;
+
+export const GitHubCommitQuery = z.strictObject({
+  revision: queryInteger.pipe(revision),
+  page: queryInteger.pipe(z.int().min(1).max(GITHUB_COMMIT_MAX_PAGE)).default(1),
+});
+export type GitHubCommitQuery = z.infer<typeof GitHubCommitQuery>;
+
+export const GitHubCommitSha = z.string().length(40).refine(isGitHubCommitSha);
+
+const GitHubCommitItem = z
+  .object({
+    sha: GitHubCommitSha,
+    subject: z.string().max(GITHUB_COMMIT_SUBJECT_LIMIT * 2),
+    committedAt: z.iso.datetime(),
+    url: z.string().max(207),
+  })
+  .refine(({ sha, url }) => {
+    const name = url.split("/").slice(3, 5).join("/");
+    return githubCommitUrl(name, sha) === url;
+  });
+
+export const GitHubCommitPage = z.object({
+  items: GitHubCommitItem.array().max(GITHUB_COMMIT_PAGE_SIZE),
+  hasNext: z.boolean(),
+  limitReached: z.boolean(),
+});
+export type GitHubCommitPage = z.infer<typeof GitHubCommitPage>;

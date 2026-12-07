@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { GitHubBranches } from "./github-branches";
+import { GitHubCommits } from "./github-commits";
 import { GitHubPullRequests } from "./github-pull-requests";
 
 const utcTime = new Intl.DateTimeFormat("en", {
@@ -204,6 +205,7 @@ export function GitHubRepository({
         <div key={state.revision} className="grid min-w-0 gap-4">
           <GitHubPullRequests apiPath={apiPath} revision={state.revision} />
           <GitHubBranches apiPath={apiPath} revision={state.revision} />
+          <GitHubCommits apiPath={apiPath} revision={state.revision} />
         </div>
       )}
     </section>

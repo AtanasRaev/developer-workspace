@@ -4,6 +4,7 @@ import { runWithRequestContext } from "@/lib/request-context";
 import {
   getGitHubPilot,
   listGitHubBranches,
+  listGitHubCommits,
   listGitHubPullRequests,
   verifyGitHubRepository,
   verifyGitHubPullRequest,
@@ -876,4 +877,142 @@ describe("GitHub pilot branch reads", () => {
       expect(fetch.mock.calls.at(-1)?.[1]?.method).toBe("DELETE");
     },
   );
+});
+
+describe("GitHub pilot default branch commit reads", () => {
+  const sha = "a".repeat(40);
+  const date = "2026-09-11T12:34:56Z";
+  const rawCommit = {
+    sha,
+    html_url: "https://wrong.example/untrusted",
+    commit: {
+      message: "<img>\u202e\u0000Subject\nprivate commit body",
+      committer: { date, email: "private@example.com" },
+    },
+  };
+
+  function pilot() {
+    configureGitHubPilot(workspaceId);
+    return getGitHubPilot(workspaceId)!;
+  }
+
+  function mockCommits(
+    commits: NonNullable<Parameters<typeof mockGitHub>[0]>["commits"],
+    overrides: Parameters<typeof mockGitHub>[0] = {},
+  ) {
+    return mockGitHub({
+      installation: () =>
+        Response.json({ ...installation, permissions: branchInstallationPermissions }),
+      issue: () =>
+        Response.json(
+          {
+            token,
+            expires_at: new Date(Date.now() + 60_000).toISOString(),
+            permissions: branchTokenPermissions,
+          },
+          { status: 201 },
+        ),
+      commits,
+      ...overrides,
+    });
+  }
+
+  it("uses the verified repository name and only the default history query", async () => {
+    const fetch = mockCommits(
+      (url) => {
+        expect(url.href).toBe(
+          "https://api.github.com/repos/TestOwner/Renamed/commits?per_page=20&page=1",
+        );
+        return Response.json([rawCommit], {
+          headers: { link: '<https://api.github.com/repositories/44/commits?page=2>; rel="next"' },
+        });
+      },
+      {
+        repositories: () =>
+          Response.json({ total_count: 1, repositories: [repository("TestOwner/Renamed")] }),
+      },
+    );
+    expect(await listGitHubCommits(pilot(), 1)).toEqual({
+      status: "listed",
+      items: [
+        {
+          sha,
+          subject: "<img>��Subject",
+          committedAt: date,
+          url: `https://github.com/TestOwner/Renamed/commit/${sha}`,
+        },
+      ],
+      hasNext: true,
+      limitReached: false,
+    });
+    expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toEqual({
+      repository_ids: [44],
+      permissions: branchTokenPermissions,
+    });
+    expect(fetch.mock.calls[3]?.[1]).toMatchObject({
+      method: "GET",
+      signal: expect.any(AbortSignal),
+      redirect: "error",
+      cache: "no-store",
+      credentials: "omit",
+    });
+    expect(fetch.mock.calls[4]?.[1]?.method).toBe("DELETE");
+  });
+
+  it("bounds the subject without splitting Unicode characters", async () => {
+    mockCommits(() =>
+      Response.json([{ sha, commit: { message: "😀".repeat(300), committer: { date } } }]),
+    );
+    expect(await listGitHubCommits(pilot(), 1)).toMatchObject({
+      status: "listed",
+      items: [{ subject: "😀".repeat(255) + "…" }],
+    });
+  });
+
+  it("returns an empty result only for the known empty repository conflict", async () => {
+    mockCommits(() => Response.json({ message: "Git Repository is empty." }, { status: 409 }));
+    expect(await listGitHubCommits(pilot(), 1)).toEqual({
+      status: "listed",
+      items: [],
+      hasNext: false,
+      limitReached: false,
+    });
+  });
+
+  it.each([
+    ['<https://api.github.com/repositories/44/commits?per_page=20&page=51>; rel="next"', true],
+    ['<https://api.github.com/repositories/45/commits?page=51>; rel="next"', false],
+    ['<https://wrong.example/repositories/44/commits?page=51>; rel="next"', false],
+    ['<https://api.github.com/repositories/44/commits?page=51&sha=release%2Fa>; rel="next"', false],
+    ['<https://api.github.com/repositories/44/commits?page=51&page=51>; rel="next"', false],
+  ])("enforces the cap and validates pagination hints (%#)", async (link, limitReached) => {
+    const fetch = mockCommits(() => Response.json([rawCommit], { headers: { link } }));
+    const config = pilot();
+    expect(await listGitHubCommits(config, 50)).toMatchObject({
+      status: "listed",
+      hasNext: false,
+      limitReached,
+    });
+    expect(await listGitHubCommits(config, 51)).toEqual({ status: "temporary_failure" });
+    expect(fetch).toHaveBeenCalledTimes(5);
+  });
+
+  it.each([
+    () => Response.json({ message: "Conflict" }, { status: 409 }),
+    () => new Response(null, { status: 404 }),
+    () => new Response(null, { status: 429 }),
+    () => new Response(null, { status: 302, headers: { location: "https://wrong.example" } }),
+    () => Response.json([{ ...rawCommit, sha: "short" }]),
+    () => Response.json([{ ...rawCommit, sha: "a".repeat(39) + "\n" }]),
+    () => Response.json([{ sha, commit: { message: "Subject", committer: { date: "invalid" } } }]),
+    () => Response.json([rawCommit, rawCommit]),
+    () => Response.json(Array.from({ length: 21 }, () => rawCommit)),
+    () => Response.json([{ ...rawCommit, ignored: "x".repeat(2 * 1024 * 1024) }]),
+    () => Promise.reject(new DOMException("synthetic response timeout", "TimeoutError")),
+  ])("fails safely and revokes the token on a rejected history response (%#)", async (commits) => {
+    const fetch = mockCommits(commits);
+    expect(await listGitHubCommits(pilot(), 1)).toEqual({ status: "temporary_failure" });
+    expect(fetch).toHaveBeenCalledTimes(5);
+    expect(fetch.mock.calls.at(-1)?.[1]?.method).toBe("DELETE");
+  });
 });

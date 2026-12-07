@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { ErrorResponse } from "@devws/contracts";
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import { GET as getBranches } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/github-repository/branches/route";
+import { GET as getCommits } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/github-repository/commits/route";
 import { GET as getPullRequests } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/github-repository/pull-requests/route";
 import * as github from "@/app/api/v1/workspaces/[id]/projects/[projectId]/github-repository/route";
 import { PATCH as patchProject } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/route";
@@ -86,6 +87,14 @@ function listBranches(target: Target, query = "revision=1", extraHeaders = {}) {
   return apiRequest(
     getBranches,
     `/workspaces/${id}/projects/${projectId}/github-repository/branches?${query}`,
+    { cookie: cookie || undefined, headers: extraHeaders, params: { id, projectId } },
+  );
+}
+function listCommits(target: Target, query = "revision=1", extraHeaders = {}) {
+  const { id, projectId, cookie } = target;
+  return apiRequest(
+    getCommits,
+    `/workspaces/${id}/projects/${projectId}/github-repository/commits?${query}`,
     { cookie: cookie || undefined, headers: extraHeaders, params: { id, projectId } },
   );
 }
@@ -428,6 +437,149 @@ function gate() {
   return { wait, open };
 }
 
+const commitSha = "abcd".repeat(10);
+const committedAt = "2026-03-14T01:59:26Z";
+const commit = {
+  sha: commitSha,
+  commit: {
+    message: "Synthetic commit subject\n\nPrivate fixture body",
+    committer: { date: committedAt, email: "synthetic@example.com" },
+  },
+  html_url: "https://invalid.example/not-the-commit",
+};
+
+function mockCommits(
+  response: (url: URL) => Response | Promise<Response>,
+  repositoryName = "TestOwner/TestRepo",
+) {
+  const metadataFetch = mockGitHub({
+    installation: () =>
+      Response.json({ ...installation, permissions: branchInstallationPermissions }),
+    issue: () =>
+      Response.json(
+        {
+          token,
+          expires_at: new Date(Date.now() + 60_000).toISOString(),
+          permissions: branchTokenPermissions,
+        },
+        { status: 201 },
+      ),
+    repositories: () =>
+      Response.json({ total_count: 1, repositories: [repository(repositoryName)] }),
+  });
+  const fetch = vi.fn((url: string, init?: RequestInit) => {
+    const parsed = new URL(url);
+    if (parsed.pathname === `/repos/${repositoryName}/commits`) {
+      expect(parsed.origin).toBe("https://api.github.com");
+      expect(init?.redirect).toBe("error");
+      expect(init?.method).toBe("GET");
+      expect([...parsed.searchParams.keys()].sort()).toEqual(["page", "per_page"]);
+      expect(parsed.searchParams.get("per_page")).toBe("20");
+      return response(parsed);
+    }
+    return metadataFetch(url, init);
+  });
+  vi.stubGlobal("fetch", fetch);
+  return fetch;
+}
+
+it("rejects unauthorized and stale commit requests before contacting GitHub", async () => {
+  const target = await owner();
+  const outsider = await owner("outsider@example.com");
+  const disconnected = await createProject(target.id);
+  configureGitHubPilot(target.id);
+  mockGitHub();
+  await connect(target);
+
+  const issued = await apiRequest(
+    issueTerminalToken,
+    `/workspaces/${target.id}/projects/${target.projectId}/terminal-tokens`,
+    { method: "POST", headers, cookie: target.cookie, params: target, body: "{}" },
+  );
+  const { token: terminalToken } = await data(issued, 201);
+  const bearer = { authorization: `Bearer ${terminalToken}` };
+  const fetch = mockCommits(() => Response.json([]));
+  const anonymous = { ...target, cookie: "" };
+  await listError(await listCommits(anonymous), 401, "UNAUTHENTICATED");
+  await listError(await listCommits(anonymous, "revision=1", bearer), 401, "UNAUTHENTICATED");
+  await listError(
+    await listCommits(target, "revision=1", bearer),
+    400,
+    "VALIDATION_ERROR",
+    "mixed_credentials",
+  );
+  await listError(
+    await listCommits({ ...target, cookie: outsider.cookie }),
+    404,
+    "WORKSPACE_NOT_FOUND",
+  );
+  await listError(
+    await listCommits({ ...target, projectId: outsider.projectId }),
+    404,
+    "NOT_FOUND",
+  );
+  await listError(await listCommits(target, "revision=0"), 409, "CONFLICT", "github_revision");
+  await listError(
+    await listCommits({ ...target, projectId: disconnected.id }, "revision=0"),
+    409,
+    "CONFLICT",
+    "github_connection_changed",
+  );
+  for (const query of [
+    "page=1",
+    "revision=1&page=0",
+    "revision=1&page=51",
+    "revision=1&page=1&page=2",
+    "revision=1&sha=main",
+  ]) {
+    await listError(await listCommits(target, query), 400, "VALIDATION_ERROR");
+  }
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("returns only display fields and leaves the saved connection intact on history errors", async () => {
+  const target = await owner();
+  configureGitHubPilot(target.id);
+  mockGitHub();
+  await connect(target);
+  const where = { workspaceId_projectId: { workspaceId: target.id, projectId: target.projectId } };
+  const saved = await db.projectGitHubRepository.findUniqueOrThrow({ where });
+
+  const renamed = "TestOwner/RenamedRepo";
+  const fetch = mockCommits(() => Response.json([commit]), renamed);
+  expect(await data(await listCommits(target))).toEqual({
+    items: [
+      {
+        sha: commitSha,
+        subject: "Synthetic commit subject",
+        committedAt: expect.stringMatching(/^2026-03-14T01:59:26(?:\.000)?Z$/),
+        url: `https://github.com/${renamed}/commit/${commitSha}`,
+      },
+    ],
+    hasNext: false,
+    limitReached: false,
+  });
+  const issuance = fetch.mock.calls.find(([url]) => url.endsWith("/access_tokens"));
+  expect(JSON.parse(String(issuance?.[1]?.body))).toEqual({
+    repository_ids: [44],
+    permissions: branchTokenPermissions,
+  });
+
+  mockGitHub();
+  await listError(await listCommits(target), 409, "CONFLICT", "github_commit_permission");
+  mockGitHub({ installation: () => new Response(null, { status: 404 }) });
+  await listError(await listCommits(target), 409, "CONFLICT", "github_commit_access_lost");
+  mockCommits(() => Response.json({ message: "Git Repository is empty." }, { status: 409 }));
+  expect(await data(await listCommits(target))).toEqual({
+    items: [],
+    hasNext: false,
+    limitReached: false,
+  });
+  mockCommits(() => Response.json({ message: token }, { status: 409 }));
+  await listError(await listCommits(target), 503, "SERVICE_UNAVAILABLE");
+  expect(await db.projectGitHubRepository.findUniqueOrThrow({ where })).toEqual(saved);
+});
+
 it("requires a current owner session and repository revision before reading branches", async () => {
   const target = await owner();
   const outsider = await owner("outsider@example.com");
@@ -467,55 +619,59 @@ it("requires a current owner session and repository revision before reading bran
   ).toEqual(before);
 });
 
-it.each(["disconnect", "archive", "ownership loss", "binding change"] as const)(
-  "discards a branch page in flight at %s",
-  async (change) => {
-    const target = await owner();
-    configureGitHubPilot(target.id);
-    mockGitHub();
-    await connect(target);
-    const entered = gate();
-    const resume = gate();
-    mockBranches(async () => {
-      entered.open();
-      await resume.wait;
-      return Response.json([{ name: "release/one" }]);
-    });
+const listingChanges = ["disconnect", "archive", "ownership loss", "binding change"] as const;
+it.each(
+  (["branches", "commits"] as const).flatMap((resource) =>
+    listingChanges.map((change) => ({ resource, change })),
+  ),
+)("discards $resource in flight at $change", async ({ resource, change }) => {
+  const target = await owner();
+  configureGitHubPilot(target.id);
+  mockGitHub();
+  await connect(target);
+  const entered = gate();
+  const resume = gate();
+  const mock = resource === "branches" ? mockBranches : mockCommits;
+  mock(async () => {
+    entered.open();
+    await resume.wait;
+    return Response.json(resource === "branches" ? [{ name: "release/one" }] : [commit]);
+  });
 
-    const pending = listBranches(target);
-    try {
-      await Promise.race([
-        entered.wait,
-        pending.then((response) => {
-          throw new Error(
-            `The branch listing finished before its provider response was released (HTTP ${response.status}).`,
-          );
-        }),
-      ]);
-      if (change === "disconnect") expect((await post(target, "disconnect", 1)).status).toBe(200);
-      if (change === "archive") expect((await archive(target)).status).toBe(200);
-      if (change === "ownership loss") {
-        await db.workspaceMember.delete({
-          where: { workspaceId_userId: { workspaceId: target.id, userId: target.userId } },
-        });
-      }
-      if (change === "binding change") configureGitHubPilot(target.id, { installationId: 99 });
-    } finally {
-      resume.open();
+  const read = resource === "branches" ? listBranches : listCommits;
+  const pending = read(target);
+  try {
+    await Promise.race([
+      entered.wait,
+      pending.then((response) => {
+        throw new Error(
+          `The listing finished before its provider response was released (HTTP ${response.status}).`,
+        );
+      }),
+    ]);
+    if (change === "disconnect") expect((await post(target, "disconnect", 1)).status).toBe(200);
+    if (change === "archive") expect((await archive(target)).status).toBe(200);
+    if (change === "ownership loss") {
+      await db.workspaceMember.delete({
+        where: { workspaceId_userId: { workspaceId: target.id, userId: target.userId } },
+      });
     }
-    await listError(
-      await pending,
-      change === "ownership loss" ? 404 : 409,
-      change === "ownership loss" ? "WORKSPACE_NOT_FOUND" : "CONFLICT",
-      {
-        disconnect: "github_connection_changed",
-        archive: "github_archived",
-        "ownership loss": undefined,
-        "binding change": "github_binding_unavailable",
-      }[change],
-    );
-  },
-);
+    if (change === "binding change") configureGitHubPilot(target.id, { installationId: 99 });
+  } finally {
+    resume.open();
+  }
+  await listError(
+    await pending,
+    change === "ownership loss" ? 404 : 409,
+    change === "ownership loss" ? "WORKSPACE_NOT_FOUND" : "CONFLICT",
+    {
+      disconnect: "github_connection_changed",
+      archive: "github_archived",
+      "ownership loss": undefined,
+      "binding change": "github_binding_unavailable",
+    }[change],
+  );
+});
 
 it.each(["disconnect", "archive", "ownership loss"] as const)(
   "discards a pull-request page in flight at %s",

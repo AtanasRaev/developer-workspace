@@ -9,12 +9,17 @@ import {
 import { ErrorCode, ErrorResponse, IssueDetail } from "./errors";
 import {
   GitHubBranchPage,
+  GitHubCommitPage,
   GitHubPullRequestPage,
   GitHubRepositoryResult,
   GitHubRepositoryState,
   GitHubRepositoryWrite,
 } from "./github-repositories";
-import { GITHUB_BRANCH_MAX_PAGE, GITHUB_PULL_REQUEST_MAX_PAGE } from "./github-repository-values";
+import {
+  GITHUB_BRANCH_MAX_PAGE,
+  GITHUB_COMMIT_MAX_PAGE,
+  GITHUB_PULL_REQUEST_MAX_PAGE,
+} from "./github-repository-values";
 import {
   CreatePullRequestLinkInput,
   CreateConnectedPullRequestLinkInput,
@@ -106,6 +111,7 @@ const components = {
   GitHubRepositoryStateEnvelope: dataEnvelope(GitHubRepositoryState),
   GitHubRepositoryResultEnvelope: dataEnvelope(GitHubRepositoryResult),
   GitHubBranchPageEnvelope: dataEnvelope(GitHubBranchPage),
+  GitHubCommitPageEnvelope: dataEnvelope(GitHubCommitPage),
   GitHubPullRequestPageEnvelope: dataEnvelope(GitHubPullRequestPage),
   ManualLinkItem,
   ManualLinkEnvelope: dataEnvelope(ManualLinkItem),
@@ -700,6 +706,44 @@ export function buildOpenApiDocument() {
               "The connection, project, or GitHub permission does not permit listing.",
             ),
             "503": errorResponse("GitHub branches are temporarily unavailable."),
+            ...PROJECT_ERRORS,
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/projects/{projectId}/github-repository/commits": {
+        get: {
+          operationId: "listGitHubCommits",
+          summary:
+            "List default branch commits for the active project's verified GitHub repository.",
+          security: SESSION_SECURITY,
+          parameters: [
+            workspaceIdParameter,
+            projectIdParameter,
+            {
+              name: "revision",
+              in: "query",
+              required: true,
+              description: "The current GitHub repository connection revision.",
+              schema: { type: "integer", minimum: 0, maximum: 2147483647 },
+            },
+            {
+              name: "page",
+              in: "query",
+              required: false,
+              schema: {
+                type: "integer",
+                minimum: 1,
+                maximum: GITHUB_COMMIT_MAX_PAGE,
+                default: 1,
+              },
+            },
+          ],
+          responses: {
+            "200": successResponse("One page of commits.", "GitHubCommitPageEnvelope"),
+            "409": errorResponse(
+              "The connection, project, or GitHub permission does not permit listing.",
+            ),
+            "503": errorResponse("GitHub commits are temporarily unavailable."),
             ...PROJECT_ERRORS,
           },
         },

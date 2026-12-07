@@ -57,6 +57,7 @@ export function mockGitHub(
     issue?: () => Response | Promise<Response>;
     repositories?: () => Response | Promise<Response>;
     branches?: (url: URL) => Response | Promise<Response>;
+    commits?: (url: URL) => Response | Promise<Response>;
     cleanup?: () => Response | Promise<Response>;
   } = {},
 ) {
@@ -67,6 +68,9 @@ export function mockGitHub(
     const target = new URL(url);
     if (overrides.branches && target.pathname.endsWith("/branches")) {
       return overrides.branches(target);
+    }
+    if (overrides.commits && target.pathname.endsWith("/commits")) {
+      return overrides.commits(target);
     }
     switch (target.pathname) {
       case "/app/installations/22":

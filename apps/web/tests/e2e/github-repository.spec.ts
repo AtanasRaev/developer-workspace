@@ -494,3 +494,116 @@ test("loads branches only on request, with keyboard paging at 320 px", async ({ 
   expect(requests).toHaveLength(8);
   await expectNoHorizontalScroll(page);
 });
+
+test("loads default branch commits on demand, with keyboard paging at 320 px", async ({ page }) => {
+  await deleteE2eUsers([E2E_USERS.githubPullRequests.email]);
+  await signUp(page, E2E_USERS.githubPullRequests);
+  await expect(page).toHaveURL("/app");
+  await bindE2eGitHubPullRequestWorkspace();
+  await page.reload();
+  await page.getByRole("link", { name: "Projects", exact: true }).press("Enter");
+  await page.getByLabel("Project name").fill("Synthetic commit project");
+  await page.getByRole("button", { name: "Create project" }).press("Enter");
+  await expect(page.getByRole("heading", { name: "Synthetic commit project" })).toBeVisible();
+  const projectId = new URL(page.url()).pathname.split("/").at(-1)!;
+  await seedGitHubRepository(projectId, true);
+
+  const hostileSubject = `<img alt="injected">${"W".repeat(180)}`;
+  const committedAt = "2026-09-11T12:34:56.000Z";
+  const commit = (number: number, subject: string) => {
+    const sha = number.toString(16).padEnd(40, "a");
+    return { sha, subject, committedAt, url: `https://github.com/Synthetic/Repo/commit/${sha}` };
+  };
+  const firstCommit = commit(42, hostileSubject);
+  const secondPageCommit = commit(22, "An older commit");
+  const requests: string[] = [];
+  let mode: "list" | "empty" | "unsafe" = "list";
+  await page.route("**/github-repository/commits?*", async (route) => {
+    const request = route.request();
+    expect(request.method()).toBe("GET");
+    const query = new URL(request.url()).searchParams;
+    const requestedPage = query.get("page")!;
+    expect([...query.entries()].sort()).toEqual([
+      ["page", requestedPage],
+      ["revision", "1"],
+    ]);
+    requests.push(requestedPage);
+    const first = requestedPage === "1";
+    const items = first
+      ? [
+          firstCommit,
+          ...Array.from({ length: 19 }, (_, i) => commit(41 - i, `Synthetic commit ${41 - i}`)),
+        ]
+      : [secondPageCommit];
+    await route.fulfill({
+      json: {
+        data: {
+          items:
+            mode === "unsafe"
+              ? [{ ...firstCommit, url: "javascript:alert(1)" }]
+              : mode === "empty"
+                ? []
+                : items,
+          hasNext: mode === "list" && first,
+          limitReached: false,
+        },
+      },
+    });
+  });
+
+  await expectPageCsp(page, await page.reload());
+  const commits = page.getByRole("region", { name: "Default branch commits", exact: true });
+  const load = commits.getByRole("button", { name: "Load commits", exact: true });
+  const controls = commits.getByRole("navigation", { name: "Commit pages" });
+  const previous = controls.getByRole("button", { name: "Previous", exact: true });
+  const next = controls.getByRole("button", { name: "Next", exact: true });
+  await expect(load).toBeVisible();
+  expect(requests).toEqual([]);
+  await load.press("Enter");
+  await expect(commits.getByRole("status")).toContainText("Commits page 1");
+  await expect(commits).toContainText(/live view/i);
+  const rows = commits.getByRole("listitem");
+  await expect(rows).toHaveCount(20);
+  const firstRow = rows.first();
+  await expect(firstRow).toContainText(hostileSubject);
+  await expect(firstRow).toContainText(firstCommit.sha.slice(0, 7));
+  await expect(firstRow).toContainText("Committed");
+  await expect(firstRow.locator("time")).toHaveAttribute("datetime", committedAt);
+  const link = firstRow.getByRole("link", { name: /Open commit on GitHub/ });
+  await expect(link).toHaveAttribute("href", firstCommit.url);
+  await expect(link).toHaveAttribute("referrerpolicy", "no-referrer");
+  await expect(commits.locator("img")).toHaveCount(0);
+  await expectNoHorizontalScroll(page);
+
+  await expect(previous).toBeDisabled();
+  await previous.focus();
+  await page.keyboard.press("Tab");
+  await expect(next).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(commits.getByRole("status")).toContainText("Commits page 2");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText(secondPageCommit.subject);
+  await expect(next).toBeDisabled();
+  await page.keyboard.press("Shift+Tab");
+  await expect(previous).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(rows).toHaveCount(20);
+  expect(requests).toEqual(["1", "2", "1"]);
+
+  mode = "unsafe";
+  await load.press("Enter");
+  await expect(commits.getByRole("alert")).toHaveText(
+    "Commits are temporarily unavailable. Try again later.",
+  );
+  await expect(commits.getByRole("link")).toHaveCount(0);
+  mode = "empty";
+  await commits.getByRole("button", { name: "Retry loading commits" }).press("Enter");
+  await expect(commits.getByRole("status")).toContainText("No commits on the default branch.");
+  expect(requests).toEqual(["1", "2", "1", "1", "1"]);
+
+  await expectPageCsp(page, await page.reload());
+  await expect(load).toBeVisible();
+  await expect(rows).toHaveCount(0);
+  expect(requests).toHaveLength(5);
+  await expectNoHorizontalScroll(page);
+});

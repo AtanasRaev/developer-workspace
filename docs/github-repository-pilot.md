@@ -47,6 +47,8 @@ On an active project with a verified connection, select **Load branches**. The a
 
 Only the signed-in Personal workspace owner can load a page. The server verifies the installation and repository ID. After GitHub replies, the server checks the owner, active project, connection revision, and binding again. The app does not save branches or change timer branch snapshots. There is no database migration.
 
+The signed-in relay validated lazy loading and keyboard pagination on development build `d06ff2d50405be15b7d7ec05f00aa78fe5c936c1`. All 30 displayed names matched GitHub in order across two pages. Synthetic tests cover the 50-page limit and populated pull request behavior. These cases are unverified live.
+
 ### Permission rollout and rollback (Planned)
 
 Deploy compatible code before you approve Contents access. This build accepts three installation permission sets: **Metadata: read** only, **Metadata: read** with **Pull requests: read**, or those two permissions with **Contents: read**. It rejects other permissions and write access. Repository verification keeps Metadata-only tokens. Pull-request operations keep their current token permissions. Branch requests use only Metadata and Contents read on the configured repository.
@@ -54,6 +56,16 @@ Deploy compatible code before you approve Contents access. This build accepts th
 **Contents: Read-only** grants access to repository contents beyond branch names. Obtain separate approval before you add it to the private App and approve it on the existing installation. Keep the sole selected repository and the disabled webhook settings. Check the repository connection and pull-request list before you load branches. [GitHub branch API](https://docs.github.com/en/rest/branches/branches#list-branches)
 
 Before an approved rollback to build `b044d636daeedb694b943f7c7c0166bd8c02a7b4`, restore the App and installation to **Metadata: read** plus **Pull requests: read**. Verify that set on the installation before the rollback. The older build rejects the Contents grant. Keep the database and saved links.
+
+## Default branch commits (Implemented, v0.3)
+
+On an active project with a verified connection, select **Load commits**. Each row shows a short commit SHA, the first line of the commit message, the time the commit was made (UTC), and a link to the commit on GitHub. The server uses the commit's committer timestamp. It sends a maximum of 256 characters from the subject. It replaces control and bidirectional formatting characters with the replacement character.
+
+The server omits the `sha` filter so that GitHub uses the connected repository's current default history. Each request reads one page with up to 20 commits. Select **Previous** or **Next** to change pages. The list shows a message if more results exist after page 50. This is a live view. A change to the default branch or its history can move results between requests. [GitHub List commits API](https://docs.github.com/en/rest/commits/commits#list-commits)
+
+The session, repository, and Contents permission checks follow the branch list procedure. Only the owner can load the list. The server derives the links from the verified repository name and full commit SHAs. A confirmed empty repository gives an empty list. Other conflicts from the history endpoint leave the saved connection intact and give a temporary error.
+
+There are no saved commits or associations. This slice needs no migration or permission change. A rollback to `d06ff2d` can keep the three approved read permissions. For earlier builds that reject Contents read, use the permission rollback procedure above.
 
 ## Verification diagnostics (Implemented in this branch)
 

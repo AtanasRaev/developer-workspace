@@ -118,6 +118,7 @@ describe("buildOpenApiDocument", () => {
     "/api/v1/workspaces/{id}/projects/{projectId}/github-repository": ["get", "post"],
     "/api/v1/workspaces/{id}/projects/{projectId}/github-repository/pull-requests": ["get"],
     "/api/v1/workspaces/{id}/projects/{projectId}/github-repository/branches": ["get"],
+    "/api/v1/workspaces/{id}/projects/{projectId}/github-repository/commits": ["get"],
     "/api/v1/workspaces/{id}/projects/{projectId}/rates": ["get", "post"],
     "/api/v1/workspaces/{id}/projects/{projectId}/terminal-tokens": ["get", "post"],
     "/api/v1/workspaces/{id}/projects/{projectId}/terminal-tokens/{tokenId}": ["delete"],
