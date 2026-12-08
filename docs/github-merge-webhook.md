@@ -238,7 +238,48 @@ Recheck the stable deployment's health as `devws_app_runtime`. Resume manual dep
 The `neondb` restriction and the ingest installation have separate prerequisites. Keep the receiver without a password and keep delivery disabled. Hold deployments, migrations, and other role changes during maintenance.
 
 - **Sibling database.** The prior inventory records `neondb_owner` as owner of development `neondb` and records PUBLIC CONNECT. Get the current CONNECT grants and the owner's complete client list before you prepare the exact grant list. Include scheduled and maintenance clients. A session snapshot cannot establish this list. The runtime uses `devws_dev`. The receiver is intended for `devws_dev`. Neither role has an approved use for `neondb`. If the list is incomplete, leave the grants unchanged. After approval, verify the development connection and effective ownership of `neondb` by `neondb_owner`. Start a transaction and run `SET LOCAL lock_timeout = '3s'`. Grant CONNECT only to the verified roles that need a new explicit grant. Then run `REVOKE CONNECT ON DATABASE neondb FROM PUBLIC RESTRICT` in the same transaction. Before commit, verify effective CONNECT for each approved login and verify that the receiver does not have CONNECT. Roll back on any difference. Verify new connections for the approved clients after commit. If recovery is necessary, ask for approval to restore `GRANT CONNECT ON DATABASE neondb TO PUBLIC` and remove only the explicit grants that this step added. Preserve existing grant options and leave Neon-owned databases, Neon roles, and other privileges unchanged.
-- **Ingest installation.** Confirm the direct `neondb_owner` connection, all 14 migration checksums, current role grants, and the absence of the ingest schema and binding row. Confirm the operator can assume `devws_webhook_owner` and the runtime and receiver cannot. The checked-in installer also requires a fresh `devws_app_runtime` login on the **same direct hostname and port** as the owner. The owner's new direct connection passed. The checkout still has the retired owner URLs. Use privately available current credentials and certificate verification. If the runtime credential is unavailable, stop before installation. Keep the Vercel Secret in place.
+- **Ingest installation.** Confirm the direct `neondb_owner` connection, all 14 migration checksums, current role grants, and the absence of the ingest schema and binding row. Confirm the operator can assume `devws_webhook_owner` and the runtime and receiver cannot. Keep the receiver passwordless. By default the installer opens a fresh `devws_app_runtime` connection and checks its access to the merge table. The checkout still has the retired owner URLs. Keep the Vercel Secret in place.
+
+Run these read-only queries in the SQL Editor for the development branch and `devws_dev`. Review all Neon login roles in the result. A grant through an inherited role counts. A role that can only assume a granted role after connecting does not pass. Use the approved maintenance client inventory to identify which roles must retain access.
+
+```sql
+WITH target AS (
+  SELECT oid, datdba, datacl FROM pg_database WHERE datname = 'neondb'
+), grants AS (
+  SELECT g.grantee, g.is_grantable
+  FROM target d
+  CROSS JOIN LATERAL aclexplode(coalesce(d.datacl, acldefault('d', d.datdba))) g
+  WHERE g.privilege_type = 'CONNECT'
+)
+SELECT pg_get_userbyid(d.datdba) AS database_owner, r.rolname, r.rolsuper,
+  has_database_privilege(r.oid, d.oid, 'CONNECT') AS current_connect,
+  r.rolsuper OR EXISTS (
+    SELECT 1 FROM grants g
+    WHERE CASE WHEN g.grantee = 0 THEN false
+      ELSE pg_has_role(r.oid, g.grantee, 'USAGE') END
+  ) AS connect_without_public,
+  ARRAY(SELECT pg_get_userbyid(g.grantee) FROM grants g
+    WHERE CASE WHEN g.grantee = 0 THEN false
+      ELSE pg_has_role(r.oid, g.grantee, 'USAGE') END
+    ORDER BY 1) AS direct_or_inherited_grantees
+FROM target d CROSS JOIN pg_roles r
+WHERE r.rolcanlogin
+ORDER BY r.rolname;
+```
+
+Verify that each migration is complete and has its expected checksum. Compare the digest of the 14 committed migrations with the ledger digest. At this revision the expected digest is `cd480f56b0a8ca0f5c5eb168c86373f6842caa40ea1116c9bb0e0a6b726dcd74`. Require 14 records and zero incomplete records.
+
+```sql
+SELECT migration_name, checksum, finished_at IS NOT NULL AND rolled_back_at IS NULL AS complete
+FROM public._prisma_migrations
+ORDER BY migration_name COLLATE "C";
+
+SELECT count(*) AS records,
+  count(*) FILTER (WHERE finished_at IS NULL OR rolled_back_at IS NOT NULL) AS incomplete,
+  encode(sha256(convert_to(string_agg(migration_name || ':' || checksum, chr(10)
+    ORDER BY migration_name COLLATE "C"), 'UTF8')), 'hex') AS ledger_digest
+FROM public._prisma_migrations;
+```
 
 Run the reviewed commands from the repository root only after installation approval. Supply the direct operator URL in `DIRECT_URL` and the direct limited runtime URL in `DATABASE_URL` for these processes only. Use `devws_dev` at `ep-holy-grass-bhq8xvrq.c-10.eu-central-1.aws.neon.tech` with `sslmode=verify-full` for both. Do not source the old checkout configuration.
 
@@ -248,6 +289,32 @@ pnpm --filter @devws/web exec node scripts/webhook-db-roles.ts check --developme
 ```
 
 Run the second command only if the first succeeds. Require the exact result `webhook_db_roles: check complete (receiver execution disabled)`. The function must be owned by `devws_webhook_owner` with `search_path=pg_catalog, pg_temp`. PUBLIC, the runtime, and the receiver must have no EXECUTE privilege. If installation fails or its commit is uncertain, check the schema, grants, and binding before seeking approval for recovery. Do not run `enable`. Keep delivery disabled and preserve the migration and all application data.
+
+##### Development catalog evidence for install and check (Implemented, hosted use planned)
+
+Use this explicit mode if the runtime credential exists only in Vercel. Supply only the private direct operator URL in `DIRECT_URL`. The command accepts only the documented development hostname, port 5432, database `devws_dev`, role `neondb_owner`, and `sslmode=verify-full`. Do not send the operator credential to Vercel.
+
+Before each command, confirm the expected READY deployment on `project-hxr8y.vercel.app`. Make one signed-in GET request to `/api/v1/ready`. Require HTTP 200 and record the request time in UTC. In the SQL Editor for the development branch and `devws_dev`, read the matching backend PID and query start time. Replace the example timestamp with the lower bound of the confirmed request window. Use evidence only when one row matches that request window. Repeat the read-only readiness check if the row is gone or the match is ambiguous.
+
+```sql
+SELECT pid, to_char(query_start AT TIME ZONE 'UTC',
+  'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS query_started_at_utc
+FROM pg_stat_activity
+WHERE datname = 'devws_dev' AND usename = 'devws_app_runtime'
+  AND backend_type = 'client backend' AND state = 'idle' AND query = 'SELECT 1'
+  AND query_start BETWEEN TIMESTAMPTZ '2026-12-08T17:31:36Z' AND statement_timestamp()
+  AND query_start >= statement_timestamp() - interval '2 minutes'
+ORDER BY query_start DESC;
+```
+
+Run each command with the PID and UTC timestamp from its own observation. The installer checks the exact row on its verified connection. It refuses to continue if the observation is older than two minutes or the backend has run another query. The PID and timestamp tie the operator's readiness observation to the database session. They are not independent proof of the HTTP request's origin. The transactional catalog checks verify effective table and routine privileges, role attributes, role membership, object ownership, and denied ingest execution. This mode refuses to install over an existing ingest schema. It does not insert the binding. Use the separate binding step below after the check passes.
+
+```sh
+pnpm --filter @devws/web exec node scripts/webhook-db-roles.ts install --development --catalog-evidence "$install_pid" "$install_query_started_at_utc"
+pnpm --filter @devws/web exec node scripts/webhook-db-roles.ts check --development --catalog-evidence "$check_pid" "$check_query_started_at_utc"
+```
+
+The `enable` command still requires direct runtime authentication. This mode is for disabled installation and inspection only.
 
 GitHub read-only metadata confirms that `AtanasRaev/developer-workspace` is repository `1480392378` and its owner is account `174639792` of type `User`. The approved pilot uses App `6077506`, installation `189499271`, and Personal workspace `01a23641-7be8-770a-91e4-0366d2f6e0ee`. Confirm that all six fields still match the active server binding privately before inserting a row. Do not retrieve the signing key. The server canonicalizes those fields in this order: `workspaceId`, `appId`, `installationId`, `accountId`, `accountType`, `repositoryId`. It hashes the resulting JSON with SHA-256. The expected fingerprint for these inputs is `4038843dfebff56d03ff150056e476bb90e686f9cf29c7c9d066d96d4820f785`.
 

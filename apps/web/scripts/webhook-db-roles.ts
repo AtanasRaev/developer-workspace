@@ -6,6 +6,7 @@ import { assertConnectedToTestDatabase, databaseIdentity } from "../prisma/db-ta
 const runtime = "devws_app_runtime";
 const owner = "devws_webhook_owner";
 const receiver = "devws_webhook_receiver";
+const developmentHost = "ep-holy-grass-bhq8xvrq.c-10.eu-central-1.aws.neon.tech";
 const routine = "devws_webhook.github_webhook_ingest(uuid,text,text,text,text,bigint,timestamptz)";
 const appRoutines = [
   "public.guard_project_archive_with_timer()",
@@ -176,9 +177,11 @@ async function assertOperator(db: Client, target: string) {
     throw new RoleError("unexpected_operator_or_database");
 }
 
-async function configureWebhook(db: Client) {
+async function configureWebhook(db: Client, firstInstallOnly: boolean) {
   await requireRoles(db);
-  await db.query("CREATE SCHEMA IF NOT EXISTS devws_webhook");
+  await db.query(
+    firstInstallOnly ? "CREATE SCHEMA devws_webhook" : "CREATE SCHEMA IF NOT EXISTS devws_webhook",
+  );
   const { rows } = await db.query<{ trusted: boolean }>(`
     SELECT pg_get_userbyid(nspowner) = current_user AS trusted
     FROM pg_namespace WHERE nspname = 'devws_webhook'
@@ -350,19 +353,94 @@ async function checkWebhook(db: Client, enabled?: boolean) {
 
 const actions = ["provision", "install", "check", "enable", "disable"] as const;
 type Action = (typeof actions)[number];
+type RuntimeEvidence = { pid: number; queryStartedAt: string };
 
-export async function webhookRoleOperation(db: Client, target: string, action: Action) {
+export function parseCatalogEvidence(
+  action: string,
+  mode: string | undefined,
+  args: string[],
+): RuntimeEvidence | undefined {
+  if (!args.length) return undefined;
+  const [flag, pidText, queryStartedAt] = args;
+  const pid = Number(pidText);
+  if (
+    mode !== "--development" ||
+    (action !== "install" && action !== "check") ||
+    args.length !== 3 ||
+    flag !== "--catalog-evidence" ||
+    !pidText ||
+    !/^[1-9][0-9]{0,9}$/.test(pidText) ||
+    pid > 2_147_483_647 ||
+    !queryStartedAt ||
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(queryStartedAt) ||
+    !Number.isFinite(Date.parse(queryStartedAt))
+  ) {
+    throw new RoleError("invalid_catalog_evidence");
+  }
+  return { pid, queryStartedAt };
+}
+
+export function assertCatalogTarget(raw: string) {
+  const url = URL.parse(raw);
+  if (
+    !url ||
+    !["postgres:", "postgresql:"].includes(url.protocol) ||
+    url.hostname !== developmentHost ||
+    (url.port || "5432") !== "5432" ||
+    url.username !== "neondb_owner" ||
+    !url.password ||
+    url.pathname !== "/devws_dev" ||
+    url.hash ||
+    url.searchParams.size !== 1 ||
+    url.searchParams.get("sslmode") !== "verify-full"
+  ) {
+    throw new RoleError("invalid_catalog_target");
+  }
+  return url;
+}
+
+async function verifyRuntimeEvidence(db: Client, evidence: RuntimeEvidence) {
+  // Match a completed readiness query on this database. Never return activity text.
+  const { rows } = await db.query<{ safe: boolean }>(
+    `SELECT EXISTS (
+      SELECT FROM pg_stat_activity
+      WHERE datname = current_database() AND usename = $1 AND pid = $2
+        AND backend_type = 'client backend' AND state = 'idle' AND query = 'SELECT 1'
+        AND query_start = $3::timestamptz
+        AND query_start BETWEEN statement_timestamp() - interval '2 minutes' AND statement_timestamp()
+    ) AS safe`,
+    [runtime, evidence.pid, evidence.queryStartedAt],
+  );
+  if (!rows[0]?.safe) throw new RoleError("runtime_evidence_not_observed");
+}
+
+export async function webhookRoleOperation(
+  db: Client,
+  target: string,
+  action: Action,
+  runtimeEvidence?: RuntimeEvidence,
+) {
+  if (runtimeEvidence && action !== "install" && action !== "check") {
+    throw new RoleError("invalid_catalog_evidence");
+  }
   await db.query(action === "check" ? "BEGIN READ ONLY" : "BEGIN");
   await db.query("SET LOCAL search_path = pg_catalog, pg_temp; SET LOCAL lock_timeout = '3s'");
   try {
     await assertOperator(db, target);
+    if (runtimeEvidence) await verifyRuntimeEvidence(db, runtimeEvidence);
     let enabled = false;
     switch (action) {
       case "provision":
         await provisionWebhookRoles(db, target);
         break;
       case "install":
-        await configureWebhook(db);
+        if (runtimeEvidence) {
+          const { rows } = await db.query<{ present: boolean }>(
+            "SELECT to_regnamespace('devws_webhook') IS NOT NULL AS present",
+          );
+          if (rows[0]?.present !== false) throw new RoleError("ingest_schema_already_present");
+        }
+        await configureWebhook(db, runtimeEvidence !== undefined);
         break;
       case "enable":
         await checkWebhook(db, false);
@@ -377,7 +455,7 @@ export async function webhookRoleOperation(db: Client, target: string, action: A
         );
         break;
       case "check":
-        enabled = await checkWebhook(db);
+        enabled = await checkWebhook(db, runtimeEvidence ? false : undefined);
         break;
     }
     await db.query("COMMIT");
@@ -391,14 +469,15 @@ export async function webhookRoleOperation(db: Client, target: string, action: A
 async function main() {
   const [action, mode, ...extra] = process.argv.slice(2);
   if (
+    !action ||
     !actions.includes(action as Action) ||
-    !["--test", "--development"].includes(mode ?? "") ||
-    extra.length
+    !["--test", "--development"].includes(mode ?? "")
   ) {
     throw new RoleError(
-      "usage: webhook-db-roles <provision|install|check|enable|disable> <--test|--development>",
+      "usage: webhook-db-roles <provision|install|check|enable|disable> <--test|--development> [--catalog-evidence PID UTC_QUERY_START]",
     );
   }
+  const runtimeEvidence = parseCatalogEvidence(action, mode, extra);
   const connectionString =
     mode === "--test" ? process.env.TEST_DATABASE_URL : process.env.DIRECT_URL;
   const target = databaseIdentity(connectionString ?? "");
@@ -411,14 +490,26 @@ async function main() {
     throw new RoleError("invalid_database_target");
   }
   if (mode === "--test") assertConnectedToTestDatabase(target.database);
+  const catalogUrl = runtimeEvidence ? assertCatalogTarget(connectionString ?? "") : undefined;
+  // libpq startup options can select another Neon endpoint.
+  if (catalogUrl && process.env.PGOPTIONS) throw new RoleError("invalid_catalog_target");
   const db = new Client({
-    connectionString,
+    ...(catalogUrl
+      ? {
+          host: developmentHost,
+          port: 5432,
+          user: "neondb_owner",
+          database: "devws_dev",
+          password: decodeURIComponent(catalogUrl.password),
+          ssl: { rejectUnauthorized: true },
+        }
+      : { connectionString }),
     connectionTimeoutMillis: 5_000,
     statement_timeout: 10_000,
   });
   try {
     await db.connect();
-    if (action === "install" || action === "check" || action === "enable") {
+    if (!runtimeEvidence && (action === "install" || action === "check" || action === "enable")) {
       const runtimeUrl =
         process.env[mode === "--test" ? "DEVWS_TEST_RUNTIME_DATABASE_URL" : "DATABASE_URL"];
       const web = databaseIdentity(runtimeUrl ?? "");
@@ -448,7 +539,12 @@ async function main() {
         await app.end();
       }
     }
-    const enabled = await webhookRoleOperation(db, target.database, action as Action);
+    const enabled = await webhookRoleOperation(
+      db,
+      target.database,
+      action as Action,
+      runtimeEvidence,
+    );
     console.log(
       `webhook_db_roles: ${action} complete${action === "check" ? (enabled ? " (receiver execution enabled)" : " (receiver execution disabled)") : ""}`,
     );

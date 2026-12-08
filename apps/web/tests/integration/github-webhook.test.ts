@@ -22,6 +22,20 @@ const routine = "devws_webhook.github_webhook_ingest";
 let receiverPool: Pool;
 let runtimeUrl: string;
 let receiverUrl: string;
+async function observeReadiness(operator: Client, runtime: Client) {
+  const { rows: runtimeRows } = await runtime.query<{ pid: number }>(
+    "SELECT pg_backend_pid() AS pid",
+  );
+  const { pid } = runtimeRows[0]!;
+  await runtime.query("SELECT 1");
+  const { rows } = await operator.query<{ queryStartedAt: string }>(
+    `SELECT to_char(query_start AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "queryStartedAt"
+    FROM pg_stat_activity WHERE pid = $1`,
+    [pid],
+  );
+  return { pid, queryStartedAt: rows[0]!.queryStartedAt };
+}
+
 const disconnect = `UPDATE "ProjectGitHubRepository"
   SET "binding" = NULL, "repositoryId" = NULL, "name" = NULL, "url" = NULL, "verifiedAt" = NULL,
       "revision" = "revision" + 1
@@ -48,17 +62,6 @@ beforeAll(async () => {
     }
     await webhookRoleOperation(connection, identity.database, "provision");
     await webhookRoleOperation(connection, identity.database, "provision");
-    // Install must remove direct default grants as well as the normal PUBLIC default.
-    await connection.query(`SET ROLE devws_webhook_owner;
-      ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO devws_app_runtime;
-      RESET ROLE`);
-    try {
-      await webhookRoleOperation(connection, identity.database, "install");
-    } finally {
-      await connection.query(`SET ROLE devws_webhook_owner;
-        ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM devws_app_runtime;
-        RESET ROLE`);
-    }
     for (const role of ["devws_app_runtime", "devws_webhook_receiver"]) {
       const password = randomBytes(24).toString("hex");
       await connection.query(`ALTER ROLE ${role} PASSWORD '${password}'`);
@@ -68,10 +71,88 @@ beforeAll(async () => {
       if (role === "devws_app_runtime") runtimeUrl = url.toString();
       else receiverUrl = url.toString();
     }
+    // Install must remove direct default grants as well as the normal PUBLIC default.
+    await connection.query(`SET ROLE devws_webhook_owner;
+      ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO devws_app_runtime;
+      RESET ROLE`);
+    const runtime = new Client(poolConfig(runtimeUrl));
+    try {
+      await runtime.connect();
+      const evidence = await observeReadiness(connection, runtime);
+      await connection.query(
+        'REVOKE SELECT ON public."GitHubPullRequestMerge" FROM devws_app_runtime',
+      );
+      try {
+        await expect(
+          webhookRoleOperation(connection, identity.database, "install", evidence),
+        ).rejects.toThrow("unexpected_table_privileges");
+        const { rows } = await connection.query(
+          "SELECT to_regnamespace('devws_webhook') IS NULL AS absent",
+        );
+        expect(rows).toEqual([{ absent: true }]);
+      } finally {
+        await connection.query(
+          'GRANT SELECT ON public."GitHubPullRequestMerge" TO devws_app_runtime',
+        );
+      }
+      await webhookRoleOperation(connection, identity.database, "install", evidence);
+      expect(await webhookRoleOperation(connection, identity.database, "check", evidence)).toBe(
+        false,
+      );
+    } finally {
+      await runtime.end();
+      await connection.query(`SET ROLE devws_webhook_owner;
+        ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM devws_app_runtime;
+        RESET ROLE`);
+    }
     await webhookRoleOperation(connection, identity.database, "enable");
     receiverPool = new Pool(poolConfig(receiverUrl));
   } finally {
     await connection.end();
+  }
+});
+
+it("requires fresh runtime evidence and disabled execution for the catalog check", async () => {
+  const target = databaseIdentity(process.env.TEST_DATABASE_URL!);
+  const { connection: operator } = await connectToTestDatabase();
+  const runtime = new Client(poolConfig(runtimeUrl));
+  const receiver = new Client(poolConfig(receiverUrl));
+  try {
+    await runtime.connect();
+    await receiver.connect();
+    const evidence = await observeReadiness(operator, runtime);
+    const otherRole = await observeReadiness(operator, receiver);
+    const check = (observation = evidence) =>
+      webhookRoleOperation(operator, target.database, "check", observation);
+    await expect(check(otherRole)).rejects.toThrow("runtime_evidence_not_observed");
+    await expect(
+      check({ ...evidence, queryStartedAt: "2000-01-01T00:00:00.000000Z" }),
+    ).rejects.toThrow("runtime_evidence_not_observed");
+    await expect(check()).rejects.toThrow("unsafe_webhook_privileges");
+    await expect(
+      webhookRoleOperation(operator, target.database, "enable", evidence),
+    ).rejects.toThrow("invalid_catalog_evidence");
+    await expect(
+      webhookRoleOperation(operator, target.database, "install", evidence),
+    ).rejects.toThrow("ingest_schema_already_present");
+    await webhookRoleOperation(operator, target.database, "disable");
+    try {
+      expect(await check()).toBe(false);
+      await operator.query('GRANT TRUNCATE ON public."Project" TO devws_app_runtime');
+      try {
+        await expect(check()).rejects.toThrow("unexpected_table_privileges");
+      } finally {
+        await operator.query('REVOKE TRUNCATE ON public."Project" FROM devws_app_runtime');
+      }
+      await runtime.query("SELECT 2");
+      await expect(check()).rejects.toThrow("runtime_evidence_not_observed");
+    } finally {
+      await webhookRoleOperation(operator, target.database, "enable");
+    }
+  } finally {
+    await receiver.end();
+    await runtime.end();
+    await operator.end();
   }
 });
 beforeEach(() => resetTestDatabase(db));
