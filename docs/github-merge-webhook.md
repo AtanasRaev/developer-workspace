@@ -151,6 +151,14 @@ The signed-in relay checked the Personal workspace overview and Projects page. T
 
 Use this deployment as the verified limited-runtime build. Review the inventory of legacy credential consumers before asking for separate approval to rotate the development migration credential and verify its replacement. Ingest is absent. Keep receiver execution and webhook delivery disabled.
 
+#### Development legacy owner reset handoff (Implemented)
+
+On 2026-12-08, the owner completed the `neondb_owner` password reset in the Neon Console on the development branch. The owner reported that GitHub CLI set `NEON_DEVELOPMENT_DIRECT_URL`. A separate GitHub metadata check confirmed that its update timestamp advanced from `2026-12-02T07:50:24Z` to `2026-12-08T17:31:36Z`. The owner authenticated with the new direct credential and confirmed all 14 migration checksums. Fresh direct and pooled connections with the old credential both returned PostgreSQL authentication error `28P01`.
+
+Before the reset, the signed-in relay confirmed that deployment `dpl_BtytQu2UAMt4RKy5DZVQCd6TfFNu` at `08d40c1b0b21188744f69e1aa6e9355401df6ed4` served the stable URL and that no deployment was building or queued. After the reset, anonymous health and readiness requests redirected to Vercel Authentication. The signed-in relay confirmed HTTP 200 on `/api/v1/health` with status `ok` and on `/api/v1/ready` with status `ready`.
+
+The relay ran the read-only backend query in the Neon SQL Editor on development `devws_dev`. It found zero other `neondb_owner` client backends, including zero that started before the GitHub secret update. No session was terminated. PostgreSQL activity cannot prove that every idle pooler client socket was invalidated. This uncertainty remains accepted for development. The legacy credential retirement checks are complete. Deployment and webhook activation still require separate approval.
+
 #### Legacy owner retirement procedure (Planned)
 
 The read-only inventory found no active GitHub **Deploy development** run and no other `neondb_owner` client backend on the development compute. This is a point-in-time check. Known consumers are the GitHub repository secret `NEON_DEVELOPMENT_DIRECT_URL`, owner-backed Vercel deployments before the runtime cutover, and the direct and pooled URLs in the operator checkout's `apps/web/.env`. The current deployment uses `devws_app_runtime`. The test URL targets a different database. The owner previously confirmed private access to the working pooled owner URL in Neon. Confirm access to the exact development branch in the signed-in Neon Console and CLI before reset. Confirm other operator machines, scheduled jobs, and sibling database clients with the owner. Stop if a consumer is unknown or cannot tolerate the interruption. Hold manual deployments, migrations, and concurrent credential changes throughout the maintenance window.
@@ -224,6 +232,55 @@ psql -X -W 'host=ep-holy-grass-bhq8xvrq-pooler.c-10.eu-central-1.aws.neon.tech d
 ```
 
 Recheck the stable deployment's health as `devws_app_runtime`. Resume manual deploy eligibility only after the secret replacement and the session checks pass. Keep ingest and the receiver disabled.
+
+#### Development database maintenance preflight (Planned)
+
+The `neondb` restriction and the ingest installation have separate prerequisites. Keep the receiver without a password and keep delivery disabled. Hold deployments, migrations, and other role changes during maintenance.
+
+- **Sibling database.** The prior inventory records `neondb_owner` as owner of development `neondb` and records PUBLIC CONNECT. Get the current CONNECT grants and the owner's complete client list before you prepare the exact grant list. Include scheduled and maintenance clients. A session snapshot cannot establish this list. The runtime uses `devws_dev`. The receiver is intended for `devws_dev`. Neither role has an approved use for `neondb`. If the list is incomplete, leave the grants unchanged. After approval, verify the development connection and effective ownership of `neondb` by `neondb_owner`. Start a transaction and run `SET LOCAL lock_timeout = '3s'`. Grant CONNECT only to the verified roles that need a new explicit grant. Then run `REVOKE CONNECT ON DATABASE neondb FROM PUBLIC RESTRICT` in the same transaction. Before commit, verify effective CONNECT for each approved login and verify that the receiver does not have CONNECT. Roll back on any difference. Verify new connections for the approved clients after commit. If recovery is necessary, ask for approval to restore `GRANT CONNECT ON DATABASE neondb TO PUBLIC` and remove only the explicit grants that this step added. Preserve existing grant options and leave Neon-owned databases, Neon roles, and other privileges unchanged.
+- **Ingest installation.** Confirm the direct `neondb_owner` connection, all 14 migration checksums, current role grants, and the absence of the ingest schema and binding row. Confirm the operator can assume `devws_webhook_owner` and the runtime and receiver cannot. The checked-in installer also requires a fresh `devws_app_runtime` login on the **same direct hostname and port** as the owner. The owner's new direct connection passed. The checkout still has the retired owner URLs. Use privately available current credentials and certificate verification. If the runtime credential is unavailable, stop before installation. Keep the Vercel Secret in place.
+
+Run the reviewed commands from the repository root only after installation approval. Supply the direct operator URL in `DIRECT_URL` and the direct limited runtime URL in `DATABASE_URL` for these processes only. Use `devws_dev` at `ep-holy-grass-bhq8xvrq.c-10.eu-central-1.aws.neon.tech` with `sslmode=verify-full` for both. Do not source the old checkout configuration.
+
+```sh
+pnpm --filter @devws/web exec node scripts/webhook-db-roles.ts install --development
+pnpm --filter @devws/web exec node scripts/webhook-db-roles.ts check --development
+```
+
+Run the second command only if the first succeeds. Require the exact result `webhook_db_roles: check complete (receiver execution disabled)`. The function must be owned by `devws_webhook_owner` with `search_path=pg_catalog, pg_temp`. PUBLIC, the runtime, and the receiver must have no EXECUTE privilege. If installation fails or its commit is uncertain, check the schema, grants, and binding before seeking approval for recovery. Do not run `enable`. Keep delivery disabled and preserve the migration and all application data.
+
+GitHub read-only metadata confirms that `AtanasRaev/developer-workspace` is repository `1480392378` and its owner is account `174639792` of type `User`. The approved pilot uses App `6077506`, installation `189499271`, and Personal workspace `01a23641-7be8-770a-91e4-0366d2f6e0ee`. Confirm that all six fields still match the active server binding privately before inserting a row. Do not retrieve the signing key. The server canonicalizes those fields in this order: `workspaceId`, `appId`, `installationId`, `accountId`, `accountType`, `repositoryId`. It hashes the resulting JSON with SHA-256. The expected fingerprint for these inputs is `4038843dfebff56d03ff150056e476bb90e686f9cf29c7c9d066d96d4820f785`.
+
+After the install and privilege check pass, use the exact SQL below only under binding approval. Use the same verified direct owner connection on `devws_dev`. Confirm the owner and member relationship for the approved Personal workspace. An existing row, a different server fingerprint, or a zero-row insert is a stop condition. This operation must not create project connections, merge facts, or delivery receipts.
+
+```sql
+BEGIN;
+SET LOCAL search_path = pg_catalog, pg_temp;
+SET LOCAL lock_timeout = '3s';
+DO $binding$
+BEGIN
+  IF current_database() <> 'devws_dev' OR session_user <> 'neondb_owner'
+     OR current_user <> session_user THEN
+    RAISE EXCEPTION 'Unexpected binding operator or database';
+  END IF;
+  PERFORM 1 FROM public."Workspace" w
+  JOIN public."WorkspaceMember" m
+    ON m."workspaceId" = w.id AND m."userId" = w."ownerId"
+  WHERE w.id = '01a23641-7be8-770a-91e4-0366d2f6e0ee'
+    AND w.type = 'PERSONAL' AND m.role = 'OWNER'
+  FOR SHARE OF w, m;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Approved Personal workspace unavailable'; END IF;
+  INSERT INTO public."GitHubWebhookBinding"
+    ("singleton", "workspaceId", "installationId", "repositoryId", "accountId", "binding")
+  VALUES (true, '01a23641-7be8-770a-91e4-0366d2f6e0ee',
+    '189499271', '1480392378', '174639792',
+    '4038843dfebff56d03ff150056e476bb90e686f9cf29c7c9d066d96d4820f785');
+END;
+$binding$;
+COMMIT;
+```
+
+Read back the singleton row and compare all stored fields with the approved values. Check that the migration ledger is unchanged and that receiver execution is still disabled. Stop on any difference. If the binding commit is uncertain, inspect the row without writing. Leave the installed function disabled and retain saved data during recovery.
 
 ### Vercel adapter (Implemented locally)
 
