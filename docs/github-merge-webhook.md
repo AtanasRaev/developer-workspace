@@ -86,6 +86,45 @@ The development operator owns `neondb`. Confirm its approved clients and the exa
 
 **Stop before handing out a receiver credential** if the `neondb` change cannot be made safely or the receiver still has effective `CONNECT` there. Keep the provisioned receiver login without a password until the privilege check passes. After separate approval, the owner sets the password privately. Use the same valid credential to verify connection to `devws_dev` and denial on `neondb` through the direct and pooled endpoints where available. Verify execute-only access to the application ingest function before giving the credential to Vercel. Keep GitHub delivery off until all remaining rollout checks pass and the owner approves activation.
 
+### Prepare the limited runtime credential (Implemented locally)
+
+The operator tool sets a password only for the passwordless `devws_app_runtime` login in `devws_dev`. It changes only the existing Production Secret named `DATABASE_URL` on `nasko5/devws-development`. It does not deploy. The serving deployment keeps the credential it received at deployment time. The owner login and the GitHub migration secret remain in service. Keep the receiver passwordless.
+
+Before hosted use, verify the approved direct Neon hostname, Vercel team ID, project ID, and stable alias from independent development records. Confirm that there is no deployment in progress. Hold workflow dispatches and concurrent credential or Vercel setting edits. Verify authorization to edit the existing Secret. Confirm that the owner can restore the verified legacy pooled URL through a private channel if necessary. Do not recover it from a deployment bundle or retrieve the current Secret value. Stop if that recovery path is unavailable. Also confirm that no provider audit or tracing facility can capture the SQL verifier or HTTPS payload. The tool checks the PostgreSQL settings it can inspect. Those checks cannot prove the behavior of provider instrumentation.
+
+After separate approval, run the command in the owner's private Linux terminal. Do not use a recorded terminal, shell tracing, a debugger, or a terminal relay. Turn off core dumps. Replace the three placeholders with the independently verified hostname and IDs. They are target identifiers, not credentials.
+
+```sh
+ulimit -c 0
+env -i PATH="$PATH" node --disable-sigusr1 apps/web/scripts/runtime-credential-operator.ts \
+  <direct-neon-host> <vercel-team-id> <vercel-project-id>
+```
+
+Enter the existing direct operator URL, with no URL query parameters or only `sslmode=verify-full`, and an authorized Vercel token in the hidden prompts. Do not enter these values through agent tools or chat. The tool checks the passwordless login and the absence of ingest. It checks Vercel project identity, alias, and the Secret's exact scope without asking Vercel to decrypt it. To stop after the read-only checks, press Ctrl+C or leave the confirmation empty. To proceed, type the exact confirmation shown. The tool makes no subprocess calls. It keeps the new password in process memory, sends PostgreSQL a SCRAM verifier and sends the pooled URL to Vercel over HTTPS. Both connections verify certificates. It verifies a fresh pooled login and confirms the existing Secret's updated metadata. Only `both_confirmed` permits preparation for a later deployment approval.
+
+#### Partial completion (Planned)
+
+Keep the serving deployment in place. Do not dispatch a deployment after any result other than `both_confirmed`. The two writes do not form one transaction. An interruption after confirmation can leave either write unconfirmed.
+
+| Result                                                                | Operator action                                                                                                                                                                                                                                                                       |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A preflight failure, cancellation, or `postgres_update_not_committed` | Check the reported boundary. No Vercel change was sent. If the process was interrupted, first verify the role state with a read-only check.                                                                                                                                           |
+| `postgres_commit_unconfirmed`                                         | Check only whether the runtime login has a verifier. No Vercel change was sent. Do not read the verifier.                                                                                                                                                                             |
+| `postgres_committed_vercel_not_sent`                                  | The runtime login can have a verifier. The Vercel write did not start. Do not deploy or reuse the password.                                                                                                                                                                           |
+| `vercel_update_unconfirmed` or abrupt exit                            | Treat the Secret as possibly replaced. Check the authorized Vercel operation and setting metadata. An unchanged timestamp alone does not prove that an outstanding request cannot still apply. Do not retry, clear the login, or dispatch a workflow while that result is unresolved. |
+
+The tool cannot retrieve the new or previous Secret or resume a write after exit. To return to the initial state, first establish that any pending Vercel request has settled. If necessary, obtain separate approval to restore the known legacy pooled URL privately and confirm Vercel accepted the change for the same setting. Then, only after confirming that no deployment uses the limited login, obtain separate approval to return that login to its passwordless state. Never change the migration login in this recovery. If request settlement or the known legacy URL is unavailable, stop and leave the serving deployment in place.
+
+#### Local verification (Implemented)
+
+Use a fresh disposable PostgreSQL cluster on literal loopback with SCRAM for TCP connections. Use a private socket directory named `/tmp/devws-runtime-credential.XXXXXX` and an unused unprivileged port. The test creates a dedicated synthetic database and roles. It never uses the application's environment file. Set only the socket path and port for the test process and run:
+
+```sh
+pnpm --filter @devws/web exec node --test scripts/runtime-credential-operator.test.ts
+```
+
+Use `DEVWS_CREDENTIAL_TEST_SOCKET` and `DEVWS_CREDENTIAL_TEST_PORT` for the socket path and port. The test substitutes a fake Vercel API. Stop and discard the temporary cluster after the run. The real Neon pooler, the specific hosted logging configuration, and Vercel write authorization remain unverified.
+
 ### Retire older browser credentials (Planned)
 
 Vercel environment variable changes apply to new deployments. Removing a URL from project settings, moving the stable alias, or stopping delivery does not invalidate a database password held by an older deployment.

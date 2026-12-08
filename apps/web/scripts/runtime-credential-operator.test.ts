@@ -1,0 +1,362 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { after, before, beforeEach, test } from "node:test";
+import { Client } from "pg";
+import {
+  credentialConfirmation,
+  credentialVercelApi,
+  provisionRuntimeCredentialForTest,
+} from "./runtime-credential-operator.ts";
+
+const socket = process.env.DEVWS_CREDENTIAL_TEST_SOCKET ?? "";
+const port = Number(process.env.DEVWS_CREDENTIAL_TEST_PORT);
+const database = "devws_credential_operator_test";
+const runtime = "devws_app_runtime";
+const operator = "neondb_owner";
+if (
+  !/^\/tmp\/devws-runtime-credential\.[A-Za-z0-9]+$/.test(socket) ||
+  !Number.isInteger(port) ||
+  port < 1024 ||
+  port > 65535
+) {
+  throw new Error("Create the documented disposable PostgreSQL cluster first.");
+}
+
+const operatorSecret = randomBytes(32).toString("base64url");
+const directUrl = `postgresql://${operator}:${operatorSecret}@127.0.0.1:${port}/${database}`;
+const token = randomBytes(32).toString("base64url");
+const teamId = "team_SyntheticOperator";
+const projectId = "prj_SyntheticOperator";
+const settings = {
+  key: "DATABASE_URL",
+  target: ["production"],
+  type: "sensitive",
+  visibility: "secret",
+  id: "synthetic-setting",
+  updatedAt: 1,
+};
+let admin: Client;
+
+function settingsList(row: unknown, hiddenProductionEnvCount = 0) {
+  return Response.json({ envs: [row], hiddenProductionEnvCount });
+}
+
+before(async () => {
+  const maintenance = new Client({ host: socket, port, user: "postgres", database: "postgres" });
+  await maintenance.connect();
+  try {
+    // Refuse to reuse a database or roles from another run.
+    await maintenance.query(
+      `CREATE ROLE ${operator} LOGIN CREATEROLE PASSWORD '${operatorSecret}'`,
+    );
+    await maintenance.query(`CREATE ROLE ${runtime} LOGIN NOINHERIT`);
+    await maintenance.query(`CREATE DATABASE ${database} OWNER ${operator}`);
+  } finally {
+    await maintenance.end();
+  }
+  admin = new Client({ host: socket, port, user: "postgres", database });
+  await admin.connect();
+  await admin.query(`
+    GRANT SELECT ON pg_catalog.pg_authid TO ${operator};
+    GRANT ${runtime} TO ${operator} WITH ADMIN TRUE, INHERIT FALSE, SET FALSE;
+    CREATE TABLE public."GitHubPullRequestMerge" (id int);
+    GRANT SELECT ON public."GitHubPullRequestMerge" TO ${runtime};
+  `);
+});
+
+beforeEach(async () => {
+  await admin.query(
+    `ALTER ROLE ${runtime} PASSWORD NULL VALID UNTIL 'infinity'; RESET log_statement;`,
+  );
+});
+
+after(() => admin?.end());
+
+type Fake = {
+  patch?: (value: string, signal: AbortSignal) => Promise<Response>;
+  beforeList?: (listCount: number) => Response | undefined;
+  wrongDomain?: boolean;
+  setting?: unknown;
+  timeout?: number;
+};
+
+function fake(options: Fake = {}) {
+  let listCount = 0;
+  let patchCount = 0;
+  let stored: unknown = options.setting ?? settings;
+  const send: typeof fetch = async (input, init) => {
+    assert(input instanceof URL);
+    assert.equal(input.origin, "https://api.vercel.com");
+    assert.equal(init?.redirect, "error");
+    assert.equal(new Headers(init?.headers).get("Authorization") === `Bearer ${token}`, true);
+    if (input.pathname === `/v9/projects/${projectId}`) {
+      assert.equal(input.searchParams.get("slug"), "nasko5");
+      return Response.json({ id: projectId, name: "devws-development", accountId: teamId });
+    }
+    assert.equal(input.searchParams.get("teamId"), teamId);
+    if (input.pathname === `/v9/projects/${projectId}/domains/project-hxr8y.vercel.app`) {
+      return Response.json({
+        projectId,
+        name: "project-hxr8y.vercel.app",
+        verified: !options.wrongDomain,
+      });
+    }
+    if (input.pathname === `/v10/projects/${projectId}/env`) {
+      assert.equal(init?.method, "GET");
+      assert.equal(input.searchParams.get("decrypt"), "false");
+      return options.beforeList?.(++listCount) ?? settingsList(stored);
+    }
+    assert.equal(input.pathname, `/v9/projects/${projectId}/env/${settings.id}`);
+    assert.equal(init?.method, "PATCH");
+    const payload = JSON.parse(String(init?.body)) as { value: string };
+    assert.deepEqual(Object.keys(payload), ["value"]);
+    patchCount++;
+    if (options.patch) return options.patch(payload.value, init!.signal!);
+    stored = { ...settings, updatedAt: 2 };
+    return Response.json(stored);
+  };
+  return {
+    api: credentialVercelApi({ projectId, teamId, token }, send, options.timeout),
+    patches: () => patchCount,
+  };
+}
+
+function run(destination: ReturnType<typeof fake>, confirm = async () => credentialConfirmation) {
+  return provisionRuntimeCredentialForTest(port, directUrl, destination.api, confirm);
+}
+
+async function isPasswordless() {
+  const { rows } = await admin.query<{ passwordless: boolean }>(
+    "SELECT rolpassword IS NULL AS passwordless FROM pg_authid WHERE rolname = $1",
+    [runtime],
+  );
+  return rows[0]?.passwordless;
+}
+
+test("cancellation leaves both destinations untouched", async () => {
+  const destination = fake();
+  assert.equal(await run(destination, async () => ""), "cancelled");
+  assert.equal(await isPasswordless(), true);
+  assert.equal(destination.patches(), 0);
+});
+
+test("rejects a wrong domain, a multi-scope setting, and drift after confirmation", async () => {
+  for (const [options, expected] of [
+    [{ wrongDomain: true }, "vercel_preflight_failed"],
+    [{ setting: { ...settings, target: ["production", "preview"] } }, "vercel_preflight_failed"],
+    [
+      {
+        beforeList: (count: number) =>
+          count === 2 ? settingsList({ ...settings, updatedAt: 2 }) : undefined,
+      },
+      "vercel_setting_changed",
+    ],
+  ] as const) {
+    const destination = fake(options);
+    assert.equal(await run(destination), expected);
+    assert.equal(await isPasswordless(), true);
+    assert.equal(destination.patches(), 0);
+  }
+});
+
+test("accepts a complete metadata page and refuses hidden or later settings", async () => {
+  const full = fake({
+    beforeList: () =>
+      Response.json({
+        envs: [settings],
+        pagination: { count: 1, next: null, prev: null },
+      }),
+  });
+  assert.equal(await run(full, async () => ""), "cancelled");
+
+  const hidden = fake({ beforeList: () => settingsList(settings, 1) });
+  const paged = fake({
+    beforeList: () =>
+      Response.json({
+        envs: [settings],
+        pagination: { count: 1, next: 2, prev: null },
+      }),
+  });
+  for (const destination of [hidden, paged]) {
+    assert.equal(await run(destination), "vercel_preflight_failed");
+    assert.equal(destination.patches(), 0);
+  }
+  assert.equal(await isPasswordless(), true);
+});
+
+test("updates only the fixed setting, after real SCRAM authentication", async (context) => {
+  // Record the real driver's startup packet. PgBouncer can reject arbitrary parameters.
+  const protocol = Client.prototype as unknown as { getStartupConf(): Record<string, string> };
+  const startup = protocol.getStartupConf;
+  let pooledStartupAllowed = false;
+  context.mock.method(protocol, "getStartupConf", function (this: typeof protocol) {
+    const packet = startup.call(this);
+    if (packet.user === runtime && packet.application_name === "devws-runtime-credential") {
+      pooledStartupAllowed = !("statement_timeout" in packet || "lock_timeout" in packet);
+    }
+    return packet;
+  });
+  let authenticated = false;
+  let written = false;
+  const destination = fake({
+    beforeList: () => (written ? settingsList({ ...settings, updatedAt: 2 }) : undefined),
+    async patch(value) {
+      const url = new URL(value);
+      assert.equal(url.username, runtime);
+      assert.equal(url.hostname, "127.0.0.1");
+      assert.equal(url.port, String(port));
+      assert.equal(url.pathname, `/${database}`);
+      assert.equal(/^[A-Za-z0-9_-]{43}$/.test(url.password), true);
+      assert.equal(value.includes(operatorSecret) || value.includes(token), false);
+      const client = new Client({ connectionString: value });
+      try {
+        await client.connect();
+        authenticated =
+          (await client.query("SELECT current_user AS role")).rows[0].role === runtime;
+      } finally {
+        await client.end();
+      }
+      written = true;
+      return Response.json({ key: "DATABASE_URL", type: "sensitive", value: "" });
+    },
+  });
+  assert.equal(await run(destination), "both_confirmed");
+  assert.equal(authenticated, true);
+  assert.equal(pooledStartupAllowed, true);
+  assert.equal(destination.patches(), 1);
+  assert.equal(await isPasswordless(), false);
+  const old = new Client({ connectionString: directUrl });
+  try {
+    await old.connect();
+    assert.equal((await old.query("SELECT current_user AS role")).rows[0].role, operator);
+  } finally {
+    await old.end();
+  }
+  assert.equal(await run(destination), "database_preflight_failed");
+  assert.equal(destination.patches(), 1);
+});
+
+test("a PostgreSQL logging mismatch stops before confirmation or mutation", async () => {
+  await admin.query(`ALTER ROLE ${operator} SET log_statement = 'all'`);
+  const destination = fake();
+  try {
+    assert.equal(await run(destination), "database_logging_preflight_failed");
+    assert.equal(await isPasswordless(), true);
+    assert.equal(destination.patches(), 0);
+  } finally {
+    await admin.query(`ALTER ROLE ${operator} RESET log_statement`);
+  }
+});
+
+test("a failed new login after commit makes no Vercel write", async () => {
+  await admin.query(`ALTER ROLE ${runtime} VALID UNTIL '2000-01-01'`);
+  const destination = fake();
+  assert.equal(await run(destination), "postgres_committed_vercel_not_sent");
+  assert.equal(await isPasswordless(), false);
+  assert.equal(destination.patches(), 0);
+});
+
+test("a rejected, redirected, or malformed Vercel write never reports success", async () => {
+  for (const status of [403, 307, 200]) {
+    const destination = fake({ patch: async (value) => new Response(value + token, { status }) });
+    assert.equal(await run(destination), "vercel_update_unconfirmed");
+    assert.equal(await isPasswordless(), false);
+    assert.equal(destination.patches(), 1);
+    // Reset only the synthetic role after this case.
+    await admin.query(`ALTER ROLE ${runtime} PASSWORD NULL`);
+  }
+});
+
+test("a lost response after Vercel accepts the write is ambiguous and cannot be retried", async () => {
+  let received = false;
+  const destination = fake({
+    timeout: 100,
+    patch: async (_value, signal) => {
+      received = true;
+      return new Promise<Response>((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(new Error(token)), { once: true });
+      });
+    },
+  });
+  assert.equal(await run(destination), "vercel_update_unconfirmed");
+  assert.equal(received, true);
+  assert.equal(await isPasswordless(), false);
+  assert.equal(await run(destination), "database_preflight_failed");
+  assert.equal(destination.patches(), 1);
+});
+
+test("preflight rejects oversized responses and a timeout without writing either destination", async () => {
+  const oversized = fake({ beforeList: () => new Response(" ".repeat(256 * 1024 + 1)) });
+  assert.equal(await run(oversized), "vercel_preflight_failed");
+  const preflightTimeout = credentialVercelApi(
+    { projectId, teamId, token },
+    async (_input, init) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new Error(operatorSecret)), {
+          once: true,
+        });
+      }),
+    100,
+  );
+  assert.equal(
+    await provisionRuntimeCredentialForTest(port, directUrl, preflightTimeout, async () => ""),
+    "vercel_preflight_failed",
+  );
+  assert.equal(await isPasswordless(), true);
+  assert.equal(oversized.patches(), 0);
+});
+
+test("an update acknowledgment without matching read-back remains unconfirmed", async () => {
+  const destination = fake({
+    patch: async () => Response.json({ ...settings, updatedAt: 2 }),
+  });
+  assert.equal(await run(destination), "vercel_update_unconfirmed");
+  assert.equal(await isPasswordless(), false);
+  assert.equal(destination.patches(), 1);
+});
+
+test("a cancellation after PostgreSQL commits does not send the Vercel write", async () => {
+  const cancellation = new AbortController();
+  const destination = fake({
+    beforeList: (count) => {
+      if (count === 3) cancellation.abort();
+      return undefined;
+    },
+  });
+  assert.equal(
+    await provisionRuntimeCredentialForTest(
+      port,
+      directUrl,
+      destination.api,
+      async () => credentialConfirmation,
+      cancellation.signal,
+    ),
+    "postgres_committed_vercel_not_sent",
+  );
+  assert.equal(await isPasswordless(), false);
+  assert.equal(destination.patches(), 0);
+});
+
+test("a peer that stays open after PostgreSQL shutdown cannot hold the operation", async (context) => {
+  const protocol = Client.prototype as unknown as {
+    getStartupConf(): Record<string, string>;
+    end(): Promise<void>;
+  };
+  const end = protocol.end;
+  const stalled: Client["connection"]["stream"][] = [];
+  context.mock.method(protocol, "end", function (this: Client & typeof protocol) {
+    if (this.getStartupConf().application_name !== "devws-runtime-credential") {
+      return end.call(this);
+    }
+    stalled.push(this.connection.stream);
+    return new Promise<void>(() => {});
+  });
+  const destination = fake();
+  assert.equal(await run(destination), "both_confirmed");
+  assert.equal(stalled.length, 2);
+  assert.equal(
+    stalled.every((stream) => stream.destroyed),
+    true,
+  );
+  assert.equal(destination.patches(), 1);
+});
