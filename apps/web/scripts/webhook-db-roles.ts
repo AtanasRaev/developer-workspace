@@ -159,7 +159,7 @@ async function provisionWebhookRoles(db: Client, database: string) {
     GRANT USAGE ON SCHEMA public TO ${runtime}`);
   await grantTables(db, runtime, runtimeGrants);
   await checkTableGrants(db, runtime, runtimeGrants);
-  await checkTableGrants(db, receiver, []);
+  await checkReceiverTableGrants(db);
   await checkTableGrants(db, owner, []);
   await checkCallableRoutines(db);
 }
@@ -247,6 +247,10 @@ async function checkTableGrants(db: Client, role: string, grants: Grant[]) {
   if (!rows[0]?.safe) throw new RoleError("unexpected_table_privileges");
 }
 
+export function checkReceiverTableGrants(db: Client) {
+  return checkTableGrants(db, receiver, []);
+}
+
 async function checkRoleBoundaries(db: Client) {
   const { rows } = await db.query<{ safe: boolean }>(`
     SELECT true
@@ -322,7 +326,7 @@ async function checkWebhook(db: Client, enabled?: boolean) {
   await requireRoles(db);
   await checkTableGrants(db, runtime, runtimeGrants);
   await checkTableGrants(db, owner, ownerGrants);
-  await checkTableGrants(db, receiver, []);
+  await checkReceiverTableGrants(db);
   await checkRoleBoundaries(db);
   await checkCallableRoutines(db);
   const { rows } = await db.query<{ safe: boolean; enabled: boolean }>(`

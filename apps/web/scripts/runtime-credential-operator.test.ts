@@ -9,6 +9,8 @@ import {
   credentialNeonApi,
   credentialVercelApi,
   provisionRuntimeCredentialForTest,
+  receiverCredentialConfirmation,
+  receiverCredentialVercelApi,
 } from "./runtime-credential-operator.ts";
 
 const socket = process.env.DEVWS_CREDENTIAL_TEST_SOCKET ?? "";
@@ -16,6 +18,10 @@ const port = Number(process.env.DEVWS_CREDENTIAL_TEST_PORT);
 const database = "devws_credential_operator_test";
 const runtime = "devws_app_runtime";
 const operator = "neondb_owner";
+const receiver = "devws_webhook_receiver";
+const receiverProjectId = "prj_PFye0ouMFGqxmAXt92xNMMLiztcF";
+const receiverTeamId = "team_5wbl3L8VpvgQMWGvKs3MLN33";
+
 if (
   !/^\/tmp\/devws-runtime-credential\.[A-Za-z0-9]+$/.test(socket) ||
   !Number.isInteger(port) ||
@@ -33,6 +39,7 @@ const replacement = randomBytes(32).toString("base64url");
 const neonProject = "mute-firefly-76322409";
 const neonBranch = "br-solitary-credit-bhzv9v4p";
 const neonEndpoint = "ep-holy-grass-bhq8xvrq";
+const receiverHost = `${neonEndpoint}.c-10.eu-central-1.aws.neon.tech`;
 const operationId = "1b26c9fe-bf52-4221-a21b-c5804b959423";
 const teamId = "team_SyntheticOperator";
 const projectId = "prj_SyntheticOperator";
@@ -59,6 +66,8 @@ before(async () => {
       `CREATE ROLE ${operator} LOGIN CREATEROLE PASSWORD '${operatorSecret}'`,
     );
     await maintenance.query(`CREATE ROLE ${runtime} LOGIN NOINHERIT`);
+    await maintenance.query(`CREATE ROLE ${receiver} LOGIN NOINHERIT`);
+    await maintenance.query("CREATE ROLE devws_webhook_owner NOLOGIN NOINHERIT");
     await maintenance.query(`CREATE DATABASE ${database} OWNER ${operator}`);
   } finally {
     await maintenance.end();
@@ -68,7 +77,7 @@ before(async () => {
   await admin.query(`
     GRANT SELECT ON pg_catalog.pg_authid TO ${operator};
     GRANT SET ON PARAMETER log_statement TO ${operator};
-    GRANT ${runtime} TO ${operator} WITH ADMIN TRUE, INHERIT FALSE, SET FALSE;
+    GRANT ${runtime}, ${receiver} TO ${operator} WITH ADMIN TRUE, INHERIT FALSE, SET FALSE;
     CREATE TABLE public."GitHubPullRequestMerge" (id int);
     GRANT SELECT ON public."GitHubPullRequestMerge" TO ${runtime};
   `);
@@ -137,8 +146,10 @@ function fakeNeon(
     reset?: (signal: AbortSignal) => Promise<Response>;
     operation?: Record<string, unknown>;
     timeout?: number;
+    role?: typeof runtime | typeof receiver;
   } = {},
 ) {
+  const role = options.role ?? runtime;
   let resets = 0;
   let polls = 0;
   const operation = { id: operationId, project_id: neonProject, branch_id: neonBranch };
@@ -169,20 +180,20 @@ function fakeNeon(
         operation: { ...operation, status: "finished", ...options.operation },
       });
     }
-    assert.equal(input, `${root}/branches/${neonBranch}/roles/${runtime}/reset_password`);
+    assert.equal(input, `${root}/branches/${neonBranch}/roles/${role}/reset_password`);
     assert.equal(init?.method, "POST");
     resets++;
     // The local API double uses a distinct connection to verify commit visibility.
-    assert.equal(await isPasswordless(), false);
+    assert.equal(await isPasswordless(role), false);
     if (options.reset) return options.reset(init!.signal!);
-    await admin.query(`ALTER ROLE ${runtime} PASSWORD '${replacement}'`);
+    await admin.query(`ALTER ROLE ${role} PASSWORD '${replacement}'`);
     return Response.json({
-      role: { name: runtime, branch_id: neonBranch, password: replacement },
+      role: { name: role, branch_id: neonBranch, password: replacement },
       operations: options.operation ? [{ ...operation, status: "running" }] : [],
     });
   };
   return {
-    api: credentialNeonApi(neonKey, send, options.timeout),
+    api: credentialNeonApi(neonKey, send, options.timeout, role),
     resets: () => resets,
     polls: () => polls,
   };
@@ -209,10 +220,10 @@ function run(
   );
 }
 
-async function isPasswordless() {
+async function isPasswordless(role: typeof runtime | typeof receiver = runtime) {
   const { rows } = await admin.query<{ passwordless: boolean }>(
     "SELECT rolpassword IS NULL AS passwordless FROM pg_authid WHERE rolname = $1",
-    [runtime],
+    [role],
   );
   return rows[0]?.passwordless;
 }
@@ -812,4 +823,239 @@ test("a peer that stays open after PostgreSQL shutdown cannot hold the operation
     true,
   );
   assert.equal(destination.patches(), 1);
+});
+
+const ingestSignature =
+  "devws_webhook.github_webhook_ingest(uuid,text,text,text,text,bigint,timestamptz)";
+const receiverKeys = ["GITHUB_WEBHOOK_DATABASE_HOST", "GITHUB_WEBHOOK_DATABASE_URL"];
+
+async function withReceiverIngest(run: () => Promise<void>) {
+  await admin.query(`
+    CREATE SCHEMA devws_webhook AUTHORIZATION neondb_owner;
+    CREATE FUNCTION ${ingestSignature} RETURNS int SECURITY DEFINER
+      SET search_path = pg_catalog, pg_temp SET lock_timeout = '2s'
+      LANGUAGE sql AS 'SELECT 1';
+    ALTER FUNCTION ${ingestSignature} OWNER TO devws_webhook_owner;
+    REVOKE ALL ON FUNCTION ${ingestSignature} FROM PUBLIC;
+    GRANT USAGE ON SCHEMA devws_webhook TO ${receiver};
+  `);
+  try {
+    await run();
+  } finally {
+    await admin.query(`
+      DROP SCHEMA devws_webhook CASCADE;
+      ALTER ROLE ${receiver} PASSWORD NULL;
+      REVOKE ALL ON public."GitHubPullRequestMerge" FROM ${receiver};
+    `);
+  }
+}
+
+function fakeReceiver(
+  options: {
+    wrongProject?: boolean;
+    occupied?: boolean;
+    lostResponse?: boolean;
+    rejectHost?: boolean;
+    onUrlWrite?: () => Promise<void>;
+  } = {},
+) {
+  const saved: Record<string, unknown>[] = options.occupied
+    ? [{ key: receiverKeys[1], type: "sensitive", target: ["preview"] }]
+    : [];
+  const writes: string[] = [];
+  const api = receiverCredentialVercelApi(token, async (input, init) => {
+    assert(input instanceof URL);
+    assert.equal(input.origin, "https://api.vercel.com");
+    assert.equal(init?.redirect, "error");
+    assert.equal(new Headers(init?.headers).get("Authorization") === `Bearer ${token}`, true);
+    if (input.pathname === `/v9/projects/${receiverProjectId}`) {
+      assert.equal(init?.method, "GET");
+      assert.equal(input.searchParams.get("slug"), "nasko5");
+      return Response.json({
+        id: options.wrongProject ? projectId : receiverProjectId,
+        name: "devws-webhook-development",
+        accountId: receiverTeamId,
+        rootDirectory: "apps/github-webhook",
+        nodeVersion: "24.x",
+        deployHooks: [],
+      });
+    }
+    assert.equal(input.searchParams.get("teamId"), receiverTeamId);
+    if (input.pathname.endsWith("/domains/devws-webhook-development.vercel.app")) {
+      assert.equal(
+        input.pathname,
+        `/v9/projects/${receiverProjectId}/domains/devws-webhook-development.vercel.app`,
+      );
+      return Response.json({
+        projectId: receiverProjectId,
+        name: "devws-webhook-development.vercel.app",
+        verified: true,
+      });
+    }
+    assert.equal(input.pathname, `/v10/projects/${receiverProjectId}/env`);
+    if (init?.method === "GET") {
+      assert.equal(input.searchParams.get("decrypt"), "false");
+      return Response.json({ envs: saved, hiddenProductionEnvCount: 0 });
+    }
+    assert.equal(init?.method, "POST");
+    assert.equal(input.searchParams.has("upsert"), false);
+    const { key, value, type, target } = JSON.parse(String(init.body));
+    assert.equal(typeof key, "string");
+    assert.equal(key === receiverKeys[writes.length], true);
+    assert.deepEqual(target, ["production"]);
+    assert.equal(type, "sensitive");
+    writes.push(key);
+    if (key === receiverKeys[0]) {
+      assert.equal(value, receiverHost);
+      if (options.rejectHost) return new Response(null, { status: 403 });
+    } else {
+      const connection = new URL(value);
+      assert.equal(connection.hostname, "127.0.0.1");
+      assert.equal(connection.username, receiver);
+      assert.equal(decodeURIComponent(connection.password) === replacement, true);
+      assert.equal(connection.pathname, `/${database}`);
+      await options.onUrlWrite?.();
+    }
+    const row = { key, type, target, id: `test-${writes.length}`, updatedAt: writes.length };
+    saved.push(row);
+    if (key === receiverKeys[1] && options.lostResponse) throw new Error(value);
+    return Response.json({ created: row, failed: [] }, { status: 201 });
+  });
+  return { api, writes };
+}
+
+function runReceiver(
+  destination: ReturnType<typeof fakeReceiver>,
+  neon = fakeNeon({ role: receiver }),
+  confirm = async () => receiverCredentialConfirmation,
+) {
+  return provisionRuntimeCredentialForTest(
+    port,
+    directUrl,
+    destination.api,
+    neon.api,
+    confirm,
+    undefined,
+    undefined,
+    receiver,
+  );
+}
+
+test("receiver resets only its own login, authenticates directly, and retains denied access", async () => {
+  await withReceiverIngest(async () => {
+    const neon = fakeNeon({ role: receiver });
+    const destination = fakeReceiver({
+      async onUrlWrite() {
+        const client = new Client({
+          host: "127.0.0.1",
+          port,
+          database,
+          user: receiver,
+          password: replacement,
+        });
+        await client.connect();
+        try {
+          await assert.rejects(
+            client.query('SELECT 1 FROM public."GitHubPullRequestMerge" LIMIT 0'),
+            { code: "42501" },
+          );
+          await assert.rejects(
+            client.query(
+              `SELECT devws_webhook.github_webhook_ingest(NULL,NULL,NULL,NULL,NULL,NULL,NULL)`,
+            ),
+            { code: "42501" },
+          );
+        } finally {
+          await client.end();
+        }
+      },
+    });
+    assert.equal(await runReceiver(destination, neon), "both_confirmed");
+    assert.equal(neon.resets(), 1);
+    assert.equal(await isPasswordless(runtime), true);
+    assert.deepEqual(destination.writes, receiverKeys);
+  });
+});
+
+test("receiver refuses wrong projects, existing settings, cancellation and privilege drift before writes", async () => {
+  await withReceiverIngest(async () => {
+    const neon = fakeNeon({ role: receiver });
+    for (const options of [{ wrongProject: true }, { occupied: true }]) {
+      const destination = fakeReceiver(options);
+      assert.equal(await runReceiver(destination, neon), "vercel_preflight_failed");
+      assert.deepEqual(destination.writes, []);
+    }
+    const destination = fakeReceiver();
+    assert.equal(await runReceiver(destination, neon, async () => ""), "cancelled");
+    assert.equal(
+      await runReceiver(destination, neon, async () => {
+        await admin.query(`GRANT EXECUTE ON FUNCTION ${ingestSignature} TO ${receiver}`);
+        return receiverCredentialConfirmation;
+      }),
+      "database_preflight_failed",
+    );
+    assert.equal(neon.resets(), 0);
+    assert.equal(await isPasswordless(receiver), true);
+    assert.deepEqual(destination.writes, []);
+  });
+});
+
+test("receiver checks column grants again after reset", async () => {
+  await withReceiverIngest(async () => {
+    const destination = fakeReceiver();
+    const neon = fakeNeon({
+      role: receiver,
+      async reset() {
+        await admin.query(`ALTER ROLE ${receiver} PASSWORD '${replacement}';
+          GRANT SELECT (id) ON public."GitHubPullRequestMerge" TO ${receiver}`);
+        return Response.json({
+          role: { name: receiver, branch_id: neonBranch, password: replacement },
+          operations: [],
+        });
+      },
+    });
+    assert.equal(
+      await runReceiver(destination, neon),
+      "neon_reset_authentication_unconfirmed_immediate_recovery",
+    );
+    assert.deepEqual(destination.writes, []);
+  });
+});
+
+test("receiver refuses to save settings if its temporary password still authenticates", async (context) => {
+  const protocol = Client.prototype as unknown as {
+    connect(): Promise<void>;
+    getStartupConf(): Record<string, string>;
+  };
+  const connect = protocol.connect;
+  let receiverConnections = 0;
+  context.mock.method(protocol, "connect", async function (this: typeof protocol) {
+    if (this.getStartupConf().user === receiver && ++receiverConnections === 2) return;
+    return connect.call(this);
+  });
+  await withReceiverIngest(async () => {
+    const destination = fakeReceiver();
+    assert.equal(
+      await runReceiver(destination),
+      "neon_reset_authentication_unconfirmed_immediate_recovery",
+    );
+    assert.equal(receiverConnections, 2);
+    assert.deepEqual(destination.writes, []);
+  });
+});
+
+test("receiver stops at either Vercel failure and refuses a rerun with a password already set", async () => {
+  for (const options of [{ rejectHost: true }, { lostResponse: true }]) {
+    await withReceiverIngest(async () => {
+      const neon = fakeNeon({ role: receiver });
+      const destination = fakeReceiver(options);
+      assert.equal(await runReceiver(destination, neon), "vercel_update_unconfirmed");
+      assert.deepEqual(
+        destination.writes,
+        options.rejectHost ? receiverKeys.slice(0, 1) : receiverKeys,
+      );
+      assert.equal(await runReceiver(destination, neon), "database_preflight_failed");
+      assert.equal(neon.resets(), 1);
+    });
+  }
 });

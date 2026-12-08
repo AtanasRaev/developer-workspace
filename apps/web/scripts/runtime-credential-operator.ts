@@ -4,8 +4,18 @@ import { createInterface } from "node:readline/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { Client, DatabaseError } from "pg";
+import { checkReceiverTableGrants } from "./webhook-db-roles.ts";
 
 const runtime = "devws_app_runtime";
+const receiver = "devws_webhook_receiver";
+type CredentialRole = typeof runtime | typeof receiver;
+const receiverProjectId = "prj_PFye0ouMFGqxmAXt92xNMMLiztcF";
+const receiverProject = "devws-webhook-development";
+const receiverDomain = `${receiverProject}.vercel.app`;
+const webhookIngest =
+  "devws_webhook.github_webhook_ingest(uuid,text,text,text,text,bigint,timestamptz)";
+const receiverDatabaseUrl = "GITHUB_WEBHOOK_DATABASE_URL";
+const receiverDatabaseHost = "GITHUB_WEBHOOK_DATABASE_HOST";
 const operator = "neondb_owner";
 const projectName = "devws-development";
 const teamSlug = "nasko5";
@@ -16,6 +26,8 @@ const neonEndpoint = "ep-holy-grass-bhq8xvrq";
 const directHost = `${neonEndpoint}.c-10.eu-central-1.aws.neon.tech`;
 const developmentTeamId = "team_5wbl3L8VpvgQMWGvKs3MLN33";
 const developmentProjectId = "prj_AJUBIwf8LZd5XLwUHhiX4gTAbj9F";
+export const receiverCredentialConfirmation =
+  "accept temporary receiver password exposure on devws_dev";
 export const credentialConfirmation = "accept temporary password exposure on devws_dev";
 
 type Targets = {
@@ -24,10 +36,17 @@ type Targets = {
   port: number;
   database: string;
   tls: boolean;
+  role: CredentialRole;
 };
 
-function developmentTargets(host: string, teamId: string, projectId: string): Targets {
-  if (host !== directHost || teamId !== developmentTeamId || projectId !== developmentProjectId) {
+function developmentTargets(
+  host: string,
+  teamId: string,
+  projectId: string,
+  role: CredentialRole,
+): Targets {
+  const expectedProjectId = role === receiver ? receiverProjectId : developmentProjectId;
+  if (host !== directHost || teamId !== developmentTeamId || projectId !== expectedProjectId) {
     throw new Error("invalid_target");
   }
   return {
@@ -36,6 +55,7 @@ function developmentTargets(host: string, teamId: string, projectId: string): Ta
     port: 5432,
     database: "devws_dev",
     tls: true,
+    role,
   };
 }
 
@@ -70,7 +90,8 @@ function connection(target: Targets, host: string, user: string, password: strin
     query_timeout: 7_000,
     // The pooler does not promise to accept arbitrary startup parameters.
     ...(user === operator ? { statement_timeout: 5_000, lock_timeout: 3_000 } : {}),
-    application_name: "devws-runtime-credential",
+    application_name:
+      target.role === receiver ? "devws-receiver-credential" : "devws-runtime-credential",
   });
   // An idle connection error must not print a driver exception.
   client.on("error", () => {});
@@ -102,7 +123,7 @@ async function assertDatabase(db: Client, target: Targets) {
     `SELECT current_database() = $1 AND session_user = $2 AND current_user = $2
       AND pg_get_userbyid(d.datdba) = $2
       AND EXISTS (
-        SELECT FROM pg_authid r WHERE r.rolname = '${runtime}' AND r.rolcanlogin
+        SELECT FROM pg_authid r WHERE r.rolname = '${target.role}' AND r.rolcanlogin
           AND r.rolpassword IS NULL AND NOT r.rolinherit AND NOT (
             r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls
           ) AND NOT EXISTS (SELECT FROM pg_auth_members WHERE member = r.oid)
@@ -113,13 +134,32 @@ async function assertDatabase(db: Client, target: Targets) {
               AND m.admin_option AND NOT m.inherit_option AND NOT m.set_option
           )
       )
-      AND NOT EXISTS (SELECT FROM pg_stat_activity WHERE usename = '${runtime}')
-      AND to_regnamespace('devws_webhook') IS NULL
+      AND NOT EXISTS (SELECT FROM pg_stat_activity WHERE usename = '${target.role}')
+      AND ${
+        target.role === runtime
+          ? "to_regnamespace('devws_webhook') IS NULL"
+          : `EXISTS (
+        SELECT FROM pg_proc p
+        WHERE p.oid = to_regprocedure('${webhookIngest}')
+          AND pg_get_userbyid(p.proowner) = 'devws_webhook_owner'
+          AND p.prosecdef
+          AND 'search_path=pg_catalog, pg_temp' = ANY(p.proconfig)
+          AND 'lock_timeout=2s' = ANY(p.proconfig)
+          AND has_schema_privilege('${receiver}', p.pronamespace, 'USAGE')
+          AND NOT has_function_privilege('${receiver}', p.oid, 'EXECUTE')
+          AND NOT has_function_privilege('${runtime}', p.oid, 'EXECUTE')
+          AND NOT EXISTS (
+            SELECT FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+            WHERE a.grantee <> p.proowner
+          )
+      )`
+      }
       AND to_regclass('public."GitHubPullRequestMerge"') IS NOT NULL
       AS safe FROM pg_database d WHERE d.datname = current_database()`,
     [target.database, operator],
   );
   if (rows[0]?.safe !== true) throw new Error("database_preflight_failed");
+  if (target.role === receiver) await checkReceiverTableGrants(db);
 }
 
 // Avoid avoidable PostgreSQL logging. This check cannot exclude provider telemetry.
@@ -143,7 +183,7 @@ async function assertQuietDatabase(db: Client) {
   if (rows[0]?.safe !== true) throw new Error("database_logging_preflight_failed");
 }
 
-async function installTemporaryPassword(db: Client, password: string) {
+async function installTemporaryPassword(db: Client, role: CredentialRole, password: string) {
   // Neon requires plaintext for the first password. Bind it outside the utility
   // statement and exclude the nested statement from ordinary error context.
   await db.query("SELECT set_config('devws_credential.temporary', $1, true) IS NOT NULL", [
@@ -151,7 +191,7 @@ async function installTemporaryPassword(db: Client, password: string) {
   ]);
   await db.query(`DO $first_password$
     BEGIN
-      EXECUTE format('ALTER ROLE ${runtime} PASSWORD %L', current_setting('devws_credential.temporary'));
+      EXECUTE format('ALTER ROLE ${role} PASSWORD %L', current_setting('devws_credential.temporary'));
     EXCEPTION WHEN query_canceled OR OTHERS THEN
       RAISE EXCEPTION 'runtime password update failed';
     END $first_password$`);
@@ -159,24 +199,33 @@ async function installTemporaryPassword(db: Client, password: string) {
 }
 
 async function confirmLogin(target: Targets, host: string, password: string) {
-  const db = connection(target, host, runtime, password);
+  const db = connection(target, host, target.role, password);
   try {
     await db.connect();
     const { rows } = await db.query<{ safe: boolean }>(
-      `SELECT pg_catalog.current_database() = $1 AND session_user = '${runtime}'
+      `SELECT pg_catalog.current_database() = $1 AND session_user = '${target.role}'
         AND current_user = session_user AND NOT pg_catalog.has_schema_privilege('public', 'CREATE')
         AS safe`,
       [target.database],
     );
     if (rows[0]?.safe !== true) throw new Error("invalid_runtime");
-    await db.query('SELECT 1 FROM public."GitHubPullRequestMerge" LIMIT 0');
+    if (target.role === receiver) {
+      await checkReceiverTableGrants(db);
+      const ingest = await db.query<{ denied: boolean }>(
+        "SELECT NOT has_function_privilege(current_user, to_regprocedure($1), 'EXECUTE') AS denied",
+        [webhookIngest],
+      );
+      if (ingest.rows[0]?.denied !== true) throw new Error("unsafe_ingest_privilege");
+    } else {
+      await db.query('SELECT 1 FROM public."GitHubPullRequestMerge" LIMIT 0');
+    }
   } finally {
     await closeDatabase(db);
   }
 }
 
 async function confirmPasswordRejected(target: Targets, host: string, password: string) {
-  const db = connection(target, host, runtime, password);
+  const db = connection(target, host, target.role, password);
   try {
     await db.connect();
   } catch (error) {
@@ -193,6 +242,7 @@ type Setting = { id: string; updatedAt: number };
 function sensitiveProduction(
   value: unknown,
   allowOmittedTarget = false,
+  key = "DATABASE_URL",
 ): Record<string, unknown> | undefined {
   if (typeof value !== "object" || value === null) return;
   const row = value as Record<string, unknown>;
@@ -202,7 +252,7 @@ function sensitiveProduction(
     target === "production" ||
     (Array.isArray(target) && target.length === 1 && target[0] === "production");
   if (
-    row.key !== "DATABASE_URL" ||
+    row.key !== key ||
     row.type !== "sensitive" ||
     (row.visibility !== undefined && row.visibility !== "secret") ||
     !productionOnly ||
@@ -218,8 +268,8 @@ function sensitiveProduction(
   return row;
 }
 
-function metadata(value: unknown): Setting | undefined {
-  const row = sensitiveProduction(value);
+function metadata(value: unknown, key?: string): Setting | undefined {
+  const row = sensitiveProduction(value, false, key);
   if (!row || typeof row.id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(row.id)) return;
   const timestamp = row.updatedAt ?? row.createdAt;
   if (typeof timestamp !== "number" || !Number.isSafeInteger(timestamp) || timestamp < 1) return;
@@ -246,8 +296,8 @@ function completeSettings(response: unknown): unknown[] {
   return response.envs;
 }
 
-async function json(response: Response) {
-  if (response.status !== 200 || !response.body) {
+async function json(response: Response, expectedStatus = 200) {
+  if (response.status !== expectedStatus || !response.body) {
     await response.body?.cancel();
     throw new Error("provider_request_failed");
   }
@@ -274,7 +324,12 @@ function object(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-export function credentialNeonApi(token: string, send: typeof fetch = fetch, timeout = 8_000) {
+export function credentialNeonApi(
+  token: string,
+  send: typeof fetch = fetch,
+  timeout = 8_000,
+  roleName: CredentialRole = runtime,
+) {
   if (!/^[A-Za-z0-9._-]{20,512}$/.test(token)) throw new Error("invalid_neon_key");
   const projectPath = `https://console.neon.tech/api/v2/projects/${neonProject}`;
 
@@ -329,14 +384,14 @@ export function credentialNeonApi(token: string, send: typeof fetch = fetch, tim
       // One POST. Timeout or an invalid acknowledgment requires operator recovery.
       const deadline = AbortSignal.timeout(60_000);
       const { role, operations } = await request(
-        `/branches/${neonBranch}/roles/${runtime}/reset_password`,
+        `/branches/${neonBranch}/roles/${roleName}/reset_password`,
         "POST",
         deadline,
       );
       const row = object(role);
       const password = row.password;
       if (
-        row.name !== runtime ||
+        row.name !== roleName ||
         row.branch_id !== neonBranch ||
         typeof password !== "string" ||
         !/^[!-~]{12,256}$/.test(password) ||
@@ -362,10 +417,10 @@ export function credentialNeonApi(token: string, send: typeof fetch = fetch, tim
 
 type VercelInput = { projectId: string; teamId: string; token: string };
 
-export function credentialVercelApi(
+function vercelRequest(
   { projectId, teamId, token }: VercelInput,
-  send: typeof fetch = fetch,
-  timeout = 8_000,
+  send: typeof fetch,
+  timeout: number,
 ) {
   if (
     !/^prj_[A-Za-z0-9]+$/.test(projectId) ||
@@ -375,24 +430,62 @@ export function credentialVercelApi(
     throw new Error("invalid_vercel_target");
   }
 
-  async function request(path: string, parameters: Record<string, string>, value?: string) {
+  return async (
+    path: string,
+    parameters: Record<string, string>,
+    method: "GET" | "PATCH" | "POST" = "GET",
+    body?: unknown,
+  ) => {
     const url = new URL(path, "https://api.vercel.com");
     url.search = new URLSearchParams(
       parameters.slug ? parameters : { teamId, ...parameters },
     ).toString();
     const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
-    if (value !== undefined) headers["Content-Type"] = "application/json";
+    if (body !== undefined) headers["Content-Type"] = "application/json";
     return json(
       await send(url, {
-        method: value === undefined ? "GET" : "PATCH",
+        method,
         headers,
-        body: value === undefined ? undefined : JSON.stringify({ value }),
+        body: body === undefined ? undefined : JSON.stringify(body),
         redirect: "error",
         signal: AbortSignal.timeout(timeout),
       }),
+      method === "POST" ? 201 : 200,
     );
-  }
+  };
+}
 
+async function assertVercelProject(
+  request: ReturnType<typeof vercelRequest>,
+  { projectId, teamId }: Omit<VercelInput, "token">,
+  name: string,
+  hostname: string,
+) {
+  const project = object(await request(`/v9/projects/${projectId}`, { slug: teamSlug }));
+  if (project.id !== projectId || project.name !== name || project.accountId !== teamId) {
+    throw new Error("invalid_vercel_project");
+  }
+  const alias = object(await request(`/v9/projects/${projectId}/domains/${hostname}`, {}));
+  if (
+    alias.projectId !== projectId ||
+    alias.name !== hostname ||
+    alias.verified !== true ||
+    alias.redirect ||
+    alias.gitBranch ||
+    alias.customEnvironmentId
+  ) {
+    throw new Error("invalid_vercel_domain");
+  }
+  return project;
+}
+
+export function credentialVercelApi(
+  input: VercelInput,
+  send: typeof fetch = fetch,
+  timeout = 8_000,
+) {
+  const { projectId } = input;
+  const request = vercelRequest(input, send, timeout);
   async function setting() {
     const response = await request(`/v10/projects/${projectId}/env`, { decrypt: "false" });
     const rows = completeSettings(response).filter(
@@ -407,37 +500,13 @@ export function credentialVercelApi(
 
   return {
     async preflight() {
-      const project = (await request(`/v9/projects/${projectId}`, { slug: teamSlug })) as Record<
-        string,
-        unknown
-      >;
-      if (
-        project?.id !== projectId ||
-        project.name !== projectName ||
-        project.accountId !== teamId
-      ) {
-        throw new Error("invalid_vercel_project");
-      }
-      const alias = (await request(`/v9/projects/${projectId}/domains/${domain}`, {})) as Record<
-        string,
-        unknown
-      >;
-      if (
-        alias?.projectId !== projectId ||
-        alias.name !== domain ||
-        alias.verified !== true ||
-        alias.redirect ||
-        alias.gitBranch ||
-        alias.customEnvironmentId
-      ) {
-        throw new Error("invalid_vercel_domain");
-      }
+      await assertVercelProject(request, input, projectName, domain);
       return setting();
     },
     setting,
     async replace(previous: Setting, url: string) {
       const acknowledgment = sensitiveProduction(
-        await request(`/v9/projects/${projectId}/env/${previous.id}`, {}, url),
+        await request(`/v9/projects/${projectId}/env/${previous.id}`, {}, "PATCH", { value: url }),
         true,
       );
       if (
@@ -458,7 +527,97 @@ export function credentialVercelApi(
   };
 }
 
-type VercelApi = ReturnType<typeof credentialVercelApi>;
+// The receiver starts with neither setting. Never upsert a setting or decrypt its value.
+export function receiverCredentialVercelApi(
+  token: string,
+  send: typeof fetch = fetch,
+  timeout = 8_000,
+) {
+  const input = { projectId: receiverProjectId, teamId: developmentTeamId, token };
+  const request = vercelRequest(input, send, timeout);
+  const path = `/v10/projects/${receiverProjectId}/env`;
+
+  async function list() {
+    return completeSettings(await request(path, { decrypt: "false" }));
+  }
+
+  function matching(rows: unknown[], key: string) {
+    return rows.filter(
+      (row) => typeof row === "object" && row !== null && "key" in row && row.key === key,
+    );
+  }
+
+  function assertSetting(rows: unknown[], key: string, expected?: Setting) {
+    const matches = matching(rows, key);
+    if (!expected && matches.length === 0) return;
+    const saved = matches.length === 1 ? metadata(matches[0], key) : undefined;
+    if (!expected || saved?.id !== expected.id || saved.updatedAt !== expected.updatedAt) {
+      throw new Error("unconfirmed_vercel_update");
+    }
+  }
+
+  async function preflight() {
+    const project = await assertVercelProject(request, input, receiverProject, receiverDomain);
+    if (
+      project.rootDirectory !== "apps/github-webhook" ||
+      project.nodeVersion !== "24.x" ||
+      project.link ||
+      (project.deployHooks !== undefined &&
+        (!Array.isArray(project.deployHooks) || project.deployHooks.length))
+    ) {
+      throw new Error("invalid_vercel_project");
+    }
+    const rows = await list();
+    assertSetting(rows, receiverDatabaseHost);
+    assertSetting(rows, receiverDatabaseUrl);
+    return null;
+  }
+
+  async function create(key: string, value: string) {
+    const { created, failed } = object(
+      await request(path, {}, "POST", {
+        key,
+        value,
+        type: "sensitive",
+        target: ["production"],
+      }),
+    );
+    const saved = metadata(created, key);
+    if (!saved || !Array.isArray(failed) || failed.length) {
+      throw new Error("unconfirmed_vercel_update");
+    }
+    return saved;
+  }
+
+  return {
+    preflight,
+    setting: preflight,
+    async replace(_previous: null, url: string, signal?: AbortSignal) {
+      if (signal?.aborted) throw new Error("cancelled");
+      const host = await create(receiverDatabaseHost, directHost);
+      const intermediate = await list();
+      assertSetting(intermediate, receiverDatabaseHost, host);
+      assertSetting(intermediate, receiverDatabaseUrl);
+      if (signal?.aborted) throw new Error("cancelled");
+      const databaseUrl = await create(receiverDatabaseUrl, url);
+      const confirmed = await list();
+      assertSetting(confirmed, receiverDatabaseHost, host);
+      assertSetting(confirmed, receiverDatabaseUrl, databaseUrl);
+      if (databaseUrl.id === host.id) throw new Error("unconfirmed_vercel_update");
+    },
+  };
+}
+
+type VercelApi<Snapshot> = {
+  preflight(): Promise<Snapshot>;
+  setting(): Promise<Snapshot>;
+  replace(previous: Snapshot, url: string, signal?: AbortSignal): Promise<void>;
+};
+
+function sameSetting(left: Setting | null, right: Setting | null) {
+  return left?.id === right?.id && left?.updatedAt === right?.updatedAt;
+}
+
 type NeonApi = ReturnType<typeof credentialNeonApi>;
 type Status =
   | "database_preflight_failed"
@@ -510,10 +669,10 @@ function databaseFailure(error: unknown) {
   return "unknown";
 }
 
-async function provision(
+async function provision<Snapshot extends Setting | null>(
   target: Targets,
   directUrl: string,
-  vercel: VercelApi,
+  vercel: VercelApi<Snapshot>,
   neon: NeonApi,
   confirm: () => Promise<string>,
   signal?: AbortSignal,
@@ -541,13 +700,14 @@ async function provision(
     await neon.preflight();
     status = "vercel_preflight_failed";
     const previous = await vercel.preflight();
+    const confirmation =
+      target.role === receiver ? receiverCredentialConfirmation : credentialConfirmation;
     status = "cancelled";
-    if ((await confirm()) !== credentialConfirmation || signal?.aborted) return status;
+    if ((await confirm()) !== confirmation || signal?.aborted) return status;
 
     status = "vercel_preflight_failed";
     const current = await vercel.preflight();
-    if (current.id !== previous.id || current.updatedAt !== previous.updatedAt)
-      return "vercel_setting_changed";
+    if (!sameSetting(current, previous)) return "vercel_setting_changed";
     status = "database_preflight_failed";
     await db.query("BEGIN; SET LOCAL search_path = pg_catalog, pg_temp");
     await assertDatabase(db, target);
@@ -558,7 +718,7 @@ async function provision(
     status = "postgres_update_not_committed";
     const temporary = randomBytes(32).toString("base64url");
     stage = "install_temporary_password";
-    await installTemporaryPassword(db, temporary);
+    await installTemporaryPassword(db, target.role, temporary);
     if (signal?.aborted) return status;
     stage = "commit";
     status = "postgres_commit_unconfirmed";
@@ -575,7 +735,9 @@ async function provision(
     const replacement = await neon.reset();
     status = "neon_reset_authentication_unconfirmed_immediate_recovery";
     if (replacement === temporary) return status;
-    for (const host of [target.directHost, target.pooledHost]) {
+    const hosts =
+      target.role === receiver ? [target.directHost] : [target.directHost, target.pooledHost];
+    for (const host of hosts) {
       await confirmLogin(target, host, replacement);
       await confirmPasswordRejected(target, host, temporary);
     }
@@ -583,15 +745,15 @@ async function provision(
     status = "neon_reset_verified_vercel_not_sent";
     if (signal?.aborted) return status;
     const latest = await vercel.setting();
-    if (latest.id !== previous.id || latest.updatedAt !== previous.updatedAt || signal?.aborted)
-      return status;
+    if (!sameSetting(latest, previous) || signal?.aborted) return status;
 
-    const url = new URL(`postgresql://${target.pooledHost}:${target.port}/${target.database}`);
-    url.username = runtime;
+    const host = target.role === receiver ? target.directHost : target.pooledHost;
+    const url = new URL(`postgresql://${host}:${target.port}/${target.database}`);
+    url.username = target.role;
     url.password = encodeURIComponent(replacement);
     if (target.tls) url.searchParams.set("sslmode", "verify-full");
     status = "vercel_update_unconfirmed";
-    await vercel.replace(previous, url.toString());
+    await vercel.replace(previous, url.toString(), signal);
     return "both_confirmed";
   } catch (error) {
     if (stage) diagnose?.({ stage, outcome: databaseFailure(error), commitTag: "none" });
@@ -604,14 +766,15 @@ async function provision(
 
 // Test-only entry point: use one named disposable database on literal loopback.
 // The executable has no switch for changing the production API or its database mode.
-export function provisionRuntimeCredentialForTest(
+export function provisionRuntimeCredentialForTest<Snapshot extends Setting | null>(
   port: number,
   directUrl: string,
-  vercel: VercelApi,
+  vercel: VercelApi<Snapshot>,
   neon: NeonApi,
   confirm: () => Promise<string>,
   signal?: AbortSignal,
   diagnose?: DatabaseDiagnostic,
+  role: CredentialRole = runtime,
 ) {
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error("invalid_test_port");
   return provision(
@@ -621,6 +784,7 @@ export function provisionRuntimeCredentialForTest(
       port,
       database: "devws_credential_operator_test",
       tls: false,
+      role,
     },
     directUrl,
     vercel,
@@ -631,8 +795,14 @@ export function provisionRuntimeCredentialForTest(
   );
 }
 
+const receiverMode = process.argv[2] === "--receiver";
+const diagnosticPrefix = receiverMode ? "receiver_credential" : "runtime_credential";
+
 async function main() {
-  const [host, teamId, projectId, ...extra] = process.argv.slice(2);
+  const args = process.argv.slice(receiverMode ? 3 : 2);
+  const [host, teamId, projectId, ...extra] = receiverMode
+    ? [directHost, developmentTeamId, receiverProjectId, ...args]
+    : args;
   if (
     !host ||
     !teamId ||
@@ -655,7 +825,7 @@ async function main() {
   ) {
     throw new Error("unsafe_invocation");
   }
-  const target = developmentTargets(host, teamId, projectId);
+  const target = developmentTargets(host, teamId, projectId, receiverMode ? receiver : runtime);
   const muted = new Writable({
     write(_chunk, _encoding, callback) {
       callback();
@@ -680,24 +850,37 @@ async function main() {
     const directUrl = await ask("Enter the approved direct database URL in this hidden prompt.");
     const neonToken = await ask("Enter the project-scoped Neon API key in this hidden prompt.");
     const token = await ask("Enter the authorized Vercel API token in this hidden prompt.");
-    const status = await provision(
-      target,
-      directUrl,
-      credentialVercelApi({ teamId, projectId, token }),
-      credentialNeonApi(neonToken),
-      () =>
-        ask(
-          "The temporary password can appear in Neon telemetry and remain usable if reset fails. " +
-            "The reset can drop existing development connections. Hold deployments and credential or setting edits. To continue, type: " +
-            credentialConfirmation,
-        ),
-      cancelled.signal,
-      ({ stage, outcome, commitTag }) =>
-        process.stderr.write(
-          `runtime_credential_database: stage=${stage} outcome=${outcome} commit_tag=${commitTag}\n`,
-        ),
-    );
-    process.stderr.write(`runtime_credential: ${status}\n`);
+    const neon = credentialNeonApi(neonToken, fetch, 8_000, target.role);
+    const confirm = () =>
+      ask(
+        "The temporary password can appear in Neon telemetry and remain usable if reset fails. " +
+          "The reset can drop existing development connections. Hold deployments and credential or setting edits. To continue, type: " +
+          (receiverMode ? receiverCredentialConfirmation : credentialConfirmation),
+      );
+    const diagnose: DatabaseDiagnostic = ({ stage, outcome, commitTag }) =>
+      process.stderr.write(
+        `${diagnosticPrefix}_database: stage=${stage} outcome=${outcome} commit_tag=${commitTag}\n`,
+      );
+    const status = receiverMode
+      ? await provision(
+          target,
+          directUrl,
+          receiverCredentialVercelApi(token),
+          neon,
+          confirm,
+          cancelled.signal,
+          diagnose,
+        )
+      : await provision(
+          target,
+          directUrl,
+          credentialVercelApi({ teamId, projectId, token }),
+          neon,
+          confirm,
+          cancelled.signal,
+          diagnose,
+        );
+    process.stderr.write(`${diagnosticPrefix}: ${status}\n`);
     process.exitCode = status === "both_confirmed" ? 0 : 1;
   } finally {
     reader.close();
@@ -706,7 +889,7 @@ async function main() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch(() => {
-    process.stderr.write("runtime_credential: operator_stopped_check_state\n");
+    process.stderr.write(`${diagnosticPrefix}: operator_stopped_check_state\n`);
     process.exitCode = 1;
   });
 }
