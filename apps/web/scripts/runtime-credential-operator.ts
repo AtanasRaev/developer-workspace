@@ -10,6 +10,7 @@ const projectName = "devws-development";
 const teamSlug = "nasko5";
 const domain = "project-hxr8y.vercel.app";
 export const credentialConfirmation = "prepare devws_dev DATABASE_URL without deployment";
+const firstPasswordUnavailable = "neon_first_password_path_unavailable";
 
 type Targets = {
   directHost: string;
@@ -369,6 +370,7 @@ export function credentialVercelApi(
 type VercelApi = ReturnType<typeof credentialVercelApi>;
 type Status =
   | "database_preflight_failed"
+  | typeof firstPasswordUnavailable
   | "database_logging_preflight_failed"
   | "vercel_preflight_failed"
   | "vercel_setting_changed"
@@ -426,8 +428,14 @@ async function provision(
   let status: Status = "database_preflight_failed";
   let stage: DatabaseStage | undefined;
   try {
+    if (target.tls) return firstPasswordUnavailable;
     db = connection(target, target.directHost, operator, operatorPassword(directUrl, target));
     await db.connect();
+    // Keep the disposable verifier test path off Neon even with forwarding off.
+    const { rows } = await db.query<{ neon: boolean }>(
+      "SELECT pg_catalog.current_setting('neon.forward_ddl', true) IS NOT NULL AS neon",
+    );
+    if (rows[0]?.neon !== false) return firstPasswordUnavailable;
     await db.query("SET search_path = pg_catalog, pg_temp");
     const guard = await db.query<{ locked: boolean }>(
       "SELECT pg_try_advisory_lock(126428, 601142) AS locked",
@@ -540,6 +548,11 @@ async function main() {
     throw new Error("unsafe_invocation");
   }
   const target = developmentTargets(host);
+  if (target.tls) {
+    process.stderr.write(`runtime_credential: ${firstPasswordUnavailable}\n`);
+    process.exitCode = 1;
+    return;
+  }
   const muted = new Writable({
     write(_chunk, _encoding, callback) {
       callback();

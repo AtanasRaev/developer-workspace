@@ -266,6 +266,29 @@ test("a PostgreSQL logging mismatch stops before confirmation or mutation", asyn
   }
 });
 
+test("a Neon forwarding setting blocks the verifier path before confirmation", async () => {
+  for (const forwarding of ["on", "off"]) {
+    await admin.query(`ALTER ROLE ${operator} SET neon.forward_ddl = '${forwarding}'`);
+    const destination = fake({
+      beforeList: () => assert.fail("Unexpected Vercel preflight"),
+    });
+    const diagnostics: Diagnostic[] = [];
+    try {
+      const status = await run(
+        destination,
+        async () => assert.fail("Unexpected confirmation"),
+        diagnostics,
+      );
+      assert.equal(status, "neon_first_password_path_unavailable");
+      assert.equal(await isPasswordless(), true);
+      assert.equal(destination.patches(), 0);
+      assert.deepEqual(diagnostics, []);
+    } finally {
+      await admin.query(`ALTER ROLE ${operator} RESET neon.forward_ddl`);
+    }
+  }
+});
+
 for (const failure of ["permission denied", "statement timeout"] as const) {
   test(`nested ALTER ROLE ${failure} does not expose credentials`, async (context) => {
     const passwordBytes = randomBytes(32);
