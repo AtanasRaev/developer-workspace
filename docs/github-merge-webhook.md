@@ -141,7 +141,89 @@ Vercel environment variable changes apply to new deployments. Removing a URL fro
 4. Retire older owner-backed deployments. Use `pg_stat_activity` and the client inventory to identify eligible pre-rotation client backends for `neondb_owner` on the development target. Terminate only confirmed legacy backends that the operator is authorized to terminate. Exclude the current operator session, unrelated clients, and Neon maintenance sessions. Stop if an eligible backend cannot be safely identified or terminated. Check that the identified backends are gone.
 5. From private clients, verify that new connections with the old credential fail authentication through both the direct and pooled endpoints. If pre-rotation test connections were available, check them with reconnect disabled and record the result. Verify the new direct credential with the read-only migration compatibility check and confirm the GitHub migration reference was updated. Resume workflow dispatch only after these checks pass. Keep delivery off if an observed legacy session still works, an eligible backend remains, or any required check fails.
 
-Neon's [password reset procedure](https://neon.com/docs/reference/api/branches/reset-project-branch-role-password) says the reset drops compute endpoint connections and the old password remains valid until the operation completes. `pg_stat_activity` shows PostgreSQL backends. It cannot prove that the pooler invalidated every idle client socket. Rejection of the old password for new connections also cannot prove that. The owner accepts this uncertainty for development after the checks above pass.
+Neon's [password reset procedure](https://neon.com/docs/reference/api/branches/reset-project-branch-role-password) says the reset drops compute endpoint connections and the old password remains valid until the operation completes. Schedule a short interruption for all clients on this development compute, including the limited runtime. `pg_stat_activity` shows PostgreSQL backends. It cannot prove that the pooler invalidated every idle client socket. Rejection of the old password for new connections also cannot prove that. The owner accepts this uncertainty for development after the checks above pass.
+
+#### Development runtime cutover handoff (Implemented)
+
+On 2026-12-08, the owner reported `both_confirmed` for the runtime credential operator at `08d40c1b0b21188744f69e1aa6e9355401df6ed4` and began revoking the temporary API credentials. [Deploy development run 48108843346](https://github.com/AtanasRaev/developer-workspace/actions/runs/48108843346) built a fresh artifact at that commit. The signed-in relay confirmed READY deployment `dpl_BtytQu2UAMt4RKy5DZVQCd6TfFNu` on `project-hxr8y.vercel.app` and `devws-development-42805hz9x-nasko5.vercel.app`. Both URLs passed the protection and health checks. Readiness and the sign-in page passed on the stable URL. PostgreSQL recorded the readiness query under `devws_app_runtime` during the workflow smoke check.
+
+The signed-in relay checked the Personal workspace overview and Projects page. The relay created and archived only the temporary project `relay-smoke-08d40c1` (`01a2568d-90fd-76cb-ad3e-6291d652eac0`). The database comparison confirmed that this archived project was the only change across the 22 tables in the preservation baseline. All 14 migration checksums matched, and no migration was pending. The private baseline was removed after the comparison.
+
+Use this deployment as the verified limited-runtime build. Review the inventory of legacy credential consumers before asking for separate approval to rotate the development migration credential and verify its replacement. Ingest is absent. Keep receiver execution and webhook delivery disabled.
+
+#### Legacy owner retirement procedure (Planned)
+
+The read-only inventory found no active GitHub **Deploy development** run and no other `neondb_owner` client backend on the development compute. This is a point-in-time check. Known consumers are the GitHub repository secret `NEON_DEVELOPMENT_DIRECT_URL`, owner-backed Vercel deployments before the runtime cutover, and the direct and pooled URLs in the operator checkout's `apps/web/.env`. The current deployment uses `devws_app_runtime`. The test URL targets a different database. The owner previously confirmed private access to the working pooled owner URL in Neon. Confirm access to the exact development branch in the signed-in Neon Console and CLI before reset. Confirm other operator machines, scheduled jobs, and sibling database clients with the owner. Stop if a consumer is unknown or cannot tolerate the interruption. Hold manual deployments, migrations, and concurrent credential changes throughout the maintenance window.
+
+Before reset, record the existing GitHub secret metadata with `gh api repos/AtanasRaev/developer-workspace/actions/secrets/NEON_DEVELOPMENT_DIRECT_URL --jq .updated_at`. Use an authenticated GitHub CLI identity with repository secret write access. Check `neon roles reset-password --help` for `--project-id`, `--branch`, and the default wait behavior. Check `neon connection-string --help` for `--endpoint-type` and `--ssl`. Stop if the installed CLI lacks either command or the required options. Verify Neon CLI access with `neon roles list --project-id mute-firefly-76322409 --branch br-solitary-credit-bhzv9v4p`. Confirm the CLI lists `neondb_owner`. Confirm that Node.js 24 and the repository dependencies are available. Keep the old credential available only in the existing private operator configuration for the rejection tests.
+
+After explicit approval, open Neon Console → **developer-workspace** (`mute-firefly-76322409`) → **development** (`br-solitary-credit-bhzv9v4p`). Confirm that the primary compute is `ep-holy-grass-bhq8xvrq` and that **Postgres database** → **Roles** shows `neondb_owner`. Use the following command in a private Linux terminal with the already authenticated Neon CLI. It discards the password output. Run it once. Wait for success before you transfer the new URL. On failure or an uncertain result, inspect the Neon branch operations. Do not retry the reset.
+
+```bash
+set +x
+ulimit -c 0
+if neon roles reset-password neondb_owner --project-id mute-firefly-76322409 \
+  --branch br-solitary-credit-bhzv9v4p >/dev/null 2>&1; then
+  printf '%s\n' 'Neon reset completed.'
+else
+  printf '%s\n' 'Neon reset unconfirmed. Stop and inspect branch operations.' >&2
+fi
+```
+
+From the repository root, send the new direct URL to GitHub over a private pipe. The command checks the exact URL target, reads the migration ledger, and checks all 14 migration checksums before it invokes `gh`. It sends the URL to `gh` through standard input. GitHub CLI encrypts the value before upload. This command uses existing Neon and GitHub CLI authentication. Use a private terminal without recording or a debugger. Do not run `neon connection-string` on its own. [Neon CLI connection strings](https://neon.com/docs/cli/connection-string), [GitHub CLI secret input](https://cli.github.com/manual/gh_secret_set).
+
+```bash
+set +x
+ulimit -c 0
+unset NODE_OPTIONS GH_DEBUG DEBUG
+node --disable-sigusr1 --input-type=module -e '
+    import { spawnSync } from "node:child_process";
+    import { compareWithApplied, readAppliedMigrations, readMigrations }
+      from "./apps/web/scripts/check-migrations.ts";
+    let stage = "target or migration ledger check";
+    try {
+      const read = spawnSync("neon", ["connection-string", "br-solitary-credit-bhzv9v4p",
+        "--project-id", "mute-firefly-76322409", "--role-name", "neondb_owner",
+        "--database-name", "devws_dev", "--endpoint-type", "read_write", "--ssl", "verify-full"],
+        { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 30000, maxBuffer: 4096 });
+      if (read.status !== 0) throw new Error();
+      const url = new URL(read.stdout.trim());
+      if (url.protocol !== "postgresql:" || url.username !== "neondb_owner" || !url.password ||
+          url.hostname !== "ep-holy-grass-bhq8xvrq.c-10.eu-central-1.aws.neon.tech" ||
+          (url.port && url.port !== "5432") || url.pathname !== "/devws_dev" || url.hash ||
+          url.searchParams.getAll("sslmode").length !== 1 ||
+          url.searchParams.get("sslmode") !== "verify-full" ||
+          [...url.searchParams].some(([name, value]) => name !== "sslmode" &&
+            (name !== "channel_binding" || value !== "require"))) throw new Error();
+      const applied = await readAppliedMigrations(url.href);
+      const result = compareWithApplied(readMigrations("apps/web/prisma/migrations"), applied);
+      if (applied.length !== 14 || applied.some(row => !row.finished || row.rolledBack) ||
+          result.newMigrations.length || result.problems.length) throw new Error();
+      stage = "GitHub secret update unconfirmed";
+      const write = spawnSync("gh", ["secret", "set", "NEON_DEVELOPMENT_DIRECT_URL",
+        "--app", "actions", "--repo", "github.com/AtanasRaev/developer-workspace"],
+        { input: url.href, stdio: ["pipe", "ignore", "ignore"], timeout: 30000 });
+      if (write.status !== 0) throw new Error();
+      console.log("GitHub secret update confirmed by the CLI.");
+    } catch {
+      console.error(`Stop: ${stage}.`);
+      process.exitCode = 1;
+    }
+  '
+```
+
+Check that the secret metadata timestamp advanced. If the reset succeeded and the transfer failed, keep the limited-runtime deployment in place and keep deployment dispatch on hold. Use the same signed-in development Neon project as the source for recovery of the new URL. Check Neon operations and GitHub secret metadata before any separately approved transfer. A changed timestamp alone does not verify the value if the CLI result was uncertain. Do not reset the role again, restore the old password, or put the new owner URL in Vercel. Leave stale local references unused until an approved private update or removal.
+
+Retain the before-reset list of any positively identified legacy clients. Use `pg_stat_activity` to recheck the PID, backend start, role, database, and client identity immediately before attempting termination. PostgreSQL permits same-role termination of ordinary client backends. Read-only inspection found `neondb_owner` has `rolsuper = false` and is a member of `neon_superuser`. Membership in `pg_signal_backend` alone does not prove that the managed service permits terminating a particular backend. If the reset clears the list, no manual termination is necessary. For an identified survivor, close the known owning client first. If that is unavailable, attempt `pg_terminate_backend(pid, 5000)` from the new direct same-role session only for the confirmed legacy backend. Exclude the current session, unrelated clients, and maintenance. Stop on a denial or if an identified session survives. [PostgreSQL server signaling functions](https://www.postgresql.org/docs/17/functions-admin.html#FUNCTIONS-ADMIN-SIGNAL).
+
+In the private terminal, use `psql -X -W` to try the old password with both endpoints. Start a fresh process for each probe. Enter the old password only at the hidden prompt. Expect an explicit password authentication failure on each endpoint. A network or TLS error does not pass. If a deliberately held pre-reset direct or pooler connection remains, check it without reconnecting. Stop if it can still run a query.
+
+```bash
+psql -X -W 'host=ep-holy-grass-bhq8xvrq.c-10.eu-central-1.aws.neon.tech dbname=devws_dev user=neondb_owner sslmode=verify-full connect_timeout=10' -c 'SELECT 1'
+psql -X -W 'host=ep-holy-grass-bhq8xvrq-pooler.c-10.eu-central-1.aws.neon.tech dbname=devws_dev user=neondb_owner sslmode=verify-full connect_timeout=10' -c 'SELECT 1'
+```
+
+Recheck the stable deployment's health as `devws_app_runtime`. Resume manual deploy eligibility only after the secret replacement and the session checks pass. Keep ingest and the receiver disabled.
 
 ### Vercel adapter (Implemented locally)
 
