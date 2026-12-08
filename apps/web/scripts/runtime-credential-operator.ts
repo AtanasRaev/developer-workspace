@@ -313,14 +313,14 @@ export function credentialNeonApi(token: string, send: typeof fetch = fetch, tim
         AbortSignal.timeout(timeout),
       );
       const row = object(endpoint);
+      // Neon deprecated pooler_enabled. The fresh pooled login checks availability.
       if (
         row.id !== neonEndpoint ||
         row.project_id !== neonProject ||
         row.branch_id !== neonBranch ||
         row.host !== directHost ||
         row.type !== "read_write" ||
-        row.disabled !== false ||
-        row.pooler_enabled !== true
+        row.disabled !== false
       ) {
         throw new Error("invalid_neon_endpoint");
       }

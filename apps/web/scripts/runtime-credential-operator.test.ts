@@ -268,7 +268,7 @@ test("accepts a complete metadata page and refuses hidden or later settings", as
   assert.equal(await isPasswordless(), true);
 });
 
-test("updates only the fixed setting, after real SCRAM authentication", async (context) => {
+test("deprecated pooler metadata does not block the fixed update after fresh authentication", async (context) => {
   const privileges = `SELECT r.*,
     has_table_privilege(r.oid, 'public."GitHubPullRequestMerge"', 'SELECT') AS read_merge_facts,
     has_schema_privilege(r.oid, 'public', 'CREATE') AS schema_create,
@@ -294,6 +294,7 @@ test("updates only the fixed setting, after real SCRAM authentication", async (c
   const destination = fake({
     beforeList: () => (written ? settingsList({ ...settings, updatedAt: 2 }) : undefined),
     async patch(value) {
+      assert.equal(freshLogins, 4);
       const url = new URL(value);
       assert.equal(url.username, runtime);
       assert.equal(url.hostname, "127.0.0.1");
@@ -316,7 +317,10 @@ test("updates only the fixed setting, after real SCRAM authentication", async (c
       return Response.json({ key: "DATABASE_URL", type: "sensitive", value: "" });
     },
   });
-  const neon = fakeNeon({ operation: { status: "finished" } });
+  const neon = fakeNeon({
+    endpoint: { pooler_enabled: false, pooler_mode: "transaction" },
+    operation: { status: "finished" },
+  });
   assert.equal(await run(destination, undefined, [], neon), "both_confirmed");
   assert.equal(authenticated, true);
   assert.equal(freshLogins, 4);
@@ -567,26 +571,36 @@ test("a failed new login after commit makes no Vercel write", async () => {
   assert.equal(destination.patches(), 0);
 });
 
-test("Neon preflight rejects different branch metadata before confirmation or writes", async () => {
-  const destination = fake();
-  const neon = fakeNeon({ endpoint: { branch_id: "br-other" } });
-  let confirmed = false;
-  assert.equal(
-    await run(
-      destination,
-      async () => {
-        confirmed = true;
-        return credentialConfirmation;
-      },
-      [],
-      neon,
-    ),
-    "neon_preflight_failed",
-  );
-  assert.equal(confirmed, false);
-  assert.equal(await isPasswordless(), true);
-  assert.equal(neon.resets(), 0);
-  assert.equal(destination.patches(), 0);
+test("Neon preflight rejects mismatched or disabled endpoints before confirmation or writes", async () => {
+  for (const endpoint of [
+    { id: "ep-other" },
+    { project_id: "other-project" },
+    { branch_id: "br-other" },
+    { host: "ep-other.c-10.eu-central-1.aws.neon.tech" },
+    { type: "read_only" },
+    { disabled: true },
+    { disabled: undefined },
+  ]) {
+    const destination = fake();
+    const neon = fakeNeon({ endpoint });
+    let confirmed = false;
+    assert.equal(
+      await run(
+        destination,
+        async () => {
+          confirmed = true;
+          return credentialConfirmation;
+        },
+        [],
+        neon,
+      ),
+      "neon_preflight_failed",
+    );
+    assert.equal(confirmed, false);
+    assert.equal(await isPasswordless(), true);
+    assert.equal(neon.resets(), 0);
+    assert.equal(destination.patches(), 0);
+  }
 });
 
 test("Neon reset failure or an uncertain response needs recovery and leaves Vercel unchanged", async () => {
