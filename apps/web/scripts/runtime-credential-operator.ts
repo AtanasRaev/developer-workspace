@@ -527,12 +527,8 @@ export function credentialVercelApi(
   };
 }
 
-// The receiver starts with neither setting. Never upsert a setting or decrypt its value.
-export function receiverCredentialVercelApi(
-  token: string,
-  send: typeof fetch = fetch,
-  timeout = 8_000,
-) {
+// Never upsert a receiver setting or decrypt its value.
+function receiverVercelSettings(token: string, send: typeof fetch = fetch, timeout = 8_000) {
   const input = { projectId: receiverProjectId, teamId: developmentTeamId, token };
   const request = vercelRequest(input, send, timeout);
   const path = `/v10/projects/${receiverProjectId}/env`;
@@ -556,7 +552,7 @@ export function receiverCredentialVercelApi(
     }
   }
 
-  async function preflight() {
+  async function preflightProject() {
     const project = await assertVercelProject(request, input, receiverProject, receiverDomain);
     if (
       project.rootDirectory !== "apps/github-webhook" ||
@@ -567,10 +563,6 @@ export function receiverCredentialVercelApi(
     ) {
       throw new Error("invalid_vercel_project");
     }
-    const rows = await list();
-    assertSetting(rows, receiverDatabaseHost);
-    assertSetting(rows, receiverDatabaseUrl);
-    return null;
   }
 
   async function create(key: string, value: string) {
@@ -589,6 +581,27 @@ export function receiverCredentialVercelApi(
     return saved;
   }
 
+  return { preflightProject, list, assertSetting, create };
+}
+
+export function receiverCredentialVercelApi(
+  token: string,
+  send: typeof fetch = fetch,
+  timeout = 8_000,
+) {
+  const { preflightProject, list, assertSetting, create } = receiverVercelSettings(
+    token,
+    send,
+    timeout,
+  );
+  async function preflight() {
+    await preflightProject();
+    const rows = await list();
+    assertSetting(rows, receiverDatabaseHost);
+    assertSetting(rows, receiverDatabaseUrl);
+    return null;
+  }
+
   return {
     preflight,
     setting: preflight,
@@ -604,6 +617,21 @@ export function receiverCredentialVercelApi(
       assertSetting(confirmed, receiverDatabaseHost, host);
       assertSetting(confirmed, receiverDatabaseUrl, databaseUrl);
       if (databaseUrl.id === host.id) throw new Error("unconfirmed_vercel_update");
+    },
+  };
+}
+
+export function receiverSigningSecretVercelApi(token: string, send: typeof fetch = fetch) {
+  const { preflightProject, list, assertSetting, create } = receiverVercelSettings(token, send);
+  const key = "GITHUB_WEBHOOK_SECRET";
+  return {
+    async preflight() {
+      await preflightProject();
+      assertSetting(await list(), key);
+    },
+    async createAndConfirm(secret: string) {
+      const saved = await create(key, secret);
+      assertSetting(await list(), key, saved);
     },
   };
 }
