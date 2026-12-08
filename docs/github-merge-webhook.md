@@ -405,7 +405,7 @@ The standalone build puts the traced dependencies in the function package for lo
 
 The receiver credential operator uses the reviewed runtime bootstrap and reset procedure. It pins the Neon development project, branch, direct endpoint, database, and existing `devws_webhook_receiver` role. It pins team `nasko5`, project `prj_PFye0ouMFGqxmAXt92xNMMLiztcF` (`devws-webhook-development`), its stable domain, and the Production target. It checks that Git is disconnected and that neither database setting exists. The database preflight requires the installed ingest function with receiver execution disabled and no application table grants.
 
-Run the command below only after the owner approves the temporary-password risk and confirms an immediate recovery path. Hold concurrent deployments, credential writes, grant changes, and receiver setting edits. From `apps/web` in the exact reviewed checkout, run on Node 24:
+Run the command below only after the owner approves the temporary-password risk and confirms an immediate recovery path. Hold concurrent deployments, credential writes, grant changes, and receiver setting edits. From `apps/web` in the exact reviewed checkout, run on Node.js 24:
 
 ```sh
 node --disable-sigusr1 scripts/runtime-credential-operator.ts --receiver
@@ -441,3 +441,15 @@ The tool intentionally displays the secret only on the private controlling termi
 - `write_unconfirmed`: The write may have succeeded. The tool did not display the secret. Hold deployment and activation. Check only the setting metadata and wait for any pending operation. An existing setting does not recover the secret. If the setting exists, request separate approval to remove that exact unused setting before a new staging attempt. If the outcome is still uncertain, stop.
 - `handoff_unconfirmed`: Vercel confirmed the setting, but the owner may not have received the secret. If the owner securely retained the complete value, confirm that privately without sending it. If the value was lost or exposed, hold deployment and activation and request separate recovery approval for that exact setting. The tool does not repeat the write, show the value again, or generate a replacement.
 - If the terminal closes without a result, treat the write as uncertain until the metadata and the owner receipt are reconciled. Vercel Sensitive values cannot be read back. Do not attempt recovery from a deployment bundle.
+
+##### Signing-secret staging handoff (Implemented)
+
+The owner ran the tool at `da22fad07e4e55e382b305f27294284daa41b31b` and reported `webhook_signing_secret: staged_and_received`. The owner holds the secret privately. Two earlier invocations used the host's default Node.js 26 and stopped with `operator_stopped_check_state` before the token prompt or a write. The successful invocation used `mise exec node@24 -- node`. Check the Node.js version before running either credential operator or the signing-secret staging tool. If the default is different, use the installed Node.js 24 toolchain explicitly.
+
+A read-only metadata check confirmed exactly one `GITHUB_WEBHOOK_SECRET` setting on `nasko5/devws-webhook-development`. It is Production Sensitive. The unsigned POST on the stable receiver URL still returned HTTP 503 with `Cache-Control: no-store` and `{"outcome":"temporarily_unavailable"}`.
+
+The owner approved one fresh receiver-only deployment with the staged settings. A clean checkout of `da22fad07e4e55e382b305f27294284daa41b31b` deployed from the receiver root with Node.js 24 and `vercel@65.16.0`. Vercel confirmed READY deployment [`dpl_AMMZJ7nW8HpfGTXcNDKXX2siUexS`](https://vercel.com/nasko5/devws-webhook-development/AMMZJ7nW8HpfGTXcNDKXX2siUexS) at that exact SHA. It assigned `devws-webhook-development.vercel.app` and generated `devws-webhook-development-exnrzttob-nasko5.vercel.app`. Git remains disconnected and there are no deploy hooks.
+
+An unsigned JSON POST to the stable receiver URL returned HTTP 401 with `Cache-Control: no-store` and `{"outcome":"invalid_signature"}`. This check shows that the deployed receiver rejects unsigned input. Database connectivity and ingest latency are still unverified. Receiver EXECUTE and GitHub delivery remain disabled.
+
+Request separate approval for one signed ping from the owner's private terminal. The receiver must return HTTP 200 with `{"outcome":"ping"}` without calling ingest. This check can confirm that the owner holds the deployed signing secret. It does not require the receiver EXECUTE grant or a GitHub App change. The grant remains a separate step. The current `enable` command requires fresh direct runtime authentication.
