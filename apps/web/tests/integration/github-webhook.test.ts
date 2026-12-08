@@ -34,6 +34,18 @@ beforeAll(async () => {
   }
   const { connection } = await connectToTestDatabase();
   try {
+    // PUBLIC can execute a new routine by default. Provisioning must fail before
+    // committing role changes when it encounters any unreviewed callable routine.
+    await connection.query(
+      "CREATE FUNCTION public.unexpected_webhook_test() RETURNS integer LANGUAGE sql AS 'SELECT 1'",
+    );
+    try {
+      await expect(
+        webhookRoleOperation(connection, identity.database, "provision"),
+      ).rejects.toThrow("unsafe_callable_routines");
+    } finally {
+      await connection.query("DROP FUNCTION public.unexpected_webhook_test()");
+    }
     await webhookRoleOperation(connection, identity.database, "provision");
     await webhookRoleOperation(connection, identity.database, "provision");
     // Install must remove direct default grants as well as the normal PUBLIC default.
@@ -527,8 +539,17 @@ it("keeps the ingest routine private and uses a fixed search path", async () => 
 });
 
 it("separates the actual runtime and receiver connections from the ingest owner", async () => {
-  const { workspaceId } = await connectedProject();
+  const { workspaceId, projectId } = await connectedProject();
   await bindWorkspace(workspaceId);
+  await db.projectTimer.create({
+    data: {
+      workspaceId,
+      projectId,
+      revision: 1,
+      runningSince: mergedAt,
+      lastTransitionAt: mergedAt,
+    },
+  });
   const target = databaseIdentity(process.env.TEST_DATABASE_URL!);
   const { connection: operator } = await connectToTestDatabase();
   const runtime = new Client(poolConfig(runtimeUrl));
@@ -546,17 +567,67 @@ it("separates the actual runtime and receiver connections from the ingest owner"
     for (const client of [runtime, receiver]) {
       await denied(client, "SET ROLE devws_webhook_owner");
       await denied(client, `SET ROLE "${target.user.replaceAll('"', '""')}"`);
+      await denied(client, "CREATE SCHEMA webhook_shadow");
       await denied(client, "CREATE TABLE public.webhook_shadow (id integer)");
-      await denied(client, "CREATE TEMP TABLE webhook_shadow (id integer)");
+      await client.query('CREATE TEMP TABLE "ProjectTimer" ("workspaceId" uuid, "projectId" uuid)');
       await denied(client, 'SELECT * FROM public."GitHubWebhookDelivery"');
       await denied(client, 'SELECT * FROM public."GitHubWebhookBinding"');
     }
+    const checkOverlap = `SELECT public.time_entry_overlaps_project_timer($1, $2, $3) AS overlaps`;
+    const overlapArgs = [workspaceId, mergedAt, differentMergeTime];
+    expect((await runtime.query(checkOverlap, overlapArgs)).rows).toEqual([{ overlaps: true }]);
+    await expect(receiver.query(checkOverlap, overlapArgs)).rejects.toMatchObject({
+      code: "42501",
+    });
+    await expect(
+      runtime.query('UPDATE public."Project" SET "archivedAt" = CURRENT_TIMESTAMP WHERE id = $1', [
+        projectId,
+      ]),
+    ).rejects.toMatchObject({ code: "23514", constraint: "Project_unfinished_timer" });
+    const insertTime = `INSERT INTO public."TimeEntry"
+      (id, "workspaceId", "projectId", "creationKey", "startsAt", "endsAt", billable, "updatedAt")
+      VALUES ($1, $2, $3, $1, $4, $5, true, CURRENT_TIMESTAMP)`;
+    await expect(
+      runtime.query(insertTime, [
+        randomUUID(),
+        workspaceId,
+        projectId,
+        mergedAt,
+        differentMergeTime,
+      ]),
+    ).rejects.toMatchObject({ code: "23514", constraint: "TimeEntry_project_timer_overlap" });
+    await runtime.query('CREATE TEMP TABLE "TimeEntry" (LIKE public."TimeEntry")');
+    await runtime.query(
+      'CREATE TEMP TABLE "TimeEntryPriceSegment" (LIKE public."TimeEntryPriceSegment")',
+    );
+    await expect(
+      runtime.query(insertTime, [
+        randomUUID(),
+        workspaceId,
+        projectId,
+        new Date(mergedAt.getTime() - 1_000),
+        mergedAt,
+      ]),
+    ).rejects.toMatchObject({ code: "23514", constraint: "TimeEntry_price_coverage" });
     await denied(runtime, `SELECT ${routine}(NULL,NULL,NULL,NULL,NULL,NULL,NULL)`);
     await denied(runtime, 'INSERT INTO public."GitHubPullRequestMerge" DEFAULT VALUES');
     await runtime.query('SELECT "mergedAt" FROM public."GitHubPullRequestMerge"');
     await denied(receiver, 'SELECT * FROM public."Project"');
     await denied(receiver, 'SELECT * FROM public."GitHubPullRequestMerge"');
     expect(await webhookRoleOperation(operator, target.database, "check")).toBe(true);
+    const {
+      rows: [publicGrants],
+    } = await operator.query(`
+      SELECT EXISTS (
+        SELECT FROM pg_database d
+        CROSS JOIN LATERAL aclexplode(coalesce(d.datacl, acldefault('d', d.datdba))) g
+        WHERE d.datname = current_database() AND g.grantee = 0 AND g.privilege_type = 'TEMPORARY'
+      ) AS "temporary", EXISTS (
+        SELECT FROM pg_namespace n CROSS JOIN LATERAL aclexplode(n.nspacl) g
+        WHERE n.nspname = 'public' AND g.grantee = 0 AND g.privilege_type = 'USAGE'
+      ) AS "usage"
+    `);
+    expect(publicGrants).toEqual({ temporary: true, usage: true });
     for (const [permission, table, role] of [
       ["SELECT", "User", "devws_webhook_owner"],
       ['SELECT ("email")', "User", "devws_webhook_owner"],
@@ -598,10 +669,6 @@ it("separates the actual runtime and receiver connections from the ingest owner"
     expect(await webhookRoleOperation(operator, target.database, "check")).toBe(false);
     await expect(call(randomUUID())).rejects.toMatchObject({ code: "42501" });
     await webhookRoleOperation(operator, target.database, "enable");
-    // Give this synthetic caller a temporary schema to test the fixed paths in the function body.
-    await operator.query(
-      `GRANT TEMPORARY ON DATABASE "${target.database.replaceAll('"', '""')}" TO devws_webhook_receiver`,
-    );
     await receiver.query('CREATE TEMP TABLE "ProjectGitHubRepository" (wrong_column integer)');
     await receiver.query("SET search_path = pg_temp, public, pg_catalog");
     const id = randomUUID();
@@ -611,13 +678,7 @@ it("separates the actual runtime and receiver connections from the ingest owner"
   } finally {
     await receiver.end();
     await runtime.end();
-    try {
-      await operator.query(
-        `REVOKE TEMPORARY ON DATABASE "${target.database.replaceAll('"', '""')}" FROM devws_webhook_receiver`,
-      );
-    } finally {
-      await operator.end();
-    }
+    await operator.end();
   }
   expect(await db.gitHubPullRequestMerge.count()).toBe(1);
 });

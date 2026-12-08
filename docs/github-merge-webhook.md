@@ -24,7 +24,9 @@ Use three separate login identities. Keep the existing database owner for migrat
 
 The installer grants the app the table operations it needs. It grants the app read access to merge facts. It gives the app no access to the binding or delivery receipts. The function owner receives column privileges for its queries and inserts. PostgreSQL also requires an update privilege on at least one column of each table it locks. The installer removes the owner’s temporary schema create privilege after it installs the function.
 
-The installer removes ambient `PUBLIC` access to the application schema and schema creation and temporary table privileges in the target database. Check for other database clients before running the installer. Give approved clients their required access explicitly. Use a database dedicated to this app. The preflight stops if the dedicated roles have another role membership or effective schema creation privileges.
+Provisioning preserves existing `PUBLIC` grants in the application database, including `USAGE` on schema `public` and database `TEMPORARY`. It does not change `neon_service` or any other existing client role. Schema usage permits name lookup. Access to an application table or routine also requires a grant on that object. The receiver has no application table grants. The runtime has only the required application grants. The preflight rejects unexpected table access, callable application routines, role membership, database or schema `CREATE` privileges, and unexpected permanent object ownership.
+
+The login roles can create objects in their own temporary schemas when the database grants `TEMPORARY`. Those objects can use storage during the session. Catalog visibility and normal PostgreSQL built-in routines, including the large-object API, also remain available. These capabilities do not grant access to application tables. Provisioning sets the search path of the four existing timer and billing routines to `pg_catalog, public, pg_temp` to prevent temporary tables from shadowing application tables. It checks the exact routine signatures, owner, invoker mode, and fixed path. The existing timer overlap routine still requires the caller's own table access. The ingest function uses only `pg_catalog, pg_temp` and qualified application tables.
 
 ## Operator procedure (Implemented locally)
 
@@ -36,7 +38,7 @@ The installer removes ambient `PUBLIC` access to the application schema and sche
    pnpm --filter @devws/web exec node scripts/webhook-db-roles.ts provision --test
    ```
 
-   `provision` creates missing roles without passwords. It checks the attributes of existing roles and grants the required app table access. It does not install the function.
+   `provision` creates missing roles without passwords. It checks the attributes of existing roles, sets the four application routine paths, and grants the required app table access. These changes occur in one transaction. If a check fails, the transaction rolls back. The command stops if the ingest schema already exists. It does not install the function.
 
 4. In a private `psql` session, use `\password devws_app_runtime` and `\password devws_webhook_receiver`. Use a different secret for each login. Do not put passwords in a command, SQL file, repository file, or diagnostic log.
 5. Start the app with the new runtime login. Verify health, readiness, sign-in, and representative app operations. Set the verified runtime connection in `DEVWS_TEST_RUNTIME_DATABASE_URL`. Install the function and run the read-only preflight.
@@ -58,7 +60,9 @@ Integration role tests require a disposable loopback cluster and an operator tha
 
 Hosted provisioning needs approval. First verify the database endpoint and inventory its roles and clients. Verify that the existing migration login has the required operator privileges. Use `DIRECT_URL` and `--development` for the reviewed development target. Use `DATABASE_URL` for the candidate app runtime connection during `check` and `enable`. Keep the direct migration connection separate. On a managed service, create limited roles with SQL. A dashboard-created administrator role has too many privileges for runtime or receiver use.
 
-Apply the data-only migration and run `provision`. Move the application to the new runtime login first. Verify the active runtime identity and app operations. Stop or retire any app instance that still uses the migration login and remove its access to that credential. Then install the function and run the read-only preflight. Keep receiver execution disabled until these checks pass. If required privileges are unavailable, stop before activation.
+Apply the data-only migration before you run `provision`. Before hosted provisioning, record the application database and schema grants, the four current routine paths, and the role inventory. Confirm the operator owns the database and application routines. Confirm the scope of the dedicated roles and verify that no existing client loses access. After provisioning, compare the grants and confirm the ingest schema is absent. If the command fails, check that the transaction left the recorded grants and paths unchanged before requesting any corrective action. After a successful commit, restoring prior routine paths requires separate approval. Keep the fixed paths while the limited roles can use temporary objects and have app access.
+
+Move the application to the new runtime login first. Verify the active runtime identity and app operations. Stop or retire any app instance that still uses the migration login and remove its access to that credential. Then install the function and run the read-only preflight. Keep receiver execution disabled until these checks pass. If required privileges are unavailable, stop before activation.
 
 ## Hosted ingress and recovery (Planned)
 

@@ -7,6 +7,13 @@ const runtime = "devws_app_runtime";
 const owner = "devws_webhook_owner";
 const receiver = "devws_webhook_receiver";
 const routine = "devws_webhook.github_webhook_ingest(uuid,text,text,text,text,bigint,timestamptz)";
+const appRoutines = [
+  "public.guard_project_archive_with_timer()",
+  "public.time_entry_overlaps_project_timer(uuid,timestamptz,timestamptz)",
+  "public.guard_time_entry_with_timer()",
+  "public.guard_time_entry_price_coverage()",
+];
+const appSearchPath = "pg_catalog, public, pg_temp";
 const appTables = {
   Account: "SELECT, INSERT, UPDATE, DELETE",
   CompletedTimerSession: "SELECT, INSERT",
@@ -110,6 +117,12 @@ async function grantTables(db: Client, role: string, grants: Grant[]) {
 }
 
 async function provisionWebhookRoles(db: Client, database: string) {
+  if (
+    (await db.query("SELECT to_regnamespace('devws_webhook') IS NOT NULL AS installed")).rows[0]
+      ?.installed
+  ) {
+    throw new RoleError("ingest_schema_already_present");
+  }
   // The trusted operator explicitly invokes this command. No migration creates roles.
   for (const [name, access] of [
     [runtime, "LOGIN"],
@@ -135,14 +148,19 @@ async function provisionWebhookRoles(db: Client, database: string) {
   if (!rows[0]?.can_set) {
     await db.query(`GRANT ${owner} TO CURRENT_USER WITH INHERIT FALSE, SET TRUE`);
   }
-  // Prepare the app identity before the operator installs an executable ingest function.
-  await db.query(`REVOKE CREATE, TEMPORARY ON DATABASE ${identifier(database)} FROM PUBLIC;
-    GRANT CONNECT ON DATABASE ${identifier(database)} TO ${runtime}, ${receiver};
-    REVOKE ALL ON SCHEMA public FROM PUBLIC;
+  // Preserve ambient grants. Refuse persistent DDL privileges instead of revoking them
+  // from existing clients. Place the session's temporary schema after the app schema.
+  await checkRoleBoundaries(db);
+  for (const signature of appRoutines) {
+    await db.query(`ALTER FUNCTION ${signature} SET search_path = ${appSearchPath}`);
+  }
+  await db.query(`GRANT CONNECT ON DATABASE ${identifier(database)} TO ${runtime}, ${receiver};
     GRANT USAGE ON SCHEMA public TO ${runtime}`);
   await grantTables(db, runtime, runtimeGrants);
   await checkTableGrants(db, runtime, runtimeGrants);
-  await checkRoleBoundaries(db);
+  await checkTableGrants(db, receiver, []);
+  await checkTableGrants(db, owner, []);
+  await checkCallableRoutines(db);
 }
 
 async function assertOperator(db: Client, target: string) {
@@ -232,16 +250,21 @@ async function checkRoleBoundaries(db: Client) {
       AND NOT EXISTS (
         SELECT FROM pg_namespace n CROSS JOIN pg_roles r
         WHERE r.rolname IN ('${runtime}', '${receiver}', '${owner}')
+          AND n.nspname !~ '^pg_(toast_)?temp_[0-9]+$'
           AND has_schema_privilege(r.oid, n.oid, 'CREATE')
       )
       AND NOT EXISTS (
         SELECT FROM pg_roles r WHERE r.rolname IN ('${runtime}', '${receiver}', '${owner}')
-          AND has_database_privilege(r.oid, current_database(), 'CREATE, TEMPORARY')
+          AND has_database_privilege(r.oid, current_database(), 'CREATE')
       )
       AND NOT EXISTS (
         SELECT FROM pg_shdepend d JOIN pg_roles r ON r.oid = d.refobjid
         WHERE d.refclassid = 'pg_authid'::regclass AND d.deptype = 'o' AND d.classid <> 'pg_default_acl'::regclass
           AND d.dbid IN (0, (SELECT oid FROM pg_database WHERE datname = current_database()))
+          AND CASE WHEN d.dbid = 0 THEN true ELSE
+            coalesce((pg_identify_object(d.classid, d.objid, d.objsubid)).schema, '')
+              !~ '^pg_(toast_)?temp_[0-9]+$'
+          END
           AND (r.rolname IN ('${runtime}', '${receiver}')
             OR (r.rolname = '${owner}' AND NOT EXISTS (
               SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
@@ -255,17 +278,54 @@ async function checkRoleBoundaries(db: Client) {
   if (!rows[0]?.safe) throw new RoleError("unexpected_role_ownership_or_ddl");
 }
 
+async function checkCallableRoutines(db: Client) {
+  const { rows } = await db.query<{ safe: boolean }>(
+    `
+    SELECT (
+      SELECT count(*) = cardinality($1::text[]) AND bool_and(
+        pg_get_userbyid(p.proowner) = current_user AND NOT p.prosecdef
+        AND coalesce($2 = ANY(p.proconfig), false)
+      )
+      FROM pg_proc p WHERE p.oid = ANY($1::regprocedure[])
+    ) AND NOT EXISTS (
+      SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+      CROSS JOIN pg_roles r
+      WHERE r.rolname IN ('${runtime}', '${receiver}', '${owner}')
+        AND n.nspname !~ '^pg_(toast_)?temp_[0-9]+$'
+        AND (
+          (n.nspname !~ '^pg_' AND n.nspname <> 'information_schema')
+          OR p.prosecdef OR EXISTS (
+            SELECT FROM pg_depend d
+            WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e'
+          )
+        )
+        AND p.oid NOT IN (
+          'pg_catalog.plpgsql_call_handler()'::regprocedure,
+          'pg_catalog.plpgsql_inline_handler(internal)'::regprocedure,
+          'pg_catalog.plpgsql_validator(oid)'::regprocedure
+        )
+        AND p.oid <> ALL($1::regprocedure[])
+        AND p.oid IS DISTINCT FROM to_regprocedure('${routine}')::oid
+        AND has_schema_privilege(r.oid, n.oid, 'USAGE')
+        AND has_function_privilege(r.oid, p.oid, 'EXECUTE')
+    ) AS safe
+  `,
+    [appRoutines, `search_path=${appSearchPath}`],
+  );
+  if (!rows[0]?.safe) throw new RoleError("unsafe_callable_routines");
+}
+
 async function checkWebhook(db: Client, enabled?: boolean) {
   await requireRoles(db);
   await checkTableGrants(db, runtime, runtimeGrants);
   await checkTableGrants(db, owner, ownerGrants);
   await checkTableGrants(db, receiver, []);
   await checkRoleBoundaries(db);
+  await checkCallableRoutines(db);
   const { rows } = await db.query<{ safe: boolean; enabled: boolean }>(`
     SELECT pg_get_userbyid(p.proowner) = '${owner}' AND p.prosecdef
       AND 'search_path=pg_catalog, pg_temp' = ANY(p.proconfig)
       AND NOT has_function_privilege('${runtime}', p.oid, 'EXECUTE')
-      AND NOT has_schema_privilege('${receiver}', 'public', 'USAGE')
       AND has_schema_privilege('${receiver}', 'devws_webhook', 'USAGE')
       AND has_schema_privilege('${runtime}', 'public', 'USAGE')
       AND has_database_privilege('${runtime}', current_database(), 'CONNECT')
@@ -273,12 +333,6 @@ async function checkWebhook(db: Client, enabled?: boolean) {
       AND EXISTS (
         SELECT FROM pg_namespace n WHERE n.oid = p.pronamespace
           AND pg_get_userbyid(n.nspowner) = current_user
-      )
-      AND NOT EXISTS (
-        SELECT FROM pg_proc f JOIN pg_namespace n ON n.oid = f.pronamespace
-        WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' AND f.oid <> p.oid
-          AND has_schema_privilege('${receiver}', n.oid, 'USAGE')
-          AND has_function_privilege('${receiver}', f.oid, 'EXECUTE')
       )
       AND NOT EXISTS (
         SELECT FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
