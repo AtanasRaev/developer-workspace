@@ -124,8 +124,23 @@ function fake(options: Fake = {}) {
   };
 }
 
-function run(destination: ReturnType<typeof fake>, confirm = async () => credentialConfirmation) {
-  return provisionRuntimeCredentialForTest(port, directUrl, destination.api, confirm);
+type Diagnostic = Parameters<
+  NonNullable<Parameters<typeof provisionRuntimeCredentialForTest>[5]>
+>[0];
+
+function run(
+  destination: ReturnType<typeof fake>,
+  confirm = async () => credentialConfirmation,
+  diagnostics: Diagnostic[] = [],
+) {
+  return provisionRuntimeCredentialForTest(
+    port,
+    directUrl,
+    destination.api,
+    confirm,
+    undefined,
+    (event) => diagnostics.push(event),
+  );
 }
 
 async function isPasswordless() {
@@ -272,10 +287,12 @@ for (const failure of ["permission denied", "statement timeout"] as const) {
     ) => Promise<unknown>;
     let verifier: string | undefined;
     let clientError: unknown;
+    let commitAttempted = false;
     context.mock.method(
       Client.prototype,
       "query",
       async function (this: Client, sql: string, values?: unknown[]) {
+        if (sql === "COMMIT") commitAttempted = true;
         if (sql.startsWith("SELECT set_config('devws_credential.verifier'")) {
           verifier = String(values?.[0]);
         }
@@ -296,6 +313,7 @@ for (const failure of ["permission denied", "statement timeout"] as const) {
           return await query.call(this, sql, values);
         } catch (error) {
           clientError = error;
+          await assert.rejects(query.call(this, "SELECT 1"), { code: "25P02" });
           throw error;
         } finally {
           await query.call(
@@ -307,16 +325,20 @@ for (const failure of ["permission denied", "statement timeout"] as const) {
     );
 
     const destination = fake();
-    const diagnostic = await run(destination);
-    assert.equal(diagnostic, "postgres_update_not_committed");
+    const diagnostics: Diagnostic[] = [];
+    assert.equal(await run(destination, undefined, diagnostics), "postgres_update_not_committed");
+    assert.deepEqual(diagnostics, [
+      { stage: "install_verifier", outcome: "P0001", commitTag: "none" },
+    ]);
     assert.equal(destination.patches(), 0);
+    assert.equal(commitAttempted, false);
     assert.equal(await isPasswordless(), true);
     assert.ok(verifier?.startsWith("SCRAM-SHA-256$"));
 
     const log = (await readFile(logPath)).subarray(logStart).toString();
     assert.equal(log.includes("statement: DO $verify$"), true);
     const clientFields = JSON.stringify(clientError, Object.getOwnPropertyNames(clientError));
-    const visible = `${log}\n${clientFields}\n${diagnostic}`;
+    const visible = `${log}\n${clientFields}\n${JSON.stringify(diagnostics)}`;
     for (const secret of [
       passwordBytes.toString("base64url"),
       operatorSecret,
@@ -332,6 +354,104 @@ for (const failure of ["permission denied", "statement timeout"] as const) {
     );
   });
 }
+
+const commitTestQuery = Client.prototype.query as (
+  this: Client,
+  sql: string | { text: string; query_timeout: number },
+  values?: unknown[],
+) => Promise<{ command: string }>;
+
+test("COMMIT returning ROLLBACK stops before pooled authentication", async (context) => {
+  const query = commitTestQuery;
+  let command: string | undefined;
+  let pooled = false;
+  context.mock.method(
+    Client.prototype,
+    "query",
+    async function (this: Client, sql: string, values?: unknown[]) {
+      if (sql.includes("session_user = 'devws_app_runtime'")) pooled = true;
+      if (sql !== "COMMIT") return query.call(this, sql, values);
+      // Simulate arriving at COMMIT with a statement error already swallowed.
+      await assert.rejects(query.call(this, "SELECT 1 / 0"), { code: "22012" });
+      const result = await query.call(this, sql);
+      command = result.command;
+      return result;
+    },
+  );
+  const destination = fake();
+  const diagnostics: Diagnostic[] = [];
+  const status = await run(destination, undefined, diagnostics);
+  assert.equal(command, "ROLLBACK");
+  assert.equal(pooled, false);
+  assert.equal(await isPasswordless(), true);
+  assert.equal(destination.patches(), 0);
+  assert.equal(status, "postgres_update_not_committed");
+  assert.deepEqual(diagnostics, [
+    { stage: "commit", outcome: "unexpected_command", commitTag: "ROLLBACK" },
+  ]);
+});
+
+test("a client timeout during COMMIT keeps Vercel untouched", async (context) => {
+  await admin.query(`
+    CREATE TABLE public.commit_timeout (id int);
+    CREATE FUNCTION public.commit_delay() RETURNS trigger LANGUAGE plpgsql
+      AS $$ BEGIN PERFORM pg_catalog.pg_sleep(0.6); RETURN NEW; END $$;
+    CREATE CONSTRAINT TRIGGER commit_delay AFTER INSERT ON public.commit_timeout
+      DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.commit_delay();
+    GRANT INSERT ON public.commit_timeout TO neondb_owner;
+  `);
+  const query = commitTestQuery;
+  context.mock.method(
+    Client.prototype,
+    "query",
+    async function (this: Client, sql: string, values?: unknown[]) {
+      if (sql === "COMMIT") {
+        await query.call(this, "INSERT INTO public.commit_timeout VALUES (1)");
+        return query.call(this, { text: sql, query_timeout: 150 });
+      }
+      return query.call(this, sql, values);
+    },
+  );
+  const destination = fake();
+  const diagnostics: Diagnostic[] = [];
+  try {
+    assert.equal(await run(destination, undefined, diagnostics), "postgres_commit_unconfirmed");
+    assert.deepEqual(diagnostics, [
+      { stage: "commit", outcome: "client_query_timeout", commitTag: "none" },
+    ]);
+    assert.equal(destination.patches(), 0);
+  } finally {
+    // The client can return while the server is still committing. Wait for the
+    // synthetic operator connection to release its lock before resetting the role.
+    await admin.query("SELECT pg_advisory_lock(126428, 601142)");
+    await admin.query("SELECT pg_advisory_unlock(126428, 601142)");
+  }
+});
+
+test("a lost COMMIT acknowledgment is uncertain even when the password persists", async (context) => {
+  const query = commitTestQuery;
+  let committed = false;
+  context.mock.method(
+    Client.prototype,
+    "query",
+    async function (this: Client, sql: string, values?: unknown[]) {
+      const result = await query.call(this, sql, values);
+      if (sql !== "COMMIT") return result;
+      committed = result.command === "COMMIT";
+      throw Object.assign(new Error(operatorSecret), { code: "ECONNRESET", detail: token });
+    },
+  );
+  const destination = fake();
+  const diagnostics: Diagnostic[] = [];
+  assert.equal(await run(destination, undefined, diagnostics), "postgres_commit_unconfirmed");
+  assert.equal(committed, true);
+  assert.deepEqual(diagnostics, [
+    { stage: "commit", outcome: "connection_closed", commitTag: "none" },
+  ]);
+  assert.equal(await isPasswordless(), false);
+  assert.equal(destination.patches(), 0);
+  assert.equal(await run(destination), "database_preflight_failed");
+});
 
 test("a failed new login after commit makes no Vercel write", async () => {
   await admin.query(`ALTER ROLE ${runtime} VALID UNTIL '2000-01-01'`);

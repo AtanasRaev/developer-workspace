@@ -2,7 +2,7 @@ import { createHash, createHmac, pbkdf2Sync, randomBytes } from "node:crypto";
 import { Writable } from "node:stream";
 import { createInterface } from "node:readline/promises";
 import { pathToFileURL } from "node:url";
-import { Client } from "pg";
+import { Client, DatabaseError } from "pg";
 
 const runtime = "devws_app_runtime";
 const operator = "neondb_owner";
@@ -379,15 +379,52 @@ type Status =
   | "vercel_update_unconfirmed"
   | "both_confirmed";
 
+type DatabaseStage = "install_verifier" | "commit";
+type CommitTag = "ROLLBACK" | "unexpected" | "none";
+type DatabaseDiagnostic = (event: {
+  stage: DatabaseStage;
+  outcome: ReturnType<typeof databaseFailure> | "unexpected_command";
+  commitTag: CommitTag;
+}) => void;
+
+function databaseFailure(error: unknown) {
+  if (error instanceof DatabaseError) {
+    switch (error.code) {
+      case "08003":
+      case "08006":
+      case "25P02":
+      case "40001":
+      case "40P01":
+      case "55P03":
+      case "57014":
+      case "57P01":
+      case "P0001":
+        return error.code;
+    }
+  } else if (error instanceof Error) {
+    if (error.message === "Query read timeout") return "client_query_timeout";
+    if (
+      error.message === "Connection terminated unexpectedly" ||
+      error.message === "Connection terminated" ||
+      ("code" in error && (error.code === "ECONNRESET" || error.code === "EPIPE"))
+    ) {
+      return "connection_closed";
+    }
+  }
+  return "unknown";
+}
+
 async function provision(
   target: Targets,
   directUrl: string,
   vercel: VercelApi,
   confirm: () => Promise<string>,
   signal?: AbortSignal,
+  diagnose?: DatabaseDiagnostic,
 ): Promise<Status> {
   let db: Client | undefined;
   let status: Status = "database_preflight_failed";
+  let stage: DatabaseStage | undefined;
   try {
     db = connection(target, target.directHost, operator, operatorPassword(directUrl, target));
     await db.connect();
@@ -417,10 +454,18 @@ async function provision(
     if (signal?.aborted) return "cancelled";
     status = "postgres_update_not_committed";
     const password = randomBytes(32).toString("base64url");
+    stage = "install_verifier";
     await installVerifier(db, scramVerifier(password));
     if (signal?.aborted) return status;
+    stage = "commit";
     status = "postgres_commit_unconfirmed";
-    await db.query("COMMIT");
+    const result = await db.query("COMMIT");
+    if (result.command !== "COMMIT") {
+      const commitTag = result.command === "ROLLBACK" ? "ROLLBACK" : "unexpected";
+      diagnose?.({ stage, outcome: "unexpected_command", commitTag });
+      return commitTag === "ROLLBACK" ? "postgres_update_not_committed" : status;
+    }
+    stage = undefined;
     status = "postgres_committed_vercel_not_sent";
     await confirmPooledLogin(target, password);
     const latest = await vercel.setting();
@@ -434,9 +479,9 @@ async function provision(
     status = "vercel_update_unconfirmed";
     await vercel.replace(previous, url.toString());
     return "both_confirmed";
-  } catch {
-    // All reports are fixed statuses. Provider responses, SQL errors, and
-    // input values must not escape this boundary.
+  } catch (error) {
+    if (stage) diagnose?.({ stage, outcome: databaseFailure(error), commitTag: "none" });
+    // Provider responses, raw SQL errors, and input values cannot escape this boundary.
     return status;
   } finally {
     if (db) await closeDatabase(db);
@@ -451,6 +496,7 @@ export function provisionRuntimeCredentialForTest(
   vercel: VercelApi,
   confirm: () => Promise<string>,
   signal?: AbortSignal,
+  diagnose?: DatabaseDiagnostic,
 ) {
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error("invalid_test_port");
   return provision(
@@ -465,6 +511,7 @@ export function provisionRuntimeCredentialForTest(
     vercel,
     confirm,
     signal,
+    diagnose,
   );
 }
 
@@ -526,6 +573,10 @@ async function main() {
             credentialConfirmation,
         ),
       cancelled.signal,
+      ({ stage, outcome, commitTag }) =>
+        process.stderr.write(
+          `runtime_credential_database: stage=${stage} outcome=${outcome} commit_tag=${commitTag}\n`,
+        ),
     );
     process.stderr.write(`runtime_credential: ${status}\n`);
     process.exitCode = status === "both_confirmed" ? 0 : 1;
