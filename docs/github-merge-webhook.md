@@ -349,6 +349,12 @@ COMMIT;
 
 Read back the singleton row and compare all stored fields with the approved values. Check that the migration ledger is unchanged and that receiver execution is still disabled. Stop on any difference. If the binding commit is uncertain, inspect the row without writing. Leave the installed function disabled and retain saved data during recovery.
 
+##### Development maintenance record (Implemented)
+
+On 2026-12-08 the relay reported that the approved `neondb` transaction removed PUBLIC CONNECT with no new grants. Its checks preserved CONNECT for `neondb_owner`, `neon_service`, and `cloud_admin` and denied it for the runtime and receiver roles. The owner reported successful catalog-mode ingest installation at `8376fbd954d0039ad07fc8f88bb53ffe7cb4fce0`. The relay reported a successful insert of the approved singleton binding. The owner then reported `webhook_db_roles: check complete (receiver execution disabled)`. The signed-in readiness request returned HTTP 200 before each evidence read.
+
+The relay confirmed the final read-back in the Neon SQL Editor on development `devws_dev` as `neondb_owner`. The `neondb` CONNECT ACL contained only `neondb_owner` and `neon_superuser`. Effective CONNECT remained available to `neondb_owner`, `neon_service`, and `cloud_admin`. The runtime and receiver roles could not connect to `neondb`. The ingest function was owned by `devws_webhook_owner` and had SECURITY DEFINER, `search_path=pg_catalog, pg_temp`, and `lock_timeout=2s`. PUBLIC, the runtime, and the receiver could not execute it. The exact singleton row matched the approved binding above. The ledger had 14 records and zero incomplete migrations. Its digest matched `cd480f56b0a8ca0f5c5eb168c86373f6842caa40ea1116c9bb0e0a6b726dcd74`. The receiver login remained passwordless. This record attributes the checks to the owner and relay.
+
 ### Vercel adapter (Implemented locally)
 
 Use a separate receiver-only Vercel project. Set its root directory to `apps/github-webhook`. Use the default Node.js function builder and Node.js 24 as specified in `package.json`. Enable system environment variables for the receiver project. The entry point is `POST /api/github/webhook`. The receiver project can accept public HTTPS requests. Keep Deployment Protection on the existing browser project.
@@ -356,3 +362,47 @@ Use a separate receiver-only Vercel project. Set its root directory to `apps/git
 Set `GITHUB_WEBHOOK_DATABASE_HOST` to the independently verified direct Neon endpoint hostname. Use the receiver login for `GITHUB_WEBHOOK_DATABASE_URL`. Its target must match that hostname on port 5432, use database `devws_dev`, and specify only `sslmode=verify-full`. The adapter verifies the database certificate and hostname. It rejects a pooler hostname, an alternate role, and URL parameters that change the connection. Set `GITHUB_WEBHOOK_SECRET` as a separate sensitive secret. Set these values only in the receiver project's Production environment. The adapter does not use a browser credential, an App private key, or a Vercel automation bypass credential. The loopback receiver still accepts only its guarded test database configuration.
 
 The function streams and verifies the raw body before JSON parsing. Its body deadline is 2.5 seconds and its function limit is 8 seconds. The direct database pool is small and uses fixed connection, lock, statement, and query timeouts. Confirm hosted runtime support, endpoint reachability, certificate verification, and the cold and warm response times before you activate GitHub delivery. Hosted latency is unverified.
+
+##### Receiver project handoff (Planned)
+
+The owner approved this exact request.
+
+> Approve creating one free receiver-only Hobby project in `nasko5` and manually deploying exact SHA `8376fbd954d0039ad07fc8f88bb53ffe7cb4fce0` from root `apps/github-webhook`. Use Framework Other, the default pnpm workspace install and Node.js 24 function builder, system environment variables enabled, and the committed 8-second limit. Leave Git disconnected and deploy hooks absent. Verify READY and the fixed failure response to an unsigned `POST /api/github/webhook` on the assigned HTTPS domain. Stop if a paid feature is required. This approval excludes credential writes, receiver EXECUTE, GitHub webhook activation, and changes to browser protection.
+
+The owner released the pause. The pinned CLI created `nasko5/devws-webhook-development` (`prj_PFye0ouMFGqxmAXt92xNMMLiztcF`) on Hobby with Git disconnected and no deploy hooks. It deployed only files tracked at the approved SHA. Vercel reported READY for `dpl_CfbS4Fj1kHSgfBFxdbaeMceaLntX` and assigned `devws-webhook-development.vercel.app`. The build used the workspace lockfile and pnpm 10.34.9. The unsigned POST returned HTTP 500 `FUNCTION_INVOCATION_FAILED` instead of the expected fixed HTTP 503. The runtime log reported `ERR_MODULE_NOT_FOUND` for `src/vercel.ts`. The build also logged TypeScript errors on the Fetch `Request` properties. The first verification stopped at this failure. Both secrets remain absent and receiver execution and GitHub delivery remain disabled.
+
+##### Receiver package check (Implemented locally)
+
+The default Node.js function builder emitted JavaScript but kept the relative `.ts` imports. The package now tells TypeScript to rewrite those imports. Its TypeScript configuration includes the Fetch declarations. The receiver has an empty `public` directory so that the Other framework preset does not publish receiver source files as static assets.
+
+Run the package check with Node.js 24 and `vercel@65.16.0`. Use a temporary checkout with no private files. From the repository root, create a local-only `.vercel/project.json` with dummy project and team IDs and these settings. Create an empty `.vercel/.env.production.local`. Do not use a linked project or pull its settings.
+
+```json
+{
+  "projectId": "prj_local_webhook_package",
+  "orgId": "team_local_webhook_package",
+  "projectName": "webhook-package",
+  "settings": {
+    "framework": null,
+    "nodeVersion": "24.x",
+    "rootDirectory": "apps/github-webhook",
+    "sourceFilesOutsideRootDirectory": true,
+    "buildCommand": null,
+    "installCommand": null,
+    "outputDirectory": null,
+    "devCommand": null
+  }
+}
+```
+
+```sh
+pnpm --silent dlx vercel@65.16.0 build --prod --standalone
+env -i PATH="$PATH" VERCEL=1 VERCEL_ENV=production \
+  node apps/github-webhook/scripts/check-vercel-artifact.mjs .vercel/output
+```
+
+The standalone build puts the traced dependencies in the function package for local invocation. The check loads the entry point named in the function metadata. It calls that entry point with an unsigned POST and no receiver configuration. The expected result is HTTP 503 with `Cache-Control: no-store` and `{"outcome":"temporarily_unavailable"}`. The check also verifies that the output has no static source files.
+
+Before any credential write, build and review a small operator for the receiver project. Use private prompts for operator authentication. Pin the Neon development project, branch, endpoint, database, and existing receiver role. Pin the Vercel team, new project ID, and Production target. Reuse the reviewed runtime operator's Neon bootstrap and API reset pattern only after separate approval of its temporary-password telemetry risk for this role. Confirm fresh direct TLS authentication with the replacement and rejection of the temporary password. Write the direct receiver URL in memory to the Vercel Secret `GITHUB_WEBHOOK_DATABASE_URL`. Set `GITHUB_WEBHOOK_DATABASE_HOST` to `ep-holy-grass-bhq8xvrq.c-10.eu-central-1.aws.neon.tech`. Hold on uncertain writes and reconcile destination state before any retry.
+
+Plan signing-secret provisioning for the later delivery approval. Generate a random secret in memory and send the same value to the new project's Production Secret `GITHUB_WEBHOOK_SECRET` and the GitHub App webhook configuration. GitHub's REST update for this configuration requires an App JWT. The operator must receive authorization privately and verify that it can stage the configuration and preserve the disabled state before using it. If that path is unavailable, stop and record the blocker. Keep the App key out of the receiver. Keep all credential values out of chat, arguments, files, and logs. A fresh receiver deployment is necessary after the settings change. Receiver EXECUTE and GitHub activation each require separate approval.

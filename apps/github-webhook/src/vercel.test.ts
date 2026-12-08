@@ -42,6 +42,11 @@ function post(data: string, headers = signed(data)) {
   return new Request(endpoint, { method: "POST", headers, body: data });
 }
 
+function postStream(body: ReadableStream<Uint8Array>, headers: Headers) {
+  const init: RequestInit & { duplex: "half" } = { method: "POST", headers, body, duplex: "half" };
+  return new Request(endpoint, init);
+}
+
 function handler(ingest: Ingest, timeout?: number) {
   return createVercelWebhookHandler(() => ({ secret, ingest }), timeout);
 }
@@ -93,12 +98,7 @@ test("Vercel verifies original bytes before parsing, never ingests malformed req
       controller.close();
     },
   });
-  const request = new Request(endpoint, {
-    method: "POST",
-    headers: signed(ping, "ping"),
-    body: stream,
-    duplex: "half",
-  });
+  const request = postStream(stream, signed(ping, "ping"));
   await check(await fetch(request), 200, "ping");
   assert.equal(seen.size, 1);
   const failed = handler(async () => {
@@ -123,12 +123,7 @@ test("Vercel bounds streamed bodies even with absent or false length and cancels
         canceled = true;
       },
     });
-    const request = new Request(endpoint, {
-      method: "POST",
-      headers,
-      body: stream,
-      duplex: "half",
-    });
+    const request = postStream(stream, headers);
     await check(await fetch(request), 413, "body_too_large");
     assert.equal(canceled, true);
   }
@@ -143,12 +138,7 @@ test("Vercel bounds streamed bodies even with absent or false length and cancels
       controller.error(new Error(credential));
     },
   });
-  const bad = new Request(endpoint, {
-    method: "POST",
-    headers: signed(body),
-    body: broken,
-    duplex: "half",
-  });
+  const bad = postStream(broken, signed(body));
   await check(await fetch(bad), 400, "invalid_payload");
 
   let canceled = false;
@@ -158,12 +148,7 @@ test("Vercel bounds streamed bodies even with absent or false length and cancels
       return new Promise<void>(() => {});
     },
   });
-  const request = new Request(endpoint, {
-    method: "POST",
-    headers: signed(body),
-    body: stall,
-    duplex: "half",
-  });
+  const request = postStream(stall, signed(body));
   const timed = handler(async () => assert.fail("unexpected_ingest"), 30);
   await check(await timed(request), 408, "body_timeout");
   assert.equal(canceled, true);
