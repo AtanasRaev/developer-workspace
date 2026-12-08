@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import crypto, { randomBytes } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { after, before, beforeEach, test } from "node:test";
 import { Client } from "pg";
 import {
@@ -58,6 +60,7 @@ before(async () => {
   await admin.connect();
   await admin.query(`
     GRANT SELECT ON pg_catalog.pg_authid TO ${operator};
+    GRANT SET ON PARAMETER log_statement TO ${operator};
     GRANT ${runtime} TO ${operator} WITH ADMIN TRUE, INHERIT FALSE, SET FALSE;
     CREATE TABLE public."GitHubPullRequestMerge" (id int);
     GRANT SELECT ON public."GitHubPullRequestMerge" TO ${runtime};
@@ -247,6 +250,88 @@ test("a PostgreSQL logging mismatch stops before confirmation or mutation", asyn
     await admin.query(`ALTER ROLE ${operator} RESET log_statement`);
   }
 });
+
+for (const failure of ["permission denied", "statement timeout"] as const) {
+  test(`nested ALTER ROLE ${failure} does not expose credentials`, async (context) => {
+    const passwordBytes = randomBytes(32);
+    const generate = randomBytes;
+    context.mock.method(crypto, "randomBytes", (size: number) =>
+      size === passwordBytes.length ? passwordBytes : generate(size),
+    );
+    syncBuiltinESMExports();
+    context.after(() => {
+      context.mock.restoreAll();
+      syncBuiltinESMExports();
+    });
+    const logPath = `${socket}/server.log`;
+    const logStart = (await readFile(logPath)).length;
+    const query = Client.prototype.query as (
+      this: Client,
+      sql: string,
+      values?: unknown[],
+    ) => Promise<unknown>;
+    let verifier: string | undefined;
+    let clientError: unknown;
+    context.mock.method(
+      Client.prototype,
+      "query",
+      async function (this: Client, sql: string, values?: unknown[]) {
+        if (sql.startsWith("SELECT set_config('devws_credential.verifier'")) {
+          verifier = String(values?.[0]);
+        }
+        if (!sql.startsWith("DO $verify$")) return query.call(this, sql, values);
+
+        // Enable statement logging only after the actual operator's quiet preflight.
+        await query.call(this, "SET LOCAL log_statement = 'all'");
+        if (failure === "permission denied") {
+          await query.call(admin, `ALTER ROLE ${runtime} SUPERUSER`);
+        } else {
+          await query.call(admin, "BEGIN; LOCK TABLE pg_catalog.pg_authid IN SHARE MODE");
+          await query.call(
+            this,
+            "SET LOCAL lock_timeout = 0; SET LOCAL statement_timeout = '150ms'",
+          );
+        }
+        try {
+          return await query.call(this, sql, values);
+        } catch (error) {
+          clientError = error;
+          throw error;
+        } finally {
+          await query.call(
+            admin,
+            failure === "permission denied" ? `ALTER ROLE ${runtime} NOSUPERUSER` : "ROLLBACK",
+          );
+        }
+      },
+    );
+
+    const destination = fake();
+    const diagnostic = await run(destination);
+    assert.equal(diagnostic, "postgres_update_not_committed");
+    assert.equal(destination.patches(), 0);
+    assert.equal(await isPasswordless(), true);
+    assert.ok(verifier?.startsWith("SCRAM-SHA-256$"));
+
+    const log = (await readFile(logPath)).subarray(logStart).toString();
+    assert.equal(log.includes("statement: DO $verify$"), true);
+    const clientFields = JSON.stringify(clientError, Object.getOwnPropertyNames(clientError));
+    const visible = `${log}\n${clientFields}\n${diagnostic}`;
+    for (const secret of [
+      passwordBytes.toString("base64url"),
+      operatorSecret,
+      token,
+      ...verifier!.split(/[$:]/).slice(2),
+    ]) {
+      assert.equal(visible.includes(secret), false, "A diagnostic contained credential material");
+    }
+    assert.equal(log.includes("ERROR:  runtime password update failed"), true);
+    assert.equal(
+      (clientError as Error | undefined)?.message === "runtime password update failed",
+      true,
+    );
+  });
+}
 
 test("a failed new login after commit makes no Vercel write", async () => {
   await admin.query(`ALTER ROLE ${runtime} VALID UNTIL '2000-01-01'`);
