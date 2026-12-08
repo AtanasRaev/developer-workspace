@@ -1,6 +1,7 @@
-import { createHash, createHmac, pbkdf2Sync, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { Writable } from "node:stream";
 import { createInterface } from "node:readline/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { Client, DatabaseError } from "pg";
 
@@ -9,8 +10,13 @@ const operator = "neondb_owner";
 const projectName = "devws-development";
 const teamSlug = "nasko5";
 const domain = "project-hxr8y.vercel.app";
-export const credentialConfirmation = "prepare devws_dev DATABASE_URL without deployment";
-const firstPasswordUnavailable = "neon_first_password_path_unavailable";
+const neonProject = "mute-firefly-76322409";
+const neonBranch = "br-solitary-credit-bhzv9v4p";
+const neonEndpoint = "ep-holy-grass-bhq8xvrq";
+const directHost = `${neonEndpoint}.c-10.eu-central-1.aws.neon.tech`;
+const developmentTeamId = "team_5wbl3L8VpvgQMWGvKs3MLN33";
+const developmentProjectId = "prj_AJUBIwf8LZd5XLwUHhiX4gTAbj9F";
+export const credentialConfirmation = "accept temporary password exposure on devws_dev";
 
 type Targets = {
   directHost: string;
@@ -20,11 +26,8 @@ type Targets = {
   tls: boolean;
 };
 
-function developmentTargets(host: string): Targets {
-  if (
-    !/^ep-[a-z0-9-]+\.(?:[a-z0-9-]+\.)+neon\.tech$/.test(host) ||
-    host.slice(0, host.indexOf(".")).endsWith("-pooler")
-  ) {
+function developmentTargets(host: string, teamId: string, projectId: string): Targets {
+  if (host !== directHost || teamId !== developmentTeamId || projectId !== developmentProjectId) {
     throw new Error("invalid_target");
   }
   return {
@@ -94,21 +97,6 @@ async function closeDatabase(db: Client) {
   }
 }
 
-// RFC 7677, with ASCII-only generated passwords. PostgreSQL receives the verifier only.
-function scramVerifier(password: string) {
-  const salt = randomBytes(16);
-  const salted = pbkdf2Sync(password, salt, 4096, 32, "sha256");
-  try {
-    const clientKey = createHmac("sha256", salted).update("Client Key").digest();
-    const stored = createHash("sha256").update(clientKey).digest("base64");
-    clientKey.fill(0);
-    const server = createHmac("sha256", salted).update("Server Key").digest("base64");
-    return `SCRAM-SHA-256$4096:${salt.toString("base64")}$${stored}:${server}`;
-  } finally {
-    salted.fill(0);
-  }
-}
-
 async function assertDatabase(db: Client, target: Targets) {
   const { rows } = await db.query<{ safe: boolean }>(
     `SELECT current_database() = $1 AND session_user = $2 AND current_user = $2
@@ -134,9 +122,7 @@ async function assertDatabase(db: Client, target: Targets) {
   if (rows[0]?.safe !== true) throw new Error("database_preflight_failed");
 }
 
-// Do not pass even a verifier when statement logging, nested logging or bind
-// parameter diagnostics can expose it. The hosted operator must also confirm
-// any provider instrumentation outside PostgreSQL's observable settings.
+// Avoid avoidable PostgreSQL logging. This check cannot exclude provider telemetry.
 async function assertQuietDatabase(db: Client) {
   const { rows } = await db.query<{ safe: boolean }>(`
     SELECT current_setting('log_statement') = 'none'
@@ -157,23 +143,23 @@ async function assertQuietDatabase(db: Client) {
   if (rows[0]?.safe !== true) throw new Error("database_logging_preflight_failed");
 }
 
-async function installVerifier(db: Client, verifier: string) {
-  // A fixed query receives the value via an extended-protocol bind. The inner
-  // utility statement is excluded from error context by the exception handler.
-  await db.query("SELECT set_config('devws_credential.verifier', $1, true) IS NOT NULL", [
-    verifier,
+async function installTemporaryPassword(db: Client, password: string) {
+  // Neon requires plaintext for the first password. Bind it outside the utility
+  // statement and exclude the nested statement from ordinary error context.
+  await db.query("SELECT set_config('devws_credential.temporary', $1, true) IS NOT NULL", [
+    password,
   ]);
-  await db.query(`DO $verify$
+  await db.query(`DO $first_password$
     BEGIN
-      EXECUTE format('ALTER ROLE ${runtime} PASSWORD %L', current_setting('devws_credential.verifier'));
+      EXECUTE format('ALTER ROLE ${runtime} PASSWORD %L', current_setting('devws_credential.temporary'));
     EXCEPTION WHEN query_canceled OR OTHERS THEN
       RAISE EXCEPTION 'runtime password update failed';
-    END $verify$`);
-  await db.query("SET LOCAL devws_credential.verifier = ''");
+    END $first_password$`);
+  await db.query("SET LOCAL devws_credential.temporary = ''");
 }
 
-async function confirmPooledLogin(target: Targets, password: string) {
-  const db = connection(target, target.pooledHost, runtime, password);
+async function confirmLogin(target: Targets, host: string, password: string) {
+  const db = connection(target, host, runtime, password);
   try {
     await db.connect();
     const { rows } = await db.query<{ safe: boolean }>(
@@ -187,6 +173,19 @@ async function confirmPooledLogin(target: Targets, password: string) {
   } finally {
     await closeDatabase(db);
   }
+}
+
+async function confirmPasswordRejected(target: Targets, host: string, password: string) {
+  const db = connection(target, host, runtime, password);
+  try {
+    await db.connect();
+  } catch (error) {
+    if (error instanceof DatabaseError && error.code === "28P01") return;
+    throw error;
+  } finally {
+    await closeDatabase(db);
+  }
+  throw new Error("temporary_password_still_accepted");
 }
 
 type Setting = { id: string; updatedAt: number };
@@ -250,7 +249,7 @@ function completeSettings(response: unknown): unknown[] {
 async function json(response: Response) {
   if (response.status !== 200 || !response.body) {
     await response.body?.cancel();
-    throw new Error("vercel_request_failed");
+    throw new Error("provider_request_failed");
   }
   const reader = response.body.getReader();
   const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -261,12 +260,104 @@ async function json(response: Response) {
       const { done, value } = await reader.read();
       if (done) return JSON.parse(contents + decoder.decode()) as unknown;
       size += value.byteLength;
-      if (size > 256 * 1024) throw new Error("vercel_response_too_large");
+      if (size > 256 * 1024) throw new Error("provider_response_too_large");
       contents += decoder.decode(value, { stream: true });
     }
   } finally {
     await reader.cancel();
   }
+}
+
+function object(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new Error("invalid_neon_response");
+  return value as Record<string, unknown>;
+}
+
+export function credentialNeonApi(token: string, send: typeof fetch = fetch, timeout = 8_000) {
+  if (!/^[A-Za-z0-9._-]{20,512}$/.test(token)) throw new Error("invalid_neon_key");
+  const projectPath = `https://console.neon.tech/api/v2/projects/${neonProject}`;
+
+  async function request(path: string, method: "GET" | "POST", deadline: AbortSignal) {
+    return object(
+      await json(
+        await send(projectPath + path, {
+          method,
+          headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+          redirect: "error",
+          signal: AbortSignal.any([deadline, AbortSignal.timeout(timeout)]),
+        }),
+      ),
+    );
+  }
+
+  function operation(value: unknown) {
+    const row = object(value);
+    if (
+      typeof row.id !== "string" ||
+      !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(row.id) ||
+      row.project_id !== neonProject ||
+      (row.branch_id !== undefined && row.branch_id !== neonBranch) ||
+      (row.endpoint_id !== undefined && row.endpoint_id !== neonEndpoint)
+    ) {
+      throw new Error("invalid_neon_operation");
+    }
+    return { id: row.id, status: row.status };
+  }
+
+  return {
+    async preflight() {
+      const { endpoint } = await request(
+        `/endpoints/${neonEndpoint}`,
+        "GET",
+        AbortSignal.timeout(timeout),
+      );
+      const row = object(endpoint);
+      if (
+        row.id !== neonEndpoint ||
+        row.project_id !== neonProject ||
+        row.branch_id !== neonBranch ||
+        row.host !== directHost ||
+        row.type !== "read_write" ||
+        row.disabled !== false ||
+        row.pooler_enabled !== true
+      ) {
+        throw new Error("invalid_neon_endpoint");
+      }
+    },
+    async reset() {
+      // One POST. Timeout or an invalid acknowledgment requires operator recovery.
+      const deadline = AbortSignal.timeout(60_000);
+      const { role, operations } = await request(
+        `/branches/${neonBranch}/roles/${runtime}/reset_password`,
+        "POST",
+        deadline,
+      );
+      const row = object(role);
+      const password = row.password;
+      if (
+        row.name !== runtime ||
+        row.branch_id !== neonBranch ||
+        typeof password !== "string" ||
+        !/^[!-~]{12,256}$/.test(password) ||
+        !Array.isArray(operations) ||
+        operations.length > 20
+      ) {
+        throw new Error("invalid_neon_reset");
+      }
+      for (const entry of operations) {
+        let current = operation(entry);
+        const { id } = current;
+        while (current.status === "scheduling" || current.status === "running") {
+          await delay(500, undefined, { signal: deadline });
+          current = operation((await request(`/operations/${id}`, "GET", deadline)).operation);
+          if (current.id !== id) throw new Error("invalid_neon_operation");
+        }
+        if (current.status !== "finished") throw new Error("unconfirmed_neon_operation");
+      }
+      return password;
+    },
+  };
 }
 
 type VercelInput = { projectId: string; teamId: string; token: string };
@@ -368,20 +459,23 @@ export function credentialVercelApi(
 }
 
 type VercelApi = ReturnType<typeof credentialVercelApi>;
+type NeonApi = ReturnType<typeof credentialNeonApi>;
 type Status =
   | "database_preflight_failed"
-  | typeof firstPasswordUnavailable
   | "database_logging_preflight_failed"
+  | "neon_preflight_failed"
   | "vercel_preflight_failed"
   | "vercel_setting_changed"
   | "cancelled"
   | "postgres_update_not_committed"
   | "postgres_commit_unconfirmed"
-  | "postgres_committed_vercel_not_sent"
+  | "neon_reset_unconfirmed_immediate_recovery"
+  | "neon_reset_authentication_unconfirmed_immediate_recovery"
+  | "neon_reset_verified_vercel_not_sent"
   | "vercel_update_unconfirmed"
   | "both_confirmed";
 
-type DatabaseStage = "install_verifier" | "commit";
+type DatabaseStage = "install_temporary_password" | "commit";
 type CommitTag = "ROLLBACK" | "unexpected" | "none";
 type DatabaseDiagnostic = (event: {
   stage: DatabaseStage;
@@ -420,6 +514,7 @@ async function provision(
   target: Targets,
   directUrl: string,
   vercel: VercelApi,
+  neon: NeonApi,
   confirm: () => Promise<string>,
   signal?: AbortSignal,
   diagnose?: DatabaseDiagnostic,
@@ -428,14 +523,12 @@ async function provision(
   let status: Status = "database_preflight_failed";
   let stage: DatabaseStage | undefined;
   try {
-    if (target.tls) return firstPasswordUnavailable;
     db = connection(target, target.directHost, operator, operatorPassword(directUrl, target));
     await db.connect();
-    // Keep the disposable verifier test path off Neon even with forwarding off.
-    const { rows } = await db.query<{ neon: boolean }>(
-      "SELECT pg_catalog.current_setting('neon.forward_ddl', true) IS NOT NULL AS neon",
+    const { rows } = await db.query<{ forwarding: string | null }>(
+      "SELECT pg_catalog.current_setting('neon.forward_ddl', true) AS forwarding",
     );
-    if (rows[0]?.neon !== false) return firstPasswordUnavailable;
+    if (rows[0]?.forwarding !== (target.tls ? "on" : null)) return status;
     await db.query("SET search_path = pg_catalog, pg_temp");
     const guard = await db.query<{ locked: boolean }>(
       "SELECT pg_try_advisory_lock(126428, 601142) AS locked",
@@ -444,6 +537,8 @@ async function provision(
     await assertDatabase(db, target);
     status = "database_logging_preflight_failed";
     await assertQuietDatabase(db);
+    status = "neon_preflight_failed";
+    await neon.preflight();
     status = "vercel_preflight_failed";
     const previous = await vercel.preflight();
     status = "cancelled";
@@ -461,9 +556,9 @@ async function provision(
 
     if (signal?.aborted) return "cancelled";
     status = "postgres_update_not_committed";
-    const password = randomBytes(32).toString("base64url");
-    stage = "install_verifier";
-    await installVerifier(db, scramVerifier(password));
+    const temporary = randomBytes(32).toString("base64url");
+    stage = "install_temporary_password";
+    await installTemporaryPassword(db, temporary);
     if (signal?.aborted) return status;
     stage = "commit";
     status = "postgres_commit_unconfirmed";
@@ -474,15 +569,26 @@ async function provision(
       return commitTag === "ROLLBACK" ? "postgres_update_not_committed" : status;
     }
     stage = undefined;
-    status = "postgres_committed_vercel_not_sent";
-    await confirmPooledLogin(target, password);
+    // Reset even if cancellation arrives after commit. The temporary password may
+    // be usable and visible in provider telemetry. Cancellation still blocks Vercel.
+    status = "neon_reset_unconfirmed_immediate_recovery";
+    const replacement = await neon.reset();
+    status = "neon_reset_authentication_unconfirmed_immediate_recovery";
+    if (replacement === temporary) return status;
+    for (const host of [target.directHost, target.pooledHost]) {
+      await confirmLogin(target, host, replacement);
+      await confirmPasswordRejected(target, host, temporary);
+    }
+
+    status = "neon_reset_verified_vercel_not_sent";
+    if (signal?.aborted) return status;
     const latest = await vercel.setting();
     if (latest.id !== previous.id || latest.updatedAt !== previous.updatedAt || signal?.aborted)
       return status;
 
     const url = new URL(`postgresql://${target.pooledHost}:${target.port}/${target.database}`);
     url.username = runtime;
-    url.password = password;
+    url.password = encodeURIComponent(replacement);
     if (target.tls) url.searchParams.set("sslmode", "verify-full");
     status = "vercel_update_unconfirmed";
     await vercel.replace(previous, url.toString());
@@ -502,6 +608,7 @@ export function provisionRuntimeCredentialForTest(
   port: number,
   directUrl: string,
   vercel: VercelApi,
+  neon: NeonApi,
   confirm: () => Promise<string>,
   signal?: AbortSignal,
   diagnose?: DatabaseDiagnostic,
@@ -517,6 +624,7 @@ export function provisionRuntimeCredentialForTest(
     },
     directUrl,
     vercel,
+    neon,
     confirm,
     signal,
     diagnose,
@@ -547,12 +655,7 @@ async function main() {
   ) {
     throw new Error("unsafe_invocation");
   }
-  const target = developmentTargets(host);
-  if (target.tls) {
-    process.stderr.write(`runtime_credential: ${firstPasswordUnavailable}\n`);
-    process.exitCode = 1;
-    return;
-  }
+  const target = developmentTargets(host, teamId, projectId);
   const muted = new Writable({
     write(_chunk, _encoding, callback) {
       callback();
@@ -575,14 +678,17 @@ async function main() {
 
   try {
     const directUrl = await ask("Enter the approved direct database URL in this hidden prompt.");
+    const neonToken = await ask("Enter the project-scoped Neon API key in this hidden prompt.");
     const token = await ask("Enter the authorized Vercel API token in this hidden prompt.");
     const status = await provision(
       target,
       directUrl,
       credentialVercelApi({ teamId, projectId, token }),
+      credentialNeonApi(neonToken),
       () =>
         ask(
-          "Hold deployments and project setting edits. To continue, type: " +
+          "The temporary password can appear in Neon telemetry and remain usable if reset fails. " +
+            "The reset can drop existing development connections. Hold deployments and credential or setting edits. To continue, type: " +
             credentialConfirmation,
         ),
       cancelled.signal,

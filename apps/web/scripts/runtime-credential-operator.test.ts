@@ -6,6 +6,7 @@ import { after, before, beforeEach, test } from "node:test";
 import { Client } from "pg";
 import {
   credentialConfirmation,
+  credentialNeonApi,
   credentialVercelApi,
   provisionRuntimeCredentialForTest,
 } from "./runtime-credential-operator.ts";
@@ -27,6 +28,12 @@ if (
 const operatorSecret = randomBytes(32).toString("base64url");
 const directUrl = `postgresql://${operator}:${operatorSecret}@127.0.0.1:${port}/${database}`;
 const token = randomBytes(32).toString("base64url");
+const neonKey = randomBytes(32).toString("base64url");
+const replacement = randomBytes(32).toString("base64url");
+const neonProject = "mute-firefly-76322409";
+const neonBranch = "br-solitary-credit-bhzv9v4p";
+const neonEndpoint = "ep-holy-grass-bhq8xvrq";
+const operationId = "1b26c9fe-bf52-4221-a21b-c5804b959423";
 const teamId = "team_SyntheticOperator";
 const projectId = "prj_SyntheticOperator";
 const settings = {
@@ -124,19 +131,78 @@ function fake(options: Fake = {}) {
   };
 }
 
+function fakeNeon(
+  options: {
+    endpoint?: Record<string, unknown>;
+    reset?: (signal: AbortSignal) => Promise<Response>;
+    operation?: Record<string, unknown>;
+    timeout?: number;
+  } = {},
+) {
+  let resets = 0;
+  let polls = 0;
+  const operation = { id: operationId, project_id: neonProject, branch_id: neonBranch };
+  const send: typeof fetch = async (input, init) => {
+    assert.equal(init?.redirect, "error");
+    assert.equal(new Headers(init?.headers).get("Authorization") === `Bearer ${neonKey}`, true);
+    assert.equal(init?.body, undefined);
+    const root = `https://console.neon.tech/api/v2/projects/${neonProject}`;
+    if (input === `${root}/endpoints/${neonEndpoint}`) {
+      assert.equal(init?.method, "GET");
+      return Response.json({
+        endpoint: {
+          id: neonEndpoint,
+          project_id: neonProject,
+          branch_id: neonBranch,
+          host: `${neonEndpoint}.c-10.eu-central-1.aws.neon.tech`,
+          type: "read_write",
+          disabled: false,
+          pooler_enabled: true,
+          ...options.endpoint,
+        },
+      });
+    }
+    if (input === `${root}/operations/${operationId}`) {
+      assert.equal(init?.method, "GET");
+      polls++;
+      return Response.json({
+        operation: { ...operation, status: "finished", ...options.operation },
+      });
+    }
+    assert.equal(input, `${root}/branches/${neonBranch}/roles/${runtime}/reset_password`);
+    assert.equal(init?.method, "POST");
+    resets++;
+    // The local API double uses a distinct connection to verify commit visibility.
+    assert.equal(await isPasswordless(), false);
+    if (options.reset) return options.reset(init!.signal!);
+    await admin.query(`ALTER ROLE ${runtime} PASSWORD '${replacement}'`);
+    return Response.json({
+      role: { name: runtime, branch_id: neonBranch, password: replacement },
+      operations: options.operation ? [{ ...operation, status: "running" }] : [],
+    });
+  };
+  return {
+    api: credentialNeonApi(neonKey, send, options.timeout),
+    resets: () => resets,
+    polls: () => polls,
+  };
+}
+
 type Diagnostic = Parameters<
-  NonNullable<Parameters<typeof provisionRuntimeCredentialForTest>[5]>
+  NonNullable<Parameters<typeof provisionRuntimeCredentialForTest>[6]>
 >[0];
 
 function run(
   destination: ReturnType<typeof fake>,
   confirm = async () => credentialConfirmation,
   diagnostics: Diagnostic[] = [],
+  neon = fakeNeon(),
 ) {
   return provisionRuntimeCredentialForTest(
     port,
     directUrl,
     destination.api,
+    neon.api,
     confirm,
     undefined,
     (event) => diagnostics.push(event),
@@ -203,14 +269,23 @@ test("accepts a complete metadata page and refuses hidden or later settings", as
 });
 
 test("updates only the fixed setting, after real SCRAM authentication", async (context) => {
+  const privileges = `SELECT r.*,
+    has_table_privilege(r.oid, 'public."GitHubPullRequestMerge"', 'SELECT') AS read_merge_facts,
+    has_schema_privilege(r.oid, 'public', 'CREATE') AS schema_create,
+    ARRAY(SELECT to_jsonb(m) FROM pg_auth_members m
+      WHERE m.roleid = r.oid OR m.member = r.oid ORDER BY m.oid) AS memberships
+    FROM pg_roles r WHERE rolname = '${runtime}'`;
+  // pg_roles masks the verifier. Compare attributes, memberships, and representative grants.
+  const before = (await admin.query(privileges)).rows;
   // Record the real driver's startup packet. PgBouncer can reject arbitrary parameters.
   const protocol = Client.prototype as unknown as { getStartupConf(): Record<string, string> };
   const startup = protocol.getStartupConf;
-  let pooledStartupAllowed = false;
+  let freshLogins = 0;
   context.mock.method(protocol, "getStartupConf", function (this: typeof protocol) {
     const packet = startup.call(this);
     if (packet.user === runtime && packet.application_name === "devws-runtime-credential") {
-      pooledStartupAllowed = !("statement_timeout" in packet || "lock_timeout" in packet);
+      assert.equal("statement_timeout" in packet || "lock_timeout" in packet, false);
+      freshLogins++;
     }
     return packet;
   });
@@ -224,8 +299,11 @@ test("updates only the fixed setting, after real SCRAM authentication", async (c
       assert.equal(url.hostname, "127.0.0.1");
       assert.equal(url.port, String(port));
       assert.equal(url.pathname, `/${database}`);
-      assert.equal(/^[A-Za-z0-9_-]{43}$/.test(url.password), true);
-      assert.equal(value.includes(operatorSecret) || value.includes(token), false);
+      assert.equal(url.password === replacement, true);
+      assert.equal(
+        [operatorSecret, token, neonKey].some((secret) => value.includes(secret)),
+        false,
+      );
       const client = new Client({ connectionString: value });
       try {
         await client.connect();
@@ -238,11 +316,15 @@ test("updates only the fixed setting, after real SCRAM authentication", async (c
       return Response.json({ key: "DATABASE_URL", type: "sensitive", value: "" });
     },
   });
-  assert.equal(await run(destination), "both_confirmed");
+  const neon = fakeNeon({ operation: { status: "finished" } });
+  assert.equal(await run(destination, undefined, [], neon), "both_confirmed");
   assert.equal(authenticated, true);
-  assert.equal(pooledStartupAllowed, true);
+  assert.equal(freshLogins, 4);
+  assert.equal(neon.resets(), 1);
+  assert.equal(neon.polls(), 1);
   assert.equal(destination.patches(), 1);
   assert.equal(await isPasswordless(), false);
+  assert.deepEqual((await admin.query(privileges)).rows, before);
   const old = new Client({ connectionString: directUrl });
   try {
     await old.connect();
@@ -266,7 +348,7 @@ test("a PostgreSQL logging mismatch stops before confirmation or mutation", asyn
   }
 });
 
-test("a Neon forwarding setting blocks the verifier path before confirmation", async () => {
+test("the disposable test path refuses a Neon forwarding setting", async () => {
   for (const forwarding of ["on", "off"]) {
     await admin.query(`ALTER ROLE ${operator} SET neon.forward_ddl = '${forwarding}'`);
     const destination = fake({
@@ -279,7 +361,7 @@ test("a Neon forwarding setting blocks the verifier path before confirmation", a
         async () => assert.fail("Unexpected confirmation"),
         diagnostics,
       );
-      assert.equal(status, "neon_first_password_path_unavailable");
+      assert.equal(status, "database_preflight_failed");
       assert.equal(await isPasswordless(), true);
       assert.equal(destination.patches(), 0);
       assert.deepEqual(diagnostics, []);
@@ -308,7 +390,7 @@ for (const failure of ["permission denied", "statement timeout"] as const) {
       sql: string,
       values?: unknown[],
     ) => Promise<unknown>;
-    let verifier: string | undefined;
+    let boundTemporary: string | undefined;
     let clientError: unknown;
     let commitAttempted = false;
     context.mock.method(
@@ -316,10 +398,10 @@ for (const failure of ["permission denied", "statement timeout"] as const) {
       "query",
       async function (this: Client, sql: string, values?: unknown[]) {
         if (sql === "COMMIT") commitAttempted = true;
-        if (sql.startsWith("SELECT set_config('devws_credential.verifier'")) {
-          verifier = String(values?.[0]);
+        if (sql.startsWith("SELECT set_config('devws_credential.temporary'")) {
+          boundTemporary = String(values?.[0]);
         }
-        if (!sql.startsWith("DO $verify$")) return query.call(this, sql, values);
+        if (!sql.startsWith("DO $first_password$")) return query.call(this, sql, values);
 
         // Enable statement logging only after the actual operator's quiet preflight.
         await query.call(this, "SET LOCAL log_statement = 'all'");
@@ -351,22 +433,23 @@ for (const failure of ["permission denied", "statement timeout"] as const) {
     const diagnostics: Diagnostic[] = [];
     assert.equal(await run(destination, undefined, diagnostics), "postgres_update_not_committed");
     assert.deepEqual(diagnostics, [
-      { stage: "install_verifier", outcome: "P0001", commitTag: "none" },
+      { stage: "install_temporary_password", outcome: "P0001", commitTag: "none" },
     ]);
     assert.equal(destination.patches(), 0);
     assert.equal(commitAttempted, false);
     assert.equal(await isPasswordless(), true);
-    assert.ok(verifier?.startsWith("SCRAM-SHA-256$"));
+    assert.equal(boundTemporary === passwordBytes.toString("base64url"), true);
 
     const log = (await readFile(logPath)).subarray(logStart).toString();
-    assert.equal(log.includes("statement: DO $verify$"), true);
+    assert.equal(log.includes("statement: DO $first_password$"), true);
     const clientFields = JSON.stringify(clientError, Object.getOwnPropertyNames(clientError));
     const visible = `${log}\n${clientFields}\n${JSON.stringify(diagnostics)}`;
     for (const secret of [
       passwordBytes.toString("base64url"),
       operatorSecret,
       token,
-      ...verifier!.split(/[$:]/).slice(2),
+      neonKey,
+      replacement,
     ]) {
       assert.equal(visible.includes(secret), false, "A diagnostic contained credential material");
     }
@@ -479,9 +562,128 @@ test("a lost COMMIT acknowledgment is uncertain even when the password persists"
 test("a failed new login after commit makes no Vercel write", async () => {
   await admin.query(`ALTER ROLE ${runtime} VALID UNTIL '2000-01-01'`);
   const destination = fake();
-  assert.equal(await run(destination), "postgres_committed_vercel_not_sent");
+  assert.equal(await run(destination), "neon_reset_authentication_unconfirmed_immediate_recovery");
   assert.equal(await isPasswordless(), false);
   assert.equal(destination.patches(), 0);
+});
+
+test("Neon preflight rejects different branch metadata before confirmation or writes", async () => {
+  const destination = fake();
+  const neon = fakeNeon({ endpoint: { branch_id: "br-other" } });
+  let confirmed = false;
+  assert.equal(
+    await run(
+      destination,
+      async () => {
+        confirmed = true;
+        return credentialConfirmation;
+      },
+      [],
+      neon,
+    ),
+    "neon_preflight_failed",
+  );
+  assert.equal(confirmed, false);
+  assert.equal(await isPasswordless(), true);
+  assert.equal(neon.resets(), 0);
+  assert.equal(destination.patches(), 0);
+});
+
+test("Neon reset failure or an uncertain response needs recovery and leaves Vercel unchanged", async () => {
+  for (const reset of [
+    async () => new Response(replacement, { status: 403 }),
+    async () =>
+      new Response(neonKey, { status: 307, headers: { Location: "https://example.com" } }),
+    async () =>
+      Response.json({
+        role: { name: "unrelated_role", branch_id: neonBranch, password: replacement },
+        operations: [],
+      }),
+    async () => {
+      // Simulate Neon accepting the change and losing the acknowledgment.
+      await admin.query(`ALTER ROLE ${runtime} PASSWORD '${replacement}'`);
+      throw new Error(replacement + neonKey);
+    },
+  ]) {
+    const destination = fake();
+    const neon = fakeNeon({ reset });
+    const diagnostics: Diagnostic[] = [];
+    assert.equal(
+      await run(destination, undefined, diagnostics, neon),
+      "neon_reset_unconfirmed_immediate_recovery",
+    );
+    assert.equal(await isPasswordless(), false);
+    assert.deepEqual(diagnostics, []);
+    assert.equal(neon.resets(), 1);
+    assert.equal(destination.patches(), 0);
+    assert.equal(await run(destination, undefined, [], neon), "database_preflight_failed");
+    assert.equal(neon.resets(), 1);
+    await admin.query(`ALTER ROLE ${runtime} PASSWORD NULL`);
+  }
+});
+
+test("failed or mismatched Neon operations stop without sending the replacement to Vercel", async () => {
+  for (const operation of [{ status: "failed" }, { id: "227ada5f-201b-4ce8-84c8-109e08db2f44" }]) {
+    const destination = fake();
+    const neon = fakeNeon({ operation });
+    assert.equal(
+      await run(destination, undefined, [], neon),
+      "neon_reset_unconfirmed_immediate_recovery",
+    );
+    assert.equal(neon.resets(), 1);
+    assert.equal(neon.polls(), 1);
+    assert.equal(destination.patches(), 0);
+    await admin.query(`ALTER ROLE ${runtime} PASSWORD NULL`);
+  }
+});
+
+test("Neon reset deadline stops without resending the request or changing Vercel", async () => {
+  const destination = fake();
+  const neon = fakeNeon({
+    timeout: 100,
+    reset: (signal) =>
+      new Promise<Response>((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(new Error(replacement + neonKey)), {
+          once: true,
+        });
+      }),
+  });
+  assert.equal(
+    await run(destination, undefined, [], neon),
+    "neon_reset_unconfirmed_immediate_recovery",
+  );
+  assert.equal(await isPasswordless(), false);
+  assert.equal(neon.resets(), 1);
+  assert.equal(destination.patches(), 0);
+});
+
+test("temporary authentication must fail explicitly on both connections", async (context) => {
+  const protocol = Client.prototype as unknown as {
+    connect(): Promise<void>;
+    getStartupConf(): Record<string, string>;
+  };
+  const connect = protocol.connect;
+  let runtimeConnections = 0;
+  let failure: "accepted" | "network" = "accepted";
+  context.mock.method(protocol, "connect", async function (this: typeof protocol) {
+    if (this.getStartupConf().user === runtime && ++runtimeConnections === 4) {
+      if (failure === "network") throw new Error(operatorSecret);
+      return;
+    }
+    return connect.call(this);
+  });
+  for (const simulated of ["accepted", "network"] as const) {
+    failure = simulated;
+    runtimeConnections = 0;
+    const destination = fake();
+    assert.equal(
+      await run(destination),
+      "neon_reset_authentication_unconfirmed_immediate_recovery",
+    );
+    assert.equal(runtimeConnections, 4);
+    assert.equal(destination.patches(), 0);
+    await admin.query(`ALTER ROLE ${runtime} PASSWORD NULL`);
+  }
 });
 
 test("a rejected, redirected, or malformed Vercel write never reports success", async () => {
@@ -527,7 +729,13 @@ test("preflight rejects oversized responses and a timeout without writing either
     100,
   );
   assert.equal(
-    await provisionRuntimeCredentialForTest(port, directUrl, preflightTimeout, async () => ""),
+    await provisionRuntimeCredentialForTest(
+      port,
+      directUrl,
+      preflightTimeout,
+      fakeNeon().api,
+      async () => "",
+    ),
     "vercel_preflight_failed",
   );
   assert.equal(await isPasswordless(), true);
@@ -545,23 +753,26 @@ test("an update acknowledgment without matching read-back remains unconfirmed", 
 
 test("a cancellation after PostgreSQL commits does not send the Vercel write", async () => {
   const cancellation = new AbortController();
-  const destination = fake({
-    beforeList: (count) => {
-      if (count === 3) cancellation.abort();
-      return undefined;
-    },
-  });
+  const destination = fake();
+  const neon = fakeNeon();
+  const reset = neon.api.reset;
+  neon.api.reset = () => {
+    cancellation.abort();
+    return reset();
+  };
   assert.equal(
     await provisionRuntimeCredentialForTest(
       port,
       directUrl,
       destination.api,
+      neon.api,
       async () => credentialConfirmation,
       cancellation.signal,
     ),
-    "postgres_committed_vercel_not_sent",
+    "neon_reset_verified_vercel_not_sent",
   );
   assert.equal(await isPasswordless(), false);
+  assert.equal(neon.resets(), 1);
   assert.equal(destination.patches(), 0);
 });
 
@@ -581,7 +792,7 @@ test("a peer that stays open after PostgreSQL shutdown cannot hold the operation
   });
   const destination = fake();
   assert.equal(await run(destination), "both_confirmed");
-  assert.equal(stalled.length, 2);
+  assert.equal(stalled.length, 5);
   assert.equal(
     stalled.every((stream) => stream.destroyed),
     true,
