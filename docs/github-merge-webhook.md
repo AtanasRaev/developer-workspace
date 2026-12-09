@@ -450,6 +450,68 @@ A read-only metadata check confirmed exactly one `GITHUB_WEBHOOK_SECRET` setting
 
 The owner approved one fresh receiver-only deployment with the staged settings. A clean checkout of `da22fad07e4e55e382b305f27294284daa41b31b` deployed from the receiver root with Node.js 24 and `vercel@65.16.0`. Vercel confirmed READY deployment [`dpl_AMMZJ7nW8HpfGTXcNDKXX2siUexS`](https://vercel.com/nasko5/devws-webhook-development/AMMZJ7nW8HpfGTXcNDKXX2siUexS) at that exact SHA. It assigned `devws-webhook-development.vercel.app` and generated `devws-webhook-development-exnrzttob-nasko5.vercel.app`. Git remains disconnected and there are no deploy hooks.
 
-An unsigned JSON POST to the stable receiver URL returned HTTP 401 with `Cache-Control: no-store` and `{"outcome":"invalid_signature"}`. This check shows that the deployed receiver rejects unsigned input. Database connectivity and ingest latency are still unverified. Receiver EXECUTE and GitHub delivery remain disabled.
+An unsigned JSON POST to the stable receiver URL returned HTTP 401 with `Cache-Control: no-store` and `{"outcome":"invalid_signature"}`. This check shows that the deployed receiver rejects unsigned input. Receiver EXECUTE and GitHub delivery were disabled at the time.
 
-Request separate approval for one signed ping from the owner's private terminal. The receiver must return HTTP 200 with `{"outcome":"ping"}` without calling ingest. This check can confirm that the owner holds the deployed signing secret. It does not require the receiver EXECUTE grant or a GitHub App change. The grant remains a separate step. The current `enable` command requires fresh direct runtime authentication.
+The owner sent a signed ping from a private terminal. An earlier attempt returned an invalid signature. After the owner re-entered the secret privately, the receiver returned HTTP 200 with `{"outcome":"ping"}`. This verifies that the owner and the deployed receiver use the same signing secret. The ping does not call ingest. Database connectivity and ingest latency remain unverified.
+
+##### Receiver execution maintenance (Implemented)
+
+The relay granted EXECUTE in the Neon SQL Editor on the development branch, in `devws_dev` as `neondb_owner`. The first attempt omitted `SET ROLE`, failed with SQLSTATE `42501`, and rolled back.
+
+The successful guarded DO block checked the exact `regprocedure`, its owner, SECURITY DEFINER, and zero non-owner grants. It used `SET LOCAL ROLE devws_webhook_owner`, granted EXECUTE on that function only to `devws_webhook_receiver`, then used `RESET ROLE`. It checked the result before commit. This sequence mirrors the grant in the reviewed `enable` command. The relay used the SQL Editor for this operation. The CLI's fresh direct runtime authentication was outside this procedure.
+
+The relay ran the catalog query below after the grant and reported one row. `target_ok`, `function_ok`, `receiver_execute`, `binding_ok`, and `ledger_ok` were true. `public_execute` and `runtime_execute` were false. `nonowner_grants` and `exact_receiver_grants` were both one. The receiver has no grant option. The query checks the exact binding and all 14 migration checksums. Keep GitHub delivery disabled until activation approval.
+
+```sql
+WITH f AS (
+  SELECT p.* FROM pg_catalog.pg_proc p
+  WHERE p.oid = pg_catalog.to_regprocedure(
+    'devws_webhook.github_webhook_ingest(uuid,text,text,text,text,bigint,timestamptz)')
+), acl AS (
+  SELECT a.grantee, a.privilege_type, a.is_grantable
+  FROM f CROSS JOIN LATERAL
+    pg_catalog.aclexplode(coalesce(f.proacl, pg_catalog.acldefault('f', f.proowner))) a
+  WHERE a.grantee <> f.proowner
+), ledger AS (
+  SELECT count(*) = 14
+    AND count(*) FILTER (WHERE finished_at IS NULL OR rolled_back_at IS NOT NULL) = 0
+    AND encode(sha256(convert_to(string_agg(migration_name || ':' || checksum, chr(10)
+      ORDER BY migration_name COLLATE "C"), 'UTF8')), 'hex') =
+      'cd480f56b0a8ca0f5c5eb168c86373f6842caa40ea1116c9bb0e0a6b726dcd74' AS matches
+  FROM public._prisma_migrations
+)
+SELECT current_database() = 'devws_dev' AND session_user = 'neondb_owner'
+    AND current_user = session_user AS target_ok,
+  pg_catalog.pg_get_userbyid(f.proowner) = 'devws_webhook_owner'
+    AND f.prosecdef
+    AND f.proconfig @> ARRAY['search_path=pg_catalog, pg_temp', 'lock_timeout=2s']
+    AS function_ok,
+  EXISTS (SELECT FROM acl WHERE grantee = 0 AND privilege_type = 'EXECUTE')
+    AS public_execute,
+  pg_catalog.has_function_privilege('devws_app_runtime', f.oid, 'EXECUTE')
+    AS runtime_execute,
+  pg_catalog.has_function_privilege('devws_webhook_receiver', f.oid, 'EXECUTE')
+    AS receiver_execute,
+  (SELECT count(*) FROM acl) AS nonowner_grants,
+  (SELECT count(*) FROM acl
+    WHERE grantee = ('devws_webhook_receiver'::regrole)::oid
+      AND privilege_type = 'EXECUTE' AND NOT is_grantable) AS exact_receiver_grants,
+  (SELECT count(*) = 1 AND count(*) FILTER (
+    WHERE b."singleton" AND b."workspaceId" = '01a23641-7be8-770a-91e4-0366d2f6e0ee'
+      AND b."installationId" = '189499271' AND b."repositoryId" = '1480392378'
+      AND b."accountId" = '174639792' AND b."binding" =
+        '4038843dfebff56d03ff150056e476bb90e686f9cf29c7c9d066d96d4820f785'
+      AND EXISTS (
+        SELECT FROM public."Workspace" w
+        JOIN public."WorkspaceMember" m
+          ON m."workspaceId" = w.id AND m."userId" = w."ownerId"
+        WHERE w.id = b."workspaceId" AND w.type = 'PERSONAL' AND m.role = 'OWNER'
+      )
+  ) = 1 FROM public."GitHubWebhookBinding" b) AS binding_ok,
+  ledger.matches AS ledger_ok
+FROM f CROSS JOIN ledger;
+```
+
+##### GitHub delivery activation (Planned)
+
+Request a separate approval for the owner to set the URL `https://devws-webhook-development.vercel.app/api/github/webhook` and enter the matching secret privately in GitHub App `6077506`. Enable only `pull_request` delivery. Keep the approved permissions and installation repository selection. Check that the GitHub ping returns HTTP 200 with `{"outcome":"ping"}`. The ping does not exercise the database. Verify hosted ingest connectivity and latency only with a separately approved eligible delivery.
