@@ -18,11 +18,11 @@ Goal: the architecture, the development environment, the tests and the deploymen
 
 Completion criterion: the application is deployed to a development environment, users can authenticate, migrations work, the automated tests run and workspaces are isolated. The definition of done has 12 items. Items 8 to 10 need the external setup. For the owner decision (private repository on GitHub Free), items 8 to 10 are changed: CI green on `main` with a procedural review before merge (no branch protection), a manual deployment behind Vercel Deployment Protection, and two quick manual deploy runs where the second waits. Refer to [docs/deployment.md](deployment.md), "Definition of done, items 8 to 10".
 
-## v0.1 — Personal workspace (Planned)
+## v0.1 — Personal workspace (Implemented, release pending)
 
 The first version for daily use.
 
-The first slice is [Projects and hourly-rate history](projects-slice.md). The second slice is [Tasks in Projects](tasks-slice.md). The third slice is [Manual time entries and corrections](manual-time-slice.md). The fourth slice is [Project timers](project-timers-slice.md). The fifth slice is [Time summaries and calendar](time-summaries-slice.md). The sixth slice is [Billable hours and estimated earnings](billable-earnings-slice.md). The seventh slice is the Monthly Personal workspace dashboard. It is deployed to the development environment. The owner accepted it. The eighth slice is [Manual repository and pull-request links](manual-links-slice.md). It is implemented on the slice branch. Release is pending.
+The first slice is [Projects and hourly-rate history](projects-slice.md). The second slice is [Tasks in Projects](tasks-slice.md). The third slice is [Manual time entries and corrections](manual-time-slice.md). The fourth slice is [Project timers](project-timers-slice.md). The fifth slice is [Time summaries and calendar](time-summaries-slice.md). The sixth slice is [Billable hours and estimated earnings](billable-earnings-slice.md). The seventh slice is the Monthly Personal workspace dashboard. It is deployed to the development environment. The owner accepted it. The eighth slice is [Manual repository and pull-request links](manual-links-slice.md). It is implemented and deployed to development. Release is pending.
 
 - Projects: create, edit, archive, hourly rates with history.
 - Tasks: features, bugs, priorities, descriptions, statuses.
@@ -31,15 +31,17 @@ The first slice is [Projects and hourly-rate history](projects-slice.md). The se
 - Finances: billable hours and estimated earnings.
 - Manual links to pull requests and repositories.
 
-Completion criterion: the application can replace spreadsheets and other time-tracking tools.
+Completion criterion: the application can replace spreadsheets and other time-tracking tools. Owner acceptance for daily use remains open.
 
-## v0.2 — CLI, API tokens and agent skills (Planned)
+## v0.2 — CLI, API tokens and agent skills (Implemented and owner-accepted for local Linux)
 
 - The [first slice](terminal-start-slice.md) covers explicit project setup, terminal timer start, project tokens, and the saved branch at start. The [second slice](cli-timer-lifecycle-slice.md) adds status, pause, resume, and non-billable stop with opt-in timer control tokens.
-- CLI (`workspace login`, `setup`, `start`, `pause`, `resume`, `stop`, `status`, `tasks`). It finds Git repositories and the current project and branch. It uses the REST API.
+- CLI (`workspace login`, `logout`, `setup`, `start`, `pause`, `resume`, `stop`, `status`, `tasks`). It finds Git repositories and the current project and branch. It uses the REST API.
 - Revocable API tokens. The [CLI task reads slice](cli-tasks-slice.md) adds list and detail commands for the mapped project with an explicit task read token.
 - [CLI login](cli-login-slice.md) saves existing project tokens in a Linux keyring for explicit use with `--saved`. The hidden prompt remains available. Token issuance and revocation use the browser.
-- Agent skills that use the CLI.
+- The [Codex timer skill](../.agents/skills/workspace-timer/SKILL.md) guides the developer through timer commands in their own terminal.
+
+The owner verified saved login, task reads, and the timer workflow on local Linux. Saved credentials are available only on Linux. Owner acceptance did not include macOS or Windows.
 
 Hosted CLI access remains deferred. The Hobby dashboard for `devws-development` does not show the control to allow `Development → Production` in the project's Trusted Sources rules. The cause is unresolved. Use the hosted app in the browser and the CLI locally.
 
@@ -55,11 +57,11 @@ The signed-in relay verified the repository connection, access check, disconnect
 
 Synthetic tests cover populated pull-request results, pagination, and picker save and removal. They also cover populated and filtered issue pages, branch and issue page caps, and default-branch commits. Live checks did not cover populated pull-request or issue results, the 50-page caps, or the default-branch commit panel.
 
-The [merge webhook receiver and Vercel adapter](github-merge-webhook.md) passed local checks. The receiver can record a merge for an existing completed-session pull-request association.
+The [development merge webhook](github-merge-webhook.md#first-live-merge-result-implemented) recorded the merge of [PR #1](https://github.com/AtanasRaev/developer-workspace/pull/1). The owner saw the **Merged** marker on the linked 13-second session. This verifies GitHub delivery through the receiver, Neon ingest, and app display for this merge. The GitHub App **Recent Deliveries** status and delivery latency remain unverified.
 
 ### Planned
 
-Hosted webhook delivery is on hold. The owner accepts residual access to Neon-owned sibling databases and the limit on verification of idle pooled sessions in development. The open checks include restricting access to `neondb`, verifying the legacy credential cutover, and measuring hosted connectivity and latency. Each hosted change requires separate approval. General background processing and synchronization remain in v0.5. Hosted CLI access remains deferred.
+Each hosted change requires separate approval. General background processing and synchronization remain in v0.5. Hosted CLI access remains deferred.
 
 The v0.3 milestone remains open. The completion criterion is that developers do not copy most GitHub links manually.
 
