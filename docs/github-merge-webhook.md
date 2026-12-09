@@ -452,7 +452,7 @@ The owner approved one fresh receiver-only deployment with the staged settings. 
 
 An unsigned JSON POST to the stable receiver URL returned HTTP 401 with `Cache-Control: no-store` and `{"outcome":"invalid_signature"}`. This check shows that the deployed receiver rejects unsigned input. Receiver EXECUTE and GitHub delivery were disabled at the time.
 
-The owner sent a signed ping from a private terminal. An earlier attempt returned an invalid signature. After the owner re-entered the secret privately, the receiver returned HTTP 200 with `{"outcome":"ping"}`. This verifies that the owner and the deployed receiver use the same signing secret. The ping does not call ingest. Database connectivity and ingest latency remain unverified.
+The owner sent a signed ping from a private terminal. An earlier attempt returned an invalid signature. After the owner re-entered the secret privately, the receiver returned HTTP 200 with `{"outcome":"ping"}`. This verifies that the owner and the deployed receiver use the same signing secret. The ping does not call ingest.
 
 ##### Receiver execution maintenance (Implemented)
 
@@ -516,9 +516,15 @@ FROM f CROSS JOIN ledger;
 
 The owner confirmed webhook activation for GitHub App `6077506` on the development receiver at `https://devws-webhook-development.vercel.app/api/github/webhook`. The owner also confirmed that the receiver accepted GitHub's signed ping. The ping does not call ingest or verify database connectivity.
 
-Hosted ingest connectivity, merge processing, and latency remain unverified. A separate approval is necessary before an operator triggers or redelivers an eligible `pull_request` event for verification.
+A separate approval is necessary before an operator triggers or redelivers an eligible `pull_request` event for verification.
 
-##### First live merge check (Planned)
+##### First live merge result (Implemented)
+
+GitHub merged [PR #1](https://github.com/AtanasRaev/developer-workspace/pull/1) at commit `3550566f724a6dfec3db948b913554c2f4ead0fd`. The owner confirmed that the **Merged** marker appeared on the linked 13-second non-billable session in the `developer-workspace` project in the bound Personal workspace. This verifies GitHub delivery through the development receiver, Neon ingest, and app display for this merge.
+
+The status in GitHub App **Recent Deliveries** and the delivery latency remain unverified.
+
+##### Live merge check procedure (Implemented)
 
 Before merging the test pull request, confirm that it is linked to a completed timer session on an active project in the bound Personal workspace. Confirm that the project has a verified connection that matches the current binding and still has access to the repository. The receiver can return HTTP 200 with `{"outcome":"ignored"}` when it finds no matching association. That response does not record a merge.
 
