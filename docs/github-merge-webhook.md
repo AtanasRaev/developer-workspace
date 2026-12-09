@@ -517,3 +517,9 @@ FROM f CROSS JOIN ledger;
 The owner confirmed webhook activation for GitHub App `6077506` on the development receiver at `https://devws-webhook-development.vercel.app/api/github/webhook`. The owner also confirmed that the receiver accepted GitHub's signed ping. The ping does not call ingest or verify database connectivity.
 
 Hosted ingest connectivity, merge processing, and latency remain unverified. A separate approval is necessary before an operator triggers or redelivers an eligible `pull_request` event for verification.
+
+##### First live merge check (Planned)
+
+Before merging the test pull request, confirm that it is linked to a completed timer session on an active project in the bound Personal workspace. Confirm that the project has a verified connection that matches the current binding and still has access to the repository. The receiver can return HTTP 200 with `{"outcome":"ignored"}` when it finds no matching association. That response does not record a merge.
+
+After the merge, check the exact delivery in GitHub App **Recent Deliveries**. The first accepted delivery returns HTTP 200 with `{"outcome":"accepted"}`. Record its outcome and the response time if GitHub shows it. Then open the same completed session and confirm that it shows **Merged** with the correct merge time.
