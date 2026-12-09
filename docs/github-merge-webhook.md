@@ -512,6 +512,8 @@ SELECT current_database() = 'devws_dev' AND session_user = 'neondb_owner'
 FROM f CROSS JOIN ledger;
 ```
 
-##### GitHub delivery activation (Planned)
+##### GitHub delivery activation (Implemented)
 
-Request a separate approval for the owner to set the URL `https://devws-webhook-development.vercel.app/api/github/webhook` and enter the matching secret privately in GitHub App `6077506`. Enable only `pull_request` delivery. Keep the approved permissions and installation repository selection. Check that the GitHub ping returns HTTP 200 with `{"outcome":"ping"}`. The ping does not exercise the database. Verify hosted ingest connectivity and latency only with a separately approved eligible delivery.
+The owner confirmed webhook activation for GitHub App `6077506` on the development receiver at `https://devws-webhook-development.vercel.app/api/github/webhook`. The owner also confirmed that the receiver accepted GitHub's signed ping. The ping does not call ingest or verify database connectivity.
+
+Hosted ingest connectivity, merge processing, and latency remain unverified. A separate approval is necessary before an operator triggers or redelivers an eligible `pull_request` event for verification.
