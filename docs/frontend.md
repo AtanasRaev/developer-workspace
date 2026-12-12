@@ -26,6 +26,8 @@ This document describes the web user interface of `apps/web`. The security rules
 
 From a Team you own on `/app`, open **Team members**. The roster shows member names and roles in pages of 20. Select **Next page** to see more members. Select **First page** to return to the start.
 
+To remove a Member, select **Remove member** on their row. Select **Confirm removal**. The account loses access to this Team. The account and its Personal workspace remain available.
+
 ## Team invitations (Implemented, v0.4)
 
 - On **Team members**, enter the verified email of an existing account and select **Invite member**. Tell the invitee to open **Team invitations** from the overview. The app does not send an invitation email or make a shareable invitation link.

@@ -1,10 +1,16 @@
 import "server-only";
-import { DEFAULT_PAGE_LIMIT, type ListWorkspacesQuery } from "@devws/contracts";
+import {
+  DEFAULT_PAGE_LIMIT,
+  type ListWorkspacesQuery,
+  type RemoveTeamMemberInput,
+} from "@devws/contracts";
 import { Prisma } from "@/generated/prisma/client";
 import { decodeCursor, encodeCursor } from "@/lib/api/cursor";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
 import { requireWorkspaceRole, type Principal } from "@/modules/workspaces/authorization";
+
+import { requireTeamOwner } from "./team-owner";
 
 export async function listTeamMembers(
   principal: Principal,
@@ -45,11 +51,19 @@ export async function listTeamMembers(
         where: { workspaceId, ...(after === undefined ? {} : { userId: { gt: after } }) },
         orderBy: { userId: "asc" },
         take: limit + 1,
-        select: { userId: true, role: true, user: { select: { name: true } } },
+        select: {
+          userId: true,
+          role: true,
+          membershipVersion: true,
+          user: { select: { name: true } },
+        },
       });
-      const items = rows
-        .slice(0, limit)
-        .map(({ userId, role, user }) => ({ userId, name: user.name, role }));
+      const items = rows.slice(0, limit).map(({ userId, role, membershipVersion, user }) => ({
+        userId,
+        name: user.name,
+        role,
+        membershipVersion,
+      }));
       const last = items.at(-1);
       return {
         workspaceId,
@@ -60,4 +74,28 @@ export async function listTeamMembers(
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
   );
+}
+
+export async function removeTeamMember(
+  principal: Principal,
+  requestedWorkspaceId: string,
+  input: RemoveTeamMemberInput,
+) {
+  if (principal.authMethod !== "session") throw new ApiError("UNAUTHENTICATED");
+
+  return getDb().$transaction(async (db) => {
+    const workspaceId = await requireTeamOwner(db, principal, requestedWorkspaceId, true);
+    if (input.userId === principal.userId) throw new ApiError("CONFLICT");
+
+    const result = await db.workspaceMember.deleteMany({
+      where: {
+        workspaceId,
+        userId: input.userId,
+        role: "MEMBER",
+        membershipVersion: input.membershipVersion,
+      },
+    });
+    if (!result.count) throw new ApiError("CONFLICT");
+    return { userId: input.userId };
+  });
 }

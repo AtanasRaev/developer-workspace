@@ -70,6 +70,8 @@ import {
   Pagination,
   ReadyResponse,
   TeamMemberItem,
+  RemoveTeamMemberInput,
+  RemoveTeamMemberResult,
   AccountEmailVerificationInput,
   AccountEmailVerificationResult,
   IncomingTeamInvitation,
@@ -111,6 +113,7 @@ const components = {
   WorkspaceListEnvelope: listEnvelope(WorkspaceListItem),
   WorkspaceDetailEnvelope: dataEnvelope(WorkspaceDetail),
   TeamMemberListEnvelope: listEnvelope(TeamMemberItem),
+  RemoveTeamMemberEnvelope: dataEnvelope(RemoveTeamMemberResult),
   IncomingTeamInvitationsEnvelope: dataEnvelope(z.array(IncomingTeamInvitation)),
   OutgoingTeamInvitationsEnvelope: dataEnvelope(z.array(OutgoingTeamInvitation)),
   AccountEmailVerificationEnvelope: dataEnvelope(AccountEmailVerificationResult),
@@ -149,6 +152,7 @@ const components = {
 } as const;
 
 const writeSchemas = {
+  RemoveTeamMemberInput,
   AccountEmailVerificationInput,
   IssueTeamInvitation,
   TeamInvitationAction,
@@ -519,6 +523,21 @@ export function buildOpenApiDocument() {
             "400": errorResponse("The workspace ID, query or cursor is not valid."),
             "403": errorResponse("The caller's membership does not have the Owner role."),
             "404": errorResponse("The Team workspace is not available."),
+            ...AUTH_ERRORS,
+          },
+        },
+        delete: {
+          operationId: "removeTeamMember",
+          summary: "Remove a Member from a Team workspace owned by the signed-in user.",
+          security: SESSION_SECURITY,
+          parameters: [originParameter, workspaceIdParameter],
+          requestBody: writeBody("RemoveTeamMemberInput"),
+          responses: {
+            "200": successResponse("The removed member user ID.", "RemoveTeamMemberEnvelope"),
+            "400": errorResponse("The workspace ID or body is not valid."),
+            "403": errorResponse("The caller is not allowed to remove a Team Member."),
+            "404": errorResponse("The Team workspace is not available."),
+            "409": errorResponse("The selected membership changed or cannot be removed."),
             ...AUTH_ERRORS,
           },
         },

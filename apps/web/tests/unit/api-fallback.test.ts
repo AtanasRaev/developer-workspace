@@ -88,9 +88,11 @@ const WRONG_METHODS = ["POST", "PUT", "PATCH", "DELETE"] as const;
 describe("wrong methods on /api/v1 routes", () => {
   it.each(
     ROUTES.flatMap(([mod, path, route]) =>
-      WRONG_METHODS.filter((method) => path !== "/workspaces" || method !== "POST").map(
-        (method) => [mod, path, route, method],
-      ),
+      WRONG_METHODS.filter(
+        (method) =>
+          !(path === "/workspaces" && method === "POST") &&
+          !(route === "/api/v1/workspaces/[id]/members" && method === "DELETE"),
+      ).map((method) => [mod, path, route, method]),
     ),
   )("%s %s: %s %s gives 405 without session or database work", async (mod, path, route, method) => {
     const routeModule = (await import(/* @vite-ignore */ mod)) as Record<
@@ -101,7 +103,11 @@ describe("wrong methods on /api/v1 routes", () => {
     expect(handler).toBeTypeOf("function");
     const res = await apiRequest(handler!, path, { method, cookie: COOKIE });
     expect(res.headers.get("allow")).toBe(
-      path === "/workspaces" ? "GET, HEAD, OPTIONS, POST" : "GET, HEAD, OPTIONS",
+      path === "/workspaces"
+        ? "GET, HEAD, OPTIONS, POST"
+        : route === "/api/v1/workspaces/[id]/members"
+          ? "GET, HEAD, OPTIONS, DELETE"
+          : "GET, HEAD, OPTIONS",
     );
     await expectEnvelope(res, 405, "METHOD_NOT_ALLOWED");
     await expectNoWork();
@@ -127,7 +133,11 @@ describe("OPTIONS on /api/v1 routes", () => {
       expect(res.status).toBe(204);
       // The automatic answer of Next.js would list POST, PUT, PATCH and DELETE too.
       expect(res.headers.get("allow")).toBe(
-        path === "/workspaces" ? "GET, HEAD, OPTIONS, POST" : "GET, HEAD, OPTIONS",
+        path === "/workspaces"
+          ? "GET, HEAD, OPTIONS, POST"
+          : route === "/api/v1/workspaces/[id]/members"
+            ? "GET, HEAD, OPTIONS, DELETE"
+            : "GET, HEAD, OPTIONS",
       );
       expect(res.headers.get("x-request-id")).toMatch(UUID_V7);
       expect(res.headers.get("cache-control")).toBe("no-store");

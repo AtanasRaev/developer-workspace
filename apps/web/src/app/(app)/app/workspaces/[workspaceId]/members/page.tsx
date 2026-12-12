@@ -6,6 +6,7 @@ import {
   TeamInvitationActionButton,
 } from "@/components/app/team-invitation-actions";
 import { listOutgoingTeamInvitations } from "@/modules/workspaces/invitations";
+import { RemoveTeamMember } from "@/components/app/remove-team-member";
 import { OverviewLink } from "@/components/app/overview-link";
 import { buttonVariants } from "@/components/ui/button";
 import { ApiError } from "@/lib/api/errors";
@@ -66,13 +67,24 @@ export default async function TeamMembersPage({ params, searchParams }: TeamMemb
               aria-label="Team members"
               className="divide-y divide-border rounded-lg border border-border"
             >
-              {page.items.map(({ userId, name, role }) => (
+              {page.items.map(({ userId, name, role, membershipVersion }) => (
                 <li
                   key={userId}
                   className="flex flex-wrap justify-between gap-x-4 gap-y-1 px-4 py-3 text-sm"
                 >
                   <span className="font-medium wrap-anywhere">{name}</span>
                   <span>{WORKSPACE_ROLE_LABELS[role]}</span>
+                  {role === "MEMBER" && (
+                    <div className="w-full">
+                      <RemoveTeamMember
+                        key={membershipVersion ?? "legacy"}
+                        workspaceId={page.workspaceId}
+                        userId={userId}
+                        name={name}
+                        membershipVersion={membershipVersion}
+                      />
+                    </div>
+                  )}
                 </li>
               ))}
             </ul>

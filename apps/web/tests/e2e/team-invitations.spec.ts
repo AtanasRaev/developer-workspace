@@ -4,7 +4,7 @@ import { expect, expectNoHorizontalScroll, signUp, test } from "./support/fixtur
 
 test.use({ viewport: { width: 320, height: 640 } });
 
-test("an owner invites and revokes, and only the verified recipient can join", async ({
+test("an owner invites, revokes and removes, and only the verified recipient can join", async ({
   page,
   browser,
   baseURL,
@@ -86,6 +86,23 @@ test("an owner invites and revokes, and only the verified recipient can join", a
       E2E_USERS.invitationGuest.name,
     );
     await expect(page.getByText("No pending invitations.")).toBeVisible();
+    const remove = page.getByRole("button", {
+      name: `Remove member: ${E2E_USERS.invitationGuest.name}`,
+    });
+    await remove.press("Enter");
+    await expect(
+      page.getByText("They will lose access to this workspace.", { exact: false }),
+    ).toBeVisible();
+    await expectNoHorizontalScroll(page);
+    await page.getByRole("button", { name: "Cancel" }).press("Enter");
+    await expect(remove).toBeVisible();
+    await remove.press("Enter");
+    await page.getByRole("button", { name: "Confirm removal" }).press("Enter");
+    await expect(remove).toHaveCount(0);
+
+    await guest.reload();
+    await expect(team).toHaveCount(0);
+    await expect(guest.getByRole("link", { name: "Team invitations" })).toBeVisible();
   } finally {
     await guestContext.close();
     inbox.close();

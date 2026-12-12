@@ -1,8 +1,14 @@
-import { ListWorkspacesQuery, TeamMemberItem, WorkspaceIdParams } from "@devws/contracts";
+import {
+  ListWorkspacesQuery,
+  RemoveTeamMemberInput,
+  RemoveTeamMemberResult,
+  TeamMemberItem,
+  WorkspaceIdParams,
+} from "@devws/contracts";
 import { z } from "zod";
-import { getOnlyRouteHandlers } from "@/lib/api/fallback";
+import { getExplicitRouteFallbackHandlers } from "@/lib/api/fallback";
 import { apiHandler } from "@/lib/api/handler";
-import { listTeamMembers } from "@/modules/workspaces/members";
+import { listTeamMembers, removeTeamMember } from "@/modules/workspaces/members";
 
 const route = "/api/v1/workspaces/[id]/members";
 
@@ -18,4 +24,18 @@ export const GET = apiHandler({
   },
 });
 
-export const { OPTIONS, POST, PUT, PATCH, DELETE } = getOnlyRouteHandlers(route);
+export const DELETE = apiHandler({
+  route,
+  auth: true,
+  params: WorkspaceIdParams,
+  body: RemoveTeamMemberInput,
+  response: RemoveTeamMemberResult,
+  async handle({ principal, params, body }) {
+    return { data: await removeTeamMember(principal, params.id, body) };
+  },
+});
+
+export const { OPTIONS, POST, PUT, PATCH } = getExplicitRouteFallbackHandlers(
+  route,
+  "GET, HEAD, OPTIONS, DELETE",
+);

@@ -40,7 +40,7 @@ const appTables = {
   UserPreferences: "SELECT, INSERT, UPDATE",
   Verification: "SELECT, INSERT, UPDATE, DELETE",
   Workspace: "SELECT, INSERT",
-  WorkspaceMember: "SELECT, INSERT, UPDATE",
+  WorkspaceMember: "SELECT, INSERT, UPDATE, DELETE",
 };
 
 type Grant = { table: string; privilege: string; columns?: string[] };

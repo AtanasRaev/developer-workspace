@@ -161,7 +161,7 @@ describe("buildOpenApiDocument", () => {
       "/api/v1/ready": ["get"],
       "/api/v1/workspaces": ["get", "post"],
       "/api/v1/workspaces/{id}": ["get"],
-      "/api/v1/workspaces/{id}/members": ["get"],
+      "/api/v1/workspaces/{id}/members": ["delete", "get"],
       "/api/v1/workspaces/{id}/invitations": ["delete", "get", "post"],
       "/api/v1/account/email-verification": ["post"],
       "/api/v1/team-invitations": ["get", "post"],

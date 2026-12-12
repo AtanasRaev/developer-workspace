@@ -62,7 +62,9 @@ If the result is unknown, send the same request again. Reusing the creation key 
 
 `GET /api/v1/workspaces/{id}/members` requires a browser session. The caller must own the Team and have the `OWNER` role. A member with a different role gets `403 FORBIDDEN`. A caller without membership gets `404 WORKSPACE_NOT_FOUND`. A caller with the `OWNER` role also gets `404` if the workspace is Personal or belongs to a different owner.
 
-The response contains a page of member user IDs, names, and roles. Use a limit from 1 to 100. The default is 20. Use `pagination.nextCursor` from the same Team. If the member at the cursor no longer belongs to the Team, the API returns `400 VALIDATION_ERROR`. Start from the first page.
+The response contains a page of member user IDs, names, roles, and opaque membership versions. Use a limit from 1 to 100. The default is 20. Use `pagination.nextCursor` from the same Team. If the member at the cursor no longer belongs to the Team, the API returns `400 VALIDATION_ERROR`. Start from the first page.
+
+`DELETE /api/v1/workspaces/{id}/members` requires the same Team Owner access and the permitted Origin. Send `{ userId, membershipVersion }` from the roster. The version can be null for a membership created before the migration. The server removes only that Member record and returns its user ID. A missing, changed, or protected membership gives `409 CONFLICT`. Read the roster after an uncertain result. On success, the account loses access to the Team. Its sign-in, Personal workspace, and invitation history are still available.
 
 ## Team invitation routes (Implemented, v0.4)
 

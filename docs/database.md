@@ -260,6 +260,13 @@ Enums: `WorkspaceType` (`PERSONAL`, `TEAM`), `WorkspaceRole` (`OWNER`, `ADMIN`, 
 - The migration grants SELECT and INSERT on the new table and UPDATE only on the acceptance and revocation timestamps if `devws_app_runtime` exists. A fresh role setup includes the same grants. The receiver and ingest owner get no grants on this table.
 - An earlier build can use the expanded schema. Keep the table, timestamps, and accepted memberships when you roll back. The earlier build does not process invitations. Roll back the application only.
 
+### Team member removal (Implemented, v0.4)
+
+- The migration `20261212140000_team_member_removal` adds a membership version. Existing memberships have a null version. The database gives each new membership a random UUID, including when a former Member joins again.
+- The migration grants DELETE on `WorkspaceMember` to an existing `devws_app_runtime` role. A fresh role setup includes this grant. The migration gives no additional access to the webhook roles.
+- The API checks Team ownership and deletes only the selected Member record. The Team row lock serializes removal with invitation changes. The accepted invitation stays in the database.
+- To roll back, restore the previous app build. Keep the migration record and existing data. The previous build does not use this grant.
+
 ## Conventions
 
 | Data                                        | Representation                                                                                                                            | Status                         |

@@ -2,7 +2,10 @@ import { ErrorResponse, MeResponse, WorkspaceDetail, WorkspaceListItem } from "@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as getMe } from "@/app/api/v1/me/route";
 import { GET as getReady } from "@/app/api/v1/ready/route";
-import { GET as getMembers } from "@/app/api/v1/workspaces/[id]/members/route";
+import {
+  DELETE as removeMember,
+  GET as getMembers,
+} from "@/app/api/v1/workspaces/[id]/members/route";
 import { GET as listProjects } from "@/app/api/v1/workspaces/[id]/projects/route";
 import { GET as getWorkspace } from "@/app/api/v1/workspaces/[id]/route";
 import { GET as listWorkspaces, POST as createWorkspace } from "@/app/api/v1/workspaces/route";
@@ -57,13 +60,27 @@ describe("GET /api/v1/workspaces/{id}/members", () => {
     expect(first.status).toBe(200);
     expectCommonHeaders(first);
     const firstPage = await first.json();
-    expect(firstPage.data).toEqual([{ userId: owner.userId, name: "Team owner", role: "OWNER" }]);
+    expect(firstPage.data).toEqual([
+      {
+        userId: owner.userId,
+        name: "Team owner",
+        role: "OWNER",
+        membershipVersion: expect.any(String),
+      },
+    ]);
     expect(firstPage.pagination.nextCursor).toEqual(expect.any(String));
 
     const next = await list(teamId, owner.cookie, `?cursor=${firstPage.pagination.nextCursor}`);
     expect(next.status).toBe(200);
     expect(await next.json()).toEqual({
-      data: [{ userId: member.userId, name: "Team member", role: "MEMBER" }],
+      data: [
+        {
+          userId: member.userId,
+          name: "Team member",
+          role: "MEMBER",
+          membershipVersion: expect.any(String),
+        },
+      ],
       pagination: { nextCursor: null },
     });
 
@@ -107,6 +124,100 @@ describe("GET /api/v1/workspaces/{id}/members", () => {
       data: { role: "OWNER" },
     });
     expect((await list(teamId, admin.cookie)).status).toBe(404);
+  });
+});
+
+describe("DELETE /api/v1/workspaces/{id}/members", () => {
+  it("removes only the selected Member and rejects unauthorized, protected and stale requests", async () => {
+    const owner = await createSignedInUser(db, "owner@example.com");
+    const member = await createSignedInUser(db, "member@example.com");
+    const admin = await createSignedInUser(db, "admin@example.com");
+    const outsider = await createSignedInUser(db, "outsider@example.com");
+    const team = await createTeamWorkspace(db, owner.userId, [
+      { userId: member.userId, role: "MEMBER" },
+      { userId: admin.userId, role: "ADMIN" },
+    ]);
+    const otherTeam = await createTeamWorkspace(db, outsider.userId, [
+      { userId: member.userId, role: "MEMBER" },
+      { userId: owner.userId, role: "ADMIN" },
+    ]);
+    const personal = await db.workspace.findFirstOrThrow({
+      where: { ownerId: member.userId, type: "PERSONAL" },
+    });
+    const target = async (userId: string, workspaceId = team) => ({
+      userId,
+      membershipVersion: (
+        await db.workspaceMember.findUniqueOrThrow({
+          where: { workspaceId_userId: { workspaceId, userId } },
+        })
+      ).membershipVersion,
+    });
+    const input = await target(member.userId);
+    expect(input.membershipVersion).toEqual(expect.any(String));
+    const { createdAt } = await db.workspaceMember.findUniqueOrThrow({
+      where: { workspaceId_userId: { workspaceId: team, userId: member.userId } },
+    });
+    function remove(id: string, body: object, cookie?: string, origin = "http://localhost:3000") {
+      return apiRequest(removeMember, `/workspaces/${id}/members`, {
+        method: "DELETE",
+        params: { id },
+        cookie,
+        headers: { origin, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    }
+    function read(id: string, cookie: string) {
+      return apiRequest(getWorkspace, `/workspaces/${id}`, { params: { id }, cookie });
+    }
+
+    expect((await remove(team, input)).status).toBe(401);
+    expect((await remove(team, input, owner.cookie, "https://example.com")).status).toBe(403);
+    expect((await remove(team, input, outsider.cookie)).status).toBe(404);
+    expect((await remove(team, input, admin.cookie)).status).toBe(403);
+    expect((await remove(team, input, member.cookie)).status).toBe(403);
+    expect(
+      (await remove(otherTeam, await target(member.userId, otherTeam), owner.cookie)).status,
+    ).toBe(403);
+    expect((await remove(personal.id, input, member.cookie)).status).toBe(404);
+    expect((await remove(team, await target(owner.userId), owner.cookie)).status).toBe(409);
+    expect((await remove(team, await target(admin.userId), owner.cookie)).status).toBe(409);
+    expect((await read(team, member.cookie)).status).toBe(200);
+
+    const attempts = await Promise.all([
+      remove(team, input, owner.cookie),
+      remove(team, input, owner.cookie),
+    ]);
+    expect(attempts.map(({ status }) => status).sort()).toEqual([200, 409]);
+    const success = attempts.find(({ status }) => status === 200)!;
+    expect(await success.json()).toEqual({ data: { userId: member.userId } });
+    expect((await read(team, member.cookie)).status).toBe(404);
+    expect((await read(otherTeam, member.cookie)).status).toBe(200);
+    expect((await read(personal.id, member.cookie)).status).toBe(200);
+
+    // Rejoining creates a fresh membership. The previous request cannot remove it.
+    await db.workspaceMember.create({
+      data: {
+        workspaceId: team,
+        userId: member.userId,
+        role: "MEMBER",
+        createdAt,
+      },
+    });
+    const replacement = await target(member.userId);
+    expect(replacement.membershipVersion).toEqual(expect.any(String));
+    expect(replacement.membershipVersion).not.toBe(input.membershipVersion);
+    expect((await remove(team, input, owner.cookie)).status).toBe(409);
+    expect((await read(team, member.cookie)).status).toBe(200);
+
+    // The rollout does not backfill old rows. Owners can still remove a legacy member.
+    const legacy = { userId: member.userId, membershipVersion: null };
+    expect((await remove(team, legacy, owner.cookie)).status).toBe(409);
+    await db.workspaceMember.update({
+      where: { workspaceId_userId: { workspaceId: team, userId: member.userId } },
+      data: { membershipVersion: null },
+    });
+    expect((await remove(team, legacy, owner.cookie)).status).toBe(200);
+    expect((await read(team, member.cookie)).status).toBe(404);
   });
 });
 

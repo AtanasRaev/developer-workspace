@@ -61,7 +61,15 @@ export const TeamMemberItem = z.object({
   userId: z.uuid(),
   name: z.string(),
   role: WorkspaceRole,
+  membershipVersion: z.uuidv4().nullable(),
 });
+
+export const RemoveTeamMemberInput = z.strictObject({
+  userId: TeamMemberItem.shape.userId,
+  membershipVersion: TeamMemberItem.shape.membershipVersion,
+});
+export type RemoveTeamMemberInput = z.infer<typeof RemoveTeamMemberInput>;
+export const RemoveTeamMemberResult = TeamMemberItem.pick({ userId: true });
 
 export const AccountEmailVerificationInput = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("request") }),
