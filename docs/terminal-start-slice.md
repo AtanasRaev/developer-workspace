@@ -56,4 +56,12 @@ If deployment fails after the migration, check which build the stable URL serves
 
 The previous application can use the expanded schema with its existing project and timer controls. It cannot issue or use terminal tokens. Active timers continue with their saved state. An application rollback keeps the token records and receipt context. Check the state and expiration of existing tokens before restoring a build that accepts them. Follow the [deployment procedure](deployment.md) to restore a verified build. Do not reverse the migration.
 
-The [second slice](cli-timer-lifecycle-slice.md) adds terminal pause, resume, and stop. Task commands, stored credentials, and agent skills remain planned.
+The [second slice](cli-timer-lifecycle-slice.md) adds terminal pause, resume, and stop. Later slices add [task reads](cli-tasks-slice.md), [Linux credential storage](cli-login-slice.md), and a [guided local Codex timer skill](../.agents/skills/workspace-timer/SKILL.md).
+
+## Hosted development access (Implemented)
+
+Use `https://project-hxr8y.vercel.app` as the server origin. The owner approved [Vercel Standard Protection](https://vercel.com/docs/deployment-protection#standard-protection) for this development app. Vercel Authentication protects Preview deployments and generated deployment URLs. The app checks scoped bearer tokens on the stable URL. The CLI uses no Vercel credentials.
+
+For the hosted check, open **Terminal tokens** on the active project you intend to map. Select **Create terminal token** to issue a **Read and start** token. Run `workspace setup` with the stable origin and the workspace and project IDs from that page. Then run `workspace status` in the same worktree. Enter the token only at the hidden prompt in your own terminal. Verify the target before each entry. These commands do not change a timer. The local Linux acceptance already covered timer mutations.
+
+The owner verified that hosted setup saved the expected project mapping and that status reported no unfinished timer. An unauthenticated workspace API request returned HTTP 401. The generated deployment URL showed Vercel Authentication. A separate Preview deployment check remains unverified.

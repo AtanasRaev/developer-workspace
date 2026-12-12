@@ -181,6 +181,8 @@ To update the CLI, change `VERCEL_CLI` in `deploy-dev.yml`. Check the version fi
 
 ## Stable origin and Deployment Protection (Implemented, v0.0.7)
 
+The procedure below records the original v0.0.7 setup. The owner later approved [Standard Protection for hosted CLI access](terminal-start-slice.md#hosted-development-access-implemented). The current deployment workflow still expects a Vercel challenge on both URLs. Its stable-origin check must be updated before the next development deployment.
+
 ### Problem
 
 `BETTER_AUTH_URL` and the trusted origin of Better Auth must be one stable origin. Better Auth rejects a sign-in from a different origin. Each Vercel deployment has a new URL (`<project>-<hash>-<scope>.vercel.app`). Thus the app cannot use the deployment URL.

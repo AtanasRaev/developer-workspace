@@ -7,8 +7,14 @@ All notable changes to this project are in this file. The format is based on [Ke
 ### Added
 
 - Implemented v0.1 slice 8, manual repository and pull-request links. It is deployed to development. Release is pending, and owner acceptance for daily use remains open.
-- Added CLI timer controls, project task reads, Linux keyring login and logout, and a guided Codex timer skill. The owner accepted the local Linux workflow. Hosted CLI access remains deferred because the required `Development → Production` Trusted Sources control is unavailable in the current Vercel dashboard.
 - Verified development merge webhook delivery end to end for [PR #1](https://github.com/AtanasRaev/developer-workspace/pull/1). The owner saw the **Merged** marker on the linked 13-second session. GitHub App **Recent Deliveries** status and delivery latency remain unverified. Full v0.3 acceptance remains open.
+
+## [0.2.0] - 2026-12-12 — CLI, API tokens and agent skills
+
+### Added
+
+- Added explicit project setup, terminal timer controls, project task reads, Linux keyring login and logout, and a guided Codex timer skill. The owner accepted the local Linux workflow.
+- Verified hosted CLI setup and timer status at the stable development URL with a scoped **Read and start** bearer token. An unauthenticated workspace API request returned HTTP 401. The generated deployment URL challenged anonymous requests. A separate Preview deployment check remains unverified.
 
 ## [0.0.7] - 2026-12-01 — Deployment and documentation
 

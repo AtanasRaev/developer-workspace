@@ -26,4 +26,4 @@ Keep the expanded schema and token records during an application rollback. Task 
 
 ## Outside this slice (Planned)
 
-Task writes and hosted CLI access remain outside this slice. The v0.1 daily-use acceptance gate remains open.
+Task writes remain outside this slice. For the approved development origin, see [Hosted development access](terminal-start-slice.md#hosted-development-access-implemented).

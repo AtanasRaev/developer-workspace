@@ -41,4 +41,4 @@ Login and logout do not change a saved timer request. Retry the original command
 
 ## Limits (Planned)
 
-The Linux keyring adapter does not provide saved credentials on macOS or Windows. Use the existing hidden prompt on those platforms. Hosted CLI access stays deferred. This slice does not change the server API, database schema, deployment, or token issuance and revocation rules. The v0.1 daily-use acceptance gate stays open.
+The Linux keyring adapter does not provide saved credentials on macOS or Windows. Use the existing hidden prompt on those platforms. For the approved hosted development origin and hidden-prompt check, see [Hosted development access](terminal-start-slice.md#hosted-development-access-implemented). This slice does not change the server API, database schema, or token issuance and revocation rules.

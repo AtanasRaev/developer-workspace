@@ -24,4 +24,4 @@ Follow the [deployment recovery procedure](deployment.md) if a future deployment
 
 ## Acceptance checks (Implemented, v0.2 second slice)
 
-Check both token types, revocation, project and workspace isolation, mixed credentials, and browser Origin enforcement. Check command retries after response loss, competing actions, and replay after a later timer starts. Check non-billable intervals and preserved branch snapshots. Test fresh and populated migrations and previous-build compatibility with synthetic data. Hosted CLI access, v0.1 daily-use acceptance, and the rest of v0.2 remain open.
+Check both token types, revocation, project and workspace isolation, mixed credentials, and browser Origin enforcement. Check command retries after response loss, competing actions, and replay after a later timer starts. Check non-billable intervals and preserved branch snapshots. Test fresh and populated migrations and previous-build compatibility with synthetic data. See [Hosted development access](terminal-start-slice.md#hosted-development-access-implemented) for the approved connection and read-only hosted check.

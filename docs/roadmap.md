@@ -43,7 +43,7 @@ Completion criterion: the application can replace spreadsheets and other time-tr
 
 The owner verified saved login, task reads, and the timer workflow on local Linux. Saved credentials are available only on Linux. Owner acceptance did not include macOS or Windows.
 
-Hosted CLI access remains deferred. The Hobby dashboard for `devws-development` does not show the control to allow `Development → Production` in the project's Trusted Sources rules. The cause is unresolved. Use the hosted app in the browser and the CLI locally.
+The owner approved [hosted CLI access](terminal-start-slice.md#hosted-development-access-implemented) through the stable development URL. Vercel Standard Protection keeps Preview deployments protected. The app checks scoped bearer tokens on the stable URL. The owner verified hosted setup and an authenticated timer status read with a project-scoped token. An unauthenticated workspace API request returned HTTP 401. A separate Preview deployment check remains unverified. The local Linux check covered timer changes.
 
 Completion criterion: a developer can manage a complete work session without the web dashboard.
 
@@ -61,7 +61,7 @@ The [development merge webhook](github-merge-webhook.md#first-live-merge-result-
 
 ### Planned
 
-Each hosted change requires separate approval. General background processing and synchronization remain in v0.5. Hosted CLI access remains deferred.
+Each hosted change requires separate approval. General background processing and synchronization remain in v0.5.
 
 The v0.3 milestone remains open. The completion criterion is that developers do not copy most GitHub links manually.
 
