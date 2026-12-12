@@ -14,7 +14,13 @@ This document describes the web user interface of `apps/web`. The security rules
 
 - The `(app)` layout (`src/app/(app)/layout.tsx`) checks the session on the server. Without a valid session, it redirects to `/sign-in`. The layout shows the product name, the name of the user and a sign-out button.
 - `src/app/(app)/loading.tsx` shows a loading state. `src/app/(app)/error.tsx` and `src/app/error.tsx` show a generic message and a retry button. They never show the error message. The heading of the error page is its `h1`. The root `error.tsx` is necessary because the `error.tsx` of a segment does not catch errors from the layout of the same segment.
-- The overview shows the first 20 workspaces. When more workspaces exist, it shows "More workspaces exist." The owner's Personal workspace is always shown.
+- The overview shows the 20 newest workspaces. When more workspaces exist, it shows "More workspaces exist." The owner's Personal workspace is always shown first.
+
+## Team workspace creation (Implemented, v0.4)
+
+- On `/app`, enter a name in **Team workspace name**. Select **Create team workspace**. The new Team card shows your role as Owner.
+- If the app does not confirm the change, select **Retry creation**. If it says the request was already saved, select **Reload workspaces**.
+- The Team card shows the name and role. Team invitations and shared projects are planned. Use the Personal card for your existing projects, time, and earnings.
 
 ## Projects and hourly-rate history (Implemented, v0.1 first slice)
 

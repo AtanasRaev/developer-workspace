@@ -26,16 +26,12 @@ const UNKNOWN_RESULT = "The server did not confirm the change. Retry to check th
 export const SAVE_NO_SCRIPT = "Turn on JavaScript to save changes.";
 
 function readMutationResult(
-  input: unknown,
+  data: unknown,
   id: Parser<string>,
   revision: Parser<number>,
 ): MutationResult {
   // The API validates the full object. The browser only needs the ID and revision, so it
   // validates those fields without constructing a Zod object that probes for eval.
-  if (typeof input !== "object" || input === null || !("data" in input)) {
-    throw new Error("Missing response data.");
-  }
-  const { data } = input;
   if (typeof data !== "object" || data === null || !("id" in data) || !("revision" in data)) {
     throw new Error("Missing response ID or revision.");
   }
@@ -58,6 +54,10 @@ export async function readIssueCode(response: Response): Promise<string | undefi
 }
 
 export function useResourceMutation(id: Parser<string>, revision: Parser<number>) {
+  return useApiMutation((data) => readMutationResult(data, id, revision));
+}
+
+export function useApiMutation<Result>(parseData: (data: unknown) => Result) {
   const router = useRouter();
   const running = useRef(false);
   const [saving, setSaving] = useState(false);
@@ -78,7 +78,7 @@ export function useResourceMutation(id: Parser<string>, revision: Parser<number>
     path: string,
     body: object,
     conflictMessage: string,
-    onSuccess: (saved: MutationResult) => void,
+    onSuccess: (saved: Result) => void,
     describeIssue?: (
       status: 400 | 409,
       code: string | undefined,
@@ -98,7 +98,11 @@ export function useResourceMutation(id: Parser<string>, revision: Parser<number>
         body: JSON.stringify(body),
       });
       if (response.ok) {
-        onSuccess(readMutationResult(await response.json(), id, revision));
+        const envelope: unknown = await response.json();
+        if (typeof envelope !== "object" || envelope === null || !("data" in envelope)) {
+          throw new Error("Missing response data.");
+        }
+        onSuccess(parseData(envelope.data));
         return;
       }
 

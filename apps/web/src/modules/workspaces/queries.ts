@@ -11,21 +11,23 @@ export interface WorkspacePage {
 }
 
 /**
- * Returns one page of the workspaces in which the principal is a member, ordered by workspace ID
- * (UUIDv7, creation order). `after` is the last workspace ID of the previous page.
+ * Returns one page of the principal's workspaces, oldest first by default. `after` is the
+ * last workspace ID of the previous page in the same order.
  * The query uses only the user ID of the principal, so it never returns other users' workspaces.
  */
 export async function listWorkspacesForUser(
   principal: Principal,
-  page: { limit: number; after?: string },
+  page: { limit: number; after?: string; order?: "asc" | "desc" },
   db: PrismaClient = getDb(),
 ): Promise<WorkspacePage> {
   const rows = await db.workspaceMember.findMany({
     where: {
       userId: principal.userId,
-      ...(page.after === undefined ? {} : { workspaceId: { gt: page.after } }),
+      ...(page.after === undefined
+        ? {}
+        : { workspaceId: page.order === "desc" ? { lt: page.after } : { gt: page.after } }),
     },
-    orderBy: { workspaceId: "asc" },
+    orderBy: { workspaceId: page.order ?? "asc" },
     take: page.limit + 1,
     select: {
       role: true,

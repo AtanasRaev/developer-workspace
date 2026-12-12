@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { TeamWorkspaceName, WorkspaceId } from "./workspace-values";
 
 /** Success envelope: `{ data }`. */
 export const dataEnvelope = <T extends z.ZodType>(data: T) => z.object({ data });
@@ -16,10 +17,16 @@ export type WorkspaceType = z.infer<typeof WorkspaceType>;
 export const WorkspaceRole = z.enum(["OWNER", "ADMIN", "MEMBER", "VIEWER"]);
 export type WorkspaceRole = z.infer<typeof WorkspaceRole>;
 
+export const CreateTeamWorkspaceInput = z.strictObject({
+  name: TeamWorkspaceName,
+  creationKey: z.uuid(),
+});
+export type CreateTeamWorkspaceInput = z.infer<typeof CreateTeamWorkspaceInput>;
+
 export const DEFAULT_PAGE_LIMIT = 20;
 export const MAX_PAGE_LIMIT = 100;
 
-export const WorkspaceIdParams = z.object({ id: z.uuid() });
+export const WorkspaceIdParams = z.object({ id: WorkspaceId });
 export type WorkspaceIdParams = z.infer<typeof WorkspaceIdParams>;
 
 /**

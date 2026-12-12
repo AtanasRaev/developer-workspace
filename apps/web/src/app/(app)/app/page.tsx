@@ -1,5 +1,6 @@
 import type { WorkspaceListItem } from "@devws/contracts";
 import type { Metadata } from "next";
+import { CreateTeamWorkspaceForm } from "@/components/app/create-team-workspace-form";
 import { MonthlyDashboard } from "@/components/app/monthly-dashboard";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -20,21 +21,14 @@ export default async function OverviewPage() {
   const [me, workspaces, dashboard] = await withPageErrors(() =>
     Promise.all([
       getMe(principal),
-      listWorkspacesForUser(principal, { limit: 20 }),
+      listWorkspacesForUser(principal, { limit: 20, order: "desc" }),
       getMonthlyDashboard(principal),
     ]),
   );
   const workspaceCards: Pick<WorkspaceListItem, "id" | "name" | "role" | "type">[] = [
-    ...workspaces.items,
+    { id: dashboard.workspaceId, name: dashboard.workspaceName, role: "OWNER", type: "PERSONAL" },
+    ...workspaces.items.filter(({ id }) => id !== dashboard.workspaceId),
   ];
-  if (!workspaceCards.some(({ id }) => id === dashboard.workspaceId)) {
-    workspaceCards.unshift({
-      id: dashboard.workspaceId,
-      name: dashboard.workspaceName,
-      role: "OWNER",
-      type: "PERSONAL",
-    });
-  }
   return (
     <main className="grid grid-cols-[minmax(0,1fr)] gap-6">
       <div className="grid gap-1">
@@ -79,12 +73,10 @@ export default async function OverviewPage() {
           </li>
         ))}
       </ul>
-      {workspaceCards.length === 0 ? (
-        <p className="text-sm text-muted-foreground">You have no workspaces.</p>
-      ) : null}
       {workspaces.pagination.nextCursor ? (
         <p className="text-sm text-muted-foreground">More workspaces exist.</p>
       ) : null}
+      <CreateTeamWorkspaceForm />
     </main>
   );
 }

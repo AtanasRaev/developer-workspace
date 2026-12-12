@@ -159,7 +159,7 @@ describe("buildOpenApiDocument", () => {
       "/api/v1/me": ["get"],
       "/api/v1/openapi.json": ["get"],
       "/api/v1/ready": ["get"],
-      "/api/v1/workspaces": ["get"],
+      "/api/v1/workspaces": ["get", "post"],
       "/api/v1/workspaces/{id}": ["get"],
       ...personalWorkspacePaths,
     });
@@ -240,8 +240,9 @@ describe("buildOpenApiDocument", () => {
     }
   });
 
-  it("documents strict project write bodies, the required origin, and conflicts", () => {
+  it("documents strict team and project write bodies, the required origin, and conflicts", () => {
     const writes = [
+      [doc.paths["/api/v1/workspaces"].post, "201", "CreateTeamWorkspaceInput"],
       [doc.paths["/api/v1/workspaces/{id}/projects"].post, "201", "CreateProjectInput"],
       [
         doc.paths["/api/v1/workspaces/{id}/projects/{projectId}"].patch,

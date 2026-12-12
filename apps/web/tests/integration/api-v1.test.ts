@@ -2,8 +2,9 @@ import { ErrorResponse, MeResponse, WorkspaceDetail, WorkspaceListItem } from "@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as getMe } from "@/app/api/v1/me/route";
 import { GET as getReady } from "@/app/api/v1/ready/route";
+import { GET as listProjects } from "@/app/api/v1/workspaces/[id]/projects/route";
 import { GET as getWorkspace } from "@/app/api/v1/workspaces/[id]/route";
-import { GET as listWorkspaces } from "@/app/api/v1/workspaces/route";
+import { GET as listWorkspaces, POST as createWorkspace } from "@/app/api/v1/workspaces/route";
 import { getAuth } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { uuidv7 } from "@/lib/uuidv7";
@@ -33,6 +34,74 @@ async function errorBody(res: Response): Promise<ErrorResponse["error"]> {
   expect(body.error.requestId).toBe(res.headers.get("x-request-id"));
   return body.error;
 }
+
+describe("POST /api/v1/workspaces", () => {
+  const input = { name: "  Release team  ", creationKey: "01890000-0000-7000-8000-0000000000de" };
+
+  function create(cookie?: string, headers: Record<string, string> = {}, body: object = input) {
+    return apiRequest(createWorkspace, "/workspaces", {
+      method: "POST",
+      cookie,
+      headers: { origin: "http://localhost:3000", "content-type": "application/json", ...headers },
+      body: JSON.stringify(body),
+    });
+  }
+
+  it("creates one Team with an OWNER membership per caller and key, even on concurrent retries", async () => {
+    const owner = await createSignedInUser(db, "owner@example.com");
+    const other = await createSignedInUser(db, "second@example.com");
+
+    const responses = await Promise.all([create(owner.cookie), create(owner.cookie)]);
+    expect(responses.map(({ status }) => status).sort()).toEqual([201, 409]);
+    const created = responses.find(({ status }) => status === 201)!;
+    const team = WorkspaceDetail.parse((await created.json()).data);
+    expect(team).toMatchObject({
+      name: "Release team",
+      type: "TEAM",
+      role: "OWNER",
+      ownerId: owner.userId,
+    });
+    expect(
+      await db.workspaceMember.findMany({
+        where: { workspaceId: team.id },
+        select: { userId: true, role: true },
+      }),
+    ).toEqual([{ userId: owner.userId, role: "OWNER" }]);
+    expect(await db.workspace.count({ where: { ownerId: owner.userId, type: "PERSONAL" } })).toBe(
+      1,
+    );
+    expect(await db.workspace.count({ where: { ownerId: owner.userId, type: "TEAM" } })).toBe(1);
+    const params = { id: team.id };
+    expect(
+      (await apiRequest(getWorkspace, `/workspaces/${team.id}`, { cookie: other.cookie, params }))
+        .status,
+    ).toBe(404);
+    expect(
+      (
+        await apiRequest(listProjects, `/workspaces/${team.id}/projects`, {
+          cookie: owner.cookie,
+          params,
+        })
+      ).status,
+    ).toBe(404);
+    expect((await create(other.cookie)).status).toBe(201);
+    const ownerList = await apiRequest(listWorkspaces, "/workspaces", { cookie: owner.cookie });
+    expect((await ownerList.json()).data).toEqual([
+      expect.objectContaining({ type: "PERSONAL", role: "OWNER" }),
+      expect.objectContaining({ id: team.id, name: team.name, type: "TEAM", role: "OWNER" }),
+    ]);
+  });
+
+  it("rejects unauthenticated, forged origin, and invalid input before creating a Team", async () => {
+    const owner = await createSignedInUser(db, "owner@example.com");
+    expect((await create()).status).toBe(401);
+    expect((await create(undefined, { authorization: "Bearer test-only-token" })).status).toBe(401);
+    expect((await create(owner.cookie, { origin: "https://invalid.example" })).status).toBe(403);
+    expect((await create(owner.cookie, {}, { ...input, type: "PERSONAL" })).status).toBe(400);
+    expect((await create(owner.cookie, {}, { ...input, name: "bad\u0000name" })).status).toBe(400);
+    expect(await db.workspace.count({ where: { type: "TEAM" } })).toBe(0);
+  });
+});
 
 describe("GET /api/v1/me", () => {
   it("returns 401 UNAUTHENTICATED without a session", async () => {

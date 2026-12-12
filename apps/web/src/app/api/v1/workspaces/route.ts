@@ -1,12 +1,21 @@
-import { DEFAULT_PAGE_LIMIT, ListWorkspacesQuery, WorkspaceListItem } from "@devws/contracts";
+import {
+  CreateTeamWorkspaceInput,
+  DEFAULT_PAGE_LIMIT,
+  ListWorkspacesQuery,
+  WorkspaceDetail,
+  WorkspaceListItem,
+} from "@devws/contracts";
 import { z } from "zod";
 import { decodeCursor } from "@/lib/api/cursor";
+import { getRouteFallbackHandlers } from "@/lib/api/fallback";
 import { apiHandler } from "@/lib/api/handler";
+import { createTeamWorkspace } from "@/modules/workspaces/create-team";
 import { listWorkspacesForUser } from "@/modules/workspaces/queries";
-import { getOnlyRouteHandlers } from "@/lib/api/fallback";
+
+const route = "/api/v1/workspaces";
 
 export const GET = apiHandler({
-  route: "/api/v1/workspaces",
+  route,
   auth: true,
   query: ListWorkspacesQuery,
   response: z.array(WorkspaceListItem),
@@ -19,6 +28,15 @@ export const GET = apiHandler({
   },
 });
 
-// OPTIONS gets 204 and other methods get 405 METHOD_NOT_ALLOWED, with `Allow: GET, HEAD,
-// OPTIONS`, before any session check or database use.
-export const { OPTIONS, POST, PUT, PATCH, DELETE } = getOnlyRouteHandlers("/api/v1/workspaces");
+export const POST = apiHandler({
+  route,
+  auth: true,
+  body: CreateTeamWorkspaceInput,
+  response: WorkspaceDetail,
+  successStatus: 201,
+  async handle({ principal, body }) {
+    return { data: await createTeamWorkspace(principal, body) };
+  },
+});
+
+export const { OPTIONS, PUT, PATCH, DELETE } = getRouteFallbackHandlers(route, "POST");

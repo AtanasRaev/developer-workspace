@@ -63,6 +63,7 @@ import {
 import { TimeSummary, TimeSummaryQuery } from "./time-summary";
 import { TimerSnapshot, UpdateTimerInput } from "./timers";
 import {
+  CreateTeamWorkspaceInput,
   HealthResponse,
   ListWorkspacesQuery,
   MeResponse,
@@ -136,6 +137,7 @@ const components = {
 
 const writeSchemas = {
   GitHubRepositoryWrite,
+  CreateTeamWorkspaceInput,
   CreateProjectInput,
   UpdateProjectInput,
   SetProjectRateInput,
@@ -458,6 +460,20 @@ export function buildOpenApiDocument() {
           responses: {
             "200": successResponse("One page of workspaces.", "WorkspaceListEnvelope"),
             "400": errorResponse("The query is not valid."),
+            ...AUTH_ERRORS,
+          },
+        },
+        post: {
+          operationId: "createTeamWorkspace",
+          summary: "Create a Team workspace owned by the signed-in user.",
+          security: SESSION_SECURITY,
+          parameters: [originParameter],
+          requestBody: writeBody("CreateTeamWorkspaceInput"),
+          responses: {
+            "201": successResponse("The new Team workspace.", "WorkspaceDetailEnvelope"),
+            "400": errorResponse("The request is not valid."),
+            "403": errorResponse("The origin is not allowed."),
+            "409": errorResponse("The user has already used the creation key."),
             ...AUTH_ERRORS,
           },
         },

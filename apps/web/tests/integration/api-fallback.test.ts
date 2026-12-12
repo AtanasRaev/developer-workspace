@@ -51,7 +51,9 @@ describe("rejected methods and paths do no session work", () => {
     const { user, sessionId, expiresAt } = await sessionThatNeedsRefresh();
     const res = await apiRequest(handler as Handler, path, { method, cookie: user.cookie });
     expect(res.status).toBe(405);
-    expect(res.headers.get("allow")).toBe("GET, HEAD, OPTIONS");
+    expect(res.headers.get("allow")).toBe(
+      path === "/workspaces" ? "GET, HEAD, OPTIONS, POST" : "GET, HEAD, OPTIONS",
+    );
     expect(res.headers.get("set-cookie")).toBeNull();
     expect((await res.json()).error.code).toBe("METHOD_NOT_ALLOWED");
     await expectSessionUnchanged(sessionId, expiresAt);

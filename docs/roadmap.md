@@ -69,7 +69,9 @@ Tasks and sessions can attach only pull requests. Attachments for issues, branch
 
 ## v0.4 — Teams and collaboration (Planned)
 
-Team workspaces, invitations, membership management, shared projects, assignments, role permissions, work status, live presence (an active work session is different from an online device), team analytics.
+The first slice adds [Team workspace creation](frontend.md#team-workspace-creation-implemented-v04). A signed-in user can create a Team on the overview and see it with the Owner role.
+
+Remaining work includes invitations, membership management, shared projects, assignments, role permissions, work status, live presence (an active work session is different from an online device), and team analytics.
 
 Completion criterion: a team can use a shared workspace. Personal projects and financial data without permission stay private.
 

@@ -52,6 +52,12 @@ Response fields:
 - Times are ISO 8601 strings in UTC.
 - The handler validates each `data` value against its schema in `@devws/contracts`. It removes keys that are not in the schema. A value that does not agree with the schema gives `500 INTERNAL_ERROR`.
 
+## Team workspace creation (Implemented, v0.4)
+
+Send `POST /api/v1/workspaces` with a signed-in browser session, the same origin, and JSON with `name` and `creationKey`. The server trims the name and requires 1 to 200 characters. The creation key is a client-generated UUID. The server creates a Team and its Owner membership in one write and returns `201` with the workspace detail in `data`.
+
+If the result is unknown, send the same request again. Reusing the creation key for the same owner gives `409 CONFLICT`. Read the workspace list to see the result. Membership governs access to the Team workspace detail. Team creation does not grant access to Personal projects, rates, or time data.
+
 ## Project routes (Implemented, v0.1 first slice)
 
 Each route starts with `/api/v1/workspaces/{id}/projects`. Only the owner of the Personal workspace can use these routes. The owner must have `OWNER` membership. Rate access has a separate check. Project list and detail responses contain no rate data.
