@@ -17,6 +17,8 @@ export const E2E_USERS = {
   flow: { email: "e2e-flow@example.com", name: "E2E Flow User" },
   longName: { email: "e2e-long-name@example.com", name: "W".repeat(200) },
   teamWorkspace: { email: "e2e-team-workspace@example.com", name: "E2E Team Owner" },
+  invitationOwner: { email: "e2e-invitation-owner@example.com", name: "E2E Invitation Owner" },
+  invitationGuest: { email: "e2e-invitation-guest@example.com", name: "E2E Invitation Guest" },
   projects: { email: "e2e-projects@example.com", name: "E2E Project Owner" },
   projectConflict: { email: "e2e-project-conflict@example.com", name: "E2E Conflict Owner" },
   projectRetry: { email: "e2e-project-retry@example.com", name: "E2E Retry Owner" },

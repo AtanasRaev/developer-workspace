@@ -1,6 +1,11 @@
 import { ListWorkspacesQuery } from "@devws/contracts";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import {
+  IssueTeamInvitationForm,
+  TeamInvitationActionButton,
+} from "@/components/app/team-invitation-actions";
+import { listOutgoingTeamInvitations } from "@/modules/workspaces/invitations";
 import { OverviewLink } from "@/components/app/overview-link";
 import { buttonVariants } from "@/components/ui/button";
 import { ApiError } from "@/lib/api/errors";
@@ -31,6 +36,19 @@ export default async function TeamMembersPage({ params, searchParams }: TeamMemb
       throw error;
     }),
   );
+  const invitations = page
+    ? await withPageErrors(() =>
+        listOutgoingTeamInvitations(principal, page.workspaceId).catch((error: unknown) => {
+          if (
+            error instanceof ApiError &&
+            ["FORBIDDEN", "WORKSPACE_NOT_FOUND"].includes(error.code)
+          ) {
+            notFound();
+          }
+          throw error;
+        }),
+      )
+    : [];
   const path = `/app/workspaces/${page?.workspaceId ?? workspaceId}/members`;
   return (
     <main className="grid gap-6">
@@ -63,6 +81,37 @@ export default async function TeamMembersPage({ params, searchParams }: TeamMemb
       ) : (
         <p className="text-sm">This page is no longer available. Open the first page.</p>
       )}
+      {page ? (
+        <section
+          aria-labelledby="team-invite-heading"
+          className="grid gap-3 rounded-lg border border-border p-4"
+        >
+          <h2 id="team-invite-heading" className="font-semibold">
+            Invite a team member
+          </h2>
+          <p className="text-sm">
+            Use the verified email address of an existing account. Invitations expire in 7 days. The
+            app does not send email.
+          </p>
+          <IssueTeamInvitationForm workspaceId={page.workspaceId} />
+          {invitations.length ? (
+            <ul aria-label="Pending invitations" className="grid gap-3">
+              {invitations.map(({ id, email, expiresAt }) => (
+                <li key={id} className="grid gap-2 border-t border-border pt-3 text-sm">
+                  <p className="wrap-anywhere">{email}</p>
+                  <p>
+                    Expires{" "}
+                    <time dateTime={expiresAt}>{expiresAt.slice(0, 16).replace("T", " ")} UTC</time>
+                  </p>
+                  <TeamInvitationActionButton id={id} workspaceId={page.workspaceId} />
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm">No pending invitations.</p>
+          )}
+        </section>
+      ) : null}
       {query.data.cursor || page?.pagination.nextCursor ? (
         <nav aria-label="Team member pages" className="flex flex-wrap gap-2">
           {query.data.cursor ? (

@@ -81,6 +81,8 @@ model User {
   sessions        Session[]
   accounts        Account[]
   terminalTokens  ProjectTerminalToken[]
+  receivedTeamInvitations TeamInvitation[] @relation("TeamInvitationRecipient")
+  issuedTeamInvitations TeamInvitation[] @relation("TeamInvitationIssuer")
 }
 
 /// Display and calculation settings of one user.
@@ -109,6 +111,7 @@ model Workspace {
 
   owner                   User                    @relation(fields: [ownerId], references: [id], onDelete: Restrict)
   members                 WorkspaceMember[]
+  teamInvitations         TeamInvitation[]
   projects                Project[]
   projectTimer            ProjectTimer?
   timerRequests           ProjectTimerRequest[]
@@ -444,6 +447,27 @@ model WorkspaceMember {
 
   @@id([workspaceId, userId])
   @@index([userId])
+}
+
+/// An invitation to an existing account. Only a verified address and a Team can be used.
+model TeamInvitation {
+  id          String    @id @default(uuid()) @db.Uuid
+  workspaceId String    @db.Uuid
+  inviteeId   String    @db.Uuid
+  issuedById  String    @db.Uuid
+  email       String    @db.VarChar(254)
+  createdAt   DateTime  @db.Timestamptz(3)
+  expiresAt   DateTime  @db.Timestamptz(3)
+  acceptedAt  DateTime? @db.Timestamptz(3)
+  revokedAt   DateTime? @db.Timestamptz(3)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  invitee   User      @relation("TeamInvitationRecipient", fields: [inviteeId], references: [id], onDelete: Cascade)
+  issuer    User      @relation("TeamInvitationIssuer", fields: [issuedById], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, expiresAt])
+  @@index([inviteeId, expiresAt])
+  @@index([issuedById])
 }
 
 /// Login session. Better Auth (v0.0.3) owns this table.

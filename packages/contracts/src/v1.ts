@@ -63,6 +63,25 @@ export const TeamMemberItem = z.object({
   role: WorkspaceRole,
 });
 
+export const TeamInvitationId = z.uuidv4();
+export const IssueTeamInvitation = z.strictObject({
+  email: z
+    .string()
+    .max(254)
+    .pipe(z.email())
+    .transform((email) => email.toLowerCase()),
+});
+export const TeamInvitationAction = z.strictObject({ invitationId: TeamInvitationId });
+export const TeamInvitationResult = z.object({ id: TeamInvitationId });
+export const OutgoingTeamInvitation = TeamInvitationResult.extend({
+  email: z.email(),
+  expiresAt: z.iso.datetime(),
+});
+export const IncomingTeamInvitation = TeamInvitationResult.extend({
+  workspaceName: z.string(),
+  expiresAt: z.iso.datetime(),
+});
+
 export const MeResponse = z.object({
   user: z.object({
     id: z.uuid(),

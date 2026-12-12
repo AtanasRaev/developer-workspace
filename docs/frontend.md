@@ -20,11 +20,18 @@ This document describes the web user interface of `apps/web`. The security rules
 
 - On `/app`, enter a name in **Team workspace name**. Select **Create team workspace**. The new Team card shows your role as Owner.
 - If the app does not confirm the change, select **Retry creation**. If it says the request was already saved, select **Reload workspaces**.
-- The Team card shows the name and role. Team invitations and shared projects are planned. Use the Personal card for your existing projects, time, and earnings.
+- The Team card shows the name and role. Shared projects are planned. Use the Personal card for your existing projects, time, and earnings.
 
 ## Team member roster (Implemented, v0.4)
 
 From a Team you own on `/app`, open **Team members**. The roster shows member names and roles in pages of 20. Select **Next page** to see more members. Select **First page** to return to the start.
+
+## Team invitations (Implemented, v0.4)
+
+- On **Team members**, enter the verified email of an existing account and select **Invite member**. Tell the invitee to open **Team invitations** from the overview. The app does not send email or make a shareable invitation link.
+- The owner can revoke a pending invitation from **Team members**. The invitee can select **Accept invitation** from their own inbox within 7 days.
+- Acceptance adds the Member role to that Team. Team projects and financial data stay behind their existing access checks. A Team role gives no access to another person's Personal workspace.
+- Password sign-up in this release does not verify email addresses. Only accounts with existing verified-email evidence can receive invitations. Registration and email verification stay unchanged.
 
 ## Projects and hourly-rate history (Implemented, v0.1 first slice)
 

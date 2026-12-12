@@ -247,6 +247,13 @@ Enums: `WorkspaceType` (`PERSONAL`, `TEAM`), `WorkspaceRole` (`OWNER`, `ADMIN`, 
 - Time writes and project archives use the workspace lock before the project lock. A stop saves separate `TimeEntry` rows, clears the timer reservations, and saves the request receipt in one transaction.
 - The additive migration keeps prior data. It installs guards for manual time writes and project archives from the previous build. Refer to the [approved slice](project-timers-slice.md) for the lock and compatibility rules.
 
+### Team invitations (Implemented, v0.4)
+
+- The additive migration `20261212120000_team_invitations` creates `TeamInvitation`. It keeps the Team, issuing owner, invitee account, normalized email, and lifecycle timestamps. Only active invitations appear in the app. User and workspace deletion follows the foreign keys and removes related invitations.
+- The Team row lock serializes issue, revoke, and accept. Acceptance also locks the recipient's account to check its current verified address. The membership and the acceptance timestamp commit together.
+- The migration grants SELECT and INSERT on the new table and UPDATE only on the acceptance and revocation timestamps if `devws_app_runtime` exists. A fresh role setup includes the same grants. The receiver and ingest owner get no grants on this table.
+- An earlier build can use the expanded schema. Keep the table, timestamps, and accepted memberships when you roll back. The earlier build does not process invitations. Roll back the application only.
+
 ## Conventions
 
 | Data                                        | Representation                                                                                                                            | Status                         |

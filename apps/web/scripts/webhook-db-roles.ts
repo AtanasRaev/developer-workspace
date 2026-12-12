@@ -32,6 +32,7 @@ const appTables = {
   Session: "SELECT, INSERT, UPDATE, DELETE",
   Task: "SELECT, INSERT, UPDATE",
   TaskPullRequestLink: "SELECT, INSERT, UPDATE",
+  TeamInvitation: "SELECT, INSERT",
   TimeEntry: "SELECT, INSERT, UPDATE",
   TimeEntryPriceSegment: "SELECT, INSERT, DELETE",
   User: "SELECT, INSERT, UPDATE",
@@ -48,6 +49,7 @@ const runtimeGrants: Grant[] = [
     privileges.split(", ").map((privilege) => ({ table, privilege })),
   ),
   { table: "Workspace", privilege: "UPDATE", columns: ["name"] },
+  { table: "TeamInvitation", privilege: "UPDATE", columns: ["acceptedAt", "revokedAt"] },
 ];
 
 const ownerGrants: Grant[] = [

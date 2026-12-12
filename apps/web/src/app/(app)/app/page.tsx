@@ -37,6 +37,9 @@ export default async function OverviewPage() {
         </h1>
         <p className="text-sm text-muted-foreground">Your workspaces</p>
       </div>
+      <a href="/app/invitations" className="w-fit text-sm underline underline-offset-4">
+        Team invitations
+      </a>
       <ul className="grid grid-cols-[minmax(0,1fr)] gap-3" aria-label="Workspaces">
         {workspaceCards.map((workspace) => (
           <li key={workspace.id}>

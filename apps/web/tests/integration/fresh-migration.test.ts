@@ -304,6 +304,7 @@ describe("fresh migration", () => {
           "Session",
           "Task",
           "TaskPullRequestLink",
+          "TeamInvitation",
           "TimeEntry",
           "TimeEntryPriceSegment",
           "User",

@@ -64,6 +64,13 @@ If the result is unknown, send the same request again. Reusing the creation key 
 
 The response contains a page of member user IDs, names, and roles. Use a limit from 1 to 100. The default is 20. Use `pagination.nextCursor` from the same Team. If the member at the cursor no longer belongs to the Team, the API returns `400 VALIDATION_ERROR`. Start from the first page.
 
+## Team invitation routes (Implemented, v0.4)
+
+- Only the actual Team Owner can use `GET`, `POST`, and `DELETE /api/v1/workspaces/{id}/invitations`. GET lists pending invitations. POST takes `{ email }` and issues an invitation for an existing account with a verified address. DELETE takes `{ invitationId }` and revokes only a pending invitation on that Team.
+- `GET /api/v1/team-invitations` lists pending invitations for the signed-in account and its current verified email. POST takes `{ invitationId }`. It consumes that invitation and creates a Member record in one transaction. Replays, expired invitations, and invitations for a different account give `404`. An existing membership is never changed.
+- All routes require a browser session. Writes require the permitted Origin. IDs are random UUIDs in response or request bodies. They grant no access by themselves. The app logs only the fixed API route pattern.
+- Matching ignores case and treats all other email characters literally. Invitations expire after seven 24-hour days. Each Team and each invitee can have up to 50 pending invitations. A duplicate invitation or ineligible address gives a generic `409`. Reload the owner list after an uncertain issue response before trying again.
+
 ## Project routes (Implemented, v0.1 first slice)
 
 Each route starts with `/api/v1/workspaces/{id}/projects`. Only the owner of the Personal workspace can use these routes. The owner must have `OWNER` membership. Rate access has a separate check. Project list and detail responses contain no rate data.
