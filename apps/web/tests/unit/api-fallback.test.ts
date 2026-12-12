@@ -75,6 +75,11 @@ const ROUTES = [
     "/workspaces/01890000-0000-7000-8000-0000000000d1",
     "/api/v1/workspaces/[id]",
   ],
+  [
+    "@/app/api/v1/workspaces/[id]/members/route",
+    "/workspaces/01890000-0000-7000-8000-0000000000d1/members",
+    "/api/v1/workspaces/[id]/members",
+  ],
   ["@/app/api/v1/openapi.json/route", "/openapi.json", "/api/v1/openapi.json"],
 ] as const;
 

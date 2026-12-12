@@ -2,6 +2,7 @@ import { ErrorResponse, MeResponse, WorkspaceDetail, WorkspaceListItem } from "@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as getMe } from "@/app/api/v1/me/route";
 import { GET as getReady } from "@/app/api/v1/ready/route";
+import { GET as getMembers } from "@/app/api/v1/workspaces/[id]/members/route";
 import { GET as listProjects } from "@/app/api/v1/workspaces/[id]/projects/route";
 import { GET as getWorkspace } from "@/app/api/v1/workspaces/[id]/route";
 import { GET as listWorkspaces, POST as createWorkspace } from "@/app/api/v1/workspaces/route";
@@ -34,6 +35,80 @@ async function errorBody(res: Response): Promise<ErrorResponse["error"]> {
   expect(body.error.requestId).toBe(res.headers.get("x-request-id"));
   return body.error;
 }
+
+describe("GET /api/v1/workspaces/{id}/members", () => {
+  function list(id: string, cookie?: string, query = "", headers: Record<string, string> = {}) {
+    return apiRequest(getMembers, `/workspaces/${id}/members${query}`, {
+      cookie,
+      params: { id },
+      headers,
+    });
+  }
+
+  it("lists only the owner's Team members with scoped pagination and limited fields", async () => {
+    const owner = await createSignedInUser(db, "owner@example.com", "Team owner");
+    const member = await createSignedInUser(db, "member@example.com", "Team member");
+    const outsider = await createSignedInUser(db, "outsider@example.com", "Other user");
+    const teamId = await createTeamWorkspace(db, owner.userId, [
+      { userId: member.userId, role: "MEMBER" },
+    ]);
+
+    const first = await list(teamId, owner.cookie, "?limit=1");
+    expect(first.status).toBe(200);
+    expectCommonHeaders(first);
+    const firstPage = await first.json();
+    expect(firstPage.data).toEqual([{ userId: owner.userId, name: "Team owner", role: "OWNER" }]);
+    expect(firstPage.pagination.nextCursor).toEqual(expect.any(String));
+
+    const next = await list(teamId, owner.cookie, `?cursor=${firstPage.pagination.nextCursor}`);
+    expect(next.status).toBe(200);
+    expect(await next.json()).toEqual({
+      data: [{ userId: member.userId, name: "Team member", role: "MEMBER" }],
+      pagination: { nextCursor: null },
+    });
+
+    const outsideCursor = Buffer.from(outsider.userId).toString("base64url");
+    expect(
+      await errorBody(await list(teamId, owner.cookie, `?cursor=${outsideCursor}`)),
+    ).toMatchObject({
+      code: "VALIDATION_ERROR",
+    });
+    await db.workspaceMember.delete({
+      where: { workspaceId_userId: { workspaceId: teamId, userId: owner.userId } },
+    });
+    expect((await list(teamId, owner.cookie)).status).toBe(404);
+  });
+
+  it("denies Personal, non-owner, anonymous and bearer access", async () => {
+    const owner = await createSignedInUser(db, "owner@example.com");
+    const admin = await createSignedInUser(db, "admin@example.com");
+    const outsider = await createSignedInUser(db, "outsider@example.com");
+    const teamId = await createTeamWorkspace(db, owner.userId, [
+      { userId: admin.userId, role: "ADMIN" },
+    ]);
+    const personal = await db.workspace.findFirstOrThrow({
+      where: { type: "PERSONAL", ownerId: owner.userId },
+    });
+    expect((await list(teamId)).status).toBe(401);
+    expect((await list(teamId, undefined, "", { authorization: "Bearer example" })).status).toBe(
+      401,
+    );
+    expect(
+      await errorBody(await list(teamId, owner.cookie, "", { authorization: "Bearer example" })),
+    ).toMatchObject({
+      code: "VALIDATION_ERROR",
+      details: [{ path: [], code: "mixed_credentials" }],
+    });
+    expect((await list(teamId, outsider.cookie)).status).toBe(404);
+    expect((await list(personal.id, owner.cookie)).status).toBe(404);
+    expect((await list(teamId, admin.cookie)).status).toBe(403);
+    await db.workspaceMember.update({
+      where: { workspaceId_userId: { workspaceId: teamId, userId: admin.userId } },
+      data: { role: "OWNER" },
+    });
+    expect((await list(teamId, admin.cookie)).status).toBe(404);
+  });
+});
 
 describe("POST /api/v1/workspaces", () => {
   const input = { name: "  Release team  ", creationKey: "01890000-0000-7000-8000-0000000000de" };

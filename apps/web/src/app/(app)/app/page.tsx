@@ -2,6 +2,7 @@ import type { WorkspaceListItem } from "@devws/contracts";
 import type { Metadata } from "next";
 import { CreateTeamWorkspaceForm } from "@/components/app/create-team-workspace-form";
 import { MonthlyDashboard } from "@/components/app/monthly-dashboard";
+import { WORKSPACE_ROLE_LABELS } from "@/components/app/workspace-role-labels";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { withPageErrors } from "@/lib/page-errors";
@@ -12,7 +13,6 @@ import { listWorkspacesForUser } from "@/modules/workspaces/queries";
 
 export const metadata: Metadata = { title: "Overview · Developer Workspace" };
 
-const ROLE_LABELS = { OWNER: "Owner", ADMIN: "Admin", MEMBER: "Member", VIEWER: "Viewer" } as const;
 const TYPE_LABELS = { PERSONAL: "Personal", TEAM: "Team" } as const;
 
 export default async function OverviewPage() {
@@ -47,7 +47,8 @@ export default async function OverviewPage() {
               </CardHeader>
               <CardContent className="grid justify-items-start gap-3">
                 <p className="text-sm">
-                  Your role: <span className="font-medium">{ROLE_LABELS[workspace.role]}</span>
+                  Your role:{" "}
+                  <span className="font-medium">{WORKSPACE_ROLE_LABELS[workspace.role]}</span>
                 </p>
                 {dashboard.workspaceId === workspace.id ? (
                   <>
@@ -67,6 +68,13 @@ export default async function OverviewPage() {
                     </nav>
                     <MonthlyDashboard dashboard={dashboard} />
                   </>
+                ) : workspace.type === "TEAM" && workspace.role === "OWNER" ? (
+                  <a
+                    href={`/app/workspaces/${workspace.id}/members`}
+                    className={buttonVariants({ variant: "outline" })}
+                  >
+                    Team members
+                  </a>
                 ) : null}
               </CardContent>
             </Card>

@@ -22,6 +22,10 @@ This document describes the web user interface of `apps/web`. The security rules
 - If the app does not confirm the change, select **Retry creation**. If it says the request was already saved, select **Reload workspaces**.
 - The Team card shows the name and role. Team invitations and shared projects are planned. Use the Personal card for your existing projects, time, and earnings.
 
+## Team member roster (Implemented, v0.4)
+
+From a Team you own on `/app`, open **Team members**. The roster shows member names and roles in pages of 20. Select **Next page** to see more members. Select **First page** to return to the start.
+
 ## Projects and hourly-rate history (Implemented, v0.1 first slice)
 
 - From the Personal workspace on `/app`, open **Projects**. Use **Active projects** to create and open projects. Use **Archived projects** to view archived projects.

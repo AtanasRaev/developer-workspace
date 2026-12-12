@@ -45,4 +45,18 @@ test("creates a Team from the keyboard, recovers a lost response, and lists it o
   await expect(team.getByRole("link", { name: "Projects" })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Projects" })).toBeVisible();
   await expectNoHorizontalScroll(page);
+
+  const membersLink = team.getByRole("link", { name: "Team members" });
+  await membersLink.focus();
+  await membersLink.press("Enter");
+  await expect(page.getByRole("heading", { name: "Team members" })).toBeVisible();
+  await expect(page.getByText(name, { exact: true })).toBeVisible();
+  const roster = page.getByRole("list", { name: "Team members" });
+  await expect(roster.getByRole("listitem")).toHaveCount(1);
+  await expect(roster).toContainText(E2E_USERS.teamWorkspace.name);
+  await expect(roster).toContainText("Owner");
+  await expect(roster).not.toContainText(E2E_USERS.teamWorkspace.email);
+  await expectNoHorizontalScroll(page);
+  await page.getByRole("link", { name: "Back to overview" }).press("Enter");
+  await expect(page).toHaveURL("/app");
 });

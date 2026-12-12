@@ -57,6 +57,12 @@ export type WorkspaceListItem = z.infer<typeof WorkspaceListItem>;
 export const WorkspaceDetail = WorkspaceListItem.extend({ ownerId: z.uuid() });
 export type WorkspaceDetail = z.infer<typeof WorkspaceDetail>;
 
+export const TeamMemberItem = z.object({
+  userId: z.uuid(),
+  name: z.string(),
+  role: WorkspaceRole,
+});
+
 export const MeResponse = z.object({
   user: z.object({
     id: z.uuid(),

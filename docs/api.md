@@ -58,6 +58,12 @@ Send `POST /api/v1/workspaces` with a signed-in browser session, the same origin
 
 If the result is unknown, send the same request again. Reusing the creation key for the same owner gives `409 CONFLICT`. Read the workspace list to see the result. Membership governs access to the Team workspace detail. Team creation does not grant access to Personal projects, rates, or time data.
 
+## Team member roster (Implemented, v0.4)
+
+`GET /api/v1/workspaces/{id}/members` requires a browser session. The caller must own the Team and have the `OWNER` role. A member with a different role gets `403 FORBIDDEN`. A caller without membership gets `404 WORKSPACE_NOT_FOUND`. A caller with the `OWNER` role also gets `404` if the workspace is Personal or belongs to a different owner.
+
+The response contains a page of member user IDs, names, and roles. Use a limit from 1 to 100. The default is 20. Use `pagination.nextCursor` from the same Team. If the member at the cursor no longer belongs to the Team, the API returns `400 VALIDATION_ERROR`. Start from the first page.
+
 ## Project routes (Implemented, v0.1 first slice)
 
 Each route starts with `/api/v1/workspaces/{id}/projects`. Only the owner of the Personal workspace can use these routes. The owner must have `OWNER` membership. Rate access has a separate check. Project list and detail responses contain no rate data.

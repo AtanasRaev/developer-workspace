@@ -149,7 +149,7 @@ describe("buildOpenApiDocument", () => {
     "/api/v1/workspaces/{id}/time-summary": ["get"],
   };
 
-  it("is OpenAPI 3.1 with Personal workspace and foundation routes", () => {
+  it("is OpenAPI 3.1 with workspace and foundation routes", () => {
     expect(doc.openapi).toBe("3.1.0");
     const methods = Object.fromEntries(
       Object.entries(doc.paths).map(([path, operations]) => [path, Object.keys(operations).sort()]),
@@ -161,6 +161,7 @@ describe("buildOpenApiDocument", () => {
       "/api/v1/ready": ["get"],
       "/api/v1/workspaces": ["get", "post"],
       "/api/v1/workspaces/{id}": ["get"],
+      "/api/v1/workspaces/{id}/members": ["get"],
       ...personalWorkspacePaths,
     });
   });
@@ -212,6 +213,7 @@ describe("buildOpenApiDocument", () => {
       "/api/v1/me",
       "/api/v1/workspaces",
       "/api/v1/workspaces/{id}",
+      "/api/v1/workspaces/{id}/members",
       ...Object.keys(personalWorkspacePaths),
     ];
     const taskReads = new Set<Operation>([
