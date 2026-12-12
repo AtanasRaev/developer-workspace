@@ -105,3 +105,14 @@ Use the connected project during normal work. Record checks that need real repos
 4. Open the completed 13-second session linked to PR #1 and confirm that it shows **Merged**. Optionally, check PR #1 in GitHub App **Recent Deliveries** and record the status and response time if visible.
 5. During normal work, use the repository panels to find a branch, a default-branch commit, or an issue you need. Confirm that the panel shows the expected result.
 6. Confirm whether you no longer copy most GitHub links manually. Note which links you still copy and whether that prevents you from accepting v0.3.
+
+## v0.3 acceptance evidence (Planned)
+
+The signed-in relay ran the checklist in the development app on behalf of the owner on 2026-12-12 from about 17:08 to 17:15 UTC. The owner decision remains pending.
+
+1. **Pass.** **Check access** showed `AtanasRaev/developer-workspace` with **Last verified** at 17:08 UTC.
+2. **Pass.** **Load pull requests** listed **#2 Record v0.3 acceptance evidence**. It matched the open [GitHub PR #2](https://github.com/AtanasRaev/developer-workspace/pull/2) on `v03-acceptance-evidence`.
+3. **Pass.** The relay created the task **Record v0.3 acceptance evidence** (Feature, In progress) and selected **Link an open pull request**, then **Link PR #2**. After reload, the task showed the saved link `https://github.com/atanasraev/developer-workspace/pull/2`. The stored URL uses a lowercase owner name and points to the same pull request.
+4. **Pass.** The 13-second non-billable session stopped at 07:28:20 UTC on 2026-12-09 showed saved PR #1 and **Merged 2026-12-09 07:29:04 UTC**. The optional GitHub App **Recent Deliveries** check required owner two-factor authentication. Its status and response time remain unverified.
+5. **Pass.** The first branch page showed 20 branches with **Next** available. The first default-branch commits matched `git log` (`46635bb`, `60a598b`, `9a074b7`). The Issues panel showed **No issues.**, which matched the repository.
+6. **Pending owner decision.** Confirm whether normal use of the connected project means the owner no longer copies most GitHub links manually.
