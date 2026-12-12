@@ -47,7 +47,7 @@ On an active project with a verified connection, select **Load branches**. The a
 
 Only the signed-in Personal workspace owner can load a page. The server verifies the installation and repository ID. After GitHub replies, the server checks the owner, active project, connection revision, and binding again. The app does not save branches or change timer branch snapshots. There is no database migration.
 
-The signed-in relay validated lazy loading and keyboard pagination on development build `d06ff2d50405be15b7d7ec05f00aa78fe5c936c1`. All 30 displayed names matched GitHub in order across two pages. Synthetic tests cover the 50-page limit and populated pull request behavior. These cases are unverified live.
+The signed-in relay validated lazy loading and keyboard pagination on development build `d06ff2d50405be15b7d7ec05f00aa78fe5c936c1`. All 30 displayed names matched GitHub in order across two pages. Synthetic tests cover the 50-page limit. The live check did not reach that limit.
 
 ### Permission rollout and rollback (Planned)
 
