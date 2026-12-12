@@ -14,14 +14,14 @@ These rules apply to all agents that change this repository. Read them before yo
 - Do not change production applications or production data.
 - Do hosted writes or change permissions or settings only when the current request explicitly approves the action.
 - Preserve `v0.1-completion-docs`, `v0.2-local-acceptance-docs`, and `v0.3-github-pilot-live-docs`.
-- Keep hosted CLI access deferred. Keep v0.1 daily-use acceptance and the full v0.3 milestone acceptance open.
+- Keep hosted CLI access deferred. Keep v0.1 daily-use acceptance open.
 - Run database and browser suites sequentially against guarded synthetic test infrastructure.
 - Remove private baseline files after the preservation comparison.
 - Limit each report to approximately 10 bullets.
 
 ## Current state (Implemented)
 
-- The last verified development deployment is `031f98487cb773b69b6ba65d7edbf8616444b3bd`. See the [roadmap](docs/roadmap.md#v03--github-integration-planned) for implemented features, live checks, and coverage limits.
+- The last verified development deployment is `031f98487cb773b69b6ba65d7edbf8616444b3bd`. See the [roadmap](docs/roadmap.md#v03--github-integration-implemented-and-owner-accepted) for implemented features, live checks, and coverage limits.
 - GitHub App `6077506` has Metadata, Pull requests, Contents, and Issues read access on `AtanasRaev/developer-workspace` only. Webhooks are disabled. The [webhook runbook](docs/github-merge-webhook.md#hosted-ingress-and-recovery-planned) records the remaining hosted checks.
 - This section records the development state. Each future deployment or permission change requires explicit approval.
 

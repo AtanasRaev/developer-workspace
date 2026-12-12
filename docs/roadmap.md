@@ -47,7 +47,7 @@ The owner approved [hosted CLI access](terminal-start-slice.md#hosted-developmen
 
 Completion criterion: a developer can manage a complete work session without the web dashboard.
 
-## v0.3 — GitHub integration (Planned)
+## v0.3 — GitHub integration (Implemented and owner-accepted)
 
 ### Implemented
 
@@ -55,15 +55,17 @@ The [GitHub repository pilot](github-repository-pilot.md) uses a private GitHub 
 
 The signed-in relay verified the repository connection, access check, disconnect, and archive in development. It verified that the branch list loaded on request and that keyboard navigation showed all 30 branch names across two pages. It verified empty results for the open pull-request list, task picker, completed-session picker, and Issues. The relay also verified that a practice timer saved two work intervals with the pause excluded, and that the completed session remained after archive.
 
-Synthetic tests cover populated pull-request results, pagination, and picker save and removal. They also cover populated and filtered issue pages, branch and issue page caps, and default-branch commits. Live checks did not cover populated pull-request or issue results, the 50-page caps, or the default-branch commit panel.
+The [owner acceptance checks](github-repository-pilot.md#v03-acceptance-evidence-implemented) confirmed the populated pull-request list and a task link to PR #2 that remained after reload. The first three default-branch commits matched `git log`. Populated issue results, populated completed-session picker results, and the 50-page caps remain unverified in live use. Synthetic tests cover those cases.
 
 The [development merge webhook](github-merge-webhook.md#first-live-merge-result-implemented) recorded the merge of [PR #1](https://github.com/AtanasRaev/developer-workspace/pull/1). The owner saw the **Merged** marker on the linked 13-second session. This verifies GitHub delivery through the receiver, Neon ingest, and app display for this merge. The GitHub App **Recent Deliveries** status and delivery latency remain unverified.
+
+The owner delegated the final acceptance decision to the relay, which accepted v0.3. Developers can select the pull-request links they normally copied for tasks and sessions. The webhook shows merge state automatically. The repository panels show branches, default-branch commits, and issues with GitHub links. This meets the criterion that developers no longer copy most GitHub links manually.
 
 ### Planned
 
 Each hosted change requires separate approval. General background processing and synchronization remain in v0.5.
 
-The v0.3 milestone remains open. The completion criterion is that developers do not copy most GitHub links manually. Use the [owner acceptance checklist](github-repository-pilot.md#v03-owner-acceptance-checklist-planned) during normal work on the connected project.
+Tasks and sessions can attach only pull requests. Attachments for issues, branches, and commits are follow-up work. File, line, and comment links are out of scope.
 
 ## v0.4 — Teams and collaboration (Planned)
 

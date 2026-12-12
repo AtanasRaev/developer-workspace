@@ -7,7 +7,15 @@ All notable changes to this project are in this file. The format is based on [Ke
 ### Added
 
 - Implemented v0.1 slice 8, manual repository and pull-request links. It is deployed to development. Release is pending, and owner acceptance for daily use remains open.
-- Verified development merge webhook delivery end to end for [PR #1](https://github.com/AtanasRaev/developer-workspace/pull/1). The owner saw the **Merged** marker on the linked 13-second session. GitHub App **Recent Deliveries** status and delivery latency remain unverified. Full v0.3 acceptance remains open.
+
+## [0.3.0] - 2026-12-12 — GitHub integration
+
+### Added
+
+- Connect a project in the configured Personal workspace to the selected GitHub repository. View open pull requests, branches, default-branch commits, and issues on request.
+- Select pull requests for tasks and completed timer sessions. The GitHub webhook updates the merge state on linked sessions.
+- Verified the development webhook end to end for [PR #1](https://github.com/AtanasRaev/developer-workspace/pull/1). The linked 13-second session showed **Merged**. GitHub App **Recent Deliveries** status and delivery latency remain unverified.
+- The relay accepted v0.3 on the owner's behalf. The [acceptance evidence](docs/github-repository-pilot.md#v03-acceptance-evidence-implemented) records the live checks and the remaining link limits.
 
 ## [0.2.0] - 2026-12-12 — CLI, API tokens and agent skills
 
