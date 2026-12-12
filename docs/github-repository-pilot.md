@@ -93,4 +93,15 @@ The Vercel connector currently returns HTTP 403 for these logs. If it does, ask 
 
 ## Limits (Planned)
 
-The [local merge webhook receiver](github-merge-webhook.md) can mark an explicitly linked pull request as merged in a completed timer session. Hosted ingress is deferred. General sync, activity collection, automatic linking, and onboarding for multiple workspaces are later work. Before onboarding other workspaces, verify the GitHub user's authority to grant access and store each verified grant in its workspace.
+The [development merge webhook](github-merge-webhook.md#first-live-merge-result-implemented) marked PR #1 as **Merged** on its linked 13-second timer session. The delivery status in GitHub App **Recent Deliveries** and the delivery latency remain unverified. General sync, activity collection, automatic linking, and onboarding for multiple workspaces are later work. Before onboarding other workspaces, verify the GitHub user's authority to grant access and store each verified grant in its workspace.
+
+## v0.3 owner acceptance checklist (Planned)
+
+Use the connected project during normal work. Record checks that need real repository activity as pending until that activity occurs.
+
+1. Select **Check access** and confirm that the connected repository is the one you expect.
+2. When real open pull requests exist, select **Load pull requests**. Open a listed pull request and confirm that GitHub shows the same repository and pull-request number.
+3. Use the picker to link a real pull request to a relevant task or completed timer session. Reload the page and confirm that the link still opens the correct pull request.
+4. Open the completed 13-second session linked to PR #1 and confirm that it shows **Merged**. Optionally, check PR #1 in GitHub App **Recent Deliveries** and record the status and response time if visible.
+5. During normal work, use the repository panels to find a branch, a default-branch commit, or an issue you need. Confirm that the panel shows the expected result.
+6. Confirm whether you no longer copy most GitHub links manually. Note which links you still copy and whether that prevents you from accepting v0.3.

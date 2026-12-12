@@ -63,7 +63,7 @@ The [development merge webhook](github-merge-webhook.md#first-live-merge-result-
 
 Each hosted change requires separate approval. General background processing and synchronization remain in v0.5.
 
-The v0.3 milestone remains open. The completion criterion is that developers do not copy most GitHub links manually.
+The v0.3 milestone remains open. The completion criterion is that developers do not copy most GitHub links manually. Use the [owner acceptance checklist](github-repository-pilot.md#v03-owner-acceptance-checklist-planned) during normal work on the connected project.
 
 ## v0.4 — Teams and collaboration (Planned)
 
