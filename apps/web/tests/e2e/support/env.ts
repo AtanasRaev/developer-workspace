@@ -10,6 +10,7 @@ import { SERVER_LOG_KEY } from "./start-server";
  */
 
 export const E2E_PORT = 3100;
+export const E2E_MAIL_PORT = 3101;
 export const BASE_URL = `http://localhost:${E2E_PORT}`;
 
 /** The E2E users. Only these emails are in the allowlist of the E2E server. */
@@ -126,6 +127,7 @@ export function serverEnv(databaseUrl: string = runtimeDatabaseUrl()): Record<st
     DIRECT_URL: databaseUrl,
     BETTER_AUTH_SECRET: E2E_AUTH_SECRET,
     BETTER_AUTH_URL: BASE_URL,
+    EMAIL_VERIFICATION_MAILPIT_URL: `http://127.0.0.1:${E2E_MAIL_PORT}`,
     SIGNUP_ALLOWED_EMAILS: Object.values(E2E_USERS)
       .map((user) => user.email)
       .join(","),

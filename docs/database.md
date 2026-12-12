@@ -247,6 +247,12 @@ Enums: `WorkspaceType` (`PERSONAL`, `TEAM`), `WorkspaceRole` (`OWNER`, `ADMIN`, 
 - Time writes and project archives use the workspace lock before the project lock. A stop saves separate `TimeEntry` rows, clears the timer reservations, and saves the request receipt in one transaction.
 - The additive migration keeps prior data. It installs guards for manual time writes and project archives from the previous build. Refer to the [approved slice](project-timers-slice.md) for the lock and compatibility rules.
 
+### Account email verification (Implemented, v0.4)
+
+- The additive migration `20261212130000_account_email_verification` adds one challenge row per account. The row can also record a completed verification. The migration does not verify any existing account.
+- The trigger on a change to `User.email` clears the verification flag and deletes the challenge. The trigger uses the caller's privileges. It fixes the function search path and uses the schema of the User table. The function has no PUBLIC execution grant.
+- Keep the table, trigger, and accepted memberships if you restore an earlier app build. Restore a build from before Team invitations if you must roll back both changes.
+
 ### Team invitations (Implemented, v0.4)
 
 - The additive migration `20261212120000_team_invitations` creates `TeamInvitation`. It keeps the Team, issuing owner, invitee account, normalized email, and lifecycle timestamps. Only active invitations appear in the app. User and workspace deletion follows the foreign keys and removes related invitations.

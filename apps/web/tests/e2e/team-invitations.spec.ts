@@ -1,6 +1,6 @@
-import { E2E_USERS } from "./support/env";
+import { createServer } from "node:http";
+import { E2E_MAIL_PORT, E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, signUp, test } from "./support/fixtures";
-import { verifyInvitationGuest } from "./support/test-db";
 
 test.use({ viewport: { width: 320, height: 640 } });
 
@@ -9,12 +9,42 @@ test("an owner invites and revokes, and only the verified recipient can join", a
   browser,
   baseURL,
 }) => {
+  let delivery: { To: { Email: string }[]; Text: string } | undefined;
+  const inbox = createServer(async (request, response) => {
+    if (request.method !== "POST" || request.url !== "/api/v1/send") {
+      response.writeHead(404).end();
+      return;
+    }
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(chunk as Buffer);
+    delivery = JSON.parse(Buffer.concat(chunks).toString()) as typeof delivery;
+    response.writeHead(200).end();
+  });
+  await new Promise<void>((resolve, reject) => {
+    inbox.once("error", reject);
+    inbox.listen(E2E_MAIL_PORT, "127.0.0.1", resolve);
+  });
   const guestContext = await browser.newContext({ baseURL, viewport: { width: 320, height: 640 } });
   try {
     const guest = await guestContext.newPage();
     await signUp(guest, E2E_USERS.invitationGuest);
     await expect(guest).toHaveURL("/app");
-    await verifyInvitationGuest();
+    await guest.getByRole("link", { name: "Team invitations" }).press("Enter");
+    await guest.getByRole("button", { name: "Send verification code" }).press("Enter");
+    await expect(guest.getByRole("status").filter({ hasText: "Code sent." })).toBeVisible();
+    expect(delivery?.To).toEqual([{ Email: E2E_USERS.invitationGuest.email }]);
+    const code = delivery?.Text.match(/^[0-9a-f]{32}$/m)?.[0];
+    if (!code) throw new Error("Missing synthetic verification code.");
+    const codeField = guest.getByLabel("Verification code");
+    await codeField.fill(code);
+    await codeField.press("Tab");
+    const verify = guest.getByRole("button", { name: "Verify email" });
+    await expect(verify).toBeFocused();
+    await verify.press("Enter");
+    await expect(
+      guest.getByText("No pending invitations for your verified email address."),
+    ).toBeVisible();
+    await expectNoHorizontalScroll(guest);
 
     await signUp(page, E2E_USERS.invitationOwner);
     await expect(page).toHaveURL("/app");
@@ -40,10 +70,6 @@ test("an owner invites and revokes, and only the verified recipient can join", a
     await page.getByRole("button", { name: "Revoke invitation" }).press("Enter");
     await expect(page.getByText("No pending invitations.")).toBeVisible();
 
-    await guest.getByRole("link", { name: "Team invitations" }).press("Enter");
-    await expect(
-      guest.getByText("No pending invitations for your verified email address."),
-    ).toBeVisible();
     await issueInvitation();
     await guest.reload();
     await expect(guest.getByText("Invitation practice", { exact: true })).toBeVisible();
@@ -62,5 +88,6 @@ test("an owner invites and revokes, and only the verified recipient can join", a
     await expect(page.getByText("No pending invitations.")).toBeVisible();
   } finally {
     await guestContext.close();
+    inbox.close();
   }
 });

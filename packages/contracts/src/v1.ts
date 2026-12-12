@@ -63,6 +63,14 @@ export const TeamMemberItem = z.object({
   role: WorkspaceRole,
 });
 
+export const AccountEmailVerificationInput = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("request") }),
+  z.strictObject({ action: z.literal("confirm"), code: z.string().regex(/^[0-9a-f]{32}$/) }),
+]);
+export const AccountEmailVerificationResult = z.object({
+  status: z.enum(["sent", "verified"]),
+});
+
 export const TeamInvitationId = z.uuidv4();
 export const IssueTeamInvitation = z.strictObject({
   email: z

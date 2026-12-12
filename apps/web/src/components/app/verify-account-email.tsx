@@ -1,0 +1,103 @@
+"use client";
+
+import { type FormEvent, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { MutationFeedback, SAVE_NO_SCRIPT, useApiMutation } from "./resource-mutation";
+
+const path = "/api/v1/account/email-verification";
+
+function readStatus(value: unknown) {
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    !("status" in value) ||
+    (value.status !== "sent" && value.status !== "verified")
+  ) {
+    throw new Error("Missing email verification status.");
+  }
+  return value.status;
+}
+
+export function VerifyAccountEmail({ email }: { email: string }) {
+  const { issue, setIssue, pending, refresh, submit } = useApiMutation(readStatus);
+  const [message, setMessage] = useState("");
+
+  async function sendCode() {
+    setMessage("");
+    const failure = await submit(
+      "POST",
+      path,
+      { action: "request" },
+      "",
+      () => setMessage("Code sent. Check your inbox. The code expires in 15 minutes."),
+      (status) =>
+        status === 409
+          ? "Wait one minute before you request a new code. If your email is verified, reload this page."
+          : undefined,
+    );
+    if (failure === "unknown") {
+      setIssue({
+        kind: "unknown",
+        message:
+          "Delivery was not confirmed. Check your inbox. You can request a new code after one minute.",
+      });
+    }
+  }
+
+  async function verifyCode(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const value = new FormData(form).get("code");
+    if (typeof value !== "string") return;
+    setMessage("");
+    await submit(
+      "POST",
+      path,
+      { action: "confirm", code: value.trim() },
+      "",
+      () => {
+        form.reset();
+        refresh();
+      },
+      () => "This code is invalid or expired. Check the code or request a new one.",
+    );
+  }
+
+  return (
+    <section className="grid gap-3">
+      <h2 className="font-semibold">Verify your email</h2>
+      <p className="wrap-anywhere">Verify {email} before you can receive Team invitations.</p>
+      <noscript>
+        <p>{SAVE_NO_SCRIPT}</p>
+      </noscript>
+      <Button type="button" className="w-fit" onClick={sendCode} disabled={pending}>
+        Send verification code
+      </Button>
+      <p role="status">{message}</p>
+      <form method="post" action="/app" onSubmit={verifyCode} className="grid gap-3">
+        <Label htmlFor="email-verification-code">Verification code</Label>
+        <Input
+          id="email-verification-code"
+          name="code"
+          autoComplete="one-time-code"
+          spellCheck={false}
+          required
+          maxLength={34}
+          disabled={pending}
+        />
+        <Button type="submit" className="w-fit" disabled={pending}>
+          Verify email
+        </Button>
+      </form>
+      <MutationFeedback
+        issue={issue}
+        pending={pending}
+        reloadLabel="Reload invitations"
+        onReload={() => refresh()}
+        reloadOnUnknown
+      />
+    </section>
+  );
+}

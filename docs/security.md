@@ -18,6 +18,12 @@ The password length follows the single-factor password rules of NIST SP 800-63B 
 
 A wrong password and an unknown email get the same response: `401 INVALID_EMAIL_OR_PASSWORD`.
 
+### Verify an account email (Implemented, v0.4)
+
+The Team invitations page requests a 128-bit random code for the signed-in account's current address. The code goes in the email body and the confirmation request body. It does not go in URLs, log messages or API responses. The database keeps one SHA-256 digest per account. The code expires after 15 minutes. A request can replace it after one minute. A delivery failure also keeps the cooldown.
+
+Confirmation locks the account before it checks the exact address and consumes the code. An address change clears the verification flag and the challenge, even if the account later returns to its former address. Invitations require both the verification flag and the completed proof for the current address. Sign-up and password sign-in stay the same.
+
 ## Enabled endpoints (Implemented, v0.0.3)
 
 Only these four Better Auth endpoints are enabled (`ENABLED_AUTH_ROUTES` in `apps/web/src/lib/auth.ts`):

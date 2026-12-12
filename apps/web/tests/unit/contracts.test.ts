@@ -163,6 +163,7 @@ describe("buildOpenApiDocument", () => {
       "/api/v1/workspaces/{id}": ["get"],
       "/api/v1/workspaces/{id}/members": ["get"],
       "/api/v1/workspaces/{id}/invitations": ["delete", "get", "post"],
+      "/api/v1/account/email-verification": ["post"],
       "/api/v1/team-invitations": ["get", "post"],
       ...personalWorkspacePaths,
     });
@@ -217,6 +218,7 @@ describe("buildOpenApiDocument", () => {
       "/api/v1/workspaces/{id}",
       "/api/v1/workspaces/{id}/members",
       "/api/v1/workspaces/{id}/invitations",
+      "/api/v1/account/email-verification",
       "/api/v1/team-invitations",
       ...Object.keys(personalWorkspacePaths),
     ];

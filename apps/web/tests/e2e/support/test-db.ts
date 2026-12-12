@@ -225,13 +225,3 @@ export async function seedGitHubRepository(projectId: string, configured = false
     if (rowCount !== 1) throw new Error("Missing synthetic GitHub project");
   });
 }
-
-/** Marks the synthetic invitation recipient verified. Registration stays unchanged. */
-export function verifyInvitationGuest(): Promise<void> {
-  return withTestDatabase(async (client) => {
-    const result = await client.query('UPDATE "User" SET "emailVerified" = true WHERE email = $1', [
-      E2E_USERS.invitationGuest.email,
-    ]);
-    if (result.rowCount !== 1) throw new Error("E2E: expected one invitation recipient.");
-  });
-}

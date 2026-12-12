@@ -70,6 +70,8 @@ import {
   Pagination,
   ReadyResponse,
   TeamMemberItem,
+  AccountEmailVerificationInput,
+  AccountEmailVerificationResult,
   IncomingTeamInvitation,
   OutgoingTeamInvitation,
   TeamInvitationAction,
@@ -111,6 +113,7 @@ const components = {
   TeamMemberListEnvelope: listEnvelope(TeamMemberItem),
   IncomingTeamInvitationsEnvelope: dataEnvelope(z.array(IncomingTeamInvitation)),
   OutgoingTeamInvitationsEnvelope: dataEnvelope(z.array(OutgoingTeamInvitation)),
+  AccountEmailVerificationEnvelope: dataEnvelope(AccountEmailVerificationResult),
   TeamInvitationResultEnvelope: dataEnvelope(TeamInvitationResult),
   ProjectItem,
   ProjectRateItem,
@@ -146,6 +149,7 @@ const components = {
 } as const;
 
 const writeSchemas = {
+  AccountEmailVerificationInput,
   IssueTeamInvitation,
   TeamInvitationAction,
   GitHubRepositoryWrite,
@@ -515,6 +519,26 @@ export function buildOpenApiDocument() {
             "400": errorResponse("The workspace ID, query or cursor is not valid."),
             "403": errorResponse("The caller's membership does not have the Owner role."),
             "404": errorResponse("The Team workspace is not available."),
+            ...AUTH_ERRORS,
+          },
+        },
+      },
+      "/api/v1/account/email-verification": {
+        post: {
+          operationId: "verifyAccountEmail",
+          summary: "Request or confirm a code for the signed-in account's current email.",
+          security: SESSION_SECURITY,
+          parameters: [originParameter],
+          requestBody: writeBody("AccountEmailVerificationInput"),
+          responses: {
+            "200": successResponse(
+              "Code sent or email verified.",
+              "AccountEmailVerificationEnvelope",
+            ),
+            "400": errorResponse("The request is not valid."),
+            "403": errorResponse("The origin is not allowed."),
+            "409": errorResponse("The account cannot request a code yet or the code is invalid."),
+            "503": errorResponse("Email delivery is unavailable."),
             ...AUTH_ERRORS,
           },
         },

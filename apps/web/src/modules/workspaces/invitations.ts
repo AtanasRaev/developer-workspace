@@ -2,6 +2,7 @@ import "server-only";
 import { Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
+import { hasAccountEmailProof } from "@/modules/identity/email-verification";
 import { type Principal, requireWorkspaceRole } from "@/modules/workspaces/authorization";
 
 const ACTIVE_LIMIT = 50;
@@ -80,13 +81,19 @@ export async function issueTeamInvitation(
     const workspaceId = await requireTeamOwner(db, principal, requestedId, true);
     // Equality is literal (including '_' in an address). The write lock also serializes the
     // invitee's inbox limit across Teams and prevents changes to this identity during issuance.
-    const accounts = await db.$queryRaw<{ id: string; emailVerified: boolean }[]>`
-      SELECT id, "emailVerified" FROM "User"
+    const accounts = await db.$queryRaw<{ id: string; email: string; emailVerified: boolean }[]>`
+      SELECT id, email, "emailVerified" FROM "User"
       WHERE lower(email COLLATE "C") = ${email}
       ORDER BY id LIMIT 2 FOR NO KEY UPDATE
     `;
     const invitee = accounts[0];
-    if (accounts.length !== 1 || !invitee?.emailVerified) throw new ApiError("CONFLICT");
+    if (
+      accounts.length !== 1 ||
+      !invitee?.emailVerified ||
+      !(await hasAccountEmailProof(db, invitee.id, invitee.email))
+    ) {
+      throw new ApiError("CONFLICT");
+    }
 
     const member = await db.workspaceMember.findUnique({
       where: { workspaceId_userId: { workspaceId, userId: invitee.id } },
@@ -142,6 +149,8 @@ export async function listIncomingTeamInvitations(principal: Principal) {
     SELECT i.id, w.name AS "workspaceName", i."expiresAt"
     FROM "TeamInvitation" i
     JOIN "User" u ON u.id = i."inviteeId"
+    JOIN "AccountEmailVerification" v ON v."userId" = u.id
+      AND v.email COLLATE "C" = u.email COLLATE "C" AND v."verifiedAt" IS NOT NULL
     JOIN "Workspace" w ON w.id = i."workspaceId" AND w.type = 'TEAM'
     WHERE u.id = ${principal.userId}::uuid AND u."emailVerified"
       AND lower(u.email COLLATE "C") = i.email
@@ -166,13 +175,15 @@ export async function acceptTeamInvitation(principal: Principal, id: string) {
       FOR NO KEY UPDATE
     `;
     if (!team.length) throw new ApiError("NOT_FOUND");
-    const account = await db.$queryRaw<{ id: string }[]>`
-      SELECT id FROM "User"
+    const [account] = await db.$queryRaw<{ email: string }[]>`
+      SELECT email FROM "User"
       WHERE id = ${principal.userId}::uuid AND "emailVerified"
         AND lower(email COLLATE "C") = ${invitation.email}
       FOR SHARE
     `;
-    if (!account.length) throw new ApiError("NOT_FOUND");
+    if (!account || !(await hasAccountEmailProof(db, principal.userId, account.email))) {
+      throw new ApiError("NOT_FOUND");
+    }
 
     const now = await databaseTime(db);
     const result = await db.teamInvitation.updateMany({

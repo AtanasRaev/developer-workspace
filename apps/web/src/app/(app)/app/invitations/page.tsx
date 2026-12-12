@@ -1,22 +1,29 @@
 import type { Metadata } from "next";
 import { OverviewLink } from "@/components/app/overview-link";
 import { TeamInvitationActionButton } from "@/components/app/team-invitation-actions";
+import { VerifyAccountEmail } from "@/components/app/verify-account-email";
 import { withPageErrors } from "@/lib/page-errors";
 import { requirePageSession } from "@/lib/page-session";
+import { readAccountEmailStatus } from "@/modules/identity/email-verification";
 import { listIncomingTeamInvitations } from "@/modules/workspaces/invitations";
 
 export const metadata: Metadata = { title: "Team invitations · Developer Workspace" };
 
 export default async function TeamInvitationsPage() {
   const principal = await requirePageSession();
-  const invitations = await withPageErrors(() => listIncomingTeamInvitations(principal));
+  const account = await withPageErrors(() => readAccountEmailStatus(principal));
+  const invitations = account.verified
+    ? await withPageErrors(() => listIncomingTeamInvitations(principal))
+    : [];
   return (
     <main className="grid gap-6">
       <OverviewLink className="w-fit text-sm underline underline-offset-4">
         Back to overview
       </OverviewLink>
       <h1 className="text-2xl font-semibold">Team invitations</h1>
-      {invitations.length ? (
+      {!account.verified ? (
+        <VerifyAccountEmail key={account.email} email={account.email} />
+      ) : invitations.length ? (
         <ul
           aria-label="Pending team invitations"
           className="divide-y divide-border rounded-lg border border-border"

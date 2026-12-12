@@ -17,6 +17,7 @@ const appRoutines = [
 const appSearchPath = "pg_catalog, public, pg_temp";
 const appTables = {
   Account: "SELECT, INSERT, UPDATE, DELETE",
+  AccountEmailVerification: "SELECT, INSERT, UPDATE, DELETE",
   CompletedTimerSession: "SELECT, INSERT",
   CompletedTimerSessionPullRequest: "SELECT, INSERT, UPDATE",
   GitHubPullRequestMerge: "SELECT",

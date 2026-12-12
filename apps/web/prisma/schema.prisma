@@ -75,6 +75,7 @@ model User {
   createdAt     DateTime @default(now()) @db.Timestamptz(3)
   updatedAt     DateTime @updatedAt @db.Timestamptz(3)
 
+  emailVerification AccountEmailVerification?
   preferences     UserPreferences?
   ownedWorkspaces Workspace[]
   memberships     WorkspaceMember[]
@@ -83,6 +84,17 @@ model User {
   terminalTokens  ProjectTerminalToken[]
   receivedTeamInvitations TeamInvitation[] @relation("TeamInvitationRecipient")
   issuedTeamInvitations TeamInvitation[] @relation("TeamInvitationIssuer")
+}
+
+/// One challenge or completed email verification for an account.
+model AccountEmailVerification {
+  userId     String    @id @db.Uuid
+  email      String
+  digest     String    @db.Char(64)
+  issuedAt   DateTime  @db.Timestamptz(3)
+  expiresAt  DateTime  @db.Timestamptz(3)
+  verifiedAt DateTime? @db.Timestamptz(3)
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 /// Display and calculation settings of one user.

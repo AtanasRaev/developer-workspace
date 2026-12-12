@@ -28,10 +28,11 @@ From a Team you own on `/app`, open **Team members**. The roster shows member na
 
 ## Team invitations (Implemented, v0.4)
 
-- On **Team members**, enter the verified email of an existing account and select **Invite member**. Tell the invitee to open **Team invitations** from the overview. The app does not send email or make a shareable invitation link.
+- On **Team members**, enter the verified email of an existing account and select **Invite member**. Tell the invitee to open **Team invitations** from the overview. The app does not send an invitation email or make a shareable invitation link.
 - The owner can revoke a pending invitation from **Team members**. The invitee can select **Accept invitation** from their own inbox within 7 days.
 - Acceptance adds the Member role to that Team. Team projects and financial data stay behind their existing access checks. A Team role gives no access to another person's Personal workspace.
-- Password sign-up in this release does not verify email addresses. Only accounts with existing verified-email evidence can receive invitations. Registration and email verification stay unchanged.
+- To verify your current email, open **Team invitations** and select **Send verification code**. Enter the code from your mailbox and select **Verify email**. The code expires after 15 minutes. A new code replaces the previous code.
+- For local use, start [Mailpit](https://mailpit.axllent.org/docs/api-v1/) with its web interface bound to `127.0.0.1:8025`. Leave relay disabled. Give the app `EMAIL_VERIFICATION_MAILPIT_URL=http://127.0.0.1:8025`. Use a loopback app origin and a loopback database. Open the Mailpit inbox to read the code. Without this configuration, the app cannot send a verification code. A hosted mail adapter is planned.
 
 ## Projects and hourly-rate history (Implemented, v0.1 first slice)
 
