@@ -24,6 +24,14 @@ const SCHEMA = `fresh_migration_${randomBytes(6).toString("hex")}`;
 const UPGRADE_SCHEMA = `upgrade_migration_${randomBytes(6).toString("hex")}`;
 const EARNINGS_LOCK_SCHEMA = `earnings_lock_${randomBytes(6).toString("hex")}`;
 const BASELINE_MIGRATIONS = ["20261130170000_init", "20261130200000_auth"];
+// Compare only the membership columns present in the baseline and upgraded schemas.
+const baselineMembership = {
+  workspaceId: true,
+  userId: true,
+  role: true,
+  createdAt: true,
+  updatedAt: true,
+} as const;
 const PROJECTS_BASELINE_MIGRATIONS = [...BASELINE_MIGRATIONS, "20261202120000_projects"];
 const TASKS_BASELINE_MIGRATIONS = [...PROJECTS_BASELINE_MIGRATIONS, "20261202130000_tasks"];
 const COMPLETED_TIMER_SESSIONS_MIGRATION = "20261210120000_completed_timer_sessions";
@@ -452,7 +460,11 @@ describe("v0.0.7 migration upgrade", () => {
         const snapshot = () =>
           client.user.findUniqueOrThrow({
             where: { email },
-            include: { preferences: true, memberships: true, ownedWorkspaces: true },
+            include: {
+              preferences: true,
+              memberships: { select: baselineMembership },
+              ownedWorkspaces: true,
+            },
           });
         const before = await snapshot();
         expect(before.ownedWorkspaces).toMatchObject([{ type: "PERSONAL" }]);
@@ -798,7 +810,7 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
           where: { email },
           include: {
             accounts: { orderBy: { id: "asc" } },
-            memberships: { orderBy: { workspaceId: "asc" } },
+            memberships: { orderBy: { workspaceId: "asc" }, select: baselineMembership },
             preferences: true,
             ownedWorkspaces: {
               orderBy: { id: "asc" },
