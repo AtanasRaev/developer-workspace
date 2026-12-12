@@ -105,3 +105,7 @@ Use the connected project during normal work. Record checks that need real repos
 4. Open the completed 13-second session linked to PR #1 and confirm that it shows **Merged**. Optionally, check PR #1 in GitHub App **Recent Deliveries** and record the status and response time if visible.
 5. During normal work, use the repository panels to find a branch, a default-branch commit, or an issue you need. Confirm that the panel shows the expected result.
 6. Confirm whether you no longer copy most GitHub links manually. Note which links you still copy and whether that prevents you from accepting v0.3.
+
+## v0.3 acceptance evidence (pending)
+
+The relay will run the checklist on behalf of the owner and record the results here. Checks that need repository activity will stay pending until that activity occurs.
