@@ -1,0 +1,151 @@
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { DELETE as leaveTeam } from "@/app/api/v1/workspaces/[id]/members/self/route";
+import {
+  GET as getSharing,
+  PATCH as setSharing,
+} from "@/app/api/v1/workspaces/[id]/work-status/route";
+import { getDb } from "@/lib/db";
+import { apiRequest } from "../setup/api-request";
+import { resetTestDatabase } from "../setup/reset-db";
+import { createSignedInUser, createTeamWorkspace } from "../setup/users";
+
+const db = getDb();
+beforeEach(() => resetTestDatabase(db));
+afterAll(() => db.$disconnect());
+
+const jsonHeaders = {
+  origin: "http://localhost:3000",
+  "content-type": "application/json",
+};
+
+function patchSharing(id: string, cookie: string | undefined, body: object) {
+  return apiRequest(setSharing, `/workspaces/${id}/work-status`, {
+    method: "PATCH",
+    params: { id },
+    cookie,
+    headers: jsonHeaders,
+    body: JSON.stringify({ membershipVersion: null, ...body }),
+  });
+}
+
+function readSharing(id: string, cookie: string | undefined) {
+  return apiRequest(getSharing, `/workspaces/${id}/work-status`, { params: { id }, cookie });
+}
+
+async function expectSharing(id: string, cookie: string, shareWorkStatus: boolean) {
+  const response = await readSharing(id, cookie);
+  expect(response.status).toBe(200);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  const json = await response.json();
+  expect(json).toEqual({ data: { shareWorkStatus, membershipVersion: expect.any(String) } });
+  return json.data.membershipVersion as string;
+}
+
+function getMembership(workspaceId: string, userId: string) {
+  return db.workspaceMember.findUnique({
+    where: { workspaceId_userId: { workspaceId, userId } },
+    select: { shareWorkStatus: true, membershipVersion: true },
+  });
+}
+
+async function fixture() {
+  const owner = await createSignedInUser(db, "owner@example.com", "Team owner");
+  const member = await createSignedInUser(db, "member@example.com", "Team member");
+  const team = await createTeamWorkspace(db, owner.userId, [
+    { userId: member.userId, role: "MEMBER" },
+  ]);
+  return { owner, member, team };
+}
+
+describe("Team work status sharing", () => {
+  it("starts off and lets each member opt in or out for each Team", async () => {
+    const { owner, member, team } = await fixture();
+    const secondTeam = await createTeamWorkspace(db, member.userId);
+
+    const membershipVersion = await expectSharing(team, member.cookie, false);
+    const optedIn = await patchSharing(team, member.cookie, {
+      shareWorkStatus: true,
+      membershipVersion,
+    });
+    expect(optedIn.status).toBe(200);
+    expect(optedIn.headers.get("cache-control")).toBe("no-store");
+    expect(await optedIn.json()).toEqual({ data: { shareWorkStatus: true } });
+    await expectSharing(team, member.cookie, true);
+    await expectSharing(team, owner.cookie, false);
+    await expectSharing(secondTeam, member.cookie, false);
+
+    const optedOut = await patchSharing(team, member.cookie, {
+      shareWorkStatus: false,
+      membershipVersion,
+    });
+    expect(optedOut.status).toBe(200);
+    expect(await optedOut.json()).toEqual({ data: { shareWorkStatus: false } });
+    await expectSharing(team, member.cookie, false);
+  });
+
+  it("checks current Team membership and rejects another target even for the Owner", async () => {
+    const { owner, member, team } = await fixture();
+    const outsider = await createSignedInUser(db, "outsider@example.com");
+    const personal = await db.workspace.findFirstOrThrow({
+      where: { ownerId: owner.userId, type: "PERSONAL" },
+      select: { id: true },
+    });
+
+    expect((await readSharing(team, undefined)).status).toBe(401);
+    expect((await readSharing(team, outsider.cookie)).status).toBe(404);
+    expect((await readSharing(personal.id, owner.cookie)).status).toBe(404);
+    expect((await patchSharing(team, undefined, { shareWorkStatus: true })).status).toBe(401);
+    expect((await patchSharing(team, outsider.cookie, { shareWorkStatus: true })).status).toBe(404);
+    expect((await patchSharing(personal.id, owner.cookie, { shareWorkStatus: true })).status).toBe(
+      404,
+    );
+    const membershipVersion = await expectSharing(team, owner.cookie, false);
+    const memberVersion = await expectSharing(team, member.cookie, false);
+    expect(
+      (
+        await patchSharing(team, owner.cookie, {
+          userId: member.userId,
+          shareWorkStatus: true,
+          membershipVersion: memberVersion,
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await patchSharing(team, owner.cookie, {
+          shareWorkStatus: true,
+          membershipVersion: memberVersion,
+        })
+      ).status,
+    ).toBe(409);
+    expect(
+      (await patchSharing(team, owner.cookie, { shareWorkStatus: true, membershipVersion })).status,
+    ).toBe(200);
+    expect(await getMembership(team, owner.userId)).toMatchObject({ shareWorkStatus: true });
+    expect(await getMembership(team, member.userId)).toMatchObject({ shareWorkStatus: false });
+  });
+
+  it("deletes the preference when a Member leaves and starts off when they rejoin", async () => {
+    const { member, team } = await fixture();
+    const membershipVersion = await expectSharing(team, member.cookie, false);
+    const optIn = { shareWorkStatus: true, membershipVersion };
+    expect((await patchSharing(team, member.cookie, optIn)).status).toBe(200);
+    const left = await apiRequest(leaveTeam, `/workspaces/${team}/members/self`, {
+      method: "DELETE",
+      params: { id: team },
+      cookie: member.cookie,
+      headers: jsonHeaders,
+      body: JSON.stringify({ membershipVersion }),
+    });
+    expect(left.status).toBe(200);
+    expect(await getMembership(team, member.userId)).toBeNull();
+    expect((await readSharing(team, member.cookie)).status).toBe(404);
+    expect((await patchSharing(team, member.cookie, optIn)).status).toBe(404);
+
+    await db.workspaceMember.create({
+      data: { workspaceId: team, userId: member.userId, role: "MEMBER" },
+    });
+    expect((await patchSharing(team, member.cookie, optIn)).status).toBe(409);
+    await expectSharing(team, member.cookie, false);
+  });
+});

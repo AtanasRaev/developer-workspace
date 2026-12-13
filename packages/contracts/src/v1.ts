@@ -81,6 +81,12 @@ export const TransferTeamOwnershipInput = RemoveTeamMemberInput;
 export type TransferTeamOwnershipInput = z.infer<typeof TransferTeamOwnershipInput>;
 export const TransferTeamOwnershipResult = z.object({ ownerId: z.uuid() });
 
+export const WorkStatusSharing = z.strictObject({
+  shareWorkStatus: z.boolean(),
+});
+export const WorkStatusPreference = WorkStatusSharing.extend(LeaveTeamInput.shape);
+export type WorkStatusPreference = z.infer<typeof WorkStatusPreference>;
+
 export const AccountEmailVerificationInput = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("request") }),
   z.strictObject({ action: z.literal("confirm"), code: z.string().regex(/^[0-9a-f]{32}$/) }),

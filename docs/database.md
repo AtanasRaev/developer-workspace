@@ -280,6 +280,10 @@ Enums: `WorkspaceType` (`PERSONAL`, `TEAM`), `WorkspaceRole` (`OWNER`, `ADMIN`, 
 - The migration grants `UPDATE ("ownerId")` on `Workspace` to an existing `devws_app_runtime` role. New role setup includes the same grant.
 - To roll back, restore the previous app build. Keep the migration and saved Team ownership. The previous build cannot show the saved task attribution or save new attribution during removal.
 
+### Work status sharing preference (Implemented, v0.4)
+
+The migration adds `WorkspaceMember.shareWorkStatus` with a default of `false`. Existing and new memberships start with sharing off. Membership deletion removes the preference. The migration uses the existing runtime permissions on `WorkspaceMember`.
+
 ## Conventions
 
 | Data                                        | Representation                                                                                                                            | Status                         |

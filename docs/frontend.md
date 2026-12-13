@@ -32,6 +32,10 @@ To transfer ownership, select **Transfer ownership** on a Member's row. Select *
 
 To leave a Team, select **Leave Team** on its overview card. Select **Confirm leave**. An Owner must transfer ownership before they can leave.
 
+## Work status sharing preference (Implemented, v0.4)
+
+Open **Work status** on a Team card. Select **Turn on sharing** or **Turn off sharing** for your membership in that Team. The app saves the preference. Shared status will be available with Team project timers.
+
 ## Team invitations (Implemented, v0.4)
 
 - On **Team members**, enter the verified email of an existing account and select **Invite member**. Tell the invitee to open **Team invitations** from the overview. The app does not send an invitation email or make a shareable invitation link.

@@ -79,9 +79,13 @@ Only Team Owners can read and change Team financial data. They can use the exist
 
 Current Team members can see [task counts by status](frontend.md#team-project-status-overview-implemented-v04) for each active Team project.
 
+### Work status sharing preference (Implemented)
+
+Each Team member can [set their own sharing preference](frontend.md#work-status-sharing-preference-implemented-v04) for each Team. Sharing is off by default. When a member leaves a Team, the app removes their preference. If they join again, sharing starts off.
+
 ### Next slices (Planned)
 
-1. Let Members choose to share their timer status as **Working** or **Paused**. Share current status only. Keep task details and status history private.
+1. Add per-member timers in Team projects. When a member stops a timer, the app saves time entries. Only Team Owners can see Team time and financial data. Current Team members can see **Working** or **Paused** for a member who enabled sharing and has an active project timer in that Team. If the member has no active timer in that Team, the app shows no status. Personal timers stay private. Shared status contains no task or project details, timer duration, financial data, or status history.
 2. Let Members choose to share online presence with current Team members. Presence expires after five minutes. Keep no presence history.
 
 Team analytics use the existing aggregate task counts.

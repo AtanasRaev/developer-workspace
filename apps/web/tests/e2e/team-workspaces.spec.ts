@@ -58,4 +58,15 @@ test("creates a Team from the keyboard, recovers a lost response, and lists it o
   await expectNoHorizontalScroll(page);
   await page.getByRole("link", { name: "Back to overview" }).press("Enter");
   await expect(page).toHaveURL("/app");
+
+  await team.getByRole("link", { name: "Work status" }).press("Enter");
+  await expect(page.getByRole("heading", { name: "Work status", exact: true })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Sharing is off." })).toBeVisible();
+  await page.getByRole("button", { name: "Turn on sharing" }).press("Enter");
+  await expect(page.getByRole("status").filter({ hasText: "Sharing is on." })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("status").filter({ hasText: "Sharing is on." })).toBeVisible();
+  await page.getByRole("button", { name: "Turn off sharing" }).press("Enter");
+  await expect(page.getByRole("status").filter({ hasText: "Sharing is off." })).toBeVisible();
+  await expectNoHorizontalScroll(page);
 });

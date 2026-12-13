@@ -468,6 +468,7 @@ model WorkspaceMember {
   workspaceId       String        @db.Uuid
   userId            String        @db.Uuid
   role              WorkspaceRole
+  shareWorkStatus   Boolean       @default(dbgenerated("false"))
   membershipVersion String?       @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   createdAt         DateTime      @default(now()) @db.Timestamptz(3)
   updatedAt         DateTime      @updatedAt @db.Timestamptz(3)

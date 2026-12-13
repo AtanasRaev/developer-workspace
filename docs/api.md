@@ -74,6 +74,10 @@ Use a browser session and the permitted Origin for each change.
 - To transfer ownership, send `PATCH /api/v1/workspaces/{id}/members` with `{ userId, membershipVersion }` from the roster. The current Owner selects a current Member of the same Team. The response contains `{ ownerId }`. The former Owner becomes a Member. A target that is missing, ineligible, or has a different membership version gives `409 CONFLICT`.
 - Removal and transfer apply to Members. The Owner must transfer ownership before they can leave or be removed.
 
+## Work status sharing preference (Implemented, v0.4)
+
+`GET /api/v1/workspaces/{id}/work-status` returns your `shareWorkStatus` value and `membershipVersion` for the Team. Send `PATCH` to the same route with the new `shareWorkStatus` value and the `membershipVersion` from the read. The response contains only the saved sharing value. Both methods require current Team membership. A Personal workspace or a Team without current membership gives `404 WORKSPACE_NOT_FOUND`. A stale membership version gives `409 CONFLICT`.
+
 ## Team invitation routes (Implemented, v0.4)
 
 - Only the actual Team Owner can use `GET`, `POST`, and `DELETE /api/v1/workspaces/{id}/invitations`. GET lists pending invitations. POST takes `{ email }` and issues an invitation for an existing account with a verified address. DELETE takes `{ invitationId }` and revokes only a pending invitation on that Team.
