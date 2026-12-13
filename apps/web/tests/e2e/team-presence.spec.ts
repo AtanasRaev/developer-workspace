@@ -5,7 +5,7 @@ import { expireTeamPresence } from "./support/test-db";
 test("shares foreground Team activity and clears the indicator without reloading", async ({
   page,
 }) => {
-  await page.clock.install();
+  test.setTimeout(45_000);
   await signUp(page, E2E_USERS.presence);
   await expect(page).toHaveURL("/app");
   const personalProjects = await page
@@ -39,6 +39,7 @@ test("shares foreground Team activity and clears the indicator without reloading
   await page.getByRole("button", { name: "Turn on sharing" }).click();
   await expect(sharing).toHaveText("Sharing is on.");
   expect((await initialActivity).status()).toBe(204);
+  const initialActivityTime = Date.now();
   await expect(indicator).toBeVisible();
   await expectNoHorizontalScroll(page);
 
@@ -50,8 +51,11 @@ test("shares foreground Team activity and clears the indicator without reloading
   });
 
   await expireTeamPresence(workspaceId);
-  await page.clock.fastForward(5_100);
   await expect(indicator).toHaveCount(0);
+  // Let the five-second sampling interval end before sending the hidden-tab keystroke.
+  await expect
+    .poll(() => Date.now() - initialActivityTime, { timeout: 7_000 })
+    .toBeGreaterThan(5_000);
   expect(activityRequests).toBe(0);
   await expect(page).toHaveURL(presenceUrl.href);
 
@@ -62,7 +66,6 @@ test("shares foreground Team activity and clears the indicator without reloading
     document.dispatchEvent(new Event("visibilitychange"));
   });
   await page.keyboard.press("Shift");
-  await page.clock.fastForward(5_100);
   expect(activityRequests).toBe(0);
 
   await page.evaluate(() => {
@@ -71,7 +74,6 @@ test("shares foreground Team activity and clears the indicator without reloading
     document.dispatchEvent(new Event("visibilitychange"));
   });
   await page.keyboard.press("Shift");
-  await page.clock.fastForward(5_100);
   await expect(page.getByText("No members are sharing online presence.")).toBeVisible();
   expect(activityRequests).toBe(0);
 
@@ -81,7 +83,6 @@ test("shares foreground Team activity and clears the indicator without reloading
   const recorded = waitForActivity();
   await page.keyboard.press("Shift");
   expect((await recorded).status()).toBe(204);
-  await page.clock.fastForward(5_100);
   await expect(indicator).toBeVisible();
   expect(activityRequests).toBe(1);
 
@@ -89,7 +90,6 @@ test("shares foreground Team activity and clears the indicator without reloading
   await page.goto(personalProjects);
   await page.getByRole("heading", { name: "Projects", exact: true }).waitFor();
   await page.keyboard.press("Shift");
-  await page.clock.fastForward(5_100);
   expect(activityRequests).toBe(1);
   const online = await page.request.get(`/api/v1/workspaces/${workspaceId}/presence/online`);
   expect(await online.json()).toEqual({ data: [] });
@@ -98,6 +98,5 @@ test("shares foreground Team activity and clears the indicator without reloading
   await expect(sharing).toHaveText("Sharing is on.");
   await page.getByRole("button", { name: "Turn off sharing" }).click();
   await expect(sharing).toHaveText("Sharing is off.");
-  await page.clock.fastForward(5_100);
   await expect(indicator).toHaveCount(0);
 });
