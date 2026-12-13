@@ -92,12 +92,17 @@ describe("deploy-dev.yml (GitHub Free, private repository: no environments)", ()
     expect(code).not.toContain("workflow_run");
   });
 
-  it("checks anonymous responses in a step with no bypass secret", () => {
+  it("checks the generated URL for Vercel Authentication without the bypass header", () => {
     const step = code
       .split(/\n {6}- name: /)
-      .find((text) => text.includes("run: node apps/web/scripts/check-deployment-protection.ts"));
+      .find((text) => text.startsWith("Check Vercel Authentication on the generated URL"));
     expect(step).toContain("DEPLOYMENT_URL: ${{ steps.deploy.outputs.url }}");
+    expect(step).toContain("if (await isVercelAuthChallenge(response, base.origin))");
+    expect(step).toContain('credentials: "omit"');
+    expect(step).toContain('redirect: "manual"');
+    expect(step).not.toContain("DEVELOPMENT_ORIGIN");
     expect(step).not.toContain("secrets.");
+    expect(step).not.toContain("BYPASS");
   });
 
   it.each([
@@ -202,6 +207,16 @@ describe("deploy-dev.yml (GitHub Free, private repository: no environments)", ()
     expect(code).toContain(".github/scripts/vercel-cli.sh");
     expect(code).toContain("::add-mask::");
     expect(code).toContain("x-vercel-protection-bypass");
-    expect(code).toContain("without the bypass header");
+    expect(code).toContain("Check Vercel Authentication on the generated URL");
+  });
+
+  it("checks public health and app authentication on the stable origin", () => {
+    expect(code).toContain(
+      'options=(-H @"${headers}")\n            else\n              base="${DEVELOPMENT_ORIGIN}"',
+    );
+    expect(code).toContain("request origin /api/v1/health 200");
+    expect(code).toContain("request origin /api/v1/ready 200");
+    expect(code).toContain("request origin /api/v1/workspaces 401");
+    expect(code).toContain('error?.code === "UNAUTHENTICATED" && data === undefined');
   });
 });
