@@ -6,6 +6,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { PATCH as patchProject } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/route";
 import { GET as getRates } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/rates/route";
 import { GET as listTimerSessions } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/completed-timer-sessions/route";
+import { PATCH as patchAssignee } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/tasks/[taskId]/assignee/route";
 import {
   GET as getTask,
   PATCH as patchTask,
@@ -16,6 +17,7 @@ import {
 } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/tasks/route";
 import { GET as listTimeEntries } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/time-entries/route";
 import { POST as createProject } from "@/app/api/v1/workspaces/[id]/projects/route";
+import { DELETE as deleteMember } from "@/app/api/v1/workspaces/[id]/members/route";
 import { GET as getTimeSummary } from "@/app/api/v1/workspaces/[id]/time-summary/route";
 import { GET as getTimer } from "@/app/api/v1/workspaces/[id]/timer/route";
 import { encodeCursor } from "@/lib/api/cursor";
@@ -414,7 +416,14 @@ describe("project tasks", () => {
         const response = await list(caller);
         expect(response.status).toBe(200);
         expect((await response.json()).data).toEqual([
-          { id: task.id, title: task.title, type: "BUG", priority: "NORMAL", status: "TODO" },
+          {
+            id: task.id,
+            title: task.title,
+            type: "BUG",
+            priority: "NORMAL",
+            status: "TODO",
+            assignee: null,
+          },
         ]);
         expect(await expectTask(await detail(caller), 200)).toMatchObject({
           id: task.id,
@@ -667,6 +676,153 @@ async function blockedBy(blocker: number) {
     )
     .toEqual(expect.any(Number));
 }
+
+async function teamAssignmentFixture() {
+  const personal = await personalOwner();
+  const member = await personalOwner("assignee@example.com");
+  const workspaceId = await createTeamWorkspace(db, personal.userId);
+  const owner = { ...personal, workspaceId };
+  const project = await makeProject(owner);
+  const scope = { workspaceId, projectId: project.id };
+  const task = await db.task.create({
+    data: { ...scope, creationKey: randomUUID(), title: "Team assignment", type: "BUG" },
+  });
+  const membership = await db.workspaceMember.create({
+    data: { workspaceId, userId: member.userId, role: "MEMBER" },
+    include: { user: { select: { name: true } } },
+  });
+  const assignee = { userId: member.userId, name: membership.user.name };
+  function assign(userId: string | null, caller: Owner = owner, taskId = task.id) {
+    return apiRequest(
+      patchAssignee,
+      `${projectPath(caller.workspaceId, project.id)}/tasks/${taskId}/assignee`,
+      {
+        method: "PATCH",
+        cookie: caller.cookie,
+        params: { id: caller.workspaceId, projectId: project.id, taskId },
+        headers: { origin: BASE_URL, "content-type": "application/json" },
+        body: JSON.stringify({ userId }),
+      },
+    );
+  }
+  function remove() {
+    return apiRequest(deleteMember, `/workspaces/${workspaceId}/members`, {
+      method: "DELETE",
+      cookie: owner.cookie,
+      params: { id: workspaceId },
+      headers: { origin: BASE_URL, "content-type": "application/json" },
+      body: JSON.stringify({
+        userId: member.userId,
+        membershipVersion: membership.membershipVersion,
+      }),
+    });
+  }
+  function read(caller = owner) {
+    return taskRequest(getTask, caller, project.id, { taskId: task.id });
+  }
+  return { owner, personal, member, assignee, scope, project, task, assign, remove, read };
+}
+
+describe("Team task assignment", () => {
+  it("allows only the Team Owner to set one current assignee and keeps Personal writes separate", async () => {
+    const { owner, personal, member, assignee, scope, project, task, assign, read } =
+      await teamAssignmentFixture();
+    const teammate = { ...member, workspaceId: owner.workspaceId };
+    const outsider = await personalOwner("outsider@example.com");
+    await createTeamWorkspace(db, outsider.userId);
+    await expectError(await assign(member.userId, teammate), 403, "FORBIDDEN");
+    await expectError(
+      await assign(member.userId, { ...outsider, workspaceId: owner.workspaceId }),
+      404,
+      "WORKSPACE_NOT_FOUND",
+    );
+    await expectError(await assign(member.userId, personal), 404, "WORKSPACE_NOT_FOUND");
+    await expectError(await assign(member.userId, owner, randomUUID()), 404, "NOT_FOUND");
+    await expectError(await assign(outsider.userId), 409, "CONFLICT");
+    await expect(
+      db.teamTaskAssignment.create({
+        data: { ...scope, taskId: task.id, userId: outsider.userId },
+      }),
+    ).rejects.toMatchObject({ code: "P2003" });
+
+    const saved = await assign(assignee.userId);
+    expect(saved.status).toBe(200);
+    expect((await saved.json()).data).toEqual({ assignee });
+    const detail = await read(teammate);
+    expect(detail.status).toBe(200);
+    expect((await detail.json()).data).toMatchObject({ assignee, revision: task.revision });
+    const list = await taskRequest(listTasks, teammate, project.id);
+    expect(list.status).toBe(200);
+    expect((await list.json()).data).toMatchObject([{ id: task.id, assignee }]);
+
+    expect((await assign(owner.userId)).status).toBe(200);
+    expect(await db.teamTaskAssignment.findMany()).toEqual([
+      { ...scope, taskId: task.id, userId: owner.userId },
+    ]);
+    expect((await assign(null)).status).toBe(200);
+    expect((await assign(null)).status).toBe(200);
+    expect((await (await read()).json()).data.assignee).toBeNull();
+
+    expect((await assign(member.userId)).status).toBe(200);
+    await db.project.update({ where: { id: project.id }, data: { archivedAt: new Date() } });
+    await expectError(await assign(null), 409, "CONFLICT");
+    expect((await (await read(teammate)).json()).data.assignee).toEqual(assignee);
+  });
+
+  it("clears an assignment on removal and does not restore it when the user rejoins", async () => {
+    const { scope, member, assign, remove, read } = await teamAssignmentFixture();
+    expect((await assign(member.userId)).status).toBe(200);
+    expect((await remove()).status).toBe(200);
+    expect((await (await read()).json()).data.assignee).toBeNull();
+    await expectError(await assign(member.userId), 409, "CONFLICT");
+    await db.workspaceMember.create({
+      data: { workspaceId: scope.workspaceId, userId: member.userId, role: "MEMBER" },
+    });
+    expect((await (await read()).json()).data.assignee).toBeNull();
+  });
+
+  it.each(["assignment", "removal"] as const)(
+    "keeps the task unassigned when %s gets the Team lock first",
+    async (first) => {
+      const { scope, member, assign, remove, read } = await teamAssignmentFixture();
+      const { connection, pid } = await lockTransaction();
+      let removal: Promise<Response> | undefined;
+      let assignment: Promise<Response> | undefined;
+      try {
+        if (first === "assignment") {
+          await connection.query('SELECT id FROM "Project" WHERE id = $1 FOR UPDATE', [
+            scope.projectId,
+          ]);
+          assignment = assign(member.userId);
+        } else {
+          await connection.query(
+            'SELECT 1 FROM "WorkspaceMember" WHERE "workspaceId" = $1 AND "userId" = $2 FOR UPDATE',
+            [scope.workspaceId, member.userId],
+          );
+          removal = remove();
+        }
+        await blockedBy(pid);
+        const [writer] = await db.$queryRaw<{ pid: number }[]>`
+          SELECT pid FROM pg_stat_activity WHERE ${pid}::integer = ANY(pg_blocking_pids(pid))`;
+        expect(writer).toBeDefined();
+        assignment ??= assign(member.userId);
+        removal ??= remove();
+        await blockedBy(writer!.pid);
+        await connection.query("COMMIT");
+
+        expect((await removal).status).toBe(200);
+        const result = await assignment;
+        if (first === "assignment") expect(result.status).toBe(200);
+        else await expectError(result, 409, "CONFLICT");
+        expect((await (await read()).json()).data.assignee).toBeNull();
+        expect(await db.teamTaskAssignment.count()).toBe(0);
+      } finally {
+        await connection.end();
+        await Promise.all([assignment, removal]);
+      }
+    },
+  );
+});
 
 describe("project archive and task write ordering", () => {
   it("rejects a task creation after the archive commits", { timeout: 20_000 }, async () => {

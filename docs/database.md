@@ -267,6 +267,12 @@ Enums: `WorkspaceType` (`PERSONAL`, `TEAM`), `WorkspaceRole` (`OWNER`, `ADMIN`, 
 - The API checks Team ownership and deletes only the selected Member record. The Team row lock serializes removal with invitation changes. The accepted invitation stays in the database.
 - To roll back, restore the previous app build. Keep the migration record and existing data. The previous build does not use this grant.
 
+### Team task assignment (Implemented, v0.4)
+
+- The migration adds the `TeamTaskAssignment` table. Its primary key permits one assignee for each task.
+- The foreign keys keep the task and membership in the same workspace. When the database deletes the membership, it also deletes its assignments.
+- Assignment and removal use the same Team row lock. Assignment also locks the project and checks that it is active.
+
 ## Conventions
 
 | Data                                        | Representation                                                                                                                            | Status                         |

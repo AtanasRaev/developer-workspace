@@ -18,7 +18,7 @@ export async function requireTeamOwner(
     if (!team) throw new ApiError("WORKSPACE_NOT_FOUND");
     return workspaceId;
   }
-  // Serialize Team membership and invitation changes on the Team first, then lock the membership and account.
+  // Use the same Team lock for membership, invitation, and task assignment changes.
   const team = await db.$queryRaw<{ id: string }[]>`
     SELECT id FROM "Workspace"
     WHERE id = ${workspaceId}::uuid AND "ownerId" = ${userId}::uuid AND type = 'TEAM'

@@ -4,7 +4,9 @@ import {
   TaskIdParams,
   type CreateTaskInput,
   type ListTasksQuery,
+  type SetTeamTaskAssigneeInput,
   type TaskItem,
+  type TaskListItem,
   type UpdateTaskInput,
 } from "@devws/contracts";
 import { MAX_TASK_REVISION } from "@devws/contracts/task-values";
@@ -15,6 +17,7 @@ import { getDb } from "@/lib/db";
 import { isUniqueViolation } from "@/lib/prisma-errors";
 import { getProjectDetail } from "@/modules/projects";
 import { type Principal, requirePersonalWorkspaceOwner } from "@/modules/workspaces/authorization";
+import { requireTeamOwner } from "@/modules/workspaces/team-owner";
 
 type TaskScope = { workspaceId: string; projectId: string };
 type TaskKey = TaskScope & { id: string };
@@ -34,6 +37,13 @@ const taskDetailFields = {
   updatedAt: true,
 } as const;
 type TaskRow = Prisma.TaskGetPayload<{ select: typeof taskDetailFields }>;
+
+const assigneeFields = { userId: true, user: { select: { name: true } } } as const;
+const assignmentFields = { select: { member: { select: assigneeFields } } } as const;
+
+function toAssignee({ userId, user }: { userId: string; user: { name: string } }) {
+  return { userId, name: user.name };
+}
 
 async function requireTaskScope(
   principal: Principal,
@@ -125,12 +135,29 @@ export async function listTasks(
       details: [{ path: ["cursor"], code: "invalid_cursor" }],
     });
   }
-  const rows = await db.task.findMany({
+  const pageQuery = {
     where: { ...where, ...(after === undefined ? {} : { id: { lt: after } }) },
-    orderBy: { id: "desc" },
+    orderBy: { id: "desc" as const },
     take: limit + 1,
-    select: taskListFields,
-  });
+  };
+  let rows: TaskListItem[];
+  if (workspace.type === "TEAM") {
+    const [tasks] = await db.$transaction(
+      [
+        db.task.findMany({
+          ...pageQuery,
+          select: { ...taskListFields, assignment: assignmentFields },
+        }),
+      ],
+      { isolationLevel: "RepeatableRead" },
+    );
+    rows = tasks.map(({ assignment, ...task }) => ({
+      ...task,
+      assignee: assignment ? toAssignee(assignment.member) : null,
+    }));
+  } else {
+    rows = await db.task.findMany({ ...pageQuery, select: taskListFields });
+  }
   const items = rows.slice(0, limit);
   const last = items.at(-1);
   return {
@@ -152,8 +179,78 @@ export async function getTask(
     requestedWorkspaceId,
     projectId,
   );
-  const row = await findTask(getDb(), { ...where, ...taskKey(scope, taskId) });
-  return { task: toTaskItem(row), project, workspace };
+  const db = getDb();
+  const key = { ...where, ...taskKey(scope, taskId) };
+  if (workspace.type === "PERSONAL") {
+    return { task: toTaskItem(await findTask(db, key)), project, workspace };
+  }
+  // Read the task and its membership from the same snapshot during a concurrent removal.
+  const [row] = await db.$transaction(
+    [
+      db.task.findUnique({
+        where: key,
+        select: { ...taskDetailFields, assignment: assignmentFields },
+      }),
+    ],
+    { isolationLevel: "RepeatableRead" },
+  );
+  if (!row) throw new ApiError("NOT_FOUND");
+  const { assignment, ...fields } = row;
+  const task: TaskItem = {
+    ...toTaskItem(fields),
+    assignee: assignment ? toAssignee(assignment.member) : null,
+  };
+  return { task, project, workspace };
+}
+
+export async function listTeamTaskAssignees(principal: Principal, requestedWorkspaceId: string) {
+  if (principal.authMethod !== "session") throw new ApiError("UNAUTHENTICATED");
+  const db = getDb();
+  const workspaceId = await requireTeamOwner(db, principal, requestedWorkspaceId, false);
+  const members = await db.workspaceMember.findMany({
+    where: { workspaceId },
+    select: assigneeFields,
+    orderBy: [{ user: { name: "asc" } }, { userId: "asc" }],
+  });
+  return members.map(toAssignee);
+}
+
+export async function setTeamTaskAssignee(
+  principal: Principal,
+  requestedWorkspaceId: string,
+  projectId: string,
+  taskId: string,
+  { userId }: SetTeamTaskAssigneeInput,
+) {
+  if (principal.authMethod !== "session") throw new ApiError("UNAUTHENTICATED");
+  return getDb().$transaction(async (db) => {
+    const workspaceId = await requireTeamOwner(db, principal, requestedWorkspaceId, true);
+    if (!TaskIdParams.shape.projectId.safeParse(projectId).success) throw new ApiError("NOT_FOUND");
+    const key = taskKey({ workspaceId, projectId }, taskId);
+    const project = await lockProject(db, key);
+    if (!(await db.task.findUnique({ where: key, select: { id: true } }))) {
+      throw new ApiError("NOT_FOUND");
+    }
+    if (project.archivedAt !== null) throw new ApiError("CONFLICT");
+
+    const scope = { workspaceId, projectId, taskId };
+    if (userId === null) {
+      await db.teamTaskAssignment.deleteMany({ where: scope });
+      return { assignee: null };
+    }
+    const member = await db.workspaceMember.findUnique({
+      where: { workspaceId_userId: { workspaceId, userId } },
+      select: assigneeFields,
+    });
+    if (!member) throw new ApiError("CONFLICT");
+
+    await db.teamTaskAssignment.upsert({
+      where: { workspaceId_projectId_taskId: scope },
+      create: { ...scope, userId: member.userId },
+      update: { userId: member.userId },
+    });
+    return { assignee: toAssignee(member) };
+  });
 }
 
 export async function createTask(

@@ -16,12 +16,16 @@ export const TaskIdParams = ProjectIdParams.extend({ taskId: TaskId });
 export const ListTasksQuery = ListWorkspacesQuery;
 export type ListTasksQuery = z.infer<typeof ListTasksQuery>;
 
+export const TaskAssignee = z.object({ userId: z.uuid(), name: z.string() });
+export type TaskAssignee = z.infer<typeof TaskAssignee>;
+
 export const TaskListItem = z.object({
   id: TaskId,
   title: z.string(),
   type: TaskType,
   priority: TaskPriority,
   status: TaskStatus,
+  assignee: TaskAssignee.nullable().optional(),
 });
 export type TaskListItem = z.infer<typeof TaskListItem>;
 
@@ -57,3 +61,8 @@ export const UpdateTaskInput = z
   )
   .meta({ minProperties: 2, description: "Send the revision and at least one editable field." });
 export type UpdateTaskInput = z.infer<typeof UpdateTaskInput>;
+
+export const SetTeamTaskAssigneeInput = z.strictObject({ userId: z.uuid().nullable() });
+export type SetTeamTaskAssigneeInput = z.infer<typeof SetTeamTaskAssigneeInput>;
+
+export const TeamTaskAssignmentResult = z.object({ assignee: TaskAssignee.nullable() });

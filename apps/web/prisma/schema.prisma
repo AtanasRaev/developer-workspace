@@ -193,10 +193,25 @@ model Task {
 
   project          Project               @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade)
   pullRequestLinks TaskPullRequestLink[]
+  assignment       TeamTaskAssignment?
 
   @@unique([workspaceId, projectId, creationKey])
   @@unique([workspaceId, projectId, id])
   @@index([workspaceId, projectId, id])
+}
+
+/// One assignee per Team task. Deleting the membership clears the assignment.
+model TeamTaskAssignment {
+  workspaceId String @db.Uuid
+  projectId   String @db.Uuid
+  taskId      String @db.Uuid
+  userId      String @db.Uuid
+
+  task   Task            @relation(fields: [workspaceId, projectId, taskId], references: [workspaceId, projectId, id], onDelete: Cascade)
+  member WorkspaceMember @relation(fields: [workspaceId, userId], references: [workspaceId, userId], onDelete: Cascade)
+
+  @@id([workspaceId, projectId, taskId])
+  @@index([workspaceId, userId])
 }
 
 /// One manual repository link. A removal keeps its original creation identity.
@@ -455,8 +470,9 @@ model WorkspaceMember {
   createdAt         DateTime      @default(now()) @db.Timestamptz(3)
   updatedAt         DateTime      @updatedAt @db.Timestamptz(3)
 
-  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace   Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user        User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  assignments TeamTaskAssignment[]
 
   @@id([workspaceId, userId])
   @@index([userId])

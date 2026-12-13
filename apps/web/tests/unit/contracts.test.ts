@@ -111,6 +111,7 @@ function collectRefs(value: unknown, refs: string[] = []): string[] {
 
 describe("buildOpenApiDocument", () => {
   const doc = buildOpenApiDocument();
+  const teamAssignmentPath = "/api/v1/workspaces/{id}/projects/{projectId}/tasks/{taskId}/assignee";
 
   const personalWorkspacePaths = {
     "/api/v1/workspaces/{id}/projects": ["get", "post"],
@@ -165,6 +166,7 @@ describe("buildOpenApiDocument", () => {
       "/api/v1/workspaces/{id}/invitations": ["delete", "get", "post"],
       "/api/v1/account/email-verification": ["post"],
       "/api/v1/team-invitations": ["get", "post"],
+      [teamAssignmentPath]: ["patch"],
       ...personalWorkspacePaths,
     });
   });
@@ -220,6 +222,7 @@ describe("buildOpenApiDocument", () => {
       "/api/v1/workspaces/{id}/invitations",
       "/api/v1/account/email-verification",
       "/api/v1/team-invitations",
+      teamAssignmentPath,
       ...Object.keys(personalWorkspacePaths),
     ];
     const taskReads = new Set<Operation>([

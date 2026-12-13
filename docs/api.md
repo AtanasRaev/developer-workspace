@@ -119,7 +119,15 @@ Each route starts with `/api/v1/workspaces/{id}/projects/{projectId}/tasks`. In 
 
 ### Team task reads (Implemented, v0.4)
 
-Use a browser session to list and read tasks in an active or archived Team project. Each GET request checks current Team membership. Users without membership get `404 WORKSPACE_NOT_FOUND`. A project or task ID outside the requested Team project gives `404 NOT_FOUND`. Team access is read-only. Task creation and editing require Personal workspace access.
+Use a browser session to list and read tasks in an active or archived Team project. Each GET request checks current Team membership. Users without membership get `404 WORKSPACE_NOT_FOUND`. A project or task ID outside the requested Team project gives `404 NOT_FOUND`. Task creation and editing require Personal workspace access.
+
+### Team task assignment (Implemented, v0.4)
+
+Team task list items and details include `assignee`. It contains `userId` and `name`, or is null for an unassigned task. Personal task responses omit this field.
+
+Use `PATCH /api/v1/workspaces/{id}/projects/{projectId}/tasks/{taskId}/assignee` with a Team Owner session. Send `{"userId":"<uuid>"}` to set the assignee. Send `{"userId":null}` to clear the assignee. The result is `200` with the saved `assignee`. A Team Member gets `403 FORBIDDEN`. An archived project or a user without current membership in this Team gives `409 CONFLICT`.
+
+When the Owner removes a member, the database clears their assignments. If the member joins again, the tasks stay unassigned.
 
 ### Terminal task reads (Implemented, v0.2)
 

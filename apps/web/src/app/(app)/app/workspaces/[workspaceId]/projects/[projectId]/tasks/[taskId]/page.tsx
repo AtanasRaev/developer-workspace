@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ManualLinksSection } from "@/components/app/manual-links/manual-links-section";
 import { ConnectedPullRequestPicker } from "@/components/app/projects/connected-pull-request-picker";
+import { TaskAssignmentForm } from "@/components/app/tasks/task-assignment-form";
 import { TaskForm } from "@/components/app/tasks/task-form";
 import {
   TASK_PRIORITY_LABELS,
@@ -11,7 +12,7 @@ import {
 import { requirePageSession } from "@/lib/page-session";
 import { readGitHubRepository } from "@/modules/github-repositories";
 import { listPullRequestLinks } from "@/modules/manual-links";
-import { getTask } from "@/modules/tasks";
+import { getTask, listTeamTaskAssignees } from "@/modules/tasks";
 import { loadProjectPage } from "../../../page-data";
 
 export const metadata: Metadata = { title: "Task · Developer Workspace" };
@@ -35,6 +36,10 @@ export default async function TaskPage({ params }: TaskPageProps) {
           ]),
         )
       : [];
+  const assignees =
+    workspace.type === "TEAM" && workspace.canCreate && !project.archivedAt
+      ? await loadProjectPage(() => listTeamTaskAssignees(principal, workspaceId))
+      : null;
   const listPath = `/app/workspaces/${workspaceId}/projects/${projectId}/tasks`;
   const pagePath = `${listPath}/${taskId}`;
   const apiPath = `/api/v1/workspaces/${workspaceId}/projects/${projectId}/tasks/${taskId}`;
@@ -73,6 +78,23 @@ export default async function TaskPage({ params }: TaskPageProps) {
           </dd>
         </div>
       </dl>
+      {workspace.type === "TEAM" ? (
+        <section aria-labelledby="task-assignment" className="grid gap-3">
+          <h2 id="task-assignment" className="font-semibold">
+            Assignee
+          </h2>
+          <p className="text-sm wrap-anywhere">{task.assignee?.name ?? "Unassigned"}</p>
+          {assignees ? (
+            <TaskAssignmentForm
+              key={task.assignee?.userId ?? "unassigned"}
+              apiPath={`${apiPath}/assignee`}
+              pagePath={pagePath}
+              assignee={task.assignee ?? null}
+              members={assignees}
+            />
+          ) : null}
+        </section>
+      ) : null}
       {pullRequestLinks ? (
         <ManualLinksSection
           kind="pullRequest"

@@ -74,6 +74,9 @@ export default async function TaskListPage({ params, searchParams }: TaskListPag
                   <span>{TASK_TYPE_LABELS[task.type]}</span>
                   <span>{TASK_PRIORITY_LABELS[task.priority]}</span>
                   <span>{TASK_STATUS_LABELS[task.status]}</span>
+                  {workspace.type === "TEAM" ? (
+                    <span className="wrap-anywhere">{task.assignee?.name ?? "Unassigned"}</span>
+                  ) : null}
                 </span>
               </Link>
             </li>

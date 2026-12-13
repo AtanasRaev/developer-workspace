@@ -1,4 +1,10 @@
-import { CreateTaskInput, ListTasksQuery, TaskIdParams, UpdateTaskInput } from "@devws/contracts";
+import {
+  CreateTaskInput,
+  ListTasksQuery,
+  SetTeamTaskAssigneeInput,
+  TaskIdParams,
+  UpdateTaskInput,
+} from "@devws/contracts";
 import {
   TASK_DESCRIPTION_MAX_CODE_POINTS,
   TASK_TITLE_MAX_LENGTH,
@@ -10,6 +16,14 @@ import { describe, expect, it } from "vitest";
 const id = "01890000-0000-7000-8000-0000000000a1";
 
 describe("task contracts", () => {
+  it("requires one assignee ID or an explicit null", () => {
+    expect(SetTeamTaskAssigneeInput.parse({ userId: id })).toEqual({ userId: id });
+    expect(SetTeamTaskAssigneeInput.parse({ userId: null })).toEqual({ userId: null });
+    for (const body of [{}, { userId: "invalid" }, { userId: id, title: "Task" }]) {
+      expect(SetTeamTaskAssigneeInput.safeParse(body).success).toBe(false);
+    }
+  });
+
   it("trims text and defaults priority and status while requiring an explicit type", () => {
     expect(
       CreateTaskInput.parse({

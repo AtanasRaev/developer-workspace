@@ -313,6 +313,7 @@ describe("fresh migration", () => {
           "Task",
           "TaskPullRequestLink",
           "TeamInvitation",
+          "TeamTaskAssignment",
           "AccountEmailVerification",
           "TimeEntry",
           "TimeEntryPriceSegment",

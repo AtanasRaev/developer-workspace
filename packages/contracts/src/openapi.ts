@@ -43,7 +43,15 @@ import {
   UpdateProjectInput,
 } from "./projects";
 import { TASK_WRITE_MAX_BODY_BYTES } from "./task-values";
-import { CreateTaskInput, TaskIdParams, TaskItem, TaskListItem, UpdateTaskInput } from "./tasks";
+import {
+  CreateTaskInput,
+  SetTeamTaskAssigneeInput,
+  TaskIdParams,
+  TaskItem,
+  TaskListItem,
+  TeamTaskAssignmentResult,
+  UpdateTaskInput,
+} from "./tasks";
 import {
   CreateTimeEntryInput,
   TimeEntryIdParams,
@@ -127,6 +135,7 @@ const components = {
   TaskItem,
   TaskListEnvelope: listEnvelope(TaskListItem),
   TaskEnvelope: dataEnvelope(TaskItem),
+  TeamTaskAssignmentEnvelope: dataEnvelope(TeamTaskAssignmentResult),
   GitHubRepositoryStateEnvelope: dataEnvelope(GitHubRepositoryState),
   GitHubRepositoryResultEnvelope: dataEnvelope(GitHubRepositoryResult),
   GitHubBranchPageEnvelope: dataEnvelope(GitHubBranchPage),
@@ -163,6 +172,7 @@ const writeSchemas = {
   SetProjectRateInput,
   CreateTaskInput,
   UpdateTaskInput,
+  SetTeamTaskAssigneeInput,
   CreateRepositoryLinkInput,
   CreatePullRequestLinkInput,
   CreateConnectedPullRequestLinkInput,
@@ -760,6 +770,20 @@ export function buildOpenApiDocument() {
           responses: {
             "200": successResponse("The task.", "TaskEnvelope"),
             "409": errorResponse("The revision is stale or the project is archived."),
+            ...TASK_ERRORS,
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/projects/{projectId}/tasks/{taskId}/assignee": {
+        patch: {
+          operationId: "setTeamTaskAssignee",
+          summary: "Set or clear the assignee of a task in an active Team project.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, projectIdParameter, taskIdParameter, originParameter],
+          requestBody: writeBody("SetTeamTaskAssigneeInput", 128),
+          responses: {
+            "200": successResponse("The saved assignee.", "TeamTaskAssignmentEnvelope"),
+            "409": errorResponse("The project is archived or the assignee is not a Team member."),
             ...TASK_ERRORS,
           },
         },

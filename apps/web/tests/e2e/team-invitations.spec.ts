@@ -62,6 +62,7 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     await page.goto("/app");
     await ownerTeam.getByRole("link", { name: "Team members" }).press("Enter");
     await expect(page.getByRole("heading", { name: "Invite a team member" })).toBeVisible();
+    const rosterPath = new URL(page.url()).pathname;
 
     async function issueInvitation() {
       const field = page.getByLabel("Invitee email");
@@ -100,15 +101,37 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     const tasksPath = `${detailPath}/tasks`;
     await expect(guest).toHaveURL(tasksPath);
     await expect(guest.getByRole("heading", { name: "New task" })).toHaveCount(0);
+
+    await page.goto(tasksPath);
+    await page.getByRole("link", { name: "Shared task" }).press("Enter");
+    const assignment = page.getByRole("region", { name: "Assignee" });
+    await expect(assignment.locator("p").filter({ hasText: "Unassigned" })).toBeVisible();
+    const picker = assignment.getByLabel("Assign to");
+    await picker.selectOption({ label: E2E_USERS.invitationGuest.name });
+    const assignedGuest = await picker.inputValue();
+    await assignment.getByRole("button", { name: "Save assignment" }).press("Enter");
+    await expect(
+      assignment.locator("p").filter({ hasText: E2E_USERS.invitationGuest.name }),
+    ).toBeVisible();
+    await expectNoHorizontalScroll(page);
+
+    await guest.reload();
+    await expect(guest.getByRole("link", { name: "Shared task" })).toContainText(
+      E2E_USERS.invitationGuest.name,
+    );
     await guest.getByRole("link", { name: "Shared task" }).press("Enter");
     await expect(guest.getByRole("heading", { name: "Shared task" })).toBeVisible();
     await expect(guest.getByText("Team task description.")).toBeVisible();
     await expect(guest.getByRole("heading", { name: "Edit task" })).toHaveCount(0);
     await expect(guest.getByRole("button", { name: "Save changes" })).toHaveCount(0);
+    await expect(
+      guest.getByRole("region", { name: "Assignee" }).getByText(E2E_USERS.invitationGuest.name),
+    ).toBeVisible();
+    await expect(guest.getByLabel("Assign to")).toHaveCount(0);
     const taskPath = new URL(guest.url()).pathname;
     await expectNoHorizontalScroll(guest);
 
-    await page.reload();
+    await page.goto(rosterPath);
     await expect(page.getByRole("list", { name: "Team members" })).toContainText(
       E2E_USERS.invitationGuest.name,
     );
@@ -138,6 +161,11 @@ test("an owner invites, revokes and removes, and only the verified recipient can
         exact: true,
       }),
     ).toHaveCount(0);
+
+    await page.goto(taskPath);
+    await expect(assignment.locator("p").filter({ hasText: "Unassigned" })).toBeVisible();
+    await expect(picker).toHaveValue("");
+    await expect(picker.locator(`option[value="${assignedGuest}"]`)).toHaveCount(0);
 
     for (const path of [listPath, detailPath, tasksPath, taskPath]) {
       await guest.goto(path);
