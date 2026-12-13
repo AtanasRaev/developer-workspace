@@ -241,3 +241,19 @@ export async function seedGitHubRepository(projectId: string, configured = false
     if (rowCount !== 1) throw new Error("Missing synthetic GitHub project");
   });
 }
+
+/** Ages the current presence of the synthetic owner so the browser can observe expiry. */
+export function expireTeamPresence(workspaceId: string): Promise<void> {
+  return withTestDatabase(async (client) => {
+    const { rowCount } = await client.query(
+      `UPDATE "WorkspaceMember" member
+       SET "onlineUntil" = statement_timestamp() - INTERVAL '1 second'
+       FROM "Workspace" team, "User" account
+       WHERE member."workspaceId" = team.id AND team.id = $1 AND team.type = 'TEAM'
+         AND member."userId" = team."ownerId" AND account.id = member."userId"
+         AND account.email = $2 AND member."shareOnlinePresence"`,
+      [workspaceId, E2E_USERS.presence.email],
+    );
+    if (rowCount !== 1) throw new Error("E2E: expected one synthetic Team presence.");
+  });
+}

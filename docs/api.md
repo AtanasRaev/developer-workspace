@@ -78,6 +78,16 @@ Use a browser session and the permitted Origin for each change.
 
 `GET /api/v1/workspaces/{id}/work-status` returns your `shareWorkStatus` value and `membershipVersion` for the Team. Send `PATCH` to the same route with the new `shareWorkStatus` value and the `membershipVersion` from the read. The response contains only the saved sharing value. Both methods require current Team membership. A Personal workspace or a Team without current membership gives `404 WORKSPACE_NOT_FOUND`. A stale membership version gives `409 CONFLICT`.
 
+## Online presence (Implemented, v0.4)
+
+`GET /api/v1/workspaces/{id}/presence` returns your `shareOnlinePresence` setting and `membershipVersion`. Send `PATCH` to the same route with the new setting and the membership version. Turning sharing on starts the five-minute period. Turning sharing off clears it.
+
+Send `POST` to the same route with `{ membershipVersion }` to record activity in this Team. The server updates the expiry only if sharing is on. The response is `204 No Content`. A stale membership version gives `409 CONFLICT` for `PATCH` and `POST`.
+
+`GET /api/v1/workspaces/{id}/presence/online` returns only the names and user IDs of current members who share their presence and are online. This read does not renew presence or extend the session. Presence routes do not write routine request logs.
+
+Each route requires a browser session and current Team membership. A Personal workspace or a Team without current membership gives `404 WORKSPACE_NOT_FOUND`. Write requests require the permitted Origin.
+
 ## Team invitation routes (Implemented, v0.4)
 
 - Only the actual Team Owner can use `GET`, `POST`, and `DELETE /api/v1/workspaces/{id}/invitations`. GET lists pending invitations. POST takes `{ email }` and issues an invitation for an existing account with a verified address. DELETE takes `{ invitationId }` and revokes only a pending invitation on that Team.

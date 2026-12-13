@@ -1,0 +1,99 @@
+import { E2E_USERS } from "./support/env";
+import { expect, expectNoHorizontalScroll, signUp, test } from "./support/fixtures";
+import { expireTeamPresence } from "./support/test-db";
+
+test("shares foreground Team activity and clears the indicator without reloading", async ({
+  page,
+}) => {
+  await signUp(page, E2E_USERS.presence);
+  await expect(page).toHaveURL("/app");
+  const personalProjects = await page
+    .getByRole("navigation", { name: "Personal workspace" })
+    .getByRole("link", { name: "Projects" })
+    .getAttribute("href");
+  if (!personalProjects) throw new Error("Missing Personal projects link.");
+
+  await page.getByLabel("Team workspace name").fill("Presence practice");
+  await page.getByRole("button", { name: "Create team workspace" }).press("Enter");
+  await page
+    .getByRole("listitem")
+    .filter({ hasText: "Presence practice" })
+    .getByRole("link", { name: "Online presence" })
+    .press("Enter");
+  await expect(page).toHaveURL(/\/workspaces\/[^/]+\/presence$/);
+  const presenceUrl = new URL(page.url());
+  const workspaceId = presenceUrl.pathname.split("/")[3]!;
+  const indicator = page.getByText(`${E2E_USERS.presence.name} · Online`, { exact: true });
+  const sharing = page.getByRole("status");
+  await expect(sharing).toHaveText("Sharing is off.");
+  await expect(page.getByText("No members are sharing online presence.")).toBeVisible();
+
+  await page.clock.install();
+  await page.getByRole("button", { name: "Turn on sharing" }).click();
+  await expect(sharing).toHaveText("Sharing is on.");
+  await expect(indicator).toBeVisible();
+  await expectNoHorizontalScroll(page);
+
+  let activityRequests = 0;
+  page.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/presence")) {
+      activityRequests++;
+    }
+  });
+
+  await expireTeamPresence(workspaceId);
+  await page.clock.fastForward(5_100);
+  await expect(indicator).toHaveCount(0);
+  expect(activityRequests).toBe(0);
+  await expect(page).toHaveURL(presenceUrl.href);
+
+  // The keyboard events are trusted. Change only the browser's visibility and focus signals.
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    document.hasFocus = () => true;
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await page.keyboard.press("Shift");
+  await page.clock.fastForward(5_100);
+  expect(activityRequests).toBe(0);
+
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+    document.hasFocus = () => false;
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await page.keyboard.press("Shift");
+  await page.clock.fastForward(5_100);
+  await expect(page.getByText("No members are sharing online presence.")).toBeVisible();
+  expect(activityRequests).toBe(0);
+
+  await page.evaluate(() => {
+    document.hasFocus = () => true;
+  });
+  const recorded = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname.endsWith("/presence"),
+  );
+  await page.keyboard.press("Shift");
+  expect((await recorded).status()).toBe(204);
+  await page.clock.fastForward(5_100);
+  await expect(indicator).toBeVisible();
+  expect(activityRequests).toBe(1);
+
+  await expireTeamPresence(workspaceId);
+  await page.goto(personalProjects);
+  await page.getByRole("heading", { name: "Projects", exact: true }).waitFor();
+  await page.keyboard.press("Shift");
+  await page.clock.fastForward(5_100);
+  expect(activityRequests).toBe(1);
+  const online = await page.request.get(`/api/v1/workspaces/${workspaceId}/presence/online`);
+  expect(await online.json()).toEqual({ data: [] });
+
+  await page.goto(presenceUrl.href);
+  await expect(sharing).toHaveText("Sharing is on.");
+  await page.getByRole("button", { name: "Turn off sharing" }).click();
+  await expect(sharing).toHaveText("Sharing is off.");
+  await page.clock.fastForward(5_100);
+  await expect(indicator).toHaveCount(0);
+});

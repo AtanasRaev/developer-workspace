@@ -292,6 +292,10 @@ The migration adds `WorkspaceMember.shareWorkStatus` with a default of `false`. 
 - Team receipts keep a separate member request key. The receipt link in a completed session uses the internal request key. Personal timer records and receipts use their existing keys.
 - The migration grants `SELECT, INSERT, UPDATE` on `TeamProjectTimer` and `SELECT, INSERT, DELETE` on `TeamProjectTimerSegment` to an existing `devws_app_runtime` role. It also grants `EXECUTE` on `time_entry_overlaps_team_project_timer` to that role. New role setup includes the same grants.
 
+### Online presence (Implemented, v0.4)
+
+`WorkspaceMember` stores the sharing setting and one nullable expiry value. The database clock sets the expiry. The online list excludes expired values. An activity request replaces the value for that membership. Turning sharing off clears the value. Deleting a membership removes both values. The app saves no activity history.
+
 ## Conventions
 
 | Data                                        | Representation                                                                                                                            | Status                         |

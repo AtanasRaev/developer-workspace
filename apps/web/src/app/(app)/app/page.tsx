@@ -89,6 +89,12 @@ export default async function OverviewPage() {
                     >
                       Work status
                     </a>
+                    <a
+                      href={`/app/workspaces/${workspace.id}/presence`}
+                      className={buttonVariants({ variant: "outline" })}
+                    >
+                      Online presence
+                    </a>
                     {workspace.role === "OWNER" ? (
                       <a
                         href={`/app/workspaces/${workspace.id}/time`}

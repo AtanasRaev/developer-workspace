@@ -38,6 +38,10 @@ export interface ApiRouteConfig<P, Q, A extends boolean, B> {
   route: string;
   /** If true, the handler requires an authenticated principal (401 before validation). */
   auth: A;
+  /** Skip the request log and omit the principal from the context for a sensitive route. */
+  logRequest?: false;
+  /** Read the session without extending it when the browser polls for data. */
+  refreshSession?: false;
   /** Explicit opt-in for project terminal credentials. The normal mode requires a session. */
   authenticateBearer?: (authorization: string) => Promise<TerminalPrincipal>;
   params?: z.ZodType<P>;
@@ -99,7 +103,7 @@ export function apiQuery<Q>(schema: z.ZodType<Q>): (request: Request) => Q {
  * 3. Validates `params`, the query, and any same-origin JSON body.
  * 4. Returns `{ data }` (and `pagination`), or the error envelope with a fixed message.
  * Each response has `x-request-id` and `Cache-Control: no-store`. A session refresh cookie is
- * forwarded. One `api.request` log line is written per request. Unknown errors give 500
+ * forwarded. A route can disable the `api.request` log line. Unknown errors give 500
  * INTERNAL_ERROR and are logged with the class name and safe code only.
  */
 export function apiHandler<P = undefined, Q = undefined, A extends boolean = false, B = undefined>(
@@ -117,7 +121,10 @@ export function apiHandler<P = undefined, Q = undefined, A extends boolean = fal
         if (config.auth) {
           const authorization = request.headers.get("authorization");
           if (authorization === null) {
-            principal = await requireAuth(request.headers, { responseHeaders });
+            principal = await requireAuth(request.headers, {
+              responseHeaders,
+              refresh: config.refreshSession,
+            });
           } else {
             if (request.headers.has("cookie")) {
               throw new ApiError("VALIDATION_ERROR", {
@@ -127,7 +134,7 @@ export function apiHandler<P = undefined, Q = undefined, A extends boolean = fal
             if (!config.authenticateBearer) throw new ApiError("UNAUTHENTICATED");
             principal = await config.authenticateBearer(authorization);
           }
-          setRequestUserId(principal.userId);
+          if (config.logRequest !== false) setRequestUserId(principal.userId);
         }
         const params = config.params
           ? parseOrThrow(config.params, await (context?.params ?? Promise.resolve({})))
@@ -166,16 +173,18 @@ export function apiHandler<P = undefined, Q = undefined, A extends boolean = fal
         }
       }
       response = finalizeResponse(response, requestId, responseHeaders);
-      getLogger().info(
-        {
-          event: "api.request",
-          method: request.method,
-          route: config.route,
-          status: response.status,
-          durationMs: Math.round((performance.now() - start) * 10) / 10,
-        },
-        "API request",
-      );
+      if (config.logRequest !== false) {
+        getLogger().info(
+          {
+            event: "api.request",
+            method: request.method,
+            route: config.route,
+            status: response.status,
+            durationMs: Math.round((performance.now() - start) * 10) / 10,
+          },
+          "API request",
+        );
+      }
       return response;
     });
   };

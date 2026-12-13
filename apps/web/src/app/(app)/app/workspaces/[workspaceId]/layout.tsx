@@ -1,0 +1,35 @@
+import type { ReactNode } from "react";
+import { TeamPresenceActivity } from "@/components/app/team-presence-activity";
+import { ApiError } from "@/lib/api/errors";
+import { withPageErrors } from "@/lib/page-errors";
+import { requirePageSession } from "@/lib/page-session";
+import { getTeamPresencePreference } from "@/modules/workspaces/presence";
+
+export default async function WorkspaceLayout({
+  children,
+  params,
+}: {
+  children: ReactNode;
+  params: Promise<{ workspaceId: string }>;
+}) {
+  const principal = await requirePageSession();
+  const { workspaceId } = await params;
+  const preference = await withPageErrors(() =>
+    getTeamPresencePreference(principal, workspaceId).catch((error: unknown) => {
+      if (error instanceof ApiError && error.code === "WORKSPACE_NOT_FOUND") return null;
+      throw error;
+    }),
+  );
+
+  return (
+    <>
+      {preference?.shareOnlinePresence ? (
+        <TeamPresenceActivity
+          workspaceId={preference.workspaceId}
+          membershipVersion={preference.membershipVersion}
+        />
+      ) : null}
+      {children}
+    </>
+  );
+}

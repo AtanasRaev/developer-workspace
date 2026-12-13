@@ -95,6 +95,20 @@ export const SharedWorkStatuses = z.array(
 );
 export type SharedWorkStatuses = z.infer<typeof SharedWorkStatuses>;
 
+export const PresenceSharing = z.strictObject({
+  shareOnlinePresence: z.boolean(),
+});
+export const PresenceActivity = LeaveTeamInput;
+export const PresencePreference = PresenceSharing.extend(PresenceActivity.shape);
+export type PresencePreference = z.infer<typeof PresencePreference>;
+export const OnlineTeamMembers = z.array(
+  z.strictObject({
+    userId: z.uuid(),
+    name: z.string(),
+  }),
+);
+export type OnlineTeamMembers = z.infer<typeof OnlineTeamMembers>;
+
 export const AccountEmailVerificationInput = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("request") }),
   z.strictObject({ action: z.literal("confirm"), code: z.string().regex(/^[0-9a-f]{32}$/) }),

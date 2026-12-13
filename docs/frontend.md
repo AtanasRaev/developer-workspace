@@ -36,6 +36,14 @@ To leave a Team, select **Leave Team** on its overview card. Select **Confirm le
 
 Open **Work status** on a Team card. Select **Turn on sharing** or **Turn off sharing** for your membership in that Team. The app saves the preference. **Shared work status** shows **Working** or **Paused** for each member who shares their status and has an unfinished timer in the Team.
 
+## Online presence (Implemented, v0.4)
+
+Open **Online presence** from the Team on the overview. Select **Turn on sharing** or **Turn off sharing**. Each Team has its own setting. Sharing is off by default.
+
+When sharing is on, activity in a visible and focused Team page renews the five-minute period. The app sends an activity request when you open such a page, press a key, press a pointer button, or use a scroll wheel. The browser sends at most one activity request every five seconds. Background tabs, idle pages, and Personal pages send no activity requests.
+
+The page shows an **Online** indicator next to the name of each online member who shares presence. A visible page checks for updates every five seconds.
+
 ## Team invitations (Implemented, v0.4)
 
 - On **Team members**, enter the verified email of an existing account and select **Invite member**. Tell the invitee to open **Team invitations** from the overview. The app does not send an invitation email or make a shareable invitation link.
