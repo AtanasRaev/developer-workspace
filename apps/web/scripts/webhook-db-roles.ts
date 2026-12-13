@@ -50,7 +50,7 @@ const runtimeGrants: Grant[] = [
   ...Object.entries(appTables).flatMap(([table, privileges]) =>
     privileges.split(", ").map((privilege) => ({ table, privilege })),
   ),
-  { table: "Workspace", privilege: "UPDATE", columns: ["name"] },
+  { table: "Workspace", privilege: "UPDATE", columns: ["name", "ownerId"] },
   { table: "TeamInvitation", privilege: "UPDATE", columns: ["acceptedAt", "revokedAt"] },
 ];
 

@@ -28,6 +28,10 @@ From a Team you own on `/app`, open **Team members**. The roster shows member na
 
 To remove a Member, select **Remove member** on their row. Select **Confirm removal**. The account loses access to this Team. The account and its Personal workspace remain available.
 
+To transfer ownership, select **Transfer ownership** on a Member's row. Select **Confirm transfer**. The app returns you to the overview with the Member role.
+
+To leave a Team, select **Leave Team** on its overview card. Select **Confirm leave**. An Owner must transfer ownership before they can leave.
+
 ## Team invitations (Implemented, v0.4)
 
 - On **Team members**, enter the verified email of an existing account and select **Invite member**. Tell the invitee to open **Team invitations** from the overview. The app does not send an invitation email or make a shareable invitation link.

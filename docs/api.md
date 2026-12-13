@@ -66,6 +66,14 @@ The response contains a page of member user IDs, names, roles, and opaque member
 
 `DELETE /api/v1/workspaces/{id}/members` requires the same Team Owner access and the permitted Origin. Send `{ userId, membershipVersion }` from the roster. The version can be null for a membership created before the migration. The server removes only that Member record and returns its user ID. A missing, changed, or protected membership gives `409 CONFLICT`. Read the roster after an uncertain result. On success, the account loses access to the Team. Its sign-in, Personal workspace, and invitation history are still available.
 
+## Team membership changes (Implemented, v0.4)
+
+Use a browser session and the permitted Origin for each change.
+
+- To leave a Team, send `DELETE /api/v1/workspaces/{id}/members/self` with `{ membershipVersion }`. Read this version from the Member's Team item in `GET /api/v1/workspaces`. The response contains the departing user's ID. A changed membership or an Owner who tries to leave gets `409 CONFLICT`.
+- To transfer ownership, send `PATCH /api/v1/workspaces/{id}/members` with `{ userId, membershipVersion }` from the roster. The current Owner selects a current Member of the same Team. The response contains `{ ownerId }`. The former Owner becomes a Member. A target that is missing, ineligible, or has a different membership version gives `409 CONFLICT`.
+- Removal and transfer apply to Members. The Owner must transfer ownership before they can leave or be removed.
+
 ## Team invitation routes (Implemented, v0.4)
 
 - Only the actual Team Owner can use `GET`, `POST`, and `DELETE /api/v1/workspaces/{id}/invitations`. GET lists pending invitations. POST takes `{ email }` and issues an invitation for an existing account with a verified address. DELETE takes `{ invitationId }` and revokes only a pending invitation on that Team.
@@ -131,7 +139,7 @@ Team task list items and details include `assignee`. It contains `userId` and `n
 
 Use `PATCH /api/v1/workspaces/{id}/projects/{projectId}/tasks/{taskId}/assignee` with a Team Owner session. Send `{"userId":"<uuid>"}` to set the assignee. Send `{"userId":null}` to clear the assignee. The result is `200` with the saved `assignee`. A Team Member gets `403 FORBIDDEN`. An archived project or a user without current membership in this Team gives `409 CONFLICT`.
 
-When the Owner removes a member, the database clears their assignments. If the member joins again, the tasks stay unassigned.
+When a Member leaves or the Owner removes them, the database clears their active assignments. If the Member had an assignment on a Done task, the task keeps the user ID and name in `completedAssignees`. The list keeps one record for each former assignee. A record gives no task permission. If the Member joins again, the app does not restore the assignments.
 
 ### Team task status (Implemented, v0.4)
 

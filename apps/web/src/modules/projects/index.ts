@@ -24,6 +24,7 @@ import {
   requirePersonalWorkspaceOwner as requireProjectAccess,
   requireWorkspaceMember,
 } from "@/modules/workspaces/authorization";
+import { requireTeamOwner } from "@/modules/workspaces/team-owner";
 
 type ProjectDb = Pick<Prisma.TransactionClient, "project" | "projectRate">;
 
@@ -224,13 +225,27 @@ export async function createProject(
   requestedWorkspaceId: string,
   { creationKey, name }: CreateProjectInput,
 ): Promise<ProjectItem> {
-  const { workspaceId, canCreate } = await requireProjectWorkspace(principal, requestedWorkspaceId);
+  const { workspaceId, type, canCreate } = await requireProjectWorkspace(
+    principal,
+    requestedWorkspaceId,
+  );
   if (!canCreate) throw new ApiError("FORBIDDEN");
   try {
-    const row = await getDb().project.create({
+    const data = {
       data: { workspaceId, name, creationKey },
       select: projectFields,
-    });
+    };
+    const db = getDb();
+    const row =
+      type === "TEAM"
+        ? await db.$transaction(async (transaction) => {
+            const teamId = await requireTeamOwner(transaction, principal, workspaceId, true);
+            return transaction.project.create({
+              ...data,
+              data: { ...data.data, workspaceId: teamId },
+            });
+          })
+        : await db.project.create(data);
     return toProjectItem(row);
   } catch (error) {
     if (isUniqueViolation(error, "Project_workspaceId_creationKey_key")) {

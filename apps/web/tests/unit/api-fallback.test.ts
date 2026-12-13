@@ -91,7 +91,10 @@ describe("wrong methods on /api/v1 routes", () => {
       WRONG_METHODS.filter(
         (method) =>
           !(path === "/workspaces" && method === "POST") &&
-          !(route === "/api/v1/workspaces/[id]/members" && method === "DELETE"),
+          !(
+            route === "/api/v1/workspaces/[id]/members" &&
+            (method === "DELETE" || method === "PATCH")
+          ),
       ).map((method) => [mod, path, route, method]),
     ),
   )("%s %s: %s %s gives 405 without session or database work", async (mod, path, route, method) => {
@@ -106,7 +109,7 @@ describe("wrong methods on /api/v1 routes", () => {
       path === "/workspaces"
         ? "GET, HEAD, OPTIONS, POST"
         : route === "/api/v1/workspaces/[id]/members"
-          ? "GET, HEAD, OPTIONS, DELETE"
+          ? "GET, HEAD, OPTIONS, PATCH, DELETE"
           : "GET, HEAD, OPTIONS",
     );
     await expectEnvelope(res, 405, "METHOD_NOT_ALLOWED");
@@ -136,7 +139,7 @@ describe("OPTIONS on /api/v1 routes", () => {
         path === "/workspaces"
           ? "GET, HEAD, OPTIONS, POST"
           : route === "/api/v1/workspaces/[id]/members"
-            ? "GET, HEAD, OPTIONS, DELETE"
+            ? "GET, HEAD, OPTIONS, PATCH, DELETE"
             : "GET, HEAD, OPTIONS",
       );
       expect(res.headers.get("x-request-id")).toMatch(UUID_V7);

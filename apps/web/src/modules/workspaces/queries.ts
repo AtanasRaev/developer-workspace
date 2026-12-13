@@ -31,6 +31,7 @@ export async function listWorkspacesForUser(
     take: page.limit + 1,
     select: {
       role: true,
+      membershipVersion: true,
       workspace: {
         select: { id: true, name: true, slug: true, type: true, createdAt: true },
       },
@@ -44,6 +45,9 @@ export async function listWorkspacesForUser(
     type: row.workspace.type,
     role: row.role,
     createdAt: row.workspace.createdAt.toISOString(),
+    ...(row.workspace.type === "TEAM" && row.role === "MEMBER"
+      ? { membershipVersion: row.membershipVersion }
+      : {}),
   }));
   const last = items.at(-1);
   return {

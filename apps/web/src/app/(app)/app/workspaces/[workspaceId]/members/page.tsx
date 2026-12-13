@@ -6,7 +6,7 @@ import {
   TeamInvitationActionButton,
 } from "@/components/app/team-invitation-actions";
 import { listOutgoingTeamInvitations } from "@/modules/workspaces/invitations";
-import { RemoveTeamMember } from "@/components/app/remove-team-member";
+import { TeamMembershipAction } from "@/components/app/team-membership-action";
 import { OverviewLink } from "@/components/app/overview-link";
 import { buttonVariants } from "@/components/ui/button";
 import { ApiError } from "@/lib/api/errors";
@@ -75,9 +75,18 @@ export default async function TeamMembersPage({ params, searchParams }: TeamMemb
                   <span className="font-medium wrap-anywhere">{name}</span>
                   <span>{WORKSPACE_ROLE_LABELS[role]}</span>
                   {role === "MEMBER" && (
-                    <div className="w-full">
-                      <RemoveTeamMember
+                    <div className="flex w-full flex-wrap gap-2">
+                      <TeamMembershipAction
+                        action="remove"
                         key={membershipVersion ?? "legacy"}
+                        workspaceId={page.workspaceId}
+                        userId={userId}
+                        name={name}
+                        membershipVersion={membershipVersion}
+                      />
+                      <TeamMembershipAction
+                        key={`transfer-${membershipVersion ?? "legacy"}`}
+                        action="transfer"
                         workspaceId={page.workspaceId}
                         userId={userId}
                         name={name}

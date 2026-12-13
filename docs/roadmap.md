@@ -69,7 +69,7 @@ Tasks and sessions can attach only pull requests. Attachments for issues, branch
 
 ## v0.4 — Teams and collaboration (Planned)
 
-Signed-in users can [create a Team workspace](frontend.md#team-workspace-creation-implemented-v04) from the overview. The owner can open the [Team member roster](frontend.md#team-member-roster-implemented-v04) to see member names and roles and remove Members. Owners can issue and revoke [Team invitations](frontend.md#team-invitations-implemented-v04). Invited users can join as Members from the invitation inbox.
+Signed-in users can [create a Team workspace](frontend.md#team-workspace-creation-implemented-v04) from the overview. The owner can open the [Team member roster](frontend.md#team-member-roster-implemented-v04) to see member names and roles, remove Members, and transfer ownership to a Member. The former Owner becomes a Member. Members can leave from the overview. A departure clears active assignments and keeps completed task attribution. Owners can issue and revoke [Team invitations](frontend.md#team-invitations-implemented-v04). Invited users can join as Members from the invitation inbox.
 
 Team Owners can create [shared projects](api.md#team-projects-implemented-v04). Current Team members can list projects and read their details.
 
@@ -79,7 +79,13 @@ The Team Owner can [set or clear the assignee](api.md#team-task-assignment-imple
 
 Current Team members can see [task counts by status](frontend.md#team-project-status-overview-implemented-v04) for each active Team project.
 
-Remaining work includes other membership changes, role permissions, work status, live presence (an active work session is different from an online device), and team analytics.
+### Next slices (Planned)
+
+1. Apply Owner and Member permissions to projects, tasks, and financial data.
+2. Let Members choose to share their timer status as **Working** or **Paused**. Share current status only. Keep task details and status history private.
+3. Let Members choose to share online presence with current Team members. Presence expires after five minutes. Keep no presence history.
+
+Team analytics use the existing aggregate task counts.
 
 Completion criterion: a team can use a shared workspace. Personal projects and financial data without permission stay private.
 

@@ -273,6 +273,13 @@ Enums: `WorkspaceType` (`PERSONAL`, `TEAM`), `WorkspaceRole` (`OWNER`, `ADMIN`, 
 - The foreign keys keep the task and membership in the same workspace. When the database deletes the membership, it also deletes its assignments.
 - Assignment and removal use the same Team row lock. Assignment also locks the project and checks that it is active.
 
+### Team membership changes (Implemented, v0.4)
+
+- Leave, removal, and transfer use the Team row lock. Transfer changes the Team owner and both roles in one transaction. It gives both memberships new versions.
+- The migration `20261213130000_team_membership` adds `Task.completedAssignees`. Before the app deletes a membership, it saves the user ID and name for its Done tasks. The membership foreign key clears the active assignments.
+- The migration grants `UPDATE ("ownerId")` on `Workspace` to an existing `devws_app_runtime` role. New role setup includes the same grant.
+- To roll back, restore the previous app build. Keep the migration and saved Team ownership. The previous build cannot show the saved task attribution or save new attribution during removal.
+
 ## Conventions
 
 | Data                                        | Representation                                                                                                                            | Status                         |
@@ -310,7 +317,7 @@ The owner is stored in `Workspace.ownerId`, and as a `WorkspaceMember` row with 
 3. No operation removes the membership of the owner.
 4. The ownership of a personal workspace cannot be transferred.
 
-Status: v0.0 has no operation that changes ownership or removes members. The personal workspace bootstrap (v0.0.3) creates the workspace and the owner membership in one transaction.
+Team ownership transfer is implemented in v0.4. The Personal workspace bootstrap (v0.0.3) creates the workspace and the Owner membership in one transaction.
 
 ## Personal workspace bootstrap (Implemented, v0.0.3)
 

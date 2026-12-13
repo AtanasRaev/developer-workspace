@@ -98,6 +98,12 @@ export default async function TaskPage({ params }: TaskPageProps) {
             Assignee
           </h2>
           <p className="text-sm wrap-anywhere">{task.assignee?.name ?? "Unassigned"}</p>
+          {task.completedAssignees ? (
+            <p className="text-sm wrap-anywhere">
+              Previous assignees on completed work:{" "}
+              {task.completedAssignees.map(({ name }) => name).join(", ")}
+            </p>
+          ) : null}
           {assignees ? (
             <TaskAssignmentForm
               key={task.assignee?.userId ?? "unassigned"}

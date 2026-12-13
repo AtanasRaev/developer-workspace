@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { ErrorResponse, MeResponse, WorkspaceDetail, WorkspaceListItem } from "@devws/contracts";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as getMe } from "@/app/api/v1/me/route";
@@ -5,7 +6,9 @@ import { GET as getReady } from "@/app/api/v1/ready/route";
 import {
   DELETE as removeMember,
   GET as getMembers,
+  PATCH as transferOwnership,
 } from "@/app/api/v1/workspaces/[id]/members/route";
+import { DELETE as leaveTeam } from "@/app/api/v1/workspaces/[id]/members/self/route";
 import { GET as listProjects } from "@/app/api/v1/workspaces/[id]/projects/route";
 import { GET as getWorkspace } from "@/app/api/v1/workspaces/[id]/route";
 import { GET as listWorkspaces, POST as createWorkspace } from "@/app/api/v1/workspaces/route";
@@ -218,6 +221,185 @@ describe("DELETE /api/v1/workspaces/{id}/members", () => {
     });
     expect((await remove(team, legacy, owner.cookie)).status).toBe(200);
     expect((await read(team, member.cookie)).status).toBe(404);
+  });
+});
+
+describe("Team membership changes", () => {
+  async function fixture() {
+    const owner = await createSignedInUser(db, "owner@example.com");
+    const member = await createSignedInUser(db, "member@example.com");
+    const outsider = await createSignedInUser(db, "outsider@example.com");
+    const team = await createTeamWorkspace(db, owner.userId, [
+      { userId: member.userId, role: "MEMBER" },
+    ]);
+    const otherTeam = await createTeamWorkspace(db, outsider.userId, [
+      { userId: member.userId, role: "MEMBER" },
+    ]);
+    const target = async (userId: string, workspaceId = team) => ({
+      userId,
+      membershipVersion: (
+        await db.workspaceMember.findUniqueOrThrow({
+          where: { workspaceId_userId: { workspaceId, userId } },
+        })
+      ).membershipVersion,
+    });
+    function mutate(
+      action: "leave" | "transfer" | "remove",
+      body: object,
+      user: TestUser = owner,
+      id = team,
+    ) {
+      const handler =
+        action === "leave" ? leaveTeam : action === "transfer" ? transferOwnership : removeMember;
+      return apiRequest(handler, `/workspaces/${id}/members${action === "leave" ? "/self" : ""}`, {
+        method: action === "transfer" ? "PATCH" : "DELETE",
+        params: { id },
+        cookie: user.cookie,
+        headers: { origin: "http://localhost:3000", "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    }
+    const memberships = () =>
+      db.workspaceMember.findMany({
+        where: { workspaceId: team },
+        select: { userId: true, role: true },
+      });
+    return { owner, member, outsider, team, otherTeam, target, mutate, memberships };
+  }
+
+  it("transfers ownership atomically, then lets the former Owner leave as a Member", async () => {
+    const { owner, member, team, target, mutate, memberships } = await fixture();
+    const previousOwner = await target(owner.userId);
+    expect(
+      (await mutate("leave", { membershipVersion: previousOwner.membershipVersion })).status,
+    ).toBe(409);
+    expect((await mutate("remove", previousOwner)).status).toBe(409);
+
+    const result = await mutate("transfer", await target(member.userId));
+    expect(result.status).toBe(200);
+    expect(await result.json()).toEqual({ data: { ownerId: member.userId } });
+    expect(await db.workspace.findUniqueOrThrow({ where: { id: team } })).toMatchObject({
+      ownerId: member.userId,
+    });
+    expect(await memberships()).toEqual(
+      expect.arrayContaining([
+        { userId: owner.userId, role: "MEMBER" },
+        { userId: member.userId, role: "OWNER" },
+      ]),
+    );
+    expect((await mutate("remove", await target(member.userId))).status).toBe(403);
+    expect(
+      (await mutate("leave", { membershipVersion: previousOwner.membershipVersion })).status,
+    ).toBe(409);
+
+    const workspaces = await apiRequest(listWorkspaces, "/workspaces", { cookie: owner.cookie });
+    const formerOwner = await target(owner.userId);
+    expect((await workspaces.json()).data).toContainEqual(
+      expect.objectContaining({
+        id: team,
+        role: "MEMBER",
+        membershipVersion: formerOwner.membershipVersion,
+      }),
+    );
+    expect(
+      (await mutate("leave", { membershipVersion: formerOwner.membershipVersion })).status,
+    ).toBe(200);
+    expect(await memberships()).toEqual([{ userId: member.userId, role: "OWNER" }]);
+    expect(await db.workspace.count({ where: { ownerId: owner.userId, type: "PERSONAL" } })).toBe(
+      1,
+    );
+  });
+
+  it("rejects invalid and cross-Team targets and leaves only the selected Team", async () => {
+    const { member, outsider, team, otherTeam, target, mutate, memberships } = await fixture();
+    const input = await target(member.userId);
+    const wrongTeam = await target(member.userId, otherTeam);
+    const personal = await db.workspace.findFirstOrThrow({
+      where: { ownerId: member.userId, type: "PERSONAL" },
+    });
+    expect((await mutate("transfer", { ...input, userId: "invalid" })).status).toBe(400);
+    expect((await mutate("transfer", input, member)).status).toBe(403);
+    expect((await mutate("transfer", input, outsider)).status).toBe(404);
+    expect(
+      (await mutate("transfer", { userId: outsider.userId, membershipVersion: null })).status,
+    ).toBe(409);
+    expect((await mutate("transfer", wrongTeam)).status).toBe(409);
+    expect((await mutate("leave", { membershipVersion: null }, member, personal.id)).status).toBe(
+      404,
+    );
+    expect((await mutate("leave", input, member)).status).toBe(400);
+    expect(
+      (await mutate("leave", { membershipVersion: wrongTeam.membershipVersion }, member)).status,
+    ).toBe(409);
+
+    const leave = await mutate(
+      "leave",
+      { membershipVersion: input.membershipVersion },
+      member,
+      team,
+    );
+    expect(leave.status).toBe(200);
+    expect(await leave.json()).toEqual({ data: { userId: member.userId } });
+    expect(await memberships()).toHaveLength(1);
+    expect(await target(member.userId, otherTeam)).toEqual(wrongTeam);
+    expect(
+      (await mutate("leave", { membershipVersion: input.membershipVersion }, member)).status,
+    ).toBe(404);
+  });
+
+  it.each(["leave", "remove", "transfer"] as const)(
+    "has one winner when a transfer competes with %s",
+    async (competingAction) => {
+      const { owner, member, outsider, team, target, mutate, memberships } = await fixture();
+      const input = await target(member.userId);
+      const competing =
+        competingAction === "transfer"
+          ? await db.workspaceMember.create({
+              data: { workspaceId: team, userId: outsider.userId, role: "MEMBER" },
+            })
+          : input;
+      const competingInput = {
+        userId: competing.userId,
+        membershipVersion: competing.membershipVersion,
+      };
+      const [transfer, other] = await Promise.all([
+        mutate("transfer", input),
+        mutate(
+          competingAction,
+          competingAction === "leave"
+            ? { membershipVersion: input.membershipVersion }
+            : competingInput,
+          competingAction === "leave" ? member : owner,
+        ),
+      ]);
+      expect([transfer, other].filter((res) => res.status === 200)).toHaveLength(1);
+      expect([transfer, other].find((res) => res.status !== 200)?.status).toBeOneOf([
+        403, 404, 409,
+      ]);
+      const { ownerId } = await db.workspace.findUniqueOrThrow({ where: { id: team } });
+      expect((await memberships()).filter(({ role }) => role === "OWNER")).toEqual([
+        { userId: ownerId, role: "OWNER" },
+      ]);
+      expect(ownerId).toBe(
+        transfer.ok
+          ? member.userId
+          : competingAction === "transfer"
+            ? outsider.userId
+            : owner.userId,
+      );
+    },
+  );
+
+  it("rejects a stale leave after a Member rejoins", async () => {
+    const { member, team, target, mutate } = await fixture();
+    const { membershipVersion } = await target(member.userId);
+    expect((await mutate("leave", { membershipVersion }, member)).status).toBe(200);
+    await db.workspaceMember.create({
+      data: { workspaceId: team, userId: member.userId, role: "MEMBER" },
+    });
+    expect((await mutate("leave", { membershipVersion }, member)).status).toBe(409);
+    expect((await target(member.userId)).membershipVersion).not.toBe(membershipVersion);
+    expect((await mutate("leave", { membershipVersion: randomUUID() }, member)).status).toBe(409);
   });
 });
 

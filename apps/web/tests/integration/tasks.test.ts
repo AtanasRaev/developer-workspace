@@ -18,6 +18,7 @@ import {
 } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/tasks/route";
 import { GET as listTimeEntries } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/time-entries/route";
 import { POST as createProject } from "@/app/api/v1/workspaces/[id]/projects/route";
+import { DELETE as leaveTeam } from "@/app/api/v1/workspaces/[id]/members/self/route";
 import { DELETE as deleteMember } from "@/app/api/v1/workspaces/[id]/members/route";
 import { GET as getTimeSummary } from "@/app/api/v1/workspaces/[id]/time-summary/route";
 import { GET as getTimer } from "@/app/api/v1/workspaces/[id]/timer/route";
@@ -721,7 +722,19 @@ async function teamAssignmentFixture() {
   function read(caller = owner) {
     return taskRequest(getTask, caller, project.id, { taskId: task.id });
   }
-  return { owner, personal, member, assignee, scope, project, task, assign, remove, read };
+  return {
+    owner,
+    personal,
+    member,
+    membership,
+    assignee,
+    scope,
+    project,
+    task,
+    assign,
+    remove,
+    read,
+  };
 }
 
 describe("Team task assignment", () => {
@@ -780,6 +793,101 @@ describe("Team task assignment", () => {
       data: { workspaceId: scope.workspaceId, userId: member.userId, role: "MEMBER" },
     });
     expect((await (await read()).json()).data.assignee).toBeNull();
+  });
+
+  it.each(["leave", "removal"] as const)(
+    "clears open assignments and keeps completed attribution after %s",
+    async (action) => {
+      const { member, membership, assignee, scope, project, task, assign, remove, read, owner } =
+        await teamAssignmentFixture();
+      const completed = await db.task.create({
+        data: {
+          ...scope,
+          creationKey: randomUUID(),
+          title: "Completed task",
+          type: "BUG",
+          status: "DONE",
+        },
+      });
+      expect((await assign(member.userId)).status).toBe(200);
+      expect((await assign(member.userId, owner, completed.id)).status).toBe(200);
+
+      const response =
+        action === "removal"
+          ? await remove()
+          : await apiRequest(leaveTeam, `/workspaces/${scope.workspaceId}/members/self`, {
+              method: "DELETE",
+              cookie: member.cookie,
+              params: { id: scope.workspaceId },
+              headers: { origin: BASE_URL, "content-type": "application/json" },
+              body: JSON.stringify({ membershipVersion: membership.membershipVersion }),
+            });
+      expect(response.status).toBe(200);
+      expect((await (await read()).json()).data).toMatchObject({
+        id: task.id,
+        status: "TODO",
+        assignee: null,
+      });
+      expect((await (await read()).json()).data).not.toHaveProperty("completedAssignees");
+      const history = await taskRequest(getTask, owner, project.id, { taskId: completed.id });
+      expect((await history.json()).data).toMatchObject({
+        id: completed.id,
+        title: completed.title,
+        status: "DONE",
+        revision: completed.revision,
+        updatedAt: completed.updatedAt.toISOString(),
+        assignee: null,
+        completedAssignees: [assignee],
+      });
+      const list = await taskRequest(listTasks, owner, project.id);
+      expect((await list.json()).data).toContainEqual(
+        expect.objectContaining({
+          id: completed.id,
+          assignee: null,
+          completedAssignees: [assignee],
+        }),
+      );
+      expect(await db.teamTaskAssignment.count({ where: scope })).toBe(0);
+      await db.workspaceMember.create({
+        data: { workspaceId: scope.workspaceId, userId: member.userId, role: "MEMBER" },
+      });
+      await expectError(
+        await saveStatus({ ...member, workspaceId: scope.workspaceId }, project.id, completed.id, {
+          revision: completed.revision,
+          status: "TODO",
+        }),
+        403,
+        "FORBIDDEN",
+      );
+    },
+  );
+
+  it("keeps each completed assignee when successive Members leave the same task", async () => {
+    const { owner, scope, task, member, assignee, assign, remove, read } =
+      await teamAssignmentFixture();
+    await db.task.update({ where: { id: task.id }, data: { status: "DONE" } });
+    expect((await assign(member.userId)).status).toBe(200);
+    expect((await remove()).status).toBe(200);
+
+    const next = await personalOwner("next-assignee@example.com");
+    const membership = await db.workspaceMember.create({
+      data: { workspaceId: scope.workspaceId, userId: next.userId, role: "MEMBER" },
+      include: { user: { select: { name: true } } },
+    });
+    expect((await assign(next.userId)).status).toBe(200);
+    const leave = await apiRequest(leaveTeam, `/workspaces/${scope.workspaceId}/members/self`, {
+      method: "DELETE",
+      cookie: next.cookie,
+      params: { id: scope.workspaceId },
+      headers: { origin: BASE_URL, "content-type": "application/json" },
+      body: JSON.stringify({ membershipVersion: membership.membershipVersion }),
+    });
+    expect(leave.status).toBe(200);
+    const result = await read(owner);
+    expect((await result.json()).data).toMatchObject({
+      assignee: null,
+      completedAssignees: [assignee, { userId: next.userId, name: membership.user.name }],
+    });
   });
 
   it.each(["assignment", "removal"] as const)(

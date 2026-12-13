@@ -602,7 +602,11 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
         });
       }
       const readTasks = () =>
-        client.task.findMany({ where: { workspaceId }, orderBy: { id: "asc" } });
+        client.task.findMany({
+          where: { workspaceId },
+          orderBy: { id: "asc" },
+          omit: { completedAssignees: true },
+        });
       const tasksBefore = preserveTasks ? await readTasks() : [];
       if (preserveTasks) expect(tasksBefore).toHaveLength(2);
       if (preserveTimeEntries) {
@@ -723,6 +727,7 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
         });
         const task = await client.task.findFirstOrThrow({
           where: { workspaceId, projectId: archived.id },
+          select: { id: true },
         });
         await client.taskPullRequestLink.create({
           data: {

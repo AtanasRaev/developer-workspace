@@ -51,6 +51,7 @@ export const WorkspaceListItem = z.object({
   type: WorkspaceType,
   role: WorkspaceRole,
   createdAt: z.iso.datetime(),
+  membershipVersion: z.uuidv4().nullable().optional(),
 });
 export type WorkspaceListItem = z.infer<typeof WorkspaceListItem>;
 
@@ -70,6 +71,15 @@ export const RemoveTeamMemberInput = z.strictObject({
 });
 export type RemoveTeamMemberInput = z.infer<typeof RemoveTeamMemberInput>;
 export const RemoveTeamMemberResult = TeamMemberItem.pick({ userId: true });
+
+export const LeaveTeamInput = z.strictObject({
+  membershipVersion: TeamMemberItem.shape.membershipVersion,
+});
+export type LeaveTeamInput = z.infer<typeof LeaveTeamInput>;
+
+export const TransferTeamOwnershipInput = RemoveTeamMemberInput;
+export type TransferTeamOwnershipInput = z.infer<typeof TransferTeamOwnershipInput>;
+export const TransferTeamOwnershipResult = z.object({ ownerId: z.uuid() });
 
 export const AccountEmailVerificationInput = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("request") }),

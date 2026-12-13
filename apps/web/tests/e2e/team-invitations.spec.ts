@@ -187,6 +187,11 @@ test("an owner invites, revokes and removes, and only the verified recipient can
 
     await page.goto(taskPath);
     await expect(assignment.locator("p").filter({ hasText: "Unassigned" })).toBeVisible();
+    await expect(
+      assignment.getByText(
+        `Previous assignees on completed work: ${E2E_USERS.invitationGuest.name}`,
+      ),
+    ).toBeVisible();
     await expect(picker).toHaveValue("");
     await expect(picker.locator(`option[value="${assignedGuest}"]`)).toHaveCount(0);
 
@@ -198,6 +203,38 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     await expect(guest.getByRole("list", { name: "Workspaces" })).toBeVisible();
     await expect(team).toHaveCount(0);
     await expect(guest.getByRole("link", { name: "Team invitations" })).toBeVisible();
+
+    await page.goto(rosterPath);
+    await issueInvitation();
+    await guest.getByRole("link", { name: "Team invitations" }).press("Enter");
+    await guest.getByRole("button", { name: "Accept invitation" }).press("Enter");
+    await expect(team).toContainText("Your role: Member");
+
+    await page.reload();
+    await page
+      .getByRole("button", {
+        name: `Transfer ownership: ${E2E_USERS.invitationGuest.name}`,
+      })
+      .press("Enter");
+    await page.getByRole("button", { name: "Confirm transfer" }).press("Enter");
+    await expect(page).toHaveURL("/app");
+    await expect(ownerTeam).toContainText("Your role: Member");
+    await guest.reload();
+    await expect(team).toContainText("Your role: Owner");
+    await expect(team.getByRole("button", { name: "Leave Team" })).toHaveCount(0);
+    await team.getByRole("link", { name: "Team members" }).press("Enter");
+    await expect(guest.getByRole("list", { name: "Team members" })).toContainText(
+      E2E_USERS.invitationOwner.name,
+    );
+
+    await ownerTeam.getByRole("button", { name: "Leave Team" }).press("Enter");
+    await ownerTeam.getByRole("button", { name: "Confirm leave" }).press("Enter");
+    await expect(ownerTeam).toHaveCount(0);
+    await expect(page.getByRole("navigation", { name: "Personal workspace" })).toBeVisible();
+    await guest.reload();
+    await expect(
+      guest.getByRole("list", { name: "Team members" }).getByText(E2E_USERS.invitationOwner.name),
+    ).toHaveCount(0);
   } finally {
     await guestContext.close();
     inbox.close();

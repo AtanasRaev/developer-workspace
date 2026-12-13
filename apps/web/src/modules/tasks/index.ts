@@ -1,6 +1,7 @@
 import "server-only";
 import {
   DEFAULT_PAGE_LIMIT,
+  CompletedTaskAssignees,
   TaskIdParams,
   type CreateTaskInput,
   type ListTasksQuery,
@@ -45,9 +46,22 @@ type TaskRow = Prisma.TaskGetPayload<{ select: typeof taskDetailFields }>;
 
 const assigneeFields = { userId: true, user: { select: { name: true } } } as const;
 const assignmentFields = { select: { member: { select: assigneeFields } } } as const;
+const teamAssignmentFields = { assignment: assignmentFields, completedAssignees: true } as const;
 
 function toAssignee({ userId, user }: { userId: string; user: { name: string } }) {
   return { userId, name: user.name };
+}
+
+function toTeamAssignments({
+  assignment,
+  completedAssignees,
+}: Prisma.TaskGetPayload<{ select: typeof teamAssignmentFields }>) {
+  return {
+    assignee: assignment ? toAssignee(assignment.member) : null,
+    ...(completedAssignees === null
+      ? {}
+      : { completedAssignees: CompletedTaskAssignees.parse(completedAssignees) }),
+  };
 }
 
 async function requireTaskScope(
@@ -151,14 +165,14 @@ export async function listTasks(
       [
         db.task.findMany({
           ...pageQuery,
-          select: { ...taskListFields, assignment: assignmentFields },
+          select: { ...taskListFields, ...teamAssignmentFields },
         }),
       ],
       { isolationLevel: "RepeatableRead" },
     );
-    rows = tasks.map(({ assignment, ...task }) => ({
+    rows = tasks.map(({ assignment, completedAssignees, ...task }) => ({
       ...task,
-      assignee: assignment ? toAssignee(assignment.member) : null,
+      ...toTeamAssignments({ assignment, completedAssignees }),
     }));
   } else {
     rows = await db.task.findMany({ ...pageQuery, select: taskListFields });
@@ -194,16 +208,16 @@ export async function getTask(
     [
       db.task.findUnique({
         where: key,
-        select: { ...taskDetailFields, assignment: assignmentFields },
+        select: { ...taskDetailFields, ...teamAssignmentFields },
       }),
     ],
     { isolationLevel: "RepeatableRead" },
   );
   if (!row) throw new ApiError("NOT_FOUND");
-  const { assignment, ...fields } = row;
+  const { assignment, completedAssignees, ...fields } = row;
   const task: TaskItem = {
     ...toTaskItem(fields),
-    assignee: assignment ? toAssignee(assignment.member) : null,
+    ...toTeamAssignments({ assignment, completedAssignees }),
   };
   return { task, project, workspace };
 }
@@ -285,21 +299,21 @@ export async function updateTeamTaskStatus(
     const project = await lockProject(db, key);
     const row = await db.task.findUnique({
       where: key,
-      select: { ...taskDetailFields, assignment: assignmentFields },
+      select: { ...taskDetailFields, ...teamAssignmentFields },
     });
     if (!row) throw new ApiError("NOT_FOUND");
-    const { assignment, ...task } = row;
-    const assignee = assignment ? toAssignee(assignment.member) : null;
-    if (!(role === "OWNER" && team.ownerId === userId) && assignee?.userId !== userId) {
+    const { assignment, completedAssignees, ...task } = row;
+    const assignments = toTeamAssignments({ assignment, completedAssignees });
+    if (!(role === "OWNER" && team.ownerId === userId) && assignments.assignee?.userId !== userId) {
       throw new ApiError("FORBIDDEN");
     }
     if (project.archivedAt !== null || task.revision !== input.revision) {
       throw new ApiError("CONFLICT");
     }
-    if (task.status === input.status) return { ...toTaskItem(task), assignee };
+    if (task.status === input.status) return { ...toTaskItem(task), ...assignments };
 
     const updated = await saveTaskChange(db, key, task, { status: input.status });
-    return { ...toTaskItem(updated), assignee };
+    return { ...toTaskItem(updated), ...assignments };
   });
 }
 

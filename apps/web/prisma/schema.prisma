@@ -191,9 +191,10 @@ model Task {
   createdAt   DateTime     @default(now()) @db.Timestamptz(3)
   updatedAt   DateTime     @updatedAt @db.Timestamptz(3)
 
-  project          Project               @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade)
-  pullRequestLinks TaskPullRequestLink[]
-  assignment       TeamTaskAssignment?
+  project            Project               @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade)
+  pullRequestLinks   TaskPullRequestLink[]
+  assignment         TeamTaskAssignment?
+  completedAssignees Json?
 
   @@unique([workspaceId, projectId, creationKey])
   @@unique([workspaceId, projectId, id])

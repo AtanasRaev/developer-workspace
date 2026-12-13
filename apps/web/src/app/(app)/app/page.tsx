@@ -1,6 +1,7 @@
 import type { WorkspaceListItem } from "@devws/contracts";
 import type { Metadata } from "next";
 import { CreateTeamWorkspaceForm } from "@/components/app/create-team-workspace-form";
+import { TeamMembershipAction } from "@/components/app/team-membership-action";
 import { MonthlyDashboard } from "@/components/app/monthly-dashboard";
 import { WORKSPACE_ROLE_LABELS } from "@/components/app/workspace-role-labels";
 import { buttonVariants } from "@/components/ui/button";
@@ -25,7 +26,10 @@ export default async function OverviewPage() {
       getMonthlyDashboard(principal),
     ]),
   );
-  const workspaceCards: Pick<WorkspaceListItem, "id" | "name" | "role" | "type">[] = [
+  const workspaceCards: Pick<
+    WorkspaceListItem,
+    "id" | "name" | "role" | "type" | "membershipVersion"
+  >[] = [
     { id: dashboard.workspaceId, name: dashboard.workspaceName, role: "OWNER", type: "PERSONAL" },
     ...workspaces.items.filter(({ id }) => id !== dashboard.workspaceId),
   ];
@@ -86,6 +90,14 @@ export default async function OverviewPage() {
                       >
                         Team members
                       </a>
+                    ) : workspace.membershipVersion !== undefined ? (
+                      <TeamMembershipAction
+                        key={workspace.membershipVersion ?? "legacy"}
+                        action="leave"
+                        workspaceId={workspace.id}
+                        userId={principal.userId}
+                        membershipVersion={workspace.membershipVersion}
+                      />
                     ) : null}
                   </nav>
                 ) : null}

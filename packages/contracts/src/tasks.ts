@@ -18,6 +18,7 @@ export type ListTasksQuery = z.infer<typeof ListTasksQuery>;
 
 export const TaskAssignee = z.object({ userId: z.uuid(), name: z.string() });
 export type TaskAssignee = z.infer<typeof TaskAssignee>;
+export const CompletedTaskAssignees = z.array(TaskAssignee);
 
 export const TaskListItem = z.object({
   id: TaskId,
@@ -26,6 +27,7 @@ export const TaskListItem = z.object({
   priority: TaskPriority,
   status: TaskStatus,
   assignee: TaskAssignee.nullable().optional(),
+  completedAssignees: CompletedTaskAssignees.optional(),
 });
 export type TaskListItem = z.infer<typeof TaskListItem>;
 

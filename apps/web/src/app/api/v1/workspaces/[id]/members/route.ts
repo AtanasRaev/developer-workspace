@@ -3,12 +3,18 @@ import {
   RemoveTeamMemberInput,
   RemoveTeamMemberResult,
   TeamMemberItem,
+  TransferTeamOwnershipInput,
+  TransferTeamOwnershipResult,
   WorkspaceIdParams,
 } from "@devws/contracts";
 import { z } from "zod";
 import { getExplicitRouteFallbackHandlers } from "@/lib/api/fallback";
 import { apiHandler } from "@/lib/api/handler";
-import { listTeamMembers, removeTeamMember } from "@/modules/workspaces/members";
+import {
+  listTeamMembers,
+  removeTeamMember,
+  transferTeamOwnership,
+} from "@/modules/workspaces/members";
 
 const route = "/api/v1/workspaces/[id]/members";
 
@@ -35,7 +41,18 @@ export const DELETE = apiHandler({
   },
 });
 
-export const { OPTIONS, POST, PUT, PATCH } = getExplicitRouteFallbackHandlers(
+export const PATCH = apiHandler({
   route,
-  "GET, HEAD, OPTIONS, DELETE",
+  auth: true,
+  params: WorkspaceIdParams,
+  body: TransferTeamOwnershipInput,
+  response: TransferTeamOwnershipResult,
+  async handle({ principal, params, body }) {
+    return { data: await transferTeamOwnership(principal, params.id, body) };
+  },
+});
+
+export const { OPTIONS, POST, PUT } = getExplicitRouteFallbackHandlers(
+  route,
+  "GET, HEAD, OPTIONS, PATCH, DELETE",
 );
