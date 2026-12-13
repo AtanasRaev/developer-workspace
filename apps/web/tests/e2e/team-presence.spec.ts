@@ -5,6 +5,7 @@ import { expireTeamPresence } from "./support/test-db";
 test("shares foreground Team activity and clears the indicator without reloading", async ({
   page,
 }) => {
+  await page.clock.install();
   await signUp(page, E2E_USERS.presence);
   await expect(page).toHaveURL("/app");
   const personalProjects = await page
@@ -28,9 +29,16 @@ test("shares foreground Team activity and clears the indicator without reloading
   await expect(sharing).toHaveText("Sharing is off.");
   await expect(page.getByText("No members are sharing online presence.")).toBeVisible();
 
-  await page.clock.install();
+  const waitForActivity = () =>
+    page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname.endsWith("/presence"),
+    );
+  const initialActivity = waitForActivity();
   await page.getByRole("button", { name: "Turn on sharing" }).click();
   await expect(sharing).toHaveText("Sharing is on.");
+  expect((await initialActivity).status()).toBe(204);
   await expect(indicator).toBeVisible();
   await expectNoHorizontalScroll(page);
 
@@ -70,11 +78,7 @@ test("shares foreground Team activity and clears the indicator without reloading
   await page.evaluate(() => {
     document.hasFocus = () => true;
   });
-  const recorded = page.waitForResponse(
-    (response) =>
-      response.request().method() === "POST" &&
-      new URL(response.url()).pathname.endsWith("/presence"),
-  );
+  const recorded = waitForActivity();
   await page.keyboard.press("Shift");
   expect((await recorded).status()).toBe(204);
   await page.clock.fastForward(5_100);

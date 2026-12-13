@@ -42,7 +42,7 @@ Open **Online presence** from the Team on the overview. Select **Turn on sharing
 
 When sharing is on, activity in a visible and focused Team page renews the five-minute period. The app sends an activity request when you open such a page, press a key, press a pointer button, or use a scroll wheel. The browser sends at most one activity request every five seconds. Background tabs, idle pages, and Personal pages send no activity requests.
 
-The page shows an **Online** indicator next to the name of each online member who shares presence. A visible page checks for updates every five seconds.
+The page shows an **Online** indicator next to the name of each online member who shares presence. A visible page checks for updates every four seconds. The page clears a result when it is five seconds old.
 
 ## Team invitations (Implemented, v0.4)
 

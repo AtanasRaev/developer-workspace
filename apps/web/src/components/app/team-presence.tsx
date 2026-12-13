@@ -5,7 +5,8 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { MutationFeedback, SAVE_NO_SCRIPT, useApiMutation } from "./resource-mutation";
 
-const pollIntervalMs = 5_000;
+const pollIntervalMs = 4_000;
+const snapshotLifetimeMs = 5_000;
 
 export function TeamPresence({
   workspaceId,
@@ -33,11 +34,13 @@ export function TeamPresence({
 
   useEffect(() => {
     let request: AbortController | undefined;
+    let snapshotExpiry: number | undefined;
 
     async function readOnlineMembers() {
       if (request || document.visibilityState !== "visible") return;
       const controller = new AbortController();
       request = controller;
+      const started = performance.now();
       try {
         const response = await fetch(`${endpoint}/online`, {
           cache: "no-store",
@@ -47,10 +50,16 @@ export function TeamPresence({
         if (!response.ok) throw new Error("Online members are unavailable.");
         const { data } = await response.json();
         if (controller.signal.aborted) return;
-        setMembers(OnlineTeamMembers.parse(data));
+        const remaining = snapshotLifetimeMs - (performance.now() - started);
+        if (remaining <= 0) throw new Error("Online members are unavailable.");
+        const online = OnlineTeamMembers.parse(data);
+        window.clearTimeout(snapshotExpiry);
+        setMembers(online);
         setUnavailable(false);
+        snapshotExpiry = window.setTimeout(() => setMembers(undefined), remaining);
       } catch {
         if (controller.signal.aborted) return;
+        window.clearTimeout(snapshotExpiry);
         setMembers(undefined);
         setUnavailable(true);
       } finally {
@@ -64,6 +73,7 @@ export function TeamPresence({
       } else {
         request?.abort();
         request = undefined;
+        window.clearTimeout(snapshotExpiry);
         setMembers(undefined);
         setUnavailable(false);
       }
@@ -75,9 +85,10 @@ export function TeamPresence({
     return () => {
       request?.abort();
       window.clearInterval(interval);
+      window.clearTimeout(snapshotExpiry);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [endpoint, shareOnlinePresence]);
+  }, [endpoint]);
 
   return (
     <>
