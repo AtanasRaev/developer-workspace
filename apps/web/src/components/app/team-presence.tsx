@@ -1,6 +1,6 @@
 "use client";
 
-import { OnlineTeamMembers } from "@devws/contracts";
+import type { OnlineTeamMembers } from "@devws/contracts";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { MutationFeedback, SAVE_NO_SCRIPT, useApiMutation } from "./resource-mutation";
@@ -48,13 +48,14 @@ export function TeamPresence({
           referrerPolicy: "no-referrer",
         });
         if (!response.ok) throw new Error("Online members are unavailable.");
-        const { data } = await response.json();
+        const { data }: { data: OnlineTeamMembers } = await response.json();
         if (controller.signal.aborted) return;
         const remaining = snapshotLifetimeMs - (performance.now() - started);
-        if (remaining <= 0) throw new Error("Online members are unavailable.");
-        const online = OnlineTeamMembers.parse(data, { jitless: true });
+        if (!Array.isArray(data) || remaining <= 0) {
+          throw new Error("Online members are unavailable.");
+        }
         window.clearTimeout(snapshotExpiry);
-        setMembers(online);
+        setMembers(data);
         setUnavailable(false);
         snapshotExpiry = window.setTimeout(() => setMembers(undefined), remaining);
       } catch {
