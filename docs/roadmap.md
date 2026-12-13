@@ -87,6 +87,8 @@ Each Team member can [set their own sharing preference](frontend.md#work-status-
 
 Each Team member can [run one timer in the Team](frontend.md#team-project-timers-implemented-v04). Team members can work at the same time. The app saves time entries when a member stops a timer. Only the Team Owner can read Team time and financial data. Current Team members can see **Working** or **Paused** for a member who enabled sharing and has an unfinished Team timer.
 
+When a member leaves a Team or the Team Owner removes the member, the app closes the member's running Team timer. The app saves the worked intervals as non-billable time.
+
 ### Online presence (Implemented)
 
 Each Team member can [share online presence](frontend.md#online-presence-implemented-v04) with current members of that Team. Sharing is off by default. Activity in a Team page can show the member as online for five minutes. The app keeps one expiry value for each membership and no activity history.
