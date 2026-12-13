@@ -38,6 +38,7 @@ import {
   ListProjectsQuery,
   ProjectIdParams,
   ProjectItem,
+  ProjectListItem,
   ProjectRateItem,
   SetProjectRateInput,
   UpdateProjectInput,
@@ -130,7 +131,7 @@ const components = {
   ProjectItem,
   ProjectRateItem,
   ProjectEnvelope: dataEnvelope(ProjectItem),
-  ProjectListEnvelope: listEnvelope(ProjectItem),
+  ProjectListEnvelope: listEnvelope(ProjectListItem),
   ProjectRateListEnvelope: listEnvelope(ProjectRateItem),
   TaskListItem,
   TaskItem,
@@ -647,7 +648,7 @@ export function buildOpenApiDocument() {
       "/api/v1/workspaces/{id}/projects": {
         get: {
           operationId: "listProjects",
-          summary: "List projects in the signed-in owner's Personal workspace.",
+          summary: "List projects in a workspace the signed-in user can access.",
           security: SESSION_SECURITY,
           parameters: [
             workspaceIdParameter,

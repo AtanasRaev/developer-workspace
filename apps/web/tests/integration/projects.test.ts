@@ -485,6 +485,105 @@ describe("Personal projects and hourly rates", () => {
 });
 
 describe("Team projects", () => {
+  it("returns only per-project task counts for current members of the requested Team", async () => {
+    const owner = await personalOwner();
+    const guest = await personalOwner("guest@example.com");
+    const workspaceId = await createTeamWorkspace(db, owner.userId);
+    const otherTeamId = await createTeamWorkspace(db, owner.userId);
+    const teamOwner = { ...owner, workspaceId };
+    const teamGuest = { ...guest, workspaceId };
+    const otherTeamGuest = { ...guest, workspaceId: otherTeamId };
+    const active = await expectProject(await create(teamOwner, "Active"), 201);
+    const empty = await expectProject(await create(teamOwner, "Empty"), 201);
+    const archived = await db.project.create({
+      data: { workspaceId, name: "Archived", creationKey: randomUUID(), archivedAt: new Date() },
+    });
+    const other = await expectProject(
+      await create({ ...owner, workspaceId: otherTeamId }, "Other Team"),
+      201,
+    );
+    const personal = await expectProject(await create(guest, "Personal"), 201);
+    await expectProject(await rate(guest, personal.id, 0, "50", "EUR"), 200);
+
+    await db.task.createMany({
+      data: (
+        [
+          { workspaceId, projectId: active.id, status: "TODO" },
+          { workspaceId, projectId: active.id, status: "TODO" },
+          { workspaceId, projectId: active.id, status: "IN_PROGRESS" },
+          { workspaceId, projectId: active.id, status: "DONE" },
+          { workspaceId, projectId: archived.id, status: "DONE" },
+          { workspaceId: otherTeamId, projectId: other.id, status: "DONE" },
+          { workspaceId: guest.workspaceId, projectId: personal.id, status: "DONE" },
+        ] as const
+      ).map((task) => ({
+        ...task,
+        creationKey: randomUUID(),
+        title: "Individual task title",
+        description: "Individual task description",
+        type: "FEATURE",
+      })),
+    });
+
+    const list = (user: Owner, query?: string) => projectRequest(listProjects, user, { query });
+    await expectError(await list(teamGuest), 404, "WORKSPACE_NOT_FOUND");
+    const membership = { workspaceId, userId: guest.userId };
+    await db.workspaceMember.create({ data: { ...membership, role: "MEMBER" } });
+    const task = await db.task.findFirstOrThrow({ where: { workspaceId, projectId: active.id } });
+    await db.teamTaskAssignment.create({
+      data: { ...membership, projectId: active.id, taskId: task.id },
+    });
+
+    await expectError(await list(otherTeamGuest), 404, "WORKSPACE_NOT_FOUND");
+    const activeCounts = { TODO: 2, IN_PROGRESS: 1, DONE: 1 };
+    const emptyCounts = { TODO: 0, IN_PROGRESS: 0, DONE: 0 };
+    for (const user of [teamGuest, teamOwner]) {
+      const response = await list(user);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toStrictEqual({
+        data: [
+          { ...empty, taskStatusCounts: emptyCounts },
+          { ...active, taskStatusCounts: activeCounts },
+        ],
+        pagination: { nextCursor: null },
+      });
+    }
+
+    const page = await list(teamGuest, "?limit=1");
+    expect(page.status).toBe(200);
+    const { data, pagination } = await page.json();
+    expect(data).toEqual([{ ...empty, taskStatusCounts: emptyCounts }]);
+    const nextPage = await list(teamGuest, `?limit=1&cursor=${pagination.nextCursor}`);
+    expect(nextPage.status).toBe(200);
+    expect(await nextPage.json()).toStrictEqual({
+      data: [{ ...active, taskStatusCounts: activeCounts }],
+      pagination: { nextCursor: null },
+    });
+
+    const archivedPage = await list(teamGuest, "?archived=true");
+    expect(archivedPage.status).toBe(200);
+    expect(await archivedPage.json()).toStrictEqual({
+      data: [
+        {
+          id: archived.id,
+          name: archived.name,
+          revision: archived.revision,
+          archivedAt: archived.archivedAt?.toISOString(),
+        },
+      ],
+      pagination: { nextCursor: null },
+    });
+    const personalPage = await list(guest);
+    expect(personalPage.status).toBe(200);
+    expect(await personalPage.json()).toStrictEqual({
+      data: [{ ...personal, revision: 1 }],
+      pagination: { nextCursor: null },
+    });
+
+    await db.workspaceMember.delete({ where: { workspaceId_userId: membership } });
+    await expectError(await list(teamGuest), 404, "WORKSPACE_NOT_FOUND");
+  });
+
   it("shares only project metadata with current members and lets only the actual owner create", async () => {
     const owner = await personalOwner();
     const guest = await personalOwner("guest@example.com");

@@ -1,9 +1,11 @@
 import { ListProjectsQuery } from "@devws/contracts";
+import { TASK_STATUSES } from "@devws/contracts/task-values";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { OverviewLink } from "@/components/app/overview-link";
 import { CreateProjectForm } from "@/components/app/projects/create-project-form";
+import { TASK_STATUS_LABELS } from "@/components/app/tasks/task-labels";
 import { buttonVariants } from "@/components/ui/button";
 import { requirePageSession } from "@/lib/page-session";
 import { listProjects } from "@/modules/projects";
@@ -65,7 +67,7 @@ export default async function ProjectListPage({ params, searchParams }: ProjectL
           aria-label="Projects"
           className="divide-y divide-border rounded-lg border border-border"
         >
-          {items.map((project) => (
+          {items.map(({ taskStatusCounts, ...project }) => (
             <li key={project.id}>
               <Link
                 href={`${path}/${project.id}`}
@@ -73,6 +75,18 @@ export default async function ProjectListPage({ params, searchParams }: ProjectL
               >
                 {project.name}
               </Link>
+              {taskStatusCounts ? (
+                <dl className="flex flex-wrap gap-x-4 gap-y-1 px-4 pb-3 text-sm text-muted-foreground">
+                  {TASK_STATUSES.map((status) => (
+                    <div className="flex gap-1" key={status}>
+                      <dt>{TASK_STATUS_LABELS[status]}</dt>
+                      <dd className="font-medium text-foreground tabular-nums">
+                        {taskStatusCounts[status]}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              ) : null}
             </li>
           ))}
         </ul>

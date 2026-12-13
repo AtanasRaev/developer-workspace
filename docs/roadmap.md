@@ -77,6 +77,8 @@ Current Team members can [list and read tasks](api.md#team-task-reads-implemente
 
 The Team Owner can [set or clear the assignee](api.md#team-task-assignment-implemented-v04) for a task in an active project. Team members can see the assignee. The Team Owner and the current assignee can [change the task status](api.md#team-task-status-implemented-v04) in an active project.
 
+Current Team members can see [task counts by status](frontend.md#team-project-status-overview-implemented-v04) for each active Team project.
+
 Remaining work includes other membership changes, role permissions, work status, live presence (an active work session is different from an online device), and team analytics.
 
 Completion criterion: a team can use a shared workspace. Personal projects and financial data without permission stay private.

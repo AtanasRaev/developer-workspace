@@ -2,6 +2,7 @@ import {
   CreateProjectInput,
   ListProjectsQuery,
   ProjectItem,
+  ProjectListItem,
   WorkspaceIdParams,
 } from "@devws/contracts";
 import { getRouteFallbackHandlers } from "@/lib/api/fallback";
@@ -15,7 +16,7 @@ export const GET = apiHandler({
   auth: true,
   params: WorkspaceIdParams,
   query: ListProjectsQuery,
-  response: ProjectItem.array(),
+  response: ProjectListItem.array(),
   async handle({ principal, params, query }) {
     const { items, pagination } = await listProjects(principal, params.id, query);
     return { data: items, pagination };

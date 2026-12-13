@@ -96,9 +96,13 @@ Each route starts with `/api/v1/workspaces/{id}/projects`. These rules apply to 
 
 ## Team projects (Implemented, v0.4)
 
-Use the project list, creation, and detail routes with a browser session. Each current Team member can list and read projects in that Team. The response has the same project fields as a Personal project. Only the Team Owner with an `OWNER` membership can create a project. Other members get `403 FORBIDDEN` on create. Users without membership get `404 WORKSPACE_NOT_FOUND`. A project ID outside the Team gives `404 NOT_FOUND`.
+Use the project list, creation, and detail routes with a browser session. Each current Team member can list and read projects in that Team. Only the Team Owner with an `OWNER` membership can create a project. Other members get `403 FORBIDDEN` on create. Users without membership get `404 WORKSPACE_NOT_FOUND`. A project ID outside the Team gives `404 NOT_FOUND`.
 
 Project edits, rate routes, time routes, and repository routes require Personal workspace access.
+
+### Team project status overview (Implemented, v0.4)
+
+The active Team project list adds `taskStatusCounts` to each project on the page. It contains the total number of tasks in each status for that project. The keys are `TODO`, `IN_PROGRESS`, and `DONE`. A status with no tasks has a count of zero. The field is absent from archived project lists, Personal project lists, and project detail responses.
 
 ## Task routes (Implemented, v0.1 second slice)
 

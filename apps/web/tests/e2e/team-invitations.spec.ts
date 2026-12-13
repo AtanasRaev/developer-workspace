@@ -93,6 +93,10 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     await team.getByRole("link", { name: "Projects", exact: true }).press("Enter");
     const listPath = new URL(guest.url()).pathname;
     await expect(guest.getByRole("button", { name: "Create project" })).toHaveCount(0);
+    const projectRow = guest.getByRole("listitem").filter({ hasText: "Shared project" });
+    await expect(projectRow.getByRole("term")).toHaveText(["To do", "In progress", "Done"]);
+    await expect(projectRow.getByRole("definition")).toHaveText(["1", "0", "0"]);
+    await expectNoHorizontalScroll(guest);
     await guest.getByRole("link", { name: "Shared project" }).press("Enter");
     await expect(guest).toHaveURL(detailPath);
     await expect(guest.getByRole("heading", { name: "Shared project" })).toBeVisible();
@@ -144,6 +148,11 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     await guest.reload();
     await expect(guest.getByLabel("Change status")).toHaveValue("DONE");
     await expectNoHorizontalScroll(guest);
+    await guest.goto(listPath);
+    await expect(projectRow.getByRole("definition")).toHaveText(["0", "0", "1"]);
+    await guest.getByRole("link", { name: "Archived projects" }).press("Enter");
+    await expect(guest.getByText("No archived projects.")).toBeVisible();
+    await expect(guest.getByRole("definition")).toHaveCount(0);
 
     await page.goto(rosterPath);
     await expect(page.getByRole("list", { name: "Team members" })).toContainText(

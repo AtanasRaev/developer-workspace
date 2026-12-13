@@ -6,6 +6,7 @@ import {
   ProjectRateAmount,
   ProjectRevision,
 } from "./project-values";
+import { TaskStatus } from "./task-values";
 import { ListWorkspacesQuery } from "./v1";
 
 export {
@@ -37,6 +38,14 @@ export const ProjectItem = z.object({
   revision: ProjectRevision,
 });
 export type ProjectItem = z.infer<typeof ProjectItem>;
+
+const TaskStatusCounts = z.record(TaskStatus, z.int().nonnegative());
+export type TaskStatusCounts = z.infer<typeof TaskStatusCounts>;
+
+export const ProjectListItem = ProjectItem.extend({
+  taskStatusCounts: TaskStatusCounts.optional().describe("Counts for an active Team project."),
+});
+export type ProjectListItem = z.infer<typeof ProjectListItem>;
 
 export const ProjectRateItem = z.object({
   amount: persistedRateAmount,

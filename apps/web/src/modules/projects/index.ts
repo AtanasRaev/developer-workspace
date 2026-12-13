@@ -7,8 +7,10 @@ import {
   type ListProjectsQuery,
   type Pagination,
   type ProjectItem,
+  type ProjectListItem,
   type ProjectRateItem,
   type SetProjectRateInput,
+  type TaskStatusCounts,
   type UpdateProjectInput,
 } from "@devws/contracts";
 import { Prisma } from "@/generated/prisma/client";
@@ -117,7 +119,39 @@ export async function listProjects(
     take: limit + 1,
     select: projectFields,
   });
-  return { ...pageResult(rows, limit, toProjectItem), workspace };
+  const { items, pagination } = pageResult(rows, limit, toProjectItem);
+  const projects: ProjectListItem[] =
+    workspace.type === "TEAM" && !query.archived && items.length > 0
+      ? await addTeamTaskStatusCounts(items, workspace.workspaceId, principal.userId)
+      : items;
+  return { items: projects, pagination, workspace };
+}
+
+async function addTeamTaskStatusCounts(
+  projects: ProjectItem[],
+  workspaceId: string,
+  userId: string,
+): Promise<ProjectListItem[]> {
+  const counts = new Map(
+    projects.map((project) => [
+      project.id,
+      { TODO: 0, IN_PROGRESS: 0, DONE: 0 } satisfies TaskStatusCounts,
+    ]),
+  );
+  const groups = await getDb().task.groupBy({
+    by: ["projectId", "status"],
+    where: {
+      workspaceId,
+      projectId: { in: [...counts.keys()] },
+      project: { archivedAt: null, ...teamReadScope("TEAM", userId) },
+    },
+    _count: { _all: true },
+  });
+  for (const group of groups) {
+    const projectCounts = counts.get(group.projectId);
+    if (projectCounts) projectCounts[group.status] = group._count._all;
+  }
+  return projects.map((project) => ({ ...project, taskStatusCounts: counts.get(project.id) }));
 }
 
 export async function getProject(

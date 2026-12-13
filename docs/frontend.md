@@ -146,3 +146,7 @@ On a task page in an active project, the Team Owner can select a current Team me
 ## Team task status (Implemented, v0.4)
 
 In an active Team project, the Team Owner and the current assignee can open the task, select a status, and select **Save status**.
+
+## Team project status overview (Implemented, v0.4)
+
+Open **Projects** on the Team card. On **Active projects**, each project shows its task counts for **To do**, **In progress**, and **Done**.
