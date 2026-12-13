@@ -8,9 +8,12 @@ const owner = "devws_webhook_owner";
 const receiver = "devws_webhook_receiver";
 const developmentHost = "ep-holy-grass-bhq8xvrq.c-10.eu-central-1.aws.neon.tech";
 const routine = "devws_webhook.github_webhook_ingest(uuid,text,text,text,text,bigint,timestamptz)";
+const teamTimerOverlap =
+  "public.time_entry_overlaps_team_project_timer(uuid,uuid,timestamptz,timestamptz)";
 const appRoutines = [
   "public.guard_project_archive_with_timer()",
   "public.time_entry_overlaps_project_timer(uuid,timestamptz,timestamptz)",
+  teamTimerOverlap,
   "public.guard_time_entry_with_timer()",
   "public.guard_time_entry_price_coverage()",
 ];
@@ -163,6 +166,7 @@ async function provisionWebhookRoles(db: Client, database: string) {
   }
   await db.query(`GRANT CONNECT ON DATABASE ${identifier(database)} TO ${runtime}, ${receiver};
     GRANT USAGE ON SCHEMA public TO ${runtime}`);
+  await db.query(`GRANT EXECUTE ON FUNCTION ${teamTimerOverlap} TO ${runtime}`);
   await grantTables(db, runtime, runtimeGrants);
   await checkTableGrants(db, runtime, runtimeGrants);
   await checkReceiverTableGrants(db);

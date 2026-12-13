@@ -22,7 +22,10 @@ const db = getDb();
 /** A new, empty schema in the test database. The test drops it at the end. */
 const SCHEMA = `fresh_migration_${randomBytes(6).toString("hex")}`;
 const UPGRADE_SCHEMA = `upgrade_migration_${randomBytes(6).toString("hex")}`;
-const EARNINGS_LOCK_SCHEMA = `earnings_lock_${randomBytes(6).toString("hex")}`;
+const TIMER_LOCK_MIGRATIONS = [
+  "20261204120000_billable_earnings",
+  "20261214120000_team_project_timers",
+].map((migration) => ({ migration, schema: `timer_lock_${randomBytes(6).toString("hex")}` }));
 const BASELINE_MIGRATIONS = ["20261130170000_init", "20261130200000_auth"];
 // Compare only the membership columns present in the baseline and upgraded schemas.
 const baselineMembership = {
@@ -203,7 +206,9 @@ afterAll(async () => {
     await assertTestDatabase();
     await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${SCHEMA}" CASCADE`);
     await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${UPGRADE_SCHEMA}" CASCADE`);
-    await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${EARNINGS_LOCK_SCHEMA}" CASCADE`);
+    for (const { schema } of TIMER_LOCK_MIGRATIONS) {
+      await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+    }
     for (const { schema } of PROJECT_UPGRADES) {
       await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
     }
@@ -313,6 +318,8 @@ describe("fresh migration", () => {
           "Task",
           "TaskPullRequestLink",
           "TeamInvitation",
+          "TeamProjectTimer",
+          "TeamProjectTimerSegment",
           "TeamTaskAssignment",
           "AccountEmailVerification",
           "TimeEntry",
@@ -359,6 +366,7 @@ describe("fresh migration", () => {
         "ProjectTimerRequest_action_check",
         "ProjectTimerRequest_billable_check",
         "ProjectTimerRequest_git_context_check",
+        "ProjectTimerRequest_member_scope_check",
         "ProjectTimerRequest_revision_check",
         "ProjectTimerRequest_terminal_control_check",
         "ProjectTimerRequest_workspaceId_fkey",
@@ -418,6 +426,12 @@ describe("fresh migration", () => {
         {
           table_name: "TimeEntry",
           trigger_name: "TimeEntry_project_timer_guard",
+          initially_deferred: false,
+          function_volatility: "v",
+        },
+        {
+          table_name: "TimeEntry",
+          trigger_name: "TimeEntry_team_project_timer_guard",
           initially_deferred: false,
           function_volatility: "v",
         },
@@ -686,14 +700,27 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
         client.timeEntry.findMany({
           where: { workspaceId },
           orderBy: { id: "asc" },
-          include: { priceSegments: true },
+          select: {
+            id: true,
+            workspaceId: true,
+            projectId: true,
+            startsAt: true,
+            endsAt: true,
+            billable: true,
+            priceSegments: true,
+          },
         });
       if (preservePrices) {
         const saved = await client.timeEntry.findFirstOrThrow({
           where: { workspaceId, projectId: active.id },
+          select: { id: true, startsAt: true, endsAt: true },
         });
         await client.$transaction(async (transaction) => {
-          await transaction.timeEntry.update({ where: { id: saved.id }, data: { billable: true } });
+          await transaction.timeEntry.update({
+            where: { id: saved.id },
+            data: { billable: true },
+            select: { id: true },
+          });
           await transaction.timeEntryPriceSegment.create({
             data: {
               workspaceId,
@@ -1120,23 +1147,21 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
   });
 });
 
-describe("earnings migration lock order", () => {
-  it(
-    "allows an in-flight legacy timer writer to finish before changing TimeEntry",
+describe("timer migration lock order", () => {
+  it.each(TIMER_LOCK_MIGRATIONS)(
+    "allows an in-flight legacy timer writer to finish before $migration changes TimeEntry",
     { timeout: 240_000 },
-    async () => {
+    async ({ migration: targetMigration, schema }) => {
       await assertTestDatabase();
-      const schema = EARNINGS_LOCK_SCHEMA;
       await db.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`);
       const directory = await mkdtemp(join(tmpdir(), "devws-earnings-migration-"));
       const timer = new pg.Client(poolConfig(process.env.TEST_DATABASE_URL!));
       let migration: Promise<unknown> | undefined;
       try {
-        const earningsMigration = "20261204120000_billable_earnings";
         await deployBaseline(
           schema,
           directory,
-          MIGRATIONS.filter((migration) => migration < earningsMigration),
+          MIGRATIONS.filter((migration) => migration < targetMigration),
         );
         await timer.connect();
         const { rows } = await timer.query<{ name: string }>("SELECT current_database() AS name");

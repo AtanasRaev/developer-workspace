@@ -42,8 +42,8 @@ export function earningsSummaryCtes(workspaceId: string, selectedDay: number): P
   return Prisma.sql`
     ${pricedContributionsCte(workspaceId)},
     earnings_totals AS (
-      SELECT page."projectId", price.currency, SUM(price.seconds)::integer AS "weekSeconds",
-             COALESCE(SUM(price.seconds) FILTER (WHERE price.day = ${selectedDay}::integer), 0)::integer
+      SELECT page."projectId", price.currency, SUM(price.seconds) AS "weekSeconds",
+             COALESCE(SUM(price.seconds) FILTER (WHERE price.day = ${selectedDay}::integer), 0)
                AS "daySeconds",
              trunc(SUM(price.seconds * price.rate_units))::text AS "weekRateUnitsSeconds",
              trunc(SUM(price.seconds * price.rate_units) FILTER (WHERE price.day = ${selectedDay}::integer))::text

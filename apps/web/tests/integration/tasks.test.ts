@@ -504,9 +504,7 @@ describe("project tasks", () => {
             params: { id: team.workspaceId, projectId },
           },
         );
-        if (route === "completed-timer-sessions") {
-          await expectError(response, 404, "WORKSPACE_NOT_FOUND");
-        } else if (projectId === project.id) {
+        if (projectId === project.id) {
           expect(response.status).toBe(200);
         } else {
           await expectError(response, 404, "NOT_FOUND");
@@ -521,11 +519,7 @@ describe("project tasks", () => {
         cookie: team.cookie,
         params: { id: team.workspaceId },
       });
-      if (route === "timer") {
-        await expectError(response, 404, "WORKSPACE_NOT_FOUND");
-      } else {
-        expect(response.status).toBe(200);
-      }
+      expect(response.status).toBe(200);
     }
   });
 

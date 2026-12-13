@@ -2,7 +2,10 @@ import { randomUUID } from "node:crypto";
 import { TeamTimerSnapshot, type UpdateTimerInput } from "@devws/contracts";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { DELETE as leaveTeam } from "@/app/api/v1/workspaces/[id]/members/self/route";
-import { DELETE as removeMember } from "@/app/api/v1/workspaces/[id]/members/route";
+import {
+  DELETE as removeMember,
+  PATCH as transferOwnership,
+} from "@/app/api/v1/workspaces/[id]/members/route";
 import { GET as getSessions } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/completed-timer-sessions/route";
 import { GET as getRates } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/rates/route";
 import { PATCH as patchProject } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/route";
@@ -206,6 +209,93 @@ describe("Team project timers", () => {
       });
     expect((await summary(member.cookie)).status).toBe(403);
     expect((await summary(owner.cookie)).status).toBe(200);
+  });
+
+  it("replays an accepted billable stop after ownership changes and forbids a new billable stop", async () => {
+    const { owner, member, team, project } = await fixture();
+    await snapshot(await timer(team, owner.cookie, start(project.id)));
+    await backdateRunning(team, owner.userId);
+    const stop = { action: "stop", revision: 1, requestKey: randomUUID(), billable: true } as const;
+    expect(await snapshot(await timer(team, owner.cookie, stop))).toMatchObject({
+      state: "idle",
+      revision: 2,
+    });
+
+    const { membershipVersion } = await db.workspaceMember.findUniqueOrThrow({
+      where: { workspaceId_userId: { workspaceId: team, userId: member.userId } },
+    });
+    const transfer = await apiRequest(transferOwnership, `/workspaces/${team}/members`, {
+      params: { id: team },
+      cookie: owner.cookie,
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({ userId: member.userId, membershipVersion }),
+    });
+    expect(transfer.status).toBe(200);
+    expect(await snapshot(await timer(team, owner.cookie, stop))).toMatchObject({
+      state: "idle",
+      revision: 2,
+    });
+    expect(await db.timeEntry.findMany({ where: { workspaceId: team } })).toMatchObject([
+      { timerUserId: owner.userId, billable: true },
+    ]);
+    await snapshot(await timer(team, owner.cookie, start(project.id, 2)));
+    expect(
+      (await timer(team, owner.cookie, { ...stop, revision: 3, requestKey: randomUUID() })).status,
+    ).toBe(403);
+  });
+
+  it("includes each concurrent entry and its earnings on each side of a week boundary", async () => {
+    const { owner, member, second, team, project } = await fixture();
+    await db.userPreferences.update({ where: { userId: owner.userId }, data: { timezone: "UTC" } });
+    const startsAt = new Date("2025-01-05T23:30:00Z");
+    const endsAt = new Date("2025-01-06T00:30:00Z");
+    await db.$transaction(async (transaction) => {
+      const entries = await transaction.timeEntry.createManyAndReturn({
+        data: [member, second].map(({ userId }) => ({
+          workspaceId: team,
+          projectId: project.id,
+          timerUserId: userId,
+          creationKey: randomUUID(),
+          startsAt,
+          endsAt,
+          billable: true,
+        })),
+        select: { id: true },
+      });
+      await transaction.timeEntryPriceSegment.createMany({
+        data: entries.map(({ id }) => ({
+          workspaceId: team,
+          entryId: id,
+          startsAt,
+          endsAt,
+          rateAmount: 64,
+          currency: "EUR",
+          rateRevision: 1,
+        })),
+      });
+    });
+
+    for (const date of ["2025-01-05", "2025-01-06"]) {
+      const response = await apiRequest(
+        getSummary,
+        `/workspaces/${team}/time-summary?date=${date}`,
+        {
+          params: { id: team },
+          cookie: owner.cookie,
+        },
+      );
+      expect(response.status).toBe(200);
+      const totals = (await response.json()).data;
+      const earnings = { billableSeconds: 3600, amounts: [{ currency: "EUR", amount: "64.00" }] };
+      expect(totals.week).toMatchObject({ durationSeconds: 3600, earnings });
+      expect(totals.selectedDay).toMatchObject({ durationSeconds: 3600, earnings });
+      expect(
+        totals.selectedDay.entries.items.map(
+          (entry: { contributionSeconds: number }) => entry.contributionSeconds,
+        ),
+      ).toEqual([1800, 1800]);
+    }
   });
 
   it("enforces Team and project scope and keeps Personal timers out of shared status", async () => {

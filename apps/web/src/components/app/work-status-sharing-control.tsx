@@ -30,8 +30,8 @@ export function WorkStatusSharingControl({
         Share your work status
       </h2>
       <p className="text-sm text-muted-foreground">
-        This setting will let Team members see your current work status when Team project timers
-        become available.
+        When sharing is on, Team members can see Working or Paused while you have an unfinished
+        timer in this Team.
       </p>
       <noscript>
         <p>{SAVE_NO_SCRIPT}</p>

@@ -59,6 +59,7 @@ function readPage<Item>(
 async function readSummary(
   transaction: Prisma.TransactionClient,
   workspaceId: string,
+  team: boolean,
   query: TimeSummaryQuery,
   week: Awaited<ReturnType<typeof resolveCalendarWeek>>,
 ): Promise<TimeSummary> {
@@ -80,7 +81,15 @@ async function readSummary(
   const projectCursorId = cursorId(projectScope, query.projectCursor);
   const entryCursorId = cursorId(entryScope, query.entryCursor);
   const [row] = await transaction.$queryRaw<SummaryQueryRow[]>(
-    timeSummarySql(workspaceId, week.days, selectedDay, limit, projectCursorId, entryCursorId),
+    timeSummarySql(
+      workspaceId,
+      team,
+      week.days,
+      selectedDay,
+      limit,
+      projectCursorId,
+      entryCursorId,
+    ),
   );
   if (!row) throw new Error("Missing Time summary.");
   if (!row.projectCursorValid) throw invalidCursor("projectCursor");
@@ -142,7 +151,7 @@ export async function getTimeSummary(
     const result = await db.$transaction(
       async (transaction) => {
         await transaction.$executeRaw`SET TRANSACTION READ ONLY`;
-        const { workspaceId, userId } = await requireWorkspaceOwner(
+        const { workspaceId, userId, type } = await requireWorkspaceOwner(
           transaction,
           principal,
           requestedWorkspaceId,
@@ -153,7 +162,9 @@ export async function getTimeSummary(
         });
         if (!current) throw new Error("User preferences are missing.");
         if (timeZone !== current.timezone) return { timeZone: current.timezone };
-        return { summary: await readSummary(transaction, workspaceId, query, week) };
+        return {
+          summary: await readSummary(transaction, workspaceId, type === "TEAM", query, week),
+        };
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );

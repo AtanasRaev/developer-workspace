@@ -32,7 +32,7 @@ export interface SummaryQueryRow {
   }[];
 }
 
-function timeContributionsCtes(workspaceId: string, periods: DateSpans): Prisma.Sql {
+function timeContributionsCtes(workspaceId: string, periods: DateSpans, team = false): Prisma.Sql {
   const values = periods.flatMap(({ ranges }, day) =>
     ranges.map(({ start, end }) => {
       // Use epoch seconds so PostgreSQL accepts UTC bounds outside years 1 through 9999.
@@ -44,22 +44,22 @@ function timeContributionsCtes(workspaceId: string, periods: DateSpans): Prisma.
     }),
   );
 
-  return Prisma.sql`
-    date_spans (day, first_instant, after_last_instant) AS (VALUES ${Prisma.join(values)}),
-    contributions AS MATERIALIZED (
-      SELECT span.day, entry."id", entry."projectId", entry."startsAt", entry."endsAt",
-             entry.billable, span.first_instant, span.after_last_instant,
-             EXTRACT(EPOCH FROM LEAST(entry."endsAt", span.after_last_instant)
-                              - GREATEST(entry."startsAt", span.first_instant))::integer AS seconds
-      FROM date_spans span
-      CROSS JOIN LATERAL (
+  const entries = team
+    ? Prisma.sql`
+        SELECT e."id", e."projectId", e."startsAt", e."endsAt", e.billable
+        FROM "TimeEntry" e
+        WHERE e."workspaceId" = ${workspaceId}::uuid
+          AND e."endsAt" > span.first_instant
+          AND e."startsAt" < span.after_last_instant
+      `
+    : Prisma.sql`
         SELECT e."id", e."projectId", e."startsAt", e."endsAt", e.billable
         FROM "TimeEntry" e
         WHERE e."workspaceId" = ${workspaceId}::uuid
           AND e."endsAt" > span.first_instant
           AND e."endsAt" <= span.after_last_instant
         UNION ALL
-        -- Saved intervals do not overlap within a workspace. Only the first later-ending
+        -- Saved intervals do not overlap within a Personal workspace. Only the first later-ending
         -- entry can cross the end of this span, so this seek also handles very long entries.
         SELECT next_entry."id", next_entry."projectId", next_entry."startsAt", next_entry."endsAt",
                next_entry.billable
@@ -71,13 +71,24 @@ function timeContributionsCtes(workspaceId: string, periods: DateSpans): Prisma.
           LIMIT 1
         ) next_entry
         WHERE next_entry."startsAt" < span.after_last_instant
-      ) entry
+      `;
+
+  return Prisma.sql`
+    date_spans (day, first_instant, after_last_instant) AS (VALUES ${Prisma.join(values)}),
+    contributions AS MATERIALIZED (
+      SELECT span.day, entry."id", entry."projectId", entry."startsAt", entry."endsAt",
+             entry.billable, span.first_instant, span.after_last_instant,
+             EXTRACT(EPOCH FROM LEAST(entry."endsAt", span.after_last_instant)
+                              - GREATEST(entry."startsAt", span.first_instant))::integer AS seconds
+      FROM date_spans span
+      CROSS JOIN LATERAL (${entries}) entry
     )
   `;
 }
 
 export function timeSummarySql(
   workspaceId: string,
+  team: boolean,
   days: DateSpans,
   selectedDay: number,
   limit: number,
@@ -85,13 +96,13 @@ export function timeSummarySql(
   entryCursorId: string | null,
 ): Prisma.Sql {
   return Prisma.sql`
-    WITH ${timeContributionsCtes(workspaceId, days)},
+    WITH ${timeContributionsCtes(workspaceId, days, team)},
     daily_totals AS (
-      SELECT day, SUM(seconds)::integer AS seconds FROM contributions GROUP BY day
+      SELECT day, SUM(seconds) AS seconds FROM contributions GROUP BY day
     ),
     project_totals AS (
-      SELECT "projectId", SUM(seconds)::integer AS "weekSeconds",
-             COALESCE(SUM(seconds) FILTER (WHERE day = ${selectedDay}::integer), 0)::integer
+      SELECT "projectId", SUM(seconds) AS "weekSeconds",
+             COALESCE(SUM(seconds) FILTER (WHERE day = ${selectedDay}::integer), 0)
                AS "daySeconds"
       FROM contributions GROUP BY "projectId"
     ),

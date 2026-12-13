@@ -439,8 +439,6 @@ async function applyTimerTransition(
       : await sessionTimerScope(transaction, principal, workspaceId);
     const { userId } = access;
     const scope = { workspaceId: access.workspaceId, userId };
-    if (input.action === "stop" && input.billable && !access.canBill)
-      throw new ApiError("FORBIDDEN");
     const terminalProject = terminalProjectId
       ? await lockTimeProject(transaction, workspaceId, terminalProjectId)
       : undefined;
@@ -505,6 +503,8 @@ async function applyTimerTransition(
       };
     }
 
+    if (input.action === "stop" && input.billable && !access.canBill)
+      throw new ApiError("FORBIDDEN");
     if (terminalProject?.archivedAt != null) throw conflict("timer_project_archived");
     const timer = await findTimer(transaction, scope);
     const revision = timer?.revision ?? 0;

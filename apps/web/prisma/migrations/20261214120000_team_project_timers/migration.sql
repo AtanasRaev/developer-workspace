@@ -52,10 +52,7 @@ CREATE TABLE "TeamProjectTimerSegment" (
 CREATE INDEX "TeamProjectTimer_workspaceId_projectId_idx" ON "TeamProjectTimer"("workspaceId", "projectId");
 CREATE INDEX "TeamProjectTimer_workspaceId_activeUserId_idx" ON "TeamProjectTimer"("workspaceId", "activeUserId");
 
-ALTER TABLE "TimeEntry" ADD COLUMN "timerUserId" UUID;
-CREATE INDEX "TimeEntry_workspaceId_timerUserId_endsAt_idx"
-    ON "TimeEntry" ("workspaceId", "timerUserId", "endsAt");
-
+-- A legacy stop reads its request receipt before it writes time entries.
 ALTER TABLE "ProjectTimerRequest"
     ADD COLUMN "timerUserId" UUID,
     ADD COLUMN "memberRequestKey" UUID,
@@ -68,6 +65,10 @@ CREATE UNIQUE INDEX "ProjectTimerRequest_member_key"
     ON "ProjectTimerRequest" ("workspaceId", "timerUserId", "memberRequestKey");
 CREATE INDEX "ProjectTimerRequest_member_transition_idx"
     ON "ProjectTimerRequest" ("workspaceId", "timerUserId", "action", "inputRevision");
+
+ALTER TABLE "TimeEntry" ADD COLUMN "timerUserId" UUID;
+CREATE INDEX "TimeEntry_workspaceId_timerUserId_endsAt_idx"
+    ON "TimeEntry" ("workspaceId", "timerUserId", "endsAt");
 
 CREATE OR REPLACE FUNCTION "guard_project_archive_with_timer"() RETURNS trigger
 LANGUAGE plpgsql VOLATILE SET search_path FROM CURRENT AS $$
@@ -101,30 +102,45 @@ LANGUAGE sql STABLE SET search_path FROM CURRENT AS $$
     );
 $$;
 
-CREATE FUNCTION "guard_time_entry_with_team_timer"() RETURNS trigger
+CREATE OR REPLACE FUNCTION "guard_time_entry_with_timer"() RETURNS trigger
 LANGUAGE plpgsql VOLATILE SET search_path FROM CURRENT AS $$
 BEGIN
-    IF "time_entry_overlaps_team_project_timer"(
-        NEW."workspaceId", NEW."timerUserId", NEW."startsAt", NEW."endsAt"
-    ) THEN
+    IF (CASE WHEN NEW."timerUserId" IS NULL THEN
+        "time_entry_overlaps_project_timer"(NEW."workspaceId", NEW."startsAt", NEW."endsAt")
+    ELSE
+        "time_entry_overlaps_team_project_timer"(
+            NEW."workspaceId", NEW."timerUserId", NEW."startsAt", NEW."endsAt"
+        )
+    END) THEN
         RAISE check_violation USING
             MESSAGE = 'The time entry overlaps an unfinished timer.',
-            CONSTRAINT = 'TimeEntry_team_project_timer_overlap';
+            CONSTRAINT = 'TimeEntry_project_timer_overlap';
     END IF;
     RETURN NEW;
 END;
 $$;
 
 CREATE TRIGGER "TimeEntry_team_project_timer_guard"
-BEFORE INSERT OR UPDATE OF "workspaceId", "timerUserId", "startsAt", "endsAt" ON "TimeEntry"
-FOR EACH ROW WHEN (NEW."timerUserId" IS NOT NULL)
-EXECUTE FUNCTION "guard_time_entry_with_team_timer"();
+BEFORE UPDATE OF "timerUserId" ON "TimeEntry"
+FOR EACH ROW WHEN (OLD."timerUserId" IS DISTINCT FROM NEW."timerUserId")
+EXECUTE FUNCTION "guard_time_entry_with_timer"();
+
+REVOKE ALL ON FUNCTION "time_entry_overlaps_team_project_timer"(UUID, UUID, TIMESTAMPTZ, TIMESTAMPTZ)
+    FROM PUBLIC;
 
 DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'devws_app_runtime') THEN
         GRANT SELECT, INSERT, UPDATE ON "TeamProjectTimer" TO devws_app_runtime;
         GRANT SELECT, INSERT, DELETE ON "TeamProjectTimerSegment" TO devws_app_runtime;
+        GRANT EXECUTE ON FUNCTION "time_entry_overlaps_team_project_timer"(UUID, UUID, TIMESTAMPTZ, TIMESTAMPTZ)
+            TO devws_app_runtime;
+        IF current_schema() = 'public' THEN
+            ALTER FUNCTION "guard_project_archive_with_timer"() SET search_path TO pg_catalog, public, pg_temp;
+            ALTER FUNCTION "guard_time_entry_with_timer"() SET search_path TO pg_catalog, public, pg_temp;
+            ALTER FUNCTION "time_entry_overlaps_team_project_timer"(UUID, UUID, TIMESTAMPTZ, TIMESTAMPTZ)
+                SET search_path TO pg_catalog, public, pg_temp;
+        END IF;
     END IF;
 END;
 $$;
