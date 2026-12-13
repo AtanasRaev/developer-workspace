@@ -33,3 +33,22 @@ export async function requireTeamOwner(
   if (!owner.length) throw new ApiError("FORBIDDEN");
   return workspaceId;
 }
+
+/** Checks ownership for operations shared by Personal and Team workspaces. */
+export async function requireWorkspaceOwner(
+  db: Prisma.TransactionClient,
+  principal: Principal,
+  requestedId: string,
+  lockTeam = false,
+) {
+  const access = await requireWorkspaceRole(principal, requestedId, ["OWNER"], db);
+  const workspace = await db.workspace.findFirst({
+    where: { id: access.workspaceId, ownerId: access.userId },
+    select: { type: true },
+  });
+  if (!workspace) throw new ApiError("WORKSPACE_NOT_FOUND");
+  if (lockTeam && workspace.type === "TEAM") {
+    await requireTeamOwner(db, principal, access.workspaceId, true);
+  }
+  return { ...access, type: workspace.type };
+}

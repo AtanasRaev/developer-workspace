@@ -1,0 +1,1 @@
+ALTER TABLE "Task" ADD COLUMN "archivedAt" TIMESTAMPTZ(3);

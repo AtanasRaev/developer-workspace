@@ -104,13 +104,15 @@ Each route starts with `/api/v1/workspaces/{id}/projects`. These rules apply to 
 
 ## Team projects (Implemented, v0.4)
 
-Use the project list, creation, and detail routes with a browser session. Each current Team member can list and read projects in that Team. Only the Team Owner with an `OWNER` membership can create a project. Other members get `403 FORBIDDEN` on create. Users without membership get `404 WORKSPACE_NOT_FOUND`. A project ID outside the Team gives `404 NOT_FOUND`.
+Use a browser session. Current Team members can list and read projects. Only the Team Owner can create, rename, archive, or restore projects. Send `archive: false` and the current `revision` to restore an archived Team project. A Member who tries a write gets `403 FORBIDDEN`. Users without membership get `404 WORKSPACE_NOT_FOUND`. A project ID outside the Team gives `404 NOT_FOUND`.
 
-Project edits, rate routes, time routes, and repository routes require Personal workspace access.
+### Team financial data (Implemented, v0.4)
+
+Only the Team Owner can list and set project rates, list and read time entries, create and correct time entries, and read the time summary with earnings. These operations use the existing routes. A Member gets `403 FORBIDDEN`. Archived projects permit financial reads. Timer controls and repository routes require Personal workspace access.
 
 ### Team project status overview (Implemented, v0.4)
 
-The active Team project list adds `taskStatusCounts` to each project on the page. It contains the total number of tasks in each status for that project. The keys are `TODO`, `IN_PROGRESS`, and `DONE`. A status with no tasks has a count of zero. The field is absent from archived project lists, Personal project lists, and project detail responses.
+The active Team project list adds `taskStatusCounts` to each project on the page. It contains the number of active tasks in each status for that project. The keys are `TODO`, `IN_PROGRESS`, and `DONE`. A status with no tasks has a count of zero. The field is absent from archived project lists, Personal project lists, and project detail responses.
 
 ## Task routes (Implemented, v0.1 second slice)
 
@@ -131,21 +133,21 @@ Each route starts with `/api/v1/workspaces/{id}/projects/{projectId}/tasks`. In 
 
 ### Team task reads (Implemented, v0.4)
 
-Use a browser session to list and read tasks in an active or archived Team project. Each GET request checks current Team membership. Users without membership get `404 WORKSPACE_NOT_FOUND`. A project or task ID outside the requested Team project gives `404 NOT_FOUND`. Task creation and general edits require Personal workspace access.
+Use a browser session to list and read tasks in an active or archived Team project. Each GET request checks current Team membership. Users without membership get `404 WORKSPACE_NOT_FOUND`. A project or task ID outside the requested Team project gives `404 NOT_FOUND`. Only the Team Owner can create tasks and use the general task update route. Send `archive: true` to archive a task or `archive: false` to restore it. Include the current `revision`. Send an archive change separately from other fields. Archived tasks are visible and have an `archivedAt` timestamp. Restore the project before you change a task in it.
 
 ### Team task assignment (Implemented, v0.4)
 
 Team task list items and details include `assignee`. It contains `userId` and `name`, or is null for an unassigned task. Personal task responses omit this field.
 
-Use `PATCH /api/v1/workspaces/{id}/projects/{projectId}/tasks/{taskId}/assignee` with a Team Owner session. Send `{"userId":"<uuid>"}` to set the assignee. Send `{"userId":null}` to clear the assignee. The result is `200` with the saved `assignee`. A Team Member gets `403 FORBIDDEN`. An archived project or a user without current membership in this Team gives `409 CONFLICT`.
+Use `PATCH /api/v1/workspaces/{id}/projects/{projectId}/tasks/{taskId}/assignee` with a Team Owner session. Send `{"userId":"<uuid>"}` to set the assignee. Send `{"userId":null}` to clear the assignee. The result is `200` with the saved `assignee`. A Team Member gets `403 FORBIDDEN`. An archived project, an archived task, or a user without current membership in this Team gives `409 CONFLICT`.
 
 When a Member leaves or the Owner removes them, the database clears their active assignments. If the Member had an assignment on a Done task, the task keeps the user ID and name in `completedAssignees`. The list keeps one record for each former assignee. A record gives no task permission. If the Member joins again, the app does not restore the assignments.
 
 ### Team task status (Implemented, v0.4)
 
-Use `PATCH /api/v1/workspaces/{id}/projects/{projectId}/tasks/{taskId}/status` with a browser session. Send the task `revision` and a `status` of `TODO`, `IN_PROGRESS`, or `DONE`. The Team Owner and the current assignee can change the status in an active project. The server checks current membership and assignment when it saves the change.
+Use `PATCH /api/v1/workspaces/{id}/projects/{projectId}/tasks/{taskId}/status` with a browser session. Send the task `revision` and a `status` of `TODO`, `IN_PROGRESS`, or `DONE`. The Team Owner and an assigned Member can change the status of an active task in an active project. The server checks current membership and assignment when it saves the change.
 
-The response is `200` with the task. An archived project or a stale revision gives `409 CONFLICT`. A Team member without permission gets `403 FORBIDDEN`.
+The response is `200` with the task. An archived project, an archived task, or a stale revision gives `409 CONFLICT`. A Team member without permission gets `403 FORBIDDEN`.
 
 ### Terminal task reads (Implemented, v0.2)
 
@@ -197,7 +199,7 @@ An exact retry reads the creation receipt with current workspace and task author
 
 ## Manual time entry routes (Implemented, v0.1 third slice)
 
-Each route starts with `/api/v1/workspaces/{id}/projects/{projectId}/time-entries`. Access requires the owner of the Personal workspace to have `OWNER` membership. The owner can read entries in archived projects. Only active projects permit writes.
+Each route starts with `/api/v1/workspaces/{id}/projects/{projectId}/time-entries`. Access requires the actual workspace owner to have `OWNER` membership. The owner can read entries in archived projects. Only active projects permit writes.
 
 | Method  | Path after `time-entries` | Request                                 | Result                         |
 | ------- | ------------------------- | --------------------------------------- | ------------------------------ |
@@ -214,7 +216,7 @@ Each route starts with `/api/v1/workspaces/{id}/projects/{projectId}/time-entrie
 
 ## Project timer route (Implemented, v0.1 fourth slice)
 
-Use `/api/v1/workspaces/{id}/timer`. Only the actual Personal workspace owner with `OWNER` membership has access.
+Use `/api/v1/workspaces/{id}/timer`. Only the actual workspace owner with `OWNER` membership has access.
 
 - `GET` returns the revision, state, project ID and name, running start instant, closed work in seconds, and a database time sample. The idle response has no project or running instant. The paused response has no running instant.
 - `PATCH` requires `action`, `revision`, and `requestKey`. Send `projectId` only with `start`. The available actions are `start`, `pause`, `resume`, and `stop`. The API returns the current state after a successful change or an exact replay of a successful request.
@@ -232,7 +234,7 @@ Use `/api/v1/workspaces/{id}/timer`. Only the actual Personal workspace owner wi
 
 ## Time summary route (Implemented, v0.1 fifth slice)
 
-Use `GET /api/v1/workspaces/{id}/time-summary`. Only the actual Personal workspace owner with `OWNER` membership has access.
+Use `GET /api/v1/workspaces/{id}/time-summary`. Only the actual workspace owner with `OWNER` membership has access.
 
 - Set `date` to select a local date and its Monday through Sunday week. The default is today in the owner's time zone. `timeZoneFallback: true` means that the reader used UTC because the saved time zone is unavailable.
 - The response contains seven daily totals, a week total, project totals for the week and selected date, and entries for the selected date. Each entry has its original start and end and the seconds counted for the selected date. Archived projects appear with `projectArchived: true`. Timer intervals count after the stop operation saves the entries.

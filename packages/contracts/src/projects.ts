@@ -60,7 +60,10 @@ export type CreateProjectInput = z.infer<typeof CreateProjectInput>;
 
 export const UpdateProjectInput = z.union([
   z.strictObject({ revision: ProjectRevision, name: ProjectName }),
-  z.strictObject({ revision: ProjectRevision, archive: z.literal(true) }),
+  z.strictObject({
+    revision: ProjectRevision,
+    archive: z.boolean().describe("Use false to restore an archived Team project."),
+  }),
 ]);
 export type UpdateProjectInput = z.infer<typeof UpdateProjectInput>;
 

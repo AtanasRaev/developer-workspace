@@ -26,6 +26,7 @@ export const TaskListItem = z.object({
   type: TaskType,
   priority: TaskPriority,
   status: TaskStatus,
+  archivedAt: z.iso.datetime().nullable().optional(),
   assignee: TaskAssignee.nullable().optional(),
   completedAssignees: CompletedTaskAssignees.optional(),
 });
@@ -52,16 +53,24 @@ export type CreateTaskInput = z.infer<typeof CreateTaskInput>;
 export const UpdateTaskInput = z
   .strictObject({
     revision: TaskRevision,
+    archive: z.boolean().optional(),
     title: TaskTitle.optional(),
     description: TaskDescription.nullable().optional(),
     type: TaskType.optional(),
     priority: TaskPriority.optional(),
     status: TaskStatus.optional(),
   })
-  .refine(({ title, description, type, priority, status }) =>
-    [title, description, type, priority, status].some((value) => value !== undefined),
-  )
-  .meta({ minProperties: 2, description: "Send the revision and at least one editable field." });
+  .refine(({ archive, title, description, type, priority, status }) => {
+    const hasEdit = [title, description, type, priority, status].some(
+      (value) => value !== undefined,
+    );
+    return archive === undefined ? hasEdit : !hasEdit;
+  })
+  .meta({
+    minProperties: 2,
+    description:
+      "Send the revision and editable fields, or set archive to true or false for a Team task.",
+  });
 export type UpdateTaskInput = z.infer<typeof UpdateTaskInput>;
 
 export const SetTeamTaskAssigneeInput = z.strictObject({ userId: z.uuid().nullable() });

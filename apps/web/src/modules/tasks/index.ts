@@ -23,7 +23,7 @@ import {
   requirePersonalWorkspaceOwner,
   requireWorkspaceMember,
 } from "@/modules/workspaces/authorization";
-import { requireTeamOwner } from "@/modules/workspaces/team-owner";
+import { requireTeamOwner, requireWorkspaceOwner } from "@/modules/workspaces/team-owner";
 
 type TaskScope = { workspaceId: string; projectId: string };
 type TaskKey = TaskScope & { id: string };
@@ -46,17 +46,23 @@ type TaskRow = Prisma.TaskGetPayload<{ select: typeof taskDetailFields }>;
 
 const assigneeFields = { userId: true, user: { select: { name: true } } } as const;
 const assignmentFields = { select: { member: { select: assigneeFields } } } as const;
-const teamAssignmentFields = { assignment: assignmentFields, completedAssignees: true } as const;
+const teamTaskFields = {
+  assignment: assignmentFields,
+  completedAssignees: true,
+  archivedAt: true,
+} as const;
 
 function toAssignee({ userId, user }: { userId: string; user: { name: string } }) {
   return { userId, name: user.name };
 }
 
-function toTeamAssignments({
+function toTeamTaskFields({
   assignment,
   completedAssignees,
-}: Prisma.TaskGetPayload<{ select: typeof teamAssignmentFields }>) {
+  archivedAt,
+}: Prisma.TaskGetPayload<{ select: typeof teamTaskFields }>) {
   return {
+    archivedAt: archivedAt?.toISOString() ?? null,
     assignee: assignment ? toAssignee(assignment.member) : null,
     ...(completedAssignees === null
       ? {}
@@ -165,14 +171,14 @@ export async function listTasks(
       [
         db.task.findMany({
           ...pageQuery,
-          select: { ...taskListFields, ...teamAssignmentFields },
+          select: { ...taskListFields, ...teamTaskFields },
         }),
       ],
       { isolationLevel: "RepeatableRead" },
     );
-    rows = tasks.map(({ assignment, completedAssignees, ...task }) => ({
+    rows = tasks.map(({ assignment, completedAssignees, archivedAt, ...task }) => ({
       ...task,
-      ...toTeamAssignments({ assignment, completedAssignees }),
+      ...toTeamTaskFields({ assignment, completedAssignees, archivedAt }),
     }));
   } else {
     rows = await db.task.findMany({ ...pageQuery, select: taskListFields });
@@ -208,16 +214,16 @@ export async function getTask(
     [
       db.task.findUnique({
         where: key,
-        select: { ...taskDetailFields, ...teamAssignmentFields },
+        select: { ...taskDetailFields, ...teamTaskFields },
       }),
     ],
     { isolationLevel: "RepeatableRead" },
   );
   if (!row) throw new ApiError("NOT_FOUND");
-  const { assignment, completedAssignees, ...fields } = row;
+  const { assignment, completedAssignees, archivedAt, ...fields } = row;
   const task: TaskItem = {
     ...toTaskItem(fields),
-    ...toTeamAssignments({ assignment, completedAssignees }),
+    ...toTeamTaskFields({ assignment, completedAssignees, archivedAt }),
   };
   return { task, project, workspace };
 }
@@ -247,10 +253,9 @@ export async function setTeamTaskAssignee(
     if (!TaskIdParams.shape.projectId.safeParse(projectId).success) throw new ApiError("NOT_FOUND");
     const key = taskKey({ workspaceId, projectId }, taskId);
     const project = await lockProject(db, key);
-    if (!(await db.task.findUnique({ where: key, select: { id: true } }))) {
-      throw new ApiError("NOT_FOUND");
-    }
-    if (project.archivedAt !== null) throw new ApiError("CONFLICT");
+    const task = await db.task.findUnique({ where: key, select: { archivedAt: true } });
+    if (!task) throw new ApiError("NOT_FOUND");
+    if (project.archivedAt !== null || task.archivedAt !== null) throw new ApiError("CONFLICT");
 
     const scope = { workspaceId, projectId, taskId };
     if (userId === null) {
@@ -299,15 +304,17 @@ export async function updateTeamTaskStatus(
     const project = await lockProject(db, key);
     const row = await db.task.findUnique({
       where: key,
-      select: { ...taskDetailFields, ...teamAssignmentFields },
+      select: { ...taskDetailFields, ...teamTaskFields },
     });
     if (!row) throw new ApiError("NOT_FOUND");
-    const { assignment, completedAssignees, ...task } = row;
-    const assignments = toTeamAssignments({ assignment, completedAssignees });
-    if (!(role === "OWNER" && team.ownerId === userId) && assignments.assignee?.userId !== userId) {
+    const { assignment, completedAssignees, archivedAt, ...task } = row;
+    const assignments = toTeamTaskFields({ assignment, completedAssignees, archivedAt });
+    const isOwner = role === "OWNER" && team.ownerId === userId;
+    const isAssignedMember = role === "MEMBER" && assignments.assignee?.userId === userId;
+    if (!isOwner && !isAssignedMember) {
       throw new ApiError("FORBIDDEN");
     }
-    if (project.archivedAt !== null || task.revision !== input.revision) {
+    if (project.archivedAt !== null || archivedAt !== null || task.revision !== input.revision) {
       throw new ApiError("CONFLICT");
     }
     if (task.status === input.status) return { ...toTaskItem(task), ...assignments };
@@ -321,7 +328,9 @@ async function saveTaskChange(
   db: Prisma.TransactionClient,
   key: TaskKey,
   task: TaskRow,
-  change: Partial<Pick<TaskRow, "title" | "description" | "type" | "priority" | "status">>,
+  change: Partial<Pick<TaskRow, "title" | "description" | "type" | "priority" | "status">> & {
+    archivedAt?: Date | null;
+  },
 ) {
   if (task.revision === MAX_TASK_REVISION) throw new ApiError("CONFLICT");
   const [updated] = await db.task.updateManyAndReturn({
@@ -340,16 +349,27 @@ export async function createTask(
   input: CreateTaskInput,
 ): Promise<TaskItem> {
   if (principal.authMethod !== "session") throw new ApiError("FORBIDDEN");
-  const scope = await requireTaskScope(principal, requestedWorkspaceId, projectId);
   try {
     return await getDb().$transaction(async (transaction) => {
+      const { workspaceId, type } = await requireWorkspaceOwner(
+        transaction,
+        principal,
+        requestedWorkspaceId,
+        true,
+      );
+      if (!TaskIdParams.shape.projectId.safeParse(projectId).success)
+        throw new ApiError("NOT_FOUND");
+      const scope = { workspaceId, projectId };
       const project = await lockProject(transaction, scope);
       if (project.archivedAt !== null) throw new ApiError("CONFLICT");
       const row = await transaction.task.create({
         data: { ...input, ...scope, description: input.description || null },
         select: taskDetailFields,
       });
-      return toTaskItem(row);
+      return {
+        ...toTaskItem(row),
+        ...(type === "TEAM" ? { archivedAt: null, assignee: null } : {}),
+      };
     });
   } catch (error) {
     if (isUniqueViolation(error, "Task_workspaceId_projectId_creationKey_key")) {
@@ -367,14 +387,36 @@ export async function updateTask(
   input: UpdateTaskInput,
 ): Promise<TaskItem> {
   if (principal.authMethod !== "session") throw new ApiError("FORBIDDEN");
-  const scope = await requireTaskScope(principal, requestedWorkspaceId, projectId);
-  const key = taskKey(scope, taskId);
   return getDb().$transaction(async (transaction) => {
+    const { workspaceId, type } = await requireWorkspaceOwner(
+      transaction,
+      principal,
+      requestedWorkspaceId,
+      true,
+    );
+    if (!TaskIdParams.shape.projectId.safeParse(projectId).success) throw new ApiError("NOT_FOUND");
+    const scope = { workspaceId, projectId };
+    const key = taskKey(scope, taskId);
     const project = await lockProject(transaction, scope);
-    const task = await findTask(transaction, key);
+    const row = await transaction.task.findUnique({
+      where: key,
+      select: { ...taskDetailFields, ...teamTaskFields },
+    });
+    if (!row) throw new ApiError("NOT_FOUND");
+    const { assignment, completedAssignees, archivedAt, ...task } = row;
     if (project.archivedAt !== null || task.revision !== input.revision) {
       throw new ApiError("CONFLICT");
     }
+    const assignments =
+      type === "TEAM" ? toTeamTaskFields({ assignment, completedAssignees, archivedAt }) : {};
+    if (input.archive !== undefined) {
+      if (type !== "TEAM") throw new ApiError("VALIDATION_ERROR");
+      if (input.archive === (archivedAt !== null)) throw new ApiError("CONFLICT");
+      const changed = input.archive ? new Date() : null;
+      const updated = await saveTaskChange(transaction, key, task, { archivedAt: changed });
+      return { ...toTaskItem(updated), ...assignments, archivedAt: changed?.toISOString() ?? null };
+    }
+    if (archivedAt !== null) throw new ApiError("CONFLICT");
 
     const change = {
       title: input.title ?? task.title,
@@ -390,8 +432,8 @@ export async function updateTask(
       change.priority === task.priority &&
       change.status === task.status
     ) {
-      return toTaskItem(task);
+      return { ...toTaskItem(task), ...assignments };
     }
-    return toTaskItem(await saveTaskChange(transaction, key, task, change));
+    return { ...toTaskItem(await saveTaskChange(transaction, key, task, change)), ...assignments };
   });
 }

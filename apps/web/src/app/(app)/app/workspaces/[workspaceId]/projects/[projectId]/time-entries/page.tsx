@@ -11,7 +11,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { requirePageSession } from "@/lib/page-session";
 import { listCompletedTimerSessions } from "@/modules/github-repositories/completed-sessions";
 import { getMe } from "@/modules/identity/me";
-import { getProject } from "@/modules/projects";
+import { getProjectDetail } from "@/modules/projects";
 import { listTimeEntries } from "@/modules/time-tracking";
 import { getProjectTimer } from "@/modules/time-tracking/timer";
 import { loadProjectPage } from "../../page-data";
@@ -33,13 +33,18 @@ export default async function TimeEntriesPage({ params, searchParams }: TimeEntr
   const sessionQuery = CompletedTimerSessionQuery.safeParse({ cursor: sessionCursor });
   if (!query.success || !sessionQuery.success) notFound();
 
-  const [project, { items, pagination }, me, timer, sessions] = await loadProjectPage(() =>
+  const { project, workspace } = await loadProjectPage(() =>
+    getProjectDetail(principal, workspaceId, projectId),
+  );
+  const personal = workspace.type === "PERSONAL";
+  const [{ items, pagination }, me, timer, sessions] = await loadProjectPage(() =>
     Promise.all([
-      getProject(principal, workspaceId, projectId),
       listTimeEntries(principal, workspaceId, projectId, query.data),
       getMe(principal),
-      getProjectTimer(principal, workspaceId),
-      listCompletedTimerSessions(principal, workspaceId, projectId, sessionQuery.data),
+      personal ? getProjectTimer(principal, workspaceId) : undefined,
+      personal
+        ? listCompletedTimerSessions(principal, workspaceId, projectId, sessionQuery.data)
+        : undefined,
     ]),
   );
   const projectPath = `/app/workspaces/${workspaceId}/projects/${projectId}`;
@@ -59,12 +64,14 @@ export default async function TimeEntriesPage({ params, searchParams }: TimeEntr
         <p className="text-sm wrap-anywhere text-muted-foreground">{project.name}</p>
         <TimeEntryZone timeZone={timeZone} supported={supported} />
       </header>
-      <ProjectTimer
-        workspaceId={workspaceId}
-        projectId={project.id}
-        archived={project.archivedAt !== null}
-        initial={timer}
-      />
+      {timer ? (
+        <ProjectTimer
+          workspaceId={workspaceId}
+          projectId={project.id}
+          archived={project.archivedAt !== null}
+          initial={timer}
+        />
+      ) : null}
       {project.archivedAt ? (
         <p className="text-sm text-muted-foreground">
           This project is archived. Time entries are read-only.
@@ -113,19 +120,21 @@ export default async function TimeEntriesPage({ params, searchParams }: TimeEntr
           ) : null}
         </nav>
       ) : null}
-      <CompletedTimerSessions
-        items={sessions.items}
-        timeZone={timeZone}
-        apiBase={apiBase}
-        pagePath={pagePath}
-        cursors={{
-          entries: query.data.cursor,
-          sessions: sessionQuery.data.cursor,
-          next: sessions.pagination.nextCursor,
-        }}
-        archived={project.archivedAt !== null}
-        connectionRevision={sessions.connectionRevision}
-      />
+      {sessions ? (
+        <CompletedTimerSessions
+          items={sessions.items}
+          timeZone={timeZone}
+          apiBase={apiBase}
+          pagePath={pagePath}
+          cursors={{
+            entries: query.data.cursor,
+            sessions: sessionQuery.data.cursor,
+            next: sessions.pagination.nextCursor,
+          }}
+          archived={project.archivedAt !== null}
+          connectionRevision={sessions.connectionRevision}
+        />
+      ) : null}
     </main>
   );
 }

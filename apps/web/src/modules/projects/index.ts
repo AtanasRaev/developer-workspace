@@ -19,12 +19,8 @@ import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
 import { isUniqueViolation } from "@/lib/prisma-errors";
 import { lockWorkspaceForTimeWrite, timeWriteTransaction } from "@/modules/time-tracking/locks";
-import {
-  type Principal,
-  requirePersonalWorkspaceOwner as requireProjectAccess,
-  requireWorkspaceMember,
-} from "@/modules/workspaces/authorization";
-import { requireTeamOwner } from "@/modules/workspaces/team-owner";
+import { type Principal, requireWorkspaceMember } from "@/modules/workspaces/authorization";
+import { requireTeamOwner, requireWorkspaceOwner } from "@/modules/workspaces/team-owner";
 
 type ProjectDb = Pick<Prisma.TransactionClient, "project" | "projectRate">;
 
@@ -32,23 +28,18 @@ const projectFields = { id: true, name: true, archivedAt: true, revision: true }
 type ProjectRow = Prisma.ProjectGetPayload<{ select: typeof projectFields }>;
 type ProjectKey = { workspaceId: string; id: string };
 
-// Keep the rate permission check separate. Project list and detail results never include rates.
-async function requireRateAccess(principal: Principal, requestedWorkspaceId: string) {
-  return requireProjectAccess(principal, requestedWorkspaceId);
-}
-
 async function requireProjectWorkspace(principal: Principal, requestedWorkspaceId: string) {
   const { workspaceId, role } = await requireWorkspaceMember(principal, requestedWorkspaceId);
   const workspace = await getDb().workspace.findUnique({
     where: { id: workspaceId },
     select: { name: true, ownerId: true, type: true },
   });
-  const canCreate = role === "OWNER" && workspace?.ownerId === principal.userId;
+  const isOwner = role === "OWNER" && workspace?.ownerId === principal.userId;
   if (workspace?.type === "PERSONAL" && role !== "OWNER") throw new ApiError("FORBIDDEN");
-  if (!workspace || (workspace.type === "PERSONAL" && !canCreate)) {
+  if (!workspace || (workspace.type === "PERSONAL" && !isOwner)) {
     throw new ApiError("WORKSPACE_NOT_FOUND");
   }
-  return { workspaceId, type: workspace.type, name: workspace.name, canCreate };
+  return { workspaceId, type: workspace.type, name: workspace.name, role, isOwner };
 }
 
 function teamReadScope(type: "PERSONAL" | "TEAM", userId: string): Prisma.ProjectWhereInput {
@@ -144,6 +135,7 @@ async function addTeamTaskStatusCounts(
     where: {
       workspaceId,
       projectId: { in: [...counts.keys()] },
+      archivedAt: null,
       project: { archivedAt: null, ...teamReadScope("TEAM", userId) },
     },
     _count: { _all: true },
@@ -153,16 +145,6 @@ async function addTeamTaskStatusCounts(
     if (projectCounts) projectCounts[group.status] = group._count._all;
   }
   return projects.map((project) => ({ ...project, taskStatusCounts: counts.get(project.id) }));
-}
-
-export async function getProject(
-  principal: Principal,
-  requestedWorkspaceId: string,
-  projectId: string,
-): Promise<ProjectItem> {
-  const { workspaceId } = await requireProjectAccess(principal, requestedWorkspaceId);
-  const row = await findProject(getDb(), projectKey(workspaceId, projectId));
-  return toProjectItem(row);
 }
 
 export async function getProjectDetail(
@@ -188,36 +170,40 @@ export async function listProjectRates(
   projectId: string,
   query: ListProjectRatesQuery,
 ) {
-  const { workspaceId } = await requireRateAccess(principal, requestedWorkspaceId);
-  const db = getDb();
-  const project = await findProject(db, projectKey(workspaceId, projectId));
-  const scope = { workspaceId, projectId: project.id };
-  const limit = query.limit ?? DEFAULT_PAGE_LIMIT;
-  const cursor = query.cursor === undefined ? undefined : decodeCursor(query.cursor);
-  let before: number | undefined;
-  if (cursor !== undefined) {
-    const row = await db.projectRate.findFirst({
-      where: { ...scope, id: cursor },
-      select: { revision: true },
-    });
-    if (!row) throw invalidCursor();
-    before = row.revision;
-  }
-  const rows = await db.projectRate.findMany({
-    where: {
-      ...scope,
-      revision: { lte: project.revision, ...(before === undefined ? {} : { lt: before }) },
+  return getDb().$transaction(
+    async (db) => {
+      const { workspaceId } = await requireWorkspaceOwner(db, principal, requestedWorkspaceId);
+      const project = await findProject(db, projectKey(workspaceId, projectId));
+      const scope = { workspaceId, projectId: project.id };
+      const limit = query.limit ?? DEFAULT_PAGE_LIMIT;
+      const cursor = query.cursor === undefined ? undefined : decodeCursor(query.cursor);
+      let before: number | undefined;
+      if (cursor !== undefined) {
+        const row = await db.projectRate.findFirst({
+          where: { ...scope, id: cursor },
+          select: { revision: true },
+        });
+        if (!row) throw invalidCursor();
+        before = row.revision;
+      }
+      const rows = await db.projectRate.findMany({
+        where: {
+          ...scope,
+          revision: { lte: project.revision, ...(before === undefined ? {} : { lt: before }) },
+        },
+        orderBy: { revision: "desc" },
+        take: limit + 1,
+        select: { id: true, amount: true, currency: true, effectiveAt: true, revision: true },
+      });
+      return pageResult(rows, limit, (row): ProjectRateItem => ({
+        amount: row.amount.toFixed(4),
+        currency: row.currency,
+        effectiveAt: row.effectiveAt.toISOString(),
+        revision: row.revision,
+      }));
     },
-    orderBy: { revision: "desc" },
-    take: limit + 1,
-    select: { id: true, amount: true, currency: true, effectiveAt: true, revision: true },
-  });
-  return pageResult(rows, limit, (row): ProjectRateItem => ({
-    amount: row.amount.toFixed(4),
-    currency: row.currency,
-    effectiveAt: row.effectiveAt.toISOString(),
-    revision: row.revision,
-  }));
+    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+  );
 }
 
 export async function createProject(
@@ -225,11 +211,11 @@ export async function createProject(
   requestedWorkspaceId: string,
   { creationKey, name }: CreateProjectInput,
 ): Promise<ProjectItem> {
-  const { workspaceId, type, canCreate } = await requireProjectWorkspace(
+  const { workspaceId, type, isOwner } = await requireProjectWorkspace(
     principal,
     requestedWorkspaceId,
   );
-  if (!canCreate) throw new ApiError("FORBIDDEN");
+  if (!isOwner) throw new ApiError("FORBIDDEN");
   try {
     const data = {
       data: { workspaceId, name, creationKey },
@@ -284,19 +270,36 @@ export async function updateProject(
   projectId: string,
   input: UpdateProjectInput,
 ): Promise<ProjectItem> {
-  const { workspaceId } = await requireProjectAccess(principal, requestedWorkspaceId);
   const db = getDb();
-  const key = projectKey(workspaceId, projectId);
-  if ("name" in input) {
-    const project = await editableProject(db, key, input.revision);
-    return toProjectItem(
-      input.name === project.name
-        ? project
-        : await advanceRevision(db, key, input.revision, { name: input.name }),
-    );
-  }
   return db.$transaction(async (transaction) => {
-    await lockWorkspaceForTimeWrite(transaction, workspaceId);
+    const { workspaceId, type } = await requireWorkspaceOwner(
+      transaction,
+      principal,
+      requestedWorkspaceId,
+      true,
+    );
+    const key = projectKey(workspaceId, projectId);
+    if ("name" in input) {
+      const project = await editableProject(transaction, key, input.revision);
+      return toProjectItem(
+        input.name === project.name
+          ? project
+          : await advanceRevision(transaction, key, input.revision, { name: input.name }),
+      );
+    }
+    if (!input.archive) {
+      if (type !== "TEAM") throw new ApiError("VALIDATION_ERROR");
+      if (input.revision === 2147483647) throw new ApiError("CONFLICT");
+      await findProject(transaction, key);
+      const [restored] = await transaction.project.updateManyAndReturn({
+        where: { ...key, revision: input.revision, archivedAt: { not: null } },
+        data: { archivedAt: null, revision: { increment: 1 } },
+        select: projectFields,
+      });
+      if (!restored) throw new ApiError("CONFLICT");
+      return toProjectItem(restored);
+    }
+    if (type === "PERSONAL") await lockWorkspaceForTimeWrite(transaction, workspaceId);
     await editableProject(transaction, key, input.revision);
     const timer = await transaction.projectTimer.findUnique({
       where: { workspaceId, projectId: key.id },
@@ -317,10 +320,15 @@ export async function setProjectRate(
   projectId: string,
   { amount, currency, revision }: SetProjectRateInput,
 ): Promise<ProjectItem> {
-  const { workspaceId } = await requireRateAccess(principal, requestedWorkspaceId);
-  const key = projectKey(workspaceId, projectId);
   const value = new Prisma.Decimal(amount);
   return getDb().$transaction(async (transaction) => {
+    const { workspaceId } = await requireWorkspaceOwner(
+      transaction,
+      principal,
+      requestedWorkspaceId,
+      true,
+    );
+    const key = projectKey(workspaceId, projectId);
     const project = await editableProject(transaction, key, revision);
     // Read the rate as of the validated project revision, even if a concurrent edit commits.
     const current = await transaction.projectRate.findFirst({

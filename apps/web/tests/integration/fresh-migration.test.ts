@@ -605,7 +605,7 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
         client.task.findMany({
           where: { workspaceId },
           orderBy: { id: "asc" },
-          omit: { completedAssignees: true },
+          omit: { completedAssignees: true, archivedAt: true },
         });
       const tasksBefore = preserveTasks ? await readTasks() : [];
       if (preserveTasks) expect(tasksBefore).toHaveLength(2);
@@ -842,6 +842,10 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
       expect(await appliedMigrations(schema)).toEqual(MIGRATIONS);
       expect(await snapshot()).toEqual(before);
       expect(await readTasks()).toEqual(tasksBefore);
+      expect(await client.task.count({ where: { workspaceId, archivedAt: { not: null } } })).toBe(
+        0,
+      );
+
       expect(await readTimeEntries()).toEqual(timeEntriesBefore);
       if (timersBefore) expect(await readTimers()).toEqual(timersBefore);
       if (connection) {

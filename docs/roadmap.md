@@ -18,7 +18,7 @@ Goal: the architecture, the development environment, the tests and the deploymen
 
 Completion criterion: the application is deployed to a development environment, users can authenticate, migrations work, the automated tests run and workspaces are isolated. The definition of done has 12 items. Items 8 to 10 need the external setup. For the owner decision (private repository on GitHub Free), items 8 to 10 are changed: CI green on `main` with a procedural review before merge (no branch protection), a manual deployment behind Vercel Deployment Protection, and two quick manual deploy runs where the second waits. Refer to [docs/deployment.md](deployment.md), "Definition of done, items 8 to 10".
 
-## v0.1 — Personal workspace (Implemented, release pending)
+## v0.1 — Personal workspace (Implemented and owner-accepted, release pending)
 
 The first version for daily use.
 
@@ -31,7 +31,7 @@ The first slice is [Projects and hourly-rate history](projects-slice.md). The se
 - Finances: billable hours and estimated earnings.
 - Manual links to pull requests and repositories.
 
-Completion criterion: the application can replace spreadsheets and other time-tracking tools. Owner acceptance for daily use remains open.
+Completion criterion: the application can replace spreadsheets and other time-tracking tools. The owner accepted v0.1 for daily use.
 
 ## v0.2 — CLI, API tokens and agent skills (Implemented and owner-accepted for local Linux)
 
@@ -71,19 +71,18 @@ Tasks and sessions can attach only pull requests. Attachments for issues, branch
 
 Signed-in users can [create a Team workspace](frontend.md#team-workspace-creation-implemented-v04) from the overview. The owner can open the [Team member roster](frontend.md#team-member-roster-implemented-v04) to see member names and roles, remove Members, and transfer ownership to a Member. The former Owner becomes a Member. Members can leave from the overview. A departure clears active assignments and keeps completed task attribution. Owners can issue and revoke [Team invitations](frontend.md#team-invitations-implemented-v04). Invited users can join as Members from the invitation inbox.
 
-Team Owners can create [shared projects](api.md#team-projects-implemented-v04). Current Team members can list projects and read their details.
+Team Owners can create, edit, archive, and restore [shared projects](api.md#team-projects-implemented-v04). Current Team members can list projects and read their details.
 
-Current Team members can [list and read tasks](api.md#team-task-reads-implemented-v04) in active and archived Team projects.
+Team Owners can create, edit, archive, restore, and [assign tasks](api.md#team-task-assignment-implemented-v04). Current Team members can [list and read tasks](api.md#team-task-reads-implemented-v04) in active and archived Team projects. Members can [change the status](api.md#team-task-status-implemented-v04) of an active task assigned to them in an active project.
 
-The Team Owner can [set or clear the assignee](api.md#team-task-assignment-implemented-v04) for a task in an active project. Team members can see the assignee. The Team Owner and the current assignee can [change the task status](api.md#team-task-status-implemented-v04) in an active project.
+Only Team Owners can read and change Team financial data. They can use the existing rate, time entry, and earnings summary routes.
 
 Current Team members can see [task counts by status](frontend.md#team-project-status-overview-implemented-v04) for each active Team project.
 
 ### Next slices (Planned)
 
-1. Apply Owner and Member permissions to projects, tasks, and financial data.
-2. Let Members choose to share their timer status as **Working** or **Paused**. Share current status only. Keep task details and status history private.
-3. Let Members choose to share online presence with current Team members. Presence expires after five minutes. Keep no presence history.
+1. Let Members choose to share their timer status as **Working** or **Paused**. Share current status only. Keep task details and status history private.
+2. Let Members choose to share online presence with current Team members. Presence expires after five minutes. Keep no presence history.
 
 Team analytics use the existing aggregate task counts.
 

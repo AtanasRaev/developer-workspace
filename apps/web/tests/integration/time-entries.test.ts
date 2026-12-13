@@ -11,6 +11,7 @@ import {
   GET as listTimeEntries,
   POST as createTimeEntry,
 } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/time-entries/route";
+import { GET as getTimeSummary } from "@/app/api/v1/workspaces/[id]/time-summary/route";
 import { encodeCursor } from "@/lib/api/cursor";
 import { getDb, poolConfig } from "@/lib/db";
 import { assertConnectedToTestDatabase } from "../../prisma/db-target-guard";
@@ -266,13 +267,94 @@ describe("manual time entries", () => {
     });
     await expectError(await create(masquerade, project.id, separate), 404, "WORKSPACE_NOT_FOUND");
 
-    const team = { ...owner, workspaceId: await createTeamWorkspace(db, owner.userId) };
+    expect(await db.timeEntry.count()).toBe(2);
+  });
+
+  it("restricts Team time entries and earnings to the current Team Owner", async () => {
+    const personal = await personalOwner();
+    const guest = await personalOwner("member@example.com");
+    const workspaceId = await createTeamWorkspace(db, personal.userId, [
+      { userId: guest.userId, role: "MEMBER" },
+    ]);
+    const owner = { ...personal, workspaceId };
+    const member = { ...guest, workspaceId };
+    const project = await makeProject(owner);
+    const personalProject = await makeProject(personal);
+    const otherTeam = { ...personal, workspaceId: await createTeamWorkspace(db, personal.userId) };
+    const otherProject = await makeProject(otherTeam);
+    const entry = await expectEntry(
+      await entryRequest(createTimeEntry, owner, project.id, {
+        method: "POST",
+        body: JSON.stringify({ ...overnight, creationKey: randomUUID(), billable: true }),
+      }),
+      201,
+    );
+    expect(entry.billable).toBe(true);
+    expect(
+      await expectEntry(
+        await entryRequest(getTimeEntry, owner, project.id, { entryId: entry.id }),
+        200,
+      ),
+    ).toEqual(entry);
+    expect((await entryRequest(listTimeEntries, owner, project.id)).status).toBe(200);
+    expect(
+      (await expectEntry(await update(owner, project.id, entry.id, entry.revision, separate), 200))
+        .revision,
+    ).toBe(1);
+
+    await expectError(await entryRequest(listTimeEntries, member, project.id), 403, "FORBIDDEN");
     await expectError(
-      await create(team, (await makeProject(team)).id, separate),
+      await entryRequest(getTimeEntry, member, project.id, { entryId: entry.id }),
+      403,
+      "FORBIDDEN",
+    );
+    await expectError(await create(member, project.id, adjacent), 403, "FORBIDDEN");
+    await expectError(await update(member, project.id, entry.id, 1, adjacent), 403, "FORBIDDEN");
+    await expectError(
+      await entryRequest(getTimeEntry, otherTeam, otherProject.id, { entryId: entry.id }),
+      404,
+      "NOT_FOUND",
+    );
+    await expectError(
+      await entryRequest(
+        listTimeEntries,
+        { ...guest, workspaceId: personal.workspaceId },
+        personalProject.id,
+      ),
       404,
       "WORKSPACE_NOT_FOUND",
     );
-    expect(await db.timeEntry.count()).toBe(2);
+
+    const summary = (caller: Owner) =>
+      apiRequest(getTimeSummary, `/workspaces/${caller.workspaceId}/time-summary?date=2025-01-03`, {
+        cookie: caller.cookie,
+        params: { id: caller.workspaceId },
+      });
+    const report = await summary(owner);
+    expect(report.status).toBe(200);
+    expect(JSON.stringify(await report.json())).toContain(project.id);
+    await expectError(await summary(member), 403, "FORBIDDEN");
+    await expectError(
+      await summary({ ...guest, workspaceId: personal.workspaceId }),
+      404,
+      "WORKSPACE_NOT_FOUND",
+    );
+
+    const archived = await apiRequest(
+      patchProject,
+      `/workspaces/${workspaceId}/projects/${project.id}`,
+      {
+        method: "PATCH",
+        cookie: owner.cookie,
+        headers: writeHeaders,
+        params: { id: workspaceId, projectId: project.id },
+        body: JSON.stringify({ revision: 0, archive: true }),
+      },
+    );
+    expect(archived.status).toBe(200);
+    expect((await entryRequest(listTimeEntries, owner, project.id)).status).toBe(200);
+    await expectError(await update(owner, project.id, entry.id, 1, adjacent), 409, "CONFLICT");
+    await expectError(await entryRequest(listTimeEntries, member, project.id), 403, "FORBIDDEN");
   });
 
   it("checks the session first and refuses invalid Origin, UTF-8, and interval fields", async () => {

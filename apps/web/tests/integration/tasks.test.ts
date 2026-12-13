@@ -362,8 +362,7 @@ describe("project tasks", () => {
 
     const teamId = await createTeamWorkspace(db, owner.userId);
     const team = { ...owner, workspaceId: teamId };
-    const teamProject = await makeProject(team);
-    await expectError(await create(team, teamProject.id), 404, "WORKSPACE_NOT_FOUND");
+    await expectError(await create(team, project.id), 404, "NOT_FOUND");
 
     const member = await db.workspaceMember.create({
       data: { workspaceId: owner.workspaceId, userId: another.userId, role: "VIEWER" },
@@ -412,7 +411,7 @@ describe("project tasks", () => {
     for (const archivedAt of [null, new Date()]) {
       await db.project.update({ where: { id: project.id }, data: { archivedAt } });
       for (const [caller, writeStatus, writeCode] of [
-        [teamOwner, 404, "WORKSPACE_NOT_FOUND"],
+        [teamOwner, 409, "CONFLICT"],
         [teamGuest, 403, "FORBIDDEN"],
       ] as const) {
         const response = await list(caller);
@@ -425,18 +424,21 @@ describe("project tasks", () => {
             priority: "NORMAL",
             status: "TODO",
             assignee: null,
+            archivedAt: null,
           },
         ]);
         expect(await expectTask(await detail(caller), 200)).toMatchObject({
           id: task.id,
           description: task.description,
         });
-        await expectError(await create(caller, project.id), writeStatus, writeCode);
-        await expectError(
-          await update(caller, project.id, task.id, 0, { status: "DONE" }),
-          writeStatus,
-          writeCode,
-        );
+        if (archivedAt || caller === teamGuest) {
+          await expectError(await create(caller, project.id), writeStatus, writeCode);
+          await expectError(
+            await update(caller, project.id, task.id, 0, { status: "DONE" }),
+            writeStatus,
+            writeCode,
+          );
+        }
       }
     }
 
@@ -502,7 +504,13 @@ describe("project tasks", () => {
             params: { id: team.workspaceId, projectId },
           },
         );
-        await expectError(response, 404, "WORKSPACE_NOT_FOUND");
+        if (route === "completed-timer-sessions") {
+          await expectError(response, 404, "WORKSPACE_NOT_FOUND");
+        } else if (projectId === project.id) {
+          expect(response.status).toBe(200);
+        } else {
+          await expectError(response, 404, "NOT_FOUND");
+        }
       }
     }
     for (const [handler, route] of [
@@ -513,7 +521,11 @@ describe("project tasks", () => {
         cookie: team.cookie,
         params: { id: team.workspaceId },
       });
-      await expectError(response, 404, "WORKSPACE_NOT_FOUND");
+      if (route === "timer") {
+        await expectError(response, 404, "WORKSPACE_NOT_FOUND");
+      } else {
+        expect(response.status).toBe(200);
+      }
     }
   });
 
@@ -736,6 +748,90 @@ async function teamAssignmentFixture() {
     read,
   };
 }
+
+describe("Team task management", () => {
+  it("allows only the Owner to create, edit, archive, and restore Team tasks", async () => {
+    const { owner, personal, member, scope, project, task, assign, read } =
+      await teamAssignmentFixture();
+    const teammate = { ...member, workspaceId: scope.workspaceId };
+    const otherTeam = { ...owner, workspaceId: await createTeamWorkspace(db, owner.userId) };
+    const sibling = await makeProject(otherTeam);
+    await expectError(await create(teammate, project.id), 403, "FORBIDDEN");
+    const created = await expectTask(await create(owner, project.id), 201);
+    expect(created).toMatchObject({ archivedAt: null, assignee: null });
+    await expectError(await assign(member.userId, teammate), 403, "FORBIDDEN");
+    expect((await assign(member.userId)).status).toBe(200);
+
+    for (const patch of [
+      { title: "Denied" },
+      { description: "Denied" },
+      { type: "FEATURE" },
+      { priority: "HIGH" },
+      { status: "DONE" },
+      { archive: true },
+      { archive: false },
+    ]) {
+      await expectError(await update(teammate, project.id, task.id, 0, patch), 403, "FORBIDDEN");
+    }
+    await expectError(
+      await update(otherTeam, sibling.id, task.id, 0, { archive: true }),
+      404,
+      "NOT_FOUND",
+    );
+    await expectError(
+      await update(teammate, project.id, task.id, 0, { status: "DONE", assignee: null }),
+      400,
+      "VALIDATION_ERROR",
+    );
+    const edited = await expectTask(
+      await update(owner, project.id, task.id, 0, { title: "Edited", priority: "HIGH" }),
+      200,
+    );
+    expect(edited).toMatchObject({ title: "Edited", priority: "HIGH", revision: 1 });
+    const archived = await expectTask(
+      await update(owner, project.id, task.id, 1, { archive: true }),
+      200,
+    );
+    expect(archived.archivedAt).toEqual(expect.any(String));
+    expect(await expectTask(await read(teammate), 200)).toEqual(archived);
+    await expectError(await assign(null), 409, "CONFLICT");
+    await expectError(
+      await saveStatus(teammate, project.id, task.id, { revision: 2, status: "DONE" }),
+      409,
+      "CONFLICT",
+    );
+    await expectError(
+      await update(owner, project.id, task.id, 2, { title: "Denied" }),
+      409,
+      "CONFLICT",
+    );
+    await expectError(
+      await update(teammate, project.id, task.id, 2, { archive: false }),
+      403,
+      "FORBIDDEN",
+    );
+    const restored = await expectTask(
+      await update(owner, project.id, task.id, 2, { archive: false }),
+      200,
+    );
+    expect(restored).toMatchObject({
+      archivedAt: null,
+      revision: 3,
+      assignee: { userId: member.userId },
+    });
+    expect(
+      (await saveStatus(teammate, project.id, task.id, { revision: 3, status: "DONE" })).status,
+    ).toBe(200);
+
+    const personalProject = await makeProject(personal);
+    const personalTask = await expectTask(await create(personal, personalProject.id), 201);
+    await expectError(
+      await update(personal, personalProject.id, personalTask.id, 0, { archive: true }),
+      400,
+      "VALIDATION_ERROR",
+    );
+  });
+});
 
 describe("Team task assignment", () => {
   it("allows only the Team Owner to set one current assignee and keeps Personal writes separate", async () => {

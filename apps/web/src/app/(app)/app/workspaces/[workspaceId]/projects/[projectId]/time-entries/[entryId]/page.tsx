@@ -9,7 +9,7 @@ import { TimeEntryDetails, TimeEntryZone } from "@/components/app/time-entries/t
 import { TimeEntryForm } from "@/components/app/time-entries/time-entry-form";
 import { requirePageSession } from "@/lib/page-session";
 import { getMe } from "@/modules/identity/me";
-import { getProject } from "@/modules/projects";
+import { getProjectDetail } from "@/modules/projects";
 import { getTimeEntry } from "@/modules/time-tracking";
 import { loadProjectPage } from "../../../page-data";
 
@@ -27,9 +27,9 @@ export default async function TimeEntryPage({ params, searchParams }: TimeEntryP
     searchParams,
   ]);
   const returnDate = TimeSummaryQuery.shape.date.safeParse(overviewDate).data;
-  const [project, entry, me] = await loadProjectPage(() =>
+  const [{ project }, entry, me] = await loadProjectPage(() =>
     Promise.all([
-      getProject(principal, workspaceId, projectId),
+      getProjectDetail(principal, workspaceId, projectId),
       getTimeEntry(principal, workspaceId, projectId, entryId),
       getMe(principal),
     ]),

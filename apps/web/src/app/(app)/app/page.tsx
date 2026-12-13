@@ -85,6 +85,14 @@ export default async function OverviewPage() {
                     </a>
                     {workspace.role === "OWNER" ? (
                       <a
+                        href={`/app/workspaces/${workspace.id}/time`}
+                        className={buttonVariants({ variant: "outline" })}
+                      >
+                        Time summary
+                      </a>
+                    ) : null}
+                    {workspace.role === "OWNER" ? (
+                      <a
                         href={`/app/workspaces/${workspace.id}/members`}
                         className={buttonVariants({ variant: "outline" })}
                       >

@@ -46,7 +46,7 @@ export default async function TaskListPage({ params, searchParams }: TaskListPag
         <p className="text-sm text-muted-foreground">
           This project is archived. Tasks are read-only.
         </p>
-      ) : workspace.type === "PERSONAL" ? (
+      ) : workspace.isOwner ? (
         <section aria-labelledby="create-task" className="grid gap-3">
           <h2 id="create-task" className="font-semibold">
             New task
@@ -74,6 +74,7 @@ export default async function TaskListPage({ params, searchParams }: TaskListPag
                   <span>{TASK_TYPE_LABELS[task.type]}</span>
                   <span>{TASK_PRIORITY_LABELS[task.priority]}</span>
                   <span>{TASK_STATUS_LABELS[task.status]}</span>
+                  {task.archivedAt ? <span>Archived</span> : null}
                   {workspace.type === "TEAM" ? (
                     <span className="wrap-anywhere">{task.assignee?.name ?? "Unassigned"}</span>
                   ) : null}

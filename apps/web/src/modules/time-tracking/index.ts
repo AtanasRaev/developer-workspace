@@ -14,7 +14,8 @@ import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
 import { isUniqueViolation } from "@/lib/prisma-errors";
 import { correctEntryPrices, saveBillableEntryPrices } from "@/modules/finance/pricing";
-import { type Principal, requirePersonalWorkspaceOwner } from "@/modules/workspaces/authorization";
+import type { Principal } from "@/modules/workspaces/authorization";
+import { requireWorkspaceOwner } from "@/modules/workspaces/team-owner";
 import { lockTimeProject, lockWorkspaceForTimeWrite, timeWriteTransaction } from "./locks";
 
 type ProjectScope = { workspaceId: string; projectId: string };
@@ -37,11 +38,18 @@ const entryReadFields = {
 } as const;
 
 async function requireEntryScope(
+  db: Prisma.TransactionClient,
   principal: Principal,
   requestedWorkspaceId: string,
   projectId: string,
+  lockTeam = false,
 ): Promise<ProjectScope> {
-  const { workspaceId } = await requirePersonalWorkspaceOwner(principal, requestedWorkspaceId);
+  const { workspaceId } = await requireWorkspaceOwner(
+    db,
+    principal,
+    requestedWorkspaceId,
+    lockTeam,
+  );
   if (!TimeEntryIdParams.shape.projectId.safeParse(projectId).success) {
     throw new ApiError("NOT_FOUND");
   }
@@ -127,44 +135,53 @@ export async function listTimeEntries(
   projectId: string,
   query: ListTimeEntriesQuery,
 ) {
-  const scope = await requireEntryScope(principal, requestedWorkspaceId, projectId);
-  const db = getDb();
-  const project = await db.project.findUnique({
-    where: { workspaceId_id: { workspaceId: scope.workspaceId, id: scope.projectId } },
-    select: { id: true },
-  });
-  if (!project) throw new ApiError("NOT_FOUND");
-
-  const limit = query.limit ?? DEFAULT_PAGE_LIMIT;
-  const after = query.cursor === undefined ? undefined : decodeCursor(query.cursor);
-  let boundary: Prisma.TimeEntryWhereInput = {};
-  if (after !== undefined) {
-    const cursor = await db.timeEntry.findUnique({
-      where: { ...scope, id: after },
-      select: { startsAt: true },
-    });
-    if (!cursor) {
-      throw new ApiError("VALIDATION_ERROR", {
-        details: [{ path: ["cursor"], code: "invalid_cursor" }],
+  return getDb().$transaction(
+    async (db) => {
+      const scope = await requireEntryScope(db, principal, requestedWorkspaceId, projectId);
+      const project = await db.project.findUnique({
+        where: { workspaceId_id: { workspaceId: scope.workspaceId, id: scope.projectId } },
+        select: { id: true },
       });
-    }
-    boundary = {
-      OR: [{ startsAt: { lt: cursor.startsAt } }, { startsAt: cursor.startsAt, id: { lt: after } }],
-    };
-  }
+      if (!project) throw new ApiError("NOT_FOUND");
 
-  const rows = await db.timeEntry.findMany({
-    where: { ...scope, ...boundary },
-    orderBy: [{ startsAt: "desc" }, { id: "desc" }],
-    take: limit + 1,
-    select: entryReadFields,
-  });
-  const items = rows.slice(0, limit).map((row) => toEntryItem(row, row._count.priceSegments > 0));
-  const last = items.at(-1);
-  return {
-    items,
-    pagination: { nextCursor: last && rows.length > limit ? encodeCursor(last.id) : null },
-  };
+      const limit = query.limit ?? DEFAULT_PAGE_LIMIT;
+      const after = query.cursor === undefined ? undefined : decodeCursor(query.cursor);
+      let boundary: Prisma.TimeEntryWhereInput = {};
+      if (after !== undefined) {
+        const cursor = await db.timeEntry.findUnique({
+          where: { ...scope, id: after },
+          select: { startsAt: true },
+        });
+        if (!cursor) {
+          throw new ApiError("VALIDATION_ERROR", {
+            details: [{ path: ["cursor"], code: "invalid_cursor" }],
+          });
+        }
+        boundary = {
+          OR: [
+            { startsAt: { lt: cursor.startsAt } },
+            { startsAt: cursor.startsAt, id: { lt: after } },
+          ],
+        };
+      }
+
+      const rows = await db.timeEntry.findMany({
+        where: { ...scope, ...boundary },
+        orderBy: [{ startsAt: "desc" }, { id: "desc" }],
+        take: limit + 1,
+        select: entryReadFields,
+      });
+      const items = rows
+        .slice(0, limit)
+        .map((row) => toEntryItem(row, row._count.priceSegments > 0));
+      const last = items.at(-1);
+      return {
+        items,
+        pagination: { nextCursor: last && rows.length > limit ? encodeCursor(last.id) : null },
+      };
+    },
+    { isolationLevel: "RepeatableRead" },
+  );
 }
 
 export async function getTimeEntry(
@@ -173,9 +190,14 @@ export async function getTimeEntry(
   projectId: string,
   id: string,
 ): Promise<TimeEntryItem> {
-  const scope = await requireEntryScope(principal, requestedWorkspaceId, projectId);
-  const row = await findEntry(getDb(), entryKey(scope, id));
-  return toEntryItem(row, row._count.priceSegments > 0);
+  return getDb().$transaction(
+    async (db) => {
+      const scope = await requireEntryScope(db, principal, requestedWorkspaceId, projectId);
+      const row = await findEntry(db, entryKey(scope, id));
+      return toEntryItem(row, row._count.priceSegments > 0);
+    },
+    { isolationLevel: "RepeatableRead" },
+  );
 }
 
 export async function createTimeEntry(
@@ -184,10 +206,16 @@ export async function createTimeEntry(
   projectId: string,
   input: CreateTimeEntryInput,
 ): Promise<TimeEntryItem> {
-  const scope = await requireEntryScope(principal, requestedWorkspaceId, projectId);
   const interval = intervalFrom(input);
   try {
     return await getDb().$transaction(async (transaction) => {
+      const scope = await requireEntryScope(
+        transaction,
+        principal,
+        requestedWorkspaceId,
+        projectId,
+        true,
+      );
       const project = await lockTimeEntryScope(transaction, scope);
       if (project.archivedAt !== null) throw new ApiError("CONFLICT");
       const creationKey = input.creationKey;
@@ -220,10 +248,16 @@ export async function updateTimeEntry(
   id: string,
   input: UpdateTimeEntryInput,
 ): Promise<TimeEntryItem> {
-  const scope = await requireEntryScope(principal, requestedWorkspaceId, projectId);
-  const key = entryKey(scope, id);
   const interval = intervalFrom(input);
   return getDb().$transaction(async (transaction) => {
+    const scope = await requireEntryScope(
+      transaction,
+      principal,
+      requestedWorkspaceId,
+      projectId,
+      true,
+    );
+    const key = entryKey(scope, id);
     const project = await lockTimeEntryScope(transaction, scope);
     const row = await findEntry(transaction, key);
     if (project.archivedAt !== null || row.revision !== input.revision) {

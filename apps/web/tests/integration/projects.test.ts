@@ -87,7 +87,7 @@ function update(
   owner: Owner,
   projectId: string,
   revision: number,
-  patch: { name: string } | { archive: true },
+  patch: { name: string } | { archive: boolean },
 ) {
   return projectRequest(patchProject, owner, {
     method: "PATCH",
@@ -617,15 +617,69 @@ describe("Team projects", () => {
     await expectError(await list(otherPersonal), 404, "WORKSPACE_NOT_FOUND");
 
     await expectError(
-      await projectRequest(getRates, teamOwner, { projectId: project.id, rates: true }),
-      404,
-      "WORKSPACE_NOT_FOUND",
+      await projectRequest(getRates, teamGuest, { projectId: project.id, rates: true }),
+      403,
+      "FORBIDDEN",
     );
-    await expectError(await rate(teamOwner, project.id, 0, "5", "EUR"), 404, "WORKSPACE_NOT_FOUND");
+    await expectError(await rate(teamGuest, project.id, 0, "5", "EUR"), 403, "FORBIDDEN");
+    for (const patch of [{ name: "Denied" }, { archive: true }, { archive: false }]) {
+      await expectError(await update(teamGuest, project.id, 0, patch), 403, "FORBIDDEN");
+    }
+    const renamed = await expectProject(
+      await update(teamOwner, project.id, 0, { name: "Renamed" }),
+      200,
+    );
+    expect(renamed.name).toBe("Renamed");
+    const priced = await expectProject(
+      await rate(teamOwner, project.id, renamed.revision, "5", "EUR"),
+      200,
+    );
+    const archived = await expectProject(
+      await update(teamOwner, project.id, priced.revision, { archive: true }),
+      200,
+    );
+    expect(archived.archivedAt).not.toBeNull();
     await expectError(
-      await update(teamOwner, project.id, 0, { name: "Denied" }),
+      await rate(teamOwner, project.id, archived.revision, "9", "EUR"),
+      409,
+      "CONFLICT",
+    );
+    const history = await projectRequest(getRates, teamOwner, {
+      projectId: project.id,
+      rates: true,
+    });
+    expect(history.status).toBe(200);
+    expect(await history.json()).toMatchObject({ data: [{ amount: "5.0000", currency: "EUR" }] });
+    await expectError(
+      await update(teamGuest, project.id, archived.revision, { archive: false }),
+      403,
+      "FORBIDDEN",
+    );
+    await expectError(
+      await update(teamOwner, project.id, priced.revision, { archive: false }),
+      409,
+      "CONFLICT",
+    );
+    const restored = await expectProject(
+      await update(teamOwner, project.id, archived.revision, { archive: false }),
+      200,
+    );
+    expect(restored).toMatchObject({ archivedAt: null, revision: archived.revision + 1 });
+    const anotherTeam = { ...teamOwner, workspaceId: await createTeamWorkspace(db, owner.userId) };
+    await expectError(
+      await update(anotherTeam, project.id, restored.revision, { archive: true }),
       404,
-      "WORKSPACE_NOT_FOUND",
+      "NOT_FOUND",
+    );
+    await expectError(
+      await rate(anotherTeam, project.id, restored.revision, "5", "EUR"),
+      404,
+      "NOT_FOUND",
+    );
+    await expectError(
+      await projectRequest(getRates, anotherTeam, { projectId: project.id, rates: true }),
+      404,
+      "NOT_FOUND",
     );
     await db.workspaceMember.update({
       where: { workspaceId_userId: membership },
@@ -636,6 +690,6 @@ describe("Team projects", () => {
     await expectError(await list(teamGuest), 404, "WORKSPACE_NOT_FOUND");
     await expectError(await detail(teamGuest), 404, "WORKSPACE_NOT_FOUND");
     expect(await db.project.count()).toBe(2);
-    expect(await db.projectRate.count()).toBe(0);
+    expect(await db.projectRate.count()).toBe(1);
   });
 });

@@ -1,3 +1,4 @@
+import { ArchiveForm } from "@/components/app/archive-form";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ManualLinksSection } from "@/components/app/manual-links/manual-links-section";
@@ -38,13 +39,15 @@ export default async function TaskPage({ params }: TaskPageProps) {
         )
       : [];
   const assignees =
-    workspace.type === "TEAM" && workspace.canCreate && !project.archivedAt
+    workspace.type === "TEAM" && workspace.isOwner && !project.archivedAt && !task.archivedAt
       ? await loadProjectPage(() => listTeamTaskAssignees(principal, workspaceId))
       : null;
   const canUpdateTeamStatus =
     workspace.type === "TEAM" &&
     !project.archivedAt &&
-    (workspace.canCreate || task.assignee?.userId === principal.userId);
+    !task.archivedAt &&
+    workspace.role === "MEMBER" &&
+    task.assignee?.userId === principal.userId;
   const listPath = `/app/workspaces/${workspaceId}/projects/${projectId}/tasks`;
   const pagePath = `${listPath}/${taskId}`;
   const apiPath = `/api/v1/workspaces/${workspaceId}/projects/${projectId}/tasks/${taskId}`;
@@ -63,6 +66,7 @@ export default async function TaskPage({ params }: TaskPageProps) {
           This project is archived. Tasks are read-only.
         </p>
       ) : null}
+      {task.archivedAt ? <p className="text-sm text-muted-foreground">Archived task</p> : null}
       <dl className="grid grid-cols-3 gap-3 text-sm">
         <div className="min-w-0 wrap-anywhere">
           <dt className="font-semibold">Type</dt>
@@ -133,7 +137,7 @@ export default async function TaskPage({ params }: TaskPageProps) {
           savedUrls={pullRequestLinks.map((link) => link.url)}
         />
       ) : null}
-      {workspace.type === "PERSONAL" && !project.archivedAt ? (
+      {workspace.isOwner && !project.archivedAt && !task.archivedAt ? (
         <section aria-labelledby="edit-task" className="grid gap-3">
           <h2 id="edit-task" className="font-semibold">
             Edit task
@@ -145,6 +149,16 @@ export default async function TaskPage({ params }: TaskPageProps) {
             task={task}
           />
         </section>
+      ) : null}
+      {workspace.type === "TEAM" && workspace.isOwner && !project.archivedAt ? (
+        <ArchiveForm
+          key={task.revision}
+          resource="task"
+          apiPath={apiPath}
+          pagePath={pagePath}
+          revision={task.revision}
+          archived={Boolean(task.archivedAt)}
+        />
       ) : null}
     </main>
   );

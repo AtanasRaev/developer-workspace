@@ -6,7 +6,8 @@ import { Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
 import { emptyEarnings, readEarningsTotals } from "@/modules/finance/summary-totals";
-import { type Principal, requirePersonalWorkspaceOwner } from "@/modules/workspaces/authorization";
+import type { Principal } from "@/modules/workspaces/authorization";
+import { requireWorkspaceOwner } from "@/modules/workspaces/team-owner";
 import { resolveCalendarWeek } from "./calendar-dates";
 import { timeSummarySql, type SummaryQueryRow } from "./summary-query";
 
@@ -125,7 +126,7 @@ export async function getTimeSummary(
   query: TimeSummaryQuery,
 ): Promise<TimeSummary> {
   const db = getDb();
-  const access = await requirePersonalWorkspaceOwner(principal, requestedWorkspaceId, db);
+  const access = await requireWorkspaceOwner(db, principal, requestedWorkspaceId);
   const [preferences] = await db.$queryRaw<{ timeZone: string; databaseNow: Date }[]>`
     SELECT "timezone" AS "timeZone", clock_timestamp() AS "databaseNow"
     FROM "UserPreferences" WHERE "userId" = ${access.userId}::uuid
@@ -141,10 +142,10 @@ export async function getTimeSummary(
     const result = await db.$transaction(
       async (transaction) => {
         await transaction.$executeRaw`SET TRANSACTION READ ONLY`;
-        const { workspaceId, userId } = await requirePersonalWorkspaceOwner(
+        const { workspaceId, userId } = await requireWorkspaceOwner(
+          transaction,
           principal,
           requestedWorkspaceId,
-          transaction,
         );
         const current = await transaction.userPreferences.findUnique({
           where: { userId },

@@ -706,7 +706,7 @@ export function buildOpenApiDocument() {
         },
         post: {
           operationId: "createProject",
-          summary: "Create a project in the signed-in owner's Personal workspace.",
+          summary: "Create a project as the workspace Owner.",
           security: SESSION_SECURITY,
           parameters: [workspaceIdParameter, originParameter],
           requestBody: writeBody("CreateProjectInput"),
@@ -730,7 +730,8 @@ export function buildOpenApiDocument() {
         },
         patch: {
           operationId: "updateProject",
-          summary: "Rename or archive an active project.",
+          summary:
+            "Rename or archive an active project. A Team Owner can also restore an archived project.",
           security: SESSION_SECURITY,
           parameters: [workspaceIdParameter, projectIdParameter, originParameter],
           requestBody: writeBody("UpdateProjectInput"),
@@ -746,7 +747,8 @@ export function buildOpenApiDocument() {
       "/api/v1/workspaces/{id}/projects/{projectId}/rates": {
         get: {
           operationId: "listProjectRates",
-          summary: "List a project's hourly-rate history from newest to oldest.",
+          summary:
+            "List a project's hourly-rate history for the workspace Owner, from newest to oldest.",
           security: SESSION_SECURITY,
           parameters: [workspaceIdParameter, projectIdParameter, ...listParameters],
           responses: {
@@ -756,7 +758,7 @@ export function buildOpenApiDocument() {
         },
         post: {
           operationId: "setProjectRate",
-          summary: "Set an hourly rate for an active project.",
+          summary: "Set an hourly rate for an active project as the workspace Owner.",
           security: SESSION_SECURITY,
           parameters: [workspaceIdParameter, projectIdParameter, originParameter],
           requestBody: writeBody("SetProjectRateInput"),
@@ -804,7 +806,8 @@ export function buildOpenApiDocument() {
         },
         patch: {
           operationId: "updateTask",
-          summary: "Edit a task in an active project.",
+          summary:
+            "Edit a task in an active project. A Team Owner can also archive or restore the task.",
           security: SESSION_SECURITY,
           parameters: [workspaceIdParameter, projectIdParameter, taskIdParameter, originParameter],
           requestBody: writeBody("UpdateTaskInput", TASK_WRITE_MAX_BODY_BYTES),
@@ -1313,7 +1316,7 @@ export function buildOpenApiDocument() {
       "/api/v1/workspaces/{id}/time-summary": {
         get: {
           operationId: "getTimeSummary",
-          summary: "Read a week of saved time for the Personal workspace.",
+          summary: "Read a week of saved time and earnings as the workspace Owner.",
           security: SESSION_SECURITY,
           parameters: [
             workspaceIdParameter,
@@ -1348,7 +1351,7 @@ export function buildOpenApiDocument() {
               "TimeSummaryEnvelope",
             ),
             ...PROJECT_ERRORS,
-            "404": errorResponse("The Personal workspace was not found."),
+            "404": errorResponse("The workspace was not found."),
           },
         },
       },

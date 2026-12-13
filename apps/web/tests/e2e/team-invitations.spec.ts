@@ -56,8 +56,10 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     await page.getByLabel("Project name").fill("Shared project");
     await page.getByRole("button", { name: "Create project" }).press("Enter");
     await expect(page.getByRole("heading", { name: "Shared project" })).toBeVisible();
-    await expect(page.getByLabel("Hourly rate", { exact: true })).toHaveCount(0);
+    await expect(page.getByLabel("Hourly rate", { exact: true })).toBeVisible();
     const detailPath = new URL(page.url()).pathname;
+    const projectApi = detailPath.replace(/^\/app\//, "/api/v1/");
+    const summaryApi = `${projectApi.split("/projects/")[0]}/time-summary`;
     await seedTeamTask(detailPath.split("/").at(-1)!);
     await page.goto("/app");
     await ownerTeam.getByRole("link", { name: "Team members" }).press("Enter");
@@ -101,6 +103,21 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     await expect(guest).toHaveURL(detailPath);
     await expect(guest.getByRole("heading", { name: "Shared project" })).toBeVisible();
     await expect(guest.getByRole("heading", { name: "Rate history" })).toHaveCount(0);
+    await expect(guest.getByRole("link", { name: "Time", exact: true })).toHaveCount(0);
+    await expect(guest.getByRole("button", { name: "Archive project" })).toHaveCount(0);
+    for (const path of [`${projectApi}/rates`, `${projectApi}/time-entries`, summaryApi]) {
+      expect((await guest.request.get(path, { headers: { accept: "text/csv" } })).status()).toBe(
+        403,
+      );
+      expect((await page.request.get(path)).status()).toBe(200);
+    }
+    for (const path of [`${projectApi}/rates/export`, `${summaryApi}/export`]) {
+      for (const caller of [page, guest]) {
+        const response = await caller.request.get(path);
+        expect(response.status()).toBe(404);
+        expect((await response.json()).error.code).toBe("NOT_FOUND");
+      }
+    }
     await guest.getByRole("link", { name: "Tasks", exact: true }).press("Enter");
     const tasksPath = `${detailPath}/tasks`;
     await expect(guest).toHaveURL(tasksPath);
@@ -112,8 +129,11 @@ test("an owner invites, revokes and removes, and only the verified recipient can
 
     await page.goto(tasksPath);
     await page.getByRole("link", { name: "Shared task" }).press("Enter");
-    await page.getByLabel("Change status").selectOption("IN_PROGRESS");
-    await page.getByRole("button", { name: "Save status" }).press("Enter");
+    await page
+      .getByRole("region", { name: "Edit task" })
+      .getByLabel("Status", { exact: true })
+      .selectOption("IN_PROGRESS");
+    await page.getByRole("button", { name: "Save task" }).press("Enter");
     await expect(page.getByRole("definition").filter({ hasText: "In progress" })).toBeVisible();
 
     const assignment = page.getByRole("region", { name: "Assignee" });
@@ -148,6 +168,25 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     await guest.reload();
     await expect(guest.getByLabel("Change status")).toHaveValue("DONE");
     await expectNoHorizontalScroll(guest);
+    await page.goto(taskPath);
+    await page.getByRole("button", { name: "Archive task" }).press("Enter");
+    await expect(page.getByText("Archived task", { exact: true })).toBeVisible();
+    await guest.reload();
+    await expect(guest.getByLabel("Change status")).toHaveCount(0);
+    await page.getByRole("button", { name: "Restore task" }).press("Enter");
+    await expect(page.getByRole("heading", { name: "Edit task" })).toBeVisible();
+    await guest.reload();
+    await expect(guest.getByLabel("Change status")).toHaveValue("DONE");
+
+    await page.goto(detailPath);
+    await page.getByRole("button", { name: "Archive project" }).press("Enter");
+    await expect(page.getByRole("button", { name: "Restore project" })).toBeVisible();
+    await guest.goto(detailPath);
+    await expect(guest.getByText("Archived", { exact: true })).toBeVisible();
+    await expect(guest.getByRole("button", { name: "Restore project" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Restore project" }).press("Enter");
+    await expect(page.getByRole("button", { name: "Archive project" })).toBeVisible();
+
     await guest.goto(listPath);
     await expect(projectRow.getByRole("definition")).toHaveText(["0", "0", "1"]);
     await guest.getByRole("link", { name: "Archived projects" }).press("Enter");
@@ -221,6 +260,8 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     await expect(ownerTeam).toContainText("Your role: Member");
     await guest.reload();
     await expect(team).toContainText("Your role: Owner");
+    expect((await page.request.get(`${projectApi}/rates`)).status()).toBe(403);
+    expect((await guest.request.get(`${projectApi}/rates`)).status()).toBe(200);
     await expect(team.getByRole("button", { name: "Leave Team" })).toHaveCount(0);
     await team.getByRole("link", { name: "Team members" }).press("Enter");
     await expect(guest.getByRole("list", { name: "Team members" })).toContainText(

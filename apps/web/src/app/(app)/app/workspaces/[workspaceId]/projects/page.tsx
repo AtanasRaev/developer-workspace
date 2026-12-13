@@ -59,7 +59,7 @@ export default async function ProjectListPage({ params, searchParams }: ProjectL
           Archived projects
         </Link>
       </nav>
-      {!isArchived && workspace.canCreate ? (
+      {!isArchived && workspace.isOwner ? (
         <CreateProjectForm pagePath={path} workspaceId={workspaceId} />
       ) : null}
       {items.length > 0 ? (

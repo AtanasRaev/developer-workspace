@@ -9,7 +9,7 @@ import { getDb } from "@/lib/db";
 import { apiRequest } from "../setup/api-request";
 import { BASE_URL } from "../setup/auth-request";
 import { resetTestDatabase } from "../setup/reset-db";
-import { createSignedInUser, createTeamWorkspace } from "../setup/users";
+import { createSignedInUser } from "../setup/users";
 
 const db = getDb();
 const editHeaders = { origin: BASE_URL, "content-type": "application/json" };
@@ -94,7 +94,6 @@ describe("Personal workspace Time summary", () => {
   it("allows only the actual Personal workspace owner and validates the date and limit", async () => {
     const owner = await personalOwner();
     const outsider = await personalOwner("UTC", "other@example.com");
-    const teamId = await createTeamWorkspace(db, owner.userId);
     await expectError(
       await summaryResponse({ workspaceId: owner.workspaceId }),
       401,
@@ -102,11 +101,6 @@ describe("Personal workspace Time summary", () => {
     );
     await expectError(
       await summaryResponse({ ...outsider, workspaceId: owner.workspaceId }),
-      404,
-      "WORKSPACE_NOT_FOUND",
-    );
-    await expectError(
-      await summaryResponse({ ...owner, workspaceId: teamId }),
       404,
       "WORKSPACE_NOT_FOUND",
     );

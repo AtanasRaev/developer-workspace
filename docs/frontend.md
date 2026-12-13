@@ -137,11 +137,11 @@ An unexpected error in the page data loading is logged as `page.unhandled_error`
 
 ## Team projects (Implemented, v0.4)
 
-Open **Projects** on the Team card. Select a project to see its name and Team. The Team Owner can use **Create project** on the active projects page. The project detail page opens after creation. Members who lose access to the Team also lose access to its project pages.
+Open **Projects** on the Team card. Select a project to see its name and Team. The Team Owner can use **Create project** on the active projects page. The project detail page opens after creation. The Team Owner can rename, archive, or restore a project on its detail page. The Owner can also open **Time summary** on the Team card and manage project rates and time entries. Members who lose access to the Team also lose access to its project pages.
 
 ## Team task reads (Implemented, v0.4)
 
-Open **Tasks** on a Team project page. Select a task to read its type, priority, status, description, and assignee. Members who lose access to the Team also lose access to its task pages.
+Open **Tasks** on a Team project page. Select a task to read its type, priority, status, description, and assignee. The Team Owner can create, edit, archive, and restore tasks in an active project. Members who lose access to the Team also lose access to its task pages.
 
 ## Team task assignment (Implemented, v0.4)
 
@@ -149,8 +149,8 @@ On a task page in an active project, the Team Owner can select a current Team me
 
 ## Team task status (Implemented, v0.4)
 
-In an active Team project, the Team Owner and the current assignee can open the task, select a status, and select **Save status**.
+In an active Team project, a Member can open an active task assigned to them, select a status, and select **Save status**. The Owner can change the status in **Edit task**.
 
 ## Team project status overview (Implemented, v0.4)
 
-Open **Projects** on the Team card. On **Active projects**, each project shows its task counts for **To do**, **In progress**, and **Done**.
+Open **Projects** on the Team card. On **Active projects**, each project shows its active task counts for **To do**, **In progress**, and **Done**.
