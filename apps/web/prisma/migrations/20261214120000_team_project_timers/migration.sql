@@ -1,7 +1,7 @@
 BEGIN;
 
 -- Keep the Personal tables and their keys compatible with the previous build.
-LOCK TABLE "Workspace", "Project", "WorkspaceMember" IN SHARE ROW EXCLUSIVE MODE;
+LOCK TABLE "Workspace", "Project" IN SHARE ROW EXCLUSIVE MODE;
 
 CREATE TABLE "TeamProjectTimer" (
     "workspaceId" UUID NOT NULL,
@@ -25,8 +25,6 @@ CREATE TABLE "TeamProjectTimer" (
     ),
     CONSTRAINT "TeamProjectTimer_workspaceId_fkey" FOREIGN KEY ("workspaceId")
         REFERENCES "Workspace"("id") ON DELETE CASCADE ON UPDATE CASCADE,
-    CONSTRAINT "TeamProjectTimer_workspaceId_activeUserId_fkey" FOREIGN KEY ("workspaceId", "activeUserId")
-        REFERENCES "WorkspaceMember"("workspaceId", "userId") ON DELETE NO ACTION ON UPDATE NO ACTION,
     CONSTRAINT "TeamProjectTimer_workspaceId_projectId_fkey" FOREIGN KEY ("workspaceId", "projectId")
         REFERENCES "Project"("workspaceId", "id") ON DELETE NO ACTION ON UPDATE CASCADE,
     CONSTRAINT "TeamProjectTimer_workspaceId_userId_projectId_key" UNIQUE ("workspaceId", "userId", "projectId")

@@ -23,9 +23,10 @@ const db = getDb();
 const SCHEMA = `fresh_migration_${randomBytes(6).toString("hex")}`;
 const UPGRADE_SCHEMA = `upgrade_migration_${randomBytes(6).toString("hex")}`;
 const TIMER_LOCK_MIGRATIONS = [
-  "20261204120000_billable_earnings",
-  "20261214120000_team_project_timers",
-].map((migration) => ({ migration, schema: `timer_lock_${randomBytes(6).toString("hex")}` }));
+  { migration: "20261204120000_billable_earnings", ownershipTransfer: false },
+  { migration: "20261214120000_team_project_timers", ownershipTransfer: false },
+  { migration: "20261214121000_team_timer_active_membership", ownershipTransfer: true },
+].map((item) => ({ ...item, schema: `timer_lock_${randomBytes(6).toString("hex")}` }));
 const BASELINE_MIGRATIONS = ["20261130170000_init", "20261130200000_auth"];
 // Compare only the membership columns present in the baseline and upgraded schemas.
 const baselineMembership = {
@@ -1149,9 +1150,9 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
 
 describe("timer migration lock order", () => {
   it.each(TIMER_LOCK_MIGRATIONS)(
-    "allows an in-flight legacy timer writer to finish before $migration changes TimeEntry",
+    "allows an in-flight legacy writer to finish while $migration waits for its lock",
     { timeout: 240_000 },
-    async ({ migration: targetMigration, schema }) => {
+    async ({ migration: targetMigration, ownershipTransfer, schema }) => {
       await assertTestDatabase();
       await db.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`);
       const directory = await mkdtemp(join(tmpdir(), "devws-earnings-migration-"));
@@ -1167,36 +1168,49 @@ describe("timer migration lock order", () => {
         const { rows } = await timer.query<{ name: string }>("SELECT current_database() AS name");
         assertConnectedToTestDatabase(rows[0]?.name ?? "");
         await timer.query("BEGIN");
-        // The old stop path reads the receipt before the first TimeEntry write.
         await timer.query(`SELECT "id" FROM "${schema}"."Workspace" WHERE false FOR NO KEY UPDATE`);
-        await timer.query(`SELECT "requestKey" FROM "${schema}"."ProjectTimerRequest" WHERE false`);
-        await timer.query(`SELECT "id" FROM "${schema}"."Project" WHERE false FOR SHARE`);
+        if (ownershipTransfer) {
+          // A legacy transfer updates the membership roles before it updates the workspace owner.
+          await timer.query(`LOCK TABLE "${schema}"."WorkspaceMember" IN ROW EXCLUSIVE MODE`);
+        } else {
+          // A legacy stop reads its receipt before the first TimeEntry write.
+          await timer.query(
+            `SELECT "requestKey" FROM "${schema}"."ProjectTimerRequest" WHERE false`,
+          );
+          await timer.query(`SELECT "id" FROM "${schema}"."Project" WHERE false FOR SHARE`);
+        }
 
         migration = deployMigrations(schema).then(
           () => null,
           (error: unknown) => error,
         );
-        const timeEntryWasLocked = await vi.waitFor(
+        const blockedTable = ownershipTransfer ? "WorkspaceMember" : "ProjectTimerRequest";
+        const legacyWriteTable = ownershipTransfer ? "Workspace" : "TimeEntry";
+        const blockedMode = ownershipTransfer ? "ShareRowExclusiveLock" : "AccessExclusiveLock";
+        const legacyWriteWasLocked = await vi.waitFor(
           async () => {
             const locks = await db.$queryRaw<{ relation: string; granted: boolean }[]>`
           SELECT c.relname AS relation, l.granted
           FROM pg_locks l
           JOIN pg_class c ON c.oid = l.relation
           JOIN pg_namespace n ON n.oid = c.relnamespace
-          WHERE n.nspname = ${schema} AND l.mode = 'AccessExclusiveLock'
-            AND c.relname IN ('ProjectTimerRequest', 'TimeEntry')
+          WHERE n.nspname = ${schema}
+            AND ((c.relname = ${blockedTable} AND l.mode = ${blockedMode})
+              OR (c.relname = ${legacyWriteTable}
+                AND l.mode IN ('ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock')))
         `;
-            expect(locks).toContainEqual({ relation: "ProjectTimerRequest", granted: false });
-            return locks.some((lock) => lock.relation === "TimeEntry" && lock.granted);
+            expect(locks).toContainEqual({ relation: blockedTable, granted: false });
+            return locks.some((lock) => lock.relation === legacyWriteTable && lock.granted);
           },
           { timeout: 30_000, interval: 50 },
         );
 
-        // Obtain the same relation lock as an old stop's TimeEntry INSERT.
         let timerErrorCode: string | null = null;
         try {
-          await timer.query(`LOCK TABLE "${schema}"."TimeEntry" IN ROW EXCLUSIVE MODE`);
-          await timer.query(`LOCK TABLE "${schema}"."ProjectTimerRequest" IN ROW EXCLUSIVE MODE`);
+          await timer.query(`LOCK TABLE "${schema}"."${legacyWriteTable}" IN ROW EXCLUSIVE MODE`);
+          if (!ownershipTransfer) {
+            await timer.query(`LOCK TABLE "${schema}"."ProjectTimerRequest" IN ROW EXCLUSIVE MODE`);
+          }
           await timer.query("COMMIT");
         } catch (error) {
           timerErrorCode = (error as { code?: string }).code ?? "unknown";
@@ -1204,10 +1218,10 @@ describe("timer migration lock order", () => {
         }
         const migrationError = await migration;
         expect({
-          timeEntryWasLocked,
+          legacyWriteWasLocked,
           timerErrorCode,
           migrationFailed: migrationError !== null,
-        }).toEqual({ timeEntryWasLocked: false, timerErrorCode: null, migrationFailed: false });
+        }).toEqual({ legacyWriteWasLocked: false, timerErrorCode: null, migrationFailed: false });
         expect(await appliedMigrations(schema)).toEqual(MIGRATIONS);
       } finally {
         try {
