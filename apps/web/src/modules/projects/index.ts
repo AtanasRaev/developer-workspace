@@ -20,6 +20,7 @@ import { lockWorkspaceForTimeWrite, timeWriteTransaction } from "@/modules/time-
 import {
   type Principal,
   requirePersonalWorkspaceOwner as requireProjectAccess,
+  requireWorkspaceMember,
 } from "@/modules/workspaces/authorization";
 
 type ProjectDb = Pick<Prisma.TransactionClient, "project" | "projectRate">;
@@ -31,6 +32,24 @@ type ProjectKey = { workspaceId: string; id: string };
 // Keep the rate permission check separate. Project list and detail results never include rates.
 async function requireRateAccess(principal: Principal, requestedWorkspaceId: string) {
   return requireProjectAccess(principal, requestedWorkspaceId);
+}
+
+async function requireProjectWorkspace(principal: Principal, requestedWorkspaceId: string) {
+  const { workspaceId, role } = await requireWorkspaceMember(principal, requestedWorkspaceId);
+  const workspace = await getDb().workspace.findUnique({
+    where: { id: workspaceId },
+    select: { name: true, ownerId: true, type: true },
+  });
+  const canCreate = role === "OWNER" && workspace?.ownerId === principal.userId;
+  if (workspace?.type === "PERSONAL" && role !== "OWNER") throw new ApiError("FORBIDDEN");
+  if (!workspace || (workspace.type === "PERSONAL" && !canCreate)) {
+    throw new ApiError("WORKSPACE_NOT_FOUND");
+  }
+  return { workspaceId, type: workspace.type, name: workspace.name, canCreate };
+}
+
+function teamReadScope(type: "PERSONAL" | "TEAM", userId: string): Prisma.ProjectWhereInput {
+  return type === "TEAM" ? { workspace: { members: { some: { userId } } } } : {};
 }
 
 function projectKey(workspaceId: string, projectId: string): ProjectKey {
@@ -77,10 +96,14 @@ export async function listProjects(
   requestedWorkspaceId: string,
   query: ListProjectsQuery,
 ) {
-  const { workspaceId } = await requireProjectAccess(principal, requestedWorkspaceId);
+  const workspace = await requireProjectWorkspace(principal, requestedWorkspaceId);
   const db = getDb();
   const limit = query.limit ?? DEFAULT_PAGE_LIMIT;
-  const scope = { workspaceId, archivedAt: query.archived ? { not: null } : null };
+  const scope = {
+    workspaceId: workspace.workspaceId,
+    archivedAt: query.archived ? { not: null } : null,
+    ...teamReadScope(workspace.type, principal.userId),
+  };
   const after = query.cursor === undefined ? undefined : decodeCursor(query.cursor);
   if (
     after !== undefined &&
@@ -94,7 +117,7 @@ export async function listProjects(
     take: limit + 1,
     select: projectFields,
   });
-  return pageResult(rows, limit, toProjectItem);
+  return { ...pageResult(rows, limit, toProjectItem), workspace };
 }
 
 export async function getProject(
@@ -105,6 +128,23 @@ export async function getProject(
   const { workspaceId } = await requireProjectAccess(principal, requestedWorkspaceId);
   const row = await findProject(getDb(), projectKey(workspaceId, projectId));
   return toProjectItem(row);
+}
+
+export async function getProjectDetail(
+  principal: Principal,
+  requestedWorkspaceId: string,
+  projectId: string,
+) {
+  const workspace = await requireProjectWorkspace(principal, requestedWorkspaceId);
+  const row = await getDb().project.findFirst({
+    where: {
+      ...projectKey(workspace.workspaceId, projectId),
+      ...teamReadScope(workspace.type, principal.userId),
+    },
+    select: projectFields,
+  });
+  if (!row) throw new ApiError("NOT_FOUND");
+  return { project: toProjectItem(row), workspace };
 }
 
 export async function listProjectRates(
@@ -150,7 +190,8 @@ export async function createProject(
   requestedWorkspaceId: string,
   { creationKey, name }: CreateProjectInput,
 ): Promise<ProjectItem> {
-  const { workspaceId } = await requireProjectAccess(principal, requestedWorkspaceId);
+  const { workspaceId, canCreate } = await requireProjectWorkspace(principal, requestedWorkspaceId);
+  if (!canCreate) throw new ApiError("FORBIDDEN");
   try {
     const row = await getDb().project.create({
       data: { workspaceId, name, creationKey },

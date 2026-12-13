@@ -71,13 +71,23 @@ export default async function OverviewPage() {
                     </nav>
                     <MonthlyDashboard dashboard={dashboard} />
                   </>
-                ) : workspace.type === "TEAM" && workspace.role === "OWNER" ? (
-                  <a
-                    href={`/app/workspaces/${workspace.id}/members`}
-                    className={buttonVariants({ variant: "outline" })}
-                  >
-                    Team members
-                  </a>
+                ) : workspace.type === "TEAM" ? (
+                  <nav aria-label="Team workspace" className="flex flex-wrap gap-2">
+                    <a
+                      href={`/app/workspaces/${workspace.id}/projects`}
+                      className={buttonVariants({ variant: "outline" })}
+                    >
+                      Projects
+                    </a>
+                    {workspace.role === "OWNER" ? (
+                      <a
+                        href={`/app/workspaces/${workspace.id}/members`}
+                        className={buttonVariants({ variant: "outline" })}
+                      >
+                        Team members
+                      </a>
+                    ) : null}
+                  </nav>
                 ) : null}
               </CardContent>
             </Card>

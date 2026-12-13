@@ -233,20 +233,27 @@ describe("Team invitations", () => {
       cookie: guest.cookie,
     });
     expect((await teamRead.json()).data).toMatchObject({ role: "MEMBER", type: "TEAM" });
+    const teamProjects = await apiRequest(projects, `/workspaces/${team}/projects`, {
+      params: { id: team },
+      cookie: guest.cookie,
+    });
+    expect(teamProjects.status).toBe(200);
+    expect((await teamProjects.json()).data).toEqual([]);
+    const personalProjects = await apiRequest(projects, `/workspaces/${personal.id}/projects`, {
+      params: { id: personal.id },
+      cookie: guest.cookie,
+    });
+    expect(personalProjects.status).toBe(404);
     for (const id of [team, personal.id]) {
-      for (const [handler, resource] of [
-        [projects, "projects"],
-        [timeSummary, "time-summary?date=2026-12-01"],
-      ] as const) {
-        expect([403, 404]).toContain(
-          (
-            await apiRequest(handler, `/workspaces/${id}/${resource}`, {
-              params: { id },
-              cookie: guest.cookie,
-            })
-          ).status,
-        );
-      }
+      const summary = await apiRequest(
+        timeSummary,
+        `/workspaces/${id}/time-summary?date=2026-12-01`,
+        {
+          params: { id },
+          cookie: guest.cookie,
+        },
+      );
+      expect([403, 404]).toContain(summary.status);
     }
     await db.workspaceMember.delete({
       where: { workspaceId_userId: { workspaceId: team, userId: guest.userId } },

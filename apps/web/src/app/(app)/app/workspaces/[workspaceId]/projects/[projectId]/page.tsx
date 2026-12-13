@@ -11,7 +11,7 @@ import { requirePageSession } from "@/lib/page-session";
 import { readGitHubRepository } from "@/modules/github-repositories";
 import { getMe } from "@/modules/identity/me";
 import { listRepositoryLinks } from "@/modules/manual-links";
-import { getProject, listProjectRates } from "@/modules/projects";
+import { getProjectDetail, listProjectRates } from "@/modules/projects";
 import { listProjectTerminalTokens } from "@/modules/terminal-tokens";
 import { loadProjectPage } from "../page-data";
 
@@ -39,10 +39,28 @@ function RateAmount({ amount, currency }: Pick<ProjectRateItem, "amount" | "curr
 export default async function ProjectPage({ params, searchParams }: ProjectPageProps) {
   const principal = await requirePageSession();
   const [{ workspaceId, projectId }, { cursor }] = await Promise.all([params, searchParams]);
+  const { project, workspace } = await loadProjectPage(() =>
+    getProjectDetail(principal, workspaceId, projectId),
+  );
+  const listPath = `/app/workspaces/${workspaceId}/projects`;
+  const backPath = project.archivedAt ? `${listPath}?archived=true` : listPath;
+  if (workspace.type === "TEAM") {
+    return (
+      <main className="grid gap-6">
+        <Link href={backPath} className="w-fit text-sm underline underline-offset-4">
+          Back to projects
+        </Link>
+        <header className="grid gap-1">
+          <h1 className="text-2xl font-semibold tracking-tight wrap-anywhere">{project.name}</h1>
+          <p className="text-sm wrap-anywhere text-muted-foreground">{workspace.name}</p>
+          {project.archivedAt ? <p className="text-sm text-muted-foreground">Archived</p> : null}
+        </header>
+      </main>
+    );
+  }
   const query = ListProjectRatesQuery.safeParse({ cursor });
   if (!query.success) notFound();
   const {
-    project,
     rates,
     currentRate,
     preferredCurrency,
@@ -52,7 +70,6 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
   } = await loadProjectPage(async () => {
     // Read the project revision first. If a rate changes during the page load, a write
     // using the earlier revision cannot overwrite that change.
-    const project = await getProject(principal, workspaceId, projectId);
     const [rates, currentRates, me, repositoryLinks, terminalTokens, githubRepository] =
       await Promise.all([
         listProjectRates(principal, workspaceId, projectId, query.data),
@@ -65,7 +82,6 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
         readGitHubRepository(principal, workspaceId, projectId),
       ]);
     return {
-      project,
       rates,
       currentRate: (currentRates ?? rates).items[0],
       preferredCurrency: ProjectCurrency.safeParse(me?.preferences.currency).data,
@@ -75,9 +91,7 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
     };
   });
 
-  const listPath = `/app/workspaces/${workspaceId}/projects`;
   const pagePath = `${listPath}/${projectId}`;
-  const backPath = project.archivedAt ? `${listPath}?archived=true` : listPath;
 
   return (
     <main className="grid gap-6">

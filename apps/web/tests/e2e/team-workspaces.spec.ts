@@ -42,8 +42,7 @@ test("creates a Team from the keyboard, recovers a lost response, and lists it o
     .filter({ hasText: name });
   await expect(team).toContainText("Team workspace");
   await expect(team).toContainText("Your role: Owner");
-  await expect(team.getByRole("link", { name: "Projects" })).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "Projects" })).toBeVisible();
+  await expect(team.getByRole("link", { name: "Projects" })).toBeVisible();
   await expectNoHorizontalScroll(page);
 
   const membersLink = team.getByRole("link", { name: "Team members" });

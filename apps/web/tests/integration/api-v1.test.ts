@@ -262,14 +262,12 @@ describe("POST /api/v1/workspaces", () => {
       (await apiRequest(getWorkspace, `/workspaces/${team.id}`, { cookie: other.cookie, params }))
         .status,
     ).toBe(404);
-    expect(
-      (
-        await apiRequest(listProjects, `/workspaces/${team.id}/projects`, {
-          cookie: owner.cookie,
-          params,
-        })
-      ).status,
-    ).toBe(404);
+    const teamProjects = await apiRequest(listProjects, `/workspaces/${team.id}/projects`, {
+      cookie: owner.cookie,
+      params,
+    });
+    expect(teamProjects.status).toBe(200);
+    expect((await teamProjects.json()).data).toEqual([]);
     expect((await create(other.cookie)).status).toBe(201);
     const ownerList = await apiRequest(listWorkspaces, "/workspaces", { cookie: owner.cookie });
     expect((await ownerList.json()).data).toEqual([

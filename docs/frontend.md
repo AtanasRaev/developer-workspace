@@ -20,7 +20,7 @@ This document describes the web user interface of `apps/web`. The security rules
 
 - On `/app`, enter a name in **Team workspace name**. Select **Create team workspace**. The new Team card shows your role as Owner.
 - If the app does not confirm the change, select **Retry creation**. If it says the request was already saved, select **Reload workspaces**.
-- The Team card shows the name and role. Shared projects are planned. Use the Personal card for your existing projects, time, and earnings.
+- The Team card shows the name, role, and **Projects** link. Use the Personal card for Personal projects, time, and earnings.
 
 ## Team member roster (Implemented, v0.4)
 
@@ -32,7 +32,7 @@ To remove a Member, select **Remove member** on their row. Select **Confirm remo
 
 - On **Team members**, enter the verified email of an existing account and select **Invite member**. Tell the invitee to open **Team invitations** from the overview. The app does not send an invitation email or make a shareable invitation link.
 - The owner can revoke a pending invitation from **Team members**. The invitee can select **Accept invitation** from their own inbox within 7 days.
-- Acceptance adds the Member role to that Team. Team projects and financial data stay behind their existing access checks. A Team role gives no access to another person's Personal workspace.
+- Acceptance adds the Member role to that Team. A Team role gives no access to another person's Personal workspace.
 - To verify your current email, open **Team invitations** and select **Send verification code**. Enter the code from your mailbox and select **Verify email**. The code expires after 15 minutes. A new code replaces the previous code.
 - For local use, leave `EMAIL_VERIFICATION_TRANSPORT` unset. Start [Mailpit](https://mailpit.axllent.org/docs/api-v1/) with its web interface bound to `127.0.0.1:8025`. Leave relay disabled. Give the app `EMAIL_VERIFICATION_MAILPIT_URL=http://127.0.0.1:8025`. Use a loopback app origin and a loopback database. Open the Mailpit inbox to read the code.
 - To use Resend in the `devws-development` Vercel project, verify the sender domain in Resend. Set `EMAIL_VERIFICATION_TRANSPORT=resend` and `EMAIL_VERIFICATION_FROM=verification@auth.example.com` on the Production target. Replace the example with one email address on the verified domain. Set `RESEND_API_KEY` as a Secret with a domain-restricted Sending access key (`re_…`). [Resend verified domains](https://resend.com/docs/dashboard/domains/introduction) · [Resend API keys](https://resend.com/changelog/new-api-key-permissions)
@@ -130,3 +130,7 @@ An unexpected error in the page data loading is logged as `page.unhandled_error`
 | README: E2E tests in v0.0.5                     | The E2E tests stay in v0.0.6, as the plan says. v0.0.5 used a browser check outside the repository.                                                                                                                 |
 | No statement about a return URL                 | There is no return URL. After sign-in, the browser always goes to `/app`. Thus an open redirect is not possible.                                                                                                    |
 | Sliding session on each session check           | Server components read the session without a refresh. `SessionKeepAlive` refreshes the session through `GET /api/v1/me`. The project does not use the Better Auth plugin `nextCookies` (refer to docs/security.md). |
+
+## Team projects (Implemented, v0.4)
+
+Open **Projects** on the Team card. Select a project to see its name and Team. The Team Owner can use **Create project** on the active projects page. The project detail page opens after creation. Members who lose access to the Team also lose access to its project pages.

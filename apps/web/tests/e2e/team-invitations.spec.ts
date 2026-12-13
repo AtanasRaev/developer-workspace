@@ -50,7 +50,15 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     await expect(page).toHaveURL("/app");
     await page.getByLabel("Team workspace name").fill("Invitation practice");
     await page.getByRole("button", { name: "Create team workspace" }).press("Enter");
-    await page.getByRole("link", { name: "Team members" }).press("Enter");
+    const ownerTeam = page.getByRole("listitem").filter({ hasText: "Invitation practice" });
+    await ownerTeam.getByRole("link", { name: "Projects", exact: true }).press("Enter");
+    await page.getByLabel("Project name").fill("Shared project");
+    await page.getByRole("button", { name: "Create project" }).press("Enter");
+    await expect(page.getByRole("heading", { name: "Shared project" })).toBeVisible();
+    await expect(page.getByLabel("Hourly rate", { exact: true })).toHaveCount(0);
+    const detailPath = new URL(page.url()).pathname;
+    await page.goto("/app");
+    await ownerTeam.getByRole("link", { name: "Team members" }).press("Enter");
     await expect(page.getByRole("heading", { name: "Invite a team member" })).toBeVisible();
 
     async function issueInvitation() {
@@ -79,7 +87,14 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     const team = guest.getByRole("listitem").filter({ hasText: "Invitation practice" });
     await expect(team).toContainText("Your role: Member");
     await expect(team.getByRole("link", { name: "Team members" })).toHaveCount(0);
-    await expect(team.getByRole("link", { name: "Projects" })).toHaveCount(0);
+    await team.getByRole("link", { name: "Projects", exact: true }).press("Enter");
+    const listPath = new URL(guest.url()).pathname;
+    await expect(guest.getByRole("button", { name: "Create project" })).toHaveCount(0);
+    await guest.getByRole("link", { name: "Shared project" }).press("Enter");
+    await expect(guest).toHaveURL(detailPath);
+    await expect(guest.getByRole("heading", { name: "Shared project" })).toBeVisible();
+    await expect(guest.getByRole("heading", { name: "Rate history" })).toHaveCount(0);
+    await expectNoHorizontalScroll(guest);
 
     await page.reload();
     await expect(page.getByRole("list", { name: "Team members" })).toContainText(
@@ -112,7 +127,11 @@ test("an owner invites, revokes and removes, and only the verified recipient can
       }),
     ).toHaveCount(0);
 
-    await guest.reload();
+    for (const path of [listPath, detailPath]) {
+      await guest.goto(path);
+      await expect(guest.getByRole("heading", { name: "Page not found" })).toBeVisible();
+    }
+    await guest.goto("/app");
     await expect(guest.getByRole("list", { name: "Workspaces" })).toBeVisible();
     await expect(team).toHaveCount(0);
     await expect(guest.getByRole("link", { name: "Team invitations" })).toBeVisible();

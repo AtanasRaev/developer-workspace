@@ -71,7 +71,9 @@ Tasks and sessions can attach only pull requests. Attachments for issues, branch
 
 Signed-in users can [create a Team workspace](frontend.md#team-workspace-creation-implemented-v04) from the overview. The owner can open the [Team member roster](frontend.md#team-member-roster-implemented-v04) to see member names and roles and remove Members. Owners can issue and revoke [Team invitations](frontend.md#team-invitations-implemented-v04). Invited users can join as Members from the invitation inbox.
 
-Remaining work includes other membership changes, shared projects, assignments, role permissions, work status, live presence (an active work session is different from an online device), and team analytics.
+Team Owners can create [shared projects](api.md#team-projects-implemented-v04). Current Team members can list projects and read their details.
+
+Remaining work includes other membership changes, assignments, role permissions, work status, live presence (an active work session is different from an online device), and team analytics.
 
 Completion criterion: a team can use a shared workspace. Personal projects and financial data without permission stay private.
 

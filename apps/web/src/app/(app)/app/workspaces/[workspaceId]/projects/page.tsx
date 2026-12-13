@@ -22,7 +22,7 @@ export default async function ProjectListPage({ params, searchParams }: ProjectL
   const query = ListProjectsQuery.safeParse({ archived, cursor });
   if (!query.success) notFound();
 
-  const { items, pagination } = await loadProjectPage(() =>
+  const { items, pagination, workspace } = await loadProjectPage(() =>
     listProjects(principal, workspaceId, query.data),
   );
   const isArchived = query.data.archived === true;
@@ -38,6 +38,9 @@ export default async function ProjectListPage({ params, searchParams }: ProjectL
         Back to overview
       </OverviewLink>
       <h1 className="text-2xl font-semibold tracking-tight">Projects</h1>
+      {workspace.type === "TEAM" ? (
+        <p className="text-sm wrap-anywhere text-muted-foreground">{workspace.name}</p>
+      ) : null}
       <nav aria-label="Project lists" className="flex flex-wrap gap-2">
         <Link
           href={path}
@@ -54,7 +57,9 @@ export default async function ProjectListPage({ params, searchParams }: ProjectL
           Archived projects
         </Link>
       </nav>
-      {isArchived ? null : <CreateProjectForm pagePath={path} workspaceId={workspaceId} />}
+      {!isArchived && workspace.canCreate ? (
+        <CreateProjectForm pagePath={path} workspaceId={workspaceId} />
+      ) : null}
       {items.length > 0 ? (
         <ul
           aria-label="Projects"

@@ -1,7 +1,7 @@
 import { ProjectIdParams, ProjectItem, UpdateProjectInput } from "@devws/contracts";
 import { getRouteFallbackHandlers } from "@/lib/api/fallback";
 import { apiHandler } from "@/lib/api/handler";
-import { getProject, updateProject } from "@/modules/projects";
+import { getProjectDetail, updateProject } from "@/modules/projects";
 
 const route = "/api/v1/workspaces/[id]/projects/[projectId]";
 
@@ -11,7 +11,8 @@ export const GET = apiHandler({
   params: ProjectIdParams,
   response: ProjectItem,
   async handle({ principal, params }) {
-    return { data: await getProject(principal, params.id, params.projectId) };
+    const { project } = await getProjectDetail(principal, params.id, params.projectId);
+    return { data: project };
   },
 });
 

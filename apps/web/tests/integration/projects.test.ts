@@ -332,8 +332,6 @@ describe("Personal projects and hourly rates", () => {
     await expectError(await update(another, project.id, 1, { name: "Denied" }), 404, "NOT_FOUND");
     await expectError(await rate(another, project.id, 1, "5", "USD"), 404, "NOT_FOUND");
 
-    const teamId = await createTeamWorkspace(db, owner.userId);
-    await expectError(await create({ ...owner, workspaceId: teamId }), 404, "WORKSPACE_NOT_FOUND");
     await db.workspaceMember.create({
       data: { workspaceId: owner.workspaceId, userId: another.userId, role: "VIEWER" },
     });
@@ -482,6 +480,63 @@ describe("Personal projects and hourly rates", () => {
         },
       }),
     ).rejects.toMatchObject({ code: "P2003" });
+    expect(await db.projectRate.count()).toBe(0);
+  });
+});
+
+describe("Team projects", () => {
+  it("shares only project metadata with current members and lets only the actual owner create", async () => {
+    const owner = await personalOwner();
+    const guest = await personalOwner("guest@example.com");
+    const personal = await expectProject(await create(owner), 201);
+    const workspaceId = await createTeamWorkspace(db, owner.userId);
+    const teamOwner = { ...owner, workspaceId };
+    const teamGuest = { ...guest, workspaceId };
+    const creationKey = randomUUID();
+    const project = await expectProject(
+      await create(teamOwner, "Shared project", creationKey),
+      201,
+    );
+    await expectError(await create(teamOwner, "Retry", creationKey), 409, "CONFLICT");
+    const detail = (user: Owner, projectId = project.id) =>
+      projectRequest(getProject, user, { projectId });
+    const list = (user: Owner) => projectRequest(listProjects, user);
+
+    await expectError(await list(teamGuest), 404, "WORKSPACE_NOT_FOUND");
+    await expectError(await detail(teamGuest), 404, "WORKSPACE_NOT_FOUND");
+    await expectError(await create(teamGuest), 404, "WORKSPACE_NOT_FOUND");
+    const membership = { workspaceId, userId: guest.userId };
+    await db.workspaceMember.create({ data: { ...membership, role: "MEMBER" } });
+    const shared = await list(teamGuest);
+    expect(shared.status).toBe(200);
+    expect(await shared.json()).toMatchObject({ data: [project] });
+    expect(await expectProject(await detail(teamGuest), 200)).toEqual(project);
+    await expectError(await create(teamGuest), 403, "FORBIDDEN");
+    await expectError(await detail(teamGuest, personal.id), 404, "NOT_FOUND");
+    const otherPersonal = { ...guest, workspaceId: owner.workspaceId };
+    await expectError(await detail(otherPersonal, personal.id), 404, "WORKSPACE_NOT_FOUND");
+    await expectError(await list(otherPersonal), 404, "WORKSPACE_NOT_FOUND");
+
+    await expectError(
+      await projectRequest(getRates, teamOwner, { projectId: project.id, rates: true }),
+      404,
+      "WORKSPACE_NOT_FOUND",
+    );
+    await expectError(await rate(teamOwner, project.id, 0, "5", "EUR"), 404, "WORKSPACE_NOT_FOUND");
+    await expectError(
+      await update(teamOwner, project.id, 0, { name: "Denied" }),
+      404,
+      "WORKSPACE_NOT_FOUND",
+    );
+    await db.workspaceMember.update({
+      where: { workspaceId_userId: membership },
+      data: { role: "OWNER" },
+    });
+    await expectError(await create(teamGuest), 403, "FORBIDDEN");
+    await db.workspaceMember.delete({ where: { workspaceId_userId: membership } });
+    await expectError(await list(teamGuest), 404, "WORKSPACE_NOT_FOUND");
+    await expectError(await detail(teamGuest), 404, "WORKSPACE_NOT_FOUND");
+    expect(await db.project.count()).toBe(2);
     expect(await db.projectRate.count()).toBe(0);
   });
 });

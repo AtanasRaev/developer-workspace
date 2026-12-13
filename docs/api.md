@@ -76,7 +76,7 @@ The response contains a page of member user IDs, names, roles, and opaque member
 
 ## Project routes (Implemented, v0.1 first slice)
 
-Each route starts with `/api/v1/workspaces/{id}/projects`. Only the owner of the Personal workspace can use these routes. The owner must have `OWNER` membership. Rate access has a separate check. Project list and detail responses contain no rate data.
+Each route starts with `/api/v1/workspaces/{id}/projects`. These rules apply to the Personal workspace. Only its owner can use these routes. The owner must have `OWNER` membership. Rate access has a separate check. Project list and detail responses contain no rate data.
 
 | Method  | Path after `projects` | Request                                                     | Result                                                                                                          |
 | ------- | --------------------- | ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
@@ -93,6 +93,12 @@ Each route starts with `/api/v1/workspaces/{id}/projects`. Only the owner of the
 - A workspace that does not exist, a workspace in which the user is not a member, or a workspace that is outside the Personal owner scope gives `404 WORKSPACE_NOT_FOUND`. A member without the Owner role gets `403 FORBIDDEN`. A project ID outside the authorized workspace gives `404 NOT_FOUND`.
 - A project starts at revision 0. If a change succeeds, it increases the revision by one. A stale revision and an edit to an archived project give `409 CONFLICT`. Read the current project before another edit. Saving the current name or the current amount and currency at the current revision leaves the revision unchanged.
 - Reusing a creation key in the same workspace gives `409 CONFLICT` and creates no second project. If the result of a create request is unknown, use the same key on retry. Read the list after a conflict.
+
+## Team projects (Implemented, v0.4)
+
+Use the project list, creation, and detail routes with a browser session. Each current Team member can list and read projects in that Team. The response has the same project fields as a Personal project. Only the Team Owner with an `OWNER` membership can create a project. Other members get `403 FORBIDDEN` on create. Users without membership get `404 WORKSPACE_NOT_FOUND`. A project ID outside the Team gives `404 NOT_FOUND`.
+
+Project edits, rate routes, tasks, time, and repository routes require Personal workspace access.
 
 ## Task routes (Implemented, v0.1 second slice)
 
@@ -288,7 +294,7 @@ Thus a caller without a session gets `401` also when the parameters are not vali
 - A workspace ID that is not a UUID, a workspace that does not exist, and a workspace in which the caller is not a member give the same `404 WORKSPACE_NOT_FOUND` body. Only `requestId` is different. Thus a caller cannot find out which workspaces exist.
 - On `/api/v1/workspaces/{id}`, the path schema rejects an ID that is not a UUID with `400 VALIDATION_ERROR` before the membership check.
 - A workspace ID from the client is input. It is not authorization. The queries use the `workspaceId` of the returned `WorkspaceAccess`.
-- The project routes use `requireWorkspaceRole` and check the Personal workspace owner.
+- Project list, detail, and creation check current membership and workspace type. Personal access requires the actual owner with the `OWNER` role. Team creation also requires the actual owner with the `OWNER` role.
 
 ## Pagination (Implemented, v0.0.4)
 
