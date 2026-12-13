@@ -52,7 +52,7 @@ export function TeamPresence({
         if (controller.signal.aborted) return;
         const remaining = snapshotLifetimeMs - (performance.now() - started);
         if (remaining <= 0) throw new Error("Online members are unavailable.");
-        const online = OnlineTeamMembers.parse(data);
+        const online = OnlineTeamMembers.parse(data, { jitless: true });
         window.clearTimeout(snapshotExpiry);
         setMembers(online);
         setUnavailable(false);
