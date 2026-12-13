@@ -5,7 +5,7 @@ import { WorkStatusSharingControl } from "@/components/app/work-status-sharing-c
 import { ApiError } from "@/lib/api/errors";
 import { withPageErrors } from "@/lib/page-errors";
 import { requirePageSession } from "@/lib/page-session";
-import { getWorkStatusSharing } from "@/modules/workspaces/work-status";
+import { getWorkStatusSharing, listSharedWorkStatuses } from "@/modules/workspaces/work-status";
 
 export const metadata: Metadata = { title: "Work status · Developer Workspace" };
 
@@ -16,8 +16,11 @@ export default async function TeamWorkStatusPage({
 }) {
   const principal = await requirePageSession();
   const { workspaceId } = await params;
-  const team = await withPageErrors(() =>
-    getWorkStatusSharing(principal, workspaceId).catch((error: unknown) => {
+  const [team, statuses] = await withPageErrors(() =>
+    Promise.all([
+      getWorkStatusSharing(principal, workspaceId),
+      listSharedWorkStatuses(principal, workspaceId),
+    ]).catch((error: unknown) => {
       if (error instanceof ApiError && error.code === "WORKSPACE_NOT_FOUND") notFound();
       throw error;
     }),
@@ -37,6 +40,22 @@ export default async function TeamWorkStatusPage({
         enabled={team.shareWorkStatus}
         membershipVersion={team.membershipVersion}
       />
+      <section aria-labelledby="shared-work-status" className="grid gap-2">
+        <h2 id="shared-work-status" className="font-semibold">
+          Shared work status
+        </h2>
+        {statuses.length ? (
+          <ul className="grid gap-1">
+            {statuses.map(({ userId, name, state }) => (
+              <li key={userId} className="wrap-anywhere">
+                {name} · {state}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-sm text-muted-foreground">No shared work status.</p>
+        )}
+      </section>
     </main>
   );
 }

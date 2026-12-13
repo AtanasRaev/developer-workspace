@@ -1,6 +1,6 @@
 "use client";
 
-import type { TimerSnapshot, UpdateTimerInput } from "@devws/contracts";
+import type { TeamTimerSnapshot, TimerSnapshot, UpdateTimerInput } from "@devws/contracts";
 import { ProjectId } from "@devws/contracts/project-values";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -25,7 +25,7 @@ interface TimerIssue {
   message: string;
 }
 
-function readSnapshot(body: unknown): TimerSnapshot {
+function readSnapshot(body: unknown, team: boolean): TimerSnapshot | TeamTimerSnapshot {
   // Validate the response without loading an object schema that probes for eval.
   if (typeof body !== "object" || body === null || !("data" in body)) {
     throw new Error("Missing timer data.");
@@ -34,10 +34,24 @@ function readSnapshot(body: unknown): TimerSnapshot {
   if (typeof data !== "object" || data === null) throw new Error("Missing timer data.");
   const { revision, state, projectId, projectName, runningSince, recordedSeconds, serverNow } =
     data as Partial<Record<keyof TimerSnapshot, unknown>>;
+  if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) {
+    throw new Error("Invalid timer revision.");
+  }
+  if (team) {
+    if (state === "idle" && projectId === null && projectName === null) {
+      return { revision, state, projectId, projectName };
+    }
+    const project = ProjectId.safeParse(projectId);
+    if (
+      (state === "running" || state === "paused") &&
+      project.success &&
+      typeof projectName === "string"
+    ) {
+      return { revision, state, projectId: project.data, projectName };
+    }
+    throw new Error("Invalid timer state.");
+  }
   if (
-    typeof revision !== "number" ||
-    !Number.isSafeInteger(revision) ||
-    revision < 0 ||
     typeof recordedSeconds !== "number" ||
     !Number.isSafeInteger(recordedSeconds) ||
     recordedSeconds < 0 ||
@@ -71,6 +85,10 @@ function readSnapshot(body: unknown): TimerSnapshot {
   throw new Error("Invalid timer state.");
 }
 
+function hasElapsed(snapshot: TimerSnapshot | TeamTimerSnapshot): snapshot is TimerSnapshot {
+  return "serverNow" in snapshot;
+}
+
 function Elapsed({ snapshot }: { snapshot: TimerSnapshot }) {
   const [elapsedMs, setElapsedMs] = useState(0);
   const { runningSince } = snapshot;
@@ -91,22 +109,26 @@ export function ProjectTimer({
   projectId,
   archived,
   initial,
+  team = false,
+  canBill = true,
 }: {
   workspaceId: string;
   projectId: string;
   archived: boolean;
-  initial: TimerSnapshot;
+  initial: TimerSnapshot | TeamTimerSnapshot;
+  team?: boolean;
+  canBill?: boolean;
 }) {
   const router = useRouter();
   const busy = useRef(false);
-  const [local, setLocal] = useState<TimerSnapshot>();
+  const [local, setLocal] = useState<TimerSnapshot | TeamTimerSnapshot>();
   const [pending, setPending] = useState(false);
   const [retry, setRetry] = useState<UpdateTimerInput>();
   const [needsReload, setNeedsReload] = useState(false);
   const [issue, setIssue] = useState<TimerIssue | null>(null);
   const [billableRevision, setBillableRevision] = useState<number>();
   const snapshot = local && local.revision >= initial.revision ? local : initial;
-  const billable = billableRevision === snapshot.revision;
+  const billable = canBill && billableRevision === snapshot.revision;
   const active = snapshot.state !== "idle";
   const otherProject = active && snapshot.projectId !== projectId;
   const projectsPath = `/app/workspaces/${workspaceId}/projects`;
@@ -119,7 +141,7 @@ export function ProjectTimer({
       return;
     }
     if (!response.ok) throw new Error("Timer read failed.");
-    setLocal(readSnapshot(await response.json()));
+    setLocal(readSnapshot(await response.json(), team));
     setBillableRevision(undefined);
     setNeedsReload(false);
     router.refresh();
@@ -144,7 +166,7 @@ export function ProjectTimer({
         body: JSON.stringify(input),
       });
       if (response.ok) {
-        const updated = readSnapshot(await response.json());
+        const updated = readSnapshot(await response.json(), team);
         setLocal(updated);
         setRetry(undefined);
         const sameTimer =
@@ -227,7 +249,7 @@ export function ProjectTimer({
         <div className="grid gap-1">
           {otherProject ? (
             <Link
-              href={`${projectsPath}/${snapshot.projectId}/time-entries`}
+              href={`${projectsPath}/${snapshot.projectId}${team ? "" : "/time-entries"}`}
               className="w-fit max-w-full text-sm wrap-anywhere underline underline-offset-4"
             >
               {snapshot.projectName}
@@ -240,7 +262,9 @@ export function ProjectTimer({
               Stop this timer before you start another.
             </p>
           ) : null}
-          <Elapsed key={`${snapshot.revision}-${snapshot.serverNow}`} snapshot={snapshot} />
+          {hasElapsed(snapshot) ? (
+            <Elapsed key={`${snapshot.revision}-${snapshot.serverNow}`} snapshot={snapshot} />
+          ) : null}
         </div>
       ) : null}
       <MutationFeedback
@@ -249,7 +273,7 @@ export function ProjectTimer({
         onReload={() => void execute()}
         pending={pending}
       />
-      {active ? (
+      {active && canBill ? (
         <div className="grid gap-1">
           <BillableCheckbox
             checked={retry?.action === "stop" ? retry.billable === true : billable}

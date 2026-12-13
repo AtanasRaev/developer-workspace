@@ -165,15 +165,11 @@ describe("timer requests", () => {
       404,
       "WORKSPACE_NOT_FOUND",
     );
-    await expectError(
-      await timerRequest({ ...owner, workspaceId: teamId }),
-      404,
-      "WORKSPACE_NOT_FOUND",
-    );
+    expect((await timerRequest({ ...owner, workspaceId: teamId })).status).toBe(200);
     await expectError(
       await updateTimer({ ...owner, workspaceId: teamId }, payload),
       404,
-      "WORKSPACE_NOT_FOUND",
+      "NOT_FOUND",
     );
 
     await db.workspaceMember.create({

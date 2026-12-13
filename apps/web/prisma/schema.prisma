@@ -126,6 +126,7 @@ model Workspace {
   teamInvitations         TeamInvitation[]
   projects                Project[]
   projectTimer            ProjectTimer?
+  teamProjectTimers       TeamProjectTimer[]
   timerRequests           ProjectTimerRequest[]
   githubWebhookBindings   GitHubWebhookBinding[]
   githubWebhookDeliveries GitHubWebhookDelivery[]
@@ -149,6 +150,7 @@ model Project {
   tasks                   Task[]
   timeEntries             TimeEntry[]
   timers                  ProjectTimer[]
+  teamTimers              TeamProjectTimer[]
   repositoryLinks         ProjectRepositoryLink[]
   githubRepository        ProjectGitHubRepository?
   terminalTokens          ProjectTerminalToken[]
@@ -358,11 +360,13 @@ model TimeEntry {
 
   project       Project                 @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade)
   priceSegments TimeEntryPriceSegment[]
+  timerUserId   String?                 @db.Uuid
 
   @@unique([workspaceId, id])
   @@unique([workspaceId, projectId, creationKey])
   @@index([workspaceId, projectId, startsAt, id])
   @@index([workspaceId, endsAt])
+  @@index([workspaceId, timerUserId, endsAt])
 }
 
 /// One saved rate, or an explicit missing rate, for part of a completed entry.
@@ -408,6 +412,39 @@ model ProjectTimerSegment {
   @@index([workspaceId, projectId])
 }
 
+/// One Team timer state per user. Keep the revision across membership changes.
+model TeamProjectTimer {
+  workspaceId      String    @db.Uuid
+  userId           String    @db.Uuid
+  activeUserId     String?   @default(dbgenerated()) @db.Uuid
+  projectId        String?   @db.Uuid
+  revision         Int
+  runningSince     DateTime? @db.Timestamptz(3)
+  lastTransitionAt DateTime? @db.Timestamptz(3)
+
+  workspace    Workspace                 @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  project      Project?                  @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: NoAction)
+  segments     TeamProjectTimerSegment[]
+  activeMember WorkspaceMember?          @relation(fields: [workspaceId, activeUserId], references: [workspaceId, userId], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([workspaceId, userId])
+  @@unique([workspaceId, userId, projectId])
+  @@index([workspaceId, projectId])
+  @@index([workspaceId, activeUserId])
+}
+
+model TeamProjectTimerSegment {
+  workspaceId String   @db.Uuid
+  userId      String   @db.Uuid
+  projectId   String   @db.Uuid
+  startsAt    DateTime @db.Timestamptz(3)
+  endsAt      DateTime @db.Timestamptz(3)
+
+  timer TeamProjectTimer @relation(fields: [workspaceId, userId, projectId], references: [workspaceId, userId, projectId], onDelete: Cascade, onUpdate: Restrict)
+
+  @@id([workspaceId, userId, startsAt])
+}
+
 /// The input of a successful transition. This record identifies retries.
 model ProjectTimerRequest {
   workspaceId       String   @db.Uuid
@@ -419,12 +456,16 @@ model ProjectTimerRequest {
   gitCheckoutState  String?  @db.VarChar(8)
   gitBranch         String?  @db.VarChar(200)
   terminalProjectId String?  @db.Uuid
+  timerUserId       String?  @db.Uuid
+  memberRequestKey  String?  @db.Uuid
 
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
   completedTimerSession CompletedTimerSession?
 
   @@id([workspaceId, requestKey])
+  @@unique([workspaceId, timerUserId, memberRequestKey], map: "ProjectTimerRequest_member_key")
+  @@index([workspaceId, timerUserId, action, inputRevision], map: "ProjectTimerRequest_member_transition_idx")
   @@index([workspaceId, action, inputRevision], map: "ProjectTimerRequest_scope_transition_idx")
 }
 
@@ -473,9 +514,10 @@ model WorkspaceMember {
   createdAt         DateTime      @default(now()) @db.Timestamptz(3)
   updatedAt         DateTime      @updatedAt @db.Timestamptz(3)
 
-  workspace   Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  user        User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
-  assignments TeamTaskAssignment[]
+  workspace    Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user         User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  assignments  TeamTaskAssignment[]
+  activeTimers TeamProjectTimer[]
 
   @@id([workspaceId, userId])
   @@index([userId])

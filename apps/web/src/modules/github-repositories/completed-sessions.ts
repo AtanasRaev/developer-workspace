@@ -13,6 +13,7 @@ import { decodeCursor, encodeCursor } from "@/lib/api/cursor";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
 import { requirePersonalWorkspaceOwner, type Principal } from "@/modules/workspaces/authorization";
+import { requireWorkspaceOwner } from "@/modules/workspaces/team-owner";
 import { requireGitHubPullRequestConnection } from ".";
 import { getGitHubPilot, verifyGitHubPullRequest, verifyGitHubRepository } from "./provider";
 
@@ -57,7 +58,10 @@ export function listCompletedTimerSessions(
 ) {
   return getDb().$transaction(
     async (db) => {
-      const scope = await authorize(db, principal, workspaceId, projectId);
+      if (principal.authMethod !== "session") throw new ApiError("UNAUTHENTICATED");
+      const owner = await requireWorkspaceOwner(db, principal, workspaceId);
+      if (!ProjectIdParams.shape.projectId.safeParse(projectId)) throw new ApiError("NOT_FOUND");
+      const scope = { workspaceId: owner.workspaceId, projectId };
       const project = await db.project.findUnique({
         where: { workspaceId_id: { workspaceId: scope.workspaceId, id: projectId } },
         select: { archivedAt: true, githubRepository: true },
@@ -84,7 +88,7 @@ export function listCompletedTimerSessions(
         };
       }
 
-      const slot = project.githubRepository;
+      const slot = owner.type === "PERSONAL" ? project.githubRepository : null;
       const available = hasVerifiedConnection(slot, getGitHubPilot(scope.workspaceId));
       const rows = await db.completedTimerSession.findMany({
         where: { ...scope, ...boundary },

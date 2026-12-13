@@ -83,10 +83,13 @@ Current Team members can see [task counts by status](frontend.md#team-project-st
 
 Each Team member can [set their own sharing preference](frontend.md#work-status-sharing-preference-implemented-v04) for each Team. Sharing is off by default. When a member leaves a Team, the app removes their preference. If they join again, sharing starts off.
 
-### Next slices (Planned)
+### Team project timers (Implemented)
 
-1. Add per-member timers in Team projects. When a member stops a timer, the app saves time entries. Only Team Owners can see Team time and financial data. Current Team members can see **Working** or **Paused** for a member who enabled sharing and has an active project timer in that Team. If the member has no active timer in that Team, the app shows no status. Personal timers stay private. Shared status contains no task or project details, timer duration, financial data, or status history.
-2. Let Members choose to share online presence with current Team members. Presence expires after five minutes. Keep no presence history.
+Each Team member can [run one timer in the Team](frontend.md#team-project-timers-implemented-v04). Team members can work at the same time. The app saves time entries when a member stops a timer. Only the Team Owner can read Team time and financial data. Current Team members can see **Working** or **Paused** for a member who enabled sharing and has an unfinished Team timer.
+
+### Online presence (Planned)
+
+Let Members choose to share online presence with current Team members. Presence expires after five minutes. Keep no presence history.
 
 Team analytics use the existing aggregate task counts.
 

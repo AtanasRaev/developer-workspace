@@ -284,6 +284,14 @@ Enums: `WorkspaceType` (`PERSONAL`, `TEAM`), `WorkspaceRole` (`OWNER`, `ADMIN`, 
 
 The migration adds `WorkspaceMember.shareWorkStatus` with a default of `false`. Existing and new memberships start with sharing off. Membership deletion removes the preference. The migration uses the existing runtime permissions on `WorkspaceMember`.
 
+### Team project timers (Implemented, v0.4)
+
+- `TeamProjectTimer` keeps one state and revision for each user in a Team. `TeamProjectTimerSegment` keeps the closed intervals of an unfinished timer.
+- Timer transitions, project archives, and membership changes take the Team workspace lock first. An archive fails if any member has an unfinished timer in that project. An unfinished timer references the current membership. Before the app deletes a membership, it closes the timer and saves worked intervals as non-billable time in the same transaction.
+- A stop saves `TimeEntry` rows, the completed timer session, and its receipt in one transaction. Entries from Team timers keep the user ID. Overlap checks compare entries and timers for the same user. Manual entries have no timer user ID and use the manual overlap checks.
+- Team receipts keep a separate member request key. The receipt link in a completed session uses the internal request key. Personal timer records and receipts use their existing keys.
+- The migration grants `SELECT, INSERT, UPDATE` on `TeamProjectTimer` and `SELECT, INSERT, DELETE` on `TeamProjectTimerSegment` to an existing `devws_app_runtime` role. New role setup includes the same grants.
+
 ## Conventions
 
 | Data                                        | Representation                                                                                                                            | Status                         |

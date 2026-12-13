@@ -220,13 +220,21 @@ Each route starts with `/api/v1/workspaces/{id}/projects/{projectId}/time-entrie
 
 ## Project timer route (Implemented, v0.1 fourth slice)
 
-Use `/api/v1/workspaces/{id}/timer`. Only the actual workspace owner with `OWNER` membership has access.
+Use `/api/v1/workspaces/{id}/timer`. In a Personal workspace, access requires the actual owner with `OWNER` membership.
 
 - `GET` returns the revision, state, project ID and name, running start instant, closed work in seconds, and a database time sample. The idle response has no project or running instant. The paused response has no running instant.
 - `PATCH` requires `action`, `revision`, and `requestKey`. Send `projectId` only with `start`. The available actions are `start`, `pause`, `resume`, and `stop`. The API returns the current state after a successful change or an exact replay of a successful request.
 - Send the same body if the first response is lost. For a new change, send a new request key and the last read revision. After a conflict, read the current state. The API returns `409 CONFLICT` for stale revisions, illegal transitions, request key reuse with different input, overlaps, archived projects, or a clock that moved back during an unfinished timer.
 - Manual creation and correction return detail code `timer_overlap` when an unfinished timer reserves the interval. An archive request returns `timer_unfinished` if that project has an unfinished timer.
 - A stop can include `billable`. The default is false. Use the same billing choice when you retry the same request key. (Implemented, v0.1 sixth slice)
+
+### Team timer access (Implemented, v0.4)
+
+- Use the same timer route with a session cookie. Each current Team member can read and change their own timer in that Team.
+- The response contains the revision, state, project ID, and project name for the caller's timer. It contains no timestamps or duration.
+- The app scopes the revision and request key to the workspace and caller. A retry of a successful request returns the caller's current state.
+- Only a Team Owner can set `billable: true` when they stop their own timer. Team time, completed timer sessions, rates, and earnings require Team ownership.
+- Use `GET /api/v1/workspaces/{id}/work-status/shared` to read current shared work status. Each item contains the member's ID, name, and **Working** or **Paused** state. The route requires current Team membership. It includes a member only if sharing is on and their Team timer is unfinished.
 
 ### Terminal timer access (Implemented, v0.2)
 

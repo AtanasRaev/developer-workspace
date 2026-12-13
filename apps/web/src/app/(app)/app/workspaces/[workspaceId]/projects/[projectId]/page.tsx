@@ -6,6 +6,7 @@ import { ManualLinksSection } from "@/components/app/manual-links/manual-links-s
 import { ArchiveForm } from "@/components/app/archive-form";
 import { EditProjectForms } from "@/components/app/projects/edit-project-forms";
 import { GitHubRepository } from "@/components/app/projects/github-repository";
+import { ProjectTimer } from "@/components/app/time-entries/project-timer";
 import { TerminalTokens } from "@/components/app/projects/terminal-tokens";
 import { buttonVariants } from "@/components/ui/button";
 import { requirePageSession } from "@/lib/page-session";
@@ -13,6 +14,7 @@ import { readGitHubRepository } from "@/modules/github-repositories";
 import { getMe } from "@/modules/identity/me";
 import { listRepositoryLinks } from "@/modules/manual-links";
 import { getProjectDetail, listProjectRates } from "@/modules/projects";
+import { getProjectTimer } from "@/modules/time-tracking/timer";
 import { listProjectTerminalTokens } from "@/modules/terminal-tokens";
 import { loadProjectPage } from "../page-data";
 
@@ -49,6 +51,10 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
   if (!query.success && workspace.isOwner) notFound();
   const personal = workspace.type === "PERSONAL";
   const pagePath = `${listPath}/${projectId}`;
+  const timer =
+    !personal && project.archivedAt === null
+      ? await loadProjectPage(() => getProjectTimer(principal, workspaceId))
+      : undefined;
   const {
     rates,
     currentRate,
@@ -108,6 +114,16 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
           </Link>
         ) : null}
       </nav>
+      {timer ? (
+        <ProjectTimer
+          workspaceId={workspaceId}
+          projectId={project.id}
+          archived={false}
+          initial={timer}
+          team
+          canBill={workspace.isOwner}
+        />
+      ) : null}
       {repositoryLinks && githubRepository && terminalTokens ? (
         <>
           <ManualLinksSection

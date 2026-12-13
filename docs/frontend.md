@@ -34,7 +34,7 @@ To leave a Team, select **Leave Team** on its overview card. Select **Confirm le
 
 ## Work status sharing preference (Implemented, v0.4)
 
-Open **Work status** on a Team card. Select **Turn on sharing** or **Turn off sharing** for your membership in that Team. The app saves the preference. Shared status will be available with Team project timers.
+Open **Work status** on a Team card. Select **Turn on sharing** or **Turn off sharing** for your membership in that Team. The app saves the preference. **Shared work status** shows **Working** or **Paused** for each member who shares their status and has an unfinished timer in the Team.
 
 ## Team invitations (Implemented, v0.4)
 
@@ -75,6 +75,14 @@ Open **Work status** on a Team card. Select **Turn on sharing** or **Turn off sh
 - Select **Stop timer** to finish. The Time list shows each completed interval. Open an interval to correct it.
 - If another project's timer is unfinished, open its Time page from the timer panel or stop it from the current panel. A paused timer also blocks a new timer.
 - Closing the browser or signing out keeps a running timer active. Open **Time** again to read the saved state. If the server does not confirm a change, select **Retry timer change** or **Reload timer**.
+
+## Team project timers (Implemented, v0.4)
+
+Open an active Team project. Select **Start timer**. Use **Pause timer** and **Resume timer** to record separate intervals. Select **Stop timer** to save the intervals. Team members can use their timers at the same time.
+
+Each Team member can control their own timer. Only the Team Owner can open **Time** to read Team time entries and completed timer sessions. A Member's timer saves non-billable time. The Team Owner can correct the billing choice from the time entry.
+
+Stop all unfinished timers in a project before you archive it. An archived project is read-only. When a member leaves or the Owner removes them, the app closes their timer and saves the worked intervals as non-billable time.
 
 ## Time summaries and calendar (Implemented, v0.1 fifth slice)
 

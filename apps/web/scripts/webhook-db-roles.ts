@@ -34,6 +34,8 @@ const appTables = {
   Task: "SELECT, INSERT, UPDATE",
   TaskPullRequestLink: "SELECT, INSERT, UPDATE",
   TeamInvitation: "SELECT, INSERT",
+  TeamProjectTimer: "SELECT, INSERT, UPDATE",
+  TeamProjectTimerSegment: "SELECT, INSERT, DELETE",
   TeamTaskAssignment: "SELECT, INSERT, UPDATE, DELETE",
   TimeEntry: "SELECT, INSERT, UPDATE",
   TimeEntryPriceSegment: "SELECT, INSERT, DELETE",

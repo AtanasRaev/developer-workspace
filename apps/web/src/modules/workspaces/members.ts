@@ -11,6 +11,7 @@ import { Prisma } from "@/generated/prisma/client";
 import { decodeCursor, encodeCursor } from "@/lib/api/cursor";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
+import { closeDepartingTeamTimer } from "@/modules/time-tracking/timer";
 import {
   requireWorkspaceMember,
   requireWorkspaceRole,
@@ -153,6 +154,13 @@ async function deleteTeamMembership(
   workspaceId: string,
   { userId, membershipVersion }: RemoveTeamMemberInput,
 ) {
+  const membership = await db.workspaceMember.findFirst({
+    where: { workspaceId, userId, role: "MEMBER", membershipVersion },
+    select: { userId: true },
+  });
+  if (!membership) throw new ApiError("CONFLICT");
+  await closeDepartingTeamTimer(db, workspaceId, membership.userId);
+
   // The Team lock keeps the task status and assignment stable until the membership is deleted.
   await db.$executeRaw`
     UPDATE "Task" AS t

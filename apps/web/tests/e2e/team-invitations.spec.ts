@@ -105,6 +105,38 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     await expect(guest.getByRole("heading", { name: "Rate history" })).toHaveCount(0);
     await expect(guest.getByRole("link", { name: "Time", exact: true })).toHaveCount(0);
     await expect(guest.getByRole("button", { name: "Archive project" })).toHaveCount(0);
+    const workStatusPath = `${detailPath.split("/projects/")[0]}/work-status`;
+    await guest.goto(workStatusPath);
+    await guest.getByRole("button", { name: "Turn on sharing" }).click();
+    await expect(guest.getByRole("status").filter({ hasText: "Sharing is on." })).toBeVisible();
+    await guest.goto(detailPath);
+    const guestTimer = guest.getByRole("region", { name: "Project timer" });
+    await guestTimer.getByRole("button", { name: "Start timer" }).click();
+    await expect(guestTimer.getByRole("status")).toHaveText("Timer running.");
+    await expect(guestTimer.getByText("Elapsed work")).toHaveCount(0);
+    await expect(guestTimer.getByRole("checkbox")).toHaveCount(0);
+    await page.goto(workStatusPath);
+    const sharedStatus = page.getByRole("region", { name: "Shared work status" });
+    await expect(sharedStatus).toContainText(`${E2E_USERS.invitationGuest.name} · Working`);
+    await expect(sharedStatus).not.toContainText("Shared project");
+    await page.goto(detailPath);
+    const ownerTimer = page.getByRole("region", { name: "Project timer" });
+    await expect(ownerTimer.getByRole("status")).toHaveText("No unfinished timer.");
+    await ownerTimer.getByRole("button", { name: "Start timer" }).click();
+    await expect(ownerTimer.getByRole("status")).toHaveText("Timer running.");
+    await guestTimer.getByRole("button", { name: "Pause timer" }).click();
+    await expect(guestTimer.getByRole("status")).toHaveText("Timer paused.");
+    await expect(ownerTimer.getByRole("status")).toHaveText("Timer running.");
+    await ownerTimer.getByRole("button", { name: "Stop timer" }).click();
+    await expect(ownerTimer.getByRole("status")).toHaveText("No unfinished timer.");
+    await page.goto(workStatusPath);
+    await expect(sharedStatus).toContainText(`${E2E_USERS.invitationGuest.name} · Paused`);
+    await guestTimer.getByRole("button", { name: "Stop timer" }).click();
+    await expect(guestTimer.getByRole("status")).toHaveText("No unfinished timer.");
+    await page.reload();
+    await expect(sharedStatus.getByText("No shared work status.")).toBeVisible();
+    await page.goto(detailPath);
+
     for (const path of [`${projectApi}/rates`, `${projectApi}/time-entries`, summaryApi]) {
       expect((await guest.request.get(path, { headers: { accept: "text/csv" } })).status()).toBe(
         403,

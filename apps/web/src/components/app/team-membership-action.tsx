@@ -78,6 +78,8 @@ export function TeamMembershipAction(props: MembershipActionProps) {
       {confirm ? (
         <p className="wrap-anywhere" role="status">
           {confirmation}
+          {!transfer &&
+            " The app closes any unfinished timer for this membership and saves the worked time as non-billable."}
         </p>
       ) : null}
       <div className="flex flex-wrap gap-2">

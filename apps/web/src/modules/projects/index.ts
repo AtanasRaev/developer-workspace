@@ -301,10 +301,16 @@ export async function updateProject(
     }
     if (type === "PERSONAL") await lockWorkspaceForTimeWrite(transaction, workspaceId);
     await editableProject(transaction, key, input.revision);
-    const timer = await transaction.projectTimer.findUnique({
-      where: { workspaceId, projectId: key.id },
-      select: { workspaceId: true },
-    });
+    const timer =
+      type === "PERSONAL"
+        ? await transaction.projectTimer.findUnique({
+            where: { workspaceId, projectId: key.id },
+            select: { workspaceId: true },
+          })
+        : await transaction.teamProjectTimer.findFirst({
+            where: { workspaceId, projectId: key.id },
+            select: { workspaceId: true },
+          });
     if (timer) {
       throw new ApiError("CONFLICT", { details: [{ path: [], code: "timer_unfinished" }] });
     }

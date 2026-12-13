@@ -1,5 +1,5 @@
 import "server-only";
-import type { WorkStatusPreference } from "@devws/contracts";
+import type { SharedWorkStatuses, WorkStatusPreference } from "@devws/contracts";
 import type { Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
@@ -44,4 +44,25 @@ export async function setWorkStatusSharing(
   });
   if (!result.count) throw new ApiError("CONFLICT");
   return { shareWorkStatus };
+}
+
+export function listSharedWorkStatuses(principal: Principal, requestedWorkspaceId: string) {
+  return getDb().$transaction(
+    async (db) => {
+      const { workspaceId } = await requireTeamMembership(db, principal, requestedWorkspaceId);
+      return db.$queryRaw<SharedWorkStatuses>`
+      SELECT member."userId", account.name,
+        CASE WHEN timer."runningSince" IS NULL THEN 'Paused' ELSE 'Working' END AS state
+      FROM "WorkspaceMember" member
+      JOIN "User" account ON account.id = member."userId"
+      JOIN "TeamProjectTimer" timer ON timer."workspaceId" = member."workspaceId"
+        AND timer."userId" = member."userId"
+      JOIN "Project" project ON project."workspaceId" = timer."workspaceId"
+        AND project.id = timer."projectId" AND project."archivedAt" IS NULL
+      WHERE member."workspaceId" = ${workspaceId}::uuid AND member."shareWorkStatus"
+      ORDER BY account.name, member."userId"
+    `;
+    },
+    { isolationLevel: "RepeatableRead" },
+  );
 }

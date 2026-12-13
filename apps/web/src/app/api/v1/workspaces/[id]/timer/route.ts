@@ -1,4 +1,5 @@
 import {
+  TeamTimerSnapshot,
   TerminalControlResult,
   TerminalStartResult,
   TerminalTimerQuery,
@@ -26,7 +27,7 @@ export const GET = apiHandler({
   auth: true,
   authenticateBearer: authenticateTerminalToken,
   params: WorkspaceIdParams,
-  response: z.union([TimerSnapshot, TerminalTimerSnapshot]),
+  response: z.union([TimerSnapshot, TeamTimerSnapshot, TerminalTimerSnapshot]),
   async handle({ principal, params, request }) {
     const data =
       principal.authMethod === "token"
@@ -42,7 +43,7 @@ export const PATCH = apiHandler({
   authenticateBearer: authenticateTerminalToken,
   params: WorkspaceIdParams,
   body: UpdateTimerInput,
-  response: z.union([TimerSnapshot, TerminalStartResult, TerminalControlResult]),
+  response: z.union([TimerSnapshot, TeamTimerSnapshot, TerminalStartResult, TerminalControlResult]),
   async handle({ principal, params, body, request }) {
     const data =
       principal.authMethod === "token"

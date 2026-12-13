@@ -34,6 +34,7 @@ const entryFields = {
 type EntryRow = Prisma.TimeEntryGetPayload<{ select: typeof entryFields }>;
 const entryReadFields = {
   ...entryFields,
+  timerUserId: true,
   _count: { select: { priceSegments: { where: { rateAmount: null } } } },
 } as const;
 
@@ -91,6 +92,7 @@ async function checkInterval(
   transaction: Prisma.TransactionClient,
   workspaceId: string,
   { startsAt, endsAt }: Interval,
+  timerUserId: string | null,
   excludeId?: string,
 ) {
   const [clock] = await transaction.$queryRaw<{ passed: boolean }[]>`
@@ -105,6 +107,7 @@ async function checkInterval(
   const overlap = await transaction.timeEntry.findFirst({
     where: {
       workspaceId,
+      timerUserId,
       startsAt: { lt: endsAt },
       endsAt: { gt: startsAt },
       ...(excludeId === undefined ? {} : { id: { not: excludeId } }),
@@ -113,11 +116,20 @@ async function checkInterval(
   });
   if (overlap) throw new ApiError("CONFLICT", { details: [{ path: [], code: "overlap" }] });
 
-  const [timer] = await transaction.$queryRaw<{ overlap: boolean }[]>`
-    SELECT "time_entry_overlaps_project_timer"(
-      ${workspaceId}::uuid, ${startsAt.toISOString()}::timestamptz, ${endsAt.toISOString()}::timestamptz
-    ) AS "overlap"
-  `;
+  const starts = startsAt.toISOString();
+  const ends = endsAt.toISOString();
+  const [timer] =
+    timerUserId === null
+      ? await transaction.$queryRaw<{ overlap: boolean }[]>`
+        SELECT "time_entry_overlaps_project_timer"(
+          ${workspaceId}::uuid, ${starts}::timestamptz, ${ends}::timestamptz
+        ) AS "overlap"
+      `
+      : await transaction.$queryRaw<{ overlap: boolean }[]>`
+        SELECT "time_entry_overlaps_team_project_timer"(
+          ${workspaceId}::uuid, ${timerUserId}::uuid, ${starts}::timestamptz, ${ends}::timestamptz
+        ) AS "overlap"
+      `;
   if (timer?.overlap) {
     throw new ApiError("CONFLICT", { details: [{ path: [], code: "timer_overlap" }] });
   }
@@ -224,7 +236,7 @@ export async function createTimeEntry(
         select: { id: true },
       });
       if (existing) throw new ApiError("CONFLICT");
-      await checkInterval(transaction, scope.workspaceId, interval);
+      await checkInterval(transaction, scope.workspaceId, interval, null);
       const billable = input.billable ?? false;
       const row = await transaction.timeEntry.create({
         data: { ...scope, ...interval, creationKey, billable },
@@ -263,7 +275,7 @@ export async function updateTimeEntry(
     if (project.archivedAt !== null || row.revision !== input.revision) {
       throw new ApiError("CONFLICT");
     }
-    await checkInterval(transaction, scope.workspaceId, interval, id);
+    await checkInterval(transaction, scope.workspaceId, interval, row.timerUserId, id);
     const billable = input.billable ?? row.billable;
     if (
       row.startsAt.getTime() === interval.startsAt.getTime() &&

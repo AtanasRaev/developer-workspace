@@ -71,7 +71,7 @@ import {
   TerminalTokenWriteInput,
 } from "./terminal";
 import { TimeSummary, TimeSummaryQuery } from "./time-summary";
-import { TimerSnapshot, UpdateTimerInput } from "./timers";
+import { TeamTimerSnapshot, TimerSnapshot, UpdateTimerInput } from "./timers";
 import {
   CreateTeamWorkspaceInput,
   HealthResponse,
@@ -98,6 +98,7 @@ import {
   WorkspaceRole,
   WorkspaceType,
   WorkStatusSharing,
+  SharedWorkStatuses,
   WorkStatusPreference,
   dataEnvelope,
   listEnvelope,
@@ -130,6 +131,7 @@ const components = {
   TeamMemberListEnvelope: listEnvelope(TeamMemberItem),
   RemoveTeamMemberEnvelope: dataEnvelope(RemoveTeamMemberResult),
   TransferTeamOwnershipEnvelope: dataEnvelope(TransferTeamOwnershipResult),
+  SharedWorkStatusesEnvelope: dataEnvelope(SharedWorkStatuses),
   WorkStatusSharingEnvelope: dataEnvelope(WorkStatusSharing),
   WorkStatusPreferenceEnvelope: dataEnvelope(WorkStatusPreference),
   IncomingTeamInvitationsEnvelope: dataEnvelope(z.array(IncomingTeamInvitation)),
@@ -160,6 +162,7 @@ const components = {
   TimeEntryEnvelope: dataEnvelope(TimeEntryItem),
   TimeEntryListEnvelope: listEnvelope(TimeEntryItem),
   TimerSnapshot,
+  TeamTimerEnvelope: dataEnvelope(TeamTimerSnapshot),
   TimerEnvelope: dataEnvelope(TimerSnapshot),
   TerminalTimerEnvelope: dataEnvelope(TerminalTimerSnapshot),
   TerminalStartEnvelope: dataEnvelope(TerminalStartResult),
@@ -284,7 +287,7 @@ const TASK_READ_SECURITY = [...SESSION_SECURITY, { [TASK_READ_BEARER_SCHEME]: []
 const timerResponse = (terminalEnvelope: "TerminalTimerEnvelope" | "TerminalStartEnvelope") =>
   response("The current timer state. The bearer response omits project details.", {
     "application/json": {
-      schema: { anyOf: [ref("TimerEnvelope"), ref(terminalEnvelope)] },
+      schema: { anyOf: [ref("TimerEnvelope"), ref("TeamTimerEnvelope"), ref(terminalEnvelope)] },
     },
   });
 
@@ -626,6 +629,20 @@ export function buildOpenApiDocument() {
             "403": errorResponse("The origin is not allowed."),
             "404": errorResponse("The Team workspace is not available."),
             "409": errorResponse("The membership version changed."),
+            ...AUTH_ERRORS,
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/work-status/shared": {
+        get: {
+          operationId: "listSharedWorkStatuses",
+          summary: "Read the work status of Team members who chose to share it.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter],
+          responses: {
+            "200": successResponse("Current shared work status.", "SharedWorkStatusesEnvelope"),
+            "400": errorResponse("The workspace ID is not valid."),
+            "404": errorResponse("The Team workspace is not available."),
             ...AUTH_ERRORS,
           },
         },
@@ -1307,7 +1324,7 @@ export function buildOpenApiDocument() {
       "/api/v1/workspaces/{id}/timer": {
         get: {
           operationId: "getProjectTimer",
-          summary: "Read the current timer for the Personal workspace.",
+          summary: "Read your current timer in this workspace.",
           security: TIMER_SECURITY,
           parameters: [
             workspaceIdParameter,
@@ -1327,7 +1344,7 @@ export function buildOpenApiDocument() {
         },
         patch: {
           operationId: "updateProjectTimer",
-          summary: "Start, pause, resume, or stop the workspace timer.",
+          summary: "Start, pause, resume, or stop your timer in this workspace.",
           description:
             "Bearer credentials permit start only for their project and require gitContext. Cookie sessions omit gitContext. Do not send both credentials.",
           security: TIMER_SECURITY,

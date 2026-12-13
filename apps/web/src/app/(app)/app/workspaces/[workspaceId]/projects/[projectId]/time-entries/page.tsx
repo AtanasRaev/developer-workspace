@@ -42,9 +42,7 @@ export default async function TimeEntriesPage({ params, searchParams }: TimeEntr
       listTimeEntries(principal, workspaceId, projectId, query.data),
       getMe(principal),
       personal ? getProjectTimer(principal, workspaceId) : undefined,
-      personal
-        ? listCompletedTimerSessions(principal, workspaceId, projectId, sessionQuery.data)
-        : undefined,
+      listCompletedTimerSessions(principal, workspaceId, projectId, sessionQuery.data),
     ]),
   );
   const projectPath = `/app/workspaces/${workspaceId}/projects/${projectId}`;

@@ -86,6 +86,14 @@ export const WorkStatusSharing = z.strictObject({
 });
 export const WorkStatusPreference = WorkStatusSharing.extend(LeaveTeamInput.shape);
 export type WorkStatusPreference = z.infer<typeof WorkStatusPreference>;
+export const SharedWorkStatuses = z.array(
+  z.strictObject({
+    userId: z.uuid(),
+    name: z.string(),
+    state: z.enum(["Working", "Paused"]),
+  }),
+);
+export type SharedWorkStatuses = z.infer<typeof SharedWorkStatuses>;
 
 export const AccountEmailVerificationInput = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("request") }),

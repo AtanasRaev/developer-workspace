@@ -166,6 +166,7 @@ describe("buildOpenApiDocument", () => {
       "/api/v1/workspaces/{id}/members": ["delete", "get", "patch"],
       "/api/v1/workspaces/{id}/members/self": ["delete"],
       "/api/v1/workspaces/{id}/work-status": ["get", "patch"],
+      "/api/v1/workspaces/{id}/work-status/shared": ["get"],
       "/api/v1/workspaces/{id}/invitations": ["delete", "get", "post"],
       "/api/v1/account/email-verification": ["post"],
       "/api/v1/team-invitations": ["get", "post"],
@@ -225,6 +226,7 @@ describe("buildOpenApiDocument", () => {
       "/api/v1/workspaces/{id}/members",
       "/api/v1/workspaces/{id}/members/self",
       "/api/v1/workspaces/{id}/work-status",
+      "/api/v1/workspaces/{id}/work-status/shared",
       "/api/v1/workspaces/{id}/invitations",
       "/api/v1/account/email-verification",
       "/api/v1/team-invitations",
@@ -334,6 +336,7 @@ describe("buildOpenApiDocument", () => {
         schema: {
           anyOf: [
             { $ref: "#/components/schemas/TimerEnvelope" },
+            { $ref: "#/components/schemas/TeamTimerEnvelope" },
             { $ref: "#/components/schemas/TerminalTimerEnvelope" },
           ],
         },
@@ -344,6 +347,7 @@ describe("buildOpenApiDocument", () => {
         schema: {
           anyOf: [
             { $ref: "#/components/schemas/TimerEnvelope" },
+            { $ref: "#/components/schemas/TeamTimerEnvelope" },
             { $ref: "#/components/schemas/TerminalStartEnvelope" },
           ],
         },
