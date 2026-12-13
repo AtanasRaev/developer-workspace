@@ -119,7 +119,7 @@ Each route starts with `/api/v1/workspaces/{id}/projects/{projectId}/tasks`. In 
 
 ### Team task reads (Implemented, v0.4)
 
-Use a browser session to list and read tasks in an active or archived Team project. Each GET request checks current Team membership. Users without membership get `404 WORKSPACE_NOT_FOUND`. A project or task ID outside the requested Team project gives `404 NOT_FOUND`. Task creation and editing require Personal workspace access.
+Use a browser session to list and read tasks in an active or archived Team project. Each GET request checks current Team membership. Users without membership get `404 WORKSPACE_NOT_FOUND`. A project or task ID outside the requested Team project gives `404 NOT_FOUND`. Task creation and general edits require Personal workspace access.
 
 ### Team task assignment (Implemented, v0.4)
 
@@ -128,6 +128,12 @@ Team task list items and details include `assignee`. It contains `userId` and `n
 Use `PATCH /api/v1/workspaces/{id}/projects/{projectId}/tasks/{taskId}/assignee` with a Team Owner session. Send `{"userId":"<uuid>"}` to set the assignee. Send `{"userId":null}` to clear the assignee. The result is `200` with the saved `assignee`. A Team Member gets `403 FORBIDDEN`. An archived project or a user without current membership in this Team gives `409 CONFLICT`.
 
 When the Owner removes a member, the database clears their assignments. If the member joins again, the tasks stay unassigned.
+
+### Team task status (Implemented, v0.4)
+
+Use `PATCH /api/v1/workspaces/{id}/projects/{projectId}/tasks/{taskId}/status` with a browser session. Send the task `revision` and a `status` of `TODO`, `IN_PROGRESS`, or `DONE`. The Team Owner and the current assignee can change the status in an active project. The server checks current membership and assignment when it saves the change.
+
+The response is `200` with the task. An archived project or a stale revision gives `409 CONFLICT`. A Team member without permission gets `403 FORBIDDEN`.
 
 ### Terminal task reads (Implemented, v0.2)
 

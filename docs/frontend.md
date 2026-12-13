@@ -142,3 +142,7 @@ Open **Tasks** on a Team project page. Select a task to read its type, priority,
 ## Team task assignment (Implemented, v0.4)
 
 On a task page in an active project, the Team Owner can select a current Team member in **Assign to**. Select **Unassigned** to clear the assignee. Select **Save assignment** to save the change. Team members can see the assignee on the task page and task list. Tasks in archived projects are read-only.
+
+## Team task status (Implemented, v0.4)
+
+In an active Team project, the Team Owner and the current assignee can open the task, select a status, and select **Save status**.

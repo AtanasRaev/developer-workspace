@@ -8,6 +8,7 @@ import {
   type TaskItem,
   type TaskListItem,
   type UpdateTaskInput,
+  type UpdateTeamTaskStatusInput,
 } from "@devws/contracts";
 import { MAX_TASK_REVISION } from "@devws/contracts/task-values";
 import type { Prisma } from "@/generated/prisma/client";
@@ -16,7 +17,11 @@ import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
 import { isUniqueViolation } from "@/lib/prisma-errors";
 import { getProjectDetail } from "@/modules/projects";
-import { type Principal, requirePersonalWorkspaceOwner } from "@/modules/workspaces/authorization";
+import {
+  type Principal,
+  requirePersonalWorkspaceOwner,
+  requireWorkspaceMember,
+} from "@/modules/workspaces/authorization";
 import { requireTeamOwner } from "@/modules/workspaces/team-owner";
 
 type TaskScope = { workspaceId: string; projectId: string };
@@ -253,6 +258,67 @@ export async function setTeamTaskAssignee(
   });
 }
 
+export async function updateTeamTaskStatus(
+  principal: Principal,
+  requestedWorkspaceId: string,
+  projectId: string,
+  taskId: string,
+  input: UpdateTeamTaskStatusInput,
+): Promise<TaskItem> {
+  if (principal.authMethod !== "session") throw new ApiError("UNAUTHENTICATED");
+  return getDb().$transaction(async (db) => {
+    const { workspaceId, userId } = await requireWorkspaceMember(
+      principal,
+      requestedWorkspaceId,
+      db,
+    );
+    // This lock conflicts with the Team lock for assignment and membership changes.
+    const [team] = await db.$queryRaw<{ ownerId: string }[]>`
+      SELECT "ownerId" FROM "Workspace"
+      WHERE id = ${workspaceId}::uuid AND type = 'TEAM'
+      FOR SHARE
+    `;
+    if (!team) throw new ApiError("WORKSPACE_NOT_FOUND");
+    const { role } = await requireWorkspaceMember(principal, workspaceId, db);
+    if (!TaskIdParams.shape.projectId.safeParse(projectId).success) throw new ApiError("NOT_FOUND");
+    const key = taskKey({ workspaceId, projectId }, taskId);
+    const project = await lockProject(db, key);
+    const row = await db.task.findUnique({
+      where: key,
+      select: { ...taskDetailFields, assignment: assignmentFields },
+    });
+    if (!row) throw new ApiError("NOT_FOUND");
+    const { assignment, ...task } = row;
+    const assignee = assignment ? toAssignee(assignment.member) : null;
+    if (!(role === "OWNER" && team.ownerId === userId) && assignee?.userId !== userId) {
+      throw new ApiError("FORBIDDEN");
+    }
+    if (project.archivedAt !== null || task.revision !== input.revision) {
+      throw new ApiError("CONFLICT");
+    }
+    if (task.status === input.status) return { ...toTaskItem(task), assignee };
+
+    const updated = await saveTaskChange(db, key, task, { status: input.status });
+    return { ...toTaskItem(updated), assignee };
+  });
+}
+
+async function saveTaskChange(
+  db: Prisma.TransactionClient,
+  key: TaskKey,
+  task: TaskRow,
+  change: Partial<Pick<TaskRow, "title" | "description" | "type" | "priority" | "status">>,
+) {
+  if (task.revision === MAX_TASK_REVISION) throw new ApiError("CONFLICT");
+  const [updated] = await db.task.updateManyAndReturn({
+    where: { ...key, revision: task.revision },
+    data: { ...change, revision: { increment: 1 } },
+    select: taskDetailFields,
+  });
+  if (!updated) throw new ApiError("CONFLICT");
+  return updated;
+}
+
 export async function createTask(
   principal: Principal,
   requestedWorkspaceId: string,
@@ -312,13 +378,6 @@ export async function updateTask(
     ) {
       return toTaskItem(task);
     }
-    if (task.revision === MAX_TASK_REVISION) throw new ApiError("CONFLICT");
-    const [updated] = await transaction.task.updateManyAndReturn({
-      where: { ...key, revision: input.revision },
-      data: { ...change, revision: { increment: 1 } },
-      select: taskDetailFields,
-    });
-    if (!updated) throw new ApiError("CONFLICT");
-    return toTaskItem(updated);
+    return toTaskItem(await saveTaskChange(transaction, key, task, change));
   });
 }

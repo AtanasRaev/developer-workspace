@@ -102,8 +102,16 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     await expect(guest).toHaveURL(tasksPath);
     await expect(guest.getByRole("heading", { name: "New task" })).toHaveCount(0);
 
+    await guest.getByRole("link", { name: "Shared task" }).press("Enter");
+    await expect(guest.getByLabel("Change status")).toHaveCount(0);
+    await guest.getByRole("link", { name: "Back to tasks" }).press("Enter");
+
     await page.goto(tasksPath);
     await page.getByRole("link", { name: "Shared task" }).press("Enter");
+    await page.getByLabel("Change status").selectOption("IN_PROGRESS");
+    await page.getByRole("button", { name: "Save status" }).press("Enter");
+    await expect(page.getByRole("definition").filter({ hasText: "In progress" })).toBeVisible();
+
     const assignment = page.getByRole("region", { name: "Assignee" });
     await expect(assignment.locator("p").filter({ hasText: "Unassigned" })).toBeVisible();
     const picker = assignment.getByLabel("Assign to");
@@ -129,6 +137,12 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     ).toBeVisible();
     await expect(guest.getByLabel("Assign to")).toHaveCount(0);
     const taskPath = new URL(guest.url()).pathname;
+    await expect(guest.getByLabel("Change status")).toHaveValue("IN_PROGRESS");
+    await guest.getByLabel("Change status").selectOption("DONE");
+    await guest.getByRole("button", { name: "Save status" }).press("Enter");
+    await expect(guest.getByRole("definition").filter({ hasText: "Done" })).toBeVisible();
+    await guest.reload();
+    await expect(guest.getByLabel("Change status")).toHaveValue("DONE");
     await expectNoHorizontalScroll(guest);
 
     await page.goto(rosterPath);

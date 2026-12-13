@@ -9,6 +9,7 @@ import {
   TASK_STATUS_LABELS,
   TASK_TYPE_LABELS,
 } from "@/components/app/tasks/task-labels";
+import { TaskStatusForm } from "@/components/app/tasks/task-status-form";
 import { requirePageSession } from "@/lib/page-session";
 import { readGitHubRepository } from "@/modules/github-repositories";
 import { listPullRequestLinks } from "@/modules/manual-links";
@@ -40,6 +41,10 @@ export default async function TaskPage({ params }: TaskPageProps) {
     workspace.type === "TEAM" && workspace.canCreate && !project.archivedAt
       ? await loadProjectPage(() => listTeamTaskAssignees(principal, workspaceId))
       : null;
+  const canUpdateTeamStatus =
+    workspace.type === "TEAM" &&
+    !project.archivedAt &&
+    (workspace.canCreate || task.assignee?.userId === principal.userId);
   const listPath = `/app/workspaces/${workspaceId}/projects/${projectId}/tasks`;
   const pagePath = `${listPath}/${taskId}`;
   const apiPath = `/api/v1/workspaces/${workspaceId}/projects/${projectId}/tasks/${taskId}`;
@@ -78,6 +83,15 @@ export default async function TaskPage({ params }: TaskPageProps) {
           </dd>
         </div>
       </dl>
+      {canUpdateTeamStatus ? (
+        <TaskStatusForm
+          key={`${task.id}/${task.revision}`}
+          apiPath={`${apiPath}/status`}
+          pagePath={pagePath}
+          revision={task.revision}
+          currentStatus={task.status}
+        />
+      ) : null}
       {workspace.type === "TEAM" ? (
         <section aria-labelledby="task-assignment" className="grid gap-3">
           <h2 id="task-assignment" className="font-semibold">

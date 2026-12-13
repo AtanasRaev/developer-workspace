@@ -46,6 +46,7 @@ import { TASK_WRITE_MAX_BODY_BYTES } from "./task-values";
 import {
   CreateTaskInput,
   SetTeamTaskAssigneeInput,
+  UpdateTeamTaskStatusInput,
   TaskIdParams,
   TaskItem,
   TaskListItem,
@@ -173,6 +174,7 @@ const writeSchemas = {
   CreateTaskInput,
   UpdateTaskInput,
   SetTeamTaskAssigneeInput,
+  UpdateTeamTaskStatusInput,
   CreateRepositoryLinkInput,
   CreatePullRequestLinkInput,
   CreateConnectedPullRequestLinkInput,
@@ -784,6 +786,20 @@ export function buildOpenApiDocument() {
           responses: {
             "200": successResponse("The saved assignee.", "TeamTaskAssignmentEnvelope"),
             "409": errorResponse("The project is archived or the assignee is not a Team member."),
+            ...TASK_ERRORS,
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/projects/{projectId}/tasks/{taskId}/status": {
+        patch: {
+          operationId: "updateTeamTaskStatus",
+          summary: "Change the status of a task in an active Team project.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, projectIdParameter, taskIdParameter, originParameter],
+          requestBody: writeBody("UpdateTeamTaskStatusInput", 128),
+          responses: {
+            "200": successResponse("The task.", "TaskEnvelope"),
+            "409": errorResponse("The revision is stale or the project is archived."),
             ...TASK_ERRORS,
           },
         },

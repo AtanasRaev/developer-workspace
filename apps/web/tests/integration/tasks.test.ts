@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { ErrorResponse } from "@devws/contracts";
+import { ErrorResponse, type TaskItem } from "@devws/contracts";
 import { TASK_WRITE_MAX_BODY_BYTES } from "@devws/contracts/task-values";
 import { Client } from "pg";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
@@ -11,6 +11,7 @@ import {
   GET as getTask,
   PATCH as patchTask,
 } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/tasks/[taskId]/route";
+import { PATCH as patchTaskStatus } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/tasks/[taskId]/status/route";
 import {
   GET as listTasks,
   POST as createTask,
@@ -49,7 +50,7 @@ async function personalOwner(email = "owner@example.com") {
 
 type Owner = Awaited<ReturnType<typeof personalOwner>>;
 type Handler = Parameters<typeof apiRequest>[0];
-type Task = { id: string; title: string; description: string | null; revision: number };
+type Task = TaskItem;
 
 function projectPath(workspaceId: string, projectId?: string) {
   return `/workspaces/${workspaceId}/projects${projectId ? `/${projectId}` : ""}`;
@@ -822,6 +823,125 @@ describe("Team task assignment", () => {
       }
     },
   );
+});
+
+function saveStatus(caller: Owner, projectId: string, taskId: string, body: object) {
+  return apiRequest(
+    patchTaskStatus,
+    `${projectPath(caller.workspaceId, projectId)}/tasks/${taskId}/status`,
+    {
+      method: "PATCH",
+      cookie: caller.cookie,
+      params: { id: caller.workspaceId, projectId, taskId },
+      headers: { origin: BASE_URL, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    },
+  );
+}
+
+describe("Team task status", () => {
+  it("allows the owner and current assignee to change only the status", async () => {
+    const { owner, member, assignee, scope, project, task, assign, remove } =
+      await teamAssignmentFixture();
+    const teammate = { ...member, workspaceId: scope.workspaceId };
+    const save = (caller: Owner, revision: number, status: string) =>
+      saveStatus(caller, project.id, task.id, { revision, status });
+
+    await expectError(await save(teammate, 0, "DONE"), 403, "FORBIDDEN");
+    expect(await expectTask(await save(owner, 0, "IN_PROGRESS"), 200)).toMatchObject({
+      status: "IN_PROGRESS",
+      revision: 1,
+      assignee: null,
+    });
+    expect((await assign(member.userId)).status).toBe(200);
+    await expectError(await save(teammate, 0, "DONE"), 409, "CONFLICT");
+    const saved = await expectTask(await save(teammate, 1, "DONE"), 200);
+    expect(saved).toMatchObject({ status: "DONE", revision: 2, assignee });
+    expect(await expectTask(await save(teammate, 2, "DONE"), 200)).toEqual(saved);
+    expect(await db.task.findUniqueOrThrow({ where: { id: task.id } })).toEqual({
+      ...task,
+      status: "DONE",
+      revision: 2,
+      updatedAt: new Date(saved.updatedAt),
+    });
+
+    expect((await assign(null)).status).toBe(200);
+    await expectError(await save(teammate, 2, "TODO"), 403, "FORBIDDEN");
+    expect((await assign(member.userId)).status).toBe(200);
+    expect((await remove()).status).toBe(200);
+    await expectError(await save(teammate, 2, "TODO"), 404, "WORKSPACE_NOT_FOUND");
+  });
+
+  it("rejects archived projects, invalid statuses, and extra fields", async () => {
+    const { owner, member, scope, project, task, assign } = await teamAssignmentFixture();
+    const teammate = { ...member, workspaceId: scope.workspaceId };
+    for (const body of [
+      { revision: 0, status: "BLOCKED" },
+      { revision: 0 },
+      { revision: 0, status: "DONE", title: "New title" },
+    ]) {
+      await expectError(
+        await saveStatus(owner, project.id, task.id, body),
+        400,
+        "VALIDATION_ERROR",
+      );
+    }
+    expect((await assign(member.userId)).status).toBe(200);
+    await db.project.update({ where: { id: project.id }, data: { archivedAt: new Date() } });
+    for (const caller of [owner, teammate]) {
+      await expectError(
+        await saveStatus(caller, project.id, task.id, { revision: 0, status: "DONE" }),
+        409,
+        "CONFLICT",
+      );
+    }
+    expect(await db.task.findUniqueOrThrow({ where: { id: task.id } })).toEqual(task);
+  });
+
+  it("keeps the existing Personal task edit route", async () => {
+    const owner = await personalOwner();
+    const project = await makeProject(owner);
+    const task = await expectTask(await create(owner, project.id), 201);
+    await expectError(
+      await saveStatus(owner, project.id, task.id, { revision: 0, status: "DONE" }),
+      404,
+      "WORKSPACE_NOT_FOUND",
+    );
+    expect(
+      await expectTask(
+        await update(owner, project.id, task.id, 0, { status: "DONE", title: "Personal task" }),
+        200,
+      ),
+    ).toMatchObject({ status: "DONE", title: "Personal task", revision: 1 });
+  });
+
+  it("checks the assignment again when an assignment change holds the Team lock", async () => {
+    const { owner, member, scope, project, task, assign } = await teamAssignmentFixture();
+    const teammate = { ...member, workspaceId: owner.workspaceId };
+    expect((await assign(member.userId)).status).toBe(200);
+    const { connection, pid } = await lockTransaction();
+    let clearing: Promise<Response> | undefined;
+    let saving: Promise<Response> | undefined;
+    try {
+      await connection.query('SELECT id FROM "Project" WHERE id = $1 FOR UPDATE', [
+        scope.projectId,
+      ]);
+      clearing = assign(null);
+      await blockedBy(pid);
+      const [writer] = await db.$queryRaw<{ pid: number }[]>`
+        SELECT pid FROM pg_stat_activity WHERE ${pid}::integer = ANY(pg_blocking_pids(pid))`;
+      expect(writer).toBeDefined();
+      saving = saveStatus(teammate, project.id, task.id, { revision: 0, status: "DONE" });
+      await blockedBy(writer!.pid);
+      await connection.query("COMMIT");
+      expect((await clearing).status).toBe(200);
+      await expectError(await saving, 403, "FORBIDDEN");
+      expect(await db.task.findUniqueOrThrow({ where: { id: task.id } })).toEqual(task);
+    } finally {
+      await connection.end();
+      await Promise.all([clearing, saving]);
+    }
+  });
 });
 
 describe("project archive and task write ordering", () => {

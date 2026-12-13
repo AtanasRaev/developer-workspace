@@ -75,7 +75,7 @@ Team Owners can create [shared projects](api.md#team-projects-implemented-v04). 
 
 Current Team members can [list and read tasks](api.md#team-task-reads-implemented-v04) in active and archived Team projects.
 
-The Team Owner can [set or clear the assignee](api.md#team-task-assignment-implemented-v04) for a task in an active project. Team members can see the assignee.
+The Team Owner can [set or clear the assignee](api.md#team-task-assignment-implemented-v04) for a task in an active project. Team members can see the assignee. The Team Owner and the current assignee can [change the task status](api.md#team-task-status-implemented-v04) in an active project.
 
 Remaining work includes other membership changes, role permissions, work status, live presence (an active work session is different from an online device), and team analytics.
 

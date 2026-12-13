@@ -66,3 +66,9 @@ export const SetTeamTaskAssigneeInput = z.strictObject({ userId: z.uuid().nullab
 export type SetTeamTaskAssigneeInput = z.infer<typeof SetTeamTaskAssigneeInput>;
 
 export const TeamTaskAssignmentResult = z.object({ assignee: TaskAssignee.nullable() });
+
+export const UpdateTeamTaskStatusInput = z.strictObject({
+  revision: TaskRevision,
+  status: TaskStatus,
+});
+export type UpdateTeamTaskStatusInput = z.infer<typeof UpdateTeamTaskStatusInput>;
