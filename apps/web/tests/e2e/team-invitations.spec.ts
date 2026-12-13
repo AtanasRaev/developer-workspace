@@ -97,10 +97,23 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     await page.getByRole("button", { name: "Cancel" }).press("Enter");
     await expect(remove).toBeVisible();
     await remove.press("Enter");
+    const membersPath = new URL(page.url()).pathname.replace(/^\/app\//, "/api/v1/");
+    // The button changes its name before the server confirms the removal.
+    const removal = page.waitForResponse(
+      (response) =>
+        response.request().method() === "DELETE" &&
+        new URL(response.url()).pathname === membersPath,
+    );
     await page.getByRole("button", { name: "Confirm removal" }).press("Enter");
-    await expect(remove).toHaveCount(0);
+    expect((await removal).status()).toBe(200);
+    await expect(
+      page.getByRole("list", { name: "Team members" }).getByText(E2E_USERS.invitationGuest.name, {
+        exact: true,
+      }),
+    ).toHaveCount(0);
 
     await guest.reload();
+    await expect(guest.getByRole("list", { name: "Workspaces" })).toBeVisible();
     await expect(team).toHaveCount(0);
     await expect(guest.getByRole("link", { name: "Team invitations" })).toBeVisible();
   } finally {
