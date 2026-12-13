@@ -134,3 +134,7 @@ An unexpected error in the page data loading is logged as `page.unhandled_error`
 ## Team projects (Implemented, v0.4)
 
 Open **Projects** on the Team card. Select a project to see its name and Team. The Team Owner can use **Create project** on the active projects page. The project detail page opens after creation. Members who lose access to the Team also lose access to its project pages.
+
+## Team task reads (Implemented, v0.4)
+
+Open **Tasks** on a Team project page. Select a task to read its type, priority, status, and description. Tasks in active and archived Team projects are read-only. Members who lose access to the Team also lose access to its task pages.

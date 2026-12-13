@@ -4,6 +4,8 @@ import { TASK_WRITE_MAX_BODY_BYTES } from "@devws/contracts/task-values";
 import { Client } from "pg";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { PATCH as patchProject } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/route";
+import { GET as getRates } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/rates/route";
+import { GET as listTimerSessions } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/completed-timer-sessions/route";
 import {
   GET as getTask,
   PATCH as patchTask,
@@ -12,7 +14,11 @@ import {
   GET as listTasks,
   POST as createTask,
 } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/tasks/route";
+import { GET as listTimeEntries } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/time-entries/route";
 import { POST as createProject } from "@/app/api/v1/workspaces/[id]/projects/route";
+import { GET as getTimeSummary } from "@/app/api/v1/workspaces/[id]/time-summary/route";
+import { GET as getTimer } from "@/app/api/v1/workspaces/[id]/timer/route";
+import { encodeCursor } from "@/lib/api/cursor";
 import { getDb, poolConfig } from "@/lib/db";
 import { uuidv7 } from "@/lib/uuidv7";
 import { assertConnectedToTestDatabase } from "../../prisma/db-target-guard";
@@ -372,6 +378,132 @@ describe("project tasks", () => {
     expect(
       await expectTask(await taskRequest(getTask, owner, project.id, { taskId: task.id }), 200),
     ).toEqual(task);
+  });
+
+  it("allows only current Team members to list and read tasks in active and archived projects", async () => {
+    const owner = await personalOwner();
+    const guest = await personalOwner("second@example.com");
+    const workspaceId = await createTeamWorkspace(db, owner.userId);
+    const teamOwner = { ...owner, workspaceId };
+    const teamGuest = { ...guest, workspaceId };
+    const project = await makeProject(teamOwner);
+    const task = await db.task.create({
+      data: {
+        workspaceId,
+        projectId: project.id,
+        creationKey: randomUUID(),
+        title: "Shared task",
+        description: "Shared description",
+        type: "BUG",
+      },
+    });
+    const list = (caller: Owner) => taskRequest(listTasks, caller, project.id);
+    const detail = (caller: Owner) => taskRequest(getTask, caller, project.id, { taskId: task.id });
+    const membership = { workspaceId, userId: guest.userId };
+
+    await expectError(await list(teamGuest), 404, "WORKSPACE_NOT_FOUND");
+    await expectError(await detail(teamGuest), 404, "WORKSPACE_NOT_FOUND");
+    await db.workspaceMember.create({ data: { ...membership, role: "MEMBER" } });
+
+    for (const archivedAt of [null, new Date()]) {
+      await db.project.update({ where: { id: project.id }, data: { archivedAt } });
+      for (const [caller, writeStatus, writeCode] of [
+        [teamOwner, 404, "WORKSPACE_NOT_FOUND"],
+        [teamGuest, 403, "FORBIDDEN"],
+      ] as const) {
+        const response = await list(caller);
+        expect(response.status).toBe(200);
+        expect((await response.json()).data).toEqual([
+          { id: task.id, title: task.title, type: "BUG", priority: "NORMAL", status: "TODO" },
+        ]);
+        expect(await expectTask(await detail(caller), 200)).toMatchObject({
+          id: task.id,
+          description: task.description,
+        });
+        await expectError(await create(caller, project.id), writeStatus, writeCode);
+        await expectError(
+          await update(caller, project.id, task.id, 0, { status: "DONE" }),
+          writeStatus,
+          writeCode,
+        );
+      }
+    }
+
+    await db.workspaceMember.delete({ where: { workspaceId_userId: membership } });
+    await expectError(await list(teamGuest), 404, "WORKSPACE_NOT_FOUND");
+    await expectError(await detail(teamGuest), 404, "WORKSPACE_NOT_FOUND");
+  });
+
+  it("keeps other projects, Personal tasks, and private work data out of Team routes", async () => {
+    const owner = await personalOwner();
+    const team = { ...owner, workspaceId: await createTeamWorkspace(db, owner.userId) };
+    const otherTeam = { ...owner, workspaceId: await createTeamWorkspace(db, owner.userId) };
+    const project = await makeProject(team);
+    const sibling = await makeProject(team);
+    const otherProject = await makeProject(otherTeam);
+    const personalProject = await makeProject(owner, true);
+    const personalTask = await expectTask(await create(owner, personalProject.id), 201);
+
+    for (const foreignProject of [sibling, otherProject, personalProject]) {
+      const task =
+        foreignProject.id === personalProject.id
+          ? personalTask
+          : await db.task.create({
+              data: {
+                workspaceId: foreignProject.workspaceId,
+                projectId: foreignProject.id,
+                creationKey: randomUUID(),
+                title: "Task outside this project",
+                type: "BUG",
+              },
+            });
+      const query = `?cursor=${encodeCursor(task.id)}`;
+      await expectError(
+        await taskRequest(listTasks, team, project.id, { query }),
+        400,
+        "VALIDATION_ERROR",
+      );
+      await expectError(
+        await taskRequest(getTask, team, project.id, { taskId: task.id }),
+        404,
+        "NOT_FOUND",
+      );
+      if (foreignProject.workspaceId === team.workspaceId) continue;
+      await expectError(await taskRequest(listTasks, team, foreignProject.id), 404, "NOT_FOUND");
+      await expectError(
+        await taskRequest(getTask, team, foreignProject.id, { taskId: task.id }),
+        404,
+        "NOT_FOUND",
+      );
+    }
+
+    for (const [handler, route] of [
+      [getRates, "rates"],
+      [listTimeEntries, "time-entries"],
+      [listTimerSessions, "completed-timer-sessions"],
+    ] as const) {
+      for (const { id: projectId } of [project, personalProject]) {
+        const response = await apiRequest(
+          handler,
+          `${projectPath(team.workspaceId, projectId)}/${route}`,
+          {
+            cookie: team.cookie,
+            params: { id: team.workspaceId, projectId },
+          },
+        );
+        await expectError(response, 404, "WORKSPACE_NOT_FOUND");
+      }
+    }
+    for (const [handler, route] of [
+      [getTimeSummary, "time-summary"],
+      [getTimer, "timer"],
+    ] as const) {
+      const response = await apiRequest(handler, `/workspaces/${team.workspaceId}/${route}`, {
+        cookie: team.cookie,
+        params: { id: team.workspaceId },
+      });
+      await expectError(response, 404, "WORKSPACE_NOT_FOUND");
+    }
   });
 
   it("checks the session first and refuses invalid Origin, media type, or bytes without writing", async () => {

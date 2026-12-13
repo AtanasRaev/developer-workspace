@@ -13,6 +13,7 @@ import { decodeCursor, encodeCursor } from "@/lib/api/cursor";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
 import { isUniqueViolation } from "@/lib/prisma-errors";
+import { getProjectDetail } from "@/modules/projects";
 import { type Principal, requirePersonalWorkspaceOwner } from "@/modules/workspaces/authorization";
 
 type TaskScope = { workspaceId: string; projectId: string };
@@ -60,12 +61,21 @@ function toTaskItem(row: TaskRow): TaskItem {
   return { ...row, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString() };
 }
 
-async function requireProject({ workspaceId, projectId }: TaskScope): Promise<void> {
-  const project = await getDb().project.findUnique({
-    where: { workspaceId_id: { workspaceId, id: projectId } },
-    select: { id: true },
-  });
-  if (!project) throw new ApiError("NOT_FOUND");
+async function requireTaskReadScope(
+  principal: Principal,
+  requestedWorkspaceId: string,
+  projectId: string,
+) {
+  if (principal.authMethod === "token") {
+    await requireTaskScope(principal, requestedWorkspaceId, projectId);
+  }
+  const { project, workspace } = await getProjectDetail(principal, requestedWorkspaceId, projectId);
+  const scope = { workspaceId: workspace.workspaceId, projectId: project.id };
+  const where: Prisma.TaskWhereInput =
+    workspace.type === "TEAM"
+      ? { ...scope, project: { workspace: { members: { some: { userId: principal.userId } } } } }
+      : scope;
+  return { scope, where, project, workspace };
 }
 
 async function lockProject(
@@ -85,9 +95,9 @@ async function lockProject(
 
 async function findTask(
   db: Pick<Prisma.TransactionClient, "task">,
-  key: TaskKey,
+  where: Prisma.TaskWhereUniqueInput,
 ): Promise<TaskRow> {
-  const row = await db.task.findUnique({ where: key, select: taskDetailFields });
+  const row = await db.task.findUnique({ where, select: taskDetailFields });
   if (!row) throw new ApiError("NOT_FOUND");
   return row;
 }
@@ -98,22 +108,25 @@ export async function listTasks(
   projectId: string,
   query: ListTasksQuery,
 ) {
-  const scope = await requireTaskScope(principal, requestedWorkspaceId, projectId);
-  await requireProject(scope);
+  const { where, project, workspace } = await requireTaskReadScope(
+    principal,
+    requestedWorkspaceId,
+    projectId,
+  );
 
   const db = getDb();
   const limit = query.limit ?? DEFAULT_PAGE_LIMIT;
   const after = query.cursor === undefined ? undefined : decodeCursor(query.cursor);
   if (
     after !== undefined &&
-    !(await db.task.findUnique({ where: { ...scope, id: after }, select: { id: true } }))
+    !(await db.task.findFirst({ where: { ...where, id: after }, select: { id: true } }))
   ) {
     throw new ApiError("VALIDATION_ERROR", {
       details: [{ path: ["cursor"], code: "invalid_cursor" }],
     });
   }
   const rows = await db.task.findMany({
-    where: { ...scope, ...(after === undefined ? {} : { id: { lt: after } }) },
+    where: { ...where, ...(after === undefined ? {} : { id: { lt: after } }) },
     orderBy: { id: "desc" },
     take: limit + 1,
     select: taskListFields,
@@ -121,6 +134,8 @@ export async function listTasks(
   const items = rows.slice(0, limit);
   const last = items.at(-1);
   return {
+    project,
+    workspace,
     items,
     pagination: { nextCursor: last && rows.length > limit ? encodeCursor(last.id) : null },
   };
@@ -131,9 +146,14 @@ export async function getTask(
   requestedWorkspaceId: string,
   projectId: string,
   taskId: string,
-): Promise<TaskItem> {
-  const scope = await requireTaskScope(principal, requestedWorkspaceId, projectId);
-  return toTaskItem(await findTask(getDb(), taskKey(scope, taskId)));
+) {
+  const { scope, where, project, workspace } = await requireTaskReadScope(
+    principal,
+    requestedWorkspaceId,
+    projectId,
+  );
+  const row = await findTask(getDb(), { ...where, ...taskKey(scope, taskId) });
+  return { task: toTaskItem(row), project, workspace };
 }
 
 export async function createTask(

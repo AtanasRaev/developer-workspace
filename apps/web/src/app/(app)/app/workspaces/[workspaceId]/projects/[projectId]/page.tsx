@@ -55,6 +55,12 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
           <p className="text-sm wrap-anywhere text-muted-foreground">{workspace.name}</p>
           {project.archivedAt ? <p className="text-sm text-muted-foreground">Archived</p> : null}
         </header>
+        <Link
+          href={`${listPath}/${projectId}/tasks`}
+          className={buttonVariants({ variant: "outline", className: "w-fit" })}
+        >
+          Tasks
+        </Link>
       </main>
     );
   }

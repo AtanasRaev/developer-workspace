@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import pg from "pg";
 import { assertConnectedToTestDatabase } from "../../../prisma/db-target-guard";
 import { E2E_GITHUB_BINDING, E2E_USERS, testDatabaseUrl } from "./env";
@@ -31,6 +31,22 @@ async function withTestDatabase<T>(fn: (client: pg.Client) => Promise<T>): Promi
 export function clearRateLimits(): Promise<void> {
   return withTestDatabase(async (client) => {
     await client.query('DELETE FROM "RateLimit"');
+  });
+}
+
+/** Adds a task to the synthetic Team project for the invitation test. */
+export function seedTeamTask(projectId: string): Promise<void> {
+  return withTestDatabase(async (client) => {
+    const { rowCount } = await client.query(
+      `INSERT INTO "Task" ("id", "workspaceId", "projectId", "creationKey", "title", "description", "type", "updatedAt")
+       SELECT $2, project."workspaceId", project."id", $3, 'Shared task', 'Team task description.', 'BUG', now()
+       FROM "Project" project
+       JOIN "Workspace" workspace ON workspace."id" = project."workspaceId"
+       JOIN "User" owner ON owner."id" = workspace."ownerId"
+       WHERE project."id" = $1 AND workspace."type" = 'TEAM' AND owner."email" = $4`,
+      [projectId, randomUUID(), randomUUID(), E2E_USERS.invitationOwner.email],
+    );
+    if (rowCount !== 1) throw new Error("E2E: expected one synthetic Team task.");
   });
 }
 

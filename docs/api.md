@@ -98,11 +98,11 @@ Each route starts with `/api/v1/workspaces/{id}/projects`. These rules apply to 
 
 Use the project list, creation, and detail routes with a browser session. Each current Team member can list and read projects in that Team. The response has the same project fields as a Personal project. Only the Team Owner with an `OWNER` membership can create a project. Other members get `403 FORBIDDEN` on create. Users without membership get `404 WORKSPACE_NOT_FOUND`. A project ID outside the Team gives `404 NOT_FOUND`.
 
-Project edits, rate routes, tasks, time, and repository routes require Personal workspace access.
+Project edits, rate routes, time routes, and repository routes require Personal workspace access.
 
 ## Task routes (Implemented, v0.1 second slice)
 
-Each route starts with `/api/v1/workspaces/{id}/projects/{projectId}/tasks`. Access requires the owner of the Personal workspace to have `OWNER` membership. The owner can read tasks in an active or archived project.
+Each route starts with `/api/v1/workspaces/{id}/projects/{projectId}/tasks`. In a Personal workspace, access requires the owner to have `OWNER` membership. The owner can read tasks in an active or archived project.
 
 | Method  | Path after `tasks` | Request                                                                                  | Result                                      |
 | ------- | ------------------ | ---------------------------------------------------------------------------------------- | ------------------------------------------- |
@@ -116,6 +116,10 @@ Each route starts with `/api/v1/workspaces/{id}/projects/{projectId}/tasks`. Acc
 - A title has at most 200 UTF-16 code units and must contain text. A description has at most 4,000 Unicode code points and can contain line breaks. The length checks occur before trimming. The server rejects null characters and unpaired surrogates. For an edit, omit `description` to keep it. Send null or blank text to clear it.
 - The default page limit is 20. The maximum is 100. A cursor that is outside the project or workspace gives `400 VALIDATION_ERROR`.
 - A project or task ID outside the authorized scope gives `404 NOT_FOUND`. Reusing a client-generated creation UUID in the same project, editing with a stale revision, or writing to an archived project gives `409 CONFLICT`. A task starts at revision 0. Saving the current values at the current revision leaves the revision unchanged.
+
+### Team task reads (Implemented, v0.4)
+
+Use a browser session to list and read tasks in an active or archived Team project. Each GET request checks current Team membership. Users without membership get `404 WORKSPACE_NOT_FOUND`. A project or task ID outside the requested Team project gives `404 NOT_FOUND`. Team access is read-only. Task creation and editing require Personal workspace access.
 
 ### Terminal task reads (Implemented, v0.2)
 

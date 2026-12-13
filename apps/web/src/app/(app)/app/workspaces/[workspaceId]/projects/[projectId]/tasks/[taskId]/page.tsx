@@ -11,7 +11,6 @@ import {
 import { requirePageSession } from "@/lib/page-session";
 import { readGitHubRepository } from "@/modules/github-repositories";
 import { listPullRequestLinks } from "@/modules/manual-links";
-import { getProject } from "@/modules/projects";
 import { getTask } from "@/modules/tasks";
 import { loadProjectPage } from "../../../page-data";
 
@@ -24,14 +23,18 @@ interface TaskPageProps {
 export default async function TaskPage({ params }: TaskPageProps) {
   const principal = await requirePageSession();
   const { workspaceId, projectId, taskId } = await params;
-  const [project, task, pullRequestLinks, repository] = await loadProjectPage(() =>
-    Promise.all([
-      getProject(principal, workspaceId, projectId),
-      getTask(principal, workspaceId, projectId, taskId),
-      listPullRequestLinks(principal, workspaceId, projectId, taskId),
-      readGitHubRepository(principal, workspaceId, projectId),
-    ]),
+  const { project, task, workspace } = await loadProjectPage(() =>
+    getTask(principal, workspaceId, projectId, taskId),
   );
+  const [pullRequestLinks, repository] =
+    workspace.type === "PERSONAL"
+      ? await loadProjectPage(() =>
+          Promise.all([
+            listPullRequestLinks(principal, workspaceId, projectId, taskId),
+            readGitHubRepository(principal, workspaceId, projectId),
+          ]),
+        )
+      : [];
   const listPath = `/app/workspaces/${workspaceId}/projects/${projectId}/tasks`;
   const pagePath = `${listPath}/${taskId}`;
   const apiPath = `/api/v1/workspaces/${workspaceId}/projects/${projectId}/tasks/${taskId}`;
@@ -70,14 +73,16 @@ export default async function TaskPage({ params }: TaskPageProps) {
           </dd>
         </div>
       </dl>
-      <ManualLinksSection
-        kind="pullRequest"
-        links={pullRequestLinks}
-        archived={project.archivedAt !== null}
-        pagePath={pagePath}
-        apiPath={`${apiPath}/pull-request-links`}
-      />
-      {repository.canVerify && repository.status === "verified" ? (
+      {pullRequestLinks ? (
+        <ManualLinksSection
+          kind="pullRequest"
+          links={pullRequestLinks}
+          archived={project.archivedAt !== null}
+          pagePath={pagePath}
+          apiPath={`${apiPath}/pull-request-links`}
+        />
+      ) : null}
+      {pullRequestLinks && repository?.canVerify && repository.status === "verified" ? (
         <ConnectedPullRequestPicker
           target="task"
           repositoryPath={`/api/v1/workspaces/${workspaceId}/projects/${projectId}/github-repository`}
@@ -86,7 +91,7 @@ export default async function TaskPage({ params }: TaskPageProps) {
           savedUrls={pullRequestLinks.map((link) => link.url)}
         />
       ) : null}
-      {project.archivedAt ? null : (
+      {workspace.type === "PERSONAL" && !project.archivedAt ? (
         <section aria-labelledby="edit-task" className="grid gap-3">
           <h2 id="edit-task" className="font-semibold">
             Edit task
@@ -98,7 +103,7 @@ export default async function TaskPage({ params }: TaskPageProps) {
             task={task}
           />
         </section>
-      )}
+      ) : null}
     </main>
   );
 }

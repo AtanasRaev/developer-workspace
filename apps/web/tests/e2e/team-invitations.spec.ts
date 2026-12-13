@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { E2E_MAIL_PORT, E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, signUp, test } from "./support/fixtures";
+import { seedTeamTask } from "./support/test-db";
 
 test.use({ viewport: { width: 320, height: 640 } });
 
@@ -57,6 +58,7 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     await expect(page.getByRole("heading", { name: "Shared project" })).toBeVisible();
     await expect(page.getByLabel("Hourly rate", { exact: true })).toHaveCount(0);
     const detailPath = new URL(page.url()).pathname;
+    await seedTeamTask(detailPath.split("/").at(-1)!);
     await page.goto("/app");
     await ownerTeam.getByRole("link", { name: "Team members" }).press("Enter");
     await expect(page.getByRole("heading", { name: "Invite a team member" })).toBeVisible();
@@ -94,6 +96,16 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     await expect(guest).toHaveURL(detailPath);
     await expect(guest.getByRole("heading", { name: "Shared project" })).toBeVisible();
     await expect(guest.getByRole("heading", { name: "Rate history" })).toHaveCount(0);
+    await guest.getByRole("link", { name: "Tasks", exact: true }).press("Enter");
+    const tasksPath = `${detailPath}/tasks`;
+    await expect(guest).toHaveURL(tasksPath);
+    await expect(guest.getByRole("heading", { name: "New task" })).toHaveCount(0);
+    await guest.getByRole("link", { name: "Shared task" }).press("Enter");
+    await expect(guest.getByRole("heading", { name: "Shared task" })).toBeVisible();
+    await expect(guest.getByText("Team task description.")).toBeVisible();
+    await expect(guest.getByRole("heading", { name: "Edit task" })).toHaveCount(0);
+    await expect(guest.getByRole("button", { name: "Save changes" })).toHaveCount(0);
+    const taskPath = new URL(guest.url()).pathname;
     await expectNoHorizontalScroll(guest);
 
     await page.reload();
@@ -127,7 +139,7 @@ test("an owner invites, revokes and removes, and only the verified recipient can
       }),
     ).toHaveCount(0);
 
-    for (const path of [listPath, detailPath]) {
+    for (const path of [listPath, detailPath, tasksPath, taskPath]) {
       await guest.goto(path);
       await expect(guest.getByRole("heading", { name: "Page not found" })).toBeVisible();
     }

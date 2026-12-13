@@ -14,7 +14,8 @@ export const GET = apiHandler({
   params: TaskIdParams,
   response: TaskItem,
   async handle({ principal, params }) {
-    return { data: await getTask(principal, params.id, params.projectId, params.taskId) };
+    const { task } = await getTask(principal, params.id, params.projectId, params.taskId);
+    return { data: task };
   },
 });
 

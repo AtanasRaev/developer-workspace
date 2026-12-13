@@ -73,6 +73,8 @@ Signed-in users can [create a Team workspace](frontend.md#team-workspace-creatio
 
 Team Owners can create [shared projects](api.md#team-projects-implemented-v04). Current Team members can list projects and read their details.
 
+Current Team members can [list and read tasks](api.md#team-task-reads-implemented-v04) in active and archived Team projects.
+
 Remaining work includes other membership changes, assignments, role permissions, work status, live presence (an active work session is different from an online device), and team analytics.
 
 Completion criterion: a team can use a shared workspace. Personal projects and financial data without permission stay private.

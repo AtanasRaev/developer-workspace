@@ -10,7 +10,6 @@ import {
 } from "@/components/app/tasks/task-labels";
 import { buttonVariants } from "@/components/ui/button";
 import { requirePageSession } from "@/lib/page-session";
-import { getProject } from "@/modules/projects";
 import { listTasks } from "@/modules/tasks";
 import { loadProjectPage } from "../../page-data";
 
@@ -27,11 +26,8 @@ export default async function TaskListPage({ params, searchParams }: TaskListPag
   const query = ListTasksQuery.safeParse({ cursor });
   if (!query.success) notFound();
 
-  const [project, { items, pagination }] = await loadProjectPage(() =>
-    Promise.all([
-      getProject(principal, workspaceId, projectId),
-      listTasks(principal, workspaceId, projectId, query.data),
-    ]),
+  const { project, workspace, items, pagination } = await loadProjectPage(() =>
+    listTasks(principal, workspaceId, projectId, query.data),
   );
   const projectPath = `/app/workspaces/${workspaceId}/projects/${projectId}`;
   const pagePath = `${projectPath}/tasks`;
@@ -50,14 +46,14 @@ export default async function TaskListPage({ params, searchParams }: TaskListPag
         <p className="text-sm text-muted-foreground">
           This project is archived. Tasks are read-only.
         </p>
-      ) : (
+      ) : workspace.type === "PERSONAL" ? (
         <section aria-labelledby="create-task" className="grid gap-3">
           <h2 id="create-task" className="font-semibold">
             New task
           </h2>
           <TaskForm apiPath={apiPath} pagePath={pagePath} />
         </section>
-      )}
+      ) : null}
       {items.length > 0 ? (
         <ul aria-label="Tasks" className="divide-y divide-border rounded-lg border border-border">
           {items.map((task) => (
