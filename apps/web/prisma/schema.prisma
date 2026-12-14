@@ -291,11 +291,67 @@ model GitHubPullRequestMerge {
   number       BigInt
   mergedAt     DateTime @db.Timestamptz(3)
   receivedAt   DateTime @default(now()) @db.Timestamptz(3)
+  readyAt      DateTime? @db.Timestamptz(3)
 
   project Project @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade, map: "GitHubPullRequestMerge_project_fkey")
 
+  events OutboxEvent[]
+
   @@id([workspaceId, repositoryId, number])
   @@index([workspaceId, projectId], map: "GitHubPullRequestMerge_project_idx")
+}
+
+/// A merge event with a two-field payload and a bounded delivery budget.
+model OutboxEvent {
+  id           String    @id @db.Uuid
+  workspaceId  String    @db.Uuid
+  type         String
+  occurredAt   DateTime  @db.Timestamptz(3)
+  actorId      String?   @db.Uuid
+  version      Int
+  repositoryId String    @db.VarChar(16)
+  number       BigInt
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  availableAt  DateTime  @default(now()) @db.Timestamptz(3)
+  attempts     Int       @default(0)
+  claimToken   String?   @db.Uuid
+  deliveredAt  DateTime? @db.Timestamptz(3)
+  terminalAt   DateTime? @db.Timestamptz(3)
+  failureCode  String?
+
+  fact        GitHubPullRequestMerge     @relation(fields: [workspaceId, repositoryId, number], references: [workspaceId, repositoryId, number], onDelete: Cascade, map: "OutboxEvent_fact_fkey")
+  completions OutboxConsumerCompletion[]
+  replays     OutboxReplay[]
+
+  @@unique([workspaceId, repositoryId, number, type], map: "OutboxEvent_fact_type_key")
+  @@unique([workspaceId, id], map: "OutboxEvent_workspace_id_key")
+}
+
+model OutboxConsumerCompletion {
+  workspaceId String   @db.Uuid
+  consumer    String
+  eventId     String   @db.Uuid
+  completedAt DateTime @db.Timestamptz(3)
+
+  event OutboxEvent @relation(fields: [workspaceId, eventId], references: [workspaceId, id], onDelete: Cascade, map: "OutboxConsumerCompletion_event_fkey")
+
+  @@id([workspaceId, consumer, eventId])
+  @@index([workspaceId, eventId], map: "OutboxConsumerCompletion_event_idx")
+}
+
+model OutboxReplay {
+  id               String   @id @db.Uuid
+  workspaceId      String   @db.Uuid
+  eventId          String   @db.Uuid
+  operator         String
+  reason           String
+  requeuedAt       DateTime @db.Timestamptz(3)
+  priorAttempts    Int
+  priorFailureCode String
+
+  event OutboxEvent @relation(fields: [workspaceId, eventId], references: [workspaceId, id], onDelete: Cascade, map: "OutboxReplay_event_fkey")
+
+  @@index([workspaceId, eventId], map: "OutboxReplay_event_idx")
 }
 
 enum ProjectTerminalTokenPurpose {

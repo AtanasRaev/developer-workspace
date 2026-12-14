@@ -54,7 +54,12 @@ async function start(
 async function post(url: string, body: string, headers: Record<string, string> = signed(body)) {
   const response = await fetch(url, { method: "POST", headers, body });
   const data = (await response.json()) as { outcome: string };
-  assert.deepEqual(Object.keys(data), ["outcome"]);
+  assert.deepEqual(
+    data,
+    data.outcome === "accepted"
+      ? { outcome: "accepted", marker: "pending" }
+      : { outcome: data.outcome },
+  );
   return { status: response.status, outcome: data.outcome };
 }
 

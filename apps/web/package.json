@@ -23,7 +23,8 @@
     "db:deploy": "prisma migrate deploy",
     "db:status": "prisma migrate status",
     "db:test:deploy": "DB_TARGET=test prisma migrate deploy",
-    "db:check-migrations": "node scripts/check-migrations.ts"
+    "db:check-migrations": "node scripts/check-migrations.ts",
+    "outbox:merge": "node scripts/merge-outbox.ts"
   },
   "dependencies": {
     "@devws/contracts": "workspace:*",

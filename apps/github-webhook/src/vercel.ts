@@ -4,6 +4,7 @@ import {
   maxBodyBytes,
   verifyWebhook,
   webhookStatuses,
+  webhookResponse,
   type BodyResult,
   type Diagnostic,
   type Ingest,
@@ -53,16 +54,13 @@ async function readBody(body: ReadableStream<Uint8Array> | null, timeoutMs: numb
 }
 
 function respond(outcome: Diagnostic) {
-  return Response.json(
-    { outcome },
-    {
-      status: webhookStatuses[outcome],
-      headers: {
-        "Cache-Control": "no-store",
-        ...(outcome === "invalid_method" ? { Allow: "POST" } : {}),
-      },
+  return Response.json(webhookResponse(outcome), {
+    status: webhookStatuses[outcome],
+    headers: {
+      "Cache-Control": "no-store",
+      ...(outcome === "invalid_method" ? { Allow: "POST" } : {}),
     },
-  );
+  });
 }
 
 export function createVercelWebhookHandler(

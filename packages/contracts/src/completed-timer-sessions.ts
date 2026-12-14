@@ -25,6 +25,7 @@ export const CompletedTimerSessionItem = z.object({
       number: z.int().positive(),
       canOpen: z.boolean(),
       mergedAt: z.iso.datetime().nullable(),
+      mergeStatus: z.enum(["merged", "pending", "delayed"]).nullable(),
     })
     .nullable(),
 });

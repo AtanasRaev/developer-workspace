@@ -113,15 +113,23 @@ export function listCompletedTimerSessions(
               ...scope,
               OR: links.map(({ repositoryId, number }) => ({ repositoryId, number })),
             },
-            select: { repositoryId: true, number: true, mergedAt: true },
+            select: {
+              repositoryId: true,
+              number: true,
+              mergedAt: true,
+              receivedAt: true,
+              readyAt: true,
+            },
           })
         : [];
-      const mergeTimes = new Map(
-        merges.map(({ repositoryId, number, mergedAt }) => [
-          `${repositoryId}/${number}`,
-          mergedAt.toISOString(),
-        ]),
+      const mergeFacts = new Map(
+        merges.map((merge) => [`${merge.repositoryId}/${merge.number}`, merge]),
       );
+      const [clock] = merges.some(({ readyAt }) => readyAt === null)
+        ? await db.$queryRaw<{ delayedBefore: Date }[]>`
+            SELECT CURRENT_TIMESTAMP - interval '2 hours' AS "delayedBefore"
+          `
+        : [];
       const items: CompletedTimerSessionItem[] = page.map((row) => {
         const { gitCheckoutState, gitBranch } = row.startRequest;
         const gitContext =
@@ -130,6 +138,14 @@ export function listCompletedTimerSessions(
             ...(gitBranch === null ? {} : { branch: gitBranch }),
           }).data ?? null;
         const link = row.pullRequests[0];
+        const merge = link ? mergeFacts.get(`${link.repositoryId}/${link.number}`) : undefined;
+        let mergeStatus: NonNullable<CompletedTimerSessionItem["pullRequest"]>["mergeStatus"] =
+          null;
+        if (merge) {
+          if (merge.readyAt) mergeStatus = "merged";
+          else
+            mergeStatus = clock && merge.receivedAt < clock.delayedBefore ? "delayed" : "pending";
+        }
         return {
           id: row.id,
           stoppedAt: row.stoppedAt.toISOString(),
@@ -140,7 +156,8 @@ export function listCompletedTimerSessions(
                 repositoryName: link.repositoryName,
                 number: Number(link.number),
                 canOpen: available && link.repositoryId === slot?.repositoryId,
-                mergedAt: mergeTimes.get(`${link.repositoryId}/${link.number}`) ?? null,
+                mergedAt: merge?.readyAt ? merge.mergedAt.toISOString() : null,
+                mergeStatus,
               }
             : null,
         };

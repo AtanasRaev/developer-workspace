@@ -189,6 +189,29 @@ export function seedSessionPullRequestMerge(projectId: string, number: number): 
   });
 }
 
+export function ageSessionPullRequestMerge(projectId: string): Promise<void> {
+  return withTestDatabase(async (client) => {
+    const { rowCount } = await client.query(
+      `UPDATE "GitHubPullRequestMerge" m SET "receivedAt" = clock_timestamp() - interval '121 minutes'
+       FROM "Workspace" w JOIN "User" u ON u.id = w."ownerId"
+       WHERE m."workspaceId" = w.id AND m."projectId" = $1::uuid AND u.email = $2`,
+      [projectId, E2E_USERS.githubPullRequests.email],
+    );
+    if (rowCount !== 1) throw new Error("Missing synthetic merge fact.");
+  });
+}
+
+export function processSessionPullRequestMerge(): Promise<void> {
+  return withTestDatabase(async (client) => {
+    const { rows } = await client.query<{ id: string; token: string }>(
+      "SELECT * FROM public.merge_outbox_claim()",
+    );
+    if (rows.length !== 1) throw new Error("Expected one synthetic merge event.");
+    const { id, token } = rows[0]!;
+    await client.query("SELECT public.merge_outbox_process($1::uuid, $2::uuid)", [id, token]);
+  });
+}
+
 /** Adds one historical entry written by the previous app for the synthetic Earnings test. */
 export function addE2eUnreviewedEntry(): Promise<void> {
   return withTestDatabase(async (client) => {

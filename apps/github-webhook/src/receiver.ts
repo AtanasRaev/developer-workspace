@@ -38,6 +38,10 @@ export type Diagnostic = keyof typeof webhookStatuses;
 export type BodyResult = Buffer | "invalid_payload" | "body_timeout" | "body_too_large";
 export type Ingest = (delivery: MergeDelivery) => Promise<IngestResult>;
 
+export function webhookResponse(outcome: Diagnostic) {
+  return outcome === "accepted" ? { outcome, marker: "pending" } : { outcome };
+}
+
 function send(response: ServerResponse, outcome: Diagnostic) {
   response.writeHead(webhookStatuses[outcome], {
     "Cache-Control": "no-store",
@@ -45,7 +49,7 @@ function send(response: ServerResponse, outcome: Diagnostic) {
     Connection: "close",
     ...(outcome === "invalid_method" ? { Allow: "POST" } : {}),
   });
-  response.end(JSON.stringify({ outcome }));
+  response.end(JSON.stringify(webhookResponse(outcome)));
 }
 
 function readBody(request: IncomingMessage, timeoutMs: number) {

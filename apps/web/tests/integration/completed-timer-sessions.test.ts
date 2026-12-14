@@ -389,6 +389,7 @@ it("replays creation offline after rename and disconnect, protects replacement f
     number: 31,
     canOpen: true,
     mergedAt: null,
+    mergeStatus: null,
   });
   const prProvider = provider({ name: renamed });
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
@@ -432,6 +433,7 @@ it("replays creation offline after rename and disconnect, protects replacement f
     number: 31,
     canOpen: true,
     mergedAt: null,
+    mergeStatus: null,
   });
   await responseData(await disconnect(target, 1));
   expect((await listed(target))[0]?.pullRequest).toMatchObject({
@@ -530,10 +532,20 @@ it("keeps a merge marker on only the matching explicit link after disconnect and
   });
   await responseData(await disconnect(target, 1));
   await responseData(await archive(target));
+  expect((await listed(target)).find((item) => item.id === linked.id)?.pullRequest).toMatchObject({
+    canOpen: false,
+    mergedAt: null,
+    mergeStatus: "pending",
+  });
+  const [claim] = await db.$queryRaw<{ id: string; token: string }[]>`
+    SELECT * FROM public.merge_outbox_claim()
+  `;
+  await db.$queryRaw`SELECT public.merge_outbox_process(${claim!.id}::uuid, ${claim!.token}::uuid)`;
   const items = await listed(target);
   expect(items.find((item) => item.id === linked.id)?.pullRequest).toMatchObject({
     canOpen: false,
     mergedAt,
+    mergeStatus: "merged",
   });
   expect(items.find((item) => item.id === unrelated.id)?.pullRequest?.mergedAt).toBeNull();
   await failure(await list({ ...target, cookie: otherOwner.cookie }), 404);

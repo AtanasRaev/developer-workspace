@@ -39,6 +39,7 @@ const baselineMembership = {
 const PROJECTS_BASELINE_MIGRATIONS = [...BASELINE_MIGRATIONS, "20261202120000_projects"];
 const TASKS_BASELINE_MIGRATIONS = [...PROJECTS_BASELINE_MIGRATIONS, "20261202130000_tasks"];
 const COMPLETED_TIMER_SESSIONS_MIGRATION = "20261210120000_completed_timer_sessions";
+const MERGE_OUTBOX_MIGRATION = "20261214123000_merge_outbox";
 const MIGRATIONS = readdirSync("prisma/migrations", { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
   .map((entry) => entry.name)
@@ -194,6 +195,21 @@ const PROJECT_UPGRADES = [
     preserveGitHubConnection: true,
     preserveCompletedSessions: true,
   },
+  {
+    slice: "GitHub merge receiver",
+    schema: `outbox_upgrade_${randomBytes(6).toString("hex")}`,
+    migrations: MIGRATIONS.filter((migration) => migration < MERGE_OUTBOX_MIGRATION),
+    preserveTasks: true,
+    preserveTimeEntries: true,
+    preserveTimers: true,
+    preservePrices: true,
+    preserveLinks: true,
+    preserveTerminal: true,
+    preserveControl: true,
+    preserveGitHubConnection: true,
+    preserveCompletedSessions: true,
+    preserveMergeFact: true,
+  },
 ];
 
 async function assertTestDatabase(): Promise<void> {
@@ -306,6 +322,9 @@ describe("fresh migration", () => {
           "GitHubPullRequestMerge",
           "GitHubWebhookBinding",
           "GitHubWebhookDelivery",
+          "OutboxEvent",
+          "OutboxConsumerCompletion",
+          "OutboxReplay",
           "Project",
           "ProjectRate",
           "ProjectRepositoryLink",
@@ -532,6 +551,8 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
     const client = new PrismaClient({
       adapter: new PrismaPg(poolConfig(process.env.TEST_DATABASE_URL!), { schema }),
     });
+    const outboxRole = `${schema}_restricted`;
+    let outboxRoleCreated = false;
     try {
       const [target] = await client.$queryRaw<
         { name: string }[]
@@ -866,8 +887,53 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
       for (const project of before.ownedWorkspaces[0]!.projects)
         expect(project.rates).toHaveLength(2);
 
+      const preserveMergeFact = "preserveMergeFact" in fixture;
+      const legacyMergeTime = new Date("2026-02-01T10:00:00Z");
+      const legacyReceiptTime = new Date("2026-02-01T10:01:00Z");
+      if (preserveMergeFact) {
+        await client.$executeRawUnsafe(`CREATE ROLE "${outboxRole}"`);
+        outboxRoleCreated = true;
+        await client.$executeRawUnsafe(
+          `ALTER DEFAULT PRIVILEGES IN SCHEMA "${schema}" GRANT EXECUTE ON FUNCTIONS TO "${outboxRole}"`,
+        );
+        await client.$executeRawUnsafe(
+          `ALTER DEFAULT PRIVILEGES IN SCHEMA "${schema}" GRANT SELECT ON TABLES TO "${outboxRole}"`,
+        );
+
+        await client.$executeRawUnsafe(
+          `INSERT INTO "${schema}"."GitHubPullRequestMerge"
+            ("workspaceId", "projectId", "repositoryId", "number", "mergedAt", "receivedAt")
+            VALUES ($1::uuid, $2::uuid, '44', 42, $3::timestamptz, $4::timestamptz)`,
+          workspaceId,
+          active.id,
+          legacyMergeTime,
+          legacyReceiptTime,
+        );
+      }
       await deployMigrations(schema);
       expect(await appliedMigrations(schema)).toEqual(MIGRATIONS);
+      if (preserveMergeFact) {
+        const access = await client.$queryRaw<
+          { functions: bigint; tables: bigint; allowedFunctions: bigint; allowedTables: bigint }[]
+        >`
+          SELECT count(*) FILTER (WHERE kind = 'function') AS functions,
+            count(*) FILTER (WHERE kind = 'table') AS tables,
+            count(*) FILTER (WHERE kind = 'function' AND allowed) AS "allowedFunctions",
+            count(*) FILTER (WHERE kind = 'table' AND allowed) AS "allowedTables"
+          FROM (
+            SELECT 'function' AS kind, has_function_privilege(${outboxRole}, p.oid, 'EXECUTE') AS allowed
+            FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+            WHERE n.nspname = ${schema} AND p.proname LIKE 'merge_outbox_%'
+            UNION ALL
+            SELECT 'table', has_table_privilege(${outboxRole}, c.oid, 'SELECT')
+            FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = ${schema} AND c.relname IN ('OutboxEvent', 'OutboxConsumerCompletion', 'OutboxReplay')
+          ) access
+        `;
+        expect(access).toEqual([
+          { functions: 6n, tables: 3n, allowedFunctions: 0n, allowedTables: 0n },
+        ]);
+      }
       expect(await snapshot()).toEqual(before);
       expect(await readTasks()).toEqual(tasksBefore);
       expect(await client.task.count({ where: { workspaceId, archivedAt: { not: null } } })).toBe(
@@ -883,7 +949,22 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
           sessionLink ? [sessionLink] : [],
         );
         expect(await client.gitHubWebhookDelivery.count()).toBe(0);
-        expect(await client.gitHubPullRequestMerge.count()).toBe(0);
+        expect(await client.gitHubPullRequestMerge.findMany()).toEqual(
+          preserveMergeFact
+            ? [
+                {
+                  workspaceId,
+                  projectId: active.id,
+                  repositoryId: "44",
+                  number: 42n,
+                  mergedAt: legacyMergeTime,
+                  receivedAt: legacyReceiptTime,
+                  readyAt: legacyReceiptTime,
+                },
+              ]
+            : [],
+        );
+        expect(await client.outboxEvent.count()).toBe(0);
       }
       if (billingBefore) expect(await readBilling()).toEqual(billingBefore);
       if (preserveLinks) expect(await readLinks()).toEqual(linksBefore);
@@ -1140,7 +1221,15 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
       if (billingBefore && !preserveLinks) expect(await readBilling()).toEqual(billingBefore);
     } finally {
       try {
-        await client.$disconnect();
+        try {
+          if (outboxRoleCreated) {
+            await assertTestDatabase();
+            await client.$executeRawUnsafe(`DROP OWNED BY "${outboxRole}"`);
+            await client.$executeRawUnsafe(`DROP ROLE "${outboxRole}"`);
+          }
+        } finally {
+          await client.$disconnect();
+        }
       } finally {
         await rm(directory, { recursive: true, force: true });
       }

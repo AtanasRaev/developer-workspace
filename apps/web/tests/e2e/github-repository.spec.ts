@@ -2,8 +2,10 @@ import { E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
 import {
   ageGitHubE2eTimer,
+  ageSessionPullRequestMerge,
   bindE2eGitHubPullRequestWorkspace,
   deleteE2eUsers,
+  processSessionPullRequestMerge,
   seedGitHubRepository,
   seedSessionPullRequest,
   seedSessionPullRequestMerge,
@@ -388,6 +390,15 @@ test("links and removes a completed timer session PR with the keyboard at 320 px
   await expect(merged).toHaveCount(0);
   await seedSessionPullRequestMerge(projectId, 22);
   await expectPageCsp(page, await page.reload());
+  await expect(sessions.getByText("Merge marker pending")).toBeVisible();
+  await expect(merged).toHaveCount(0);
+  await ageSessionPullRequestMerge(projectId);
+  await expectPageCsp(page, await page.reload());
+  await expect(sessions.getByText("Merge marker delayed")).toBeVisible();
+  await expect(merged).toHaveCount(0);
+  await processSessionPullRequestMerge();
+  await expectPageCsp(page, await page.reload());
+  await expect(sessions.getByText("Merge marker delayed")).toHaveCount(0);
   await expect(saved).toHaveAttribute("href", destinationPath);
   await expect(merged).toBeVisible();
   await expect(merged.locator("time")).toHaveAttribute("datetime", "2026-07-01T12:34:56.000Z");

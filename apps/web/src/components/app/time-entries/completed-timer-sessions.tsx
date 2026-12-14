@@ -80,6 +80,8 @@ export function CompletedTimerSessions({
                     ) : (
                       <p className="wrap-anywhere">{name} · Saved link destination unavailable</p>
                     )}
+                    {pullRequest.mergeStatus === "pending" && <p>Merge marker pending</p>}
+                    {pullRequest.mergeStatus === "delayed" && <p>Merge marker delayed</p>}
                     {mergeTime && (
                       <p>
                         Merged{" "}

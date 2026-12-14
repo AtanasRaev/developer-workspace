@@ -2,6 +2,10 @@ import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { Client, Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import type { Prisma } from "@/generated/prisma/client";
+import {
+  processMergeOutboxBatch,
+  requeueMergeOutboxEvent,
+} from "@/modules/github-repositories/merge-outbox";
 import { getDb, poolConfig } from "@/lib/db";
 import { assertConnectedToTestDatabase, databaseIdentity } from "../../prisma/db-target-guard";
 import { webhookRoleOperation } from "../../scripts/webhook-db-roles";
@@ -345,9 +349,33 @@ it("handles signed Vercel deliveries with the restricted receiver and refuses ap
     expect(refused.status).toBe(503);
     expect(await refused.json()).toEqual({ outcome: "temporarily_unavailable" });
     expect(await receipts()).toEqual([]);
+    const { connection: operator } = await connectToTestDatabase();
+    try {
+      await operator.query(`
+        CREATE FUNCTION public.test_reject_outbox_commit() RETURNS trigger LANGUAGE plpgsql
+        AS 'BEGIN RAISE EXCEPTION ''synthetic commit failure''; END;';
+        CREATE CONSTRAINT TRIGGER test_reject_outbox_commit AFTER INSERT ON public."OutboxEvent"
+        DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.test_reject_outbox_commit();
+      `);
+      const unconfirmed = await receiver.fetch(request());
+      expect(unconfirmed.status).toBe(503);
+      expect(await unconfirmed.json()).toEqual({ outcome: "temporarily_unavailable" });
+      expect(await receipts()).toEqual([]);
+      expect(await db.gitHubPullRequestMerge.count()).toBe(0);
+      expect(await db.outboxEvent.count()).toBe(0);
+    } finally {
+      try {
+        await operator.query(`
+          DROP TRIGGER IF EXISTS test_reject_outbox_commit ON public."OutboxEvent";
+          DROP FUNCTION IF EXISTS public.test_reject_outbox_commit();
+        `);
+      } finally {
+        await operator.end();
+      }
+    }
     const first = await receiver.fetch(request());
     expect(first.status).toBe(200);
-    expect(await first.json()).toEqual({ outcome: "accepted" });
+    expect(await first.json()).toEqual({ outcome: "accepted", marker: "pending" });
     for (const retry of [request(), request(randomUUID())]) {
       const result = await receiver.fetch(retry);
       expect(result.status).toBe(200);
@@ -425,7 +453,23 @@ it("deduplicates parallel deliveries and retains the original fact under conflic
   expect(await ingest({ ...aliases[0]!, digest })).toBe("duplicate");
   expect(await ingest(delivery({ mergedAt: differentMergeTime }))).toBe("conflict");
   expect((await receipts()).map((item) => item.deliveryId)).toEqual([original.id]);
-  expect(await db.gitHubPullRequestMerge.findMany()).toMatchObject([{ number: 7n, mergedAt }]);
+  expect(await db.gitHubPullRequestMerge.findMany()).toMatchObject([
+    { number: 7n, mergedAt, readyAt: null },
+  ]);
+  expect(await db.outboxEvent.findMany()).toMatchObject([
+    {
+      id: expect.stringMatching(
+        /^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/,
+      ),
+      type: "pull_request.merged",
+      workspaceId,
+      repositoryId: "44",
+      number: 7n,
+      occurredAt: mergedAt,
+      actorId: null,
+      version: 1,
+    },
+  ]);
 });
 
 it("reports concurrent conflicting reuse of the first delivery ID", async () => {
@@ -695,6 +739,11 @@ it("separates the actual runtime and receiver connections from the ingest owner"
     await runtime.query('SELECT "mergedAt" FROM public."GitHubPullRequestMerge"');
     await denied(receiver, 'SELECT * FROM public."Project"');
     await denied(receiver, 'SELECT * FROM public."GitHubPullRequestMerge"');
+    await denied(receiver, 'SELECT * FROM public."OutboxEvent"');
+    await denied(receiver, "SELECT public.merge_outbox_claim()");
+    await denied(runtime, "SELECT public.merge_outbox_claim()");
+    await denied(runtime, "SELECT public.merge_outbox_requeue(NULL, NULL)");
+
     expect(await webhookRoleOperation(operator, target.database, "check")).toBe(true);
     const {
       rows: [publicGrants],
@@ -762,4 +811,231 @@ it("separates the actual runtime and receiver connections from the ingest owner"
     await operator.end();
   }
   expect(await db.gitHubPullRequestMerge.count()).toBe(1);
+});
+
+it("reclaims expired leases and counts the final expired attempt as terminal", async () => {
+  const { workspaceId } = await connectedProject();
+  await bindWorkspace(workspaceId);
+  expect(await ingest(delivery())).toBe("accepted");
+  const { connection } = await connectToTestDatabase();
+  try {
+    const first = await connection.query<{ id: string; token: string }>(
+      "SELECT * FROM public.merge_outbox_claim()",
+    );
+    const claim = first.rows[0]!;
+    expect(first.rows).toHaveLength(1);
+    expect((await connection.query("SELECT * FROM public.merge_outbox_claim()")).rows).toEqual([]);
+    await db.outboxEvent.update({
+      where: { id: claim.id },
+      data: { availableAt: new Date(0), attempts: 8 },
+    });
+    const final = await connection.query<{ id: string; token: string }>(
+      "SELECT * FROM public.merge_outbox_claim()",
+    );
+    expect(final.rows).toEqual([{ id: claim.id, token: expect.any(String) }]);
+    expect(final.rows[0]!.token).not.toBe(claim.token);
+    for (const routine of [
+      "SELECT public.merge_outbox_process($1::uuid, $2::uuid) AS changed",
+      "SELECT public.merge_outbox_retry($1::uuid, $2::uuid) AS changed",
+    ]) {
+      expect((await connection.query(routine, [claim.id, claim.token])).rows).toEqual([
+        { changed: false },
+      ]);
+    }
+    await db.outboxEvent.update({ where: { id: claim.id }, data: { availableAt: new Date(0) } });
+    expect(await processMergeOutboxBatch(connection)).toEqual({
+      selected: 1,
+      delivered: 0,
+      unhealthy: true,
+    });
+    expect(await db.outboxEvent.findUniqueOrThrow({ where: { id: claim.id } })).toMatchObject({
+      attempts: 9,
+      claimToken: null,
+      terminalAt: expect.any(Date),
+      failureCode: "lease_expired",
+    });
+    expect(await db.outboxConsumerCompletion.count()).toBe(0);
+  } finally {
+    await connection.end();
+  }
+});
+
+it("retries failed processing eight times, then replays the same terminal event with an audit record", async () => {
+  const { workspaceId } = await connectedProject();
+  await bindWorkspace(workspaceId);
+  const original = delivery();
+  expect(await ingest(original)).toBe("accepted");
+  const { id } = await db.outboxEvent.findFirstOrThrow();
+  const { connection } = await connectToTestDatabase();
+  try {
+    await connection.query(`
+      ALTER TABLE public."GitHubPullRequestMerge"
+      ADD CONSTRAINT test_merge_stays_pending CHECK ("readyAt" IS NULL);
+    `);
+    for (let attempt = 1; attempt <= 9; attempt++) {
+      const result = await processMergeOutboxBatch(connection);
+      expect(result).toEqual({ selected: 1, delivered: 0, unhealthy: attempt === 9 });
+      const event = await db.outboxEvent.findUniqueOrThrow({ where: { id } });
+      expect(event).toMatchObject({
+        attempts: attempt,
+        failureCode: "processing_failed",
+        claimToken: null,
+      });
+      expect(await db.outboxConsumerCompletion.count()).toBe(0);
+      if (attempt < 9) {
+        expect(event.terminalAt).toBeNull();
+        const { rows } = await connection.query<{ seconds: number }>(
+          `
+          SELECT extract(epoch FROM "availableAt" - clock_timestamp())::float AS seconds
+          FROM public."OutboxEvent" WHERE id = $1::uuid
+        `,
+          [id],
+        );
+        const cap = Math.min(3600, 60 * 2 ** (attempt - 1));
+        expect(rows[0]!.seconds).toBeGreaterThan(cap / 2 - 5);
+        expect(rows[0]!.seconds).toBeLessThanOrEqual(cap);
+        expect(await processMergeOutboxBatch(connection)).toEqual({
+          selected: 0,
+          delivered: 0,
+          unhealthy: false,
+        });
+        await db.outboxEvent.update({ where: { id }, data: { availableAt: new Date(0) } });
+      }
+    }
+    await connection.query(
+      'ALTER TABLE public."GitHubPullRequestMerge" DROP CONSTRAINT test_merge_stays_pending',
+    );
+    expect(await ingest(original)).toBe("duplicate");
+    expect(await processMergeOutboxBatch(connection)).toEqual({
+      selected: 0,
+      delivered: 0,
+      unhealthy: true,
+    });
+    await expect(requeueMergeOutboxEvent(connection, id, " ")).rejects.toMatchObject({
+      code: "23514",
+    });
+    expect(await requeueMergeOutboxEvent(connection, id, "Synthetic cause corrected")).toBe(true);
+    expect(await requeueMergeOutboxEvent(connection, id, "Second replay")).toBe(false);
+    expect(await db.outboxReplay.findMany()).toMatchObject([
+      {
+        eventId: id,
+        workspaceId,
+        reason: "Synthetic cause corrected",
+        priorAttempts: 9,
+        priorFailureCode: "processing_failed",
+        operator: databaseIdentity(process.env.TEST_DATABASE_URL!).user,
+      },
+    ]);
+
+    await db.outboxEvent.update({ where: { id }, data: { createdAt: new Date(0) } });
+    expect(await processMergeOutboxBatch(connection)).toEqual({
+      selected: 1,
+      delivered: 1,
+      unhealthy: true,
+    });
+    expect(await processMergeOutboxBatch(connection)).toEqual({
+      selected: 0,
+      delivered: 0,
+      unhealthy: false,
+    });
+    expect(await db.outboxConsumerCompletion.findMany()).toMatchObject([
+      { eventId: id, consumer: "merge_marker" },
+    ]);
+    expect(await db.outboxEvent.findMany()).toMatchObject([
+      { id, attempts: 1, deliveredAt: expect.any(Date) },
+    ]);
+    expect(await db.gitHubPullRequestMerge.findMany()).toMatchObject([
+      { number: 7n, mergedAt, readyAt: expect.any(Date) },
+    ]);
+    expect(await receipts()).toMatchObject([{ deliveryId: original.id }]);
+  } finally {
+    try {
+      await connection.query(
+        'ALTER TABLE public."GitHubPullRequestMerge" DROP CONSTRAINT IF EXISTS test_merge_stays_pending',
+      );
+    } finally {
+      await connection.end();
+    }
+  }
+});
+
+it("skips a busy event and selects at most 20 events in one batch", async () => {
+  const { workspaceId, projectId } = await connectedProject();
+  await db.gitHubPullRequestMerge.createMany({
+    data: Array.from({ length: 22 }, (_, index) => ({
+      workspaceId,
+      projectId,
+      repositoryId: "44",
+      number: index + 100,
+      mergedAt,
+    })),
+  });
+  const first = await connectToTestDatabase();
+  const second = await connectToTestDatabase();
+  try {
+    await first.connection.query("BEGIN");
+    const { rows } = await first.connection.query<{ id: string }>(
+      'SELECT id FROM public."OutboxEvent" ORDER BY "availableAt", id LIMIT 1 FOR UPDATE',
+    );
+    expect(await processMergeOutboxBatch(second.connection)).toEqual({
+      selected: 20,
+      delivered: 20,
+      unhealthy: false,
+    });
+    expect(await processMergeOutboxBatch(second.connection)).toEqual({
+      selected: 1,
+      delivered: 1,
+      unhealthy: false,
+    });
+    expect(await db.outboxEvent.findUniqueOrThrow({ where: { id: rows[0]!.id } })).toMatchObject({
+      attempts: 0,
+    });
+    await first.connection.query("ROLLBACK");
+    expect(await processMergeOutboxBatch(second.connection)).toEqual({
+      selected: 1,
+      delivered: 1,
+      unhealthy: false,
+    });
+    expect(await db.outboxConsumerCompletion.count()).toBe(22);
+  } finally {
+    await Promise.all([first.connection.end(), second.connection.end()]);
+  }
+});
+
+it("fails a batch when an event passes its deadline during processing", async () => {
+  const { workspaceId } = await connectedProject();
+  await bindWorkspace(workspaceId);
+  expect(await ingest(delivery())).toBe("accepted");
+  const { connection } = await connectToTestDatabase();
+  try {
+    // Move the deadline back during processing to simulate the clock crossing it without sleeping.
+    await connection.query(`
+      CREATE FUNCTION public.test_pass_merge_deadline() RETURNS trigger LANGUAGE plpgsql
+      AS 'BEGIN
+        UPDATE public."OutboxEvent" SET "createdAt" = clock_timestamp() - interval ''121 minutes'';
+        RETURN NEW;
+      END;';
+      CREATE TRIGGER test_pass_merge_deadline AFTER UPDATE OF "readyAt" ON public."GitHubPullRequestMerge"
+      FOR EACH ROW EXECUTE FUNCTION public.test_pass_merge_deadline();
+    `);
+    expect(await processMergeOutboxBatch(connection)).toEqual({
+      selected: 1,
+      delivered: 1,
+      unhealthy: true,
+    });
+    expect(await processMergeOutboxBatch(connection)).toEqual({
+      selected: 0,
+      delivered: 0,
+      unhealthy: false,
+    });
+  } finally {
+    try {
+      await connection.query(`
+        DROP TRIGGER IF EXISTS test_pass_merge_deadline ON public."GitHubPullRequestMerge";
+        DROP FUNCTION IF EXISTS public.test_pass_merge_deadline();
+      `);
+    } finally {
+      await connection.end();
+    }
+  }
 });

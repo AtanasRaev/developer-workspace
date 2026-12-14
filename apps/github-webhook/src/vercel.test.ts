@@ -54,7 +54,10 @@ function handler(ingest: Ingest, timeout?: number) {
 async function check(response: Response, status: number, outcome: string) {
   assert.equal(response.status, status);
   assert.equal(response.headers.get("cache-control"), "no-store");
-  assert.deepEqual(await response.json(), { outcome });
+  assert.deepEqual(
+    await response.json(),
+    outcome === "accepted" ? { outcome, marker: "pending" } : { outcome },
+  );
 }
 
 test("Vercel route exports the Fetch entry point and rejects other paths and methods", async () => {
