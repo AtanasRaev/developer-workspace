@@ -50,8 +50,9 @@ export default async function ReceivedReportsPage({
                 <dd>{report.status}</dd>
                 {report.taskId ? (
                   <>
-                    <dt>Task</dt>
+                    <dt>{report.hasTaskNotification ? "Notification" : "Task"}</dt>
                     <dd>
+                      {report.hasTaskNotification && "BUG task created. "}
                       <Link
                         href={`${projectPath}/tasks/${report.taskId}`}
                         className="underline underline-offset-4"

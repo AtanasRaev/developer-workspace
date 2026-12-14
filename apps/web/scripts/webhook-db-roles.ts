@@ -35,6 +35,7 @@ const appTables = {
   ProjectTimerSegment: "SELECT, INSERT, DELETE",
   RateLimit: "SELECT, INSERT, UPDATE, DELETE",
   ReceivedReport: "SELECT",
+  ReportNotification: "SELECT",
   Session: "SELECT, INSERT, UPDATE, DELETE",
   Task: "SELECT, INSERT, UPDATE",
   TaskPullRequestLink: "SELECT, INSERT, UPDATE",

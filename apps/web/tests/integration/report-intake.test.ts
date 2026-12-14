@@ -332,7 +332,7 @@ it("rolls back the report when enqueue fails and accepts a retry", async () => {
   expect((await POST(request())).status).toBe(202);
 });
 
-it("retries after archive and delivery failures, then creates one task across replay", async () => {
+it("rolls back the task, report link and notification, then delivers them once across replay", async () => {
   expect((await POST(request())).status).toBe(202);
   const event = await db.outboxEvent.findFirstOrThrow();
   await setArchive(new Date());
@@ -342,6 +342,7 @@ it("retries after archive and delivery failures, then creates one task across re
     unhealthy: false,
   });
   expect(await db.task.count()).toBe(0);
+  expect(await db.reportNotification.count()).toBe(0);
   await setArchive(null);
   await makeDue(event.id);
   await db.$executeRaw`ALTER TABLE "OutboxEvent" ADD CONSTRAINT "test_report_delivery_failure" CHECK ("deliveredAt" IS NULL)`;
@@ -353,6 +354,7 @@ it("retries after archive and delivery failures, then creates one task across re
     });
     expect(await db.task.count()).toBe(0);
     expect(await db.outboxConsumerCompletion.count()).toBe(0);
+    expect(await db.reportNotification.count()).toBe(0);
     expect(await db.outboxEvent.findFirstOrThrow()).toMatchObject({
       attempts: 2,
       failureCode: "processing_failed",
@@ -379,6 +381,16 @@ it("retries after archive and delivery failures, then creates one task across re
     revision: 0,
   });
   expect(await db.outboxConsumerCompletion.count()).toBe(1);
+  const notification = await db.reportNotification.findFirstOrThrow();
+  expect(notification).toEqual({
+    workspaceId: target.workspaceId,
+    reportId: event.reportId,
+    type: "report_task_created",
+    recipientUserId: ownerId,
+  });
+  await expect(db.reportNotification.create({ data: notification })).rejects.toMatchObject({
+    code: "P2002",
+  });
   expect((await POST(request())).status).toBe(200);
   expect(await processMergeOutboxBatch(worker)).toEqual({
     selected: 0,
@@ -401,4 +413,5 @@ it("retries after archive and delivery failures, then creates one task across re
     { id: task.id, title: "Title edited after delivery" },
   ]);
   expect(await db.outboxConsumerCompletion.count()).toBe(1);
+  expect(await db.reportNotification.findMany()).toEqual([notification]);
 });

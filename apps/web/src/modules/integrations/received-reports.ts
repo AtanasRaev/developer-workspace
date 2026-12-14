@@ -11,6 +11,7 @@ interface ReceivedReport {
   externalId: string;
   status: "Pending" | "Processing" | "Processed" | "Failed";
   taskId: string | null;
+  hasTaskNotification: boolean;
 }
 
 export async function listReceivedReports(
@@ -24,11 +25,16 @@ export async function listReceivedReports(
       const { project, workspace } = await getProjectDetail(principal, workspaceId, projectId, db);
       const before = cursor === undefined ? null : decodeCursor(cursor);
       const rows = await db.$queryRaw<ReceivedReport[]>`
-        SELECT "id", "title", "externalId", "status", "taskId"
-        FROM "ReceivedReport"
-        WHERE "workspaceId" = ${workspace.workspaceId}::uuid AND "projectId" = ${project.id}::uuid
-          AND (${before}::uuid IS NULL OR "id" < ${before}::uuid)
-        ORDER BY "id" DESC
+        SELECT r."id", r."title", r."externalId", r."status", r."taskId",
+          (r."taskId" IS NOT NULL AND n."reportId" IS NOT NULL) AS "hasTaskNotification"
+        FROM "ReceivedReport" r
+        LEFT JOIN "ReportNotification" n
+          ON ${workspace.isOwner} AND n."recipientUserId" = ${principal.userId}::uuid
+          AND n."workspaceId" = r."workspaceId" AND n."reportId" = r."id"
+          AND n."type" = 'report_task_created'
+        WHERE r."workspaceId" = ${workspace.workspaceId}::uuid AND r."projectId" = ${project.id}::uuid
+          AND (${before}::uuid IS NULL OR r."id" < ${before}::uuid)
+        ORDER BY r."id" DESC
         LIMIT ${DEFAULT_PAGE_LIMIT + 1}
       `;
       const items = rows.slice(0, DEFAULT_PAGE_LIMIT);

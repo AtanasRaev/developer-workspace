@@ -145,6 +145,8 @@ test("shows received reports and links to the task from a processed report", asy
   const processed = list.getByRole("listitem").filter({ hasText: "Report with a task" });
   await expect(processed.getByText("case:42", { exact: true })).toBeVisible();
   await expect(processed.getByText("Processed", { exact: true })).toBeVisible();
+  await expect(list.getByText("BUG task created.", { exact: false })).toHaveCount(1);
+  await expect(processed.getByText("Notification", { exact: true })).toBeVisible();
   expect(await response?.text()).not.toContain("Synthetic report payload");
   await expectNoHorizontalScroll(page);
 

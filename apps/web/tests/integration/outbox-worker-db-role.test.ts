@@ -79,6 +79,8 @@ it("limits the passwordless worker to the four outbox calls and detects privileg
       'SELECT 1 FROM public."GitHubPullRequestMerge"',
       'SELECT 1 FROM public."ExternalReport"',
       'INSERT INTO public."ExternalReport" DEFAULT VALUES',
+      'SELECT 1 FROM public."ReportNotification"',
+      'INSERT INTO public."ReportNotification" DEFAULT VALUES',
       "SELECT public.report_outbox_enqueue()",
       `SELECT public.merge_outbox_requeue('${id}', 'test')`,
       `SET ROLE ${rows[0]!.name}`,
