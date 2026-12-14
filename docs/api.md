@@ -323,18 +323,19 @@ Error:
 
 ## Error codes (Implemented, v0.0.4 and v0.1 first slice)
 
-| Code                  | HTTP status | Use                                                                         |
-| --------------------- | ----------- | --------------------------------------------------------------------------- |
-| `VALIDATION_ERROR`    | 400         | Path parameter, query, or request body is not valid                         |
-| `UNAUTHENTICATED`     | 401         | No session, a changed (tampered) session, an expired session, or signed out |
-| `FORBIDDEN`           | 403         | Member without an allowed role, or project write without a trusted origin   |
-| `WORKSPACE_NOT_FOUND` | 404         | Workspace does not exist or is outside the authorized scope                 |
-| `NOT_FOUND`           | 404         | Unknown route or project outside the authorized workspace                   |
-| `METHOD_NOT_ALLOWED`  | 405         | The route does not support the method                                       |
-| `CONFLICT`            | 409         | Reused creation key, stale revision, or edit to an archived project         |
-| `RATE_LIMITED`        | 429         | No producer in v0.0.4. `/api/v1` has no rate limits.                        |
-| `INTERNAL_ERROR`      | 500         | Unknown error                                                               |
-| `SERVICE_UNAVAILABLE` | 503         | Readiness check failed                                                      |
+| Code                     | HTTP status | Use                                                                               |
+| ------------------------ | ----------- | --------------------------------------------------------------------------------- |
+| `VALIDATION_ERROR`       | 400         | Path parameter, query, or request body is not valid                               |
+| `TIMESHEET_EXPORT_LIMIT` | 400         | The export range exceeds 366 UTC calendar days, or the result exceeds 10,000 rows |
+| `UNAUTHENTICATED`        | 401         | No session, a changed (tampered) session, an expired session, or signed out       |
+| `FORBIDDEN`              | 403         | Member without an allowed role, or project write without a trusted origin         |
+| `WORKSPACE_NOT_FOUND`    | 404         | Workspace does not exist or is outside the authorized scope                       |
+| `NOT_FOUND`              | 404         | Unknown route or project outside the authorized workspace                         |
+| `METHOD_NOT_ALLOWED`     | 405         | The route does not support the method                                             |
+| `CONFLICT`               | 409         | Reused creation key, stale revision, or edit to an archived project               |
+| `RATE_LIMITED`           | 429         | No producer in v0.0.4. `/api/v1` has no rate limits.                              |
+| `INTERNAL_ERROR`         | 500         | Unknown error                                                                     |
+| `SERVICE_UNAVAILABLE`    | 503         | Readiness check failed                                                            |
 
 The codes come from `ErrorCode` and `ERROR_STATUS` in `@devws/contracts`.
 

@@ -106,7 +106,7 @@ describe("timesheet CSV", () => {
     expect(billable.status).toBe(201);
     await save(archived, "2025-01-02T23:59:00Z", "2025-01-03T00:01:00Z");
     await db.project.update({ where: { id: archived.id }, data: { archivedAt: new Date() } });
-    await save(active, "2025-01-03T00:01:00Z", "2025-01-03T00:02:00Z");
+    await save(active, "2025-01-03T00:00:00Z", "2025-01-03T00:01:00Z");
     const other = await personalOwner("outside@example.com");
     const outside = await project(other.workspaceId, "Outside project");
     await save(outside, "2025-01-02T00:00:00Z", "2025-01-02T00:01:00Z");
@@ -176,6 +176,26 @@ describe("timesheet CSV", () => {
     const after = await request(team, member.cookie);
     expect(after.status).toBe(200);
     expect(await after.text()).toBe(expected);
+  });
+
+  it("requires both the Team owner ID and the OWNER membership role", async () => {
+    const owner = await personalOwner();
+    const member = await personalOwner("member@example.com");
+    const team = await createTeamWorkspace(db, owner.userId, [
+      { userId: member.userId, role: "MEMBER" },
+    ]);
+
+    await db.workspaceMember.update({
+      where: { workspaceId_userId: { workspaceId: team, userId: member.userId } },
+      data: { role: "OWNER" },
+    });
+    await expectError(await request(team, member.cookie), 404, "WORKSPACE_NOT_FOUND");
+
+    await db.workspaceMember.update({
+      where: { workspaceId_userId: { workspaceId: team, userId: owner.userId } },
+      data: { role: "MEMBER" },
+    });
+    await expectError(await request(team, owner.cookie), 403, "FORBIDDEN");
   });
 
   it("requires a browser session even when the owner has a terminal token", async () => {
@@ -270,6 +290,7 @@ describe("timesheet CSV", () => {
       ["\u0001-1", '"\'\u0001-1"'],
       ["\u200B@SUM(1)", '"\'\u200B@SUM(1)"'],
       ["\tTab", '"\'\tTab"'],
+      ["\rCarriage return", '"\'\rCarriage return"'],
       [" \nLine", '"\' \nLine"'],
       ['=1,"x"', '"\'=1,""x"""'],
     ] as const;
