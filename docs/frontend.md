@@ -98,6 +98,10 @@ Stop all unfinished timers in a project before you archive it. An archived proje
 - Select a date in the week to see its saved entries. Use **Previous week**, **Next week**, **Today**, or **Go to date** to select a different week.
 - Open a saved entry to see its details or correct it. Select **Back to time overview** to return to the same date.
 
+## Timesheet CSV export (Implemented, v0.6 first slice)
+
+On the workspace card, open **Time overview** for a Personal workspace or **Time summary** for a Team workspace. In **Timesheet export**, enter **Start date (UTC)** and **End date (UTC)**. Select **Download CSV**. Only the current workspace owner can export its saved entries. The export includes both dates in UTC. Refer to the [CSV columns and limits](api.md#timesheet-csv-export-implemented-v06-first-slice).
+
 ## Monthly Personal workspace dashboard (Implemented, v0.1 seventh slice)
 
 - **This month** shows recorded time, billable time, billable time without a rate, and estimated earnings for the current month in the owner's time zone. If the time zone is unavailable, the dashboard shows a message and uses UTC.

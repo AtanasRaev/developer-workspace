@@ -271,6 +271,24 @@ Use `GET /api/v1/workspaces/{id}/time-summary`. Only the actual workspace owner 
 - Use a project cursor for the same workspace, time zone, and week. Use an entry cursor for the same workspace, time zone, and date. A cursor that is outside its scope or refers to an entry that no longer contributes gives `400 VALIDATION_ERROR`. Reload the first page when that occurs.
 - Read `week.earnings` and `selectedDay.earnings` for complete workspace totals. Each project row has `weekEarnings` and `dayEarnings`. Each total gives `billableSeconds`, `noRateSeconds`, and `amounts`. A monetary amount is a decimal string in its specified currency. Each entry row gives the billing choice and whether the entry contains billable time without a rate. (Implemented, v0.1 sixth slice)
 
+## Timesheet CSV export (Implemented, v0.6 first slice)
+
+Send `GET /api/v1/workspaces/{id}/timesheet.csv?start=2025-01-01&end=2025-01-31`.
+Use a browser session. The server checks that the current user owns the requested Personal or Team workspace and has `OWNER` membership. A Team member without ownership gets `403 FORBIDDEN`. A user without membership gets `404 WORKSPACE_NOT_FOUND`. Requests without a session and requests with only a bearer token get `401 UNAUTHENTICATED`.
+
+Give both dates in `YYYY-MM-DD` format. The server includes entries that start at or after midnight UTC on `start` and before midnight UTC on the day after `end`. It sorts by start time, then by entry ID, with the earliest values first. Each saved entry has one row. An entry that crosses midnight keeps its full duration. Entries from archived projects are included.
+
+| Column             | Value                                                                                                                                                                                                                                                                                                                                                              |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Project            | Current project name. The CSV puts the name in quotes and doubles each quote in the name. The export can add a leading apostrophe to prevent spreadsheets from reading the name as a formula. This applies to formula triggers after spaces or control characters and to leading tabs or line breaks. The decoded CSV value can contain this additional character. |
+| Work date (UTC)    | Entry start date in UTC, in `YYYY-MM-DD` format.                                                                                                                                                                                                                                                                                                                   |
+| Duration (seconds) | Full saved entry duration as an integer number of seconds.                                                                                                                                                                                                                                                                                                         |
+| Billable           | `true` for an entry marked billable. All other entries give `false`, including entries saved before the billable field was added.                                                                                                                                                                                                                                  |
+
+An empty range gives only the header row. The range can contain up to 366 calendar days and 10,000 saved entries. Invalid or reversed dates give `400 VALIDATION_ERROR`. If a limit is exceeded, the server gives `400 TIMESHEET_EXPORT_LIMIT` and asks for a shorter range.
+
+The download uses `Content-Type: text/csv; charset=utf-8` and `Cache-Control: no-store`. The `Content-Disposition` header requests an attachment with the filename `timesheet-<start>-to-<end>.csv`.
+
 ## Envelopes (Implemented, v0.0.4)
 
 Success:

@@ -11,9 +11,10 @@ import {
 import { describe, expect, it } from "vitest";
 
 describe("error codes", () => {
-  it("has the 9 codes of the plan and METHOD_NOT_ALLOWED, with their HTTP status", () => {
+  it("defines an HTTP status for each API error code", () => {
     expect(ERROR_STATUS).toEqual({
       VALIDATION_ERROR: 400,
+      TIMESHEET_EXPORT_LIMIT: 400,
       UNAUTHENTICATED: 401,
       FORBIDDEN: 403,
       WORKSPACE_NOT_FOUND: 404,
@@ -24,7 +25,7 @@ describe("error codes", () => {
       INTERNAL_ERROR: 500,
       SERVICE_UNAVAILABLE: 503,
     });
-    expect(ErrorCode.options).toHaveLength(10);
+    expect([...ErrorCode.options].sort()).toEqual(Object.keys(ERROR_STATUS).sort());
   });
 
   it("has a fixed message for each code", () => {
@@ -172,6 +173,7 @@ describe("buildOpenApiDocument", () => {
       "/api/v1/workspaces/{id}/invitations": ["delete", "get", "post"],
       "/api/v1/account/email-verification": ["post"],
       "/api/v1/team-invitations": ["get", "post"],
+      "/api/v1/workspaces/{id}/timesheet.csv": ["get"],
       [teamAssignmentPath]: ["patch"],
       [teamStatusPath]: ["patch"],
       ...personalWorkspacePaths,
@@ -234,6 +236,7 @@ describe("buildOpenApiDocument", () => {
       "/api/v1/workspaces/{id}/invitations",
       "/api/v1/account/email-verification",
       "/api/v1/team-invitations",
+      "/api/v1/workspaces/{id}/timesheet.csv",
       teamAssignmentPath,
       teamStatusPath,
       ...Object.keys(personalWorkspacePaths),
@@ -381,6 +384,21 @@ describe("buildOpenApiDocument", () => {
     expect(
       get.parameters.filter(({ in: location }) => location === "query").map(({ name }) => name),
     ).toEqual(["date", "projectCursor", "entryCursor", "limit"]);
+  });
+
+  it("documents a CSV attachment and two required date parameters", () => {
+    const { get } = doc.paths["/api/v1/workspaces/{id}/timesheet.csv"];
+    expect(get.responses["200"]).toMatchObject({
+      content: { "text/csv": { schema: { type: "string" } } },
+      headers: {
+        "Content-Disposition": { schema: { type: "string" } },
+        "Cache-Control": { schema: { const: "no-store" } },
+      },
+    });
+    expect(get.parameters.filter(({ in: location }) => location === "query")).toMatchObject([
+      { name: "start", required: true, schema: { type: "string", format: "date" } },
+      { name: "end", required: true, schema: { type: "string", format: "date" } },
+    ]);
   });
 
   it("documents strict task write bodies, field limits, origin, and conflicts", () => {

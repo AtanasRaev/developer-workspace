@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { BASE_URL, E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
 import { setE2eTimeZone } from "./support/test-db";
@@ -88,4 +89,21 @@ test("navigates the owner-local calendar and reads corrected and archived time",
     .poll(async () => [returnDate, sofiaDate.format()].includes(await date.inputValue()))
     .toBe(true);
   await expect(entries).toContainText("No saved time entries for this date.");
+
+  const exportSection = page.getByRole("region", { name: "Timesheet export" });
+  await exportSection.getByLabel("Start date (UTC)").fill("2023-01-01");
+  await exportSection.getByLabel("End date (UTC)").fill("2024-03-31");
+  const downloadButton = exportSection.getByRole("button", { name: "Download CSV" });
+  await downloadButton.press("Enter");
+  await expect(exportSection.getByRole("alert")).toContainText("Choose a shorter date range.");
+  await exportSection.getByLabel("Start date (UTC)").fill("2024-03-31");
+  const downloaded = page.waitForEvent("download");
+  await downloadButton.press("Enter");
+  const file = await downloaded;
+  expect(file.suggestedFilename()).toBe("timesheet-2024-03-31-to-2024-03-31.csv");
+  expect(await readFile(await file.path(), "utf8")).toBe(
+    `Project,Work date (UTC),Duration (seconds),Billable\r\n"${projectName}",2024-03-31,9,false\r\n`,
+  );
+  await expect(exportSection.getByRole("alert")).toHaveCount(0);
+  await expectNoHorizontalScroll(page);
 });

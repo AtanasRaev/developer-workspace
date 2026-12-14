@@ -71,6 +71,7 @@ import {
   TerminalTokenWriteInput,
 } from "./terminal";
 import { TimeSummary, TimeSummaryQuery } from "./time-summary";
+import { TimesheetCsvQuery } from "./timesheet-csv";
 import { TeamTimerSnapshot, TimerSnapshot, UpdateTimerInput } from "./timers";
 import {
   CreateTeamWorkspaceInput,
@@ -1475,6 +1476,38 @@ export function buildOpenApiDocument() {
               "TimeSummaryEnvelope",
             ),
             ...PROJECT_ERRORS,
+            "404": errorResponse("The workspace was not found."),
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/timesheet.csv": {
+        get: {
+          operationId: "exportTimesheetCsv",
+          summary: "Download saved time entries as the workspace Owner.",
+          security: SESSION_SECURITY,
+          parameters: [
+            workspaceIdParameter,
+            ...(["start", "end"] as const).map((name) => ({
+              name,
+              in: "query",
+              required: true,
+              description: `Inclusive ${name} date in UTC.`,
+              schema: parameterSchema(TimesheetCsvQuery.shape[name]),
+            })),
+          ],
+          responses: {
+            "200": {
+              ...response("A CSV attachment with one row per saved entry.", {
+                "text/csv": { schema: { type: "string" } },
+              }),
+              headers: {
+                ...RESPONSE_HEADERS,
+                "Content-Disposition": { schema: { type: "string" } },
+                "Cache-Control": { schema: { type: "string", const: "no-store" } },
+              },
+            },
+            ...PROJECT_ERRORS,
+            "400": errorResponse("The date range is invalid or exceeds an export limit."),
             "404": errorResponse("The workspace was not found."),
           },
         },
