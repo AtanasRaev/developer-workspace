@@ -123,7 +123,7 @@ const workspaceIdSchema = z.uuid();
  * the same WORKSPACE_NOT_FOUND error. Thus a client cannot find out which workspaces exist.
  */
 export async function requireWorkspaceMember(
-  principal: Principal,
+  principal: Pick<Principal, "userId">,
   workspaceId: string,
   db: Pick<PrismaClient, "workspaceMember"> = getDb(),
 ): Promise<WorkspaceAccess> {
@@ -145,7 +145,7 @@ export async function requireWorkspaceMember(
  * FORBIDDEN. A non-member gets WORKSPACE_NOT_FOUND (see requireWorkspaceMember).
  */
 export async function requireWorkspaceRole(
-  principal: Principal,
+  principal: Pick<Principal, "userId">,
   workspaceId: string,
   allowedRoles: readonly WorkspaceRole[],
   db: Pick<PrismaClient, "workspaceMember"> = getDb(),

@@ -211,6 +211,13 @@ Use `POST .../tasks/{taskId}/pull-request-links/from-github`. Send `number`, `co
 
 An exact retry reads the creation receipt with current workspace and task authorization. The PR can be closed and the repository can be disconnected. A removed link returns a conflict. A stale connection, missing permission, or unavailable PR also returns a conflict. A temporary provider failure returns `503 SERVICE_UNAVAILABLE`. No provider failure changes the saved connection.
 
+## External report routes (Implemented locally, v0.5)
+
+- `POST /api/v1/reports` accepts a signed report for one configured project.
+- `POST /api/v1/reports/status` gives the current task status and revision for one report. The route requires the status sync setting, a signature for the configured project and owner, and current owner access.
+
+Refer to [the report intake and status sync procedure](v0.5-outbox.md#report-status-sync-implemented-locally) for request and response fields.
+
 ## Manual time entry routes (Implemented, v0.1 third slice)
 
 Each route starts with `/api/v1/workspaces/{id}/projects/{projectId}/time-entries`. Access requires the actual workspace owner to have `OWNER` membership. The owner can read entries in archived projects. Only active projects permit writes.

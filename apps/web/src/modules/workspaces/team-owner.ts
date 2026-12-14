@@ -5,7 +5,7 @@ import { requireWorkspaceRole, type Principal } from "@/modules/workspaces/autho
 
 export async function requireTeamOwner(
   db: Prisma.TransactionClient,
-  principal: Principal,
+  principal: Pick<Principal, "userId">,
   requestedId: string,
   lock: boolean,
 ) {
@@ -37,7 +37,7 @@ export async function requireTeamOwner(
 /** Checks ownership for operations shared by Personal and Team workspaces. */
 export async function requireWorkspaceOwner(
   db: Prisma.TransactionClient,
-  principal: Principal,
+  principal: Pick<Principal, "userId">,
   requestedId: string,
   lockTeam = false,
 ) {

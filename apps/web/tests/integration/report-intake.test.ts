@@ -2,11 +2,13 @@ import { createHmac, randomUUID } from "node:crypto";
 import { Client } from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { POST } from "@/app/api/v1/reports/route";
+import { POST as POST_STATUS } from "@/app/api/v1/reports/status/route";
 import { getDb, poolConfig } from "@/lib/db";
 import {
   processMergeOutboxBatch,
   requeueMergeOutboxEvent,
 } from "@/modules/github-repositories/merge-outbox";
+import { updateTask } from "@/modules/tasks";
 import { assertConnectedToTestDatabase } from "../../prisma/db-target-guard";
 import { resetTestDatabase } from "../setup/reset-db";
 
@@ -19,17 +21,24 @@ const original = {
   description: "Test description",
 };
 let target: { workspaceId: string; projectId: string };
+let ownerId: string;
 
 async function createProject() {
   const key = randomUUID();
   const user = await db.user.create({ data: { name: "Report test", email: `${key}@example.com` } });
   const workspace = await db.workspace.create({
-    data: { name: "Report test", slug: key, type: "PERSONAL", ownerId: user.id },
+    data: {
+      name: "Report test",
+      slug: key,
+      type: "PERSONAL",
+      ownerId: user.id,
+      members: { create: { userId: user.id, role: "OWNER" } },
+    },
   });
   const project = await db.project.create({
     data: { name: "Report test", workspaceId: workspace.id, creationKey: key },
   });
-  return { workspaceId: workspace.id, projectId: project.id };
+  return { workspaceId: workspace.id, projectId: project.id, ownerId: user.id };
 }
 
 function request(
@@ -39,15 +48,17 @@ function request(
     signature,
     headers,
     url = "http://localhost/api/v1/reports",
+    purpose = "report.v1",
   }: {
     binding?: typeof target;
     signature?: string;
     headers?: Record<string, string>;
     url?: string;
+    purpose?: string;
   } = {},
 ) {
   const digest = createHmac("sha256", Buffer.from(secret, "hex"))
-    .update(`report.v1\n${binding.workspaceId}\n${binding.projectId}\n`)
+    .update(`${purpose}\n${binding.workspaceId}\n${binding.projectId}\n`)
     .update(body)
     .digest("hex");
   return new Request(url, {
@@ -59,6 +70,24 @@ function request(
       ...headers,
     },
   });
+}
+
+function statusRequest(
+  fields: Record<string, unknown> = {},
+  options: NonNullable<Parameters<typeof request>[1]> = {},
+) {
+  return request(
+    JSON.stringify({
+      externalId: original.externalId,
+      sentAt: Math.floor(Date.now() / 1000),
+      ...fields,
+    }),
+    {
+      purpose: `report.status.v1\n${ownerId}`,
+      url: "http://localhost/api/v1/reports/status",
+      ...options,
+    },
+  );
 }
 
 async function setArchive(archivedAt: Date | null) {
@@ -78,7 +107,9 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await resetTestDatabase(db);
-  target = await createProject();
+  const project = await createProject();
+  ownerId = project.ownerId;
+  target = { workspaceId: project.workspaceId, projectId: project.projectId };
   vi.stubEnv("REPORT_INTAKE_WORKSPACE_ID", target.workspaceId);
   vi.stubEnv("REPORT_INTAKE_PROJECT_ID", target.projectId);
   vi.stubEnv("REPORT_INTAKE_SECRET", secret);
@@ -92,6 +123,96 @@ afterAll(async () => {
     await worker.end();
     await db.$disconnect();
   }
+});
+
+it("keeps status sync opt-in and separates signed status requests from report intake", async () => {
+  vi.stubEnv("REPORT_STATUS_SYNC_OWNER_ID", undefined);
+  expect((await POST_STATUS(statusRequest())).status).toBe(404);
+  vi.stubEnv("REPORT_STATUS_SYNC_OWNER_ID", ownerId);
+  const missing = statusRequest();
+  missing.headers.delete("x-report-signature-256");
+  expect((await POST_STATUS(missing)).status).toBe(401);
+  expect((await POST_STATUS(statusRequest({}, { purpose: "report.v1" }))).status).toBe(401);
+  expect((await POST(statusRequest())).status).toBe(401);
+  expect(
+    (await POST_STATUS(statusRequest({}, { purpose: `report.status.v1\n${randomUUID()}` }))).status,
+  ).toBe(401);
+  expect(
+    (await POST_STATUS(statusRequest({ sentAt: Math.floor(Date.now() / 1000) - 600 }))).status,
+  ).toBe(401);
+  expect((await POST_STATUS(statusRequest({ workspaceId: target.workspaceId }))).status).toBe(400);
+  expect((await POST_STATUS(statusRequest({ externalId: "x".repeat(1024) }))).status).toBe(400);
+  expect(await db.externalReport.count()).toBe(0);
+});
+
+it("returns only the current source status, handles replays, and leaves conflicting data intact", async () => {
+  vi.stubEnv("REPORT_STATUS_SYNC_OWNER_ID", ownerId);
+  expect((await POST_STATUS(statusRequest())).status).toBe(404);
+  expect((await POST(request())).status).toBe(202);
+  expect(await (await POST_STATUS(statusRequest())).json()).toEqual({
+    data: { outcome: "waiting", processingStatus: "Pending" },
+  });
+  expect((await processMergeOutboxBatch(worker)).delivered).toBe(1);
+  const task = await db.task.findFirstOrThrow();
+  const initial = await POST_STATUS(statusRequest());
+  expect(initial.headers.get("cache-control")).toBe("no-store");
+  expect(await initial.json()).toEqual({
+    data: { outcome: "update", status: "TODO", revision: 0 },
+  });
+
+  const principal = { authMethod: "session", userId: ownerId, sessionId: randomUUID() } as const;
+  for (const [revision, status] of [
+    [0, "IN_PROGRESS"],
+    [1, "DONE"],
+  ] as const) {
+    await updateTask(principal, target.workspaceId, target.projectId, task.id, {
+      revision,
+      status,
+    });
+  }
+  const poll = statusRequest({ known: { status: "TODO", revision: 0 } });
+  const replay = poll.clone();
+  const latest = { status: "DONE", revision: 2 };
+  for (const delivery of [poll, replay]) {
+    expect(await (await POST_STATUS(delivery)).json()).toEqual({
+      data: { outcome: "update", ...latest },
+    });
+  }
+  expect(await (await POST_STATUS(statusRequest({ known: latest }))).json()).toEqual({
+    data: { outcome: "current", ...latest },
+  });
+  expect((await POST_STATUS(statusRequest({ known: { ...latest, status: "TODO" } }))).status).toBe(
+    409,
+  );
+  expect((await POST_STATUS(statusRequest({ known: { ...latest, revision: 3 } }))).status).toBe(
+    409,
+  );
+  expect(await db.task.findMany()).toMatchObject([{ id: task.id, ...latest }]);
+  expect(await db.externalReport.count()).toBe(1);
+  expect(await db.outboxEvent.count()).toBe(1);
+  expect(await db.outboxConsumerCompletion.count()).toBe(1);
+});
+
+it("checks the bound project and removes status access when the owner membership ends", async () => {
+  vi.stubEnv("REPORT_STATUS_SYNC_OWNER_ID", ownerId);
+  expect((await POST(request())).status).toBe(202);
+  expect((await processMergeOutboxBatch(worker)).delivered).toBe(1);
+  const sibling = await db.project.create({
+    data: {
+      workspaceId: target.workspaceId,
+      name: "Sibling project",
+      creationKey: randomUUID(),
+    },
+  });
+  const otherBinding = { workspaceId: target.workspaceId, projectId: sibling.id };
+  expect((await POST_STATUS(statusRequest({}, { binding: otherBinding }))).status).toBe(401);
+  vi.stubEnv("REPORT_INTAKE_PROJECT_ID", sibling.id);
+  expect((await POST_STATUS(statusRequest({}, { binding: otherBinding }))).status).toBe(404);
+  vi.stubEnv("REPORT_INTAKE_PROJECT_ID", target.projectId);
+  await db.workspaceMember.delete({
+    where: { workspaceId_userId: { workspaceId: target.workspaceId, userId: ownerId } },
+  });
+  expect((await POST_STATUS(statusRequest())).status).toBe(404);
 });
 
 it("rejects invalid signatures, a different signed binding, and missing configuration", async () => {
