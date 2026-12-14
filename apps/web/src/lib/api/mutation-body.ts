@@ -19,11 +19,32 @@ export async function readMutationBody(
   if (mediaType !== "application/json") {
     throw invalidBody("unsupported_media_type");
   }
+  const bytes = await readBodyBytes(request, maxBodyBytes);
+  try {
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch {
+    throw invalidBody("invalid_json");
+  }
+}
+
+export async function readBodyBytes(
+  request: Request,
+  maxBodyBytes: number,
+  timeoutMs?: number,
+): Promise<Uint8Array> {
   if (!request.body) {
     throw invalidBody("invalid_json");
   }
 
   const reader = request.body.getReader();
+  let timedOut = false;
+  const timeout =
+    timeoutMs === undefined
+      ? undefined
+      : setTimeout(() => {
+          timedOut = true;
+          void reader.cancel().catch(() => undefined);
+        }, timeoutMs);
   const bytes = new Uint8Array(maxBodyBytes);
   let length = 0;
   try {
@@ -37,11 +58,13 @@ export async function readMutationBody(
       bytes.set(value, length);
       length += value.byteLength;
     }
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, length)));
+    if (timedOut) throw invalidBody("body_timeout");
+    return bytes.subarray(0, length);
   } catch (error) {
     if (error instanceof ApiError) throw error;
     throw invalidBody("invalid_json");
   } finally {
+    clearTimeout(timeout);
     reader.releaseLock();
   }
 }

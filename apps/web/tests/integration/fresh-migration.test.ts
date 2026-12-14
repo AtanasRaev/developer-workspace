@@ -319,6 +319,7 @@ describe("fresh migration", () => {
           "Account",
           "CompletedTimerSession",
           "CompletedTimerSessionPullRequest",
+          "ExternalReport",
           "GitHubPullRequestMerge",
           "GitHubWebhookBinding",
           "GitHubWebhookDelivery",

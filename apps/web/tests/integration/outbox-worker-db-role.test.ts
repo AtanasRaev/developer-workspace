@@ -77,6 +77,9 @@ it("limits the passwordless worker to the four outbox calls and detects privileg
       'SELECT "id" FROM public."OutboxEvent"',
       'UPDATE public."OutboxEvent" SET "attempts" = 0',
       'SELECT 1 FROM public."GitHubPullRequestMerge"',
+      'SELECT 1 FROM public."ExternalReport"',
+      'INSERT INTO public."ExternalReport" DEFAULT VALUES',
+      "SELECT public.report_outbox_enqueue()",
       `SELECT public.merge_outbox_requeue('${id}', 'test')`,
       `SET ROLE ${rows[0]!.name}`,
       "CREATE TEMPORARY TABLE worker_temp(id integer)",
@@ -117,6 +120,10 @@ it("limits the passwordless worker to the four outbox calls and detects privileg
       ],
       [
         "GRANT EXECUTE ON FUNCTION public.merge_outbox_requeue(uuid,text) TO PUBLIC",
+        "unsafe_outbox_routines",
+      ],
+      [
+        `GRANT EXECUTE ON FUNCTION public.report_outbox_enqueue() TO ${worker}`,
         "unsafe_outbox_routines",
       ],
       [

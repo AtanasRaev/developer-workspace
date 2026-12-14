@@ -23,6 +23,7 @@ const appTables = {
   AccountEmailVerification: "SELECT, INSERT, UPDATE, DELETE",
   CompletedTimerSession: "SELECT, INSERT",
   CompletedTimerSessionPullRequest: "SELECT, INSERT, UPDATE",
+  ExternalReport: "SELECT, INSERT",
   GitHubPullRequestMerge: "SELECT",
   Project: "SELECT, INSERT, UPDATE",
   ProjectGitHubRepository: "SELECT, INSERT, UPDATE",

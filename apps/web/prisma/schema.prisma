@@ -156,6 +156,7 @@ model Project {
   terminalTokens          ProjectTerminalToken[]
   completedTimerSessions  CompletedTimerSession[]
   githubPullRequestMerges GitHubPullRequestMerge[]
+  externalReports         ExternalReport[]
 
   @@unique([workspaceId, id])
   @@unique([workspaceId, creationKey])
@@ -301,7 +302,24 @@ model GitHubPullRequestMerge {
   @@index([workspaceId, projectId], map: "GitHubPullRequestMerge_project_idx")
 }
 
-/// A merge event with a two-field payload and a bounded delivery budget.
+/// One normalized report in the project bound to the intake.
+model ExternalReport {
+  id          String   @id @db.Uuid
+  workspaceId String   @db.Uuid
+  projectId   String   @db.Uuid
+  externalId  String   @db.VarChar(128)
+  title       String   @db.VarChar(200)
+  description String?  @db.VarChar(4000)
+  receivedAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  project Project       @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade)
+  event   OutboxEvent?
+
+  @@unique([workspaceId, id])
+  @@unique([workspaceId, projectId, externalId])
+}
+
+/// One source reference and a bounded delivery budget.
 model OutboxEvent {
   id           String    @id @db.Uuid
   workspaceId  String    @db.Uuid
@@ -309,8 +327,9 @@ model OutboxEvent {
   occurredAt   DateTime  @db.Timestamptz(3)
   actorId      String?   @db.Uuid
   version      Int
-  repositoryId String    @db.VarChar(16)
-  number       BigInt
+  repositoryId String?   @db.VarChar(16)
+  number       BigInt?
+  reportId     String?   @db.Uuid
   createdAt    DateTime  @default(now()) @db.Timestamptz(3)
   availableAt  DateTime  @default(now()) @db.Timestamptz(3)
   attempts     Int       @default(0)
@@ -319,11 +338,13 @@ model OutboxEvent {
   terminalAt   DateTime? @db.Timestamptz(3)
   failureCode  String?
 
-  fact        GitHubPullRequestMerge     @relation(fields: [workspaceId, repositoryId, number], references: [workspaceId, repositoryId, number], onDelete: Cascade, map: "OutboxEvent_fact_fkey")
+  fact        GitHubPullRequestMerge?    @relation(fields: [workspaceId, repositoryId, number], references: [workspaceId, repositoryId, number], onDelete: Cascade, map: "OutboxEvent_fact_fkey")
+  report      ExternalReport?            @relation(fields: [workspaceId, reportId], references: [workspaceId, id], onDelete: Cascade)
   completions OutboxConsumerCompletion[]
   replays     OutboxReplay[]
 
   @@unique([workspaceId, repositoryId, number, type], map: "OutboxEvent_fact_type_key")
+  @@unique([workspaceId, reportId])
   @@unique([workspaceId, id], map: "OutboxEvent_workspace_id_key")
 }
 

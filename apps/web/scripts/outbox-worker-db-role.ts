@@ -14,6 +14,7 @@ const routines = [
   "public.merge_outbox_unhealthy(uuid[])",
 ];
 const requeue = "public.merge_outbox_requeue(uuid,text)";
+const reportEnqueue = "public.report_outbox_enqueue()";
 type Action = "provision" | "check";
 
 class RoleError extends Error {}
@@ -58,19 +59,20 @@ async function checkRoutineDefinitions(db: Client) {
   await requireSafe(
     db,
     "unsafe_outbox_routines",
-    `SELECT count(*) = 5 AND bool_and(
+    `SELECT count(*) = cardinality($1::text[]) AND bool_and(
         p.proowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
-        AND p.prosecdef = (p.oid <> to_regprocedure($2))
+        AND p.prosecdef = (p.oid <> to_regprocedure($4))
         AND coalesce('search_path=public, pg_temp' = ANY(p.proconfig), false)
         AND NOT EXISTS (
           SELECT FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
           WHERE a.grantee <> p.proowner
-            AND (p.oid = to_regprocedure($2) OR a.grantee IS DISTINCT FROM (SELECT oid FROM pg_roles WHERE rolname = $3) OR a.is_grantable)
+            AND (p.oid NOT IN (SELECT to_regprocedure(signature) FROM unnest($2::text[]) s(signature))
+              OR a.grantee IS DISTINCT FROM (SELECT oid FROM pg_roles WHERE rolname = $3) OR a.is_grantable)
         )
       ) AS safe
       FROM pg_proc p
       WHERE p.oid IN (SELECT to_regprocedure(signature) FROM unnest($1::text[]) s(signature))`,
-    [[...routines, requeue], requeue, worker],
+    [[...routines, requeue, reportEnqueue], routines, worker, requeue],
   );
 }
 
