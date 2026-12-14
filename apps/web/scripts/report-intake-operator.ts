@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import { parseEnv } from "node:util";
+import { createRequire } from "node:module";
 import {
   type ReportProject,
   reportProjectFromEnv,
@@ -41,16 +41,27 @@ function run([action, workspaceId, projectId, ...extra]: string[]): string | und
     return;
   }
 
-  let saved: NodeJS.Dict<string>;
+  const shell = reportProjectFromEnv(process.env);
+  const file = { path: bindingFile, contents: "", env: {} };
   try {
-    saved = parseEnv(readFileSync(bindingFile, "utf8"));
+    file.contents = readFileSync(bindingFile, "utf8");
+    // Use the parser from the pinned Next.js package to match its dotenv syntax.
+    const requireFromNext = createRequire(import.meta.resolve("next/package.json"));
+    const { processEnv } = requireFromNext("@next/env");
+    // Shell values can mask file values during expansion. Check them separately.
+    delete process.env.REPORT_INTAKE_WORKSPACE_ID;
+    delete process.env.REPORT_INTAKE_PROJECT_ID;
+    processEnv([file], process.cwd(), { info() {}, error() {} }, true);
   } catch {
     return "Could not read the local development file.";
   }
-  if (!matchesProject(saved, expected.data)) {
+  if (!matchesProject(file.env, expected.data)) {
     return "The saved report intake binding does not match.";
   }
-  const effective = { ...saved, ...process.env };
+  const effective = {
+    REPORT_INTAKE_WORKSPACE_ID: shell.workspaceId ?? expected.data.workspaceId,
+    REPORT_INTAKE_PROJECT_ID: shell.projectId ?? expected.data.projectId,
+  };
   if (!matchesProject(effective, expected.data)) {
     return "Shell variables override the saved report intake binding.";
   }

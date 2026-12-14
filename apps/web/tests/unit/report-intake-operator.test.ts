@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -77,4 +77,14 @@ it("rejects a shell override that changes the bind target", () => {
   expect(override.status).toBe(1);
   expect(override.stderr).toBe("Shell variables override the saved report intake binding.\n");
   expect(override.stdout).toBe("");
+});
+
+it("uses the same dotenv assignment syntax as Next.js", () => {
+  expect(run(["bind", workspaceId, projectId]).status).toBe(0);
+  appendFileSync(bindingFile, `REPORT_INTAKE_PROJECT_ID: ${otherId}\n`);
+
+  const check = run(["check", workspaceId, projectId]);
+  expect(check.status).toBe(1);
+  expect(check.stderr).toBe("The saved report intake binding does not match.\n");
+  expect(run(["check", workspaceId, otherId]).status).toBe(0);
 });
