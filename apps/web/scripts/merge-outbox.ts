@@ -23,6 +23,47 @@ async function readReason() {
   return reason;
 }
 
+function localDatabaseUrl(env: NodeJS.ProcessEnv) {
+  const url = assertTestDatabaseUrl(env.TEST_DATABASE_URL, [env.DATABASE_URL, env.DIRECT_URL]);
+  const { host } = databaseIdentity(url);
+  const query = [...new URL(url).searchParams];
+  if (
+    !["127.0.0.1", "::1"].includes(host) ||
+    query.some(([name, value]) => name !== "sslmode" || value !== "disable") ||
+    query.length > 1
+  ) {
+    throw new Error("invalid_local_database");
+  }
+  return url;
+}
+
+const workerUser = "devws_outbox_worker";
+const workerDatabase = "devws_dev";
+
+function workerConnection(connectionString: string) {
+  const { database, port, user } = databaseIdentity(connectionString);
+  const url = new URL(connectionString);
+  if (
+    database !== workerDatabase ||
+    user !== workerUser ||
+    !url.password ||
+    url.hash ||
+    (url.search !== "" && url.search !== "?sslmode=verify-full")
+  ) {
+    throw new Error("invalid_worker_database");
+  }
+  return {
+    host: url.hostname.replace(/^\[(.+)\]$/, "$1"),
+    port: Number(port),
+    database,
+    user,
+    password: decodeURIComponent(url.password),
+    ssl: { rejectUnauthorized: true },
+  };
+}
+
+const workerUrl = process.env.DEVWS_OUTBOX_WORKER_DATABASE_URL;
+
 async function main(args: string[]) {
   const requeue =
     args.length === 2 &&
@@ -34,29 +75,35 @@ async function main(args: string[]) {
     );
     return 1;
   }
-  const env = process.env;
-  const url = assertTestDatabaseUrl(env.TEST_DATABASE_URL, [env.DATABASE_URL, env.DIRECT_URL]);
-  const { host } = databaseIdentity(url);
-  const query = [...new URL(url).searchParams];
-  if (
-    !["127.0.0.1", "::1"].includes(host) ||
-    query.some(([name, value]) => name !== "sslmode" || value !== "disable") ||
-    query.length > 1
-  ) {
-    throw new Error("invalid_local_database");
+  if (requeue && workerUrl !== undefined) {
+    process.stderr.write("Use the local test database to requeue an event.\n");
+    return 1;
   }
 
+  const connection =
+    workerUrl === undefined
+      ? { connectionString: localDatabaseUrl(process.env) }
+      : workerConnection(workerUrl);
   const reason = requeue ? await readReason() : null;
   const db = new Client({
-    connectionString: url,
+    ...connection,
     connectionTimeoutMillis: 2500,
     statement_timeout: 5000,
     options: "-c search_path=pg_catalog",
   });
   try {
     await db.connect();
-    const { rows } = await db.query<{ name: string }>("SELECT current_database() AS name");
-    assertConnectedToTestDatabase(rows[0]!.name);
+    if (workerUrl === undefined) {
+      const { rows } = await db.query<{ name: string }>("SELECT current_database() AS name");
+      assertConnectedToTestDatabase(rows[0]!.name);
+    } else {
+      const { rows } = await db.query<{ name: string; role: string }>(
+        "SELECT current_database() AS name, current_user AS role",
+      );
+      if (rows[0]!.name !== workerDatabase || rows[0]!.role !== workerUser) {
+        throw new Error("invalid_worker_session");
+      }
+    }
     if (reason !== null) {
       const requeued = await requeueMergeOutboxEvent(db, args[1]!, reason);
       process.stdout.write(requeued ? "Event requeued.\n" : "No terminal event found.\n");
@@ -76,7 +123,9 @@ try {
   process.exitCode = await main(process.argv.slice(2));
 } catch {
   process.stderr.write(
-    "Merge outbox command failed. Check the local database and command inputs.\n",
+    workerUrl === undefined
+      ? "Merge outbox command failed. Check the local database and command inputs.\n"
+      : "Merge outbox command failed. Check the worker database connection and access.\n",
   );
   process.exitCode = 1;
 }

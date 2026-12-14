@@ -1,0 +1,48 @@
+name: Merge outbox
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  worker:
+    name: Process merge outbox
+    if: github.ref == 'refs/heads/main' && vars.OUTBOX_WORKER_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: merge-outbox-worker
+      cancel-in-progress: false
+
+    steps:
+      # GitHub expression comparisons ignore case. Check the exact values before using the secret.
+      - name: Check worker gate
+        env:
+          WORKER_ENABLED: ${{ vars.OUTBOX_WORKER_ENABLED }}
+        run: test "$GITHUB_REF" = refs/heads/main && test "$WORKER_ENABLED" = true
+
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js (version from .nvmrc)
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: Enable pnpm through Corepack (version from packageManager)
+        run: corepack enable pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Process one merge outbox batch
+        env:
+          DEVWS_OUTBOX_WORKER_DATABASE_URL: ${{ secrets.DEVWS_OUTBOX_WORKER_DATABASE_URL }}
+        run: pnpm --filter @devws/web outbox:merge
