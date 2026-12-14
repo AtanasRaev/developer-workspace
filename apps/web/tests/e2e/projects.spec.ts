@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { BASE_URL, E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, signUp, test } from "./support/fixtures";
+import { seedReceivedReports } from "./support/test-db";
 
 test.use({ viewport: { width: 320, height: 640 } });
 
@@ -123,4 +124,30 @@ test("retries a create with the original key when the first response is lost", a
 
   await page.getByRole("button", { name: "Reload projects" }).press("Enter");
   await expect(page.getByRole("link", { name, exact: true })).toHaveCount(1);
+});
+
+test("shows received reports and links to the task from a processed report", async ({ page }) => {
+  await openProjects(page, E2E_USERS.receivedReports);
+  await createProject(page, "Project reports");
+  const projectPath = new URL(page.url()).pathname;
+  const reports = page.getByRole("link", { name: "Received reports" });
+  await reports.press("Enter");
+  await expect(page.getByText("No reports on this page.")).toBeVisible();
+
+  await seedReceivedReports(projectPath.split("/").at(-1)!);
+  const response = await page.reload();
+  await expect(page.getByRole("heading", { name: "Received reports" })).toBeVisible();
+  const list = page.getByRole("list", { name: "Received reports" });
+  const pending = list.getByRole("listitem").filter({ hasText: "Pending report" });
+  await expect(pending.getByText("case:43", { exact: true })).toBeVisible();
+  await expect(pending.getByText("Pending", { exact: true })).toBeVisible();
+  await expect(pending.getByRole("link")).toHaveCount(0);
+  const processed = list.getByRole("listitem").filter({ hasText: "Report with a task" });
+  await expect(processed.getByText("case:42", { exact: true })).toBeVisible();
+  await expect(processed.getByText("Processed", { exact: true })).toBeVisible();
+  expect(await response?.text()).not.toContain("Synthetic report payload");
+  await expectNoHorizontalScroll(page);
+
+  await processed.getByRole("link", { name: "Open task for Report with a task" }).press("Enter");
+  await expect(page.getByRole("heading", { level: 1, name: "Report with a task" })).toBeVisible();
 });

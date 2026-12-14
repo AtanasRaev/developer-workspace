@@ -105,6 +105,9 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
         <Link href={`${pagePath}/tasks`} className={buttonVariants({ variant: "outline" })}>
           Tasks
         </Link>
+        <Link href={`${pagePath}/reports`} className={buttonVariants({ variant: "outline" })}>
+          Received reports
+        </Link>
         {workspace.isOwner ? (
           <Link
             href={`${pagePath}/time-entries`}

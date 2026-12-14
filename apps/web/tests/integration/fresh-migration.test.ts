@@ -335,6 +335,7 @@ describe("fresh migration", () => {
           "ProjectTimerRequest",
           "ProjectTimerSegment",
           "RateLimit",
+          "ReceivedReport",
           "Session",
           "Task",
           "TaskPullRequestLink",

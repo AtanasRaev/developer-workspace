@@ -22,6 +22,7 @@ export const E2E_USERS = {
   invitationOwner: { email: "e2e-invitation-owner@example.com", name: "E2E Invitation Owner" },
   invitationGuest: { email: "e2e-invitation-guest@example.com", name: "E2E Invitation Guest" },
   projects: { email: "e2e-projects@example.com", name: "E2E Project Owner" },
+  receivedReports: { email: "e2e-received-reports@example.com", name: "E2E Report Owner" },
   projectConflict: { email: "e2e-project-conflict@example.com", name: "E2E Conflict Owner" },
   projectRetry: { email: "e2e-project-retry@example.com", name: "E2E Retry Owner" },
   tasks: { email: "e2e-tasks@example.com", name: "E2E Task Owner" },

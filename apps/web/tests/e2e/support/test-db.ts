@@ -280,3 +280,33 @@ export function expireTeamPresence(workspaceId: string): Promise<void> {
     if (rowCount !== 1) throw new Error("E2E: expected one synthetic Team presence.");
   });
 }
+
+/** Adds two reports to the synthetic Personal project and processes one. */
+export function seedReceivedReports(projectId: string): Promise<void> {
+  return withTestDatabase(async (client) => {
+    const processed = randomUUID();
+    const pending = randomUUID();
+    const token = randomUUID();
+    const result = await client.query(
+      `INSERT INTO "ExternalReport" ("id", "workspaceId", "projectId", "externalId", "title", "description")
+       SELECT report.id, project."workspaceId", project."id", report.external_id, report.title, 'Synthetic report payload'
+       FROM "Project" project
+       JOIN "Workspace" workspace ON workspace."id" = project."workspaceId"
+       JOIN "User" owner ON owner."id" = workspace."ownerId"
+       CROSS JOIN (VALUES ($2::uuid, 'case:42', 'Report with a task'), ($3::uuid, 'case:43', 'Pending report'))
+         AS report(id, external_id, title)
+       WHERE project."id" = $1 AND workspace."type" = 'PERSONAL' AND owner."email" = $4`,
+      [projectId, processed, pending, E2E_USERS.receivedReports.email],
+    );
+    if (result.rowCount !== 2) throw new Error("E2E: expected two synthetic reports.");
+    await client.query(
+      `UPDATE "OutboxEvent" SET "claimToken" = $2, "availableAt" = now() + interval '1 minute' WHERE "id" = $1`,
+      [processed, token],
+    );
+    const { rows } = await client.query<{ processed: boolean }>(
+      "SELECT merge_outbox_process($1, $2) AS processed",
+      [processed, token],
+    );
+    if (!rows[0]?.processed) throw new Error("E2E: expected one processed report.");
+  });
+}

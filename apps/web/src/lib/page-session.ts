@@ -5,7 +5,7 @@ import { cache } from "react";
 import { ApiError } from "@/lib/api/errors";
 import { toPageFailure } from "@/lib/page-errors";
 import {
-  type Principal,
+  type SessionPrincipal,
   type RequireAuthOptions,
   requireAuth,
 } from "@/modules/workspaces/authorization";
@@ -21,7 +21,7 @@ import {
 export async function readPageSession(
   requestHeaders: Headers,
   options: Pick<RequireAuthOptions, "auth" | "db"> = {},
-): Promise<Principal | null> {
+): Promise<SessionPrincipal | null> {
   try {
     return await requireAuth(requestHeaders, { ...options, refresh: false });
   } catch (error) {
@@ -33,12 +33,12 @@ export async function readPageSession(
 }
 
 /** The session of the current request, or null. One session read per request (React cache). */
-export const getPageSession = cache(async (): Promise<Principal | null> =>
+export const getPageSession = cache(async (): Promise<SessionPrincipal | null> =>
   readPageSession(await headers()),
 );
 
 /** The session of the current request. Without a valid session, redirects to `/sign-in`. */
-export async function requirePageSession(): Promise<Principal> {
+export async function requirePageSession(): Promise<SessionPrincipal> {
   const principal = await getPageSession();
   if (!principal) {
     redirect("/sign-in");

@@ -28,9 +28,15 @@ const projectFields = { id: true, name: true, archivedAt: true, revision: true }
 type ProjectRow = Prisma.ProjectGetPayload<{ select: typeof projectFields }>;
 type ProjectKey = { workspaceId: string; id: string };
 
-async function requireProjectWorkspace(principal: Principal, requestedWorkspaceId: string) {
-  const { workspaceId, role } = await requireWorkspaceMember(principal, requestedWorkspaceId);
-  const workspace = await getDb().workspace.findUnique({
+type ProjectReadDb = Pick<Prisma.TransactionClient, "project" | "workspace" | "workspaceMember">;
+
+async function requireProjectWorkspace(
+  principal: Principal,
+  requestedWorkspaceId: string,
+  db: ProjectReadDb = getDb(),
+) {
+  const { workspaceId, role } = await requireWorkspaceMember(principal, requestedWorkspaceId, db);
+  const workspace = await db.workspace.findUnique({
     where: { id: workspaceId },
     select: { name: true, ownerId: true, type: true },
   });
@@ -151,9 +157,10 @@ export async function getProjectDetail(
   principal: Principal,
   requestedWorkspaceId: string,
   projectId: string,
+  db: ProjectReadDb = getDb(),
 ) {
-  const workspace = await requireProjectWorkspace(principal, requestedWorkspaceId);
-  const row = await getDb().project.findFirst({
+  const workspace = await requireProjectWorkspace(principal, requestedWorkspaceId, db);
+  const row = await db.project.findFirst({
     where: {
       ...projectKey(workspace.workspaceId, projectId),
       ...teamReadScope(workspace.type, principal.userId),

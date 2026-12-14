@@ -1,0 +1,91 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { buttonVariants } from "@/components/ui/button";
+import { requirePageSession } from "@/lib/page-session";
+import { listReceivedReports } from "@/modules/integrations/received-reports";
+import { loadProjectPage } from "../../page-data";
+
+export const metadata: Metadata = { title: "Received reports · Developer Workspace" };
+
+interface ReceivedReportsPageProps {
+  params: Promise<{ workspaceId: string; projectId: string }>;
+  searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
+}
+
+export default async function ReceivedReportsPage({
+  params,
+  searchParams,
+}: ReceivedReportsPageProps) {
+  const principal = await requirePageSession();
+  const [{ workspaceId, projectId }, { cursor }] = await Promise.all([params, searchParams]);
+  if (Array.isArray(cursor)) notFound();
+  const { project, items, nextCursor } = await loadProjectPage(() =>
+    listReceivedReports(principal, workspaceId, projectId, cursor),
+  );
+  const projectPath = `/app/workspaces/${workspaceId}/projects/${project.id}`;
+  const pagePath = `${projectPath}/reports`;
+
+  return (
+    <main className="grid gap-6">
+      <Link href={projectPath} className="w-fit text-sm underline underline-offset-4">
+        Back to project
+      </Link>
+      <header className="grid gap-1">
+        <h1 className="text-2xl font-semibold tracking-tight">Received reports</h1>
+        <p className="text-sm wrap-anywhere text-muted-foreground">{project.name}</p>
+      </header>
+      {items.length > 0 ? (
+        <ul
+          aria-label="Received reports"
+          className="divide-y divide-border rounded-lg border border-border"
+        >
+          {items.map((report) => (
+            <li key={report.id} className="grid gap-1 px-4 py-3 text-sm wrap-anywhere">
+              <h2 className="font-medium">{report.title}</h2>
+              <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-muted-foreground">
+                <dt>External ID</dt>
+                <dd>{report.externalId}</dd>
+                <dt>Status</dt>
+                <dd>{report.status}</dd>
+                {report.taskId ? (
+                  <>
+                    <dt>Task</dt>
+                    <dd>
+                      <Link
+                        href={`${projectPath}/tasks/${report.taskId}`}
+                        className="underline underline-offset-4"
+                      >
+                        Open task
+                        <span className="sr-only"> for {report.title}</span>
+                      </Link>
+                    </dd>
+                  </>
+                ) : null}
+              </dl>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-sm text-muted-foreground">No reports on this page.</p>
+      )}
+      {cursor || nextCursor ? (
+        <nav aria-label="Report pages" className="flex flex-wrap gap-2">
+          {cursor ? (
+            <Link href={pagePath} className={buttonVariants({ variant: "outline" })}>
+              First page
+            </Link>
+          ) : null}
+          {nextCursor ? (
+            <Link
+              href={`${pagePath}?${new URLSearchParams({ cursor: nextCursor })}`}
+              className={buttonVariants({ variant: "outline" })}
+            >
+              Next page
+            </Link>
+          ) : null}
+        </nav>
+      ) : null}
+    </main>
+  );
+}

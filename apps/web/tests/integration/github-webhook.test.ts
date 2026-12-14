@@ -1039,3 +1039,42 @@ it("fails a batch when an event passes its deadline during processing", async ()
     }
   }
 });
+
+it("allows the app runtime to read the report projection with no outbox table access", async () => {
+  const { workspaceId, projectId } = await connectedProject();
+  const id = randomUUID();
+  await db.externalReport.create({
+    data: { id, workspaceId, projectId, externalId: "case:42", title: "Synthetic report" },
+  });
+
+  const runtime = new Client(poolConfig(runtimeUrl));
+  await runtime.connect();
+  try {
+    assertConnectedToTestDatabase(
+      (await runtime.query("SELECT current_database() AS name")).rows[0].name,
+    );
+    const result = await runtime.query(
+      'SELECT * FROM "ReceivedReport" WHERE "workspaceId" = $1 AND "projectId" = $2',
+      [workspaceId, projectId],
+    );
+    expect(result.rows).toEqual([
+      {
+        id,
+        workspaceId,
+        projectId,
+        externalId: "case:42",
+        title: "Synthetic report",
+        status: "Pending",
+        taskId: null,
+      },
+    ]);
+    await expect(runtime.query('SELECT 1 FROM "OutboxEvent"')).rejects.toMatchObject({
+      code: "42501",
+    });
+    await expect(runtime.query('SELECT 1 FROM "OutboxConsumerCompletion"')).rejects.toMatchObject({
+      code: "42501",
+    });
+  } finally {
+    await runtime.end();
+  }
+});
