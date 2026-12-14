@@ -399,6 +399,10 @@ The sentence "No code reads the body" in v0.0.6 was not correct. Next.js reads t
 
 The integration tests use only a separate test database and a test-only role (`devws_test_owner`). This role exists only on the Neon `test` branch. A guard stops the tests before they change data in a database that is not a test database. Refer to [docs/database.md](database.md) for the full rules.
 
+## Agent monitoring boundary (Planned, v0.7)
+
+The local connector reads only the approved Herdr methods and sends only the separately approved metadata fields. The Herdr socket stays local and can control agents if another process has access to it. The connector uses outbound HTTPS and accepts no remote instructions. The developer authorizes collection and can stop it on the device. Read the [connector threat model](v0.7-herdr.md#threat-model-planned) for the controls and their limits under a compromised Devaxis account or backend.
+
 ## Planned
 
 | Item                                           | Version |
