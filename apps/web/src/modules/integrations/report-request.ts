@@ -8,10 +8,9 @@ import {
 import { z } from "zod";
 import { ApiError } from "@/lib/api/errors";
 import { readBodyBytes } from "@/lib/api/mutation-body";
+import { reportProjectFromEnv, reportProjectSchema } from "./report-binding";
 
-const bindingSchema = z.object({
-  workspaceId: z.uuid().transform((id) => id.toLowerCase()),
-  projectId: z.uuid().transform((id) => id.toLowerCase()),
+const bindingSchema = reportProjectSchema.extend({
   secret: z.string().regex(/^[a-f0-9]{64}$/),
 });
 
@@ -22,12 +21,9 @@ const reportSchema = z.strictObject({
 });
 
 export type ReportInput = z.infer<typeof reportSchema>;
-export type ReportProject = Omit<z.infer<typeof bindingSchema>, "secret">;
-
 export async function readReportRequest(request: Request) {
   const binding = bindingSchema.safeParse({
-    workspaceId: process.env.REPORT_INTAKE_WORKSPACE_ID,
-    projectId: process.env.REPORT_INTAKE_PROJECT_ID,
+    ...reportProjectFromEnv(process.env),
     secret: process.env.REPORT_INTAKE_SECRET,
   });
   if (!binding.success) throw new ApiError("NOT_FOUND");

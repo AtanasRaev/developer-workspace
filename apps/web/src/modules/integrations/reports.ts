@@ -2,7 +2,8 @@ import "server-only";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
 import { uuidv7 } from "@/lib/uuidv7";
-import type { ReportInput, ReportProject } from "./report-request";
+import type { ReportProject } from "./report-binding";
+import type { ReportInput } from "./report-request";
 
 export async function receiveReport(target: ReportProject, report: ReportInput) {
   const { workspaceId, projectId } = target;

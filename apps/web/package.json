@@ -25,7 +25,8 @@
     "db:test:deploy": "DB_TARGET=test prisma migrate deploy",
     "db:check-migrations": "node scripts/check-migrations.ts",
     "outbox:merge": "node scripts/merge-outbox.ts",
-    "outbox:worker-role": "node scripts/outbox-worker-db-role.ts"
+    "outbox:worker-role": "node scripts/outbox-worker-db-role.ts",
+    "report:intake": "node scripts/report-intake-operator.ts"
   },
   "dependencies": {
     "@devws/contracts": "workspace:*",
