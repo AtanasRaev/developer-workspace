@@ -4,6 +4,7 @@ import Link from "next/link";
 import { OverviewLink } from "@/components/app/overview-link";
 import { formatDuration } from "@/components/app/time-entries/local-time";
 import { TimeEntryDetails, TimeEntryZone } from "@/components/app/time-entries/time-entry-details";
+import { TimesheetCsvForm } from "@/components/app/time-entries/timesheet-csv-form";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ApiError } from "@/lib/api/errors";
@@ -253,6 +254,12 @@ export default async function TimeOverviewPage({ params, searchParams }: TimeOve
             })}
           </ul>
         </nav>
+      </section>
+      <section aria-labelledby="timesheet-export" className="grid gap-2">
+        <h2 id="timesheet-export" className="font-semibold">
+          Timesheet export
+        </h2>
+        <TimesheetCsvForm action={`/api/v1/workspaces/${workspaceId}/timesheet.csv`} />
       </section>
       <section aria-labelledby="summary-earnings" className="grid gap-3">
         <h2 id="summary-earnings" className="font-semibold">

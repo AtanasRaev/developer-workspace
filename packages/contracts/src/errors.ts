@@ -3,6 +3,7 @@ import { z } from "zod";
 /** Error codes of the `/api/v1` error envelope. */
 export const ErrorCode = z.enum([
   "VALIDATION_ERROR",
+  "TIMESHEET_EXPORT_LIMIT",
   "UNAUTHENTICATED",
   "FORBIDDEN",
   "WORKSPACE_NOT_FOUND",
@@ -18,6 +19,7 @@ export type ErrorCode = z.infer<typeof ErrorCode>;
 /** HTTP status for each error code. */
 export const ERROR_STATUS: Readonly<Record<ErrorCode, number>> = {
   VALIDATION_ERROR: 400,
+  TIMESHEET_EXPORT_LIMIT: 400,
   UNAUTHENTICATED: 401,
   FORBIDDEN: 403,
   WORKSPACE_NOT_FOUND: 404,
@@ -32,6 +34,8 @@ export const ERROR_STATUS: Readonly<Record<ErrorCode, number>> = {
 /** Fixed error messages. A response never contains request-derived text. */
 export const ERROR_MESSAGES: Readonly<Record<ErrorCode, string>> = {
   VALIDATION_ERROR: "The request is not valid.",
+  TIMESHEET_EXPORT_LIMIT:
+    "Choose a shorter date range. The export limit is 366 days and 10,000 entries.",
   UNAUTHENTICATED: "Authentication is required.",
   FORBIDDEN: "You do not have permission for this operation.",
   WORKSPACE_NOT_FOUND: "The workspace was not found.",

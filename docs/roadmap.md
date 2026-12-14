@@ -105,7 +105,13 @@ Completion criterion: a report from an external application becomes a workspace 
 
 ## v0.6 — Advanced finances (Planned)
 
-Clients, project budgets, payments, invoices, timesheet exports, development cost reports.
+### Timesheet CSV export (Implemented)
+
+Personal and Team workspace owners can [download saved time entries for a range of dates](frontend.md#timesheet-csv-export-implemented-v06-first-slice).
+
+### Remaining work (Planned)
+
+Clients, project budgets, payments, invoices, and development cost reports.
 
 Completion criterion: freelancers can prepare billing data without a separate spreadsheet.
 
