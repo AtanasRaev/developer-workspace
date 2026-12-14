@@ -207,6 +207,7 @@ describe("timesheet CSV", () => {
     const { workspaceId, cookie } = await personalOwner();
     for (const query of [
       "start=2025-02-29&end=2025-03-01",
+      "start=0000-01-01&end=0000-01-01",
       "start=2025-01-02T00:00:00Z&end=2025-01-02",
       "start=2025-01-2&end=2025-01-02",
       "start=2025-01-02&end=2025-01-02%0D%0A",
@@ -222,7 +223,7 @@ describe("timesheet CSV", () => {
     const { workspaceId, cookie } = await personalOwner();
     for (const query of [
       "start=2024-01-01&end=2024-12-31",
-      "start=0000-01-01&end=0000-01-01",
+      "start=0001-01-01&end=0001-01-01",
       "start=9999-12-31&end=9999-12-31",
     ]) {
       const empty = await request(workspaceId, cookie, query);
