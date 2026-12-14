@@ -135,6 +135,10 @@ Each event has: `id` (UUIDv7), `type`, `workspaceId`, `occurredAt` (UTC), `actor
 
 The background job system (for example Inngest or a database queue) is selected in v0.5. The outbox table is independent of it.
 
+## Local agent monitoring (Planned, v0.7)
+
+A local Devaxis connector sends authorized observations to `/api/v1` over outbound HTTPS. A small provider adapter reads Herdr on the same device. The device identity, consent checks, synchronization, and server-side activity model apply to future providers. The design reuses CLI conventions and the v0.5 outbox pattern. See the [connector plan](v0.7-herdr.md#connector-and-data-flow-planned).
+
 ## Scaling (Planned)
 
 Measure first, then add infrastructure. Planned steps when measurements show a need: connection pooling (implemented through the Neon pooler), indexes for new queries, aggregation tables for reports, a real-time provider for presence (v0.4), durable background jobs (v0.5), error tracking and metrics.

@@ -75,6 +75,10 @@ A developer can:
 
 Rule: build for the end goal architecturally, but build only for the next release functionally.
 
+## AI agents on developer machines (Planned)
+
+Devaxis will give developers one place to monitor AI coding agents on their own machines. In v0.7, the optional integration collects authorized metadata for read-only monitoring and analytics. Remote development and agent control require separate security design, explicit local authorization, and isolated execution. See the [v0.7 integration plan](v0.7-herdr.md).
+
 ## Open decisions
 
 The vision document left these items open: the final database schema, the hosting costs and the commercial model. The project name (`developer-workspace`) and the license (AGPL-3.0) were decided in v0.0.
