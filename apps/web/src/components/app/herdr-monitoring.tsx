@@ -4,7 +4,6 @@ import type {
   HerdrTargetOptions,
   HerdrLinkInput,
   HerdrMonitoring as MonitoringData,
-  HerdrMonitoringQuery,
 } from "@devws/contracts/herdr-monitoring";
 import {
   herdrTargetIdSeparator,
@@ -269,16 +268,7 @@ function ActivityTotalsList({ totals }: { totals: ActivityTotals }) {
   );
 }
 
-function DeviceAlerts({
-  device,
-  page,
-}: {
-  device: MonitoringData["devices"][number];
-  page: number;
-}) {
-  function pageHref(next: number) {
-    return `?alertDeviceId=${device.id}&alertPage=${next}`;
-  }
+function DeviceAlerts({ device }: { device: MonitoringData["devices"][number] }) {
   return (
     <>
       {!!device.attention.length && (
@@ -295,15 +285,23 @@ function DeviceAlerts({
         </ul>
       )}
       {device.attentionTruncated && <p>More attention alerts are available.</p>}
-      {(page > 1 || device.attentionTruncated) && (
+      {(device.newerAlertCursor || device.olderAlertCursor) && (
         <div className="flex flex-wrap gap-3">
-          {page > 1 && (
-            <Link prefetch={false} href={pageHref(page - 1)} className="underline">
+          {device.newerAlertCursor && (
+            <Link
+              prefetch={false}
+              href={`?newerAlerts=${encodeURIComponent(device.newerAlertCursor)}`}
+              className="underline"
+            >
               Newer alerts
             </Link>
           )}
-          {device.attentionTruncated && (
-            <Link prefetch={false} href={pageHref(page + 1)} className="underline">
+          {device.olderAlertCursor && (
+            <Link
+              prefetch={false}
+              href={`?olderAlerts=${encodeURIComponent(device.olderAlertCursor)}`}
+              className="underline"
+            >
               Older alerts
             </Link>
           )}
@@ -313,15 +311,7 @@ function DeviceAlerts({
   );
 }
 
-export function HerdrMonitoring({
-  data,
-  query,
-  apiPath,
-}: {
-  data: MonitoringData;
-  query: HerdrMonitoringQuery;
-  apiPath: string;
-}) {
+export function HerdrMonitoring({ data, apiPath }: { data: MonitoringData; apiPath: string }) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
@@ -417,10 +407,7 @@ export function HerdrMonitoring({
               </p>
             )}
             {device.readingsTruncated && <p>Shows the first 256 observed agents.</p>}
-            <DeviceAlerts
-              device={device}
-              page={query.alertDeviceId === device.id ? (query.alertPage ?? 1) : 1}
-            />
+            <DeviceAlerts device={device} />
             <details>
               <summary className="cursor-pointer">Recent observed activity</summary>
               <div className="mt-2 grid gap-2">

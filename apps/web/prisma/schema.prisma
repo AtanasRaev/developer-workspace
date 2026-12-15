@@ -847,16 +847,18 @@ model HerdrSubmission {
 }
 
 model HerdrCoverage {
-  workspaceId         String    @db.Uuid
-  deviceId            String    @db.Uuid
-  streamId            String    @db.Uuid
-  baselineReceivedAt  DateTime  @db.Timestamptz(3)
-  periodSequence      Int
-  startedAt           DateTime? @db.Timestamptz(3)
-  heartbeatReceivedAt DateTime? @db.Timestamptz(3)
-  heartbeatObservedAt DateTime? @db.Timestamptz(3)
+  workspaceId           String    @db.Uuid
+  deviceId              String    @db.Uuid
+  streamId              String    @db.Uuid
+  baselineReceivedAt    DateTime  @db.Timestamptz(3)
+  periodSequence        Int
+  startedAt             DateTime  @db.Timestamptz(3)
+  deviceTimeHighWaterAt DateTime  @db.Timestamptz(3)
+  needsRenewal          Boolean
+  heartbeatReceivedAt   DateTime? @db.Timestamptz(3)
+  heartbeatObservedAt   DateTime? @db.Timestamptz(3)
 
-  device HerdrDevice      @relation(fields: [workspaceId, deviceId], references: [workspaceId, id], onDelete: Cascade, onUpdate: Restrict, map: "HerdrCoverage_device_fkey")
+  device HerdrDevice       @relation(fields: [workspaceId, deviceId], references: [workspaceId, id], onDelete: Cascade, onUpdate: Restrict, map: "HerdrCoverage_device_fkey")
   agents HerdrAgentState[]
 
   @@id([workspaceId, deviceId])

@@ -23,7 +23,9 @@ CREATE TABLE "HerdrCoverage" (
     "streamId" uuid NOT NULL,
     "baselineReceivedAt" timestamptz(3) NOT NULL,
     "periodSequence" integer NOT NULL,
-    "startedAt" timestamptz(3),
+    "startedAt" timestamptz(3) NOT NULL,
+    "deviceTimeHighWaterAt" timestamptz(3) NOT NULL,
+    "needsRenewal" boolean NOT NULL,
     "heartbeatReceivedAt" timestamptz(3),
     "heartbeatObservedAt" timestamptz(3),
     PRIMARY KEY ("workspaceId", "deviceId"),
@@ -55,7 +57,7 @@ CREATE TABLE "HerdrAgentState" (
 
 CREATE INDEX "HerdrAgentState_attention_idx"
     ON "HerdrAgentState" ("workspaceId", "deviceId", "periodSequence", "attentionReceivedAt" DESC,
-        "attentionSequence" DESC, "attentionPosition" DESC)
+        "attentionSequence" DESC, "attentionPosition" DESC, "agentSessionId" DESC)
     WHERE "attentionReceivedAt" IS NOT NULL;
 
 -- The caller holds the device lock. The migration also uses this function while
@@ -78,15 +80,17 @@ BEGIN
     IF receipt.kind = 'baseline' THEN
         DELETE FROM "HerdrAgentState"
         WHERE "workspaceId" = receipt."workspaceId" AND "deviceId" = receipt."deviceId";
-        INSERT INTO "HerdrCoverage" (
-            "workspaceId", "deviceId", "streamId", "baselineReceivedAt", "periodSequence", "startedAt"
+        INSERT INTO "HerdrCoverage" AS previous (
+            "workspaceId", "deviceId", "streamId", "baselineReceivedAt", "periodSequence",
+            "startedAt", "deviceTimeHighWaterAt", "needsRenewal"
         ) VALUES (
             receipt."workspaceId", receipt."deviceId", receipt."streamId", receipt."receivedAt", 0,
-            receipt."sentAt"
+            receipt."sentAt", receipt."sentAt", false
         ) ON CONFLICT ("workspaceId", "deviceId") DO UPDATE SET
             "streamId" = excluded."streamId", "baselineReceivedAt" = excluded."baselineReceivedAt",
-            "periodSequence" = 0, "startedAt" = excluded."startedAt", "heartbeatReceivedAt" = NULL,
-            "heartbeatObservedAt" = NULL;
+            "periodSequence" = 0,
+            "startedAt" = greatest(excluded."startedAt", previous."deviceTimeHighWaterAt"),
+            "needsRenewal" = false, "heartbeatReceivedAt" = NULL, "heartbeatObservedAt" = NULL;
     END IF;
 
     SELECT * INTO coverage FROM "HerdrCoverage"
@@ -96,28 +100,24 @@ BEGIN
         RETURN positions;
     END IF;
 
-    IF receipt.kind = 'gap'
-        OR receipt."receivedAt" >= coalesce(
-            coverage."heartbeatReceivedAt",
-            CASE WHEN coverage."periodSequence" = 0 THEN coverage."baselineReceivedAt" END
-        ) + interval '90 seconds' THEN
+    coverage."deviceTimeHighWaterAt" := greatest(coverage."deviceTimeHighWaterAt", receipt."sentAt");
+    IF receipt.kind = 'gap' OR (
+        NOT coverage."needsRenewal" AND receipt."receivedAt" >=
+            coalesce(coverage."heartbeatReceivedAt", coverage."baselineReceivedAt") + interval '90 seconds'
+    ) THEN
         coverage."periodSequence" := receipt.sequence;
-        coverage."startedAt" := NULL;
+        coverage."needsRenewal" := true;
         coverage."heartbeatReceivedAt" := NULL;
         coverage."heartbeatObservedAt" := NULL;
     END IF;
     IF receipt.kind = 'heartbeat' THEN
-        coverage."startedAt" := coalesce(coverage."startedAt", receipt."sentAt");
+        IF coverage."needsRenewal" THEN
+            coverage."startedAt" := coverage."deviceTimeHighWaterAt";
+            coverage."needsRenewal" := false;
+        END IF;
         coverage."heartbeatReceivedAt" := receipt."receivedAt";
         coverage."heartbeatObservedAt" := receipt."sentAt";
     END IF;
-    UPDATE "HerdrCoverage" SET
-        "periodSequence" = coverage."periodSequence", "startedAt" = coverage."startedAt",
-        "heartbeatReceivedAt" = coverage."heartbeatReceivedAt",
-        "heartbeatObservedAt" = coverage."heartbeatObservedAt"
-    WHERE "workspaceId" = receipt."workspaceId" AND "deviceId" = receipt."deviceId"
-        AND ("periodSequence", "startedAt", "heartbeatReceivedAt", "heartbeatObservedAt") IS DISTINCT FROM
-            (coverage."periodSequence", coverage."startedAt", coverage."heartbeatReceivedAt", coverage."heartbeatObservedAt");
 
     IF receipt.kind = 'baseline' OR coverage."heartbeatReceivedAt" IS NOT NULL THEN
         sample_period := coverage."periodSequence";
@@ -137,6 +137,7 @@ BEGIN
             CONTINUE;
         END IF;
         sample_time := (sample.value->>'observedAt')::timestamptz;
+        coverage."deviceTimeHighWaterAt" := greatest(coverage."deviceTimeHighWaterAt", sample_time);
         -- Both times come from the device clock. Older samples stay in history.
         IF sample_time < coverage."startedAt" THEN
             CONTINUE;
@@ -218,6 +219,16 @@ BEGIN
             "attentionSequence" = excluded."attentionSequence", "attentionPosition" = excluded."attentionPosition",
             "attentionAt" = excluded."attentionAt", "workingSince" = excluded."workingSince";
     END LOOP;
+    UPDATE "HerdrCoverage" SET
+        "periodSequence" = coverage."periodSequence", "startedAt" = coverage."startedAt",
+        "deviceTimeHighWaterAt" = coverage."deviceTimeHighWaterAt", "needsRenewal" = coverage."needsRenewal",
+        "heartbeatReceivedAt" = coverage."heartbeatReceivedAt",
+        "heartbeatObservedAt" = coverage."heartbeatObservedAt"
+    WHERE "workspaceId" = receipt."workspaceId" AND "deviceId" = receipt."deviceId"
+        AND ("periodSequence", "startedAt", "deviceTimeHighWaterAt", "needsRenewal",
+            "heartbeatReceivedAt", "heartbeatObservedAt") IS DISTINCT FROM
+            (coverage."periodSequence", coverage."startedAt", coverage."deviceTimeHighWaterAt", coverage."needsRenewal",
+            coverage."heartbeatReceivedAt", coverage."heartbeatObservedAt");
     RETURN positions;
 END;
 $$;
@@ -261,17 +272,18 @@ BEGIN
 END;
 $access$;
 
--- Initialize the active stream of each device once. Existing receipts predate
--- attention tracking. Replay their state without emitting alerts.
+-- Replay earlier streams to recover the device time high-water mark. Baseline
+-- send times increase across streams. Existing receipts emit no alerts.
 DO $backfill$
 DECLARE
     receipt "HerdrSubmission"%ROWTYPE;
 BEGIN
     FOR receipt IN
-        SELECT s.* FROM "HerdrDevice" d
-        JOIN "HerdrSubmission" s ON s."deviceId" = d.id AND s."workspaceId" = d."workspaceId"
-            AND s."streamId" = d."streamId" AND s.sequence <= d.sequence
-        ORDER BY d.id, s.sequence
+        SELECT s.* FROM "HerdrSubmission" b
+        JOIN "HerdrSubmission" s ON (s."workspaceId", s."deviceId", s."streamId") =
+            (b."workspaceId", b."deviceId", b."streamId")
+        WHERE b.kind = 'baseline'
+        ORDER BY b."deviceId", b."sentAt", s.sequence
     LOOP
         PERFORM apply_herdr_activity(receipt, false);
     END LOOP;

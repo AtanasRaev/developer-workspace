@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { herdrTargetLabelMaxLength, herdrTargetSearchMaxLength } from "./herdr-target-values";
-import { HerdrId, herdrAgentStatuses, herdrAgentTypes } from "./herdr-values";
+import { HERDR_MAX_BATCH, HerdrId, herdrAgentStatuses, herdrAgentTypes } from "./herdr-values";
 
 export const HerdrAgentIdentity = z.strictObject({
   deviceId: HerdrId,
@@ -71,12 +71,33 @@ const observedActivity = z.object({
   ),
 });
 
+const cursorInteger = (max: number) =>
+  z
+    .string()
+    .regex(/^[1-9][0-9]*$/)
+    .pipe(z.coerce.number<string>().int().max(max));
+const AlertCursor = z.tuple([
+  HerdrId, // device
+  HerdrId, // stream
+  z.iso.datetime({ precision: 3 }).refine((value) => !value.startsWith("0000")),
+  cursorInteger(2_147_483_647),
+  cursorInteger(HERDR_MAX_BATCH),
+  HerdrId, // agent session
+]);
+const AlertCursorQuery = z
+  .string()
+  .max(160)
+  .transform((value) => value.split("~"))
+  .pipe(AlertCursor);
+
+export type HerdrAlertCursor = z.output<typeof AlertCursorQuery>;
+
 export const HerdrMonitoringQuery = z
   .strictObject({
-    alertDeviceId: HerdrId.optional(),
-    alertPage: z.coerce.number().int().min(1).max(10_000).optional(),
+    olderAlerts: AlertCursorQuery.optional(),
+    newerAlerts: AlertCursorQuery.optional(),
   })
-  .refine(({ alertDeviceId, alertPage }) => alertPage === undefined || alertDeviceId !== undefined);
+  .refine(({ olderAlerts, newerAlerts }) => !olderAlerts || !newerAlerts);
 export type HerdrMonitoringQuery = z.infer<typeof HerdrMonitoringQuery>;
 
 export const HerdrMonitoring = z.object({
@@ -111,6 +132,8 @@ export const HerdrMonitoring = z.object({
         }),
       ),
       attentionTruncated: z.boolean(),
+      olderAlertCursor: z.string().nullable(),
+      newerAlertCursor: z.string().nullable(),
       history: z.array(
         z.union([
           marker,

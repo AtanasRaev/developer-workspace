@@ -20,11 +20,7 @@ export default async function HerdrMonitoringPage({
   return (
     <main className="grid min-w-0 gap-4">
       <h1 className="text-2xl font-semibold tracking-tight">Herdr monitoring</h1>
-      <HerdrMonitoring
-        data={data}
-        query={query}
-        apiPath={`/api/v1/workspaces/${workspaceId}/herdr-monitoring`}
-      />
+      <HerdrMonitoring data={data} apiPath={`/api/v1/workspaces/${workspaceId}/herdr-monitoring`} />
     </main>
   );
 }

@@ -1689,7 +1689,11 @@ it(
         select: { id: true },
       });
       const at = (ms: number) => new Date(Date.UTC(2026, 11, 15, 12) + ms).toISOString();
-      const backfillBase = herdrBaseline([randomUUID()], at(0));
+      const earlier = herdrBaseline([randomUUID()], at(-4_000));
+      const backfillBase = {
+        ...herdrBaseline([randomUUID(), randomUUID()], at(0)),
+        gapBeforeBaseline: true,
+      };
       const source = backfillBase.observations[0]!;
       const other = { ...source, agentSessionId: randomUUID() };
       const reading = (
@@ -1703,6 +1707,15 @@ it(
         sentAt: at(sent),
       });
       const backfillReceipts = [
+        [earlier, at(-4_000)],
+        [
+          {
+            ...herdrObservation(earlier, earlier.observations[0]!, 1, "working", at(2_000)),
+            sentAt: at(2_000),
+          },
+          at(-2_000),
+        ],
+        [{ ...herdrSignal(earlier, 2), kind: "gap", sentAt: at(-1_000) }, at(-1_000)],
         [backfillBase, at(500)],
         [{ ...herdrSignal(backfillBase, 1), sentAt: at(1_000) }, at(1_500)],
         [reading(source, 2, "blocked", 2_000), at(2_500)],
@@ -1734,7 +1747,7 @@ it(
             const result = await connection.query(
               `INSERT INTO "HerdrSubmission" ("workspaceId", "deviceId", "submissionId", "streamId",
                 sequence, kind, "sentAt", digest, observations, "gapBeforeBaseline")
-              VALUES ($1, $2, $3, $4, $5, $6, $7, decode(repeat('00', 32), 'hex'), $8::jsonb, false)`,
+              VALUES ($1, $2, $3, $4, $5, $6, $7, decode(repeat('00', 32), 'hex'), $8::jsonb, $9)`,
               [
                 workspace.id,
                 deviceId,
@@ -1744,9 +1757,10 @@ it(
                 input.kind,
                 input.sentAt,
                 JSON.stringify("observations" in input ? input.observations : []),
+                input.kind === "baseline" && input.gapBeforeBaseline,
               ],
             );
-            expect(result.rowCount).toBe(1);
+            expect(result.rowCount, `${input.kind} at ${input.sentAt}`).toBe(1);
           }
         } finally {
           await connection.query("RESET ROLE");
@@ -1797,11 +1811,16 @@ it(
         streamId: backfillBase.streamId,
         periodSequence: 4,
         startedAt: new Date(at(100_000)),
+        deviceTimeHighWaterAt: new Date(at(103_000)),
+        needsRenewal: false,
         heartbeatReceivedAt: new Date(at(100_500)),
         heartbeatObservedAt: new Date(at(100_000)),
       });
       const agents = await agentState(backfillDevice.id);
       expect(agents).toEqual(await agentState(triggerDevice.id));
+      expect(agents.map(({ agentSessionId }) => agentSessionId).sort()).toEqual(
+        [source.agentSessionId, other.agentSessionId].sort(),
+      );
       expect(agents).toContainEqual(
         expect.objectContaining({
           agentSessionId: source.agentSessionId,

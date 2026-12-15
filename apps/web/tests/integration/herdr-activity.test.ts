@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { HerdrMonitoringQuery } from "@devws/contracts/herdr-monitoring";
+import { HerdrMonitoringQuery } from "@devws/contracts/herdr-monitoring";
 import { HerdrSubmissionInput } from "@devws/contracts/herdr-values";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Client } from "pg";
@@ -669,10 +669,312 @@ it("review 234 flags each truncated list and includes alerts for agents outside 
     ids.slice(-20).reverse(),
   );
   const reached = result.attention.map(({ agentSessionId }) => agentSessionId);
-  for (let alertPage = 2; alertPage <= 13; alertPage++) {
-    const page = await monitor(last.sentAt, undefined, { alertDeviceId: id, alertPage });
-    expect(page.attentionTruncated).toBe(alertPage < 13);
+  let page = result;
+  for (let pageNumber = 2; pageNumber <= 13; pageNumber++) {
+    page = await monitor(
+      last.sentAt,
+      undefined,
+      HerdrMonitoringQuery.parse({ olderAlerts: page.olderAlertCursor }),
+    );
+    expect(page.attentionTruncated).toBe(pageNumber < 13);
     reached.push(...page.attention.map(({ agentSessionId }) => agentSessionId));
   }
   expect(reached).toEqual([...ids].reverse());
+});
+
+it.each([true, false])(
+  "review 236 keeps a cleared alert closed after stream replacement (clock rollback: %s)",
+  async (rollback) => {
+    const { id, base, submit, monitor } = await startReviewStream(herdrBaseline([], reviewTime(0)));
+    const [agent] = herdrBaseline([randomUUID()]).observations;
+    await submit(timedSignal(base, 1, 1_000), reviewTime(1_000));
+    const working = timedReading(base, agent!, 2, "working", 2_000);
+    const blocked = timedReading(base, agent!, 3, "blocked", 3_000);
+    await submit(working, working.sentAt);
+    expect((await submit(blocked, blocked.sentAt)).attentionPositions).toEqual([1]);
+    expect((await monitor(blocked.sentAt)).attention).toHaveLength(1);
+    await submit(timedSignal(base, 4, 4_000, "gap"), reviewTime(4_000));
+    expect((await monitor(reviewTime(4_000))).attention).toEqual([]);
+
+    const shift = rollback ? 4_000 : 0;
+    const next = { ...herdrBaseline([], reviewTime(5_000 - shift)), gapBeforeBaseline: true };
+    await submit(next, reviewTime(5_000));
+    await submit(timedSignal(next, 1, 6_000 - shift), reviewTime(6_000));
+    await submit(
+      {
+        ...timedSignal(next, 2, 7_000 - shift),
+        kind: "observations",
+        observations: working.observations,
+      },
+      reviewTime(7_000),
+    );
+    const replay = await submit(
+      {
+        ...timedSignal(next, 3, 8_000 - shift),
+        kind: "observations",
+        observations: blocked.observations,
+      },
+      reviewTime(8_000),
+    );
+    expect({
+      positions: replay.attentionPositions,
+      monitor: await monitor(reviewTime(8_000)),
+      agentCount: await runtime.herdrAgentState.count({ where: { deviceId: id } }),
+    }).toMatchObject({
+      positions: [],
+      monitor: { readings: [], attention: [], activity: { byAgentType: [{ attentionEvents: 1 }] } },
+      agentCount: 0,
+    });
+  },
+);
+
+it.each([
+  [100_000, 95_000, 96_000, false],
+  [94_000, 95_000, 96_000, false],
+  [100_000, 101_000, 102_000, true],
+  [105_000, 101_000, 102_000, false],
+  [94_000, 98_000, 102_000, true],
+] as const)(
+  "review 236 checks renewal sent at %i ms and readings at %i and %i ms (alert: %s)",
+  async (sent, workingAt, blockedAt, alert) => {
+    const { id, base, submit, monitor } = await startReviewStream(herdrBaseline([], reviewTime(0)));
+    const [agent, other] = herdrBaseline([randomUUID(), randomUUID()]).observations;
+    await submit(timedSignal(base, 1, 1_000), reviewTime(1_000));
+    for (const [sequence, at] of [
+      [2, 70_000],
+      [3, 98_000],
+    ] as const) {
+      await submit(timedReading(base, other!, sequence, "idle", at), reviewTime(at));
+    }
+    expect((await monitor(reviewTime(98_000))).readings).toMatchObject([
+      { agentSessionId: other!.agentSessionId, observedAt: reviewTime(98_000) },
+    ]);
+    await submit(timedSignal(base, 4, sent), reviewTime(100_000));
+    await submit(timedReading(base, agent!, 5, "working", workingAt, 101_000), reviewTime(101_000));
+    const blocked = await submit(
+      timedReading(base, agent!, 6, "blocked", blockedAt, 102_000),
+      reviewTime(102_000),
+    );
+    expect({
+      positions: blocked.attentionPositions,
+      monitor: await monitor(reviewTime(102_000)),
+      agent: await runtime.herdrAgentState.findFirst({
+        where: { deviceId: id, agentSessionId: agent!.agentSessionId },
+      }),
+    }).toMatchObject({
+      positions: alert ? [1] : [],
+      monitor: {
+        attention: alert ? [{ receiptId: blocked.id }] : [],
+        activity: { byAgentType: [{ attentionEvents: Number(alert) }] },
+      },
+      agent: alert ? { status: "blocked" } : null,
+    });
+    await submit(timedSignal(base, 7, 110_000), reviewTime(110_000));
+    expect(await runtime.herdrCoverage.findFirstOrThrow({ where: { deviceId: id } })).toMatchObject(
+      {
+        startedAt: new Date(reviewTime(Math.max(sent, 98_000))),
+      },
+    );
+  },
+);
+
+it("review 236 excludes a pre-baseline reading for a new agent after expiry", async () => {
+  const { id, base, submit, monitor } = await startReviewStream(herdrBaseline([], reviewTime(0)));
+  const [agent, other] = herdrBaseline([randomUUID(), randomUUID()]).observations;
+  await submit(timedSignal(base, 1, 1_000), reviewTime(1_000));
+  await submit(timedReading(base, other!, 2, "idle", 40_000), reviewTime(40_000));
+  const blocked = await submit(
+    timedReading(base, agent!, 3, "blocked", -1_000, 50_000),
+    reviewTime(92_000),
+  );
+  await submit(timedSignal(base, 4, 100_000), reviewTime(100_000));
+  expect({
+    positions: blocked.attentionPositions,
+    device: await monitor(reviewTime(100_000)),
+    agentCount: await runtime.herdrAgentState.count({
+      where: { deviceId: id, agentSessionId: agent!.agentSessionId },
+    }),
+  }).toMatchObject({
+    positions: [],
+    device: {
+      coverage: "current",
+      readings: [{ agentSessionId: other!.agentSessionId }],
+      attention: [],
+      activity: { byAgentType: [{ observations: 2, attentionEvents: 0 }] },
+    },
+    agentCount: 0,
+  });
+});
+
+it.each([90_999, 91_000, 92_000])(
+  "review 236 preserves the observation lower bound at receipt time %i ms",
+  async (received) => {
+    const base = herdrBaseline([randomUUID()], reviewTime(0));
+    const [agent] = base.observations;
+    agent!.status = "working";
+    const [other, unseen] = herdrBaseline([randomUUID(), randomUUID()]).observations;
+    const { id, submit, monitor } = await startReviewStream(base);
+    await submit(timedSignal(base, 1, 1_000), reviewTime(1_000));
+    await submit(timedReading(base, other!, 2, "idle", 40_000), reviewTime(40_000));
+    const state = () =>
+      runtime.herdrAgentState.findMany({
+        where: { deviceId: id },
+        orderBy: { agentSessionId: "asc" },
+      });
+    const before = await state();
+    const delayed = timedReading(base, agent!, 3, "blocked", -1_000, 50_000);
+    const done = timedReading(base, unseen!, 3, "done", -500, 50_000).observations[0];
+    const receipt = await submit(
+      { ...delayed, observations: [delayed.observations[0], { ...done, order: 2 }] },
+      reviewTime(received),
+    );
+    const during = await state();
+    await submit(timedSignal(base, 4, 100_000), reviewTime(100_000));
+    const after = await monitor(reviewTime(100_000));
+    expect({ positions: receipt.attentionPositions, during, after: await state() }).toEqual({
+      positions: [],
+      during: before,
+      after: before,
+    });
+    expect(after.readings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ agentSessionId: agent!.agentSessionId, status: "working" }),
+      ]),
+    );
+    expect(after.readings).toHaveLength(2);
+    expect(after.activity.byAgentType).toMatchObject([{ observations: 4, attentionEvents: 0 }]);
+  },
+);
+
+it.each([true, false])(
+  "review 236 records a forward clock jump under continuous coverage (jump: %s)",
+  async (jump) => {
+    const base = herdrBaseline([randomUUID()], reviewTime(0));
+    const [agent] = base.observations;
+    agent!.status = "working";
+    const { submit, monitor } = await startReviewStream(base);
+    await submit(timedSignal(base, 1, 1_000), reviewTime(1_000));
+    await submit(timedSignal(base, 2, jump ? 90_000 : 85_000), reviewTime(85_000));
+    const receipt = await submit(
+      timedReading(base, agent!, 3, "blocked", jump ? 94_000 : 89_000),
+      reviewTime(89_000),
+    );
+    const device = await monitor(reviewTime(94_000));
+    expect(receipt.attentionPositions).toEqual(jump ? [] : [1]);
+    expect(device.attention).toEqual(
+      jump ? [] : [expect.objectContaining({ receiptId: receipt.id })],
+    );
+    expect(device.readings).toMatchObject([{ status: "blocked" }]);
+  },
+);
+
+it.each([true, false])(
+  "review 236 records rollback ordering under continuous coverage (rollback: %s)",
+  async (rollback) => {
+    const { id, base, submit, monitor } = await startReviewStream(herdrBaseline([], reviewTime(0)));
+    const [agent] = herdrBaseline([randomUUID()]).observations;
+    await submit(timedSignal(base, 1, 1_000), reviewTime(1_000));
+    await submit(timedReading(base, agent!, 2, "working", 2_000), reviewTime(2_000));
+    const shift = rollback ? 2_000 : 0;
+    await submit(timedReading(base, agent!, 3, "unknown", 3_000 - shift), reviewTime(3_000));
+    await submit(timedSignal(base, 4, 4_000 - shift), reviewTime(4_000));
+    const receipt = await submit(
+      timedReading(base, agent!, 5, "blocked", 5_000 - shift),
+      reviewTime(5_000),
+    );
+    expect(receipt.attentionPositions).toEqual(rollback ? [1] : []);
+    expect((await monitor(reviewTime(5_000))).attention).toEqual(
+      rollback ? [expect.objectContaining({ receiptId: receipt.id })] : [],
+    );
+    expect(await runtime.herdrCoverage.findFirstOrThrow({ where: { deviceId: id } })).toMatchObject(
+      {
+        startedAt: new Date(reviewTime(0)),
+      },
+    );
+  },
+);
+
+it("review 236 reaches the oldest alert when a newer alert clears between pages", async () => {
+  const { base, submit, monitor } = await startReviewStream(herdrBaseline([], reviewTime(0)));
+  const agents = herdrBaseline(Array.from({ length: 21 }, () => randomUUID())).observations;
+  await submit(timedSignal(base, 1, 1_000), reviewTime(1_000));
+  for (const [sequence, status] of [
+    [2, "working"],
+    [3, "blocked"],
+  ] as const) {
+    await submit(
+      {
+        ...timedSignal(base, sequence, sequence * 1_000),
+        kind: "observations",
+        observations: agents.map((item) => ({
+          ...item,
+          status,
+          observedAt: reviewTime(sequence * 1_000),
+          observationId: randomUUID(),
+        })),
+      },
+      reviewTime(sequence * 1_000),
+    );
+  }
+  const first = await monitor(reviewTime(3_000));
+  expect(first.attention.map(({ agentSessionId }) => agentSessionId)).toEqual(
+    agents
+      .slice(1)
+      .reverse()
+      .map(({ agentSessionId }) => agentSessionId),
+  );
+  expect(first.attentionTruncated).toBe(true);
+  await submit(timedReading(base, agents.at(-1)!, 4, "idle", 4_000), reviewTime(4_000));
+  const paging = HerdrMonitoringQuery.parse({ olderAlerts: first.olderAlertCursor });
+  const older = await monitor(reviewTime(4_000), undefined, paging);
+  expect(older.attention).toMatchObject([{ agentSessionId: agents[0]!.agentSessionId }]);
+  expect(older.attentionTruncated).toBe(false);
+  const newer = await monitor(
+    reviewTime(4_000),
+    undefined,
+    HerdrMonitoringQuery.parse({ newerAlerts: older.newerAlertCursor }),
+  );
+  expect(newer.attention).toEqual([...first.attention.slice(1), ...older.attention]);
+  expect(newer.newerAlertCursor).toBeNull();
+
+  for (const index of [0, 1]) {
+    const otherScope = [...paging.olderAlerts!];
+    otherScope[index] = randomUUID();
+    const firstPage = await monitor(
+      reviewTime(4_000),
+      undefined,
+      HerdrMonitoringQuery.parse({ olderAlerts: otherScope.join("~") }),
+    );
+    expect(firstPage.attention).toEqual(newer.attention);
+    expect(firstPage.newerAlertCursor).toBeNull();
+  }
+  for (const [index, invalid] of [
+    [0, "device"],
+    [1, "stream"],
+    [2, "yesterday"],
+    [3, "2147483648"],
+    [4, "257"],
+    [5, "agent"],
+  ] as const) {
+    const fields = [...paging.olderAlerts!];
+    fields[index] = invalid;
+    expect(HerdrMonitoringQuery.safeParse({ olderAlerts: fields.join("~") }).success).toBe(false);
+  }
+  expect(
+    HerdrMonitoringQuery.safeParse({
+      olderAlerts: first.olderAlertCursor,
+      newerAlerts: older.newerAlertCursor,
+    }).success,
+  ).toBe(false);
+
+  await submit(timedReading(base, agents[0]!, 5, "idle", 5_000), reviewTime(5_000));
+  const emptied = await monitor(reviewTime(5_000), undefined, paging);
+  expect(emptied.attention).toEqual([]);
+  expect(emptied.olderAlertCursor).toBeNull();
+  const returned = await monitor(
+    reviewTime(5_000),
+    undefined,
+    HerdrMonitoringQuery.parse({ newerAlerts: emptied.newerAlertCursor }),
+  );
+  expect(returned.attention).toEqual(first.attention.slice(1));
 });

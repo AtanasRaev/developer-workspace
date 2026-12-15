@@ -19,7 +19,7 @@ async function listDevices(
   { workspaceId, userId }: WorkspaceAccess,
   checkedAt: Date,
   associations: Awaited<ReturnType<typeof listAssociations>>,
-  { alertDeviceId, alertPage }: HerdrMonitoringQuery,
+  { olderAlerts, newerAlerts }: HerdrMonitoringQuery,
 ): Promise<Device[]> {
   const devices = await db.$queryRaw<
     {
@@ -51,6 +51,7 @@ async function listDevices(
     WHERE d."workspaceId" = ${workspaceId}::uuid AND d."userId" = ${userId}::uuid
     ORDER BY d."createdAt" DESC, d.id
   `;
+  const cursor = olderAlerts ?? newerAlerts;
 
   return Promise.all(
     devices.map(async (device) => {
@@ -123,7 +124,9 @@ async function listDevices(
         device.coverage === "current" ? device.streamId : null,
         checkedAt,
         associations,
-        alertDeviceId === device.id ? (alertPage ?? 1) : 1,
+        cursor && cursor[0] === device.id && cursor[1] === device.streamId
+          ? { cursor, newer: newerAlerts !== undefined }
+          : undefined,
       );
       return {
         ...device,

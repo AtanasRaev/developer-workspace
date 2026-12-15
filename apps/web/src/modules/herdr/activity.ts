@@ -1,13 +1,22 @@
 import "server-only";
-import { HerdrReading, type HerdrMonitoring } from "@devws/contracts/herdr-monitoring";
+import {
+  HerdrReading,
+  type HerdrAlertCursor,
+  type HerdrMonitoring,
+} from "@devws/contracts/herdr-monitoring";
 import { herdrAgentTypes } from "@devws/contracts/herdr-values";
-import type { Prisma } from "@/generated/prisma/client";
+import { Prisma } from "@/generated/prisma/client";
 import type { listAssociations } from "./associations";
 
 type Device = HerdrMonitoring["devices"][number];
 type Reading = Device["readings"][number];
 type Totals = Device["activity"]["byAgentType"][number];
 type Attention = Device["attention"][number];
+type AlertPage = Pick<
+  Device,
+  "attention" | "attentionTruncated" | "olderAlertCursor" | "newerAlertCursor"
+>;
+type AlertPaging = { cursor: HerdrAlertCursor; newer: boolean };
 
 const freshnessMs = 90_000;
 const receiptClockSkewMs = 5_000;
@@ -70,11 +79,14 @@ export function summarizeHerdrActivity(ordered: ActivityRow[], windowStart: Date
   let freshSince: number | undefined;
   let baselineReceipt: number | undefined;
   let periodStart: number | undefined;
+  let deviceTimeHighWater = -Infinity;
   let awaitingRenewal = false;
   let priorReceipt: number | undefined;
 
   for (const row of ordered) {
     const received = row.receivedAt.getTime();
+    const sent = row.sentAt.getTime();
+    deviceTimeHighWater = Math.max(deviceTimeHighWater, sent);
     const coverageReceipt = heartbeat ?? baselineReceipt;
     const streamChanged = row.streamId !== streamId;
     const expired = coverageReceipt !== undefined && received >= coverageReceipt + freshnessMs;
@@ -89,20 +101,20 @@ export function summarizeHerdrActivity(ordered: ActivityRow[], windowStart: Date
       heartbeat = undefined;
       freshSince = undefined;
       baselineReceipt = undefined;
-      periodStart = undefined;
-      awaitingRenewal = !streamChanged && (row.kind === "gap" || expired);
+      if (streamChanged) periodStart = undefined;
+      awaitingRenewal = !streamChanged;
     }
     streamId = row.streamId;
     priorReceipt = received;
     if (row.kind === "baseline") {
       baselineReceipt = received;
-      periodStart = row.sentAt.getTime();
+      periodStart = deviceTimeHighWater;
     } else if (row.kind === "heartbeat") {
       heartbeat = received;
       freshSince ??= received;
       // The first retained heartbeat can be part of an earlier coverage period.
       if (awaitingRenewal) {
-        periodStart = row.sentAt.getTime();
+        periodStart = deviceTimeHighWater;
         awaitingRenewal = false;
       }
     }
@@ -114,6 +126,7 @@ export function summarizeHerdrActivity(ordered: ActivityRow[], windowStart: Date
       const reading = parsed.data;
       const { agentSessionId, status, agentType } = reading;
       const at = Date.parse(reading.observedAt);
+      deviceTimeHighWater = Math.max(deviceTimeHighWater, at);
       const marked = markedPositions.has(index + 1);
       const eligible = periodStart === undefined || at >= periodStart;
       const latest = latestObservedAt.get(agentSessionId);
@@ -175,14 +188,28 @@ async function listHerdrAttention(
   deviceId: string,
   streamId: string,
   checkedAt: Date,
-  alertPage: number,
-) {
+  paging?: AlertPaging,
+): Promise<AlertPage> {
   const oldest = new Date(checkedAt.getTime() - freshnessMs);
   // A marker can be observed up to five seconds after receipt.
   const oldestReceipt = new Date(oldest.getTime() - receiptClockSkewMs);
-  const rows = await db.$queryRaw<(Omit<Attention, "observedAt"> & { observedAt: Date })[]>`
+  const [, , receiptTime, sequence, position, agentId] = paging?.cursor ?? [];
+  const direction = paging?.newer ? Prisma.sql`ASC` : Prisma.sql`DESC`;
+  const comparison = paging?.newer ? Prisma.sql`>` : Prisma.sql`<`;
+  const boundary = receiptTime
+    ? Prisma.sql`AND ("attentionReceivedAt", "attentionSequence", "attentionPosition", "agentSessionId")
+          ${comparison} (${new Date(receiptTime)}, ${sequence}::integer, ${position}::integer, ${agentId})`
+    : Prisma.empty;
+  const rows = await db.$queryRaw<
+    (Omit<Attention, "observedAt"> & {
+      observedAt: Date;
+      attentionReceivedAt: Date;
+      attentionSequence: number;
+      attentionPosition: number;
+    })[]
+  >`
     SELECT a."attentionReceiptId" AS "receiptId", a."agentSessionId", a."agentType",
-        a."attentionAt" AS "observedAt"
+        a."attentionAt" AS "observedAt", a."attentionReceivedAt", a."attentionSequence", a."attentionPosition"
     FROM "HerdrCoverage" c
     CROSS JOIN LATERAL (
       SELECT "attentionReceiptId", "agentSessionId", "agentType", "attentionAt",
@@ -192,19 +219,46 @@ async function listHerdrAttention(
           AND "periodSequence" = c."periodSequence"
           AND "attentionReceivedAt" > ${oldestReceipt} AND "attentionReceivedAt" <= ${checkedAt}
           AND "attentionAt" > ${oldest} AND "attentionAt" <= ${checkedAt}
-      ORDER BY "attentionReceivedAt" DESC, "attentionSequence" DESC, "attentionPosition" DESC
+          ${boundary}
+      ORDER BY "attentionReceivedAt" ${direction}, "attentionSequence" ${direction},
+          "attentionPosition" ${direction}, "agentSessionId" ${direction}
       LIMIT ${attentionLimit + 1}
-      OFFSET ${(alertPage - 1) * attentionLimit}
     ) a
     WHERE c."workspaceId" = ${workspaceId}::uuid AND c."deviceId" = ${deviceId}::uuid
         AND c."streamId" = ${streamId}::uuid AND c."heartbeatReceivedAt" > ${oldest}
-    ORDER BY a."attentionReceivedAt" DESC, a."attentionSequence" DESC, a."attentionPosition" DESC
+    ORDER BY a."attentionReceivedAt" ${direction}, a."attentionSequence" ${direction},
+        a."attentionPosition" ${direction}, a."agentSessionId" ${direction}
   `;
+  if (paging?.newer && rows.length < attentionLimit) {
+    return listHerdrAttention(db, workspaceId, deviceId, streamId, checkedAt);
+  }
+  const page = rows.slice(0, attentionLimit);
+  if (paging?.newer) page.reverse();
+  const hasMore = rows.length > attentionLimit;
+  const cursorFor = (row: (typeof rows)[number] | undefined) =>
+    row
+      ? [
+          deviceId,
+          streamId,
+          row.attentionReceivedAt.toISOString(),
+          row.attentionSequence,
+          row.attentionPosition,
+          row.agentSessionId,
+        ].join("~")
+      : null;
+  const olderAlertCursor = paging?.newer || hasMore ? cursorFor(page.at(-1)) : null;
+  const newerAlertCursor =
+    paging && (!paging.newer || hasMore) ? (cursorFor(page[0]) ?? paging.cursor.join("~")) : null;
   return {
-    attention: rows
-      .slice(0, attentionLimit)
-      .map(({ observedAt, ...row }) => ({ ...row, observedAt: observedAt.toISOString() })),
-    attentionTruncated: rows.length > attentionLimit,
+    attention: page.map(({ receiptId, agentSessionId, agentType, observedAt }) => ({
+      receiptId,
+      agentSessionId,
+      agentType,
+      observedAt: observedAt.toISOString(),
+    })),
+    attentionTruncated: olderAlertCursor !== null,
+    olderAlertCursor,
+    newerAlertCursor,
   };
 }
 
@@ -215,8 +269,8 @@ export async function listRecentHerdrActivity(
   liveStreamId: string | null,
   checkedAt: Date,
   associations: Awaited<ReturnType<typeof listAssociations>>,
-  alertPage = 1,
-): Promise<Pick<Device, "activity" | "attention" | "attentionTruncated">> {
+  paging?: AlertPaging,
+): Promise<Pick<Device, "activity"> & AlertPage> {
   const windowStart = new Date(checkedAt.getTime() - windowMs);
   // Apply the bound before joining baselines or expanding observations. Baselines
   // outside the window prove stream identity but do not contribute samples.
@@ -271,7 +325,12 @@ export async function listRecentHerdrActivity(
       })),
     },
     ...(liveStreamId
-      ? await listHerdrAttention(db, workspaceId, deviceId, liveStreamId, checkedAt, alertPage)
-      : { attention: [], attentionTruncated: false }),
+      ? await listHerdrAttention(db, workspaceId, deviceId, liveStreamId, checkedAt, paging)
+      : {
+          attention: [],
+          attentionTruncated: false,
+          olderAlertCursor: null,
+          newerAlertCursor: null,
+        }),
   };
 }
