@@ -274,13 +274,16 @@ it("links each type, serializes duplicate attempts, and unlinks only the selecte
   expect(after.associations.every(({ agent }) => agent.streamId !== next.streamId)).toBe(true);
 });
 
-it.each(["project", "task"] as const)(
-  "finds a %s by its label, reference, or ID in the current workspace",
-  async (type) => {
+it.each([
+  { type: "project", name: "Monthly customer billing reconciliation for the Western region" },
+  { type: "task", name: "Monthly customer billing reconciliation for the Western region" },
+  { type: "project", name: "Alpha  East\nRegion" },
+  { type: "task", name: "Alpha  East\nRegion", title: "Build  now\nthen\ttest" },
+])(
+  "finds a $type by its label, reference, or ID in the current workspace ($name)",
+  async ({ type, name, title = "Build" }) => {
     const outsider = await createSignedInUser(db, "monitor-search-outsider@example.com");
     const foreign = await db.workspace.findFirstOrThrow({ where: { ownerId: outsider.userId } });
-    const name = "Monthly customer billing reconciliation for the Western region";
-    const title = "Build";
     const own = await project(workspaceId, name);
     const duplicate = await project(workspaceId, name);
     const other = await project(foreign.id, name);
@@ -323,10 +326,20 @@ it.each(["project", "task"] as const)(
         { target: duplicateTarget, label },
       ]),
     );
-    for (const query of [`${label} · ID ${ownId}`, ownId.toUpperCase()]) {
+    const displayedLabel = label.replace(/\s+/g, " ");
+    for (const query of new Set([
+      `${label} · ID ${ownId}`,
+      `${displayedLabel} · ID ${ownId}`,
+      ` \t${displayedLabel}\t ·\nID \u00a0${ownId} \n`,
+      ownId.toUpperCase(),
+    ])) {
       expect(await search(query)).toEqual([{ target: ownTarget, label }]);
     }
-    for (const query of [`${label} · ID ${foreignId}`, foreignId]) {
+    for (const query of new Set([
+      `${label} · ID ${foreignId}`,
+      `${displayedLabel} · ID ${foreignId}`,
+      foreignId,
+    ])) {
       expect(await search(query)).toEqual([]);
     }
   },

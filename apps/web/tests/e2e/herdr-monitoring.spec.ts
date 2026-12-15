@@ -355,3 +355,58 @@ test("shows distinct project and task references as the keyboard selection chang
   }
   await expect(links.getByRole("listitem")).toHaveCount(2);
 });
+
+test("finds one target when a displayed reference is copied and pasted", async ({
+  page,
+  playwright,
+}) => {
+  const { target, projects, headers, createProject } = await openLinkPicker(
+    page,
+    playwright.request,
+    E2E_USERS.herdrTargetSearch,
+  );
+  const projectName = "Alpha  East";
+  const project = await createProject(projectName);
+  await createProject(projectName);
+  const taskTitle = "Build  now\nthen\ttest";
+  const taskIds: string[] = [];
+  for (let count = 0; count < 2; count++) {
+    const response = await page.request.post(`${projects}/${project.id}/tasks`, {
+      headers,
+      data: { title: taskTitle, type: "FEATURE", creationKey: randomUUID() },
+    });
+    expect(response.status()).toBe(201);
+    taskIds.push(((await response.json()).data as TaskItem).id);
+  }
+  await page.getByRole("button", { name: "Refresh observations" }).click();
+
+  const targetType = page.getByRole("combobox", { name: "Target type" });
+  const find = page.getByRole("searchbox", { name: "Find target" });
+  for (const { type, id, label } of [
+    { type: "project", id: project.id, label: "Alpha East" },
+    { type: "task", id: taskIds[0]!, label: "Alpha East / Build now then test" },
+  ]) {
+    await targetType.selectOption(type);
+    await expect(target.locator("option")).toHaveCount(3);
+    await target.selectOption(id);
+    const reference = `${label} · ID ${id}`;
+    const displayed = page.getByText(reference, { exact: true }).and(page.locator("p"));
+    await displayed.click();
+    await displayed.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+    });
+    await page.keyboard.press("ControlOrMeta+C");
+    await find.press("ControlOrMeta+V");
+    await expect(find).toHaveValue(reference);
+    await find.press("Enter");
+    await expect(target.locator('option[value]:not([value=""])')).toHaveCount(1);
+    await expect(target.getByRole("option", { name: reference, exact: true })).toHaveAttribute(
+      "value",
+      id,
+    );
+  }
+});

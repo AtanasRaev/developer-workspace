@@ -11,6 +11,14 @@ import {
   type WorkspaceAccess,
 } from "@/modules/workspaces/authorization";
 
+// Some PostgreSQL locales omit Unicode whitespace from the POSIX space class.
+const whitespace =
+  "[[:space:]\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+";
+
+function normalizeWhitespace(value: string | Prisma.Sql): Prisma.Sql {
+  return Prisma.sql`btrim(regexp_replace(${value}, ${whitespace}, ' ', 'g'))`;
+}
+
 type Target = HerdrLinkInput["target"];
 type TargetFields = { projectId: string; taskId: string | null; workSessionId: string | null };
 type TargetRow = TargetFields & {
@@ -90,6 +98,9 @@ export async function listHerdrTargets(
       const reference = session
         ? label
         : Prisma.sql`${label} || ${herdrTargetIdSeparator} || ${id}::text`;
+      const normalizedMatch = session
+        ? Prisma.empty
+        : Prisma.sql`OR strpos(lower(${normalizeWhitespace(reference)}), lower(${normalizeWhitespace(query.search)})) > 0`;
       const rows = await db.$queryRaw<TargetRow[]>`
       SELECT p.id AS "projectId", p.name AS "projectName",
         ${task ? Prisma.sql`t.id` : Prisma.sql`NULL::uuid`} AS "taskId",
@@ -101,7 +112,7 @@ export async function listHerdrTargets(
       ${task ? Prisma.sql`JOIN "Task" t ON t."workspaceId" = p."workspaceId" AND t."projectId" = p.id AND t."archivedAt" IS NULL` : Prisma.empty}
       ${session ? Prisma.sql`JOIN "CompletedTimerSession" s ON s."workspaceId" = p."workspaceId" AND s."projectId" = p.id` : Prisma.empty}
       WHERE p."workspaceId" = ${workspaceId}::uuid AND p."archivedAt" IS NULL
-          AND strpos(lower(${reference}), lower(${query.search})) > 0
+          AND (strpos(lower(${reference}), lower(${query.search})) > 0 ${normalizedMatch})
       ORDER BY ${label}, p.id ${task ? Prisma.sql`, t.id` : Prisma.empty}
           ${session ? Prisma.sql`, s.id` : Prisma.empty}
       LIMIT ${limit + 1} OFFSET ${(query.page - 1) * limit}
