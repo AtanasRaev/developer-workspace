@@ -30,6 +30,11 @@ export const SUPPORTED_PROJECT_CURRENCIES = [
 export const ProjectCurrency = z.enum(SUPPORTED_PROJECT_CURRENCIES);
 export type ProjectCurrency = z.infer<typeof ProjectCurrency>;
 
+// ISO 4217 minor units for the supported project currencies.
+export function projectCurrencyMinorUnitDigits(currency: ProjectCurrency): 0 | 2 {
+  return currency === "JPY" || currency === "KRW" ? 0 : 2;
+}
+
 export const ProjectName = z
   .string()
   .trim()

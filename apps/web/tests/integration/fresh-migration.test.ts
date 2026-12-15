@@ -599,7 +599,7 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
       });
       const active = await client.project.create({
         data: { workspaceId, name: "Active fixture", creationKey: randomUUID(), revision: 2 },
-        omit: { clientId: true },
+        omit: { clientId: true, budgetAmount: true, budgetCurrency: true },
       });
       const archived = await client.project.create({
         data: {
@@ -609,7 +609,7 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
           revision: 3,
           archivedAt: new Date("2026-03-01T00:00:00Z"),
         },
-        omit: { clientId: true },
+        omit: { clientId: true, budgetAmount: true, budgetCurrency: true },
       });
       for (const project of [active, archived]) {
         await client.projectRate.createMany({
@@ -894,7 +894,7 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
               include: {
                 projects: {
                   orderBy: { id: "asc" },
-                  omit: { clientId: true },
+                  omit: { clientId: true, budgetAmount: true, budgetCurrency: true },
                   include: { rates: { orderBy: { revision: "asc" } } },
                 },
               },
@@ -1031,9 +1031,12 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
       expect(
         await client.project.findMany({
           where: { workspaceId },
-          select: { clientId: true },
+          select: { clientId: true, budgetAmount: true, budgetCurrency: true },
         }),
-      ).toEqual([{ clientId: null }, { clientId: null }]);
+      ).toEqual([
+        { clientId: null, budgetAmount: null, budgetCurrency: null },
+        { clientId: null, budgetAmount: null, budgetCurrency: null },
+      ]);
       expect(await readTasks()).toEqual(tasksBefore);
       expect(await client.task.count({ where: { workspaceId, archivedAt: { not: null } } })).toBe(
         0,

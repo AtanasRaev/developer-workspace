@@ -150,15 +150,17 @@ model Client {
 
 /// A project in a Personal or Team workspace.
 model Project {
-  id          String    @id @default(uuid(7)) @db.Uuid
-  workspaceId String    @db.Uuid
-  creationKey String    @db.Uuid
-  name        String    @db.VarChar(200)
-  clientId    String?   @db.Uuid
-  revision    Int       @default(0)
-  archivedAt  DateTime? @db.Timestamptz(3)
-  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
-  updatedAt   DateTime  @updatedAt @db.Timestamptz(3)
+  id             String           @id @default(uuid(7)) @db.Uuid
+  workspaceId    String           @db.Uuid
+  creationKey    String           @db.Uuid
+  name           String           @db.VarChar(200)
+  budgetAmount   Decimal?         @db.Decimal(17, 2)
+  budgetCurrency ProjectCurrency?
+  clientId       String?          @db.Uuid
+  revision       Int              @default(0)
+  archivedAt     DateTime?        @db.Timestamptz(3)
+  createdAt      DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime         @updatedAt @db.Timestamptz(3)
 
   workspace               Workspace                @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   client                  Client?                  @relation(fields: [workspaceId, clientId], references: [workspaceId, id], onDelete: NoAction, onUpdate: NoAction)

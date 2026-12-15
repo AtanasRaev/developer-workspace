@@ -113,9 +113,13 @@ Personal and Team workspace owners can [download saved time entries for a range 
 
 Personal and Team workspace owners can [manage client names and assign one client to an active project](frontend.md#clients-and-project-assignment-implemented-v06-second-slice).
 
+### Project budgets (Implemented)
+
+Personal and Team workspace owners can [set, change, or clear a budget on a project](frontend.md#project-budgets-implemented-v06-third-slice).
+
 ### Remaining work (Planned)
 
-Project budgets, payments, invoices, and development cost reports.
+Payments, invoices, development cost reports, currency conversion, and budgets with more than one currency.
 
 Completion criterion: freelancers can prepare billing data without a separate spreadsheet.
 

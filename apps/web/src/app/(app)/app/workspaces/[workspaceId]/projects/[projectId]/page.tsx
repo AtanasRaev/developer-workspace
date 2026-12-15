@@ -195,6 +195,22 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
               preferredCurrency={preferredCurrency}
             />
           ) : null}
+          {project.archivedAt && project.budget !== undefined ? (
+            <section aria-labelledby="project-budget" className="grid gap-1">
+              <h2 id="project-budget" className="font-semibold">
+                Project budget
+              </h2>
+              <p className="text-sm">
+                {project.budget ? (
+                  <span className="font-medium tabular-nums">
+                    {project.budget.amount} {project.budget.currency}
+                  </span>
+                ) : (
+                  "No budget set."
+                )}
+              </p>
+            </section>
+          ) : null}
           <section aria-labelledby="rate-history" className="grid gap-3">
             <h2 id="rate-history" className="font-semibold">
               Rate history

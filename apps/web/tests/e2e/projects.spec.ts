@@ -28,7 +28,7 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
 
   await createProject(page, "W".repeat(90));
   await expectNoHorizontalScroll(page);
-  await expect(page.getByLabel("Currency")).toHaveValue("EUR");
+  await expect(page.getByLabel("Currency", { exact: true })).toHaveValue("EUR");
   await expect(page.getByText("No hourly rate set.", { exact: true })).toBeVisible();
   const history = page.getByRole("list", { name: "Rate history" });
 
@@ -37,15 +37,48 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
   await expect(history.getByText("0.0000 EUR", { exact: true })).toBeVisible();
 
   await page.getByLabel("Hourly rate", { exact: true }).fill("0");
-  await page.getByLabel("Currency").selectOption("USD");
+  await page.getByLabel("Currency", { exact: true }).selectOption("USD");
   await page.getByRole("button", { name: "Save rate" }).press("Enter");
   await expect(history.getByText("0.0000 USD", { exact: true })).toBeVisible();
   await expect(history.getByText("0.0000 EUR", { exact: true })).toBeVisible();
+
+  const budgetAmount = page.getByLabel("Budget amount");
+  const budgetCurrency = page.getByLabel("Budget currency");
+  const saveBudget = page.getByRole("button", { name: "Save budget" });
+  const clearBudget = page.getByRole("button", { name: "Clear budget" });
+  await expect(budgetAmount).toHaveValue("");
+  await budgetAmount.fill("1250.5");
+  await budgetCurrency.selectOption("USD");
+  await saveBudget.press("Enter");
+  await expect(budgetAmount).toHaveValue("1250.50");
+  await page.reload();
+  await expect(budgetAmount).toHaveValue("1250.50");
+  await expect(budgetCurrency).toHaveValue("USD");
+  await budgetAmount.fill("2400");
+  await budgetCurrency.selectOption("JPY");
+  const budgetChange = page.waitForResponse(
+    (response) => response.request().method() === "PATCH" && response.ok(),
+  );
+  await saveBudget.press("Enter");
+  await budgetChange;
+  await page.reload();
+  await expect(budgetAmount).toHaveValue("2400");
+  await expect(budgetCurrency).toHaveValue("JPY");
+  await clearBudget.press("Enter");
+  await expect(budgetAmount).toHaveValue("");
+  await page.reload();
+  await expect(budgetAmount).toHaveValue("");
+  await budgetAmount.fill("3600");
+  await budgetCurrency.selectOption("JPY");
+  await saveBudget.press("Enter");
+  await expect(clearBudget).toBeEnabled();
 
   const renamed = "Personal website";
   await page.getByLabel("Project name").fill(renamed);
   await page.getByRole("button", { name: "Save name" }).press("Enter");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(renamed);
+  await expect(budgetAmount).toHaveValue("3600");
+  await expect(budgetCurrency).toHaveValue("JPY");
 
   await expect(page.getByLabel("Client", { exact: true })).toHaveValue("");
   await page.getByRole("link", { name: "Back to projects" }).press("Enter");
@@ -145,6 +178,10 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
 
   await page.getByRole("button", { name: "Archive project" }).press("Enter");
   await expect(page.getByRole("button", { name: "Save rate" })).toHaveCount(0);
+  await expect(saveBudget).toHaveCount(0);
+  await expect(
+    page.getByRole("region", { name: "Project budget" }).getByText("3600 JPY"),
+  ).toBeVisible();
   await expect(page.getByRole("button", { name: "Save name" })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Rate history" })).toBeVisible();
   await expect(history.getByText("0.0000 USD", { exact: true })).toBeVisible();

@@ -897,7 +897,7 @@ export function buildOpenApiDocument() {
       "/api/v1/workspaces/{id}/projects/{projectId}": {
         get: {
           operationId: "getProject",
-          summary: "Get one project.",
+          summary: "Get one project. The current workspace Owner also gets its budget.",
           security: SESSION_SECURITY,
           parameters: [workspaceIdParameter, projectIdParameter],
           responses: {
@@ -908,7 +908,7 @@ export function buildOpenApiDocument() {
         patch: {
           operationId: "updateProject",
           summary:
-            "Rename, change the client of, or archive an active project. A Team Owner can restore an archived project.",
+            "Rename, change the client or budget of, or archive an active project. A Team Owner can restore an archived project.",
           security: SESSION_SECURITY,
           parameters: [workspaceIdParameter, projectIdParameter, originParameter],
           requestBody: writeBody("UpdateProjectInput"),

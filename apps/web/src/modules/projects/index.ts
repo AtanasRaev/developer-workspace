@@ -14,6 +14,7 @@ import {
   type TaskStatusCounts,
   type UpdateProjectInput,
 } from "@devws/contracts";
+import { projectCurrencyMinorUnitDigits } from "@devws/contracts/project-values";
 import { Prisma } from "@/generated/prisma/client";
 import { decodeCursor, encodeCursor } from "@/lib/api/cursor";
 import { ApiError } from "@/lib/api/errors";
@@ -25,6 +26,7 @@ import { requireTeamOwner, requireWorkspaceOwner } from "@/modules/workspaces/te
 
 type ProjectDb = Pick<Prisma.TransactionClient, "project" | "projectRate">;
 
+const budgetFields = { budgetAmount: true, budgetCurrency: true } as const;
 const projectFields = { id: true, name: true, archivedAt: true, revision: true } as const;
 type ProjectRow = Prisma.ProjectGetPayload<{ select: typeof projectFields }>;
 type ProjectKey = { workspaceId: string; id: string };
@@ -91,7 +93,7 @@ function invalidCursor(): ApiError {
 async function findProject(db: ProjectDb, key: ProjectKey) {
   const project = await db.project.findUnique({
     where: { workspaceId_id: key },
-    select: { ...projectFields, clientId: true },
+    select: { ...projectFields, clientId: true, ...budgetFields },
   });
   if (!project) throw new ApiError("NOT_FOUND");
   return project;
@@ -177,11 +179,25 @@ export async function getProjectDetail(
       ...projectKey(workspace.workspaceId, projectId),
       ...(workspace.isOwner ? ownerScope : teamReadScope(workspace.type, principal.userId)),
     },
-    select: { ...projectFields, clientId: workspace.isOwner },
+    select: {
+      ...projectFields,
+      clientId: workspace.isOwner,
+      budgetAmount: workspace.isOwner,
+      budgetCurrency: workspace.isOwner,
+    },
   });
   if (!row) throw new ApiError("NOT_FOUND");
   const project: ProjectDetailItem = toProjectItem(row);
-  if (workspace.isOwner) project.clientId = row.clientId;
+  if (workspace.isOwner) {
+    project.clientId = row.clientId;
+    project.budget =
+      row.budgetAmount && row.budgetCurrency
+        ? {
+            amount: row.budgetAmount.toFixed(projectCurrencyMinorUnitDigits(row.budgetCurrency)),
+            currency: row.budgetCurrency,
+          }
+        : null;
+  }
   return { project, workspace };
 }
 
@@ -273,7 +289,10 @@ async function advanceRevision(
   db: ProjectDb,
   key: ProjectKey,
   revision: number,
-  change: { name?: string; archivedAt?: Date; clientId?: string | null } = {},
+  change: Pick<
+    Prisma.ProjectUncheckedUpdateManyInput,
+    "name" | "archivedAt" | "clientId" | "budgetAmount" | "budgetCurrency"
+  > = {},
 ): Promise<ProjectRow> {
   if (revision === 2147483647) throw new ApiError("CONFLICT");
   const [row] = await db.project.updateManyAndReturn({
@@ -323,6 +342,19 @@ export async function updateProject(
         throw new ApiError("NOT_FOUND");
       }
       return toProjectItem(await advanceRevision(transaction, key, revision, { clientId }));
+    }
+    if ("budget" in input) {
+      const { revision, budget } = input;
+      const project = await editableProject(transaction, key, revision);
+      const budgetAmount = budget ? new Prisma.Decimal(budget.amount) : null;
+      const budgetCurrency = budget?.currency ?? null;
+      const sameAmount = budgetAmount
+        ? budgetAmount.equals(project.budgetAmount ?? 0)
+        : project.budgetAmount === null;
+      if (sameAmount && project.budgetCurrency === budgetCurrency) return toProjectItem(project);
+      return toProjectItem(
+        await advanceRevision(transaction, key, revision, { budgetAmount, budgetCurrency }),
+      );
     }
     if (!input.archive) {
       if (type !== "TEAM") throw new ApiError("VALIDATION_ERROR");
