@@ -109,9 +109,13 @@ Completion criterion: a report from an external application becomes a workspace 
 
 Personal and Team workspace owners can [download saved time entries for a range of dates](frontend.md#timesheet-csv-export-implemented-v06-first-slice).
 
+### Client records and project assignment (Implemented)
+
+Personal and Team workspace owners can [manage client names and assign one client to an active project](frontend.md#clients-and-project-assignment-implemented-v06-second-slice).
+
 ### Remaining work (Planned)
 
-Clients, project budgets, payments, invoices, and development cost reports.
+Project budgets, payments, invoices, and development cost reports.
 
 Completion criterion: freelancers can prepare billing data without a separate spreadsheet.
 

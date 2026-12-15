@@ -22,7 +22,7 @@ async function createProject(page: Page, name: string) {
   await expect(page.getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
 }
 
-test("creates, rates, renames, and archives a Personal project at 320 px", async ({ page }) => {
+test("edits a Personal project and manages its client at 320 px", async ({ page }) => {
   const path = await openProjects(page, E2E_USERS.projects);
   await expectNoHorizontalScroll(page);
 
@@ -46,6 +46,102 @@ test("creates, rates, renames, and archives a Personal project at 320 px", async
   await page.getByLabel("Project name").fill(renamed);
   await page.getByRole("button", { name: "Save name" }).press("Enter");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(renamed);
+
+  await expect(page.getByLabel("Client", { exact: true })).toHaveValue("");
+  await page.getByRole("link", { name: "Back to projects" }).press("Enter");
+  await page.getByRole("link", { name: "Clients", exact: true }).press("Enter");
+  await expect(page.getByRole("heading", { name: "Clients", exact: true })).toBeVisible();
+  await page.getByLabel("New client name").fill("First client");
+  await page.getByRole("button", { name: "Create client" }).press("Enter");
+  const clientName = page.getByLabel("Client name", { exact: true });
+  await expect(clientName).toHaveValue("First client");
+  await clientName.fill("Renamed client");
+  await page.getByRole("button", { name: "Save client name" }).press("Enter");
+  await expect(page.getByRole("button", { name: "Save client name" })).toBeEnabled();
+  await page.reload();
+  await expect(clientName).toHaveValue("Renamed client");
+
+  const clientApi = path.replace(/^\/app\//, "/api/v1/").replace(/\/projects$/, "/clients");
+  async function addClient(name: string) {
+    const response = await page.request.post(clientApi, {
+      headers: { origin: BASE_URL },
+      data: { name },
+    });
+    expect(response.status()).toBe(201);
+    const { data } = await response.json();
+    expect(data.name).toBe(name);
+    return data.id as string;
+  }
+  const duplicateIds = [
+    await addClient("Duplicate client"),
+    await addClient("Duplicate client"),
+  ] as const;
+  const namedNoClientId = await addClient("No client");
+  const spacedNoClientId = await addClient("No  client");
+  const zeroWidthName = "No \u200bclient";
+  const zeroWidthId = await addClient(zeroWidthName);
+  const composedName = "Café";
+  const decomposedName = "Cafe\u0301";
+  const composedId = await addClient(composedName);
+  const decomposedId = await addClient(decomposedName);
+  const invisibleCharacterNames = [
+    "Max\u0301\u200d\u0323",
+    "Max\u0323\u0301",
+    "No \ufe0fclient",
+    "No \u034fclient",
+  ];
+  const invisibleCharacterChoices: [string, string][] = [];
+  for (const name of invisibleCharacterNames) {
+    const id = await addClient(name);
+    invisibleCharacterChoices.push([`${name} (${id.slice(-8)})`, id]);
+  }
+  const generatedLabel = `Duplicate client (${duplicateIds[0].slice(-8)})`;
+  const generatedLabelId = await addClient(generatedLabel);
+  const choices = [
+    [`Duplicate client (${duplicateIds[0].slice(-9)})`, duplicateIds[0]],
+    [`Duplicate client (${duplicateIds[1].slice(-8)})`, duplicateIds[1]],
+    [`No client (${namedNoClientId.slice(-8)})`, namedNoClientId],
+    [`No client (${spacedNoClientId.slice(-8)})`, spacedNoClientId],
+    [`${zeroWidthName} (${zeroWidthId.slice(-8)})`, zeroWidthId],
+    [`${composedName} (${composedId.slice(-8)})`, composedId],
+    [`${decomposedName} (${decomposedId.slice(-8)})`, decomposedId],
+    ...invisibleCharacterChoices,
+    [generatedLabel, generatedLabelId],
+  ] as const;
+  const directory = page.getByRole("list", { name: "Client directory" });
+  await page.reload();
+  for (const [label, id] of choices) {
+    if (id === generatedLabelId) {
+      await expect(directory.locator(`input[value="${generatedLabel}"]`)).toHaveCount(1);
+      await expect(directory.getByText(label, { exact: true })).toHaveCount(0);
+    } else {
+      await expect(directory.getByText(label, { exact: true })).toBeVisible();
+    }
+  }
+  await expectNoHorizontalScroll(page);
+
+  await page.getByRole("link", { name: "Back to projects" }).press("Enter");
+  await page.getByRole("link", { name: renamed }).press("Enter");
+  const client = page.getByLabel("Client", { exact: true });
+  const saveClient = page.getByRole("button", { name: "Save client", exact: true });
+  await client.selectOption({ label: "Renamed client" });
+  await saveClient.press("Enter");
+  await expect(saveClient).toBeEnabled();
+  await page.reload();
+  await expect(client.locator("option:checked")).toHaveText("Renamed client");
+  const projectApi = new URL(page.url()).pathname.replace(/^\/app\//, "/api/v1/");
+  for (const [label, id] of [...choices, ["No client", null]] as const) {
+    await expect(client.getByRole("option", { name: label, exact: true })).toHaveCount(1);
+    await client.selectOption({ label });
+    await saveClient.press("Enter");
+    await expect(saveClient).toBeEnabled();
+    await page.reload();
+    await expect(client).toHaveValue(id ?? "");
+    await expect(client.locator("option:checked")).toHaveText(label);
+    const response = await page.request.get(projectApi);
+    expect(response.status()).toBe(200);
+    expect((await response.json()).data.clientId).toBe(id);
+  }
 
   await page.getByRole("button", { name: "Archive project" }).press("Enter");
   await expect(page.getByRole("button", { name: "Save rate" })).toHaveCount(0);

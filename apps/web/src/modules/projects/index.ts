@@ -6,6 +6,7 @@ import {
   type ListProjectRatesQuery,
   type ListProjectsQuery,
   type Pagination,
+  type ProjectDetailItem,
   type ProjectItem,
   type ProjectListItem,
   type ProjectRateItem,
@@ -60,7 +61,12 @@ function projectKey(workspaceId: string, projectId: string): ProjectKey {
 }
 
 function toProjectItem(row: ProjectRow): ProjectItem {
-  return { ...row, archivedAt: row.archivedAt?.toISOString() ?? null };
+  return {
+    id: row.id,
+    name: row.name,
+    revision: row.revision,
+    archivedAt: row.archivedAt?.toISOString() ?? null,
+  };
 }
 
 function pageResult<Row extends { id: string }, Item>(
@@ -82,10 +88,10 @@ function invalidCursor(): ApiError {
   });
 }
 
-async function findProject(db: ProjectDb, key: ProjectKey): Promise<ProjectRow> {
+async function findProject(db: ProjectDb, key: ProjectKey) {
   const project = await db.project.findUnique({
     where: { workspaceId_id: key },
-    select: projectFields,
+    select: { ...projectFields, clientId: true },
   });
   if (!project) throw new ApiError("NOT_FOUND");
   return project;
@@ -160,15 +166,23 @@ export async function getProjectDetail(
   db: ProjectReadDb = getDb(),
 ) {
   const workspace = await requireProjectWorkspace(principal, requestedWorkspaceId, db);
+  const ownerScope: Prisma.ProjectWhereInput = {
+    workspace: {
+      ownerId: principal.userId,
+      members: { some: { userId: principal.userId, role: "OWNER" } },
+    },
+  };
   const row = await db.project.findFirst({
     where: {
       ...projectKey(workspace.workspaceId, projectId),
-      ...teamReadScope(workspace.type, principal.userId),
+      ...(workspace.isOwner ? ownerScope : teamReadScope(workspace.type, principal.userId)),
     },
-    select: projectFields,
+    select: { ...projectFields, clientId: workspace.isOwner },
   });
   if (!row) throw new ApiError("NOT_FOUND");
-  return { project: toProjectItem(row), workspace };
+  const project: ProjectDetailItem = toProjectItem(row);
+  if (workspace.isOwner) project.clientId = row.clientId;
+  return { project, workspace };
 }
 
 export async function listProjectRates(
@@ -259,7 +273,7 @@ async function advanceRevision(
   db: ProjectDb,
   key: ProjectKey,
   revision: number,
-  change: { name?: string; archivedAt?: Date } = {},
+  change: { name?: string; archivedAt?: Date; clientId?: string | null } = {},
 ): Promise<ProjectRow> {
   if (revision === 2147483647) throw new ApiError("CONFLICT");
   const [row] = await db.project.updateManyAndReturn({
@@ -293,6 +307,22 @@ export async function updateProject(
           ? project
           : await advanceRevision(transaction, key, input.revision, { name: input.name }),
       );
+    }
+    if ("clientId" in input) {
+      const { revision } = input;
+      const clientId = input.clientId?.toLowerCase() ?? null;
+      const project = await editableProject(transaction, key, revision);
+      if (project.clientId === clientId) return toProjectItem(project);
+      if (
+        clientId !== null &&
+        !(await transaction.client.findUnique({
+          where: { workspaceId_id: { workspaceId, id: clientId } },
+          select: { id: true },
+        }))
+      ) {
+        throw new ApiError("NOT_FOUND");
+      }
+      return toProjectItem(await advanceRevision(transaction, key, revision, { clientId }));
     }
     if (!input.archive) {
       if (type !== "TEAM") throw new ApiError("VALIDATION_ERROR");

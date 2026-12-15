@@ -1,6 +1,6 @@
 "use client";
 
-import type { ProjectItem, ProjectRateItem } from "@devws/contracts";
+import type { ClientItem, ProjectDetailItem, ProjectRateItem } from "@devws/contracts";
 import {
   ProjectCurrency,
   ProjectId,
@@ -13,20 +13,23 @@ import { type FormEvent, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { labelClients, NO_CLIENT_LABEL } from "../clients/client-labels";
 import { MutationFeedback, SAVE_NO_SCRIPT, useResourceMutation } from "../resource-mutation";
 
-type Edit = "name" | "rate" | "archive";
+type Edit = "name" | "client" | "rate" | "archive";
 
 export function EditProjectForms({
   pagePath,
   workspaceId,
   project,
+  clients,
   currentRate,
   preferredCurrency,
 }: {
   pagePath: string;
   workspaceId: string;
-  project: ProjectItem;
+  project: ProjectDetailItem;
+  clients: ClientItem[];
   currentRate: ProjectRateItem | undefined;
   preferredCurrency: ProjectCurrency | undefined;
 }) {
@@ -41,9 +44,24 @@ export function EditProjectForms({
   const conflictMessage = "The project changed. Reload it before you edit again.";
   const { revision } = project;
 
-  function afterSave(saved: Pick<ProjectItem, "revision">) {
+  function afterSave(saved: Pick<ProjectDetailItem, "revision">) {
     setUnchanged(saved.revision === revision);
     refresh(pagePath);
+  }
+
+  function assignClient(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (disabled) return;
+    setEdit("client");
+    setUnchanged(false);
+    const clientId = new FormData(event.currentTarget).get("clientId");
+    void submit(
+      "PATCH",
+      apiPath,
+      { revision, clientId: clientId || null },
+      conflictMessage,
+      afterSave,
+    );
   }
 
   function renameProject(event: FormEvent<HTMLFormElement>) {
@@ -137,6 +155,34 @@ export function EditProjectForms({
         </div>
         <Button type="submit" disabled={disabled} className="w-fit">
           {pending && edit === "name" ? "Saving…" : "Save name"}
+        </Button>
+      </form>
+      <form
+        method="post"
+        action={pagePath}
+        onSubmit={assignClient}
+        aria-busy={pending && edit === "client"}
+        className="grid gap-3 rounded-lg border border-border p-4"
+      >
+        <div className="grid gap-2">
+          <Label htmlFor="project-client">Client</Label>
+          <select
+            id="project-client"
+            name="clientId"
+            defaultValue={project.clientId ?? ""}
+            disabled={disabled}
+            className="h-9 w-full min-w-0 rounded-lg border border-input bg-background px-3 text-base outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring disabled:opacity-50 md:text-sm"
+          >
+            <option value="">{NO_CLIENT_LABEL}</option>
+            {labelClients(clients).map(({ id, label }) => (
+              <option key={id} value={id}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <Button type="submit" className="w-fit" disabled={disabled}>
+          {pending && edit === "client" ? "Saving…" : "Save client"}
         </Button>
       </form>
       <form

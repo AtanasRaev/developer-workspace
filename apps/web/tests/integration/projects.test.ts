@@ -187,7 +187,7 @@ describe("Personal projects and hourly rates", () => {
     });
     expect(
       await expectProject(await projectRequest(getProject, owner, { projectId: project.id }), 200),
-    ).toEqual(archived);
+    ).toEqual({ ...archived, clientId: null });
     expect((await readRates(owner, project.id)).data).toEqual(history);
 
     const activeList = await projectRequest(listProjects, owner);

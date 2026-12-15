@@ -58,6 +58,14 @@ export default async function ProjectListPage({ params, searchParams }: ProjectL
         >
           Archived projects
         </Link>
+        {workspace.isOwner ? (
+          <Link
+            href={`/app/workspaces/${workspaceId}/clients`}
+            className={buttonVariants({ variant: "outline" })}
+          >
+            Clients
+          </Link>
+        ) : null}
       </nav>
       {!isArchived && workspace.isOwner ? (
         <CreateProjectForm pagePath={path} workspaceId={workspaceId} />
