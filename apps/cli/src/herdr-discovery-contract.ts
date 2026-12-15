@@ -2,20 +2,34 @@
 // The schema version belongs to the schema document. Pong carries the server version and protocol.
 const SERVER_VERSION = "0.9.5";
 const PROTOCOL = 22;
-const MAX_REPLY_BYTES = 256 * 1024;
+export const MAX_REPLY_BYTES = 256 * 1024;
 const MAX_AGENTS = 256;
 const MAX_UINT64 = "18446744073709551615";
 const VALID_COUNTER = Symbol("valid Herdr counter");
+const counterKeys = new Set([
+  "revision",
+  "completion_seq",
+  "state_change_seq",
+  "number",
+  "pane_count",
+  "tab_count",
+  "offset_from_bottom",
+  "max_offset_from_bottom",
+  "viewport_rows",
+]);
 
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
 type JsonObject = Record<string, unknown>;
-type InventoryAgent = JsonObject & {
+export type InventoryAgent = JsonObject & {
   workspace_id: string;
+  pane_id: string;
+  terminal_id: string;
   agent_status: string;
+  agent_session?: { source: string; agent: string; kind: "id" | "path"; value: string } | null;
 };
 
-function isObject(value: unknown): value is JsonObject {
+export function isObject(value: unknown): value is JsonObject {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
@@ -25,7 +39,7 @@ function isUint(value: unknown, max: number): boolean {
 
 function validateCounter(key: string, value: unknown, context?: { source?: string }): unknown {
   if (typeof value !== "number") return value;
-  if (key !== "revision" && key !== "completion_seq" && key !== "state_change_seq") return value;
+  if (!counterKeys.has(key)) return value;
 
   const source = context?.source ?? "";
   // Node 24 supplies the original token. Compare equal-length digit strings without rounding.
@@ -39,15 +53,28 @@ function malformed(): never {
   throw new Error("HERDR_MALFORMED_REPLY");
 }
 
-export function readHerdrResult(reply: Uint8Array, id: string): JsonObject {
+export function readHerdrFrame(reply: Uint8Array): unknown {
   if (!(reply instanceof Uint8Array)) malformed();
   if (reply.byteLength > MAX_REPLY_BYTES) throw new Error("HERDR_REPLY_TOO_LARGE");
 
-  let envelope: unknown;
   try {
-    envelope = JSON.parse(decoder.decode(reply), validateCounter);
+    return JSON.parse(decoder.decode(reply), validateCounter) as unknown;
   } catch {
     malformed();
+  }
+}
+
+export function readHerdrResult(reply: Uint8Array, id: string): JsonObject {
+  const envelope = readHerdrFrame(reply);
+  if (
+    isObject(envelope) &&
+    envelope.id === id &&
+    !("result" in envelope) &&
+    isObject(envelope.error) &&
+    typeof envelope.error.code === "string" &&
+    typeof envelope.error.message === "string"
+  ) {
+    throw new Error("HERDR_PROVIDER_ERROR");
   }
   if (
     !isObject(envelope) ||
@@ -138,7 +165,7 @@ function isInventoryAgent(value: unknown): value is InventoryAgent {
   );
 }
 
-function validSession(value: unknown): boolean {
+export function validSession(value: unknown): boolean {
   return (
     value === undefined ||
     value === null ||
@@ -148,12 +175,16 @@ function validSession(value: unknown): boolean {
   );
 }
 
-function isStringMap(value: unknown): value is Record<string, string> {
+export function isStringMap(value: unknown): value is Record<string, string> {
   return isObject(value) && Object.values(value).every((item) => typeof item === "string");
 }
 
-function validTokens(value: unknown): boolean {
+export function validTokens(value: unknown): boolean {
   if (!isStringMap(value)) return false;
   const keys = Object.keys(value);
   return keys.length <= 32 && keys.every((key) => /^[A-Za-z0-9_-]{1,32}$/.test(key));
+}
+
+export function isHerdrCounter(value: unknown): boolean {
+  return value === VALID_COUNTER;
 }

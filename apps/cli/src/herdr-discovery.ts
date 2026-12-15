@@ -1,4 +1,4 @@
-import type { AgentObservation, AgentStatus, AgentType } from "./agent-observation.ts";
+import { compareAgents, normalizeAgent, type AgentObservation } from "./agent-observation.ts";
 import { parseAgentList, parsePong, readHerdrResult } from "./herdr-discovery-contract.ts";
 
 type HerdrSelection = Readonly<{
@@ -44,9 +44,6 @@ export type HerdrDiscoveryTransport = (
   request: HerdrRequest,
 ) => Promise<Uint8Array>;
 
-const agentTypes: readonly AgentType[] = ["claude", "codex", "opencode", "pi"];
-const statuses: readonly AgentStatus[] = ["idle", "working", "blocked", "done"];
-
 export async function discoverHerdrAgents(
   selection: HerdrSelection,
   approval: HerdrDiscoveryApproval | undefined,
@@ -79,13 +76,10 @@ export async function discoverHerdrAgents(
   if (!inventory || !permitted()) return [];
   const agents = parseAgentList(inventory)
     .filter((agent) => workspaceIds.has(agent.workspace_id))
-    .map((agent) => ({
-      agentType: agentTypes.find((type) => type === agent.agent) ?? ("unknown" as const),
-      status: statuses.find((status) => status === agent.agent_status) ?? ("unknown" as const),
-    }));
+    .map(normalizeAgent);
 
   // Only normalized fields set the order. The order starts again for each inventory.
-  agents.sort((a, b) => a.agentType.localeCompare(b.agentType) || a.status.localeCompare(b.status));
+  agents.sort(compareAgents);
   const observedAt = new Date(Date.now()).toISOString();
   return agents.map(({ agentType, status }, index) => ({
     provider: "herdr",
