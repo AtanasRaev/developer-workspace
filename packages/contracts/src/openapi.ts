@@ -45,6 +45,18 @@ import {
   SetProjectRateInput,
   UpdateProjectInput,
 } from "./projects";
+import {
+  INVOICE_CREATE_MAX_BODY_BYTES,
+  CreateInvoiceInput,
+  DiscardInvoiceInput,
+  FinalizeInvoiceInput,
+  InvoiceIdItem,
+  InvoiceIdParams,
+  InvoiceItem,
+  InvoiceListItem,
+  InvoiceListQuery,
+  InvoicePicker,
+} from "./invoices";
 import { TASK_WRITE_MAX_BODY_BYTES } from "./task-values";
 import {
   CreateTaskInput,
@@ -156,6 +168,10 @@ const components = {
   ProjectDetailEnvelope: dataEnvelope(ProjectDetailItem),
   ProjectListEnvelope: listEnvelope(ProjectListItem),
   ProjectRateListEnvelope: listEnvelope(ProjectRateItem),
+  InvoiceEnvelope: dataEnvelope(InvoiceItem),
+  InvoiceIdEnvelope: dataEnvelope(InvoiceIdItem),
+  InvoiceListEnvelope: listEnvelope(InvoiceListItem),
+  InvoicePickerEnvelope: dataEnvelope(InvoicePicker),
   TaskListItem,
   TaskItem,
   TaskListEnvelope: listEnvelope(TaskListItem),
@@ -187,6 +203,9 @@ const components = {
 } as const;
 
 const writeSchemas = {
+  CreateInvoiceInput,
+  DiscardInvoiceInput,
+  FinalizeInvoiceInput,
   RemoveTeamMemberInput,
   LeaveTeamInput,
   TransferTeamOwnershipInput,
@@ -332,6 +351,20 @@ const workspaceIdParameter = {
   required: true,
   schema: parameterSchema(WorkspaceIdParams.shape.id),
 };
+const invoiceIdParameter = {
+  name: "invoiceId",
+  in: "path",
+  required: true,
+  schema: parameterSchema(InvoiceIdParams.shape.invoiceId),
+};
+
+const invoiceAfterParameter = {
+  name: "after",
+  in: "query",
+  required: false,
+  schema: parameterSchema(InvoiceListQuery.shape.after),
+};
+
 const projectIdParameter = {
   name: "projectId",
   in: "path",
@@ -919,6 +952,90 @@ export function buildOpenApiDocument() {
             ),
             ...PROJECT_ERRORS,
             "404": errorResponse("The workspace, project, or client was not found."),
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/projects/{projectId}/invoices": {
+        get: {
+          operationId: "listInvoices",
+          summary: "List saved invoices for the project as the workspace Owner.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, projectIdParameter, invoiceAfterParameter],
+          responses: {
+            "200": successResponse("One page of saved invoices.", "InvoiceListEnvelope"),
+            ...PROJECT_ERRORS,
+          },
+        },
+        post: {
+          operationId: "createInvoice",
+          summary: "Save a draft and claim its source time entries.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, projectIdParameter, originParameter],
+          requestBody: writeBody("CreateInvoiceInput", INVOICE_CREATE_MAX_BODY_BYTES),
+          responses: {
+            "201": successResponse("The saved draft.", "InvoiceEnvelope"),
+            "409": errorResponse("The client changed or at least one entry is ineligible."),
+            ...PROJECT_ERRORS,
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/projects/{projectId}/invoices/eligible-entries": {
+        get: {
+          operationId: "listInvoiceEntries",
+          summary: "List eligible time entries for the project as the workspace Owner.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, projectIdParameter, invoiceAfterParameter],
+          responses: {
+            "200": successResponse(
+              "The project, client, and one page of entries.",
+              "InvoicePickerEnvelope",
+            ),
+            ...PROJECT_ERRORS,
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/projects/{projectId}/invoices/{invoiceId}": {
+        get: {
+          operationId: "getInvoice",
+          summary: "Read a saved invoice as the workspace Owner.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, projectIdParameter, invoiceIdParameter],
+          responses: {
+            "200": successResponse("The saved invoice.", "InvoiceEnvelope"),
+            ...PROJECT_ERRORS,
+          },
+        },
+        patch: {
+          operationId: "finalizeInvoice",
+          summary: "Assign a number to a draft or return the already finalized invoice.",
+          security: SESSION_SECURITY,
+          parameters: [
+            workspaceIdParameter,
+            projectIdParameter,
+            invoiceIdParameter,
+            originParameter,
+          ],
+          requestBody: writeBody("FinalizeInvoiceInput"),
+          responses: {
+            "200": successResponse("The finalized invoice.", "InvoiceEnvelope"),
+            ...PROJECT_ERRORS,
+          },
+        },
+        delete: {
+          operationId: "discardInvoice",
+          summary: "Discard a draft and release its claims.",
+          security: SESSION_SECURITY,
+          parameters: [
+            workspaceIdParameter,
+            projectIdParameter,
+            invoiceIdParameter,
+            originParameter,
+          ],
+          requestBody: writeBody("DiscardInvoiceInput"),
+          responses: {
+            "200": successResponse("The ID of the discarded draft.", "InvoiceIdEnvelope"),
+            "409": errorResponse("The invoice is finalized."),
+            ...PROJECT_ERRORS,
           },
         },
       },

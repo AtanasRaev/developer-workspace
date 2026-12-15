@@ -35,6 +35,9 @@ export const E2E_USERS = {
   timerZone: { email: "e2e-timer-zone@example.com", name: "E2E Timer Zone Owner" },
   terminalStart: { email: "e2e-terminal-start@example.com", name: "E2E Terminal Owner" },
   earnings: { email: "e2e-earnings@example.com", name: "E2E Earnings Owner" },
+  invoiceOwner: { email: "e2e-invoice-owner@example.com", name: "E2E Invoice Owner" },
+  invoiceMember: { email: "e2e-invoice-member@example.com", name: "E2E Invoice Member" },
+  invoiceOutsider: { email: "e2e-invoice-outsider@example.com", name: "E2E Invoice Outsider" },
   monthlyDashboard: { email: "e2e-monthly@example.com", name: "E2E Monthly Dashboard Owner" },
   githubRepository: { email: "e2e-github-repository@example.com", name: "E2E GitHub Owner" },
   githubPullRequests: {

@@ -501,3 +501,24 @@ Send UTF-8 JSON with `Content-Type: application/json`. The body limit is 4,096 b
 | `requireAuth()` without arguments            | `requireAuth(headers)`. Route handlers pass `request.headers`. Tests can call it without a Next.js request scope.                                                                                                                                               |
 | Unknown exceptions are logged with the stack | No error message and no stack are logged for any error. The log line has the error class name and the safe code only. This keeps the v0.0.3 rule (see docs/security.md).                                                                                        |
 | No catch-all route and no `405` envelope     | Approved by the user as a narrow change: an unknown path gets `404 NOT_FOUND` and a wrong method gets `405 METHOD_NOT_ALLOWED`, both in the error envelope with `x-request-id`. `METHOD_NOT_ALLOWED` is a new error code. Refer to "Methods and unknown paths". |
+
+## Invoice preparation (Implemented, v0.6 fourth slice)
+
+Use a browser session for every request. Only the current workspace owner with the Owner role can read or write invoice data. Writes require the permitted Origin. Each route starts with `/api/v1/workspaces/{id}/projects/{projectId}/invoices`.
+
+| Method and suffix       | Request                                       | Result                                                                                   |
+| ----------------------- | --------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `GET`                   | Optional `after` from `pagination.nextCursor` | `200` with up to 20 saved invoices.                                                      |
+| `GET /eligible-entries` | Optional `after` from `data.nextAfter`        | `200` with the project name, the assigned client, and up to 100 eligible source entries. |
+| `POST`                  | `{ clientId, entryIds }`                      | `201` with the saved draft and its lines.                                                |
+| `GET /{invoiceId}`      | None                                          | `200` with the saved invoice and its lines.                                              |
+| `PATCH /{invoiceId}`    | `{ action: "finalize" }`                      | `200` with the finalized invoice. A retry returns the same saved invoice.                |
+| `DELETE /{invoiceId}`   | `{ action: "discard" }`                       | `200` with the discarded draft ID.                                                       |
+
+A create request must have 1 to 100 distinct source IDs and use at most 8,192 bytes. Duplicate IDs give `400 VALIDATION_ERROR`. Use the assigned client ID from the picker. A changed client, an ineligible or already claimed source, or entries in different currencies give `409 CONFLICT`. A conflicting discard of a finalized invoice also gives `409`. Reload the invoice list if the result of a draft write is unknown.
+
+An entry must belong to the requested project in the authorized workspace. It must be saved and billable. Saved rates must cover the full duration of each entry. An invoice can include entries with different hourly rates in the same currency. An entry can also span a rate change in that currency.
+
+Each saved line includes a `rateBreakdown` array in work time order. Each segment has an `hourlyRate` string with four decimal places, integer `billableSeconds`, and an `amount` string in the invoice currency. The segment amounts add to the line amount. A correction or deletion of the source entry cannot change the saved rate breakdown.
+
+An invoice number is a decimal string. Its value is null on a draft. See [Invoice records](database.md#invoice-records-implemented-v06-fourth-slice) for rounding, claims, and numbering.

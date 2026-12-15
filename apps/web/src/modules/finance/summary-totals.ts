@@ -5,12 +5,20 @@ import {
 } from "@devws/contracts/project-values";
 
 /** Rate units are ten-thousandths of one currency unit per hour. */
-export function roundEarnings(rateUnitsSeconds: string, currency: ProjectCurrency): string {
+export function roundEarningsMinorUnits(rateUnitsSeconds: bigint, currency: ProjectCurrency) {
   const digits = projectCurrencyMinorUnitDigits(currency);
   const divisor = 3_600n * 10n ** BigInt(4 - digits);
-  const minorUnits = (BigInt(rateUnitsSeconds) + divisor / 2n) / divisor;
+  return (rateUnitsSeconds + divisor / 2n) / divisor;
+}
+
+export function formatMinorUnits(minorUnits: bigint, currency: ProjectCurrency): string {
+  const digits = projectCurrencyMinorUnitDigits(currency);
   const amount = minorUnits.toString().padStart(digits + 1, "0");
   return digits === 0 ? amount : `${amount.slice(0, -digits)}.${amount.slice(-digits)}`;
+}
+
+export function roundEarnings(rateUnitsSeconds: string, currency: ProjectCurrency): string {
+  return formatMinorUnits(roundEarningsMinorUnits(BigInt(rateUnitsSeconds), currency), currency);
 }
 
 export interface EarningsQueryRow {

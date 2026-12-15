@@ -127,6 +127,11 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
             Time
           </Link>
         ) : null}
+        {workspace.isOwner ? (
+          <Link href={`${pagePath}/invoices`} className={buttonVariants({ variant: "outline" })}>
+            Invoices
+          </Link>
+        ) : null}
       </nav>
       {timer ? (
         <ProjectTimer

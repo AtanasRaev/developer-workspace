@@ -25,6 +25,8 @@ const appTables = {
   CompletedTimerSessionPullRequest: "SELECT, INSERT, UPDATE",
   ExternalReport: "SELECT, INSERT",
   GitHubPullRequestMerge: "SELECT",
+  Invoice: "SELECT, INSERT, DELETE",
+  InvoiceLine: "SELECT, INSERT",
   Project: "SELECT, INSERT, UPDATE",
   Client: "SELECT, INSERT",
   ProjectGitHubRepository: "SELECT, INSERT, UPDATE",
@@ -61,6 +63,7 @@ const runtimeGrants: Grant[] = [
   ),
   { table: "Workspace", privilege: "UPDATE", columns: ["name", "ownerId"] },
   { table: "Client", privilege: "UPDATE", columns: ["name", "updatedAt"] },
+  { table: "Invoice", privilege: "UPDATE", columns: ["number", "finalizedAt"] },
   { table: "TeamInvitation", privilege: "UPDATE", columns: ["acceptedAt", "revokedAt"] },
 ];
 

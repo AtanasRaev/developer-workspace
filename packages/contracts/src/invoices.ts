@@ -1,0 +1,77 @@
+import { z } from "zod";
+import { ClientId } from "./client-values";
+import { ProjectCurrency } from "./project-values";
+import { ProjectIdParams } from "./projects";
+
+export const INVOICE_ENTRY_LIMIT = 100;
+export const INVOICE_CREATE_MAX_BODY_BYTES = 8192;
+export const InvoiceIdParams = ProjectIdParams.extend({ invoiceId: z.uuid() });
+export const InvoiceListQuery = z.object({ after: z.uuid().optional() });
+
+const entryIds = z.array(z.uuid().toLowerCase()).min(1).max(INVOICE_ENTRY_LIMIT);
+
+export const CreateInvoiceInput = z.strictObject({
+  clientId: ClientId.toLowerCase(),
+  entryIds: entryIds
+    .refine((ids) => new Set(ids).size === ids.length, "Select each entry once.")
+    .meta({ uniqueItems: true }),
+});
+export type CreateInvoiceInput = z.infer<typeof CreateInvoiceInput>;
+
+export const FinalizeInvoiceInput = z.strictObject({ action: z.literal("finalize") });
+export const DiscardInvoiceInput = z.strictObject({ action: z.literal("discard") });
+export const InvoiceIdItem = z.object({ id: z.uuid() });
+const amount = z.string().regex(/^[0-9]+(?:\.[0-9]{2})?$/);
+
+export const InvoiceListItem = InvoiceIdItem.extend({
+  projectId: z.uuid(),
+  projectName: z.string(),
+  clientId: ClientId,
+  clientName: z.string(),
+  currency: ProjectCurrency,
+  number: z
+    .string()
+    .regex(/^[1-9][0-9]*$/)
+    .nullable(),
+  createdAt: z.iso.datetime(),
+  finalizedAt: z.iso.datetime().nullable(),
+  total: amount,
+});
+
+const sourceInterval = z.object({
+  startsAt: z.iso.datetime(),
+  endsAt: z.iso.datetime(),
+  durationSeconds: z.int().positive(),
+});
+
+export const InvoiceRateBreakdown = z
+  .array(
+    z.object({
+      hourlyRate: z.string().regex(/^(?:0|[1-9][0-9]{0,14})\.[0-9]{4}$/),
+      billableSeconds: z.int().positive(),
+      amount,
+    }),
+  )
+  .min(1);
+
+export const InvoiceItem = InvoiceListItem.extend({
+  lines: z.array(
+    sourceInterval.extend({
+      sourceEntryId: z.uuid(),
+      sourceRevision: z.int().nonnegative(),
+      amount,
+      rateBreakdown: InvoiceRateBreakdown,
+    }),
+  ),
+});
+export type InvoiceItem = z.infer<typeof InvoiceItem>;
+
+export const InvoicePickerItem = sourceInterval.extend({ id: z.uuid(), currency: ProjectCurrency });
+export type InvoicePickerItem = z.infer<typeof InvoicePickerItem>;
+
+export const InvoicePicker = z.object({
+  projectName: z.string(),
+  client: z.object({ id: ClientId, name: z.string() }).nullable(),
+  entries: z.array(InvoicePickerItem),
+  nextAfter: z.uuid().nullable(),
+});

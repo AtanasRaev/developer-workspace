@@ -310,3 +310,56 @@ export function seedReceivedReports(projectId: string): Promise<void> {
     if (!rows[0]?.processed) throw new Error("E2E: expected one processed report.");
   });
 }
+
+export function seedInvoiceProject(projectId: string): Promise<void> {
+  return withTestDatabase(async (client) => {
+    const { rows } = await client.query<{ workspaceId: string }>(
+      `INSERT INTO "ProjectRate" ("id", "workspaceId", "projectId", "revision", "amount", "currency", "effectiveAt")
+       SELECT gen_random_uuid(), project."workspaceId", project.id, rate.revision, rate.amount, 'EUR', rate."effectiveAt"
+       FROM "Project" project JOIN "Workspace" workspace ON workspace.id = project."workspaceId"
+       JOIN "User" owner ON owner.id = workspace."ownerId"
+       CROSS JOIN (VALUES
+         (1, 9.0001, '2024-12-30T00:00:00Z'::timestamptz),
+         (2, 18.1234, '2024-12-30T00:00:02Z'::timestamptz)
+       ) AS rate(revision, amount, "effectiveAt")
+       WHERE project.id = $1 AND workspace.type = 'TEAM' AND owner.email = $2
+       RETURNING "workspaceId"`,
+      [projectId, E2E_USERS.invoiceOwner.email],
+    );
+    if (!rows[0]) throw new Error("Missing synthetic invoice project.");
+    const { rowCount } = await client.query(
+      `INSERT INTO "WorkspaceMember" ("workspaceId", "userId", "role", "updatedAt")
+       SELECT $1, id, 'MEMBER', now() FROM "User" WHERE email = $2`,
+      [rows[0].workspaceId, E2E_USERS.invoiceMember.email],
+    );
+    if (rowCount !== 1) throw new Error("Missing synthetic invoice member.");
+  });
+}
+
+export function seedInvoiceEntries(projectId: string): Promise<string[]> {
+  return withTestDatabase(async (client) => {
+    const { rows } = await client.query<{ id: string }>(
+      `WITH entries AS (
+         INSERT INTO "TimeEntry" (id, "workspaceId", "projectId", "creationKey", "startsAt", "endsAt", billable, "updatedAt")
+         SELECT gen_random_uuid(), project."workspaceId", project.id, gen_random_uuid(),
+           '2024-12-30T00:01:00Z'::timestamptz + n * interval '1 second',
+           '2024-12-30T00:01:00Z'::timestamptz + (n + 1) * interval '1 second',
+           true, now()
+         FROM "Project" project
+         JOIN "Workspace" workspace ON workspace.id = project."workspaceId"
+         JOIN "User" owner ON owner.id = workspace."ownerId"
+         CROSS JOIN generate_series(1, 100) AS n
+         WHERE project.id = $1 AND workspace.type = 'TEAM' AND owner.email = $2
+         RETURNING *
+       )
+       INSERT INTO "TimeEntryPriceSegment"
+         ("workspaceId", "entryId", "startsAt", "endsAt", "rateAmount", currency, "rateRevision")
+       SELECT "workspaceId", id, "startsAt", "endsAt", 18.1234, 'EUR', 2
+       FROM entries
+       RETURNING "entryId" AS id`,
+      [projectId, E2E_USERS.invoiceOwner.email],
+    );
+    if (rows.length !== 100) throw new Error("Missing synthetic invoice entries.");
+    return rows.map(({ id }) => id);
+  });
+}

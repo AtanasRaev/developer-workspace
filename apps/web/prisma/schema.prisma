@@ -127,6 +127,7 @@ model Workspace {
   teamInvitations         TeamInvitation[]
   projects                Project[]
   clients                 Client[]
+  invoices                Invoice[]
   projectTimer            ProjectTimer?
   teamProjectTimers       TeamProjectTimer[]
   timerRequests           ProjectTimerRequest[]
@@ -164,6 +165,7 @@ model Project {
 
   workspace               Workspace                @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   client                  Client?                  @relation(fields: [workspaceId, clientId], references: [workspaceId, id], onDelete: NoAction, onUpdate: NoAction)
+  invoices                Invoice[]
   rates                   ProjectRate[]
   tasks                   Task[]
   timeEntries             TimeEntry[]
@@ -494,6 +496,47 @@ model TimeEntryPriceSegment {
   entry TimeEntry @relation(fields: [workspaceId, entryId], references: [workspaceId, id], onDelete: Cascade)
 
   @@id([workspaceId, entryId, startsAt])
+}
+
+/// A saved draft or a numbered invoice.
+model Invoice {
+  id          String          @id @default(uuid(7)) @db.Uuid
+  workspaceId String          @db.Uuid
+  projectId   String          @db.Uuid
+  clientId    String          @db.Uuid
+  projectName String          @db.VarChar(200)
+  clientName  String          @db.VarChar(200)
+  currency    ProjectCurrency
+  total       Decimal         @db.Decimal(30, 2)
+  number      BigInt?
+  finalizedAt DateTime?       @db.Timestamptz(3)
+  createdAt   DateTime        @default(now()) @db.Timestamptz(3)
+
+  workspace Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  project   Project       @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: NoAction, onUpdate: NoAction, map: "Invoice_project_fkey")
+  lines     InvoiceLine[]
+
+  @@unique([workspaceId, id])
+  @@unique([workspaceId, number])
+  @@index([workspaceId, projectId, id])
+}
+
+/// A saved invoice line and exclusive claim on a source entry identity.
+model InvoiceLine {
+  workspaceId     String   @db.Uuid
+  sourceEntryId   String   @db.Uuid
+  invoiceId       String   @db.Uuid
+  sourceRevision  Int
+  startsAt        DateTime @db.Timestamptz(3)
+  endsAt          DateTime @db.Timestamptz(3)
+  durationSeconds BigInt
+  amount          Decimal  @db.Decimal(30, 2)
+  rateBreakdown   Json
+
+  invoice Invoice @relation(fields: [workspaceId, invoiceId], references: [workspaceId, id], onDelete: Cascade, onUpdate: NoAction, map: "InvoiceLine_invoice_fkey")
+
+  @@id([workspaceId, sourceEntryId])
+  @@index([workspaceId, invoiceId])
 }
 
 /// One timer state per Personal workspace. Keep its revision when the timer is idle.

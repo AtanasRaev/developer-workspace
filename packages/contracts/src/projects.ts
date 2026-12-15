@@ -7,6 +7,7 @@ import {
   ProjectName,
   ProjectRateAmount,
   ProjectRevision,
+  SUPPORTED_PROJECT_CURRENCIES,
 } from "./project-values";
 import { TaskStatus } from "./task-values";
 import { ListWorkspacesQuery } from "./v1";
@@ -41,23 +42,26 @@ export const ProjectItem = z.object({
 });
 export type ProjectItem = z.infer<typeof ProjectItem>;
 
+const wholeUnitCurrencies = SUPPORTED_PROJECT_CURRENCIES.filter(
+  (currency) => projectCurrencyMinorUnitDigits(currency) === 0,
+);
+const twoDecimalCurrencies = SUPPORTED_PROJECT_CURRENCIES.filter(
+  (currency) => projectCurrencyMinorUnitDigits(currency) === 2,
+);
+
 const ProjectBudget = z
-  .strictObject({
-    amount: z
-      .string()
-      .regex(/^(?:0|[1-9][0-9]{0,14})(?:\.[0-9]{1,2})?$/)
-      .refine((amount) => /[1-9]/.test(amount), "The budget must be positive.")
-      .describe(
-        "A positive decimal string with at most 15 integer digits and the currency's minor unit precision.",
-      ),
-    currency: ProjectCurrency,
-  })
-  .refine(
-    ({ amount, currency }) => projectCurrencyMinorUnitDigits(currency) > 0 || !amount.includes("."),
-    {
-      path: ["amount"],
-      message: "Use a whole amount for this currency.",
-    },
+  .union([
+    z.strictObject({
+      amount: z.string().regex(/^[1-9][0-9]{0,14}$/),
+      currency: z.enum(wholeUnitCurrencies),
+    }),
+    z.strictObject({
+      amount: z.string().regex(/^(?:[1-9][0-9]{0,14}(?:\.[0-9]{1,2})?|0\.(?:[1-9][0-9]?|0[1-9]))$/),
+      currency: z.enum(twoDecimalCurrencies),
+    }),
+  ])
+  .describe(
+    "A positive decimal string with at most 15 integer digits and the currency's minor unit precision.",
   );
 
 export const ProjectDetailItem = ProjectItem.extend({
