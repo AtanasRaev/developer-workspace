@@ -243,6 +243,15 @@ An exact retry reads the creation receipt with current workspace and task author
 - `POST /api/v1/herdr/intake` accepts a device bearer credential and a version 1 JSON submission. Send no cookies or query parameters. The body limit is 96 KiB and the read deadline is 2.5 seconds. A batch has at most 256 observations. Use `baseline`, `observations`, `heartbeat`, or `gap`. The service allows 600 intake requests per minute in one shared counter and 90 requests per minute per authenticated device. The minute starts at a UTC minute boundary.
 - HTTP 204 acknowledges a new submission or a retry with the same normalized content. HTTP 409 indicates a conflict with the saved receipt or stream, or a send time outside the allowed interval. Errors use the standard fixed envelope. [Stream rules and credential use](v0.7-herdr.md#personal-device-enrollment-and-outbound-intake-implemented-v07-slice-3)
 
+## Herdr monitoring routes (Implemented locally, v0.7 slice 4)
+
+Each route starts with `/api/v1/workspaces/{id}/herdr-monitoring`. Use a browser session with current Personal owner access. Write requests require the permitted Origin.
+
+- `GET` returns the server check time, device freshness, current stream observations, recent history, and saved links.
+- `GET /targets` lists active targets by `type`. Use `project`, `task`, or `workSession`. The optional `search` matches the target label. For a project or task, it also matches the displayed reference or the target ID. For the reference match, the server replaces each sequence of whitespace characters with one space and removes spaces at the start and end of both values. The optional `page` starts at 1. Each page contains up to 20 targets.
+- `POST /associations` accepts `agent` with `deviceId`, `streamId`, and `agentSessionId`. Send `target` with `type` and `projectId`. Add `taskId` for a task or `workSessionId` for a work session. HTTP 201 returns the new link ID. HTTP 409 indicates a duplicate link or a source or target that is no longer eligible.
+- `DELETE /associations/{associationId}` accepts `{}` and returns the removed link ID. A removed or inaccessible link returns HTTP 404. Archived targets give HTTP 409.
+
 ## External report routes (Implemented locally, v0.5)
 
 - `POST /api/v1/reports` accepts a signed report for one configured project.

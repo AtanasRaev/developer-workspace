@@ -1,0 +1,467 @@
+import { createHash, randomUUID } from "node:crypto";
+import type { HerdrLinkInput, HerdrMonitoring } from "@devws/contracts/herdr-monitoring";
+import { beforeEach, expect, it } from "vitest";
+import { POST as intake } from "@/app/api/v1/herdr/intake/route";
+import { POST as enroll } from "@/app/api/v1/workspaces/[id]/herdr-devices/route";
+import { DELETE as unlink } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/associations/[associationId]/route";
+import { POST as link } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/associations/route";
+import { GET as monitor } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/route";
+import { GET as targets } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/targets/route";
+import { getDb } from "@/lib/db";
+import { herdrBaseline, herdrObservation, herdrSignal } from "../fixtures/herdr-monitoring";
+import { BASE_URL } from "../setup/auth-request";
+import { resetTestDatabase } from "../setup/reset-db";
+import { createSignedInUser, createTeamWorkspace } from "../setup/users";
+
+const db = getDb();
+let cookie: string;
+let userId: string;
+let workspaceId: string;
+
+beforeEach(async () => {
+  await resetTestDatabase(db);
+  ({ cookie, userId } = await createSignedInUser(db, "monitor-owner@example.com"));
+  ({ id: workspaceId } = await db.workspace.findFirstOrThrow({ where: { ownerId: userId } }));
+});
+
+function browser(method: string, body?: unknown, session = cookie, path = "", origin = BASE_URL) {
+  return new Request(`${BASE_URL}/api/v1/workspaces/${workspaceId}/herdr-monitoring${path}`, {
+    method,
+    headers: { cookie: session, origin, "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+}
+
+function context(id = workspaceId, associationId?: string) {
+  return { params: Promise.resolve({ id, associationId }) };
+}
+
+async function device() {
+  const response = await enroll(browser("POST", { enroll: true }), context());
+  expect(response.status).toBe(201);
+  return (await response.json()).data as { id: string; credential: string };
+}
+
+async function submit(credential: string, data: unknown, status = 204) {
+  const response = await intake(
+    new Request(`${BASE_URL}/api/v1/herdr/intake`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
+      body: JSON.stringify(data),
+    }),
+  );
+  expect(response.status).toBe(status);
+}
+
+async function snapshot() {
+  const response = await monitor(browser("GET"), context());
+  expect(response.status).toBe(200);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  const raw = await response.text();
+  return { raw, data: JSON.parse(raw).data as HerdrMonitoring };
+}
+
+async function project(scope = workspaceId, name = "Synthetic project") {
+  return db.project.create({ data: { workspaceId: scope, name, creationKey: randomUUID() } });
+}
+
+it("uses receipt freshness and stream sequence, and shows bounded observations and gaps", async () => {
+  const { id, credential } = await device();
+  expect((await snapshot()).data.devices[0]).toMatchObject({
+    freshness: "offline",
+    coverage: "awaitingBaseline",
+    readings: [],
+    history: [],
+  });
+
+  const base = herdrBaseline();
+  const first = base.observations[0]!;
+  await submit(credential, base);
+  expect((await snapshot()).data.devices[0]).toMatchObject({
+    freshness: "offline",
+    coverage: "stale",
+    lastHeartbeatAt: null,
+  });
+  const heartbeat = herdrSignal(base, 1);
+  await submit(credential, heartbeat);
+  await submit(
+    credential,
+    herdrObservation(
+      base,
+      first,
+      2,
+      "blocked",
+      new Date().toISOString().replace(/\.\d+Z$/, ".000Z"),
+    ),
+  );
+  await submit(credential, herdrObservation(base, first, 3, "working", base.sentAt));
+  await db.$executeRaw`
+    UPDATE "HerdrSubmission" SET "receivedAt" = clock_timestamp() - interval '30 seconds'
+    WHERE "workspaceId" = ${workspaceId}::uuid AND "deviceId" = ${id}::uuid AND sequence = 3
+  `;
+  const live = (await snapshot()).data.devices[0]!;
+  expect(live).toMatchObject({ freshness: "online", coverage: "current" });
+  expect(
+    live.readings.find((reading) => reading.agentSessionId === first.agentSessionId)?.status,
+  ).toBe("working");
+  expect(
+    live.history.slice(0, 2).map((entry) => entry.kind === "observation" && entry.status),
+  ).toEqual(["working", "blocked"]);
+
+  await db.$executeRaw`UPDATE "HerdrDevice" SET "freshAt" = clock_timestamp() - interval '91 seconds' WHERE id = ${id}::uuid`;
+  await submit(credential, heartbeat);
+  expect((await snapshot()).data.devices[0]).toMatchObject({
+    freshness: "offline",
+    coverage: "stale",
+    readings: live.readings,
+  });
+  await submit(credential, herdrSignal(base, 4, "gap"));
+  expect((await snapshot()).data.devices[0]).toMatchObject({
+    freshness: "offline",
+    coverage: "stale",
+    lastHeartbeatAt: null,
+    history: [{ kind: "gap" }, ...live.history],
+  });
+  await submit(credential, herdrObservation(base, first, 5, "done", base.sentAt), 409);
+
+  const next = herdrBaseline([], new Date().toISOString());
+  await submit(credential, next);
+  await submit(credential, herdrSignal(next, 1));
+  const current = (await snapshot()).data.devices[0]!;
+  expect(current).toMatchObject({ freshness: "online", coverage: "current", readings: [] });
+  expect(current.history.slice(0, 2).map((entry) => entry.kind)).toEqual(["baseline", "gap"]);
+
+  const burst = herdrBaseline(
+    Array.from({ length: 60 }, () => randomUUID()),
+    new Date(Date.now() + 100).toISOString(),
+  );
+  await submit(credential, burst);
+  const bounded = (await snapshot()).data.devices[0]!;
+  expect(bounded.readings).toHaveLength(60);
+  expect(bounded.history).toHaveLength(50);
+});
+
+it("places the reconnect gap after all observations in the new baseline", async () => {
+  const { credential } = await device();
+  const previous = herdrBaseline([randomUUID(), randomUUID()]);
+  await submit(credential, previous);
+
+  const reconnect = {
+    ...herdrBaseline([randomUUID(), randomUUID()], new Date().toISOString()),
+    gapBeforeBaseline: true,
+  };
+  await submit(credential, reconnect);
+
+  const { history } = (await snapshot()).data.devices[0]!;
+  expect(history.map(({ kind, streamId }) => [kind, streamId])).toEqual([
+    ["baseline", reconnect.streamId],
+    ["observation", reconnect.streamId],
+    ["observation", reconnect.streamId],
+    ["gap", reconnect.streamId],
+    ["baseline", previous.streamId],
+    ["observation", previous.streamId],
+    ["observation", previous.streamId],
+  ]);
+});
+
+it("links each type, serializes duplicate attempts, and unlinks only the selected server ID", async () => {
+  const { id, credential } = await device();
+  const base = herdrBaseline();
+  await submit(credential, base);
+  await submit(credential, herdrSignal(base, 1));
+
+  const { id: projectId } = await project();
+  const { id: taskId } = await db.task.create({
+    data: {
+      workspaceId,
+      projectId,
+      title: "<b>Fixture task</b>",
+      type: "FEATURE",
+      creationKey: randomUUID(),
+    },
+  });
+  const requestKey = randomUUID();
+  await db.projectTimerRequest.create({
+    data: {
+      workspaceId,
+      projectId,
+      requestKey,
+      inputRevision: 0,
+      action: "start",
+      gitCheckoutState: "named",
+      gitBranch: "SENSITIVE_local_branch",
+    },
+  });
+  const stoppedAt = new Date();
+  stoppedAt.setUTCMilliseconds(123);
+  const { id: workSessionId } = await db.completedTimerSession.create({
+    data: { workspaceId, projectId, startRequestKey: requestKey, stoppedAt },
+  });
+  const agent = {
+    deviceId: id,
+    streamId: base.streamId,
+    agentSessionId: base.observations[0]!.agentSessionId,
+  };
+  const second = { ...agent, agentSessionId: base.observations[1]!.agentSessionId };
+  const write = (target: HerdrLinkInput["target"], source = agent) =>
+    link(browser("POST", { agent: source, target }), context());
+
+  const duplicate = await Promise.all(
+    Array.from({ length: 5 }, () => write({ type: "project", projectId })),
+  );
+  expect(duplicate.map((response) => response.status).sort()).toEqual([201, 409, 409, 409, 409]);
+  expect((await write({ type: "task", projectId, taskId })).status).toBe(201);
+  expect((await write({ type: "workSession", projectId, workSessionId })).status).toBe(201);
+  expect((await write({ type: "workSession", projectId, workSessionId }, second)).status).toBe(201);
+
+  const raw = await snapshot();
+  const digest = createHash("sha256").update(credential.split(".")[2]!).digest("hex");
+  for (const value of [
+    credential,
+    digest,
+    "SENSITIVE_local_branch",
+    "credentialDigest",
+    "observationId",
+    "submissionId",
+  ]) {
+    expect(raw.raw.includes(value)).toBe(false);
+  }
+  expect(raw.data.associations).toHaveLength(4);
+  expect(raw.data.associations.find(({ target }) => target.type === "task")?.label).toContain(
+    "<b>Fixture task</b>",
+  );
+  const list = await targets(
+    browser("GET", undefined, cookie, "/targets?type=workSession&search=Synthetic"),
+    context(),
+  );
+  const { items } = (await list.json()).data;
+  expect(items).toEqual([
+    {
+      target: { type: "workSession", projectId, workSessionId },
+      label: `Synthetic project / ${stoppedAt.toISOString()}`,
+    },
+  ]);
+  const displayedTime = items[0].label.split(" / ")[1];
+  const search = new URLSearchParams({ type: "workSession", search: displayedTime });
+  const exactTime = await targets(
+    browser("GET", undefined, cookie, `/targets?${search}`),
+    context(),
+  );
+  expect((await exactTime.json()).data.items).toEqual(items);
+
+  const selected = raw.data.associations.find(
+    ({ target, agent: source }) =>
+      target.type === "workSession" && source.agentSessionId === agent.agentSessionId,
+  )!;
+  expect((await unlink(browser("DELETE", {}), context(workspaceId, selected.id))).status).toBe(200);
+  expect((await unlink(browser("DELETE", {}), context(workspaceId, selected.id))).status).toBe(404);
+
+  // A lookalike with even the same opaque session ID cannot inherit a prior stream's links.
+  const next = herdrBaseline([agent.agentSessionId], new Date().toISOString());
+  await submit(credential, next);
+  expect((await write({ type: "workSession", projectId, workSessionId })).status).toBe(409);
+  expect(
+    (
+      await write(
+        { type: "workSession", projectId, workSessionId },
+        { ...agent, streamId: next.streamId },
+      )
+    ).status,
+  ).toBe(409);
+  await submit(credential, herdrSignal(next, 1));
+  const after = (await snapshot()).data;
+  expect(after.associations).toEqual(raw.data.associations.filter(({ id }) => id !== selected.id));
+  expect(after.associations.every(({ agent }) => agent.streamId !== next.streamId)).toBe(true);
+});
+
+it.each([
+  { type: "project", name: "Monthly customer billing reconciliation for the Western region" },
+  { type: "task", name: "Monthly customer billing reconciliation for the Western region" },
+  { type: "project", name: "Alpha  East\nRegion" },
+  { type: "task", name: "Alpha  East\nRegion", title: "Build  now\nthen\ttest" },
+])(
+  "finds a $type by its label, reference, or ID in the current workspace ($name)",
+  async ({ type, name, title = "Build" }) => {
+    const outsider = await createSignedInUser(db, "monitor-search-outsider@example.com");
+    const foreign = await db.workspace.findFirstOrThrow({ where: { ownerId: outsider.userId } });
+    const own = await project(workspaceId, name);
+    const duplicate = await project(workspaceId, name);
+    const other = await project(foreign.id, name);
+    const label = type === "task" ? `${name} / ${title}` : name;
+
+    async function makeTarget(project: { id: string; workspaceId: string }) {
+      if (type === "project") return { type, projectId: project.id };
+      const { id: taskId } = await db.task.create({
+        data: {
+          workspaceId: project.workspaceId,
+          projectId: project.id,
+          title,
+          type: "FEATURE",
+          creationKey: randomUUID(),
+        },
+      });
+      return { type, projectId: project.id, taskId };
+    }
+    const ownTarget = await makeTarget(own);
+    const duplicateTarget = await makeTarget(duplicate);
+    const foreignTarget = await makeTarget(other);
+    const ownId = ownTarget.taskId ?? ownTarget.projectId;
+    const foreignId = foreignTarget.taskId ?? foreignTarget.projectId;
+
+    async function search(search: string) {
+      const query = new URLSearchParams({ type, search });
+      const response = await targets(
+        browser("GET", undefined, cookie, `/targets?${query}`),
+        context(),
+      );
+      expect(response.status).toBe(200);
+      return (await response.json()).data.items;
+    }
+
+    const named = await search(label);
+    expect(named).toHaveLength(2);
+    expect(named).toEqual(
+      expect.arrayContaining([
+        { target: ownTarget, label },
+        { target: duplicateTarget, label },
+      ]),
+    );
+    const displayedLabel = label.replace(/\s+/g, " ");
+    for (const query of new Set([
+      `${label} · ID ${ownId}`,
+      `${displayedLabel} · ID ${ownId}`,
+      ` \t${displayedLabel}\t ·\nID \u00a0${ownId} \n`,
+      ownId.toUpperCase(),
+    ])) {
+      expect(await search(query)).toEqual([{ target: ownTarget, label }]);
+    }
+    for (const query of new Set([
+      `${label} · ID ${foreignId}`,
+      `${displayedLabel} · ID ${foreignId}`,
+      foreignId,
+    ])) {
+      expect(await search(query)).toEqual([]);
+    }
+  },
+);
+
+it("checks current access on reads, options, writes and removal", async () => {
+  const outsider = await createSignedInUser(db, "monitor-outsider@example.com");
+  const foreign = await db.workspace.findFirstOrThrow({ where: { ownerId: outsider.userId } });
+  const team = await createTeamWorkspace(db, userId, [{ userId: outsider.userId, role: "MEMBER" }]);
+  const { id, credential } = await device();
+  const base = herdrBaseline();
+  await submit(credential, base);
+  await submit(credential, herdrSignal(base, 1));
+  const own = await project();
+  const other = await project(foreign.id, "Foreign private label");
+  const agent = {
+    deviceId: id,
+    streamId: base.streamId,
+    agentSessionId: base.observations[0]!.agentSessionId,
+  };
+  const input = { agent, target: { type: "project", projectId: own.id } };
+  const saved = await link(browser("POST", input), context());
+  expect(saved.status).toBe(201);
+  const linkId = (await saved.json()).data.id as string;
+
+  for (const [session, workspace, status] of [
+    [outsider.cookie, workspaceId, 404],
+    [outsider.cookie, team, 403],
+    [cookie, team, 404],
+    [cookie, foreign.id, 404],
+  ] as const) {
+    expect((await monitor(browser("GET", undefined, session), context(workspace))).status).toBe(
+      status,
+    );
+    expect(
+      (
+        await targets(
+          browser("GET", undefined, session, "/targets?type=project"),
+          context(workspace),
+        )
+      ).status,
+    ).toBe(status);
+    expect((await link(browser("POST", input, session), context(workspace))).status).toBe(status);
+    expect((await unlink(browser("DELETE", {}, session), context(workspace, linkId))).status).toBe(
+      status,
+    );
+  }
+
+  await db.workspaceMember.delete({
+    where: { workspaceId_userId: { workspaceId: team, userId: outsider.userId } },
+  });
+  expect((await monitor(browser("GET", undefined, outsider.cookie), context(team))).status).toBe(
+    404,
+  );
+  expect(
+    (
+      await targets(
+        browser("GET", undefined, outsider.cookie, "/targets?type=project"),
+        context(team),
+      )
+    ).status,
+  ).toBe(404);
+  expect((await link(browser("POST", input, outsider.cookie), context(team))).status).toBe(404);
+  expect(
+    (
+      await monitor(
+        new Request(BASE_URL, { headers: { authorization: `Bearer ${credential}` } }),
+        context(),
+      )
+    ).status,
+  ).toBe(401);
+  expect(
+    (await link(browser("POST", input, cookie, "", "https://elsewhere.example"), context())).status,
+  ).toBe(403);
+  expect(
+    (
+      await link(
+        browser("POST", { ...input, target: { type: "project", projectId: other.id } }),
+        context(),
+      )
+    ).status,
+  ).toBe(404);
+  expect(
+    (
+      await link(
+        browser(
+          "POST",
+          { ...input, target: { type: "project", projectId: other.id } },
+          outsider.cookie,
+        ),
+        context(foreign.id),
+      )
+    ).status,
+  ).toBe(409);
+  expect(
+    (await unlink(browser("DELETE", {}, outsider.cookie), context(foreign.id, linkId))).status,
+  ).toBe(404);
+
+  const task = await db.task.create({
+    data: {
+      workspaceId,
+      projectId: own.id,
+      title: "Archived task",
+      archivedAt: new Date(),
+      type: "BUG",
+      creationKey: randomUUID(),
+    },
+  });
+  const archivedTask = await link(
+    browser("POST", { agent, target: { type: "task", projectId: own.id, taskId: task.id } }),
+    context(),
+  );
+  expect(archivedTask.status).toBe(409);
+  await db.project.update({ where: { id: own.id }, data: { archivedAt: new Date() } });
+  expect((await link(browser("POST", input), context())).status).toBe(409);
+  expect((await unlink(browser("DELETE", {}), context(workspaceId, linkId))).status).toBe(409);
+  const options = await targets(
+    browser("GET", undefined, cookie, "/targets?type=project"),
+    context(),
+  );
+  expect((await options.json()).data.items).toEqual([]);
+  const result = await snapshot();
+  expect(result.data.associations).toMatchObject([{ id: linkId, archived: true }]);
+  expect(result.raw).not.toContain("Foreign private label");
+});

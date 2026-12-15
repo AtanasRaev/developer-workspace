@@ -1,0 +1,412 @@
+import { createHash, randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import type { ProjectItem, TaskItem } from "@devws/contracts";
+import type { APIRequest, Page } from "@playwright/test";
+import { herdrBaseline, herdrSignal } from "../fixtures/herdr-monitoring";
+import { E2E_USERS } from "./support/env";
+import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
+import { SERVER_LOG_KEY } from "./support/start-server";
+
+test.use({ viewport: { width: 320, height: 640 } });
+
+test("monitors a private device and manages exact links with the keyboard", async ({
+  page,
+  playwright,
+}) => {
+  await signUp(page, E2E_USERS.herdrMonitoring);
+  const monitoring = page.getByRole("link", { name: "Herdr monitoring" });
+  const path = (await monitoring.getAttribute("href"))!;
+  const api = path.replace("/app/", "/api/v1/");
+  const projectName = "Fixture <b>target</b>";
+  const project = await page.request.post(api.replace("/herdr-monitoring", "/projects"), {
+    headers: { origin: new URL(page.url()).origin },
+    data: { name: projectName, creationKey: randomUUID() },
+  });
+  expect(project.status()).toBe(201);
+  const { id: projectId } = (await project.json()).data as ProjectItem;
+
+  await page.getByRole("link", { name: "Herdr devices" }).press("Enter");
+  await page.getByRole("button", { name: "Enroll device" }).press("Enter");
+  const credential = await page.getByLabel("New device credential", { exact: true }).inputValue();
+  const [, deviceId, secret] = credential.split(".");
+  const digest = createHash("sha256").update(secret!).digest("hex");
+  await page.goBack();
+  await monitoring.press("Enter");
+  await expect(page.getByRole("heading", { name: "Herdr monitoring" })).toBeVisible();
+  await expect(page.getByText("Awaiting baseline", { exact: true })).toBeVisible();
+  await expect(page.getByText("Agent state unknown.", { exact: true })).toBeVisible();
+  const connector = await playwright.request.newContext({ baseURL: new URL(page.url()).origin });
+  const base = herdrBaseline();
+  const rawPath = "/SENSITIVE_local/path";
+  const host = "SENSITIVE_private_host";
+  const refresh = page.getByRole("button", { name: "Refresh observations" });
+  try {
+    const headers = { authorization: `Bearer ${credential}` };
+    const intake = "/api/v1/herdr/intake";
+    expect(
+      (
+        await connector.post(intake, {
+          headers,
+          data: {
+            ...base,
+            observations: [{ ...base.observations[0], cwd: rawPath, hostname: host }],
+          },
+        })
+      ).status(),
+    ).toBe(400);
+    expect((await connector.post(intake, { headers, data: base })).status()).toBe(204);
+    await refresh.press("Enter");
+    await expect(page.getByText("Offline", { exact: true })).toBeVisible();
+    await expect(page.getByText("Stale observations", { exact: true })).toBeVisible();
+    await expect(page.getByText(/Last observed Working/)).toBeVisible();
+    expect((await connector.post(intake, { headers, data: herdrSignal(base, 1) })).status()).toBe(
+      204,
+    );
+    await refresh.press("Enter");
+    await expect(page.getByText("Online", { exact: true })).toBeVisible();
+    await expect(page.getByText("Current stream", { exact: true })).toBeVisible();
+    await expectNoHorizontalScroll(page);
+
+    const agent = page.getByRole("combobox", { name: "Agent session", exact: true });
+    const target = page.getByRole("combobox", { name: "Target", exact: true });
+    await expect(target.locator("option")).toHaveCount(2);
+    await agent.press("ArrowDown");
+    await agent.press("Tab");
+    await expect(target).toBeFocused();
+    await target.press("ArrowDown");
+    const save = page.getByRole("button", { name: "Link agent session" });
+    await target.press("Tab");
+    await expect(save).toBeFocused();
+    await save.press("Enter");
+    const links = page.getByRole("list", { name: "Saved agent links" });
+    await expect(links.getByRole("listitem")).toHaveCount(1);
+    await expect(
+      links.getByText(`Project · ${projectName} · ID ${projectId}`, { exact: true }),
+    ).toBeVisible();
+    await expect(links.locator("b")).toHaveCount(0);
+
+    await agent.press("End");
+    await expect(save).toBeEnabled();
+    await save.press("Enter");
+    await expect(links.getByRole("listitem")).toHaveCount(2);
+    await links.getByRole("button", { name: "Remove link" }).first().press("Enter");
+    await expect(links.getByRole("listitem")).toHaveCount(1);
+
+    expect(
+      (await connector.post(intake, { headers, data: herdrSignal(base, 2, "gap") })).status(),
+    ).toBe(204);
+    await refresh.press("Enter");
+    await expect(page.getByText("Stale observations", { exact: true })).toBeVisible();
+    await page.locator("summary").filter({ hasText: "Recent history" }).press("Enter");
+    await expect(page.getByText(/Observation gap/)).toBeVisible();
+    const reconnect = herdrBaseline(
+      [base.observations[0]!.agentSessionId],
+      new Date().toISOString(),
+    );
+    expect((await connector.post(intake, { headers, data: reconnect })).status()).toBe(204);
+    expect(
+      (await connector.post(intake, { headers, data: herdrSignal(reconnect, 1) })).status(),
+    ).toBe(204);
+    await refresh.press("Enter");
+    await expect(page.getByText("Current stream", { exact: true })).toBeVisible();
+    await expect(links.getByRole("listitem")).toHaveCount(1);
+    await expect(links.getByText(new RegExp(base.streamId.slice(0, 8)))).toBeVisible();
+    await expectNoHorizontalScroll(page);
+
+    const html = await page.request.get(page.url());
+    const flight = await page.request.get(page.url(), { headers: { RSC: "1" } });
+    const json = await page.request.get(api);
+    const options = await page.request.get(`${api}/targets?type=project`);
+    expect(json.headers()["cache-control"]).toBe("no-store");
+    expect(flight.headers()["content-type"]).toContain("text/x-component");
+    const bodies = await Promise.all(
+      [html, flight, json, options].map(async (response) => {
+        expect(response.ok()).toBe(true);
+        return response.text();
+      }),
+    );
+    expect(bodies[0]).toContain("Herdr monitoring");
+    expect(bodies[1]).toContain(deviceId);
+    expect(bodies[2]).toContain(deviceId);
+    const serverLog = await readFile(process.env[SERVER_LOG_KEY]!, "utf8");
+    for (const body of [...bodies, serverLog]) {
+      for (const value of [credential, digest, rawPath, host, "credentialDigest"]) {
+        expect(body.includes(value)).toBe(false);
+      }
+    }
+    await expectPageCsp(page, await page.reload());
+  } finally {
+    await connector.dispose();
+  }
+});
+
+async function openLinkPicker(
+  page: Page,
+  request: APIRequest,
+  user: { email: string; name: string },
+) {
+  await signUp(page, user);
+  const path = (await page.getByRole("link", { name: "Herdr monitoring" }).getAttribute("href"))!;
+  const workspaceApi = path.replace("/app/", "/api/v1/").replace(/\/herdr-monitoring$/, "");
+  const projects = `${workspaceApi}/projects`;
+  const origin = new URL(page.url()).origin;
+  const headers = { origin };
+  const enrolled = await page.request.post(`${workspaceApi}/herdr-devices`, {
+    headers,
+    data: { enroll: true },
+  });
+  expect(enrolled.status()).toBe(201);
+  const { credential } = (await enrolled.json()).data as { credential: string };
+  const connector = await request.newContext({
+    baseURL: origin,
+    extraHTTPHeaders: { authorization: `Bearer ${credential}` },
+  });
+  try {
+    const baseline = herdrBaseline([randomUUID()]);
+    for (const data of [baseline, herdrSignal(baseline, 1)]) {
+      expect((await connector.post("/api/v1/herdr/intake", { data })).status()).toBe(204);
+    }
+  } finally {
+    await connector.dispose();
+  }
+  await page.goto(path);
+  await page.getByRole("combobox", { name: "Agent session", exact: true }).press("ArrowDown");
+  return {
+    target: page.getByRole("combobox", { name: "Target", exact: true }),
+    save: page.getByRole("button", { name: "Link agent session" }),
+    projects,
+    headers,
+    async createProject(name: string) {
+      const response = await page.request.post(projects, {
+        headers,
+        data: { name, creationKey: randomUUID() },
+      });
+      expect(response.status()).toBe(201);
+      return (await response.json()).data as ProjectItem;
+    },
+  };
+}
+
+test("refresh clears a renamed or archived target and keeps a target with the same ID and label", async ({
+  page,
+  playwright,
+}) => {
+  const { target, save, projects, headers, createProject } = await openLinkPicker(
+    page,
+    playwright.request,
+    E2E_USERS.herdrRefresh,
+  );
+  const refresh = page.getByRole("button", { name: "Refresh observations" });
+  const project = await createProject("Alpha");
+  await createProject("Beta");
+  await refresh.click();
+  await target.selectOption(project.id);
+  await expect(save).toBeEnabled();
+
+  const renamed = await page.request.patch(`${projects}/${project.id}`, {
+    headers,
+    data: { name: "Gamma", revision: project.revision },
+  });
+  expect(renamed.status()).toBe(200);
+  await refresh.click();
+  await expect(target.getByRole("option", { name: /Gamma/ })).toHaveCount(1);
+  await expect(target.getByRole("option", { name: /Alpha/ })).toHaveCount(0);
+  await expect(target).toHaveValue("");
+  await expect(save).toBeDisabled();
+
+  await target.selectOption(project.id);
+  await createProject("Delta");
+  await refresh.click();
+  await expect(target.getByRole("option", { name: /Delta/ })).toHaveCount(1);
+  await expect(target).toHaveValue(project.id);
+  await expect(save).toBeEnabled();
+
+  const { revision } = (await renamed.json()).data as ProjectItem;
+  const archived = await page.request.patch(`${projects}/${project.id}`, {
+    headers,
+    data: { archive: true, revision },
+  });
+  expect(archived.status()).toBe(200);
+  const replacement = await createProject("Gamma");
+  await refresh.click();
+  await expect(target.getByRole("option", { name: `Gamma · ID ${replacement.id}` })).toHaveCount(1);
+  await expect(target.getByRole("option", { name: `Gamma · ID ${project.id}` })).toHaveCount(0);
+  await expect(target).toHaveValue("");
+  await expect(save).toBeDisabled();
+});
+
+test("refreshes target options after a save, removal, or rejected write", async ({
+  page,
+  playwright,
+}) => {
+  const { target, save, projects, createProject } = await openLinkPicker(
+    page,
+    playwright.request,
+    E2E_USERS.herdrLinkRefresh,
+  );
+  const linked = await createProject("Linked project");
+  await page.getByRole("button", { name: "Refresh observations" }).click();
+  await target.selectOption(linked.id);
+  const other = await createProject("Alpha");
+  const links = page.getByRole("list", { name: "Saved agent links" });
+  await save.click();
+  await expect(links.getByRole("listitem")).toHaveCount(1);
+  await expect(target.getByRole("option", { name: `Alpha · ID ${other.id}` })).toHaveCount(1);
+  await expect(target).toHaveValue(linked.id);
+
+  await target.selectOption(other.id);
+  const otherTab = await page.context().newPage();
+  await otherTab.goto(`${projects.replace("/api/v1/", "/app/")}/${other.id}`);
+  await otherTab.getByLabel("Project name").fill("Gamma");
+  await otherTab.getByRole("button", { name: "Save name" }).click();
+  await expect(otherTab.getByRole("heading", { level: 1 })).toHaveText("Gamma");
+  await expect(target).toHaveValue(other.id);
+  await expect(save).toBeEnabled();
+
+  await links.getByRole("button", { name: /^Remove link/ }).click();
+  await expect(links.getByRole("listitem")).toHaveCount(0);
+  const renamed = target.getByRole("option", { name: `Gamma · ID ${other.id}` });
+  await expect(renamed).toHaveCount(1);
+  await expect(target).toHaveValue("");
+  await expect(save).toBeDisabled();
+
+  await target.selectOption(other.id);
+  await otherTab.getByRole("button", { name: "Archive project" }).click();
+  await expect(otherTab.getByText("Archived", { exact: true })).toBeVisible();
+  const rejected = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/herdr-monitoring/associations") &&
+      response.request().method() === "POST",
+  );
+  await save.click();
+  expect((await rejected).status()).toBe(409);
+  await expect(
+    page.getByText("The server did not confirm the change.", { exact: false }),
+  ).toBeVisible();
+  await expect(
+    target.getByRole("option", { name: `Linked project · ID ${linked.id}` }),
+  ).toHaveCount(1);
+  await expect(renamed).toHaveCount(0);
+  await expect(target).toHaveValue("");
+  await expect(save).toBeDisabled();
+  await expect(links.getByRole("listitem")).toHaveCount(0);
+});
+
+test("shows distinct project and task references as the keyboard selection changes", async ({
+  page,
+  playwright,
+}) => {
+  const { target, save, projects, headers, createProject } = await openLinkPicker(
+    page,
+    playwright.request,
+    E2E_USERS.herdrDuplicateTargets,
+  );
+  const projectName = "Monthly customer billing reconciliation for the Western region";
+  const first = await createProject(projectName);
+  const second = await createProject(projectName);
+  const taskIds: string[] = [];
+  for (let count = 0; count < 2; count++) {
+    const response = await page.request.post(`${projects}/${first.id}/tasks`, {
+      headers,
+      data: { title: "Build", type: "FEATURE", creationKey: randomUUID() },
+    });
+    expect(response.status()).toBe(201);
+    taskIds.push(((await response.json()).data as TaskItem).id);
+  }
+  await page.getByRole("button", { name: "Refresh observations" }).click();
+  const links = page.getByRole("list", { name: "Saved agent links" });
+  async function saveTargets(ids: string[], label: string, type: string) {
+    const [firstId, secondId] = [...ids].sort();
+    const firstReference = `${label} · ID ${firstId}`;
+    const secondReference = `${label} · ID ${secondId}`;
+    const firstText = page.getByText(firstReference, { exact: true }).and(page.locator("p"));
+    const secondText = page.getByText(secondReference, { exact: true }).and(page.locator("p"));
+    await expect(target.locator("option")).toHaveCount(3);
+    await target.press("ArrowDown");
+    await expect(target).toHaveValue(firstId!);
+    await expect(firstText).toBeVisible();
+    await expectNoHorizontalScroll(page);
+    await save.click();
+    await expect(links.getByText(`${type} · ${firstReference}`, { exact: true })).toBeVisible();
+    await expect(save).toBeEnabled();
+
+    await target.press("ArrowDown");
+    await expect(target).toHaveValue(secondId!);
+    await expect(secondText).toBeVisible();
+    await expect(firstText).toHaveCount(0);
+    await expectNoHorizontalScroll(page);
+    await save.click();
+    await expect(links.getByText(`${type} · ${secondReference}`, { exact: true })).toBeVisible();
+  }
+
+  await saveTargets([first.id, second.id], projectName, "Project");
+  await page.getByRole("combobox", { name: "Target type" }).selectOption("task");
+  await saveTargets(taskIds, `${projectName} / Build`, "Task");
+  await expect(links.getByRole("listitem")).toHaveCount(4);
+  await expectNoHorizontalScroll(page);
+
+  for (const [remove, keep] of [[first.id, second.id], taskIds]) {
+    const removeButton = links.getByRole("button", {
+      name: new RegExp(`^Remove link to .* ${remove}`),
+    });
+    await removeButton.click();
+    await expect(links.getByText(new RegExp(remove!))).toHaveCount(0);
+    await expect(links.getByText(new RegExp(keep!))).toBeVisible();
+  }
+  await expect(links.getByRole("listitem")).toHaveCount(2);
+});
+
+test("finds one target when a displayed reference is copied and pasted", async ({
+  page,
+  playwright,
+}) => {
+  const { target, projects, headers, createProject } = await openLinkPicker(
+    page,
+    playwright.request,
+    E2E_USERS.herdrTargetSearch,
+  );
+  const projectName = "Alpha  East";
+  const project = await createProject(projectName);
+  await createProject(projectName);
+  const taskTitle = "Build  now\nthen\ttest";
+  const taskIds: string[] = [];
+  for (let count = 0; count < 2; count++) {
+    const response = await page.request.post(`${projects}/${project.id}/tasks`, {
+      headers,
+      data: { title: taskTitle, type: "FEATURE", creationKey: randomUUID() },
+    });
+    expect(response.status()).toBe(201);
+    taskIds.push(((await response.json()).data as TaskItem).id);
+  }
+  await page.getByRole("button", { name: "Refresh observations" }).click();
+
+  const targetType = page.getByRole("combobox", { name: "Target type" });
+  const find = page.getByRole("searchbox", { name: "Find target" });
+  for (const { type, id, label } of [
+    { type: "project", id: project.id, label: "Alpha East" },
+    { type: "task", id: taskIds[0]!, label: "Alpha East / Build now then test" },
+  ]) {
+    await targetType.selectOption(type);
+    await expect(target.locator("option")).toHaveCount(3);
+    await target.selectOption(id);
+    const reference = `${label} · ID ${id}`;
+    const displayed = page.getByText(reference, { exact: true }).and(page.locator("p"));
+    await displayed.click();
+    await displayed.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+    });
+    await page.keyboard.press("ControlOrMeta+C");
+    await find.press("ControlOrMeta+V");
+    await expect(find).toHaveValue(reference);
+    await find.press("Enter");
+    await expect(target.locator('option[value]:not([value=""])')).toHaveCount(1);
+    await expect(target.getByRole("option", { name: reference, exact: true })).toHaveAttribute(
+      "value",
+      id,
+    );
+  }
+});
