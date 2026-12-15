@@ -1688,24 +1688,56 @@ it(
         data: { workspaceId: workspace.id, userId: owner.id, credentialDigest: Buffer.alloc(32) },
         select: { id: true },
       });
-      const backfillBase = herdrBaseline([randomUUID()]);
-      const backfillBlocked = herdrObservation(
-        backfillBase,
-        backfillBase.observations[0]!,
-        2,
-        "blocked",
-        new Date().toISOString(),
+      const at = (ms: number) => new Date(Date.UTC(2026, 11, 15, 12) + ms).toISOString();
+      const backfillBase = herdrBaseline([randomUUID()], at(0));
+      const source = backfillBase.observations[0]!;
+      const other = { ...source, agentSessionId: randomUUID() };
+      const reading = (
+        agent: typeof source,
+        sequence: number,
+        status: typeof source.status,
+        observed: number,
+        sent = observed,
+      ) => ({
+        ...herdrObservation(backfillBase, agent, sequence, status, at(observed)),
+        sentAt: at(sent),
+      });
+      const backfillReceipts = [
+        [backfillBase, at(500)],
+        [{ ...herdrSignal(backfillBase, 1), sentAt: at(1_000) }, at(1_500)],
+        [reading(source, 2, "blocked", 2_000), at(2_500)],
+        [reading(other, 3, "idle", 70_000), at(70_500)],
+        [{ ...herdrSignal(backfillBase, 4), sentAt: at(100_000) }, at(100_500)],
+        [reading(source, 5, "idle", 99_999, 101_000), at(101_500)],
+        [reading(other, 6, "working", 100_000, 102_000), at(102_500)],
+        [reading(other, 7, "blocked", 103_000), at(103_500)],
+      ] as const;
+      const {
+        rows: [acceptFunction],
+      } = await connection.query<{ definition: string }>(
+        "SELECT pg_get_functiondef('accept_herdr_submission()'::regprocedure) AS definition",
       );
-      for (const input of [backfillBase, herdrSignal(backfillBase, 1), backfillBlocked]) {
-        expect(
-          (
-            await connection.query(
+      const testClock = acceptFunction!.definition.replace(
+        'NEW."receivedAt" := clock_timestamp();',
+        `NEW."receivedAt" := coalesce(nullif(current_setting('herdr_test.received_at', true), '')::timestamptz, clock_timestamp());`,
+      );
+      expect(testClock).not.toBe(acceptFunction!.definition);
+      await connection.query(testClock);
+
+      async function appendBackfill(deviceId: string) {
+        await connection.query("SET ROLE devws_app_runtime");
+        try {
+          for (const [input, receivedAt] of backfillReceipts) {
+            await connection.query("SELECT set_config('herdr_test.received_at', $1, false)", [
+              receivedAt,
+            ]);
+            const result = await connection.query(
               `INSERT INTO "HerdrSubmission" ("workspaceId", "deviceId", "submissionId", "streamId",
-            sequence, kind, "sentAt", digest, observations, "gapBeforeBaseline")
-          VALUES ($1, $2, $3, $4, $5, $6, $7, decode(repeat('00', 32), 'hex'), $8::jsonb, false)`,
+                sequence, kind, "sentAt", digest, observations, "gapBeforeBaseline")
+              VALUES ($1, $2, $3, $4, $5, $6, $7, decode(repeat('00', 32), 'hex'), $8::jsonb, false)`,
               [
                 workspace.id,
-                backfillDevice.id,
+                deviceId,
                 input.submissionId,
                 input.streamId,
                 input.sequence,
@@ -1713,10 +1745,15 @@ it(
                 input.sentAt,
                 JSON.stringify("observations" in input ? input.observations : []),
               ],
-            )
-          ).rowCount,
-        ).toBe(1);
+            );
+            expect(result.rowCount).toBe(1);
+          }
+        } finally {
+          await connection.query("RESET ROLE");
+          await connection.query("RESET herdr_test.received_at");
+        }
       }
+      await appendBackfill(backfillDevice.id);
       const preservedGrants = (await effectiveExisting()).rows;
       const preservedDevice = await ownerDb.herdrDevice.findUnique({ where: { id: device.id } });
       const receiptQuery = { orderBy: { id: "asc" }, omit: { attentionPositions: true } } as const;
@@ -1732,25 +1769,57 @@ it(
       ).toBe(0);
       expect((await effectiveExisting()).rows).toEqual(preservedGrants);
 
-      expect(
-        await limited.herdrCoverage.findFirst({ where: { deviceId: backfillDevice.id } }),
-      ).toMatchObject({
+      const triggerDevice = await limited.herdrDevice.create({
+        data: { workspaceId: workspace.id, userId: owner.id, credentialDigest: Buffer.alloc(32) },
+        select: { id: true },
+      });
+      await appendBackfill(triggerDevice.id);
+      await connection.query(acceptFunction!.definition);
+      const coverageState = (deviceId: string) =>
+        limited!.herdrCoverage.findFirstOrThrow({ where: { deviceId }, omit: { deviceId: true } });
+      const agentState = (deviceId: string) =>
+        limited!.herdrAgentState.findMany({
+          where: { deviceId },
+          orderBy: { agentSessionId: "asc" },
+          omit: {
+            deviceId: true,
+            attentionAt: true,
+            attentionPosition: true,
+            attentionReceiptId: true,
+            attentionReceivedAt: true,
+            attentionSequence: true,
+          },
+        });
+
+      const coverage = await coverageState(backfillDevice.id);
+      expect(coverage).toEqual(await coverageState(triggerDevice.id));
+      expect(coverage).toMatchObject({
         streamId: backfillBase.streamId,
-        periodSequence: 0,
-        startedAt: expect.any(Date),
-        heartbeatReceivedAt: expect.any(Date),
-        heartbeatObservedAt: expect.any(Date),
+        periodSequence: 4,
+        startedAt: new Date(at(100_000)),
+        heartbeatReceivedAt: new Date(at(100_500)),
+        heartbeatObservedAt: new Date(at(100_000)),
       });
+      const agents = await agentState(backfillDevice.id);
+      expect(agents).toEqual(await agentState(triggerDevice.id));
+      expect(agents).toContainEqual(
+        expect.objectContaining({
+          agentSessionId: source.agentSessionId,
+          status: "blocked",
+          sequence: 2,
+          maxObservedAt: new Date(at(2_000)),
+        }),
+      );
       expect(
-        await limited.herdrAgentState.findFirst({ where: { deviceId: backfillDevice.id } }),
-      ).toMatchObject({
-        status: "blocked",
-        sequence: 2,
-        position: 1,
-        workingSince: null,
-        maxObservedAt: new Date(backfillBlocked.observations[0].observedAt),
-        attentionAt: null,
-      });
+        await limited.herdrAgentState.count({
+          where: { deviceId: backfillDevice.id, attentionAt: { not: null } },
+        }),
+      ).toBe(0);
+      expect(
+        await limited.herdrAgentState.count({
+          where: { deviceId: triggerDevice.id, attentionAt: new Date(at(103_000)) },
+        }),
+      ).toBe(1);
       const activityGrants = await connection.query(`
         SELECT c.relname AS "table",
           CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END AS grantee,

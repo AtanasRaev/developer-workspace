@@ -1,5 +1,5 @@
 import "server-only";
-import type { HerdrMonitoring } from "@devws/contracts/herdr-monitoring";
+import type { HerdrMonitoring, HerdrMonitoringQuery } from "@devws/contracts/herdr-monitoring";
 import type { Prisma } from "@/generated/prisma/client";
 import { getDb } from "@/lib/db";
 import {
@@ -19,6 +19,7 @@ async function listDevices(
   { workspaceId, userId }: WorkspaceAccess,
   checkedAt: Date,
   associations: Awaited<ReturnType<typeof listAssociations>>,
+  { alertDeviceId, alertPage }: HerdrMonitoringQuery,
 ): Promise<Device[]> {
   const devices = await db.$queryRaw<
     {
@@ -60,7 +61,7 @@ async function listDevices(
         FROM "HerdrAgentState"
         WHERE "workspaceId" = ${workspaceId}::uuid AND "deviceId" = ${device.id}::uuid
         ORDER BY "agentSessionId"
-        LIMIT ${agentLimit}
+        LIMIT ${agentLimit + 1}
       `
           : [];
       // A baseline's accepted send time orders streams. The server receipt clock supplies
@@ -122,19 +123,25 @@ async function listDevices(
         device.coverage === "current" ? device.streamId : null,
         checkedAt,
         associations,
+        alertDeviceId === device.id ? (alertPage ?? 1) : 1,
       );
       return {
         ...device,
         ...recent,
         lastHeartbeatAt: device.lastHeartbeatAt?.toISOString() ?? null,
-        readings: readings(current.map(({ value }) => value)),
+        readings: readings(current.slice(0, agentLimit).map(({ value }) => value)),
+        readingsTruncated: current.length > agentLimit,
         history: history.slice(0, historyLimit),
       };
     }),
   );
 }
 
-export async function getHerdrMonitoring(principal: Principal, requestedWorkspaceId: string) {
+export async function getHerdrMonitoring(
+  principal: Principal,
+  requestedWorkspaceId: string,
+  query: HerdrMonitoringQuery = {},
+) {
   return getDb().$transaction(
     async (db): Promise<HerdrMonitoring> => {
       const access = await requirePersonalWorkspaceOwner(principal, requestedWorkspaceId, db);
@@ -143,7 +150,7 @@ export async function getHerdrMonitoring(principal: Principal, requestedWorkspac
       >`SELECT statement_timestamp() AS "checkedAt"`;
       const checkedAt = clock!.checkedAt;
       const associations = await listAssociations(db, access);
-      const devices = await listDevices(db, access, checkedAt, associations);
+      const devices = await listDevices(db, access, checkedAt, associations, query);
       return {
         checkedAt: checkedAt.toISOString(),
         devices,

@@ -435,3 +435,86 @@ test("finds one target when a displayed reference is copied and pasted", async (
     );
   }
 });
+
+test("shows both limits and links an alerting agent outside the agent list", async ({
+  page,
+  playwright,
+}) => {
+  await signUp(page, E2E_USERS.herdrAlerts);
+  const path = (await page.getByRole("link", { name: "Herdr monitoring" }).getAttribute("href"))!;
+  const api = path.replace("/app/", "/api/v1/");
+  const origin = new URL(page.url()).origin;
+  const enrolled = await page.request.post(api.replace("/herdr-monitoring", "/herdr-devices"), {
+    headers: { origin },
+    data: { enroll: true },
+  });
+  expect(enrolled.status()).toBe(201);
+  const { id: deviceId, credential } = (await enrolled.json()).data as {
+    id: string;
+    credential: string;
+  };
+  const created = await page.request.post(api.replace("/herdr-monitoring", "/projects"), {
+    headers: { origin },
+    data: { name: "Alert project", creationKey: randomUUID() },
+  });
+  expect(created.status()).toBe(201);
+  const { id: projectId } = (await created.json()).data as ProjectItem;
+
+  const ids = Array.from({ length: 257 }, () => randomUUID()).sort();
+  const base = herdrBaseline(ids.slice(0, 256));
+  base.observations = base.observations.map((observation) => ({
+    ...observation,
+    status: "working",
+  }));
+  const overflow = herdrBaseline([ids[256]!]).observations[0]!;
+  const connector = await playwright.request.newContext({
+    baseURL: origin,
+    extraHTTPHeaders: { authorization: `Bearer ${credential}` },
+  });
+  try {
+    async function send(data: unknown) {
+      expect((await connector.post("/api/v1/herdr/intake", { data })).status()).toBe(204);
+    }
+    await send(base);
+    await send(herdrSignal(base, 1));
+    await send(herdrObservation(base, overflow, 2, "working", new Date().toISOString()));
+    const blocked = herdrSignal(base, 3);
+    await send({
+      ...blocked,
+      kind: "observations",
+      observations: base.observations.map((observation) => ({
+        ...observation,
+        status: "blocked",
+        observedAt: blocked.sentAt,
+        observationId: randomUUID(),
+      })),
+    });
+    await send(herdrObservation(base, overflow, 4, "blocked", new Date().toISOString()));
+  } finally {
+    await connector.dispose();
+  }
+
+  await page.goto(path);
+  const alerts = page.getByRole("list", { name: "Herdr notifications" });
+  const agent = page.getByRole("combobox", { name: "Agent session", exact: true });
+  const overflowKey = `${deviceId}/${base.streamId}/${overflow.agentSessionId}`;
+  await expect(page.getByText("Shows the first 256 observed agents.")).toBeVisible();
+  await expect(page.getByText("More attention alerts are available.")).toBeVisible();
+  await expect(alerts.getByRole("listitem")).toHaveCount(20);
+  await expect(alerts.getByText(new RegExp(overflow.agentSessionId.slice(0, 8)))).toBeVisible();
+
+  await page.getByRole("link", { name: "Older alerts" }).press("Enter");
+  await expect(page.getByRole("link", { name: "Newer alerts" })).toBeVisible();
+  await expect(alerts.getByText(new RegExp(ids[236]!.slice(0, 8)))).toBeVisible();
+  await expect(agent.locator(`option[value="${overflowKey}"]`)).toHaveCount(0);
+  await page.getByRole("link", { name: "Newer alerts" }).press("Enter");
+  await expect(agent.locator(`option[value="${overflowKey}"]`)).toHaveCount(1);
+
+  await agent.selectOption(overflowKey);
+  await page.getByRole("combobox", { name: "Target", exact: true }).selectOption(projectId);
+  await page.getByRole("button", { name: "Link agent session" }).press("Enter");
+  await expect(
+    page.getByRole("list", { name: "Saved agent links" }).getByRole("listitem"),
+  ).toContainText(overflow.agentSessionId.slice(0, 8));
+  await expectNoHorizontalScroll(page);
+});

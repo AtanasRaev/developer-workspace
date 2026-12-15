@@ -71,6 +71,14 @@ const observedActivity = z.object({
   ),
 });
 
+export const HerdrMonitoringQuery = z
+  .strictObject({
+    alertDeviceId: HerdrId.optional(),
+    alertPage: z.coerce.number().int().min(1).max(10_000).optional(),
+  })
+  .refine(({ alertDeviceId, alertPage }) => alertPage === undefined || alertDeviceId !== undefined);
+export type HerdrMonitoringQuery = z.infer<typeof HerdrMonitoringQuery>;
+
 export const HerdrMonitoring = z.object({
   checkedAt: z.iso.datetime({ precision: 3 }),
   devices: z.array(
@@ -81,6 +89,7 @@ export const HerdrMonitoring = z.object({
       lastHeartbeatAt: z.iso.datetime({ precision: 3 }).nullable(),
       streamId: HerdrId.nullable(),
       readings: HerdrReading.array(),
+      readingsTruncated: z.boolean(),
       activity: z.object({
         windowStart: z.iso.datetime({ precision: 3 }),
         limited: z.boolean(),
@@ -101,6 +110,7 @@ export const HerdrMonitoring = z.object({
           observedAt: z.iso.datetime({ precision: 3 }),
         }),
       ),
+      attentionTruncated: z.boolean(),
       history: z.array(
         z.union([
           marker,

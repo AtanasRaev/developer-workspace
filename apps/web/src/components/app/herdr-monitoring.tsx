@@ -4,11 +4,13 @@ import type {
   HerdrTargetOptions,
   HerdrLinkInput,
   HerdrMonitoring as MonitoringData,
+  HerdrMonitoringQuery,
 } from "@devws/contracts/herdr-monitoring";
 import {
   herdrTargetIdSeparator,
   herdrTargetSearchMaxLength,
 } from "@devws/contracts/herdr-target-values";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -267,19 +269,72 @@ function ActivityTotalsList({ totals }: { totals: ActivityTotals }) {
   );
 }
 
-export function HerdrMonitoring({ data, apiPath }: { data: MonitoringData; apiPath: string }) {
+function DeviceAlerts({
+  device,
+  page,
+}: {
+  device: MonitoringData["devices"][number];
+  page: number;
+}) {
+  function pageHref(next: number) {
+    return `?alertDeviceId=${device.id}&alertPage=${next}`;
+  }
+  return (
+    <>
+      {!!device.attention.length && (
+        <ul aria-label="Herdr notifications" className="grid gap-2">
+          {device.attention.map(({ receiptId, agentSessionId, agentType, observedAt }) => (
+            <li key={`${receiptId}/${agentSessionId}`} className="rounded-md border p-2">
+              <strong>Needs attention</strong>
+              <p>
+                {agentType} {agentSessionId.slice(0, 8)} · Observed Blocked
+              </p>
+              <time dateTime={observedAt}>{observedAt}</time>
+            </li>
+          ))}
+        </ul>
+      )}
+      {device.attentionTruncated && <p>More attention alerts are available.</p>}
+      {(page > 1 || device.attentionTruncated) && (
+        <div className="flex flex-wrap gap-3">
+          {page > 1 && (
+            <Link prefetch={false} href={pageHref(page - 1)} className="underline">
+              Newer alerts
+            </Link>
+          )}
+          {device.attentionTruncated && (
+            <Link prefetch={false} href={pageHref(page + 1)} className="underline">
+              Older alerts
+            </Link>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+export function HerdrMonitoring({
+  data,
+  query,
+  apiPath,
+}: {
+  data: MonitoringData;
+  query: HerdrMonitoringQuery;
+  apiPath: string;
+}) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
   const [refreshCount, setRefreshCount] = useState(0);
-  const agents = data.devices.flatMap(({ id, streamId, coverage, readings }) =>
-    streamId && coverage === "current"
-      ? readings.map(({ agentSessionId, agentType }) => {
-          const agent = { deviceId: id, streamId, agentSessionId };
-          return { agent, label: agentLabel(agent, agentType) };
-        })
-      : [],
-  );
+  const agents = data.devices.flatMap(({ id, streamId, coverage, readings, attention }) => {
+    if (!streamId || coverage !== "current") return [];
+    const listed = new Set(readings.map(({ agentSessionId }) => agentSessionId));
+    const alertAgents = attention.filter(({ agentSessionId }) => !listed.has(agentSessionId));
+    return [...readings, ...alertAgents].map(({ agentSessionId, agentType }) => {
+      const agent = { deviceId: id, streamId, agentSessionId };
+      return { agent, label: agentLabel(agent, agentType) };
+    });
+  });
   const labels = new Map(agents.map(({ agent, label }) => [agentKey(agent), label]));
 
   function refresh() {
@@ -361,19 +416,11 @@ export function HerdrMonitoring({ data, apiPath }: { data: MonitoringData; apiPa
                   : "Agent state unknown."}
               </p>
             )}
-            {!!device.attention.length && (
-              <ul aria-label="Herdr notifications" className="grid gap-2">
-                {device.attention.map(({ receiptId, agentSessionId, agentType, observedAt }) => (
-                  <li key={`${receiptId}/${agentSessionId}`} className="rounded-md border p-2">
-                    <strong>Needs attention</strong>
-                    <p>
-                      {agentType} {agentSessionId.slice(0, 8)} · Observed Blocked
-                    </p>
-                    <time dateTime={observedAt}>{observedAt}</time>
-                  </li>
-                ))}
-              </ul>
-            )}
+            {device.readingsTruncated && <p>Shows the first 256 observed agents.</p>}
+            <DeviceAlerts
+              device={device}
+              page={query.alertDeviceId === device.id ? (query.alertPage ?? 1) : 1}
+            />
             <details>
               <summary className="cursor-pointer">Recent observed activity</summary>
               <div className="mt-2 grid gap-2">

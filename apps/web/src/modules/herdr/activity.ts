@@ -19,6 +19,7 @@ type ActivityRow = {
   id: string;
   streamId: string;
   kind: "baseline" | "gap" | "heartbeat" | "observations";
+  sentAt: Date;
   receivedAt: Date;
   observations: unknown[];
   attentionPositions: number[];
@@ -67,26 +68,43 @@ export function summarizeHerdrActivity(ordered: ActivityRow[], windowStart: Date
   let streamId: string | undefined;
   let heartbeat: number | undefined;
   let freshSince: number | undefined;
+  let baselineReceipt: number | undefined;
+  let periodStart: number | undefined;
+  let awaitingRenewal = false;
   let priorReceipt: number | undefined;
 
   for (const row of ordered) {
     const received = row.receivedAt.getTime();
-    if (row.streamId !== streamId) latestObservedAt.clear();
+    const coverageReceipt = heartbeat ?? baselineReceipt;
+    const streamChanged = row.streamId !== streamId;
+    const expired = coverageReceipt !== undefined && received >= coverageReceipt + freshnessMs;
+    if (streamChanged) latestObservedAt.clear();
     if (
-      row.streamId !== streamId ||
+      streamChanged ||
       row.kind === "gap" ||
-      (heartbeat !== undefined && received >= heartbeat + freshnessMs) ||
+      expired ||
       (priorReceipt !== undefined && received < priorReceipt)
     ) {
       previous.clear();
       heartbeat = undefined;
       freshSince = undefined;
+      baselineReceipt = undefined;
+      periodStart = undefined;
+      awaitingRenewal = !streamChanged && (row.kind === "gap" || expired);
     }
     streamId = row.streamId;
     priorReceipt = received;
-    if (row.kind === "heartbeat") {
+    if (row.kind === "baseline") {
+      baselineReceipt = received;
+      periodStart = row.sentAt.getTime();
+    } else if (row.kind === "heartbeat") {
       heartbeat = received;
       freshSince ??= received;
+      // The first retained heartbeat can be part of an earlier coverage period.
+      if (awaitingRenewal) {
+        periodStart = row.sentAt.getTime();
+        awaitingRenewal = false;
+      }
     }
 
     const markedPositions = new Set(row.attentionPositions);
@@ -97,12 +115,13 @@ export function summarizeHerdrActivity(ordered: ActivityRow[], windowStart: Date
       const { agentSessionId, status, agentType } = reading;
       const at = Date.parse(reading.observedAt);
       const marked = markedPositions.has(index + 1);
+      const eligible = periodStart === undefined || at >= periodStart;
       const latest = latestObservedAt.get(agentSessionId);
       // Match mark_herdr_attention. A known state must advance the time
       // for this agent. Unknown can also clear the state at the same time.
       const inOrder =
         latest === undefined || at > latest || (status === "unknown" && at === latest);
-      if (inOrder) latestObservedAt.set(agentSessionId, at);
+      if (eligible && inOrder) latestObservedAt.set(agentSessionId, at);
       const prior = previous.get(agentSessionId);
       if (at >= startOfWindow && at <= checked) {
         const key = `${row.streamId}:${agentSessionId}:${agentType}`;
@@ -116,6 +135,7 @@ export function summarizeHerdrActivity(ordered: ActivityRow[], windowStart: Date
         total.observations += 1;
         if (marked) total.attentionEvents += 1;
         if (
+          eligible &&
           inOrder &&
           prior &&
           prior.status !== "unknown" &&
@@ -129,6 +149,7 @@ export function summarizeHerdrActivity(ordered: ActivityRow[], windowStart: Date
         }
         sessions.set(key, total);
       }
+      if (!eligible) continue;
       // A known repeat at the same time leaves a covered reading open.
       const covered = heartbeat !== undefined || row.kind === "baseline";
       const repeat =
@@ -154,6 +175,7 @@ async function listHerdrAttention(
   deviceId: string,
   streamId: string,
   checkedAt: Date,
+  alertPage: number,
 ) {
   const oldest = new Date(checkedAt.getTime() - freshnessMs);
   // A marker can be observed up to five seconds after receipt.
@@ -163,19 +185,27 @@ async function listHerdrAttention(
         a."attentionAt" AS "observedAt"
     FROM "HerdrCoverage" c
     CROSS JOIN LATERAL (
-      SELECT "attentionReceiptId", "agentSessionId", "agentType", "attentionAt"
+      SELECT "attentionReceiptId", "agentSessionId", "agentType", "attentionAt",
+          "attentionReceivedAt", "attentionSequence", "attentionPosition"
       FROM "HerdrAgentState"
       WHERE "workspaceId" = c."workspaceId" AND "deviceId" = c."deviceId"
           AND "periodSequence" = c."periodSequence"
           AND "attentionReceivedAt" > ${oldestReceipt} AND "attentionReceivedAt" <= ${checkedAt}
           AND "attentionAt" > ${oldest} AND "attentionAt" <= ${checkedAt}
       ORDER BY "attentionReceivedAt" DESC, "attentionSequence" DESC, "attentionPosition" DESC
-      LIMIT ${attentionLimit}
+      LIMIT ${attentionLimit + 1}
+      OFFSET ${(alertPage - 1) * attentionLimit}
     ) a
     WHERE c."workspaceId" = ${workspaceId}::uuid AND c."deviceId" = ${deviceId}::uuid
         AND c."streamId" = ${streamId}::uuid AND c."heartbeatReceivedAt" > ${oldest}
+    ORDER BY a."attentionReceivedAt" DESC, a."attentionSequence" DESC, a."attentionPosition" DESC
   `;
-  return rows.map(({ observedAt, ...row }) => ({ ...row, observedAt: observedAt.toISOString() }));
+  return {
+    attention: rows
+      .slice(0, attentionLimit)
+      .map(({ observedAt, ...row }) => ({ ...row, observedAt: observedAt.toISOString() })),
+    attentionTruncated: rows.length > attentionLimit,
+  };
 }
 
 export async function listRecentHerdrActivity(
@@ -185,13 +215,14 @@ export async function listRecentHerdrActivity(
   liveStreamId: string | null,
   checkedAt: Date,
   associations: Awaited<ReturnType<typeof listAssociations>>,
-): Promise<Pick<Device, "activity" | "attention">> {
+  alertPage = 1,
+): Promise<Pick<Device, "activity" | "attention" | "attentionTruncated">> {
   const windowStart = new Date(checkedAt.getTime() - windowMs);
   // Apply the bound before joining baselines or expanding observations. Baselines
   // outside the window prove stream identity but do not contribute samples.
   const rows = await db.$queryRaw<(ActivityRow & { baselineAt: Date | null; limited: boolean })[]>`
     WITH recent AS MATERIALIZED (
-      SELECT id, "streamId", sequence, kind, "receivedAt", observations, "attentionPositions"
+      SELECT id, "streamId", sequence, kind, "sentAt", "receivedAt", observations, "attentionPositions"
       FROM "HerdrSubmission"
       WHERE "workspaceId" = ${workspaceId}::uuid AND "deviceId" = ${deviceId}::uuid
           AND "receivedAt" >= ${windowStart} AND "receivedAt" <= ${checkedAt}
@@ -239,8 +270,8 @@ export async function listRecentHerdrActivity(
         byAgentType: sumByAgentType(project.sessions),
       })),
     },
-    attention: liveStreamId
-      ? await listHerdrAttention(db, workspaceId, deviceId, liveStreamId, checkedAt)
-      : [],
+    ...(liveStreamId
+      ? await listHerdrAttention(db, workspaceId, deviceId, liveStreamId, checkedAt, alertPage)
+      : { attention: [], attentionTruncated: false }),
   };
 }

@@ -21,6 +21,7 @@ function row(
     id: randomUUID(),
     kind,
     streamId,
+    sentAt: at(Math.max(observed, received)),
     receivedAt: at(received),
     attentionPositions: [],
     observations: state
@@ -145,4 +146,39 @@ it("clears state on tied Unknown and ignores Working replayed at that time", () 
     at(10),
   );
   expect([...sessions.values()][0]?.observedMilliseconds.working).toBe(0);
+});
+
+it("excludes pre-period readings from observed durations after a heartbeat renewal", () => {
+  const renewal = { ...row("heartbeat", 100), sentAt: at(101) };
+  const continuous = { ...row("heartbeat", 103), sentAt: at(104) };
+  const { sessions } = summarizeHerdrActivity(
+    [
+      row("baseline", 0),
+      row("heartbeat", 1),
+      renewal,
+      row("observations", 102, "working", 100.999),
+      continuous,
+      row("observations", 105, "idle", 101),
+      row("observations", 106, "blocked", 106),
+    ],
+    at(0),
+    at(106),
+  );
+  expect([...sessions.values()][0]).toMatchObject({
+    observations: 3,
+    observedMilliseconds: { working: 0, idle: 5_000 },
+  });
+});
+
+it("keeps duration when an earlier heartbeat has left the summary window", () => {
+  const renewal = { ...row("heartbeat", 80), sentAt: at(85) };
+  const working = row("observations", 85, "working", 84);
+  const idle = row("observations", 90, "idle");
+  const bounded = [renewal, working, idle];
+  const full = [row("baseline", 0), row("heartbeat", 1), ...bounded];
+
+  for (const receipts of [full, bounded]) {
+    const { sessions } = summarizeHerdrActivity(receipts, at(0), at(90));
+    expect([...sessions.values()][0]?.observedMilliseconds.working).toBe(6_000);
+  }
 });

@@ -79,12 +79,13 @@ BEGIN
         DELETE FROM "HerdrAgentState"
         WHERE "workspaceId" = receipt."workspaceId" AND "deviceId" = receipt."deviceId";
         INSERT INTO "HerdrCoverage" (
-            "workspaceId", "deviceId", "streamId", "baselineReceivedAt", "periodSequence"
+            "workspaceId", "deviceId", "streamId", "baselineReceivedAt", "periodSequence", "startedAt"
         ) VALUES (
-            receipt."workspaceId", receipt."deviceId", receipt."streamId", receipt."receivedAt", 0
+            receipt."workspaceId", receipt."deviceId", receipt."streamId", receipt."receivedAt", 0,
+            receipt."sentAt"
         ) ON CONFLICT ("workspaceId", "deviceId") DO UPDATE SET
             "streamId" = excluded."streamId", "baselineReceivedAt" = excluded."baselineReceivedAt",
-            "periodSequence" = 0, "startedAt" = NULL, "heartbeatReceivedAt" = NULL,
+            "periodSequence" = 0, "startedAt" = excluded."startedAt", "heartbeatReceivedAt" = NULL,
             "heartbeatObservedAt" = NULL;
     END IF;
 
@@ -106,7 +107,7 @@ BEGIN
         coverage."heartbeatObservedAt" := NULL;
     END IF;
     IF receipt.kind = 'heartbeat' THEN
-        coverage."startedAt" := coalesce(coverage."startedAt", receipt."receivedAt");
+        coverage."startedAt" := coalesce(coverage."startedAt", receipt."sentAt");
         coverage."heartbeatReceivedAt" := receipt."receivedAt";
         coverage."heartbeatObservedAt" := receipt."sentAt";
     END IF;
@@ -115,8 +116,8 @@ BEGIN
         "heartbeatReceivedAt" = coverage."heartbeatReceivedAt",
         "heartbeatObservedAt" = coverage."heartbeatObservedAt"
     WHERE "workspaceId" = receipt."workspaceId" AND "deviceId" = receipt."deviceId"
-        AND ("periodSequence", "heartbeatReceivedAt", "heartbeatObservedAt") IS DISTINCT FROM
-            (coverage."periodSequence", coverage."heartbeatReceivedAt", coverage."heartbeatObservedAt");
+        AND ("periodSequence", "startedAt", "heartbeatReceivedAt", "heartbeatObservedAt") IS DISTINCT FROM
+            (coverage."periodSequence", coverage."startedAt", coverage."heartbeatReceivedAt", coverage."heartbeatObservedAt");
 
     IF receipt.kind = 'baseline' OR coverage."heartbeatReceivedAt" IS NOT NULL THEN
         sample_period := coverage."periodSequence";
@@ -136,6 +137,10 @@ BEGIN
             CONTINUE;
         END IF;
         sample_time := (sample.value->>'observedAt')::timestamptz;
+        -- Both times come from the device clock. Older samples stay in history.
+        IF sample_time < coverage."startedAt" THEN
+            CONTINUE;
+        END IF;
 
         SELECT * INTO agent FROM "HerdrAgentState"
         WHERE "workspaceId" = receipt."workspaceId" AND "deviceId" = receipt."deviceId"
