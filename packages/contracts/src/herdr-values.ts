@@ -1,0 +1,78 @@
+import { z } from "zod";
+
+export const HERDR_INTAKE_PATH = "/api/v1/herdr/intake";
+export const HERDR_MAX_BODY_BYTES = 96 * 1024;
+export const HERDR_MAX_BATCH = 256;
+export const herdrAgentTypes = ["claude", "codex", "opencode", "pi", "unknown"] as const;
+export const herdrAgentStatuses = ["idle", "working", "blocked", "done", "unknown"] as const;
+
+export const HerdrId = z.uuidv4().refine((value) => value === value.toLowerCase());
+export const HerdrCredential = z
+  .string()
+  .regex(
+    /^herdr1\.([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.([A-Za-z0-9_-]{43})$/,
+  );
+
+const timestamp = z.iso.datetime({ precision: 3 }).refine((value) => {
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) && new Date(ms).toISOString() === value;
+});
+const observation = z.strictObject({
+  provider: z.literal("herdr"),
+  agentSessionId: HerdrId,
+  observationId: HerdrId,
+  agentType: z.enum(herdrAgentTypes),
+  status: z.enum(herdrAgentStatuses),
+  observedAt: timestamp,
+  order: z.int().positive(),
+});
+
+const envelope = z.strictObject({
+  version: z.literal(1),
+  submissionId: HerdrId,
+  streamId: HerdrId,
+  sentAt: timestamp,
+  sequence: z.int().min(1).max(2_147_483_647),
+});
+
+const observations = observation.array().max(HERDR_MAX_BATCH);
+
+export const HerdrSubmissionInput = z
+  .discriminatedUnion("kind", [
+    envelope.extend({
+      kind: z.literal("baseline"),
+      sequence: z.literal(0),
+      gapBeforeBaseline: z.boolean(),
+      observations,
+    }),
+    envelope.extend({ kind: z.literal("observations"), observations: observations.min(1) }),
+    envelope.extend({ kind: z.literal("heartbeat") }),
+    envelope.extend({ kind: z.literal("gap") }),
+  ])
+  .refine((input) => {
+    if (!("observations" in input)) return true;
+    const ids = new Set<string>();
+    let order = 0;
+    for (const record of input.observations) {
+      const age = Date.parse(input.sentAt) - Date.parse(record.observedAt);
+      if (
+        ids.has(record.observationId) ||
+        record.order <= order ||
+        age < 0 ||
+        age > (input.kind === "baseline" ? 0 : 60_000)
+      ) {
+        return false;
+      }
+      ids.add(record.observationId);
+      order = record.order;
+    }
+    return true;
+  });
+export type HerdrSubmissionInput = z.infer<typeof HerdrSubmissionInput>;
+
+export const HerdrDeviceItem = z.object({
+  id: HerdrId,
+  createdAt: timestamp,
+  revokedAt: timestamp.nullable(),
+});
+export type HerdrDeviceItem = z.infer<typeof HerdrDeviceItem>;

@@ -65,6 +65,38 @@ const runtimeGrants: Grant[] = [
   ...Object.entries(appTables).flatMap(([table, privileges]) =>
     privileges.split(", ").map((privilege) => ({ table, privilege })),
   ),
+  {
+    table: "HerdrDevice",
+    privilege: "SELECT",
+    columns: ["id", "workspaceId", "userId", "credentialDigest", "createdAt", "revokedAt"],
+  },
+  {
+    table: "HerdrDevice",
+    privilege: "INSERT",
+    columns: ["workspaceId", "userId", "credentialDigest"],
+  },
+  { table: "HerdrDevice", privilege: "UPDATE", columns: ["revokedAt"] },
+  {
+    table: "HerdrSubmission",
+    privilege: "SELECT",
+    columns: ["id", "workspaceId", "deviceId", "submissionId", "digest"],
+  },
+  {
+    table: "HerdrSubmission",
+    privilege: "INSERT",
+    columns: [
+      "workspaceId",
+      "deviceId",
+      "submissionId",
+      "streamId",
+      "sequence",
+      "kind",
+      "sentAt",
+      "digest",
+      "observations",
+      "gapBeforeBaseline",
+    ],
+  },
   { table: "Workspace", privilege: "UPDATE", columns: ["name", "ownerId"] },
   { table: "Client", privilege: "UPDATE", columns: ["name", "updatedAt"] },
   { table: "Invoice", privilege: "UPDATE", columns: ["number", "finalizedAt"] },

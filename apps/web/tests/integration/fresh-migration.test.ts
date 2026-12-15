@@ -341,6 +341,8 @@ describe("fresh migration", () => {
           "GitHubWebhookDelivery",
           "Invoice",
           "InvoiceLine",
+          "HerdrDevice",
+          "HerdrSubmission",
           "InvoicePayment",
           "InvoicePaymentRecordId",
           "InvoicePaymentReversal",
@@ -1448,3 +1450,212 @@ describe("timer migration lock order", () => {
     },
   );
 });
+
+it(
+  "upgrades populated data and enforces Herdr grants and ordering under the runtime role",
+  { timeout: 180_000 },
+  async () => {
+    await assertTestDatabase();
+    const schema = `herdr_upgrade_${randomBytes(6).toString("hex")}`;
+    const reader = `${schema}_reader`;
+    const directory = await mkdtemp(join(tmpdir(), "devws-herdr-upgrade-"));
+    const connection = new pg.Client(poolConfig(process.env.TEST_DATABASE_URL!));
+    const ownerDb = new PrismaClient({
+      adapter: new PrismaPg(poolConfig(process.env.TEST_DATABASE_URL!), { schema }),
+    });
+    let limited: PrismaClient | undefined;
+    let createdRuntime = false;
+    try {
+      await db.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`);
+      await deployBaseline(schema, directory, MIGRATIONS.slice(0, -1));
+      expect(MIGRATIONS.at(-1)).toBe("20261215180000_herdr_device_intake");
+      const owner = await ownerDb.user.create({
+        data: { name: "Synthetic Herdr owner", email: "herdr-upgrade@example.com" },
+      });
+      const workspace = await ownerDb.workspace.create({
+        data: {
+          name: "Synthetic Personal",
+          type: "PERSONAL",
+          slug: "herdr-upgrade",
+          ownerId: owner.id,
+          members: { create: { userId: owner.id, role: "OWNER" } },
+        },
+      });
+      const project = await ownerDb.project.create({
+        data: { name: "Preserved project", workspaceId: workspace.id, creationKey: randomUUID() },
+      });
+      await connection.connect();
+      assertConnectedToTestDatabase(
+        (await connection.query("SELECT current_database() AS name")).rows[0].name,
+      );
+      await connection.query(`SET search_path TO "${schema}"`);
+      const { rows } = await connection.query(
+        "SELECT to_regrole('devws_app_runtime') IS NULL AS missing",
+      );
+      if (rows[0].missing) {
+        await connection.query("CREATE ROLE devws_app_runtime");
+        createdRuntime = true;
+      }
+      await connection.query(`
+      CREATE ROLE "${reader}";
+      GRANT USAGE ON SCHEMA "${schema}" TO "${reader}", devws_app_runtime;
+      ALTER DEFAULT PRIVILEGES IN SCHEMA "${schema}"
+        GRANT ALL ON TABLES TO PUBLIC, "${reader}", devws_app_runtime;
+      GRANT SELECT, INSERT, UPDATE, DELETE ON "RateLimit", "WorkspaceMember" TO devws_app_runtime;
+      GRANT SELECT, INSERT ON "Workspace" TO devws_app_runtime;
+      GRANT UPDATE ("name", "ownerId") ON "Workspace" TO devws_app_runtime
+    `);
+
+      await deployMigrations(schema);
+      expect(await appliedMigrations(schema)).toEqual(MIGRATIONS);
+      expect(await ownerDb.project.findUnique({ where: { id: project.id } })).toEqual(project);
+      expect(await ownerDb.workspace.findUnique({ where: { id: workspace.id } })).toEqual(
+        workspace,
+      );
+      expect(await ownerDb.herdrDevice.count()).toBe(0);
+      expect(await ownerDb.herdrSubmission.count()).toBe(0);
+
+      const effective = await connection.query(`
+      SELECT c.relname AS table, op AS privilege, array_agg(a.attname::text ORDER BY a.attname) AS columns
+      FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid
+      CROSS JOIN unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'REFERENCES']) op
+      WHERE c.oid IN ('"HerdrDevice"'::regclass, '"HerdrSubmission"'::regclass,
+        '"Workspace"'::regclass, '"WorkspaceMember"'::regclass, '"RateLimit"'::regclass)
+        AND a.attnum > 0 AND NOT a.attisdropped AND has_column_privilege('devws_app_runtime', c.oid, a.attnum, op)
+      GROUP BY c.relname, op ORDER BY c.relname, op
+    `);
+      expect(effective.rows.filter((row) => row.table.startsWith("Herdr"))).toEqual([
+        {
+          table: "HerdrDevice",
+          privilege: "INSERT",
+          columns: ["credentialDigest", "userId", "workspaceId"],
+        },
+        {
+          table: "HerdrDevice",
+          privilege: "SELECT",
+          columns: ["createdAt", "credentialDigest", "id", "revokedAt", "userId", "workspaceId"],
+        },
+        { table: "HerdrDevice", privilege: "UPDATE", columns: ["revokedAt"] },
+        {
+          table: "HerdrSubmission",
+          privilege: "INSERT",
+          columns: [
+            "deviceId",
+            "digest",
+            "gapBeforeBaseline",
+            "kind",
+            "observations",
+            "sentAt",
+            "sequence",
+            "streamId",
+            "submissionId",
+            "workspaceId",
+          ],
+        },
+        {
+          table: "HerdrSubmission",
+          privilege: "SELECT",
+          columns: ["deviceId", "digest", "id", "submissionId", "workspaceId"],
+        },
+      ]);
+      const unexpected = await connection.query(
+        `
+      SELECT c.relname
+      FROM pg_class c
+      WHERE c.oid IN ('"HerdrDevice"'::regclass, '"HerdrSubmission"'::regclass)
+        AND (
+          has_any_column_privilege($1, c.oid, 'SELECT, INSERT, UPDATE, REFERENCES')
+          OR has_table_privilege($1, c.oid, 'DELETE, TRUNCATE, TRIGGER, MAINTAIN')
+          OR has_table_privilege('devws_app_runtime', c.oid, 'SELECT, INSERT, UPDATE, REFERENCES, DELETE, TRUNCATE, TRIGGER, MAINTAIN')
+        )
+    `,
+        [reader],
+      );
+      expect(unexpected.rows).toEqual([]);
+      const existing = await connection.query(`
+      SELECT name, op, has_table_privilege('devws_app_runtime', name, op) AS allowed
+      FROM unnest(ARRAY['"RateLimit"', '"Workspace"', '"WorkspaceMember"']) name
+      CROSS JOIN unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'TRIGGER', 'REFERENCES', 'MAINTAIN']) op
+      WHERE has_table_privilege('devws_app_runtime', name, op)
+      ORDER BY name, op
+    `);
+      expect(existing.rows.map(({ name, op }) => [name, op])).toEqual([
+        ['"RateLimit"', "DELETE"],
+        ['"RateLimit"', "INSERT"],
+        ['"RateLimit"', "SELECT"],
+        ['"RateLimit"', "UPDATE"],
+        ['"Workspace"', "INSERT"],
+        ['"Workspace"', "SELECT"],
+        ['"WorkspaceMember"', "DELETE"],
+        ['"WorkspaceMember"', "INSERT"],
+        ['"WorkspaceMember"', "SELECT"],
+        ['"WorkspaceMember"', "UPDATE"],
+      ]);
+      expect(
+        effective.rows.filter((row) => row.table === "Workspace" && row.privilege === "UPDATE"),
+      ).toEqual([{ table: "Workspace", privilege: "UPDATE", columns: ["name", "ownerId"] }]);
+      const guards = await connection.query(
+        `
+      SELECT has_function_privilege($1, routine, 'EXECUTE') AS "reader",
+        has_function_privilege('devws_app_runtime', routine, 'EXECUTE') AS "runtime"
+      FROM unnest(ARRAY['guard_herdr_device()', 'accept_herdr_submission()']) routine
+    `,
+        [reader],
+      );
+      expect(guards.rows).toEqual([
+        { reader: false, runtime: false },
+        { reader: false, runtime: false },
+      ]);
+
+      limited = new PrismaClient({
+        adapter: new PrismaPg(
+          { ...poolConfig(process.env.TEST_DATABASE_URL!), options: "-c role=devws_app_runtime" },
+          { schema },
+        ),
+      });
+      const device = await limited.herdrDevice.create({
+        data: { workspaceId: workspace.id, userId: owner.id, credentialDigest: Buffer.alloc(32) },
+        select: { id: true, revokedAt: true },
+      });
+      expect(device.id).toMatch(/^[a-f0-9-]{36}$/);
+      await connection.query("SET ROLE devws_app_runtime");
+      const submission = randomUUID();
+      const stream = randomUUID();
+      async function append(sequence: number, kind: string, key: string, target = workspace.id) {
+        return connection.query(
+          `
+        INSERT INTO "HerdrSubmission" ("workspaceId", "deviceId", "submissionId", "streamId",
+          "sequence", "kind", "sentAt", "digest", "observations", "gapBeforeBaseline")
+        VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp(), decode(repeat('00', 32), 'hex'), '[]', false)
+        ON CONFLICT DO NOTHING RETURNING id
+      `,
+          [target, device.id, key, stream, sequence, kind],
+        );
+      }
+      expect((await append(0, "baseline", submission, randomUUID())).rowCount).toBe(0);
+      expect((await append(0, "baseline", submission)).rowCount).toBe(1);
+      expect((await append(1, "heartbeat", submission)).rowCount).toBe(0);
+      expect(
+        (await ownerDb.herdrDevice.findUniqueOrThrow({ where: { id: device.id } })).freshAt,
+      ).toBeNull();
+      expect((await append(1, "heartbeat", randomUUID())).rowCount).toBe(1);
+      await expect(
+        connection.query('UPDATE "HerdrDevice" SET "sequence" = 5'),
+      ).rejects.toMatchObject({ code: "42501" });
+      await connection.query(
+        'UPDATE "HerdrDevice" SET "revokedAt" = clock_timestamp() WHERE id = $1',
+        [device.id],
+      );
+      expect((await append(2, "heartbeat", randomUUID())).rowCount).toBe(0);
+    } finally {
+      await limited?.$disconnect();
+      await ownerDb.$disconnect();
+      await connection.end();
+      await assertTestDatabase();
+      await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+      await db.$executeRawUnsafe(`DROP ROLE IF EXISTS "${reader}"`);
+      if (createdRuntime) await db.$executeRaw`DROP ROLE devws_app_runtime`;
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);

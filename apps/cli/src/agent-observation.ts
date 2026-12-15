@@ -1,5 +1,7 @@
-export const agentTypes = ["claude", "codex", "opencode", "pi", "unknown"] as const;
-export const agentStatuses = ["idle", "working", "blocked", "done", "unknown"] as const;
+import { herdrAgentStatuses, herdrAgentTypes } from "@devws/contracts/herdr-values";
+
+export const agentTypes = herdrAgentTypes;
+export const agentStatuses = herdrAgentStatuses;
 
 export type AgentType = (typeof agentTypes)[number];
 export type AgentStatus = (typeof agentStatuses)[number];
