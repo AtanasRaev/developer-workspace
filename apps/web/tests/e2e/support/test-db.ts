@@ -52,7 +52,7 @@ export function seedTeamTask(projectId: string): Promise<void> {
 
 /**
  * Deletes E2E users and their data (default: all E2E users). Only emails of `E2E_USERS` are
- * permitted. Workspaces first: `Workspace.ownerId` is `RESTRICT`.
+ * permitted. Delete payment records before their workspaces. Delete workspaces before their owners.
  */
 export function deleteE2eUsers(
   emails: readonly string[] = Object.values(E2E_USERS).map((user) => user.email),
@@ -64,6 +64,14 @@ export function deleteE2eUsers(
   return withTestDatabase(async (client) => {
     await client.query("BEGIN");
     try {
+      for (const table of ["InvoicePaymentReversal", "InvoicePayment"]) {
+        await client.query(
+          `DELETE FROM "${table}" WHERE "workspaceId" IN (
+             SELECT w.id FROM "Workspace" w JOIN "User" u ON u.id = w."ownerId" WHERE u.email = ANY($1)
+           )`,
+          [emails],
+        );
+      }
       await client.query(
         'DELETE FROM "Workspace" WHERE "ownerId" IN (SELECT id FROM "User" WHERE email = ANY($1))',
         [emails],

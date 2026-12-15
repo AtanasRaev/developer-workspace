@@ -12,6 +12,8 @@ import { formatMinorUnits, parseDecimalUnits } from "@/modules/finance/summary-t
 
 type PayableInvoice = Pick<Invoice, "id" | "workspaceId" | "currency" | "total" | "finalizedAt">;
 
+const paymentAmountError = { path: ["amount"], code: "invalid_payment_amount" };
+
 function scope(invoice: PayableInvoice) {
   return { workspaceId: invoice.workspaceId, invoiceId: invoice.id };
 }
@@ -74,20 +76,20 @@ export async function readInvoicePayments(
   };
 }
 
-// The caller holds the workspace write lock through commit.
+// The caller checks finalization and holds the workspace and invoice locks through commit.
 export async function saveInvoicePayment(
   db: Prisma.TransactionClient,
   invoice: PayableInvoice,
   input: RecordInvoicePaymentInput,
 ) {
-  if (!invoice.finalizedAt) throw new ApiError("CONFLICT");
   const digits = projectCurrencyMinorUnitDigits(invoice.currency);
-  const fraction = input.amount.split(".")[1] ?? "";
-  const units = fraction.length <= digits ? parseDecimalUnits(input.amount, digits) : 0n;
+  const [, fraction = ""] = input.amount.split(".");
+  if (fraction.length > digits) {
+    throw new ApiError("VALIDATION_ERROR", { details: [paymentAmountError] });
+  }
+  const units = parseDecimalUnits(input.amount, digits);
   if (units <= 0n) {
-    throw new ApiError("VALIDATION_ERROR", {
-      details: [{ path: ["amount"], code: "invalid_payment_amount" }],
-    });
+    throw new ApiError("VALIDATION_ERROR", { details: [paymentAmountError] });
   }
 
   const key = scope(invoice);
@@ -131,7 +133,6 @@ export async function saveInvoicePaymentReversal(
   invoice: PayableInvoice,
   paymentId: string,
 ) {
-  if (!invoice.finalizedAt) throw new ApiError("CONFLICT");
   const key = scope(invoice);
   const payment = await db.invoicePayment.findUnique({
     where: { workspaceId_invoiceId_id: { ...key, id: paymentId } },

@@ -237,7 +237,15 @@ function writePayment<Result>(
 ) {
   return getDb().$transaction(async (db) => {
     const scope = await authorize(db, principal, requested, true);
-    return save(db, await findInvoice(db, scope, id));
+    const invoice = await findInvoice(db, scope, id);
+    if (!invoice.finalizedAt) throw new ApiError("CONFLICT");
+    // Take the same row lock as the payment guards before reading the payment records.
+    await db.$queryRaw`
+      SELECT id FROM "Invoice"
+      WHERE "workspaceId" = ${scope.workspaceId}::uuid AND id = ${id}::uuid
+      FOR NO KEY UPDATE
+    `;
+    return save(db, invoice);
   }, timeWriteTransaction);
 }
 

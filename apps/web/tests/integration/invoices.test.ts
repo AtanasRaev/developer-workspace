@@ -7,7 +7,8 @@ import {
   InvoicePicker,
   TimeEntryItem,
 } from "@devws/contracts";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { Client } from "pg";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   DELETE,
   GET,
@@ -23,7 +24,8 @@ import {
 import { PATCH as correctEntry } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/time-entries/[entryId]/route";
 import { POST as createEntry } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/time-entries/route";
 import type { ProjectCurrency } from "@/generated/prisma/client";
-import { getDb } from "@/lib/db";
+import { getDb, poolConfig } from "@/lib/db";
+import { assertConnectedToTestDatabase } from "../../prisma/db-target-guard";
 import { apiRequest } from "../setup/api-request";
 import { BASE_URL } from "../setup/auth-request";
 import { resetTestDatabase } from "../setup/reset-db";
@@ -584,6 +586,211 @@ describe("Manual invoice payments", () => {
     if (finalized) await data(await finalize(project, invoice.id), 200);
     return invoice.id;
   }
+
+  describe("database payment guards", () => {
+    let runtime: Client;
+    let peer: Client;
+    let createdRuntime = false;
+
+    async function connectRuntime() {
+      const connection = new Client(poolConfig(process.env.TEST_DATABASE_URL!));
+      await connection.connect();
+      try {
+        const { rows } = await connection.query<{ name: string }>(
+          "SELECT current_database() AS name",
+        );
+        assertConnectedToTestDatabase(rows[0]!.name);
+        await connection.query("SET ROLE devws_app_runtime; SET statement_timeout = '8s'");
+        return connection;
+      } catch (error) {
+        await connection.end();
+        throw error;
+      }
+    }
+
+    beforeAll(async () => {
+      const [database] = await db.$queryRaw<{ name: string; missingRole: boolean }[]>`
+        SELECT current_database() AS name, to_regrole('devws_app_runtime') IS NULL AS "missingRole"
+      `;
+      assertConnectedToTestDatabase(database!.name);
+      if (database!.missingRole) {
+        // CI applies the migrations before it creates the runtime role.
+        await db.$executeRaw`CREATE ROLE devws_app_runtime`;
+        createdRuntime = true;
+        await db.$executeRaw`GRANT SELECT, DELETE ON "Invoice" TO devws_app_runtime`;
+        await db.$executeRaw`GRANT UPDATE ("finalizedAt") ON "Invoice" TO devws_app_runtime`;
+        await db.$executeRaw`GRANT SELECT ON "Workspace" TO devws_app_runtime`;
+        await db.$executeRaw`
+          GRANT SELECT, INSERT ON "InvoicePayment", "InvoicePaymentReversal" TO devws_app_runtime
+        `;
+      }
+      runtime = await connectRuntime();
+      peer = await connectRuntime();
+    });
+
+    afterAll(async () => {
+      await Promise.all([peer?.end(), runtime?.end()]);
+      if (createdRuntime) {
+        await db.$executeRaw`DROP OWNED BY devws_app_runtime`;
+        await db.$executeRaw`DROP ROLE devws_app_runtime`;
+      }
+    });
+
+    async function insertPayment(
+      connection: Client,
+      project: Project,
+      invoiceId: string,
+      amount: string,
+    ) {
+      const id = randomUUID();
+      await connection.query(
+        `INSERT INTO "InvoicePayment" (id, "workspaceId", "invoiceId", "requestId", amount, "paymentDate")
+         VALUES ($1, $2, $3, $4, $5, DATE '2024-02-29')`,
+        [id, project.workspaceId, invoiceId, randomUUID(), amount],
+      );
+      return id;
+    }
+
+    async function waitForPeer() {
+      const {
+        rows: [holder],
+      } = await runtime.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+      await expect
+        .poll(
+          async () => {
+            const [blocked] = await db.$queryRaw<{ waiting: boolean }[]>`
+          SELECT EXISTS (
+            SELECT 1 FROM pg_stat_activity WHERE ${holder!.pid}::integer = ANY(pg_blocking_pids(pid))
+          ) AS waiting
+        `;
+            return blocked?.waiting;
+          },
+          { interval: 25, timeout: 5_000 },
+        )
+        .toBe(true);
+    }
+
+    it("rejects a draft payment and preserves payments when invoice deletion fails", async () => {
+      const { project } = await setup();
+      await rate(project, 1, 0, "1200.0000", "JPY");
+      const id = await makeInvoice(project, 0, false);
+      await expect(insertPayment(runtime, project, id, "1")).rejects.toMatchObject({
+        code: "23514",
+        constraint: "InvoicePayment_finalized_invoice_guard",
+      });
+
+      await data(await finalize(project, id), 200);
+      const paymentId = await insertPayment(runtime, project, id, "1");
+      expect((await discard(project, id)).status).toBe(409);
+      await expect(
+        runtime.query('DELETE FROM "Invoice" WHERE "workspaceId" = $1 AND id = $2', [
+          project.workspaceId,
+          id,
+        ]),
+      ).rejects.toMatchObject({ code: "23514", constraint: "Invoice_state_guard" });
+      // The invoice state guard permits administrative workspace deletion. The payment FK blocks it.
+      await expect(
+        db.$executeRaw`DELETE FROM "Workspace" WHERE id = ${project.workspaceId}::uuid`,
+      ).rejects.toThrow("InvoicePayment_workspaceId_invoiceId_fkey");
+      expect((await detail(project, id)).payments?.history).toMatchObject([{ id: paymentId }]);
+    });
+
+    it.each([
+      { currency: "EUR", bad: ["0.009", "1.000"], good: "1.00" },
+      { currency: "JPY", bad: ["0.01", "1.0"], good: "1" },
+    ] as const)(
+      "rejects excess $currency scale and reads and reverses a valid payment",
+      async ({ currency, bad, good }) => {
+        const { project } = await setup();
+        await rate(project, 1, 0, "2400.0000", currency);
+        const id = await makeInvoice(project);
+        for (const amount of bad) {
+          await expect(insertPayment(runtime, project, id, amount)).rejects.toMatchObject({
+            code: "23514",
+            constraint: "InvoicePayment_scale_guard",
+          });
+        }
+        const paymentId = await insertPayment(runtime, project, id, good);
+        expect((await detail(project, id)).payments?.history).toMatchObject([
+          { id: paymentId, amount: good },
+        ]);
+        await data(await reverse(project, id, paymentId), 200);
+        expect((await detail(project, id)).payments?.history).toHaveLength(2);
+      },
+    );
+
+    it.each(["READ COMMITTED", "REPEATABLE READ"] as const)(
+      "rejects a competing payment under %s",
+      async (isolation) => {
+        const { project } = await setup();
+        await rate(project, 1, 0, "360.0000", "EUR");
+        const id = await makeInvoice(project);
+        await peer.query(`BEGIN ISOLATION LEVEL ${isolation}`);
+        await peer.query('SELECT id FROM "Invoice" WHERE id = $1', [id]);
+        await runtime.query("BEGIN");
+        try {
+          await insertPayment(runtime, project, id, "0.20");
+          const attempted = insertPayment(peer, project, id, "0.20").catch(
+            (error: unknown) => error,
+          );
+          await waitForPeer();
+          await runtime.query("COMMIT");
+          expect(await attempted).toMatchObject(
+            isolation === "READ COMMITTED"
+              ? { code: "23514", constraint: "InvoicePayment_balance_guard" }
+              : { code: "40001" },
+          );
+        } finally {
+          await runtime.query("ROLLBACK");
+          await peer.query("ROLLBACK");
+        }
+        await insertPayment(runtime, project, id, "0.10");
+        await expect(insertPayment(runtime, project, id, "0.01")).rejects.toMatchObject({
+          code: "23514",
+          constraint: "InvoicePayment_balance_guard",
+        });
+        expect((await detail(project, id)).payments).toMatchObject({
+          netPaid: "0.30",
+          status: "paid",
+        });
+      },
+    );
+
+    it("checks a competing payment after the reversal commits", async () => {
+      const { project } = await setup();
+      await rate(project, 1, 0, "360.0000", "EUR");
+      const id = await makeInvoice(project);
+      const paymentId = await insertPayment(runtime, project, id, "0.30");
+      const reversalId = randomUUID();
+      await runtime.query("BEGIN");
+      try {
+        await runtime.query(
+          `INSERT INTO "InvoicePaymentReversal" (id, "workspaceId", "invoiceId", "paymentId")
+           VALUES ($1, $2, $3, $4)`,
+          [reversalId, project.workspaceId, id, paymentId],
+        );
+        const attempted = insertPayment(peer, project, id, "0.30").catch((error: unknown) => error);
+        await waitForPeer();
+        await runtime.query("COMMIT");
+        expect(await attempted).toEqual(expect.any(String));
+      } finally {
+        await runtime.query("ROLLBACK");
+      }
+      expect((await detail(project, id)).payments).toMatchObject({
+        netPaid: "0.30",
+        status: "paid",
+        history: expect.arrayContaining([
+          {
+            id: reversalId,
+            kind: "reversal",
+            paymentId,
+            amount: "0.30",
+            recordedAt: expect.any(String),
+          },
+        ]),
+      });
+    });
+  });
 
   it("calculates exact partial and full payments and returns the original payment on retry", async () => {
     const { project } = await setup();

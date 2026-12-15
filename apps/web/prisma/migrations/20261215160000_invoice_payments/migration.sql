@@ -6,15 +6,15 @@ CREATE TABLE "InvoicePayment" (
     "workspaceId" uuid NOT NULL,
     "invoiceId" uuid NOT NULL,
     "requestId" uuid NOT NULL,
-    "amount" decimal(30, 2) NOT NULL,
+    "amount" numeric NOT NULL,
     "paymentDate" date NOT NULL,
     "recordedAt" timestamptz(3) NOT NULL DEFAULT clock_timestamp(),
     CONSTRAINT "InvoicePayment_scoped_id_key" UNIQUE ("workspaceId", "invoiceId", "id"),
     CONSTRAINT "InvoicePayment_request_key" UNIQUE ("workspaceId", "invoiceId", "requestId"),
-    CONSTRAINT "InvoicePayment_amount_check" CHECK ("amount" > 0 AND "amount" <> 'NaN'::numeric),
+    CONSTRAINT "InvoicePayment_amount_check" CHECK ("amount" > 0 AND "amount" < 'Infinity'::numeric),
     CONSTRAINT "InvoicePayment_paymentDate_check" CHECK ("paymentDate" BETWEEN DATE '0001-01-01' AND DATE '9999-12-31'),
     CONSTRAINT "InvoicePayment_workspaceId_invoiceId_fkey" FOREIGN KEY ("workspaceId", "invoiceId")
-        REFERENCES "Invoice" ("workspaceId", "id") ON DELETE CASCADE ON UPDATE NO ACTION
+        REFERENCES "Invoice" ("workspaceId", "id") ON DELETE RESTRICT ON UPDATE NO ACTION
 );
 
 CREATE TABLE "InvoicePaymentReversal" (
@@ -25,23 +25,122 @@ CREATE TABLE "InvoicePaymentReversal" (
     "recordedAt" timestamptz(3) NOT NULL DEFAULT clock_timestamp(),
     CONSTRAINT "InvoicePaymentReversal_payment_key" UNIQUE ("workspaceId", "invoiceId", "paymentId"),
     CONSTRAINT "InvoicePaymentReversal_payment_fkey" FOREIGN KEY ("workspaceId", "invoiceId", "paymentId")
-        REFERENCES "InvoicePayment" ("workspaceId", "invoiceId", "id") ON DELETE CASCADE ON UPDATE NO ACTION
+        REFERENCES "InvoicePayment" ("workspaceId", "invoiceId", "id") ON DELETE RESTRICT ON UPDATE NO ACTION
 );
 
+CREATE OR REPLACE FUNCTION guard_invoice_state() RETURNS trigger
+LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        IF NEW."number" IS NULL THEN
+            RETURN NEW;
+        END IF;
+    ELSIF TG_OP = 'DELETE' THEN
+        IF OLD."number" IS NULL OR NOT EXISTS (
+            SELECT 1 FROM "Workspace" WHERE "id" = OLD."workspaceId"
+        ) THEN
+            RETURN OLD;
+        END IF;
+    ELSIF NEW IS NOT DISTINCT FROM OLD THEN
+        -- Line and payment inserts write a new invoice row version with the same values.
+        RETURN NEW;
+    ELSIF OLD."number" IS NULL THEN
+        -- UPDATE locks the parent row before this trigger checks the lines.
+        IF NEW."number" IS NOT NULL
+            AND (to_jsonb(NEW) - '{number,finalizedAt}'::text[]) = (to_jsonb(OLD) - '{number,finalizedAt}'::text[])
+            AND (
+            SELECT count(*) BETWEEN 1 AND 100 AND sum("amount") = NEW."total"
+                AND (NEW."currency" NOT IN ('JPY', 'KRW') OR bool_and("amount" = trunc("amount")))
+            FROM "InvoiceLine"
+            WHERE "workspaceId" = OLD."workspaceId" AND "invoiceId" = OLD."id"
+        ) THEN
+            RETURN NEW;
+        END IF;
+    END IF;
+    RAISE check_violation USING
+        MESSAGE = 'The invoice state change is invalid.',
+        CONSTRAINT = 'Invoice_state_guard';
+END;
+$$;
+
+CREATE FUNCTION guard_invoice_payment() RETURNS trigger
+LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
+DECLARE
+    invoice_currency "ProjectCurrency";
+    invoice_total numeric;
+    invoice_finalized_at timestamptz;
+    net_paid numeric;
+BEGIN
+    -- Lock the invoice and write a new row version. A repeatable-read transaction
+    -- with an earlier snapshot must retry before it can check the payments.
+    UPDATE "Invoice" SET "finalizedAt" = "finalizedAt"
+    WHERE "workspaceId" = NEW."workspaceId" AND "id" = NEW."invoiceId"
+    RETURNING "currency", "total", "finalizedAt" INTO invoice_currency, invoice_total, invoice_finalized_at;
+    IF NOT FOUND OR invoice_finalized_at IS NULL THEN
+        RAISE check_violation USING
+            MESSAGE = 'Payments and reversals require a finalized invoice.',
+            CONSTRAINT = 'InvoicePayment_finalized_invoice_guard';
+    END IF;
+
+    IF TG_TABLE_NAME = 'InvoicePayment' THEN
+        IF scale(NEW."amount") > (CASE WHEN invoice_currency IN ('JPY', 'KRW') THEN 0 ELSE 2 END) THEN
+            RAISE check_violation USING
+                MESSAGE = 'The payment amount exceeds the currency precision.',
+                CONSTRAINT = 'InvoicePayment_scale_guard';
+        END IF;
+    END IF;
+
+    -- The sum includes the rows from the current insert.
+    SELECT coalesce(sum(p."amount"), 0) INTO net_paid
+    FROM "InvoicePayment" p
+    WHERE p."workspaceId" = NEW."workspaceId" AND p."invoiceId" = NEW."invoiceId"
+        AND NOT EXISTS (
+            SELECT 1 FROM "InvoicePaymentReversal" r
+            WHERE r."workspaceId" = p."workspaceId" AND r."invoiceId" = p."invoiceId"
+                AND r."paymentId" = p."id"
+        );
+    IF net_paid < 0 OR net_paid > invoice_total THEN
+        RAISE check_violation USING
+            MESSAGE = 'The net payments must be between zero and the invoice total.',
+            CONSTRAINT = 'InvoicePayment_balance_guard';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER "InvoicePayment_guard"
+AFTER INSERT ON "InvoicePayment"
+FOR EACH ROW EXECUTE FUNCTION guard_invoice_payment();
+
+CREATE TRIGGER "InvoicePaymentReversal_guard"
+AFTER INSERT ON "InvoicePaymentReversal"
+FOR EACH ROW EXECUTE FUNCTION guard_invoice_payment();
+
 REVOKE ALL ON "InvoicePayment", "InvoicePaymentReversal" FROM PUBLIC;
+REVOKE ALL ON FUNCTION guard_invoice_payment() FROM PUBLIC;
 
 DO $access$
 DECLARE
     entry record;
+    target_schema name := current_schema();
 BEGIN
+    EXECUTE format('ALTER FUNCTION guard_invoice_state() SET search_path = pg_catalog, %I, pg_temp', target_schema);
+    EXECUTE format('ALTER FUNCTION guard_invoice_payment() SET search_path = pg_catalog, %I, pg_temp', target_schema);
+
     FOR entry IN
-        SELECT DISTINCT c.relname, a.grantee
+        SELECT DISTINCT 'TABLE' AS kind, format('%I', c.relname) AS target, a.grantee
         FROM pg_class c
         CROSS JOIN LATERAL aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) a
         WHERE c.oid IN ('"InvoicePayment"'::regclass, '"InvoicePaymentReversal"'::regclass)
             AND a.grantee <> c.relowner AND a.grantee <> 0
+        UNION
+        SELECT DISTINCT 'FUNCTION', format('%I()', p.proname), a.grantee
+        FROM pg_proc p
+        CROSS JOIN LATERAL aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+        WHERE p.oid = 'guard_invoice_payment()'::regprocedure
+            AND a.grantee <> p.proowner AND a.grantee <> 0
     LOOP
-        EXECUTE format('REVOKE ALL ON TABLE %I FROM %I', entry.relname, pg_get_userbyid(entry.grantee));
+        EXECUTE format('REVOKE ALL ON %s %s FROM %I', entry.kind, entry.target, pg_get_userbyid(entry.grantee));
     END LOOP;
 
     IF to_regrole('devws_app_runtime') IS NOT NULL THEN

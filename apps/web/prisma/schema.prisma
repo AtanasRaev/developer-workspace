@@ -546,11 +546,11 @@ model InvoicePayment {
   workspaceId String   @db.Uuid
   invoiceId   String   @db.Uuid
   requestId   String   @db.Uuid
-  amount      Decimal  @db.Decimal(30, 2)
+  amount      Decimal  @db.Decimal
   paymentDate DateTime @db.Date
   recordedAt  DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(3)
 
-  invoice  Invoice                 @relation(fields: [workspaceId, invoiceId], references: [workspaceId, id], onDelete: Cascade, onUpdate: NoAction)
+  invoice  Invoice                 @relation(fields: [workspaceId, invoiceId], references: [workspaceId, id], onDelete: Restrict, onUpdate: NoAction)
   reversal InvoicePaymentReversal?
 
   @@unique([workspaceId, invoiceId, id], map: "InvoicePayment_scoped_id_key")
@@ -565,7 +565,7 @@ model InvoicePaymentReversal {
   paymentId   String   @db.Uuid
   recordedAt  DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(3)
 
-  payment InvoicePayment @relation(fields: [workspaceId, invoiceId, paymentId], references: [workspaceId, invoiceId, id], onDelete: Cascade, onUpdate: NoAction, map: "InvoicePaymentReversal_payment_fkey")
+  payment InvoicePayment @relation(fields: [workspaceId, invoiceId, paymentId], references: [workspaceId, invoiceId, id], onDelete: Restrict, onUpdate: NoAction, map: "InvoicePaymentReversal_payment_fkey")
 
   @@unique([workspaceId, invoiceId, paymentId], map: "InvoicePaymentReversal_payment_key")
 }
