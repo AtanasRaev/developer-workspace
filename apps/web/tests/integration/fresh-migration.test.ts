@@ -332,6 +332,7 @@ describe("fresh migration", () => {
       expect(tables.map((t) => t.table_name)).toEqual(
         [
           "Account",
+          "Client",
           "CompletedTimerSession",
           "CompletedTimerSessionPullRequest",
           "ExternalReport",
