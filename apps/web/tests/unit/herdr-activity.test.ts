@@ -1,0 +1,104 @@
+import { randomUUID } from "node:crypto";
+import { expect, it } from "vitest";
+import { summarizeHerdrActivity } from "@/modules/herdr/activity";
+
+type Row = Parameters<typeof summarizeHerdrActivity>[0][number];
+type Status = "working" | "idle" | "blocked" | "done" | "unknown";
+
+const origin = Date.parse("2026-12-15T12:00:00Z");
+const at = (seconds: number) => new Date(origin + seconds * 1000);
+const firstStream = randomUUID();
+const agent = randomUUID();
+
+function row(
+  kind: Row["kind"],
+  received: number,
+  state?: Status,
+  observed = received,
+  streamId = firstStream,
+): Row {
+  return {
+    id: randomUUID(),
+    kind,
+    streamId,
+    receivedAt: at(received),
+    attentionAgentIds: [],
+    observations: state
+      ? [
+          {
+            agentSessionId: agent,
+            agentType: "codex",
+            status: state,
+            observedAt: at(observed).toISOString(),
+          },
+        ]
+      : [],
+  };
+}
+
+it("clips paired intervals at the window, the first heartbeat, and 90 seconds of observed state", () => {
+  const { sessions } = summarizeHerdrActivity(
+    [
+      row("baseline", 0, "working"),
+      row("heartbeat", 10),
+      row("heartbeat", 80),
+      row("observations", 100, "blocked"),
+      row("observations", 115, "idle"),
+    ],
+    at(15),
+    at(120),
+    firstStream,
+  );
+  expect([...sessions.values()]).toEqual([
+    {
+      agentType: "codex",
+      sessions: 1,
+      observations: 2,
+      attentionEvents: 0,
+      observedMilliseconds: { working: 75_000, blocked: 15_000, idle: 0, done: 0 },
+    },
+  ]);
+
+  const result = summarizeHerdrActivity(
+    [
+      row("baseline", 0, "working"),
+      row("heartbeat", 10),
+      row("heartbeat", 80),
+      row("observations", 100, "blocked"),
+    ],
+    at(0),
+    at(130),
+    firstStream,
+  );
+  expect([...result.sessions.values()][0]?.observedMilliseconds.working).toBe(80_000);
+});
+
+it("breaks pairs at freshness expiry, gaps, reconnects and timestamp regressions", () => {
+  const next = randomUUID();
+  const result = summarizeHerdrActivity(
+    [
+      row("baseline", 0, "working"),
+      row("heartbeat", 1),
+      row("observations", 90, "blocked"),
+      row("observations", 91, "idle"),
+      row("heartbeat", 92),
+      row("observations", 95, "working"),
+      row("observations", 96, "blocked", 94),
+      row("observations", 97, "idle"),
+      row("observations", 99, "unknown"),
+      row("gap", 100),
+      row("baseline", 102, "idle", 102, next),
+      row("heartbeat", 103, undefined, 103, next),
+      row("observations", 105, "done", 105, next),
+    ],
+    at(0),
+    at(110),
+    next,
+  );
+  expect(
+    [...result.sessions.values()].map(({ observedMilliseconds }) => observedMilliseconds),
+  ).toEqual([
+    { working: 89_000, blocked: 0, idle: 2_000, done: 0 },
+    { working: 0, blocked: 0, idle: 2_000, done: 0 },
+  ]);
+});

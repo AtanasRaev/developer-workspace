@@ -103,6 +103,7 @@ const runtimeGrants: Grant[] = [
       "sentAt",
       "receivedAt",
       "gapBeforeBaseline",
+      "attentionAgentIds",
       "observations",
     ],
   },

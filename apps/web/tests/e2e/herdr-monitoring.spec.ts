@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import type { ProjectItem, TaskItem } from "@devws/contracts";
 import type { APIRequest, Page } from "@playwright/test";
-import { herdrBaseline, herdrSignal } from "../fixtures/herdr-monitoring";
+import { herdrBaseline, herdrObservation, herdrSignal } from "../fixtures/herdr-monitoring";
 import { E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
 import { SERVER_LOG_KEY } from "./support/start-server";
@@ -92,11 +92,29 @@ test("monitors a private device and manages exact links with the keyboard", asyn
     await links.getByRole("button", { name: "Remove link" }).first().press("Enter");
     await expect(links.getByRole("listitem")).toHaveCount(1);
 
+    const blocked = herdrObservation(
+      base,
+      base.observations[0]!,
+      2,
+      "blocked",
+      new Date().toISOString(),
+    );
+    expect((await connector.post(intake, { headers, data: blocked })).status()).toBe(204);
+    await refresh.press("Enter");
+    await expect(
+      page.getByRole("list", { name: "Herdr notifications" }).getByText("Needs attention"),
+    ).toBeVisible();
+    await page.locator("summary").filter({ hasText: "Recent observed activity" }).press("Enter");
+    await expect(page.getByText("2 sessions · 3 observations · 1 attention event")).toBeVisible();
+    await expect(page.getByText(projectName, { exact: true })).toBeVisible();
+    await expectNoHorizontalScroll(page);
+
     expect(
-      (await connector.post(intake, { headers, data: herdrSignal(base, 2, "gap") })).status(),
+      (await connector.post(intake, { headers, data: herdrSignal(base, 3, "gap") })).status(),
     ).toBe(204);
     await refresh.press("Enter");
     await expect(page.getByText("Stale observations", { exact: true })).toBeVisible();
+    await expect(page.getByText("Needs attention")).toHaveCount(0);
     await page.locator("summary").filter({ hasText: "Recent history" }).press("Enter");
     await expect(page.getByText(/Observation gap/)).toBeVisible();
     const reconnect = herdrBaseline(
@@ -113,6 +131,8 @@ test("monitors a private device and manages exact links with the keyboard", asyn
     await expect(links.getByText(new RegExp(base.streamId.slice(0, 8)))).toBeVisible();
     await expectNoHorizontalScroll(page);
 
+    await links.getByRole("button", { name: "Remove link" }).press("Enter");
+    await expect(links.getByRole("listitem")).toHaveCount(0);
     const html = await page.request.get(page.url());
     const flight = await page.request.get(page.url(), { headers: { RSC: "1" } });
     const json = await page.request.get(api);
@@ -128,6 +148,11 @@ test("monitors a private device and manages exact links with the keyboard", asyn
     expect(bodies[0]).toContain("Herdr monitoring");
     expect(bodies[1]).toContain(deviceId);
     expect(bodies[2]).toContain(deviceId);
+    for (const body of bodies.slice(0, 3)) {
+      expect(body).not.toContain(projectId);
+      expect(body).not.toContain(blocked.observations[0].observationId);
+      expect(body).not.toContain(blocked.submissionId);
+    }
     const serverLog = await readFile(process.env[SERVER_LOG_KEY]!, "utf8");
     for (const body of [...bodies, serverLog]) {
       for (const value of [credential, digest, rawPath, host, "credentialDigest"]) {

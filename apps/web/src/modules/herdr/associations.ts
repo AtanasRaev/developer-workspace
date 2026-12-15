@@ -1,6 +1,7 @@
 import "server-only";
 import type { HerdrLinkInput, HerdrTargetQuery } from "@devws/contracts/herdr-monitoring";
 import { herdrTargetIdSeparator } from "@devws/contracts/herdr-target-values";
+import { z } from "zod";
 import { Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
@@ -70,6 +71,7 @@ export async function listAssociations(
     id,
     agent: { deviceId, streamId, agentSessionId },
     archived,
+    projectLabel: target.projectName,
     ...targetDetails(target),
   }));
 }
@@ -98,9 +100,14 @@ export async function listHerdrTargets(
       const reference = session
         ? label
         : Prisma.sql`${label} || ${herdrTargetIdSeparator} || ${id}::text`;
-      const normalizedMatch = session
-        ? Prisma.empty
-        : Prisma.sql`OR strpos(lower(${normalizeWhitespace(reference)}), lower(${normalizeWhitespace(query.search)})) > 0`;
+      const exactId = !session && z.guid().safeParse(query.search).success;
+      const normalizedMatch =
+        session || exactId
+          ? Prisma.empty
+          : Prisma.sql`OR strpos(lower(${normalizeWhitespace(reference)}), lower(${normalizeWhitespace(query.search)})) > 0`;
+      const match = exactId
+        ? Prisma.sql`${id} = ${query.search}::uuid`
+        : Prisma.sql`strpos(lower(${reference}), lower(${query.search})) > 0 ${normalizedMatch}`;
       const rows = await db.$queryRaw<TargetRow[]>`
       SELECT p.id AS "projectId", p.name AS "projectName",
         ${task ? Prisma.sql`t.id` : Prisma.sql`NULL::uuid`} AS "taskId",
@@ -112,7 +119,7 @@ export async function listHerdrTargets(
       ${task ? Prisma.sql`JOIN "Task" t ON t."workspaceId" = p."workspaceId" AND t."projectId" = p.id AND t."archivedAt" IS NULL` : Prisma.empty}
       ${session ? Prisma.sql`JOIN "CompletedTimerSession" s ON s."workspaceId" = p."workspaceId" AND s."projectId" = p.id` : Prisma.empty}
       WHERE p."workspaceId" = ${workspaceId}::uuid AND p."archivedAt" IS NULL
-          AND (strpos(lower(${reference}), lower(${query.search})) > 0 ${normalizedMatch})
+          AND (${match})
       ORDER BY ${label}, p.id ${task ? Prisma.sql`, t.id` : Prisma.empty}
           ${session ? Prisma.sql`, s.id` : Prisma.empty}
       LIMIT ${limit + 1} OFFSET ${(query.page - 1) * limit}

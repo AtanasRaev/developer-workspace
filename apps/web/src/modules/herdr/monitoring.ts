@@ -1,5 +1,5 @@
 import "server-only";
-import { HerdrReading, type HerdrMonitoring } from "@devws/contracts/herdr-monitoring";
+import type { HerdrMonitoring } from "@devws/contracts/herdr-monitoring";
 import type { Prisma } from "@/generated/prisma/client";
 import { getDb } from "@/lib/db";
 import {
@@ -7,22 +7,17 @@ import {
   type Principal,
   type WorkspaceAccess,
 } from "@/modules/workspaces/authorization";
+import { listRecentHerdrActivity, readings } from "./activity";
 import { listAssociations } from "./associations";
 
 type Device = HerdrMonitoring["devices"][number];
 const historyLimit = 50;
 
-function readings(values: unknown[]) {
-  return values.flatMap((value) => {
-    const result = HerdrReading.safeParse(value);
-    return result.success ? [result.data] : [];
-  });
-}
-
 async function listDevices(
   db: Prisma.TransactionClient,
   { workspaceId, userId }: WorkspaceAccess,
   checkedAt: Date,
+  associations: Awaited<ReturnType<typeof listAssociations>>,
 ): Promise<Device[]> {
   const devices = await db.$queryRaw<
     {
@@ -125,8 +120,17 @@ async function listDevices(
         if (row.kind === "gap" || row.gapBeforeBaseline) history.push({ kind: "gap", ...marker });
         if (history.length >= historyLimit) break;
       }
+      const recent = await listRecentHerdrActivity(
+        db,
+        workspaceId,
+        device.id,
+        device.coverage === "current" ? device.streamId : null,
+        checkedAt,
+        associations,
+      );
       return {
         ...device,
+        ...recent,
         lastHeartbeatAt: device.lastHeartbeatAt?.toISOString() ?? null,
         readings: readings(current.map(({ value }) => value)),
         history: history.slice(0, historyLimit),
@@ -143,9 +147,19 @@ export async function getHerdrMonitoring(principal: Principal, requestedWorkspac
         { checkedAt: Date }[]
       >`SELECT statement_timestamp() AS "checkedAt"`;
       const checkedAt = clock!.checkedAt;
-      const devices = await listDevices(db, access, checkedAt);
       const associations = await listAssociations(db, access);
-      return { checkedAt: checkedAt.toISOString(), devices, associations };
+      const devices = await listDevices(db, access, checkedAt, associations);
+      return {
+        checkedAt: checkedAt.toISOString(),
+        devices,
+        associations: associations.map(({ id, agent, target, label, archived }) => ({
+          id,
+          agent,
+          target,
+          label,
+          archived,
+        })),
+      };
     },
     { isolationLevel: "RepeatableRead" },
   );

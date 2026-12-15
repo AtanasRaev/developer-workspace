@@ -14,7 +14,7 @@ import { createAuth } from "@/lib/auth";
 import { getDb, poolConfig } from "@/lib/db";
 import { getAuthEnv } from "@/lib/env/server";
 import { assertConnectedToTestDatabase } from "../../prisma/db-target-guard";
-import { herdrBaseline, herdrSignal } from "../fixtures/herdr-monitoring";
+import { herdrBaseline, herdrObservation, herdrSignal } from "../fixtures/herdr-monitoring";
 import { authRequest, sessionCookie } from "../setup/auth-request";
 import { PASSWORD } from "../setup/users";
 
@@ -1675,15 +1675,17 @@ it(
       `);
       const preservedGrants = (await effectiveExisting()).rows;
       const preservedDevice = await ownerDb.herdrDevice.findUnique({ where: { id: device.id } });
-      const preservedReceipts = await ownerDb.herdrSubmission.findMany({ orderBy: { id: "asc" } });
+      const receiptQuery = { orderBy: { id: "asc" }, omit: { attentionAgentIds: true } } as const;
+      const preservedReceipts = await ownerDb.herdrSubmission.findMany(receiptQuery);
       await deployMigrations(schema);
       expect(await appliedMigrations(schema)).toEqual(MIGRATIONS);
       expect(await ownerDb.herdrDevice.findUnique({ where: { id: device.id } })).toEqual(
         preservedDevice,
       );
-      expect(await ownerDb.herdrSubmission.findMany({ orderBy: { id: "asc" } })).toEqual(
-        preservedReceipts,
-      );
+      expect(await ownerDb.herdrSubmission.findMany(receiptQuery)).toEqual(preservedReceipts);
+      expect(
+        await ownerDb.herdrSubmission.count({ where: { attentionAgentIds: { isEmpty: false } } }),
+      ).toBe(0);
       expect((await effectiveExisting()).rows).toEqual(preservedGrants);
 
       const acl = await connection.query(`
@@ -1719,11 +1721,15 @@ it(
       const guardAccess = await connection.query(
         `
         SELECT has_function_privilege($1, 'guard_herdr_association()', 'EXECUTE') AS "reader",
-            has_function_privilege('devws_app_runtime', 'guard_herdr_association()', 'EXECUTE') AS "runtime"
+            has_function_privilege('devws_app_runtime', 'guard_herdr_association()', 'EXECUTE') AS "runtime",
+            has_function_privilege($1, 'mark_herdr_attention()', 'EXECUTE') AS "readerAttention",
+            has_function_privilege('devws_app_runtime', 'mark_herdr_attention()', 'EXECUTE') AS "runtimeAttention"
       `,
         [reader],
       );
-      expect(guardAccess.rows).toEqual([{ reader: false, runtime: false }]);
+      expect(guardAccess.rows).toEqual([
+        { reader: false, runtime: false, readerAttention: false, runtimeAttention: false },
+      ]);
       const stateGrants = await connection.query(`
         SELECT c.relname, a.attname, op
         FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid
@@ -1749,6 +1755,7 @@ it(
           ...(attname === "revokedAt" ? [{ relname: "HerdrDevice", attname, op: "UPDATE" }] : []),
         ]),
         ...[
+          "attentionAgentIds",
           "deviceId",
           "digest",
           "gapBeforeBaseline",
@@ -1771,7 +1778,13 @@ it(
       const baseline = herdrBaseline();
       await connection.query("SET ROLE devws_app_runtime");
       const save = (
-        { kind, sequence, submissionId, streamId, sentAt }: HerdrSubmissionInput,
+        {
+          kind,
+          sequence,
+          submissionId,
+          streamId,
+          sentAt,
+        }: Pick<HerdrSubmissionInput, "kind" | "sequence" | "submissionId" | "streamId" | "sentAt">,
         observations: unknown = [],
       ) =>
         connection.query(
@@ -1794,6 +1807,33 @@ it(
         );
       expect((await save(baseline, baseline.observations)).rowCount).toBe(1);
       expect((await save(herdrSignal(baseline, 1))).rowCount).toBe(1);
+
+      const next = herdrObservation(
+        baseline,
+        baseline.observations[0]!,
+        2,
+        "blocked",
+        new Date().toISOString(),
+      );
+      const accepted = await save(next, next.observations);
+      expect(accepted.rowCount).toBe(1);
+      expect(
+        (
+          await connection.query(
+            'SELECT "attentionAgentIds" FROM "HerdrSubmission" WHERE id = $1',
+            [accepted.rows[0].id],
+          )
+        ).rows,
+      ).toEqual([{ attentionAgentIds: [baseline.observations[0]!.agentSessionId] }]);
+      const markGrants = await connection.query(
+        `
+        SELECT has_column_privilege($1, '"HerdrSubmission"', 'attentionAgentIds', 'SELECT') AS reader,
+            has_column_privilege('devws_app_runtime', '"HerdrSubmission"', 'attentionAgentIds', 'INSERT') AS insert,
+            has_column_privilege('devws_app_runtime', '"HerdrSubmission"', 'attentionAgentIds', 'UPDATE') AS update
+      `,
+        [reader],
+      );
+      expect(markGrants.rows).toEqual([{ reader: false, insert: false, update: false }]);
 
       const association = [
         workspace.id,
@@ -1862,7 +1902,7 @@ it(
         );
         await writer.query(`SET search_path TO "${schema}"; SET ROLE devws_app_runtime`);
         await connection.query("BEGIN");
-        expect((await save(herdrSignal(baseline, 2, "gap"))).rowCount).toBe(1);
+        expect((await save(herdrSignal(baseline, 3, "gap"))).rowCount).toBe(1);
         const pid = Number((await connection.query("SELECT pg_backend_pid() AS pid")).rows[0].pid);
         const staleWrite = writer.query(insert, [
           ...association.slice(0, 4),

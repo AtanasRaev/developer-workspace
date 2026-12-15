@@ -835,12 +835,14 @@ model HerdrSubmission {
   digest            Bytes
   observations      Json
   gapBeforeBaseline Boolean
+  attentionAgentIds String[] @default([]) @db.Uuid
 
   device HerdrDevice @relation(fields: [workspaceId, deviceId], references: [workspaceId, id], onDelete: Cascade, onUpdate: Restrict)
 
   @@unique([deviceId, submissionId])
   @@unique([deviceId, streamId, sequence])
   @@index([workspaceId, deviceId])
+  @@index([workspaceId, deviceId, receivedAt(sort: Desc), streamId, sequence(sort: Desc)], map: "HerdrSubmission_recent_idx")
 }
 
 model HerdrAssociation {

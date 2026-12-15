@@ -353,6 +353,11 @@ it("checks current access on reads, options, writes and removal", async () => {
   const base = herdrBaseline();
   await submit(credential, base);
   await submit(credential, herdrSignal(base, 1));
+  await submit(
+    credential,
+    herdrObservation(base, base.observations[0]!, 2, "blocked", new Date().toISOString()),
+  );
+  expect((await snapshot()).data.devices[0]?.attention).toHaveLength(1);
   const own = await project();
   const other = await project(foreign.id, "Foreign private label");
   const agent = {
@@ -464,4 +469,167 @@ it("checks current access on reads, options, writes and removal", async () => {
   const result = await snapshot();
   expect(result.data.associations).toMatchObject([{ id: linkId, archived: true }]);
   expect(result.raw).not.toContain("Foreign private label");
+});
+
+it("marks one live attention transition under concurrent intake, retries and replay", async () => {
+  const { id, credential } = await device();
+  const base = herdrBaseline();
+  const first = base.observations[0]!;
+  const second = base.observations[1]!;
+  const event = (sequence: number, status: typeof first.status, offset: number, source = first) =>
+    herdrObservation(
+      base,
+      source,
+      sequence,
+      status,
+      new Date(Date.parse(base.sentAt) + offset).toISOString(),
+    );
+
+  await submit(credential, base);
+  await submit(credential, event(1, "blocked", 100), 204);
+  await submit(credential, herdrSignal(base, 2));
+  expect((await snapshot()).data.devices[0]?.attention).toEqual([]);
+
+  await submit(credential, event(3, "working", 200), 204);
+  const blocked = event(4, "blocked", 300);
+  await submit(credential, event(5, "blocked", 400), 409);
+  await Promise.all(Array.from({ length: 5 }, () => submit(credential, blocked)));
+  const [receipt] = await db.$queryRaw<{ id: string; attentionAgentIds: string[] }[]>`
+    SELECT id, "attentionAgentIds" FROM "HerdrSubmission" WHERE "deviceId" = ${id}::uuid AND sequence = 4
+  `;
+  expect(receipt?.attentionAgentIds).toEqual([first.agentSessionId]);
+  const { raw, data } = await snapshot();
+  expect(data.devices[0]?.attention).toEqual([
+    {
+      receiptId: receipt!.id,
+      agentSessionId: first.agentSessionId,
+      agentType: "codex",
+      observedAt: blocked.observations[0].observedAt,
+    },
+  ]);
+  expect(raw).not.toContain(blocked.observations[0].observationId);
+  expect(raw).not.toContain(blocked.submissionId);
+
+  await submit(credential, event(5, "blocked", 400));
+  await submit(credential, event(6, "blocked", 450, second));
+  expect((await snapshot()).data.devices[0]?.attention).toEqual(data.devices[0]?.attention);
+  await submit(credential, { ...blocked, submissionId: randomUUID(), sequence: 7 });
+  expect((await snapshot()).data.devices[0]?.attention).toEqual([]);
+  const marks = () => db.$queryRaw<{ sequence: number }[]>`
+    SELECT sequence FROM "HerdrSubmission" WHERE "deviceId" = ${id}::uuid
+      AND cardinality("attentionAgentIds") > 0 ORDER BY sequence
+  `;
+  expect(await marks()).toEqual([{ sequence: 4 }]);
+
+  await submit(credential, event(8, "done", 600));
+  await submit(credential, event(9, "idle", 700));
+  await submit(credential, event(10, "unknown", 800));
+  await submit(credential, event(11, "blocked", 900));
+  await submit(credential, event(12, "working", 1000));
+  await submit(credential, event(13, "blocked", 1100));
+  expect((await snapshot()).data.devices[0]?.attention).toHaveLength(1);
+  await db.$executeRaw`
+    UPDATE "HerdrDevice" SET "freshAt" = clock_timestamp() - interval '90 seconds' WHERE id = ${id}::uuid
+  `;
+  expect((await snapshot()).data.devices[0]?.attention).toEqual([]);
+
+  await submit(credential, herdrSignal(base, 14, "gap"));
+  const reconnect = herdrBaseline([first.agentSessionId], new Date().toISOString());
+  reconnect.observations[0]!.status = "blocked";
+  await submit(credential, reconnect);
+  await submit(credential, herdrSignal(reconnect, 1));
+  await submit(credential, blocked);
+  await submit(
+    credential,
+    herdrObservation(reconnect, reconnect.observations[0]!, 2, "blocked", new Date().toISOString()),
+  );
+  expect((await snapshot()).data.devices[0]?.attention).toEqual([]);
+  expect(await marks()).toEqual([{ sequence: 4 }, { sequence: 13 }]);
+  expect((await snapshot()).data.devices[0]?.activity.byAgentType[0]?.attentionEvents).toBe(2);
+});
+
+it("includes project activity only while a matching scoped target link exists", async () => {
+  const { id, credential } = await device();
+  const base = herdrBaseline([randomUUID()]);
+  await submit(credential, base);
+  await submit(credential, herdrSignal(base, 1));
+  const { id: projectId } = await project(workspaceId, "Private summary project");
+  const task = await db.task.create({
+    data: {
+      workspaceId,
+      projectId,
+      title: "Private summary task",
+      type: "BUG",
+      creationKey: randomUUID(),
+    },
+  });
+  const agent = {
+    deviceId: id,
+    streamId: base.streamId,
+    agentSessionId: base.observations[0]!.agentSessionId,
+  };
+  const create = (target: HerdrLinkInput["target"]) =>
+    link(browser("POST", { agent, target }), context());
+
+  const direct = await create({ type: "project", projectId });
+  const viaTask = await create({ type: "task", projectId, taskId: task.id });
+  expect(direct.status).toBe(201);
+  expect(viaTask.status).toBe(201);
+  const { id: linkId } = (await direct.json()).data;
+  const before = (await snapshot()).data.devices[0]!.activity;
+  expect(before.byProject).toEqual([
+    { projectId, label: "Private summary project", byAgentType: before.byAgentType },
+  ]);
+  expect(before.byProject[0]?.byAgentType[0]?.sessions).toBe(1);
+
+  expect((await unlink(browser("DELETE", {}), context(workspaceId, linkId))).status).toBe(200);
+  expect((await snapshot()).data.devices[0]?.activity.byProject).toHaveLength(1);
+  await db.task.delete({ where: { id: task.id } });
+  const after = await snapshot();
+  expect(after.data.devices[0]?.activity.byProject).toEqual([]);
+  for (const value of ["Private summary project", "Private summary task", projectId, task.id]) {
+    expect(after.raw).not.toContain(value);
+  }
+
+  const newOwner = await db.user.create({
+    data: { name: "Synthetic workspace owner", email: "former-herdr-owner@example.com" },
+  });
+  await db.workspace.update({ where: { id: workspaceId }, data: { ownerId: newOwner.id } });
+  const denied = await monitor(browser("GET"), context());
+  expect(denied.status).toBe(404);
+  expect(await denied.text()).not.toContain(agent.agentSessionId);
+
+  await db.workspaceMember.delete({ where: { workspaceId_userId: { workspaceId, userId } } });
+  expect((await monitor(browser("GET"), context())).status).toBe(404);
+});
+
+it("uses a bare UUID as an exact scoped ID even when another label contains it", async () => {
+  const own = await project();
+  await project(workspaceId, `Copy of ${own.id}`);
+  const query = new URLSearchParams({ type: "project", search: own.id });
+  const response = await targets(browser("GET", undefined, cookie, `/targets?${query}`), context());
+  expect((await response.json()).data.items).toEqual([
+    { target: { type: "project", projectId: own.id }, label: own.name },
+  ]);
+});
+
+it("excludes receipts from activity and notifications when their baseline is missing", async () => {
+  const { id, credential } = await device();
+  const base = herdrBaseline([randomUUID()]);
+  await submit(credential, base);
+  await submit(credential, herdrSignal(base, 1));
+  await submit(
+    credential,
+    herdrObservation(base, base.observations[0]!, 2, "blocked", new Date().toISOString()),
+  );
+  expect((await snapshot()).data.devices[0]?.attention).toHaveLength(1);
+  await db.herdrSubmission.delete({
+    where: { deviceId_submissionId: { deviceId: id, submissionId: base.submissionId } },
+  });
+  expect((await snapshot()).data.devices[0]).toMatchObject({
+    freshness: "online",
+    coverage: "awaitingBaseline",
+    activity: { byAgentType: [], byProject: [] },
+    attention: [],
+  });
 });

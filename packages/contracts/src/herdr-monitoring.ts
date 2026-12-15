@@ -60,6 +60,17 @@ const marker = z.object({
   receivedAt: z.iso.datetime({ precision: 3 }),
 });
 
+const observedActivity = z.object({
+  agentType: z.enum(herdrAgentTypes),
+  sessions: z.int().nonnegative(),
+  observations: z.int().nonnegative(),
+  attentionEvents: z.int().nonnegative(),
+  observedMilliseconds: z.record(
+    z.enum(["idle", "working", "blocked", "done"]),
+    z.int().nonnegative(),
+  ),
+});
+
 export const HerdrMonitoring = z.object({
   checkedAt: z.iso.datetime({ precision: 3 }),
   devices: z.array(
@@ -70,6 +81,26 @@ export const HerdrMonitoring = z.object({
       lastHeartbeatAt: z.iso.datetime({ precision: 3 }).nullable(),
       streamId: HerdrId.nullable(),
       readings: HerdrReading.array(),
+      activity: z.object({
+        windowStart: z.iso.datetime({ precision: 3 }),
+        limited: z.boolean(),
+        byAgentType: observedActivity.array(),
+        byProject: z.array(
+          z.object({
+            projectId: z.uuid(),
+            label: TargetLabel,
+            byAgentType: observedActivity.array(),
+          }),
+        ),
+      }),
+      attention: z.array(
+        z.object({
+          receiptId: HerdrId,
+          agentSessionId: HerdrId,
+          agentType: z.enum(herdrAgentTypes),
+          observedAt: z.iso.datetime({ precision: 3 }),
+        }),
+      ),
       history: z.array(
         z.union([
           marker,

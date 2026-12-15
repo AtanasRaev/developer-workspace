@@ -155,6 +155,10 @@ The local connector reads Herdr after approval. An owner can enroll or revoke a 
 
 The Personal owner can read device freshness, current observations, and recent history. The owner can link observed sessions to projects, tasks, and completed work sessions. [Monitoring and link behavior](v0.7-herdr.md#private-monitoring-and-links-implemented-locally-v07-slice-4)
 
+### Herdr observed activity and attention (Implemented locally, v0.7 slice 5)
+
+The Personal owner can review recent observed activity by agent type and linked project. The monitor shows private attention notifications for recent confirmed changes to Blocked. [Summary and notification rules](v0.7-herdr.md#recent-observed-activity-and-attention-implemented-locally-v07-slice-5)
+
 ## v0.8 — Distribution and production hardening (Planned)
 
 Self-hosting with Docker Compose, public registration (after email verification and password recovery), production environment and database, security hardening, runtime database role with minimum permissions, `trustedProxies` for self-hosting, onboarding, accessibility, performance, backups, data export.
