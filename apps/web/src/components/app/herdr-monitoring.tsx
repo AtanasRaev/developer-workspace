@@ -5,8 +5,12 @@ import type {
   HerdrLinkInput,
   HerdrMonitoring as MonitoringData,
 } from "@devws/contracts/herdr-monitoring";
+import {
+  herdrTargetIdSeparator,
+  herdrTargetSearchMaxLength,
+} from "@devws/contracts/herdr-target-values";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 
 const freshnessLabels = { online: "Online", offline: "Offline", revoked: "Revoked" };
@@ -49,7 +53,9 @@ function targetId(target: Target) {
 }
 
 function targetLabel(target: Target, label: string) {
-  return target.type === "workSession" ? label : `${label} · ID ${targetId(target)}`;
+  return target.type === "workSession"
+    ? label
+    : `${label}${herdrTargetIdSeparator}${targetId(target)}`;
 }
 
 function LinkForm({
@@ -71,6 +77,7 @@ function LinkForm({
   const [query, setQuery] = useState({ search: "", page: 1 });
   const [result, setResult] = useState<{ refreshCount: number; options?: HerdrTargetOptions }>();
   const [selection, setSelection] = useState<{ id: string; label: string }>();
+  const selectedReferenceId = useId();
 
   useEffect(() => {
     const controller = new AbortController();
@@ -111,9 +118,10 @@ function LinkForm({
   const currentResult = result?.refreshCount === refreshCount ? result : undefined;
   const options = currentResult?.options;
   const error = currentResult && !options;
-  const target = options?.items.find(
+  const selected = options?.items.find(
     ({ target, label }) => targetId(target) === selection?.id && label === selection.label,
-  )?.target;
+  );
+  const target = selected?.target;
 
   return (
     <div className="grid gap-3 rounded-lg border p-3">
@@ -147,7 +155,7 @@ function LinkForm({
           <input
             className={fieldClass}
             type="search"
-            maxLength={100}
+            maxLength={herdrTargetSearchMaxLength}
             value={search}
             onChange={(event) => setSearch(event.currentTarget.value)}
           />
@@ -204,6 +212,7 @@ function LinkForm({
         <label className="grid gap-1">
           Target
           <select
+            aria-describedby={selected ? selectedReferenceId : undefined}
             className={fieldClass}
             value={target ? targetId(target) : ""}
             onChange={(event) => {
@@ -220,6 +229,11 @@ function LinkForm({
             ))}
           </select>
         </label>
+        {selected && (
+          <p id={selectedReferenceId} className="wrap-anywhere">
+            {targetLabel(selected.target, selected.label)}
+          </p>
+        )}
         <Button type="submit" className="w-fit" disabled={!agent || !target || pending}>
           Link agent session
         </Button>
@@ -243,6 +257,11 @@ export function HerdrMonitoring({ data, apiPath }: { data: MonitoringData; apiPa
   );
   const labels = new Map(agents.map(({ agent, label }) => [agentKey(agent), label]));
 
+  function refresh() {
+    setRefreshCount((count) => count + 1);
+    router.refresh();
+  }
+
   async function change(input: HerdrLinkInput | string) {
     if (pending) return;
     const removing = typeof input === "string";
@@ -264,22 +283,14 @@ export function HerdrMonitoring({ data, apiPath }: { data: MonitoringData; apiPa
         "The server did not confirm the change. Check the current observations and links.",
       );
     } finally {
+      refresh();
       setPending(false);
-      router.refresh();
     }
   }
 
   return (
     <>
-      <Button
-        type="button"
-        variant="outline"
-        className="w-fit"
-        onClick={() => {
-          setRefreshCount((count) => count + 1);
-          router.refresh();
-        }}
-      >
+      <Button type="button" variant="outline" className="w-fit" onClick={refresh}>
         Refresh observations
       </Button>
       <section className="grid gap-3" aria-labelledby="herdr-observations">

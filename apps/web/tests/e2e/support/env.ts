@@ -25,6 +25,7 @@ export const E2E_USERS = {
   receivedReports: { email: "e2e-received-reports@example.com", name: "E2E Report Owner" },
   herdrMonitoring: { email: "e2e-herdr-monitoring@example.com", name: "E2E Herdr Monitor" },
   herdrRefresh: { email: "e2e-herdr-refresh@example.com", name: "E2E Herdr Refresh" },
+  herdrLinkRefresh: { email: "e2e-herdr-link-refresh@example.com", name: "E2E Herdr Link Refresh" },
   herdrDuplicateTargets: {
     email: "e2e-herdr-duplicate-targets@example.com",
     name: "E2E Herdr Duplicate Targets",

@@ -1,5 +1,6 @@
 import "server-only";
 import type { HerdrLinkInput, HerdrTargetQuery } from "@devws/contracts/herdr-monitoring";
+import { herdrTargetIdSeparator } from "@devws/contracts/herdr-target-values";
 import { Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
@@ -85,6 +86,10 @@ export async function listHerdrTargets(
         : session
           ? Prisma.sql`p.name || ' / ' || to_char(s."stoppedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`
           : Prisma.sql`p.name`;
+      const id = task ? Prisma.sql`t.id` : Prisma.sql`p.id`;
+      const reference = session
+        ? label
+        : Prisma.sql`${label} || ${herdrTargetIdSeparator} || ${id}::text`;
       const rows = await db.$queryRaw<TargetRow[]>`
       SELECT p.id AS "projectId", p.name AS "projectName",
         ${task ? Prisma.sql`t.id` : Prisma.sql`NULL::uuid`} AS "taskId",
@@ -96,7 +101,7 @@ export async function listHerdrTargets(
       ${task ? Prisma.sql`JOIN "Task" t ON t."workspaceId" = p."workspaceId" AND t."projectId" = p.id AND t."archivedAt" IS NULL` : Prisma.empty}
       ${session ? Prisma.sql`JOIN "CompletedTimerSession" s ON s."workspaceId" = p."workspaceId" AND s."projectId" = p.id` : Prisma.empty}
       WHERE p."workspaceId" = ${workspaceId}::uuid AND p."archivedAt" IS NULL
-          AND strpos(lower(${label}), lower(${query.search})) > 0
+          AND strpos(lower(${reference}), lower(${query.search})) > 0
       ORDER BY ${label}, p.id ${task ? Prisma.sql`, t.id` : Prisma.empty}
           ${session ? Prisma.sql`, s.id` : Prisma.empty}
       LIMIT ${limit + 1} OFFSET ${(query.page - 1) * limit}

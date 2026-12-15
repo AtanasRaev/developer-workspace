@@ -274,6 +274,64 @@ it("links each type, serializes duplicate attempts, and unlinks only the selecte
   expect(after.associations.every(({ agent }) => agent.streamId !== next.streamId)).toBe(true);
 });
 
+it.each(["project", "task"] as const)(
+  "finds a %s by its label, reference, or ID in the current workspace",
+  async (type) => {
+    const outsider = await createSignedInUser(db, "monitor-search-outsider@example.com");
+    const foreign = await db.workspace.findFirstOrThrow({ where: { ownerId: outsider.userId } });
+    const name = "Monthly customer billing reconciliation for the Western region";
+    const title = "Build";
+    const own = await project(workspaceId, name);
+    const duplicate = await project(workspaceId, name);
+    const other = await project(foreign.id, name);
+    const label = type === "task" ? `${name} / ${title}` : name;
+
+    async function makeTarget(project: { id: string; workspaceId: string }) {
+      if (type === "project") return { type, projectId: project.id };
+      const { id: taskId } = await db.task.create({
+        data: {
+          workspaceId: project.workspaceId,
+          projectId: project.id,
+          title,
+          type: "FEATURE",
+          creationKey: randomUUID(),
+        },
+      });
+      return { type, projectId: project.id, taskId };
+    }
+    const ownTarget = await makeTarget(own);
+    const duplicateTarget = await makeTarget(duplicate);
+    const foreignTarget = await makeTarget(other);
+    const ownId = ownTarget.taskId ?? ownTarget.projectId;
+    const foreignId = foreignTarget.taskId ?? foreignTarget.projectId;
+
+    async function search(search: string) {
+      const query = new URLSearchParams({ type, search });
+      const response = await targets(
+        browser("GET", undefined, cookie, `/targets?${query}`),
+        context(),
+      );
+      expect(response.status).toBe(200);
+      return (await response.json()).data.items;
+    }
+
+    const named = await search(label);
+    expect(named).toHaveLength(2);
+    expect(named).toEqual(
+      expect.arrayContaining([
+        { target: ownTarget, label },
+        { target: duplicateTarget, label },
+      ]),
+    );
+    for (const query of [`${label} · ID ${ownId}`, ownId.toUpperCase()]) {
+      expect(await search(query)).toEqual([{ target: ownTarget, label }]);
+    }
+    for (const query of [`${label} · ID ${foreignId}`, foreignId]) {
+      expect(await search(query)).toEqual([]);
+    }
+  },
+);
+
 it("checks current access on reads, options, writes and removal", async () => {
   const outsider = await createSignedInUser(db, "monitor-outsider@example.com");
   const foreign = await db.workspace.findFirstOrThrow({ where: { ownerId: outsider.userId } });

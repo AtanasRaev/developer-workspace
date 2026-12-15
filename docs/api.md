@@ -248,7 +248,7 @@ An exact retry reads the creation receipt with current workspace and task author
 Each route starts with `/api/v1/workspaces/{id}/herdr-monitoring`. Use a browser session with current Personal owner access. Write requests require the permitted Origin.
 
 - `GET` returns the server check time, device freshness, current stream observations, recent history, and saved links.
-- `GET /targets` lists active targets by `type`. Use `project`, `task`, or `workSession`. The optional `search` matches the target label. The optional `page` starts at 1. Each page contains up to 20 targets.
+- `GET /targets` lists active targets by `type`. Use `project`, `task`, or `workSession`. The optional `search` matches the target label. For a project or task, it also matches the displayed reference or the target ID. The optional `page` starts at 1. Each page contains up to 20 targets.
 - `POST /associations` accepts `agent` with `deviceId`, `streamId`, and `agentSessionId`. Send `target` with `type` and `projectId`. Add `taskId` for a task or `workSessionId` for a work session. HTTP 201 returns the new link ID. HTTP 409 indicates a duplicate link or a source or target that is no longer eligible.
 - `DELETE /associations/{associationId}` accepts `{}` and returns the removed link ID. A removed or inaccessible link returns HTTP 404. Archived targets give HTTP 409.
 

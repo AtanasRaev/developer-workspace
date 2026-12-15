@@ -86,6 +86,7 @@ test("monitors a private device and manages exact links with the keyboard", asyn
     await expect(links.locator("b")).toHaveCount(0);
 
     await agent.press("End");
+    await expect(save).toBeEnabled();
     await save.press("Enter");
     await expect(links.getByRole("listitem")).toHaveCount(2);
     await links.getByRole("button", { name: "Remove link" }).first().press("Enter");
@@ -234,7 +235,64 @@ test("refresh clears a renamed or archived target and keeps a target with the sa
   await expect(save).toBeDisabled();
 });
 
-test("uses distinct project and task IDs to select and remove links with duplicate labels", async ({
+test("refreshes target options after a save, removal, or rejected write", async ({
+  page,
+  playwright,
+}) => {
+  const { target, save, projects, createProject } = await openLinkPicker(
+    page,
+    playwright.request,
+    E2E_USERS.herdrLinkRefresh,
+  );
+  const linked = await createProject("Linked project");
+  await page.getByRole("button", { name: "Refresh observations" }).click();
+  await target.selectOption(linked.id);
+  const other = await createProject("Alpha");
+  const links = page.getByRole("list", { name: "Saved agent links" });
+  await save.click();
+  await expect(links.getByRole("listitem")).toHaveCount(1);
+  await expect(target.getByRole("option", { name: `Alpha · ID ${other.id}` })).toHaveCount(1);
+  await expect(target).toHaveValue(linked.id);
+
+  await target.selectOption(other.id);
+  const otherTab = await page.context().newPage();
+  await otherTab.goto(`${projects.replace("/api/v1/", "/app/")}/${other.id}`);
+  await otherTab.getByLabel("Project name").fill("Gamma");
+  await otherTab.getByRole("button", { name: "Save name" }).click();
+  await expect(otherTab.getByRole("heading", { level: 1 })).toHaveText("Gamma");
+  await expect(target).toHaveValue(other.id);
+  await expect(save).toBeEnabled();
+
+  await links.getByRole("button", { name: /^Remove link/ }).click();
+  await expect(links.getByRole("listitem")).toHaveCount(0);
+  const renamed = target.getByRole("option", { name: `Gamma · ID ${other.id}` });
+  await expect(renamed).toHaveCount(1);
+  await expect(target).toHaveValue("");
+  await expect(save).toBeDisabled();
+
+  await target.selectOption(other.id);
+  await otherTab.getByRole("button", { name: "Archive project" }).click();
+  await expect(otherTab.getByText("Archived", { exact: true })).toBeVisible();
+  const rejected = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/herdr-monitoring/associations") &&
+      response.request().method() === "POST",
+  );
+  await save.click();
+  expect((await rejected).status()).toBe(409);
+  await expect(
+    page.getByText("The server did not confirm the change.", { exact: false }),
+  ).toBeVisible();
+  await expect(
+    target.getByRole("option", { name: `Linked project · ID ${linked.id}` }),
+  ).toHaveCount(1);
+  await expect(renamed).toHaveCount(0);
+  await expect(target).toHaveValue("");
+  await expect(save).toBeDisabled();
+  await expect(links.getByRole("listitem")).toHaveCount(0);
+});
+
+test("shows distinct project and task references as the keyboard selection changes", async ({
   page,
   playwright,
 }) => {
@@ -243,8 +301,9 @@ test("uses distinct project and task IDs to select and remove links with duplica
     playwright.request,
     E2E_USERS.herdrDuplicateTargets,
   );
-  const first = await createProject("Alpha");
-  const second = await createProject("Alpha");
+  const projectName = "Monthly customer billing reconciliation for the Western region";
+  const first = await createProject(projectName);
+  const second = await createProject(projectName);
   const taskIds: string[] = [];
   for (let count = 0; count < 2; count++) {
     const response = await page.request.post(`${projects}/${first.id}/tasks`, {
@@ -257,17 +316,32 @@ test("uses distinct project and task IDs to select and remove links with duplica
   await page.getByRole("button", { name: "Refresh observations" }).click();
   const links = page.getByRole("list", { name: "Saved agent links" });
   async function saveTargets(ids: string[], label: string, type: string) {
-    for (const id of ids) {
-      const option = `${label} · ID ${id}`;
-      await target.selectOption({ label: option });
-      await save.click();
-      await expect(links.getByText(`${type} · ${option}`, { exact: true })).toBeVisible();
-    }
+    const [firstId, secondId] = [...ids].sort();
+    const firstReference = `${label} · ID ${firstId}`;
+    const secondReference = `${label} · ID ${secondId}`;
+    const firstText = page.getByText(firstReference, { exact: true }).and(page.locator("p"));
+    const secondText = page.getByText(secondReference, { exact: true }).and(page.locator("p"));
+    await expect(target.locator("option")).toHaveCount(3);
+    await target.press("ArrowDown");
+    await expect(target).toHaveValue(firstId!);
+    await expect(firstText).toBeVisible();
+    await expectNoHorizontalScroll(page);
+    await save.click();
+    await expect(links.getByText(`${type} · ${firstReference}`, { exact: true })).toBeVisible();
+    await expect(save).toBeEnabled();
+
+    await target.press("ArrowDown");
+    await expect(target).toHaveValue(secondId!);
+    await expect(secondText).toBeVisible();
+    await expect(firstText).toHaveCount(0);
+    await expectNoHorizontalScroll(page);
+    await save.click();
+    await expect(links.getByText(`${type} · ${secondReference}`, { exact: true })).toBeVisible();
   }
 
-  await saveTargets([first.id, second.id], "Alpha", "Project");
+  await saveTargets([first.id, second.id], projectName, "Project");
   await page.getByRole("combobox", { name: "Target type" }).selectOption("task");
-  await saveTargets(taskIds, "Alpha / Build", "Task");
+  await saveTargets(taskIds, `${projectName} / Build`, "Task");
   await expect(links.getByRole("listitem")).toHaveCount(4);
   await expectNoHorizontalScroll(page);
 

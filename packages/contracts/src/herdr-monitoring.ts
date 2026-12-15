@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { herdrTargetLabelMaxLength, herdrTargetSearchMaxLength } from "./herdr-target-values";
 import { HerdrId, herdrAgentStatuses, herdrAgentTypes } from "./herdr-values";
 
 export const HerdrAgentIdentity = z.strictObject({
@@ -33,12 +34,12 @@ export type HerdrLinkInput = z.infer<typeof HerdrLinkInput>;
 const TargetType = z.enum(["project", "task", "workSession"]);
 export const HerdrTargetQuery = z.strictObject({
   type: TargetType,
-  search: z.string().trim().max(100).default(""),
+  search: z.string().trim().max(herdrTargetSearchMaxLength).default(""),
   page: z.coerce.number().int().min(1).max(10_000).default(1),
 });
 export type HerdrTargetQuery = z.infer<typeof HerdrTargetQuery>;
 
-const TargetLabel = z.string().max(803);
+const TargetLabel = z.string().max(herdrTargetLabelMaxLength);
 export const HerdrTargetOptions = z.object({
   items: z.array(z.object({ target: HerdrTarget, label: TargetLabel })),
   hasMore: z.boolean(),
