@@ -95,7 +95,7 @@ async function setArchive(archivedAt: Date | null) {
 }
 
 async function makeDue(id: string) {
-  await db.$executeRaw`UPDATE "OutboxEvent" SET "availableAt" = clock_timestamp() WHERE "id" = ${id}::uuid`;
+  await db.$executeRaw`UPDATE "OutboxEvent" SET "availableAt" = now() - interval '1 minute' WHERE "id" = ${id}::uuid`;
 }
 
 beforeAll(async () => {

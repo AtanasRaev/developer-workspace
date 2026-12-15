@@ -1,6 +1,7 @@
 import "server-only";
-import type { PrismaClient } from "@/generated/prisma/client";
+import { Prisma, type PrismaClient } from "@/generated/prisma/client";
 import { getLogger, reduceLogArg } from "@/lib/logger";
+import { READINESS_SQL } from "@/lib/readiness-sql";
 
 /** Maximum time in milliseconds for the readiness query. */
 export const READINESS_TIMEOUT_MS = 2_000;
@@ -26,7 +27,7 @@ export async function checkReadiness(
   });
   try {
     const [session] = await Promise.race([
-      db.$queryRaw<{ utc: boolean }[]>`SELECT current_setting('TimeZone') = 'UTC' AS utc`,
+      db.$queryRaw<{ utc: boolean }[]>(Prisma.raw(READINESS_SQL)),
       timeout,
     ]);
     if (session?.utc !== true) throw new Error("The database session time zone must be UTC.");

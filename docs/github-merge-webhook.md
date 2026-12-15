@@ -301,7 +301,8 @@ SELECT pid, to_char(query_start AT TIME ZONE 'UTC',
   'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS query_started_at_utc
 FROM pg_stat_activity
 WHERE datname = 'devws_dev' AND usename = 'devws_app_runtime'
-  AND backend_type = 'client backend' AND state = 'idle' AND query = 'SELECT 1'
+  AND backend_type = 'client backend' AND state = 'idle'
+  AND query = $$SELECT current_setting('TimeZone') = 'UTC' AS utc$$
   AND query_start BETWEEN TIMESTAMPTZ '2026-12-08T17:31:36Z' AND statement_timestamp()
   AND query_start >= statement_timestamp() - interval '2 minutes'
 ORDER BY query_start DESC;

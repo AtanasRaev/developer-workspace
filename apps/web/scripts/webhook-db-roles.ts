@@ -3,6 +3,7 @@ import { pathToFileURL } from "node:url";
 import { Client } from "pg";
 import { assertConnectedToTestDatabase, databaseIdentity } from "../prisma/db-target-guard.ts";
 import { UTC_POSTGRES_OPTIONS, withUtcDatabaseUrl } from "../prisma/postgres-time-zone.ts";
+import { READINESS_SQL } from "../src/lib/readiness-sql.ts";
 
 const runtime = "devws_app_runtime";
 const owner = "devws_webhook_owner";
@@ -430,11 +431,11 @@ async function verifyRuntimeEvidence(db: Client, evidence: RuntimeEvidence) {
     `SELECT EXISTS (
       SELECT FROM pg_stat_activity
       WHERE datname = current_database() AND usename = $1 AND pid = $2
-        AND backend_type = 'client backend' AND state = 'idle' AND query = 'SELECT 1'
+        AND backend_type = 'client backend' AND state = 'idle' AND query = $4
         AND query_start = $3::timestamptz
         AND query_start BETWEEN statement_timestamp() - interval '2 minutes' AND statement_timestamp()
     ) AS safe`,
-    [runtime, evidence.pid, evidence.queryStartedAt],
+    [runtime, evidence.pid, evidence.queryStartedAt, READINESS_SQL],
   );
   if (!rows[0]?.safe) throw new RoleError("runtime_evidence_not_observed");
 }
