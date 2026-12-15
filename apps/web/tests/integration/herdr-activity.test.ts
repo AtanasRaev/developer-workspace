@@ -637,7 +637,7 @@ it("review 234 flags each truncated list and includes alerts for agents outside 
   const base = herdrBaseline(ids.slice(0, 256), reviewTime(0));
   base.observations = base.observations.map((item) => ({ ...item, status: "working" }));
   const overflow = herdrBaseline([ids[256]!]).observations[0]!;
-  const { id, submit, monitor } = await startReviewStream(base);
+  const { submit, monitor } = await startReviewStream(base);
   await submit(timedSignal(base, 1, 50), reviewTime(50));
   const working = timedReading(base, overflow, 2, "working", 100);
   await submit(working, working.sentAt);
@@ -893,6 +893,111 @@ it.each([true, false])(
     );
   },
 );
+
+it.each([
+  { replay: "unchanged", gapSentAt: 1_000, positions: [1] },
+  { replay: "omitted", gapSentAt: 1_000, positions: [] },
+  { replay: "unchanged", gapSentAt: 2_001, positions: [] },
+  { replay: "new ID", gapSentAt: 1_000, positions: [1] },
+] as const)(
+  "review 238 records boundary Working evidence ($replay, gap sent at $gapSentAt ms)",
+  async ({ replay, gapSentAt, positions }) => {
+    const { id, base, submit, monitor } = await startReviewStream(herdrBaseline([], reviewTime(0)));
+    const [agent] = herdrBaseline([randomUUID()]).observations;
+    await submit(timedSignal(base, 1, 1_000), reviewTime(1_000));
+    const working = timedReading(base, agent!, 2, "working", 2_000);
+    await submit(working, reviewTime(2_000));
+    await submit(timedSignal(base, 3, gapSentAt, "gap"), reviewTime(3_000));
+
+    const next = { ...herdrBaseline([], reviewTime(1_000)), gapBeforeBaseline: true };
+    await submit(next, reviewTime(4_000));
+    await submit(timedSignal(next, 1, 1_500), reviewTime(5_000));
+    if (replay !== "omitted") {
+      await submit(
+        {
+          ...timedSignal(next, 2, 2_000),
+          kind: "observations",
+          observations:
+            replay === "unchanged"
+              ? working.observations
+              : working.observations.map((observation) => ({
+                  ...observation,
+                  observationId: randomUUID(),
+                })),
+        },
+        reviewTime(6_000),
+      );
+    }
+
+    const blocked = timedReading(next, agent!, replay === "omitted" ? 2 : 3, "blocked", 3_000);
+    const receipt = await submit(blocked, reviewTime(7_000));
+    expect(await runtime.herdrCoverage.findFirstOrThrow({ where: { deviceId: id } })).toMatchObject(
+      {
+        startedAt: new Date(reviewTime(Math.max(2_000, gapSentAt))),
+      },
+    );
+    expect(receipt.attentionPositions).toEqual(positions);
+    expect((await monitor(reviewTime(7_000))).attention).toEqual(
+      positions.length ? [expect.objectContaining({ receiptId: receipt.id })] : [],
+    );
+  },
+);
+
+it.each([21, 41])("review 238 pages newer after the oldest of %i alerts clears", async (count) => {
+  const ids = Array.from({ length: count }, () => randomUUID());
+  const base = herdrBaseline(ids, reviewTime(0));
+  base.observations = base.observations.map((observation) => ({
+    ...observation,
+    status: "working",
+  }));
+  const { submit, monitor } = await startReviewStream(base);
+  await submit(timedSignal(base, 1, 1_000), reviewTime(1_000));
+  await submit(
+    {
+      ...timedSignal(base, 2, 2_000),
+      kind: "observations",
+      observations: base.observations.map((observation) => ({
+        ...observation,
+        status: "blocked",
+        observedAt: reviewTime(2_000),
+        observationId: randomUUID(),
+      })),
+    },
+    reviewTime(2_000),
+  );
+  function pageAt(ms: number, query?: { olderAlerts?: string; newerAlerts?: string }) {
+    return monitor(reviewTime(ms), undefined, HerdrMonitoringQuery.parse(query ?? {}));
+  }
+  const first = await pageAt(2_000);
+  const previous =
+    count === 21 ? first : await pageAt(2_000, { olderAlerts: first.olderAlertCursor! });
+  expect(previous.attention.map(({ agentSessionId }) => agentSessionId)).toEqual(
+    ids.slice(1, 21).reverse(),
+  );
+  const oldest = { olderAlerts: previous.olderAlertCursor! };
+  const last = await pageAt(2_000, oldest);
+  expect(last.attention).toMatchObject([{ agentSessionId: ids[0] }]);
+
+  await submit(timedReading(base, base.observations[0]!, 3, "idle", 3_000), reviewTime(3_000));
+  const empty = await pageAt(3_000, oldest);
+  expect(empty).toMatchObject({ attention: [], attentionTruncated: false, olderAlertCursor: null });
+  const returnCursor = count === 21 ? last.newerAlertCursor : empty.newerAlertCursor;
+  expect(returnCursor).not.toBeNull();
+  const returned = await pageAt(3_000, { newerAlerts: returnCursor! });
+  expect(returned).toMatchObject({
+    attention: previous.attention,
+    attentionTruncated: false,
+    olderAlertCursor: null,
+  });
+  if (count === 41) {
+    expect(await pageAt(3_000, { newerAlerts: returned.newerAlertCursor! })).toMatchObject({
+      attention: first.attention,
+      attentionTruncated: true,
+      olderAlertCursor: expect.any(String),
+      newerAlertCursor: null,
+    });
+  }
+});
 
 it("review 236 reaches the oldest alert when a newer alert clears between pages", async () => {
   const { base, submit, monitor } = await startReviewStream(herdrBaseline([], reviewTime(0)));

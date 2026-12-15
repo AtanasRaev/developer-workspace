@@ -436,6 +436,82 @@ test("finds one target when a displayed reference is copied and pasted", async (
   }
 });
 
+for (const [count, owner] of [
+  [21, E2E_USERS.herdrAlertsOnePage],
+  [41, E2E_USERS.herdrAlertsTwoPages],
+] as const) {
+  test(`returns to the correct page after the oldest of ${count} alerts clears`, async ({
+    page,
+    playwright,
+  }) => {
+    await signUp(page, owner);
+    const path = (await page.getByRole("link", { name: "Herdr monitoring" }).getAttribute("href"))!;
+    const origin = new URL(page.url()).origin;
+    const enrolled = await page.request.post(
+      path.replace("/app/", "/api/v1/").replace("/herdr-monitoring", "/herdr-devices"),
+      { headers: { origin }, data: { enroll: true } },
+    );
+    expect(enrolled.status()).toBe(201);
+    const { credential } = (await enrolled.json()).data as { credential: string };
+    const connector = await playwright.request.newContext({
+      baseURL: origin,
+      extraHTTPHeaders: { authorization: `Bearer ${credential}` },
+    });
+    const ids = Array.from({ length: count }, () => randomUUID());
+    const base = herdrBaseline(ids);
+    base.observations = base.observations.map((observation) => ({
+      ...observation,
+      status: "working",
+    }));
+    try {
+      async function send(data: unknown) {
+        expect((await connector.post("/api/v1/herdr/intake", { data })).status()).toBe(204);
+      }
+      await send(base);
+      await send(herdrSignal(base, 1));
+      const blocked = herdrSignal(base, 2);
+      await send({
+        ...blocked,
+        kind: "observations",
+        observations: base.observations.map((observation) => ({
+          ...observation,
+          status: "blocked",
+          observedAt: blocked.sentAt,
+          observationId: randomUUID(),
+        })),
+      });
+
+      await page.goto(path);
+      const alerts = page.getByRole("list", { name: "Herdr notifications" }).getByRole("listitem");
+      const older = page.getByRole("link", { name: "Older alerts" });
+      const newer = page.getByRole("link", { name: "Newer alerts" });
+      await older.press("Enter");
+      if (count === 21) {
+        await expect(alerts).toHaveCount(1);
+        await expect(alerts.first()).toContainText(ids[0]!.slice(0, 8));
+      } else {
+        await expect(alerts.first()).toContainText(ids[20]!.slice(0, 8));
+      }
+      await send(
+        herdrObservation(base, base.observations[0]!, 3, "idle", new Date().toISOString()),
+      );
+      if (count === 41) {
+        await older.press("Enter");
+        await expect(alerts).toHaveCount(0);
+      }
+      await newer.press("Enter");
+      await expect(alerts).toHaveCount(20);
+      await expect(alerts.first()).toContainText(ids[20]!.slice(0, 8));
+      await expect(alerts.last()).toContainText(ids[1]!.slice(0, 8));
+      await expect(older).toHaveCount(0);
+      await expect(page.getByText("More attention alerts are available.")).toHaveCount(0);
+      await expectNoHorizontalScroll(page);
+    } finally {
+      await connector.dispose();
+    }
+  });
+}
+
 test("shows both limits and links an alerting agent outside the agent list", async ({
   page,
   playwright,

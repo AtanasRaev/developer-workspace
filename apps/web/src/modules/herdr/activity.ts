@@ -4,7 +4,7 @@ import {
   type HerdrAlertCursor,
   type HerdrMonitoring,
 } from "@devws/contracts/herdr-monitoring";
-import { herdrAgentTypes } from "@devws/contracts/herdr-values";
+import { HERDR_MAX_BATCH, herdrAgentTypes } from "@devws/contracts/herdr-values";
 import { Prisma } from "@/generated/prisma/client";
 import type { listAssociations } from "./associations";
 
@@ -23,6 +23,7 @@ const receiptClockSkewMs = 5_000;
 const windowMs = 3_600_000;
 const receiptLimit = 256;
 const attentionLimit = 20;
+const lastAgentId = "ffffffff-ffff-4fff-bfff-ffffffffffff";
 
 type ActivityRow = {
   id: string;
@@ -193,21 +194,22 @@ async function listHerdrAttention(
   const oldest = new Date(checkedAt.getTime() - freshnessMs);
   // A marker can be observed up to five seconds after receipt.
   const oldestReceipt = new Date(oldest.getTime() - receiptClockSkewMs);
-  const [, , receiptTime, sequence, position, agentId] = paging?.cursor ?? [];
-  const direction = paging?.newer ? Prisma.sql`ASC` : Prisma.sql`DESC`;
-  const comparison = paging?.newer ? Prisma.sql`>` : Prisma.sql`<`;
-  const boundary = receiptTime
-    ? Prisma.sql`AND ("attentionReceivedAt", "attentionSequence", "attentionPosition", "agentSessionId")
+  function readAlerts(newer: boolean, limit: number, cursor?: HerdrAlertCursor) {
+    const [, , receiptTime, sequence, position, agentId] = cursor ?? [];
+    const direction = newer ? Prisma.sql`ASC` : Prisma.sql`DESC`;
+    const comparison = newer ? Prisma.sql`>` : Prisma.sql`<`;
+    const boundary = receiptTime
+      ? Prisma.sql`AND ("attentionReceivedAt", "attentionSequence", "attentionPosition", "agentSessionId")
           ${comparison} (${new Date(receiptTime)}, ${sequence}::integer, ${position}::integer, ${agentId})`
-    : Prisma.empty;
-  const rows = await db.$queryRaw<
-    (Omit<Attention, "observedAt"> & {
-      observedAt: Date;
-      attentionReceivedAt: Date;
-      attentionSequence: number;
-      attentionPosition: number;
-    })[]
-  >`
+      : Prisma.empty;
+    return db.$queryRaw<
+      (Omit<Attention, "observedAt"> & {
+        observedAt: Date;
+        attentionReceivedAt: Date;
+        attentionSequence: number;
+        attentionPosition: number;
+      })[]
+    >`
     SELECT a."attentionReceiptId" AS "receiptId", a."agentSessionId", a."agentType",
         a."attentionAt" AS "observedAt", a."attentionReceivedAt", a."attentionSequence", a."attentionPosition"
     FROM "HerdrCoverage" c
@@ -222,33 +224,59 @@ async function listHerdrAttention(
           ${boundary}
       ORDER BY "attentionReceivedAt" ${direction}, "attentionSequence" ${direction},
           "attentionPosition" ${direction}, "agentSessionId" ${direction}
-      LIMIT ${attentionLimit + 1}
+      LIMIT ${limit}
     ) a
     WHERE c."workspaceId" = ${workspaceId}::uuid AND c."deviceId" = ${deviceId}::uuid
         AND c."streamId" = ${streamId}::uuid AND c."heartbeatReceivedAt" > ${oldest}
     ORDER BY a."attentionReceivedAt" ${direction}, a."attentionSequence" ${direction},
         a."attentionPosition" ${direction}, a."agentSessionId" ${direction}
-  `;
+    `;
+  }
+  const rows = await readAlerts(paging?.newer ?? false, attentionLimit + 1, paging?.cursor);
   if (paging?.newer && rows.length < attentionLimit) {
     return listHerdrAttention(db, workspaceId, deviceId, streamId, checkedAt);
   }
   const page = rows.slice(0, attentionLimit);
   if (paging?.newer) page.reverse();
   const hasMore = rows.length > attentionLimit;
-  const cursorFor = (row: (typeof rows)[number] | undefined) =>
-    row
-      ? [
-          deviceId,
-          streamId,
-          row.attentionReceivedAt.toISOString(),
-          row.attentionSequence,
-          row.attentionPosition,
-          row.agentSessionId,
-        ].join("~")
-      : null;
-  const olderAlertCursor = paging?.newer || hasMore ? cursorFor(page.at(-1)) : null;
-  const newerAlertCursor =
-    paging && (!paging.newer || hasMore) ? (cursorFor(page[0]) ?? paging.cursor.join("~")) : null;
+  const cursorFor = (row: (typeof rows)[number]): HerdrAlertCursor => [
+    deviceId,
+    streamId,
+    row.attentionReceivedAt.toISOString(),
+    row.attentionSequence,
+    row.attentionPosition,
+    row.agentSessionId,
+  ];
+  const last = page.at(-1);
+  const olderCursor = last && cursorFor(last);
+  const hasOlder = paging?.newer
+    ? olderCursor !== undefined && (await readAlerts(false, 1, olderCursor)).length > 0
+    : hasMore;
+  const olderAlertCursor = hasOlder && olderCursor ? olderCursor.join("~") : null;
+  let newerAlertCursor = null;
+  if (paging && (!paging.newer || hasMore)) {
+    if (page[0]) {
+      newerAlertCursor = cursorFor(page[0]).join("~");
+    } else {
+      const [, , time, sequence, position] = paging.cursor;
+      // Start after the preceding position so the return page includes a live boundary alert.
+      // Each position in a receipt can identify at most one alert.
+      const returnKey: HerdrAlertCursor =
+        position > 1
+          ? [deviceId, streamId, time, sequence, position - 1, lastAgentId]
+          : sequence > 1
+            ? [deviceId, streamId, time, sequence - 1, HERDR_MAX_BATCH, lastAgentId]
+            : [
+                deviceId,
+                streamId,
+                new Date(Math.max(Date.parse(time) - 1, oldestReceipt.getTime())).toISOString(),
+                2_147_483_647,
+                HERDR_MAX_BATCH,
+                lastAgentId,
+              ];
+      newerAlertCursor = returnKey.join("~");
+    }
+  }
   return {
     attention: page.map(({ receiptId, agentSessionId, agentType, observedAt }) => ({
       receiptId,
