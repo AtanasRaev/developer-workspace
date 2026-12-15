@@ -10,6 +10,7 @@ type Totals = Device["activity"]["byAgentType"][number];
 type Attention = Device["attention"][number];
 
 const freshnessMs = 90_000;
+const receiptClockSkewMs = 5_000;
 const windowMs = 3_600_000;
 const receiptLimit = 256;
 const attentionLimit = 20;
@@ -54,7 +55,7 @@ function sumByAgentType(sessions: Iterable<Totals>) {
 
 export function summarizeHerdrActivity(
   ordered: ActivityRow[],
-  windowStart: Date,
+  windowStart: Date | null,
   checkedAt: Date,
   liveStreamId: string | null,
 ) {
@@ -67,6 +68,8 @@ export function summarizeHerdrActivity(
   const latestObservedAt = new Map<string, number>();
   const previous = new Map<string, Sample>();
   const attention = new Map<string, Attention>();
+  const startOfWindow = windowStart?.getTime();
+  const checked = checkedAt.getTime();
   let streamId: string | undefined;
   let heartbeat: number | undefined;
   let freshSince: number | undefined;
@@ -101,46 +104,55 @@ export function summarizeHerdrActivity(
       const { agentSessionId, status, agentType } = reading;
       const at = Date.parse(reading.observedAt);
       const marked = markedPositions.has(index + 1);
-      const prior = previous.get(agentSessionId);
       const latest = latestObservedAt.get(agentSessionId);
       // Match mark_herdr_attention. A known state must advance the time
       // for this agent. Unknown can also clear the state at the same time.
       const inOrder =
         latest === undefined || at > latest || (status === "unknown" && at === latest);
       if (inOrder) latestObservedAt.set(agentSessionId, at);
-      const key = `${row.streamId}:${agentSessionId}:${agentType}`;
-      if (at >= windowStart.getTime() && at <= checkedAt.getTime()) {
-        const total = sessions.get(key) ?? {
-          agentType,
-          sessions: 1,
-          observations: 0,
-          attentionEvents: 0,
-          observedMilliseconds: { idle: 0, working: 0, blocked: 0, done: 0 },
-        };
-        total.observations += 1;
-        if (marked) total.attentionEvents += 1;
-        if (
-          inOrder &&
-          prior &&
-          prior.status !== "unknown" &&
-          prior.agentType === agentType &&
-          freshSince !== undefined &&
-          heartbeat !== undefined
-        ) {
-          const start = Math.max(prior.at, freshSince, windowStart.getTime());
-          const end = Math.min(at, prior.at + freshnessMs, heartbeat + freshnessMs);
-          total.observedMilliseconds[prior.status] += Math.max(0, end - start);
+      if (startOfWindow !== undefined) {
+        const prior = previous.get(agentSessionId);
+        if (at >= startOfWindow && at <= checked) {
+          const key = `${row.streamId}:${agentSessionId}:${agentType}`;
+          const total = sessions.get(key) ?? {
+            agentType,
+            sessions: 1,
+            observations: 0,
+            attentionEvents: 0,
+            observedMilliseconds: { idle: 0, working: 0, blocked: 0, done: 0 },
+          };
+          total.observations += 1;
+          if (marked) total.attentionEvents += 1;
+          if (
+            inOrder &&
+            prior &&
+            prior.status !== "unknown" &&
+            prior.agentType === agentType &&
+            freshSince !== undefined &&
+            heartbeat !== undefined
+          ) {
+            const start = Math.max(prior.at, freshSince, startOfWindow);
+            const end = Math.min(at, prior.at + freshnessMs, heartbeat + freshnessMs);
+            total.observedMilliseconds[prior.status] += Math.max(0, end - start);
+          }
+          sessions.set(key, total);
         }
-        sessions.set(key, total);
-      }
-      if (inOrder && (heartbeat !== undefined || row.kind === "baseline")) {
-        previous.set(agentSessionId, { at, status, agentType });
-      } else {
-        previous.delete(agentSessionId);
+        // A known repeat at the same time leaves a covered reading open.
+        const covered = heartbeat !== undefined || row.kind === "baseline";
+        const repeat =
+          !inOrder &&
+          at === latest &&
+          prior?.at === at &&
+          prior.status === status &&
+          prior.agentType === agentType;
+        if (covered && inOrder) {
+          previous.set(agentSessionId, { at, status, agentType });
+        } else if (!covered || !repeat) {
+          previous.delete(agentSessionId);
+        }
       }
 
-      // An older reading breaks a duration pair. The alert stays active.
-      if (!inOrder) continue;
+      if (!inOrder || row.streamId !== liveStreamId) continue;
       if (status !== "blocked" || attention.get(agentSessionId)?.agentType !== agentType) {
         attention.delete(agentSessionId);
       }
@@ -158,18 +170,42 @@ export function summarizeHerdrActivity(
   return {
     sessions,
     attention:
-      streamId === liveStreamId &&
-      heartbeat !== undefined &&
-      checkedAt.getTime() < heartbeat + freshnessMs
+      streamId === liveStreamId && heartbeat !== undefined && checked < heartbeat + freshnessMs
         ? [...attention.values()]
             .filter(({ observedAt }) => {
               const at = Date.parse(observedAt);
-              return at <= checkedAt.getTime() && at > checkedAt.getTime() - freshnessMs;
+              return at <= checked && at > checked - freshnessMs;
             })
             .reverse()
             .slice(0, attentionLimit)
         : [],
   };
+}
+
+async function listHerdrAttention(
+  db: Prisma.TransactionClient,
+  workspaceId: string,
+  deviceId: string,
+  streamId: string,
+  checkedAt: Date,
+) {
+  // A marked reading may be up to five seconds ahead of its receipt. Its
+  // preceding heartbeat can be up to 90 seconds before that receipt.
+  const coverageStart = new Date(checkedAt.getTime() - 2 * freshnessMs - receiptClockSkewMs);
+  const rows = await db.$queryRaw<ActivityRow[]>`
+    SELECT s.id, s."streamId", s.kind, s."receivedAt", s.observations, s."attentionPositions"
+    FROM "HerdrSubmission" s
+    WHERE s."workspaceId" = ${workspaceId}::uuid AND s."deviceId" = ${deviceId}::uuid
+        AND s."streamId" = ${streamId}::uuid
+        AND s."receivedAt" >= ${coverageStart} AND s."receivedAt" <= ${checkedAt}
+        AND EXISTS (
+          SELECT FROM "HerdrSubmission" b
+          WHERE b."workspaceId" = ${workspaceId}::uuid AND b."deviceId" = ${deviceId}::uuid
+              AND b."streamId" = ${streamId}::uuid AND b.sequence = 0 AND b.kind = 'baseline'
+        )
+    ORDER BY s.sequence
+  `;
+  return summarizeHerdrActivity(rows, null, checkedAt, streamId).attention;
 }
 
 export async function listRecentHerdrActivity(
@@ -201,11 +237,11 @@ export async function listRecentHerdrActivity(
         AND b.sequence = 0 AND b.kind = 'baseline'
     ORDER BY b."sentAt", r.sequence
   `;
-  const { sessions, attention } = summarizeHerdrActivity(
+  const { sessions } = summarizeHerdrActivity(
     rows.filter(({ baselineAt }) => baselineAt !== null),
     windowStart,
     checkedAt,
-    liveStreamId,
+    null,
   );
 
   const projectSessions = new Map<string, { label: string; sessions: Set<Totals> }>();
@@ -234,6 +270,8 @@ export async function listRecentHerdrActivity(
         byAgentType: sumByAgentType(project.sessions),
       })),
     },
-    attention,
+    attention: liveStreamId
+      ? await listHerdrAttention(db, workspaceId, deviceId, liveStreamId, checkedAt)
+      : [],
   };
 }

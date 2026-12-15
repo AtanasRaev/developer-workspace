@@ -118,20 +118,23 @@ it("stops a duration at heartbeat expiry when the next observation is ahead of r
   expect([...sessions.values()][0]?.observedMilliseconds.working).toBe(81_000);
 });
 
-it("clears the baseline state when Unknown arrives before the first heartbeat", () => {
-  const { sessions } = summarizeHerdrActivity(
-    [
-      row("baseline", 0, "working"),
-      row("observations", 1, "unknown"),
-      row("heartbeat", 5),
-      row("observations", 10, "idle"),
-    ],
-    at(0),
-    at(10),
-    firstStream,
-  );
-  expect([...sessions.values()][0]?.observedMilliseconds.working).toBe(0);
-});
+it.each(["unknown", "working"] as const)(
+  "clears the baseline state when %s arrives before the first heartbeat",
+  (status) => {
+    const { sessions } = summarizeHerdrActivity(
+      [
+        row("baseline", 0, "working"),
+        row("observations", 1, status, status === "working" ? 0 : 1),
+        row("heartbeat", 5),
+        row("observations", 10, "idle"),
+      ],
+      at(0),
+      at(10),
+      firstStream,
+    );
+    expect([...sessions.values()][0]?.observedMilliseconds.working).toBe(0);
+  },
+);
 
 it("clears state on tied Unknown and ignores Working replayed at that time", () => {
   const { sessions } = summarizeHerdrActivity(
