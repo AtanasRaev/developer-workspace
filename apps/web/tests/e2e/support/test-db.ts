@@ -319,7 +319,7 @@ export function seedReceivedReports(projectId: string): Promise<void> {
   });
 }
 
-export function seedInvoiceProject(projectId: string): Promise<void> {
+export function seedInvoiceProject(projectId: string, workDate: string): Promise<void> {
   return withTestDatabase(async (client) => {
     const { rows } = await client.query<{ workspaceId: string }>(
       `INSERT INTO "ProjectRate" ("id", "workspaceId", "projectId", "revision", "amount", "currency", "effectiveAt")
@@ -327,12 +327,12 @@ export function seedInvoiceProject(projectId: string): Promise<void> {
        FROM "Project" project JOIN "Workspace" workspace ON workspace.id = project."workspaceId"
        JOIN "User" owner ON owner.id = workspace."ownerId"
        CROSS JOIN (VALUES
-         (1, 9.0001, '2024-12-30T00:00:00Z'::timestamptz),
-         (2, 18.1234, '2024-12-30T00:00:02Z'::timestamptz)
+         (1, 9.0001, $3::timestamptz),
+         (2, 18.1234, $3::timestamptz + interval '2 seconds')
        ) AS rate(revision, amount, "effectiveAt")
        WHERE project.id = $1 AND workspace.type = 'TEAM' AND owner.email = $2
        RETURNING "workspaceId"`,
-      [projectId, E2E_USERS.invoiceOwner.email],
+      [projectId, E2E_USERS.invoiceOwner.email, `${workDate}T00:00:00Z`],
     );
     if (!rows[0]) throw new Error("Missing synthetic invoice project.");
     const { rowCount } = await client.query(

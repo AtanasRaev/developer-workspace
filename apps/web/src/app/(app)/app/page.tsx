@@ -72,6 +72,12 @@ export default async function OverviewPage() {
                       >
                         Time overview
                       </a>
+                      <a
+                        href={`/app/workspaces/${workspace.id}/development-cost-report`}
+                        className={buttonVariants({ variant: "outline" })}
+                      >
+                        Development cost report
+                      </a>
                     </nav>
                     <MonthlyDashboard dashboard={dashboard} />
                   </>
@@ -101,6 +107,14 @@ export default async function OverviewPage() {
                         className={buttonVariants({ variant: "outline" })}
                       >
                         Time summary
+                      </a>
+                    ) : null}
+                    {workspace.role === "OWNER" ? (
+                      <a
+                        href={`/app/workspaces/${workspace.id}/development-cost-report`}
+                        className={buttonVariants({ variant: "outline" })}
+                      >
+                        Development cost report
                       </a>
                     ) : null}
                     {workspace.role === "OWNER" ? (

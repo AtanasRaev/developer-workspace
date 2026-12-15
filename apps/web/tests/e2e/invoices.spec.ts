@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { extractText } from "unpdf";
 import { expect, expectNoHorizontalScroll, signUp, test } from "./support/fixtures";
 import { E2E_USERS } from "./support/env";
@@ -6,7 +7,7 @@ import { seedInvoiceEntries, seedInvoiceProject } from "./support/test-db";
 
 test.use({ viewport: { width: 320, height: 640 } });
 
-test("the owner selects time, prints a draft, and finalizes an invoice", async ({
+test("the owner prepares billing from saved time and reconciles the report", async ({
   page,
   browser,
   baseURL,
@@ -34,7 +35,7 @@ test("the owner selects time, prints a draft, and finalizes an invoice", async (
     const workspaceApi = `/api/v1/workspaces/${workspaceId}`;
     const clientName = "Colliding invoice client";
     const projectName = "Colliding invoice project";
-    async function createProject() {
+    async function createProject(assignClient = true) {
       const clientRes = await page.request.post(`${workspaceApi}/clients`, {
         headers,
         data: { name: clientName },
@@ -48,24 +49,68 @@ test("the owner selects time, prints a draft, and finalizes an invoice", async (
       expect(projectRes.status()).toBe(201);
       const { id: projectId } = (await projectRes.json()).data;
       const api = `${workspaceApi}/projects/${projectId}`;
-      const setClient = await page.request.patch(api, { headers, data: { revision: 0, clientId } });
-      expect(setClient.status()).toBe(200);
+      if (assignClient) {
+        const setClient = await page.request.patch(api, {
+          headers,
+          data: { revision: 0, clientId },
+        });
+        expect(setClient.status()).toBe(200);
+      }
       return { clientId, projectId, api, path: api.replace(/^\/api\/v1/, "/app") };
     }
-    const project = await createProject();
+    const project = await createProject(false);
     const collision = await createProject();
-    await seedInvoiceProject(project.projectId);
+    const workDate = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+    await seedInvoiceProject(project.projectId, workDate);
+    await page.goto(project.path);
+    const clientPicker = page.getByLabel("Client", { exact: true });
+    await clientPicker.selectOption(project.clientId);
+    const [clientSave] = await Promise.all([
+      page.waitForResponse(
+        (response) =>
+          response.url().endsWith(project.api) && response.request().method() === "PATCH",
+      ),
+      page.getByRole("button", { name: "Save client" }).click(),
+    ]);
+    expect(clientSave.status()).toBe(200);
+    await page.reload();
+    await expect(clientPicker).toHaveValue(project.clientId);
+    await page.getByLabel("Budget amount").fill("1.00");
+    await page.getByLabel("Budget currency").selectOption("EUR");
+    await page.getByRole("button", { name: "Save budget" }).click();
+    await expect(page.getByRole("button", { name: "Clear budget" })).toBeVisible();
     const entry = await page.request.post(`${project.api}/time-entries`, {
       headers,
       data: {
         creationKey: randomUUID(),
         billable: true,
-        startsAt: "2024-12-30T00:00:01Z",
-        endsAt: "2024-12-30T00:00:03Z",
+        startsAt: `${workDate}T00:00:01Z`,
+        endsAt: `${workDate}T00:00:05Z`,
       },
     });
     expect(entry.status()).toBe(201);
     const { id: sourceId } = (await entry.json()).data;
+
+    await page.goto(`/app/workspaces/${workspaceId}/time`);
+    await page.getByLabel("Start date (UTC)").fill(workDate);
+    await page.getByLabel("End date (UTC)").fill(workDate);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByRole("button", { name: "Download CSV" }).click(),
+    ]);
+    expect(await readFile(await download.path(), "utf8")).toContain(
+      `"${projectName}",${workDate},4,true`,
+    );
+
+    const collisionEntry = await page.request.post(`${collision.api}/time-entries`, {
+      headers,
+      data: {
+        creationKey: randomUUID(),
+        startsAt: `${workDate}T00:01:00Z`,
+        endsAt: `${workDate}T00:01:01Z`,
+      },
+    });
+    expect(collisionEntry.status()).toBe(201);
 
     await page.goto(`${collision.path}/invoices/new`);
     await expect(page.getByText(collision.clientId, { exact: false })).toBeVisible();
@@ -94,13 +139,13 @@ test("the owner selects time, prints a draft, and finalizes an invoice", async (
     await page.emulateMedia({ media: "print" });
     await expect(page.getByRole("button", { name: "Print invoice" })).toBeHidden();
     await expect(page.getByRole("heading", { name: "Draft invoice" })).toBeVisible();
-    await expect(page.getByRole("row", { name: "Total 0.01 EUR" })).toBeVisible();
+    await expect(page.getByRole("row", { name: "Total 0.02 EUR" })).toBeVisible();
     await expect(page.getByRole("columnheader", { name: "Amount (EUR)" })).toBeVisible();
     await expect(page.getByRole("listitem").filter({ hasText: "9.0001" })).toHaveText(
       /9\.0001\s*1 s · 0\.00 EUR/,
     );
     await expect(page.getByRole("listitem").filter({ hasText: "18.1234" })).toHaveText(
-      /18\.1234\s*1 s · 0\.01 EUR/,
+      /18\.1234\s*3 s · 0\.02 EUR/,
     );
     await page.emulateMedia({ media: "screen" });
     const printPath = new URL(page.url()).pathname;
@@ -121,7 +166,7 @@ test("the owner selects time, prints a draft, and finalizes an invoice", async (
         const response = await context.request.get(path);
         expect(response.status()).toBe(apiStatus);
         const body = await response.text();
-        expect(body).not.toMatch(/sourceEntryId|clientName|finalizedAt|0\.01/);
+        expect(body).not.toMatch(/sourceEntryId|clientName|finalizedAt|0\.02/);
       }
       for (const path of [
         `${project.path}/invoices`,
@@ -150,7 +195,7 @@ test("the owner selects time, prints a draft, and finalizes an invoice", async (
             sourceId,
             "sourceEntryId",
             "finalizedAt",
-            "0.01 EUR",
+            "0.02 EUR",
           ]) {
             expect(body).not.toContain(value);
           }
@@ -182,15 +227,74 @@ test("the owner selects time, prints a draft, and finalizes an invoice", async (
     await amount.fill("0.01");
     await date.fill("2024-02-29");
     await payments.getByRole("button", { name: "Record payment" }).click();
-    await expect(payments.getByText("Paid", { exact: true })).toBeVisible();
-    await expect(amount).toHaveCount(0);
+    await expect(payments.getByText("Partially paid", { exact: true })).toBeVisible();
+
+    const reportTab = await page.context().newPage();
+    await reportTab.goto("/app");
+    const reportLink = reportTab.getByRole("link", { name: "Development cost report" }).last();
+    await expect(reportLink).toHaveAttribute(
+      "href",
+      `/app/workspaces/${workspaceId}/development-cost-report`,
+    );
+    await reportLink.click();
+    await reportTab.getByLabel("Start date (UTC)").fill(workDate);
+    await reportTab.getByRole("button", { name: "Show report" }).click();
+    await expect(reportTab.getByRole("heading", { name: projectName, exact: true })).toHaveCount(2);
+    await expect(reportTab.getByText(`Project ID ${collision.projectId}`)).toBeVisible();
+    const projectRow = reportTab.getByRole("listitem").filter({
+      has: reportTab.getByText(`Project ID ${project.projectId}`),
+    });
+    await expect(projectRow.getByText("Total tracked time")).toHaveCount(1);
+    await expect(reportTab.getByText("Period usage against the current budget")).toBeVisible();
+    await expect(reportTab.getByText("2.00% of 1.00 EUR")).toBeVisible();
+    await expect(reportTab.getByText("0.01 EUR", { exact: true })).toHaveCount(2);
+    await expectNoHorizontalScroll(reportTab);
+
+    const query = new URL(reportTab.url()).search;
+    const reportPath = `/app/workspaces/${workspaceId}/development-cost-report${query}`;
+    const reportApi = `${workspaceApi}/development-cost-report${query}`;
+    for (const [context, apiStatus] of [
+      [anonymous, 401],
+      [teammate, 403],
+      [outside, 404],
+    ] as const) {
+      const rawApi = await context.request.get(reportApi);
+      expect(rawApi.status()).toBe(apiStatus);
+      expect(rawApi.headers()["cache-control"]).toBe("no-store");
+      expect(await rawApi.text()).not.toMatch(/projectName|budget|netPaid|outstanding/);
+      const overview = await context.request.get("/app", { maxRedirects: 0 });
+      expect(await overview.text()).not.toContain(
+        `/app/workspaces/${workspaceId}/development-cost-report`,
+      );
+      for (const rsc of [false, true]) {
+        const response = await context.request.get(reportPath, {
+          headers: rsc ? { RSC: "1" } : {},
+          maxRedirects: apiStatus === 401 ? 0 : undefined,
+        });
+        expect(apiStatus === 401 ? [307] : [404, 200]).toContain(response.status());
+        const body = await response.text();
+        if (apiStatus !== 401) {
+          expect(response.headers()["content-type"]).toContain(
+            rsc ? "text/x-component" : "text/html",
+          );
+          expect(body).toMatch(/NEXT_HTTP_ERROR_FALLBACK;404|This page does not exist/);
+        }
+        expect(body).not.toContain(projectName);
+        expect(body).not.toContain(project.projectId);
+        expect(body).not.toMatch(/0\.01 EUR|0\.02 EUR|2\.00%|Net paid on selected invoices/);
+      }
+    }
     await payments.getByRole("button", { name: "Reverse payment" }).click();
     await payments.getByRole("button", { name: "Confirm reversal" }).click();
     await expect(payments.getByText("Unpaid", { exact: true })).toBeVisible();
     await expect(payments.getByText("Reversed", { exact: true })).toBeVisible();
     await expect(payments.getByText("Reversal −0.01 EUR")).toBeVisible();
     await expect(payments.locator("time[datetime*='T']")).toHaveCount(2);
-    await amount.fill("0.01");
+    await reportTab.reload();
+    await expect(reportTab.getByText("0.00 EUR", { exact: true })).toBeVisible();
+    await expect(reportTab.getByText("0.02 EUR", { exact: true })).toHaveCount(3);
+    await reportTab.close();
+    await amount.fill("0.02");
     await payments.getByRole("button", { name: "Record payment" }).click();
     await expect(payments.getByText("Paid", { exact: true })).toBeVisible();
     await expectNoHorizontalScroll(page);
@@ -241,7 +345,7 @@ test("the owner selects time, prints a draft, and finalizes an invoice", async (
 
     await page.getByRole("link", { name: "Print view" }).press("Enter");
     await expect(page.getByRole("heading", { name: "Invoice #1" })).toBeVisible();
-    await expect(page.getByRole("row", { name: "Total 0.01 EUR" })).toBeVisible();
+    await expect(page.getByRole("row", { name: "Total 0.02 EUR" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Payment history" })).toHaveCount(0);
 
     const largeDraft = await page.request.post(`${project.api}/invoices`, {

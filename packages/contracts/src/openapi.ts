@@ -1,3 +1,4 @@
+import { DevelopmentCostReport } from "./development-cost-report";
 import { z } from "zod";
 import {
   CompletedSessionAssociationParams,
@@ -91,7 +92,7 @@ import {
   TerminalTokenWriteInput,
 } from "./terminal";
 import { TimeSummary, TimeSummaryQuery } from "./time-summary";
-import { TimesheetCsvQuery } from "./timesheet-csv";
+import { SavedEntryDateRange, TimesheetCsvQuery } from "./timesheet-csv";
 import { TeamTimerSnapshot, TimerSnapshot, UpdateTimerInput } from "./timers";
 import {
   CreateTeamWorkspaceInput,
@@ -209,6 +210,7 @@ const components = {
   IssuedTerminalTokenEnvelope: dataEnvelope(IssuedTerminalToken),
   TimeSummary,
   TimeSummaryEnvelope: dataEnvelope(TimeSummary),
+  DevelopmentCostReportEnvelope: dataEnvelope(DevelopmentCostReport),
 } as const;
 
 const writeSchemas = {
@@ -1745,6 +1747,28 @@ export function buildOpenApiDocument() {
             },
             ...PROJECT_ERRORS,
             "400": errorResponse("The date range is invalid or exceeds an export limit."),
+            "404": errorResponse("The workspace was not found."),
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/development-cost-report": {
+        get: {
+          operationId: "getDevelopmentCostReport",
+          summary: "Read time, invoice totals, and balances as the workspace owner.",
+          security: SESSION_SECURITY,
+          parameters: [
+            workspaceIdParameter,
+            ...(["start", "end"] as const).map((name) => ({
+              name,
+              in: "query",
+              required: true,
+              description: `Inclusive ${name} date in UTC. The range can contain up to 366 days.`,
+              schema: parameterSchema(SavedEntryDateRange.shape[name]),
+            })),
+          ],
+          responses: {
+            "200": successResponse("Project totals by currency.", "DevelopmentCostReportEnvelope"),
+            ...PROJECT_ERRORS,
             "404": errorResponse("The workspace was not found."),
           },
         },
