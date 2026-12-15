@@ -83,7 +83,7 @@ export async function listHerdrTargets(
       const label = task
         ? Prisma.sql`p.name || ' / ' || t.title`
         : session
-          ? Prisma.sql`p.name || ' / ' || to_char(s."stoppedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS')`
+          ? Prisma.sql`p.name || ' / ' || to_char(s."stoppedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`
           : Prisma.sql`p.name`;
       const rows = await db.$queryRaw<TargetRow[]>`
       SELECT p.id AS "projectId", p.name AS "projectName",

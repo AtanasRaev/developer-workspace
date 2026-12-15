@@ -26,7 +26,8 @@ const statusLabels = {
 const fieldClass = "w-full min-w-0 rounded-md border border-input bg-background px-2 py-1";
 
 type Agent = HerdrLinkInput["agent"];
-type TargetType = HerdrLinkInput["target"]["type"];
+type Target = HerdrLinkInput["target"];
+type TargetType = Target["type"];
 
 function agentKey(agent: Agent) {
   return `${agent.deviceId}/${agent.streamId}/${agent.agentSessionId}`;
@@ -36,14 +37,31 @@ function agentLabel(agent: Agent, type: string = "Agent") {
   return `${type} ${agent.agentSessionId.slice(0, 8)} · device ${agent.deviceId.slice(0, 8)} · stream ${agent.streamId.slice(0, 8)}`;
 }
 
+function targetId(target: Target) {
+  switch (target.type) {
+    case "project":
+      return target.projectId;
+    case "task":
+      return target.taskId;
+    case "workSession":
+      return target.workSessionId;
+  }
+}
+
+function targetLabel(target: Target, label: string) {
+  return target.type === "workSession" ? label : `${label} · ID ${targetId(target)}`;
+}
+
 function LinkForm({
   agents,
   apiPath,
+  refreshCount,
   pending,
   onSave,
 }: {
   agents: { agent: Agent; label: string }[];
   apiPath: string;
+  refreshCount: number;
   pending: boolean;
   onSave: (input: HerdrLinkInput) => void;
 }) {
@@ -51,9 +69,8 @@ function LinkForm({
   const [type, setType] = useState<TargetType>("project");
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState({ search: "", page: 1 });
-  const [options, setOptions] = useState<HerdrTargetOptions>();
-  const [targetIndex, setTargetIndex] = useState("");
-  const [error, setError] = useState(false);
+  const [result, setResult] = useState<{ refreshCount: number; options?: HerdrTargetOptions }>();
+  const [selection, setSelection] = useState<{ id: string; label: string }>();
 
   useEffect(() => {
     const controller = new AbortController();
@@ -66,24 +83,37 @@ function LinkForm({
         });
         if (!response.ok) throw new Error();
         const { data } = (await response.json()) as { data: HerdrTargetOptions };
-        if (!controller.signal.aborted) setOptions(data);
+        if (controller.signal.aborted) return;
+        setResult({ refreshCount, options: data });
+        setSelection((selected) =>
+          selected &&
+          data.items.some(
+            ({ target, label }) => targetId(target) === selected.id && label === selected.label,
+          )
+            ? selected
+            : undefined,
+        );
       } catch {
-        if (!controller.signal.aborted) setError(true);
+        if (!controller.signal.aborted) setResult({ refreshCount });
       }
     }
     void load();
     return () => controller.abort();
-  }, [apiPath, type, query]);
+  }, [apiPath, type, query, refreshCount]);
 
   function searchPage(nextSearch: string, page: number) {
-    setOptions(undefined);
-    setError(false);
-    setTargetIndex("");
+    setResult(undefined);
+    setSelection(undefined);
     setQuery({ search: nextSearch, page });
   }
 
   const agent = agents.find(({ agent }) => agentKey(agent) === agentId)?.agent;
-  const target = targetIndex === "" ? undefined : options?.items[Number(targetIndex)]?.target;
+  const currentResult = result?.refreshCount === refreshCount ? result : undefined;
+  const options = currentResult?.options;
+  const error = currentResult && !options;
+  const target = options?.items.find(
+    ({ target, label }) => targetId(target) === selection?.id && label === selection.label,
+  )?.target;
 
   return (
     <div className="grid gap-3 rounded-lg border p-3">
@@ -175,13 +205,17 @@ function LinkForm({
           Target
           <select
             className={fieldClass}
-            value={targetIndex}
-            onChange={(event) => setTargetIndex(event.currentTarget.value)}
+            value={target ? targetId(target) : ""}
+            onChange={(event) => {
+              const id = event.currentTarget.value;
+              const item = options?.items.find(({ target }) => targetId(target) === id);
+              setSelection(item ? { id, label: item.label } : undefined);
+            }}
           >
             <option value="">Select a target</option>
-            {options?.items.map(({ target, label }, index) => (
-              <option key={JSON.stringify(target)} value={index}>
-                {label}
+            {options?.items.map(({ target, label }) => (
+              <option key={targetId(target)} value={targetId(target)}>
+                {targetLabel(target, label)}
               </option>
             ))}
           </select>
@@ -198,6 +232,7 @@ export function HerdrMonitoring({ data, apiPath }: { data: MonitoringData; apiPa
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
+  const [refreshCount, setRefreshCount] = useState(0);
   const agents = data.devices.flatMap(({ id, streamId, coverage, readings }) =>
     streamId && coverage === "current"
       ? readings.map(({ agentSessionId, agentType }) => {
@@ -236,7 +271,15 @@ export function HerdrMonitoring({ data, apiPath }: { data: MonitoringData; apiPa
 
   return (
     <>
-      <Button type="button" variant="outline" className="w-fit" onClick={() => router.refresh()}>
+      <Button
+        type="button"
+        variant="outline"
+        className="w-fit"
+        onClick={() => {
+          setRefreshCount((count) => count + 1);
+          router.refresh();
+        }}
+      >
         Refresh observations
       </Button>
       <section className="grid gap-3" aria-labelledby="herdr-observations">
@@ -318,6 +361,7 @@ export function HerdrMonitoring({ data, apiPath }: { data: MonitoringData; apiPa
           <LinkForm
             agents={agents}
             apiPath={apiPath}
+            refreshCount={refreshCount}
             pending={pending}
             onSave={(input) => void change(input)}
           />
@@ -325,26 +369,31 @@ export function HerdrMonitoring({ data, apiPath }: { data: MonitoringData; apiPa
         <p role="status">{message}</p>
         {!data.associations.length && <p>No saved links.</p>}
         <ul className="grid gap-2" aria-label="Saved agent links">
-          {data.associations.map(({ id, agent, target, label, archived }) => (
-            <li key={id} className="grid min-w-0 gap-1 rounded-lg border p-3 wrap-anywhere">
-              <span>{labels.get(agentKey(agent)) ?? agentLabel(agent)}</span>
-              <span>
-                {targetLabels[target.type]} · {label}
-                {archived ? " · Archived" : ""}
-              </span>
-              {!archived && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="w-fit"
-                  disabled={pending}
-                  onClick={() => void change(id)}
-                >
-                  Remove link
-                </Button>
-              )}
-            </li>
-          ))}
+          {data.associations.map(({ id, agent, target, label, archived }) => {
+            const source = labels.get(agentKey(agent)) ?? agentLabel(agent);
+            const destination = `${targetLabels[target.type]} · ${targetLabel(target, label)}`;
+            return (
+              <li key={id} className="grid min-w-0 gap-1 rounded-lg border p-3 wrap-anywhere">
+                <span>{source}</span>
+                <span>
+                  {destination}
+                  {archived ? " · Archived" : ""}
+                </span>
+                {!archived && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="w-fit"
+                    disabled={pending}
+                    aria-label={`Remove link to ${destination} for ${source}`}
+                    onClick={() => void change(id)}
+                  >
+                    Remove link
+                  </Button>
+                )}
+              </li>
+            );
+          })}
         </ul>
       </section>
     </>

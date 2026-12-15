@@ -141,6 +141,29 @@ it("uses receipt freshness and stream sequence, and shows bounded observations a
   expect(bounded.history).toHaveLength(50);
 });
 
+it("places the reconnect gap after all observations in the new baseline", async () => {
+  const { credential } = await device();
+  const previous = herdrBaseline([randomUUID(), randomUUID()]);
+  await submit(credential, previous);
+
+  const reconnect = {
+    ...herdrBaseline([randomUUID(), randomUUID()], new Date().toISOString()),
+    gapBeforeBaseline: true,
+  };
+  await submit(credential, reconnect);
+
+  const { history } = (await snapshot()).data.devices[0]!;
+  expect(history.map(({ kind, streamId }) => [kind, streamId])).toEqual([
+    ["baseline", reconnect.streamId],
+    ["observation", reconnect.streamId],
+    ["observation", reconnect.streamId],
+    ["gap", reconnect.streamId],
+    ["baseline", previous.streamId],
+    ["observation", previous.streamId],
+    ["observation", previous.streamId],
+  ]);
+});
+
 it("links each type, serializes duplicate attempts, and unlinks only the selected server ID", async () => {
   const { id, credential } = await device();
   const base = herdrBaseline();
@@ -169,8 +192,10 @@ it("links each type, serializes duplicate attempts, and unlinks only the selecte
       gitBranch: "SENSITIVE_local_branch",
     },
   });
+  const stoppedAt = new Date();
+  stoppedAt.setUTCMilliseconds(123);
   const { id: workSessionId } = await db.completedTimerSession.create({
-    data: { workspaceId, projectId, startRequestKey: requestKey, stoppedAt: new Date() },
+    data: { workspaceId, projectId, startRequestKey: requestKey, stoppedAt },
   });
   const agent = {
     deviceId: id,
@@ -209,9 +234,20 @@ it("links each type, serializes duplicate attempts, and unlinks only the selecte
     browser("GET", undefined, cookie, "/targets?type=workSession&search=Synthetic"),
     context(),
   );
-  expect((await list.json()).data.items).toMatchObject([
-    { target: { type: "workSession", projectId, workSessionId } },
+  const { items } = (await list.json()).data;
+  expect(items).toEqual([
+    {
+      target: { type: "workSession", projectId, workSessionId },
+      label: `Synthetic project / ${stoppedAt.toISOString()}`,
+    },
   ]);
+  const displayedTime = items[0].label.split(" / ")[1];
+  const search = new URLSearchParams({ type: "workSession", search: displayedTime });
+  const exactTime = await targets(
+    browser("GET", undefined, cookie, `/targets?${search}`),
+    context(),
+  );
+  expect((await exactTime.json()).data.items).toEqual(items);
 
   const selected = raw.data.associations.find(
     ({ target, agent: source }) =>

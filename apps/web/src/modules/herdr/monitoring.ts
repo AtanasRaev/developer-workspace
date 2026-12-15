@@ -119,10 +119,10 @@ async function listDevices(
       for (const row of historyRows) {
         const marker = { streamId: row.streamId, receivedAt: row.receivedAt.toISOString() };
         if (row.kind === "baseline") history.push({ kind: "baseline", ...marker });
-        if (row.kind === "gap" || row.gapBeforeBaseline) history.push({ kind: "gap", ...marker });
         for (const observation of readings(row.observations).reverse()) {
           history.push({ kind: "observation", streamId: row.streamId, ...observation });
         }
+        if (row.kind === "gap" || row.gapBeforeBaseline) history.push({ kind: "gap", ...marker });
         if (history.length >= historyLimit) break;
       }
       return {
