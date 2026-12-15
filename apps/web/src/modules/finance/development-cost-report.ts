@@ -1,11 +1,17 @@
 import "server-only";
-import type { DevelopmentCostReport, SavedEntryDateRange } from "@devws/contracts";
+import {
+  MAX_DEVELOPMENT_COST_REPORT_PROJECTS,
+  type DevelopmentCostReport,
+  type SavedEntryDateRange,
+} from "@devws/contracts";
 import {
   type ProjectCurrency,
   projectCurrencyMinorUnitDigits,
 } from "@devws/contracts/project-values";
+import { Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
+import { labelByName } from "@/lib/name-labels";
 import {
   MAX_SAVED_ENTRY_RANGE_DAYS,
   savedEntryUtcInterval,
@@ -20,7 +26,6 @@ type ProjectReport = DevelopmentCostReport["projects"][number];
 interface ReportRow {
   projectId: string;
   projectName: string;
-  duplicateName: boolean;
   archived: boolean;
   trackedSeconds: bigint;
   unratedBillableSeconds: bigint;
@@ -47,6 +52,22 @@ export async function getDevelopmentCostReport(
           details: [{ path: ["end"], code: days <= 0 ? "reversed_range" : "range_too_long" }],
         });
       }
+
+      // Count distinct projects before reading price segments and payments.
+      const matchingProjects = await db.$queryRaw<{ projectId: string }[]>`
+        SELECT "projectId" FROM "TimeEntry"
+        WHERE "workspaceId" = ${workspaceId}::uuid
+          AND "startsAt" >= ${start} AND "startsAt" < ${end}
+        UNION
+        SELECT "projectId" FROM "Invoice"
+        WHERE "workspaceId" = ${workspaceId}::uuid
+          AND "finalizedAt" >= ${start} AND "finalizedAt" < ${end}
+        LIMIT ${MAX_DEVELOPMENT_COST_REPORT_PROJECTS + 1}
+      `;
+      if (matchingProjects.length > MAX_DEVELOPMENT_COST_REPORT_PROJECTS) {
+        throw new ApiError("DEVELOPMENT_COST_REPORT_LIMIT");
+      }
+      if (matchingProjects.length === 0) return [];
 
       // Each time entry supplies its full duration once. Currency totals use only priced segments.
       return db.$queryRaw<ReportRow[]>`
@@ -103,41 +124,33 @@ export async function getDevelopmentCostReport(
           SELECT "projectId", currency, priced.seconds, priced.rate_units_seconds, invoice.total, invoice.paid
           FROM priced_totals priced
           FULL JOIN invoice_totals invoice USING ("projectId", currency)
-        ),
-        matching_projects AS (
-          SELECT "projectId" FROM time_totals UNION SELECT "projectId" FROM invoice_totals
-        ),
-        projects AS (
-          SELECT p.id, p.name, p."archivedAt", p."budgetCurrency", p."budgetAmount",
-                 count(*) OVER (PARTITION BY p.name) > 1 AS duplicate_name
-          FROM matching_projects match
-          JOIN "Project" p ON p."workspaceId" = ${workspaceId}::uuid AND p.id = match."projectId"
         )
-        SELECT p.id AS "projectId", p.name AS "projectName", p.duplicate_name AS "duplicateName",
+        SELECT p.id AS "projectId", p.name AS "projectName",
                p."archivedAt" IS NOT NULL AS archived, p."budgetCurrency", trim_scale(p."budgetAmount")::text AS "budgetAmount",
                COALESCE(t.tracked, 0) AS "trackedSeconds",
                COALESCE(t.billable - pt.seconds, t.billable, 0) AS "unratedBillableSeconds",
-               c.currency, COALESCE(c.seconds, 0) AS "pricedBillableSeconds",
+               c.currency, COALESCE(c.seconds, 0)::bigint AS "pricedBillableSeconds",
                COALESCE(c.rate_units_seconds, 0)::text AS "rateUnitsSeconds",
                trim_scale(COALESCE(c.total, 0))::text AS "invoiceTotal", trim_scale(COALESCE(c.paid, 0))::text AS "netPaid"
-        FROM projects p
+        FROM "Project" p
         LEFT JOIN time_totals t ON t."projectId" = p.id
         LEFT JOIN priced_time pt ON pt."projectId" = p.id
         LEFT JOIN currency_totals c ON c."projectId" = p.id
+        WHERE p."workspaceId" = ${workspaceId}::uuid
+          AND p.id IN (${Prisma.join(matchingProjects.map(({ projectId }) => Prisma.sql`${projectId}::uuid`))})
         ORDER BY p.name, p.id, c.currency
       `;
     },
     { isolationLevel: "RepeatableRead" },
   );
 
-  const projects = new Map<string, ProjectReport>();
+  const projects = new Map<string, Omit<ProjectReport, "projectLabel" | "duplicateName">>();
   for (const row of rows) {
     let project = projects.get(row.projectId);
     if (!project) {
       project = {
         projectId: row.projectId,
         projectName: row.projectName,
-        duplicateName: row.duplicateName,
         archived: row.archived,
         trackedSeconds: Number(row.trackedSeconds),
         unratedBillableSeconds: Number(row.unratedBillableSeconds),
@@ -172,5 +185,19 @@ export async function getDevelopmentCostReport(
           : null,
     });
   }
-  return { ...query, projects: [...projects.values()] };
+  const labeledProjects = labelByName(
+    [...projects.values()].map((project) => ({
+      id: project.projectId,
+      name: project.projectName,
+      project,
+    })),
+  );
+  return {
+    ...query,
+    projects: labeledProjects.map(({ project, label }) => ({
+      ...project,
+      projectLabel: label,
+      duplicateName: label !== project.projectName,
+    })),
+  };
 }

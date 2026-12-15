@@ -7,7 +7,7 @@ export function pricedContributionsCte(workspaceId: string): Prisma.Sql {
     priced_contributions AS (
       SELECT contribution.day, contribution."projectId", segment.currency,
              EXTRACT(EPOCH FROM LEAST(segment."endsAt", contribution.after_last_instant)
-                              - GREATEST(segment."startsAt", contribution.first_instant))::integer
+                              - GREATEST(segment."startsAt", contribution.first_instant))::bigint
                AS seconds,
              segment."rateAmount" * 10000 AS rate_units
       FROM contributions contribution

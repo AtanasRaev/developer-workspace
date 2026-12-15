@@ -36,7 +36,9 @@ export default async function DevelopmentCostReportPage({
         ? { report: result }
         : { notice: "Enter a valid start date and end date." };
     } catch (error) {
-      if (!(error instanceof ApiError) || error.code !== "VALIDATION_ERROR") throw error;
+      if (!(error instanceof ApiError)) throw error;
+      if (error.code === "DEVELOPMENT_COST_REPORT_LIMIT") return { notice: error.message };
+      if (error.code !== "VALIDATION_ERROR") throw error;
       return {
         notice:
           error.details?.[0]?.code === "reversed_range"
@@ -76,7 +78,7 @@ export default async function DevelopmentCostReportPage({
               {report.projects.map((project) => (
                 <li key={project.projectId} className="grid min-w-0 gap-3 rounded-lg border p-4">
                   <div>
-                    <h2 className="font-semibold wrap-anywhere">{project.projectName}</h2>
+                    <h2 className="font-semibold wrap-anywhere">{project.projectLabel}</h2>
                     {project.duplicateName ? (
                       <p className="text-sm wrap-anywhere text-muted-foreground">
                         Project ID {project.projectId}

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { BrowserContext } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { extractText } from "unpdf";
 import { expect, expectNoHorizontalScroll, signUp, test } from "./support/fixtures";
@@ -34,7 +35,7 @@ test("the owner prepares billing from saved time and reconciles the report", asy
     const { id: workspaceId } = (await teamRes.json()).data;
     const workspaceApi = `/api/v1/workspaces/${workspaceId}`;
     const clientName = "Colliding invoice client";
-    const projectName = "Colliding invoice project";
+    const projectName = "Blue Sky";
     async function createProject(assignClient = true) {
       const clientRes = await page.request.post(`${workspaceApi}/clients`, {
         headers,
@@ -229,6 +230,12 @@ test("the owner prepares billing from saved time and reconciles the report", asy
     await payments.getByRole("button", { name: "Record payment" }).click();
     await expect(payments.getByText("Partially paid", { exact: true })).toBeVisible();
 
+    const changed = await page.request.patch(collision.api, {
+      headers,
+      data: { revision: 1, name: "Blue  Sky" },
+    });
+    expect(changed.status()).toBe(200);
+
     const reportTab = await page.context().newPage();
     await reportTab.goto("/app");
     const reportLink = reportTab.getByRole("link", { name: "Development cost report" }).last();
@@ -239,10 +246,17 @@ test("the owner prepares billing from saved time and reconciles the report", asy
     await reportLink.click();
     await reportTab.getByLabel("Start date (UTC)").fill(workDate);
     await reportTab.getByRole("button", { name: "Show report" }).click();
-    await expect(reportTab.getByRole("heading", { name: projectName, exact: true })).toHaveCount(2);
-    await expect(reportTab.getByText(`Project ID ${collision.projectId}`)).toBeVisible();
+    for (const { projectId } of [project, collision]) {
+      const row = reportTab.getByRole("listitem").filter({
+        has: reportTab.getByRole("heading", {
+          name: `Blue Sky (${projectId.slice(-8)})`,
+          exact: true,
+        }),
+      });
+      await expect(row.getByText(`Project ID ${projectId}`, { exact: true })).toBeVisible();
+    }
     const projectRow = reportTab.getByRole("listitem").filter({
-      has: reportTab.getByText(`Project ID ${project.projectId}`),
+      has: reportTab.getByText(`Project ID ${project.projectId}`, { exact: true }),
     });
     await expect(projectRow.getByText("Total tracked time")).toHaveCount(1);
     await expect(reportTab.getByText("Period usage against the current budget")).toBeVisible();
@@ -253,15 +267,13 @@ test("the owner prepares billing from saved time and reconciles the report", asy
     const query = new URL(reportTab.url()).search;
     const reportPath = `/app/workspaces/${workspaceId}/development-cost-report${query}`;
     const reportApi = `${workspaceApi}/development-cost-report${query}`;
-    for (const [context, apiStatus] of [
-      [anonymous, 401],
-      [teammate, 403],
-      [outside, 404],
-    ] as const) {
+    async function expectReportPrivate(context: BrowserContext, apiStatus: 401 | 403 | 404) {
       const rawApi = await context.request.get(reportApi);
       expect(rawApi.status()).toBe(apiStatus);
       expect(rawApi.headers()["cache-control"]).toBe("no-store");
-      expect(await rawApi.text()).not.toMatch(/projectName|budget|netPaid|outstanding/);
+      expect(await rawApi.text()).not.toMatch(
+        /projectName|projectLabel|budget|netPaid|outstanding/,
+      );
       const overview = await context.request.get("/app", { maxRedirects: 0 });
       expect(await overview.text()).not.toContain(
         `/app/workspaces/${workspaceId}/development-cost-report`,
@@ -281,9 +293,13 @@ test("the owner prepares billing from saved time and reconciles the report", asy
         }
         expect(body).not.toContain(projectName);
         expect(body).not.toContain(project.projectId);
+        expect(body).not.toContain(collision.projectId);
         expect(body).not.toMatch(/0\.01 EUR|0\.02 EUR|2\.00%|Net paid on selected invoices/);
       }
     }
+    await expectReportPrivate(anonymous, 401);
+    await expectReportPrivate(teammate, 403);
+    await expectReportPrivate(outside, 404);
     await payments.getByRole("button", { name: "Reverse payment" }).click();
     await payments.getByRole("button", { name: "Confirm reversal" }).click();
     await expect(payments.getByText("Unpaid", { exact: true })).toBeVisible();
@@ -367,6 +383,28 @@ test("the owner prepares billing from saved time and reconciles the report", asy
     for (const [index, pageText] of text.entries()) {
       expect(pageText, `PDF page ${index + 1}`).toContain("Draft invoice");
     }
+
+    const roster = await page.request.get(`${workspaceApi}/members`);
+    expect(roster.status()).toBe(200);
+    const { userId, membershipVersion } = (await roster.json()).data.find(
+      ({ role }: { role: string }) => role === "MEMBER",
+    );
+    const transfer = await page.request.patch(`${workspaceApi}/members`, {
+      headers,
+      data: { userId, membershipVersion },
+    });
+    expect(transfer.status()).toBe(200);
+    await expectReportPrivate(page.context(), 403);
+
+    const newOwnerReport = await teammate.request.get(reportApi);
+    expect(newOwnerReport.status()).toBe(200);
+    expect((await newOwnerReport.json()).data.projects).toEqual(
+      expect.arrayContaining([expect.objectContaining({ projectId: project.projectId })]),
+    );
+    await member.goto(reportPath);
+    await expect(
+      member.getByText(`Project ID ${project.projectId}`, { exact: true }),
+    ).toBeVisible();
   } finally {
     await anonymous.close();
     await teammate.close();

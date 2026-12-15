@@ -1769,6 +1769,7 @@ export function buildOpenApiDocument() {
           responses: {
             "200": successResponse("Project totals by currency.", "DevelopmentCostReportEnvelope"),
             ...PROJECT_ERRORS,
+            "400": errorResponse("The date range is invalid or exceeds the report limit."),
             "404": errorResponse("The workspace was not found."),
           },
         },

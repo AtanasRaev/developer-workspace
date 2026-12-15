@@ -9,6 +9,13 @@ import { MAX_SAVED_ENTRY_RANGE_DAYS, savedEntryUtcInterval } from "./saved-entry
 
 const MAX_ROWS = 10_000;
 
+interface TimesheetRow {
+  projectName: string;
+  workDate: string;
+  seconds: bigint;
+  billable: boolean | null;
+}
+
 function projectCell(name: string): string {
   // Some spreadsheets ignore spaces and control characters before a formula.
   const startsWithTrigger = /^[\s\p{Cc}\p{Cf}]*[=+@＝＋－＠\t\r\n-]/u.test(name);
@@ -33,27 +40,26 @@ export async function exportTimesheetCsv(
       }
       if (days > MAX_SAVED_ENTRY_RANGE_DAYS) throw new ApiError("TIMESHEET_EXPORT_LIMIT");
 
-      return db.timeEntry.findMany({
-        where: { workspaceId, startsAt: { gte: start, lt: end } },
-        orderBy: [{ startsAt: "asc" }, { id: "asc" }],
-        take: MAX_ROWS + 1,
-        select: {
-          project: { select: { name: true } },
-          startsAt: true,
-          endsAt: true,
-          billable: true,
-        },
-      });
+      return db.$queryRaw<TimesheetRow[]>`
+        SELECT project.name AS "projectName", entry.billable,
+               to_char(entry."startsAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS "workDate",
+               EXTRACT(EPOCH FROM entry."endsAt" - entry."startsAt")::bigint AS seconds
+        FROM "TimeEntry" entry
+        JOIN "Project" project ON project."workspaceId" = entry."workspaceId"
+          AND project.id = entry."projectId"
+        WHERE entry."workspaceId" = ${workspaceId}::uuid
+          AND entry."startsAt" >= ${start} AND entry."startsAt" < ${end}
+        ORDER BY entry."startsAt", entry.id
+        LIMIT ${MAX_ROWS + 1}
+      `;
     },
     { isolationLevel: "RepeatableRead" },
   );
   if (rows.length > MAX_ROWS) throw new ApiError("TIMESHEET_EXPORT_LIMIT");
 
   const lines = ["Project,Work date (UTC),Duration (seconds),Billable"];
-  for (const { project, startsAt, endsAt, billable } of rows) {
-    const date = startsAt.toISOString().slice(0, 10);
-    const seconds = (endsAt.getTime() - startsAt.getTime()) / 1000;
-    lines.push(`${projectCell(project.name)},${date},${seconds},${billable === true}`);
+  for (const { projectName, workDate, seconds, billable } of rows) {
+    lines.push(`${projectCell(projectName)},${workDate},${seconds},${billable === true}`);
   }
   return `${lines.join("\r\n")}\r\n`;
 }

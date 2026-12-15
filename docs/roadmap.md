@@ -127,7 +127,7 @@ Personal and Team workspace owners can [record or reverse manual payments](front
 
 ### Development cost report (Implemented)
 
-Personal and Team workspace owners can [compare saved time, billable amounts, invoice balances, and budget usage](v0.6-closeout.md#report-rules-implemented) for a range of UTC dates. The browser test verified the billing preparation flow without a separate spreadsheet. Development owner acceptance is [pending](v0.6-closeout.md#development-owner-acceptance-planned).
+Personal and Team workspace owners can [compare saved time, billable amounts, invoice balances, and budget usage](v0.6-closeout.md#report-rules-implemented) for a range of UTC dates. The report includes up to 500 projects. Chromium verified the billing flow and checked report access after an ownership transfer. [Development owner acceptance is pending.](v0.6-closeout.md#development-owner-acceptance-planned)
 
 ### Remaining work (Planned)
 

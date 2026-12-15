@@ -3,6 +3,7 @@ import {
   DevelopmentCostReport,
   InvoiceItem,
   InvoicePaymentItem,
+  MAX_DEVELOPMENT_COST_REPORT_PROJECTS,
   TimeEntryItem,
 } from "@devws/contracts";
 import { afterAll, beforeEach, expect, it } from "vitest";
@@ -14,6 +15,7 @@ import { POST as createEntry } from "@/app/api/v1/workspaces/[id]/projects/[proj
 import { getDb } from "@/lib/db";
 import { apiRequest } from "../setup/api-request";
 import { BASE_URL } from "../setup/auth-request";
+import { inDatabaseTimeZone } from "../setup/database-time-zone";
 import { resetTestDatabase } from "../setup/reset-db";
 import { createSignedInUser } from "../setup/users";
 
@@ -59,14 +61,14 @@ it("groups full saved time and historical invoice balances independently by proj
     data: {
       workspaceId: owner.id,
       clientId: client.id,
-      name: "Report project",
+      name: "Blue  Sky",
       creationKey: randomUUID(),
       budgetCurrency: "EUR",
       budgetAmount: "2.00",
     },
   });
   const collision = await db.project.create({
-    data: { workspaceId: owner.id, name: project.name, creationKey: randomUUID() },
+    data: { workspaceId: owner.id, name: "Blue Sky", creationKey: randomUUID() },
   });
   const invoiceOnly = await db.project.create({
     data: {
@@ -207,68 +209,78 @@ it("groups full saved time and historical invoice balances independently by proj
   const reversalDate = (await reversal.json()).data.recordedAt.slice(0, 10);
   await db.project.update({ where: { id: project.id }, data: { archivedAt: today } });
 
-  const response = await requestReport(owner, date, date);
-  expect(response.status).toBe(200);
-  expect(response.headers.get("cache-control")).toBe("no-store");
-  const report = DevelopmentCostReport.parse((await response.json()).data);
-  expect(report.projects).toEqual([
-    {
-      projectId: invoiceOnly.id,
-      projectName: "Invoice only",
-      duplicateName: false,
-      archived: false,
-      trackedSeconds: 0,
-      unratedBillableSeconds: 0,
-      currencies: [
-        {
-          currency: "USD",
-          pricedBillableSeconds: 0,
-          billableAmount: "0.00",
-          finalizedInvoiceTotal: "9.50",
-          netPaid: "0.00",
-          outstanding: "9.50",
-          budget: null,
-        },
-      ],
-    },
-    {
-      projectId: project.id,
-      projectName: project.name,
-      duplicateName: true,
-      archived: true,
-      trackedSeconds: 18,
-      unratedBillableSeconds: 1,
-      currencies: [
-        {
-          currency: "EUR",
-          pricedBillableSeconds: 5,
-          billableAmount: "0.05",
-          finalizedInvoiceTotal: "0.02",
-          netPaid: "0.01",
-          outstanding: "0.01",
-          budget: { amount: "2.00", usagePercent: "2.50" },
-        },
-        {
-          currency: "JPY",
-          pricedBillableSeconds: 10,
-          billableAmount: "2",
-          finalizedInvoiceTotal: "2",
-          netPaid: "1",
-          outstanding: "1",
-          budget: null,
-        },
-      ],
-    },
-    {
-      projectId: collision.id,
-      projectName: project.name,
-      duplicateName: true,
-      archived: false,
-      trackedSeconds: 1,
-      unratedBillableSeconds: 0,
-      currencies: [],
-    },
-  ]);
+  const read = async () => {
+    const response = await requestReport(owner, date, date);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    return DevelopmentCostReport.parse((await response.json()).data);
+  };
+  const report = await inDatabaseTimeZone("UTC", read);
+  expect(await inDatabaseTimeZone("America/Los_Angeles", read)).toEqual(report);
+  expect(report.projects).toEqual(
+    expect.arrayContaining([
+      {
+        projectId: invoiceOnly.id,
+        projectName: "Invoice only",
+        projectLabel: "Invoice only",
+        duplicateName: false,
+        archived: false,
+        trackedSeconds: 0,
+        unratedBillableSeconds: 0,
+        currencies: [
+          {
+            currency: "USD",
+            pricedBillableSeconds: 0,
+            billableAmount: "0.00",
+            finalizedInvoiceTotal: "9.50",
+            netPaid: "0.00",
+            outstanding: "9.50",
+            budget: null,
+          },
+        ],
+      },
+      {
+        projectId: project.id,
+        projectName: project.name,
+        projectLabel: `Blue Sky (${project.id.slice(-8)})`,
+        duplicateName: true,
+        archived: true,
+        trackedSeconds: 18,
+        unratedBillableSeconds: 1,
+        currencies: [
+          {
+            currency: "EUR",
+            pricedBillableSeconds: 5,
+            billableAmount: "0.05",
+            finalizedInvoiceTotal: "0.02",
+            netPaid: "0.01",
+            outstanding: "0.01",
+            budget: { amount: "2.00", usagePercent: "2.50" },
+          },
+          {
+            currency: "JPY",
+            pricedBillableSeconds: 10,
+            billableAmount: "2",
+            finalizedInvoiceTotal: "2",
+            netPaid: "1",
+            outstanding: "1",
+            budget: null,
+          },
+        ],
+      },
+      {
+        projectId: collision.id,
+        projectName: collision.name,
+        projectLabel: `Blue Sky (${collision.id.slice(-8)})`,
+        duplicateName: true,
+        archived: false,
+        trackedSeconds: 1,
+        unratedBillableSeconds: 0,
+        currencies: [],
+      },
+    ]),
+  );
+  expect(report.projects).toHaveLength(3);
   const later = await requestReport(owner, date, reversalDate);
   expect(later.status).toBe(200);
   const updated = DevelopmentCostReport.parse((await later.json()).data);
@@ -308,4 +320,95 @@ it("accepts 366 inclusive UTC dates and rejects longer or reversed ranges", asyn
     expect(response.status).toBe(400);
     expect((await response.json()).error.details).toEqual([{ path: ["end"], code }]);
   }
+});
+
+it("keeps all currencies at the project limit and rejects an over-limit range within five seconds", async () => {
+  const owner = await personalOwner();
+  const cap = MAX_DEVELOPMENT_COST_REPORT_PROJECTS;
+  const [seed] = await db.$queryRaw<{ projectId: string; entryId: string }[]>`
+    WITH projects AS (
+      INSERT INTO "Project" (id, "workspaceId", name, "creationKey", "updatedAt")
+      SELECT gen_random_uuid(), ${owner.id}::uuid, 'Project ' || n, gen_random_uuid(), now()
+      FROM generate_series(1, 10001) n
+      RETURNING id, name
+    ), entries AS (
+      SELECT id AS project_id, name = 'Project 1' AS priced,
+             CASE WHEN n <= ${cap} THEN TIMESTAMPTZ '2025-01-02T00:00:00Z'
+                  ELSE TIMESTAMPTZ '2025-01-01T00:00:00Z' END
+               + n * INTERVAL '2 seconds' AS starts_at
+      FROM projects CROSS JOIN LATERAL (SELECT substring(name FROM 9)::integer AS n) number
+    ), saved AS (
+      INSERT INTO "TimeEntry"
+        (id, "workspaceId", "projectId", "creationKey", "startsAt", "endsAt", billable, "updatedAt")
+      SELECT gen_random_uuid(), ${owner.id}::uuid, project_id, gen_random_uuid(), starts_at,
+             starts_at + INTERVAL '2 seconds', NULL, now()
+      FROM entries
+      RETURNING id, "projectId"
+    )
+    SELECT saved.id AS "entryId", saved."projectId" FROM saved
+    JOIN entries ON entries.project_id = saved."projectId" WHERE entries.priced
+  `;
+  const startsAt = new Date("2025-01-02T00:00:02Z");
+  const middle = new Date("2025-01-02T00:00:03Z");
+  const endsAt = new Date("2025-01-02T00:00:04Z");
+  await db.timeEntry.update({
+    where: { id: seed!.entryId },
+    data: {
+      billable: true,
+      priceSegments: {
+        create: [
+          { startsAt, endsAt: middle, rateAmount: "36.0000", currency: "EUR", rateRevision: 1 },
+          { startsAt: middle, endsAt, rateAmount: "36.0000", currency: "USD", rateRevision: 2 },
+        ],
+      },
+    },
+  });
+
+  const started = performance.now();
+  const tooMany = await requestReport(owner, "2025-01-01", "2025-01-02");
+  expect(performance.now() - started).toBeLessThan(5_000);
+  expect(tooMany.status).toBe(400);
+  expect((await tooMany.json()).error).toMatchObject({
+    code: "DEVELOPMENT_COST_REPORT_LIMIT",
+    message: "Choose a shorter date range. The report limit is 500 projects.",
+  });
+
+  const atLimit = await requestReport(owner, "2025-01-02", "2025-01-02");
+  expect(atLimit.status).toBe(200);
+  const report = DevelopmentCostReport.parse((await atLimit.json()).data);
+  expect(report.projects).toHaveLength(cap);
+  const priced = report.projects.find(({ projectId }) => projectId === seed!.projectId);
+  expect(priced?.currencies.map(({ currency }) => currency)).toEqual(["EUR", "USD"]);
+});
+
+it("counts a saved price segment longer than 2^31 seconds", async () => {
+  const owner = await personalOwner();
+  const seconds = 2 ** 31 + 1;
+  const startsAt = new Date("1950-01-01T00:00:00Z");
+  const endsAt = new Date(startsAt.getTime() + seconds * 1000);
+  const project = await db.project.create({
+    data: { workspaceId: owner.id, name: "Long entry", creationKey: randomUUID() },
+  });
+  await db.timeEntry.create({
+    data: {
+      workspaceId: owner.id,
+      projectId: project.id,
+      creationKey: randomUUID(),
+      billable: true,
+      startsAt,
+      endsAt,
+      priceSegments: {
+        create: { startsAt, endsAt, rateAmount: "3.6000", currency: "EUR", rateRevision: 1 },
+      },
+    },
+  });
+
+  const response = await requestReport(owner, "1950-01-01", "1950-01-01");
+  expect(response.status).toBe(200);
+  const report = DevelopmentCostReport.parse((await response.json()).data);
+  expect(report.projects[0]).toMatchObject({
+    trackedSeconds: seconds,
+    unratedBillableSeconds: 0,
+    currencies: [{ currency: "EUR", pricedBillableSeconds: seconds, billableAmount: "2147483.65" }],
+  });
 });

@@ -8,6 +8,7 @@ import { GET as download } from "@/app/api/v1/workspaces/[id]/timesheet.csv/rout
 import { getDb } from "@/lib/db";
 import { apiRequest } from "../setup/api-request";
 import { BASE_URL } from "../setup/auth-request";
+import { inDatabaseTimeZone } from "../setup/database-time-zone";
 import { resetTestDatabase } from "../setup/reset-db";
 import { createSignedInUser, createTeamWorkspace } from "../setup/users";
 
@@ -120,16 +121,21 @@ describe("timesheet CSV", () => {
       },
     });
 
-    const response = await request(workspaceId, cookie);
+    const read = () => request(workspaceId, cookie);
+    const response = await inDatabaseTimeZone("UTC", read);
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toBe("text/csv; charset=utf-8");
     expect(response.headers.get("content-disposition")).toBe(
       'attachment; filename="timesheet-2025-01-02-to-2025-01-02.csv"',
     );
     expect(response.headers.get("cache-control")).toBe("no-store");
-    expect(await response.text()).toBe(
+    const csv = await response.text();
+    expect(csv).toBe(
       header + '"Active project",2025-01-02,1,true\r\n"Archived project",2025-01-02,120,false\r\n',
     );
+    const pacific = await inDatabaseTimeZone("America/Los_Angeles", read);
+    expect(pacific.status).toBe(200);
+    expect(await pacific.text()).toBe(csv);
 
     const previousDay = await request(workspaceId, cookie, "start=2025-01-01&end=2025-01-01");
     expect(await previousDay.text()).toBe(header + '"Archived project",2025-01-01,60,false\r\n');
