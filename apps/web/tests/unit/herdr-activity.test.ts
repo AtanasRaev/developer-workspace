@@ -132,3 +132,42 @@ it("clears the baseline state when Unknown arrives before the first heartbeat", 
   );
   expect([...sessions.values()][0]?.observedMilliseconds.working).toBe(0);
 });
+
+it("clears state on tied Unknown and ignores Working replayed at that time", () => {
+  const { sessions } = summarizeHerdrActivity(
+    [
+      row("baseline", 0),
+      row("heartbeat", 1),
+      row("observations", 5, "working"),
+      row("observations", 6, "unknown", 5),
+      row("observations", 7, "working", 5),
+      row("observations", 10, "blocked"),
+    ],
+    at(0),
+    at(10),
+    firstStream,
+  );
+  expect([...sessions.values()][0]?.observedMilliseconds.working).toBe(0);
+});
+
+it("expires an alert 90 seconds after its marked reading despite a later Blocked reading", () => {
+  const blocked = row("observations", 10, "blocked");
+  blocked.attentionPositions = [1];
+  const rows = [
+    row("baseline", 0, "working"),
+    row("heartbeat", 1),
+    blocked,
+    row("observations", 15, "working", 5),
+    row("heartbeat", 80),
+    row("observations", 95, "blocked"),
+  ];
+  expect(summarizeHerdrActivity(rows, at(0), at(99), firstStream).attention).toEqual([
+    {
+      receiptId: blocked.id,
+      agentSessionId: agent,
+      agentType: "codex",
+      observedAt: at(10).toISOString(),
+    },
+  ]);
+  expect(summarizeHerdrActivity(rows, at(0), at(100), firstStream).attention).toEqual([]);
+});

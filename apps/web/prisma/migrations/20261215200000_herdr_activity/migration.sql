@@ -80,7 +80,10 @@ BEGIN
             lag(sequence) OVER reading_order AS previous_sequence,
             lag(observed_at) OVER reading_order AS previous_time
         FROM ordered
+        -- Match summarizeHerdrActivity. A known state must advance the time
+        -- for this agent. Unknown can also clear the state at the same time.
         WHERE prior_time IS NULL OR observed_at > prior_time
+            OR (status = 'unknown' AND observed_at = prior_time)
         WINDOW reading_order AS (PARTITION BY agent ORDER BY sequence, position)
     )
     SELECT coalesce(array_agg(position::integer ORDER BY position), '{}') INTO NEW."attentionPositions"

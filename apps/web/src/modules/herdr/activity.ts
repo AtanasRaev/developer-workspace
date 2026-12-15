@@ -62,9 +62,9 @@ export function summarizeHerdrActivity(
     at: number;
     status: Reading["status"];
     agentType: Reading["agentType"];
-    ordered: boolean;
   };
   const sessions = new Map<string, Totals>();
+  const latestObservedAt = new Map<string, number>();
   const previous = new Map<string, Sample>();
   const attention = new Map<string, Attention>();
   let streamId: string | undefined;
@@ -74,6 +74,7 @@ export function summarizeHerdrActivity(
 
   for (const row of ordered) {
     const received = row.receivedAt.getTime();
+    if (row.streamId !== streamId) latestObservedAt.clear();
     if (
       row.streamId !== streamId ||
       row.kind === "gap" ||
@@ -101,7 +102,12 @@ export function summarizeHerdrActivity(
       const at = Date.parse(reading.observedAt);
       const marked = markedPositions.has(index + 1);
       const prior = previous.get(agentSessionId);
-      const inOrder = !prior || at >= prior.at;
+      const latest = latestObservedAt.get(agentSessionId);
+      // Match mark_herdr_attention. A known state must advance the time
+      // for this agent. Unknown can also clear the state at the same time.
+      const inOrder =
+        latest === undefined || at > latest || (status === "unknown" && at === latest);
+      if (inOrder) latestObservedAt.set(agentSessionId, at);
       const key = `${row.streamId}:${agentSessionId}:${agentType}`;
       if (at >= windowStart.getTime() && at <= checkedAt.getTime()) {
         const total = sessions.get(key) ?? {
@@ -115,7 +121,7 @@ export function summarizeHerdrActivity(
         if (marked) total.attentionEvents += 1;
         if (
           inOrder &&
-          prior?.ordered &&
+          prior &&
           prior.status !== "unknown" &&
           prior.agentType === agentType &&
           freshSince !== undefined &&
@@ -127,21 +133,18 @@ export function summarizeHerdrActivity(
         }
         sessions.set(key, total);
       }
-      if (heartbeat !== undefined || row.kind === "baseline") {
-        previous.set(agentSessionId, {
-          at: Math.max(at, prior?.at ?? at),
-          status,
-          agentType,
-          ordered: inOrder,
-        });
+      if (inOrder && (heartbeat !== undefined || row.kind === "baseline")) {
+        previous.set(agentSessionId, { at, status, agentType });
       } else {
         previous.delete(agentSessionId);
       }
 
-      if (status !== "blocked" || !inOrder || (prior && prior.agentType !== agentType)) {
+      // An older reading breaks a duration pair. The alert stays active.
+      if (!inOrder) continue;
+      if (status !== "blocked" || attention.get(agentSessionId)?.agentType !== agentType) {
         attention.delete(agentSessionId);
       }
-      if (marked && status === "blocked" && inOrder) {
+      if (marked && status === "blocked") {
         attention.set(agentSessionId, {
           receiptId: row.id,
           agentSessionId,

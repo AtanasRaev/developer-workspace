@@ -514,7 +514,7 @@ it("marks one live attention transition under concurrent intake, retries and rep
   await submit(credential, event(6, "blocked", 450, second));
   expect((await snapshot()).data.devices[0]?.attention).toEqual(data.devices[0]?.attention);
   await submit(credential, { ...blocked, submissionId: randomUUID(), sequence: 7 });
-  expect((await snapshot()).data.devices[0]?.attention).toEqual([]);
+  expect((await snapshot()).data.devices[0]?.attention).toEqual(data.devices[0]?.attention);
   const marks = () => db.$queryRaw<{ sequence: number }[]>`
     SELECT sequence FROM "HerdrSubmission" WHERE "deviceId" = ${id}::uuid
       AND cardinality("attentionPositions") > 0 ORDER BY sequence

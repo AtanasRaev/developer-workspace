@@ -11,15 +11,17 @@ import pg from "pg";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { PrismaClient } from "@/generated/prisma/client";
 import { createAuth } from "@/lib/auth";
-import { getDb, poolConfig } from "@/lib/db";
+import * as database from "@/lib/db";
 import { getAuthEnv } from "@/lib/env/server";
 import { listRecentHerdrActivity } from "@/modules/herdr/activity";
+import { getHerdrMonitoring } from "@/modules/herdr/monitoring";
 import { assertConnectedToTestDatabase } from "../../prisma/db-target-guard";
 import { herdrBaseline, herdrObservation, herdrSignal } from "../fixtures/herdr-monitoring";
 import { authRequest, sessionCookie } from "../setup/auth-request";
 import { PASSWORD } from "../setup/users";
 
 const run = promisify(execFile);
+const { getDb, poolConfig } = database;
 const db = getDb();
 
 /** A new, empty schema in the test database. The test drops it at the end. */
@@ -1884,7 +1886,19 @@ it(
           });
         const activity = () =>
           listRecentHerdrActivity(limited!, workspace.id, device.id, base.streamId, new Date(), []);
-        return { batch, observation, activity };
+        const monitor = async () => {
+          const connection = vi.spyOn(database, "getDb").mockReturnValueOnce(limited!);
+          try {
+            const result = await getHerdrMonitoring(
+              { authMethod: "session", userId: owner.id, sessionId: randomUUID() },
+              workspace.id,
+            );
+            return result.devices.find(({ id }) => id === device.id)!;
+          } finally {
+            connection.mockRestore();
+          }
+        };
+        return { batch, observation, activity, monitor };
       };
 
       const repeated = await startAttentionStream();
@@ -1933,23 +1947,73 @@ it(
       expect(recovered.activity.byAgentType[0]?.attentionEvents).toBe(3);
       expect(recovered.attention).toEqual([]);
 
+      for (const status of ["working", "blocked", "idle"] as const) {
+        const stream = await startAttentionStream();
+        const older = stream.observation(status, 100);
+        const firstBlocked = stream.observation("blocked", 200);
+        const firstReceipt = status === "idle" ? 2 : 3;
+        if (status !== "idle") {
+          expect(await stream.batch(2, [older])).toBe(status === "blocked" ? 1 : 0);
+        }
+        expect(await stream.batch(firstReceipt, [firstBlocked])).toBe(status === "blocked" ? 0 : 1);
+        const original = (await stream.monitor()).attention;
+        expect(original).toMatchObject([
+          {
+            agentSessionId: firstBlocked.agentSessionId,
+            observedAt: status === "blocked" ? older.observedAt : firstBlocked.observedAt,
+          },
+        ]);
+        expect(await stream.batch(firstReceipt + 1, [older])).toBe(0);
+        expect.soft((await stream.monitor()).attention, `${status} replay`).toEqual(original);
+        expect(await stream.batch(firstReceipt + 2, [stream.observation("blocked", 300)])).toBe(0);
+        const current = await stream.monitor();
+        expect(current).toMatchObject({
+          freshness: "online",
+          coverage: "current",
+          readings: [{ status: "blocked" }],
+          activity: { byAgentType: [{ attentionEvents: 1 }] },
+        });
+        expect.soft(current.attention, `${status} replay followed by Blocked`).toEqual(original);
+
+        expect(await stream.batch(firstReceipt + 3, [stream.observation("working", 400)])).toBe(0);
+        expect((await stream.monitor()).attention).toEqual([]);
+        const newBlocked = stream.observation("blocked", 500);
+        expect(await stream.batch(firstReceipt + 4, [newBlocked])).toBe(1);
+        expect((await stream.monitor()).attention).toMatchObject([
+          { observedAt: newBlocked.observedAt },
+        ]);
+      }
+
       const replay = await startAttentionStream();
-      const working = replay.observation("working", 100);
-      expect
-        .soft(
-          [
-            await replay.batch(2, [working]),
-            await replay.batch(3, [replay.observation("blocked", 200)]),
-            await replay.batch(4, [working]),
-            await replay.batch(5, [replay.observation("blocked", 300)]),
-          ],
-          "A replayed Working reading cannot confirm recovery",
-        )
-        .toEqual([0, 1, 0, 0]);
+      const blocked = replay.observation("blocked", 100);
       expect([
-        await replay.batch(6, [replay.observation("working", 400)]),
-        await replay.batch(7, [replay.observation("blocked", 500)]),
-      ]).toEqual([0, 1]);
+        await replay.batch(2, [blocked]),
+        await replay.batch(3, [replay.observation("idle", 200)]),
+        await replay.batch(4, [blocked]),
+        await replay.batch(5, [replay.observation("blocked", 300)]),
+      ]).toEqual([1, 0, 0, 1]);
+
+      for (const variant of ["batch", "separate", "later"] as const) {
+        const stream = await startAttentionStream();
+        const working = stream.observation("working", 100);
+        const unknown = stream.observation("unknown", variant === "later" ? 200 : 100);
+        const blocked = stream.observation("blocked", 300);
+        const counts =
+          variant === "batch"
+            ? [await stream.batch(2, [working, unknown, blocked])]
+            : [
+                await stream.batch(2, [working]),
+                await stream.batch(3, [unknown]),
+                await stream.batch(4, [blocked]),
+              ];
+        expect
+          .soft(counts, `Unknown in ${variant} receipts`)
+          .toEqual(variant === "batch" ? [0] : [0, 0, 0]);
+        const current = await stream.monitor();
+        expect(current.readings).toMatchObject([{ status: "blocked" }]);
+        expect.soft(current.activity.byAgentType[0]?.attentionEvents, variant).toBe(0);
+        expect.soft(current.attention, variant).toEqual([]);
+      }
 
       const association = [
         workspace.id,
