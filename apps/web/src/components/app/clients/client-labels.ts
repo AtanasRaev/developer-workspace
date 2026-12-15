@@ -5,8 +5,8 @@ export const NO_CLIENT_LABEL = "No client";
 // Lookalike characters from different scripts are out of scope.
 function labelKey(label: string) {
   return label
+    .replace(/[\p{Default_Ignorable_Code_Point}\p{Cf}]/gu, "")
     .normalize("NFKC")
-    .replace(/\p{Cf}/gu, "")
     .replace(/[\s\p{Z}]+/gu, " ")
     .trim();
 }

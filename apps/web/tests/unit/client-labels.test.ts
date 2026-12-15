@@ -15,6 +15,22 @@ describe("labelClients", () => {
     },
   );
 
+  it.each(["No \ufe0fclient", "No \u034fclient"])("reserves the clear label for %j", (name) => {
+    const client = { id: "00000000-0000-4000-8000-000000000001", name };
+
+    expect(labelClients([client])).toEqual([{ ...client, label: `${name} (00000001)` }]);
+  });
+
+  it("removes invisible characters before normalizing accents", () => {
+    const first = { id: "00000000-0000-4000-8000-000000000001", name: "Max\u0301\u200d\u0323" };
+    const second = { id: "00000000-0000-4000-8000-000000000002", name: "Max\u0323\u0301" };
+
+    expect(labelClients([first, second])).toEqual([
+      { ...first, label: `${first.name} (00000001)` },
+      { ...second, label: `${second.name} (00000002)` },
+    ]);
+  });
+
   it("adds suffixes to names that match after normalization and whitespace collapse", () => {
     const first = { id: "00000000-0000-4000-8000-000000000001", name: "Café North" };
     const second = { id: "00000000-0000-4000-8000-000000000002", name: "Ｃafe\u0301\u00a0\tNorth" };

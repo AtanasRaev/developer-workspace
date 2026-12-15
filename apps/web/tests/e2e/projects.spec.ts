@@ -69,6 +69,7 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
     });
     expect(response.status()).toBe(201);
     const { data } = await response.json();
+    expect(data.name).toBe(name);
     return data.id as string;
   }
   const duplicateIds = [
@@ -83,6 +84,17 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
   const decomposedName = "Cafe\u0301";
   const composedId = await addClient(composedName);
   const decomposedId = await addClient(decomposedName);
+  const invisibleCharacterNames = [
+    "Max\u0301\u200d\u0323",
+    "Max\u0323\u0301",
+    "No \ufe0fclient",
+    "No \u034fclient",
+  ];
+  const invisibleCharacterChoices: [string, string][] = [];
+  for (const name of invisibleCharacterNames) {
+    const id = await addClient(name);
+    invisibleCharacterChoices.push([`${name} (${id.slice(-8)})`, id]);
+  }
   const generatedLabel = `Duplicate client (${duplicateIds[0].slice(-8)})`;
   const generatedLabelId = await addClient(generatedLabel);
   const choices = [
@@ -93,6 +105,7 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
     [`${zeroWidthName} (${zeroWidthId.slice(-8)})`, zeroWidthId],
     [`${composedName} (${composedId.slice(-8)})`, composedId],
     [`${decomposedName} (${decomposedId.slice(-8)})`, decomposedId],
+    ...invisibleCharacterChoices,
     [generatedLabel, generatedLabelId],
   ] as const;
   const directory = page.getByRole("list", { name: "Client directory" });
