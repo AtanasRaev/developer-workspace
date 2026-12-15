@@ -33,9 +33,11 @@ import {
   UpdatePullRequestLinkInput,
   UpdateRepositoryLinkInput,
 } from "./manual-links";
+import { ClientIdParams, ClientItem, SaveClientInput } from "./clients";
 import {
   CreateProjectInput,
   ListProjectsQuery,
+  ProjectDetailItem,
   ProjectIdParams,
   ProjectItem,
   ProjectListItem,
@@ -146,9 +148,12 @@ const components = {
   OutgoingTeamInvitationsEnvelope: dataEnvelope(z.array(OutgoingTeamInvitation)),
   AccountEmailVerificationEnvelope: dataEnvelope(AccountEmailVerificationResult),
   TeamInvitationResultEnvelope: dataEnvelope(TeamInvitationResult),
+  ClientEnvelope: dataEnvelope(ClientItem),
+  ClientListEnvelope: dataEnvelope(ClientItem.array()),
   ProjectItem,
   ProjectRateItem,
   ProjectEnvelope: dataEnvelope(ProjectItem),
+  ProjectDetailEnvelope: dataEnvelope(ProjectDetailItem),
   ProjectListEnvelope: listEnvelope(ProjectListItem),
   ProjectRateListEnvelope: listEnvelope(ProjectRateItem),
   TaskListItem,
@@ -194,6 +199,7 @@ const writeSchemas = {
   GitHubRepositoryWrite,
   CreateTeamWorkspaceInput,
   CreateProjectInput,
+  SaveClientInput,
   UpdateProjectInput,
   SetProjectRateInput,
   CreateTaskInput,
@@ -808,6 +814,52 @@ export function buildOpenApiDocument() {
           },
         },
       },
+      "/api/v1/workspaces/{id}/clients": {
+        get: {
+          operationId: "listClients",
+          summary: "List clients as the workspace Owner.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter],
+          responses: {
+            "200": successResponse("The client directory.", "ClientListEnvelope"),
+            ...PROJECT_ERRORS,
+          },
+        },
+        post: {
+          operationId: "createClient",
+          summary: "Create a client as the workspace Owner.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, originParameter],
+          requestBody: writeBody("SaveClientInput"),
+          responses: {
+            "201": successResponse("The new client.", "ClientEnvelope"),
+            ...PROJECT_ERRORS,
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/clients/{clientId}": {
+        patch: {
+          operationId: "renameClient",
+          summary: "Rename a client as the workspace Owner.",
+          security: SESSION_SECURITY,
+          parameters: [
+            workspaceIdParameter,
+            {
+              name: "clientId",
+              in: "path",
+              required: true,
+              schema: parameterSchema(ClientIdParams.shape.clientId),
+            },
+            originParameter,
+          ],
+          requestBody: writeBody("SaveClientInput"),
+          responses: {
+            ...PROJECT_ERRORS,
+            "200": successResponse("The renamed client.", "ClientEnvelope"),
+            "404": errorResponse("The workspace or client was not found."),
+          },
+        },
+      },
       "/api/v1/workspaces/{id}/projects": {
         get: {
           operationId: "listProjects",
@@ -849,14 +901,14 @@ export function buildOpenApiDocument() {
           security: SESSION_SECURITY,
           parameters: [workspaceIdParameter, projectIdParameter],
           responses: {
-            "200": successResponse("The project.", "ProjectEnvelope"),
+            "200": successResponse("The project.", "ProjectDetailEnvelope"),
             ...PROJECT_ERRORS,
           },
         },
         patch: {
           operationId: "updateProject",
           summary:
-            "Rename or archive an active project. A Team Owner can also restore an archived project.",
+            "Rename, change the client of, or archive an active project. A Team Owner can restore an archived project.",
           security: SESSION_SECURITY,
           parameters: [workspaceIdParameter, projectIdParameter, originParameter],
           requestBody: writeBody("UpdateProjectInput"),
@@ -866,6 +918,7 @@ export function buildOpenApiDocument() {
               "The revision is stale, the project is archived, or it has an unfinished timer.",
             ),
             ...PROJECT_ERRORS,
+            "404": errorResponse("The workspace, project, or client was not found."),
           },
         },
       },

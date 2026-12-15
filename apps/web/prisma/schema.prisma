@@ -126,6 +126,7 @@ model Workspace {
   members                 WorkspaceMember[]
   teamInvitations         TeamInvitation[]
   projects                Project[]
+  clients                 Client[]
   projectTimer            ProjectTimer?
   teamProjectTimers       TeamProjectTimer[]
   timerRequests           ProjectTimerRequest[]
@@ -135,18 +136,32 @@ model Workspace {
   @@index([ownerId])
 }
 
-/// A project in the owner's Personal workspace.
+model Client {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  workspaceId String   @db.Uuid
+  name        String   @db.VarChar(200)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  projects  Project[]
+
+  @@unique([workspaceId, id])
+}
+
+/// A project in a Personal or Team workspace.
 model Project {
   id          String    @id @default(uuid(7)) @db.Uuid
   workspaceId String    @db.Uuid
   creationKey String    @db.Uuid
   name        String    @db.VarChar(200)
+  clientId    String?   @db.Uuid
   revision    Int       @default(0)
   archivedAt  DateTime? @db.Timestamptz(3)
   createdAt   DateTime  @default(now()) @db.Timestamptz(3)
   updatedAt   DateTime  @updatedAt @db.Timestamptz(3)
 
   workspace               Workspace                @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  client                  Client?                  @relation(fields: [workspaceId, clientId], references: [workspaceId, id], onDelete: NoAction, onUpdate: NoAction)
   rates                   ProjectRate[]
   tasks                   Task[]
   timeEntries             TimeEntry[]
@@ -162,6 +177,7 @@ model Project {
   @@unique([workspaceId, id])
   @@unique([workspaceId, creationKey])
   @@index([workspaceId, archivedAt, id])
+  @@index([workspaceId, clientId])
 }
 
 /// One saved project rate. The composite relation keeps the rate in the project's workspace.

@@ -26,6 +26,7 @@ const appTables = {
   ExternalReport: "SELECT, INSERT",
   GitHubPullRequestMerge: "SELECT",
   Project: "SELECT, INSERT, UPDATE",
+  Client: "SELECT, INSERT",
   ProjectGitHubRepository: "SELECT, INSERT, UPDATE",
   ProjectRate: "SELECT, INSERT",
   ProjectRepositoryLink: "SELECT, INSERT, UPDATE",
@@ -59,6 +60,7 @@ const runtimeGrants: Grant[] = [
     privileges.split(", ").map((privilege) => ({ table, privilege })),
   ),
   { table: "Workspace", privilege: "UPDATE", columns: ["name", "ownerId"] },
+  { table: "Client", privilege: "UPDATE", columns: ["name", "updatedAt"] },
   { table: "TeamInvitation", privilege: "UPDATE", columns: ["acceptedAt", "revokedAt"] },
 ];
 

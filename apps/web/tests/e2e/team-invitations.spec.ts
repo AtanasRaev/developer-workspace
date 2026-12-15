@@ -60,6 +60,21 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     const detailPath = new URL(page.url()).pathname;
     const projectApi = detailPath.replace(/^\/app\//, "/api/v1/");
     const summaryApi = `${projectApi.split("/projects/")[0]}/time-summary`;
+    const clientApi = `${projectApi.split("/projects/")[0]}/clients`;
+    const clientResponse = await page.request.post(clientApi, {
+      headers: { origin: baseURL! },
+      data: { name: "Private Team client" },
+    });
+    expect(clientResponse.status()).toBe(201);
+    const { data: client } = await clientResponse.json();
+    expect(
+      (
+        await page.request.patch(projectApi, {
+          headers: { origin: baseURL! },
+          data: { revision: 0, clientId: client.id },
+        })
+      ).status(),
+    ).toBe(200);
     await seedTeamTask(detailPath.split("/").at(-1)!);
     await page.goto("/app");
     await ownerTeam.getByRole("link", { name: "Team members" }).press("Enter");
@@ -95,6 +110,7 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     await team.getByRole("link", { name: "Projects", exact: true }).press("Enter");
     const listPath = new URL(guest.url()).pathname;
     await expect(guest.getByRole("button", { name: "Create project" })).toHaveCount(0);
+    await expect(guest.getByRole("link", { name: "Clients", exact: true })).toHaveCount(0);
     const projectRow = guest.getByRole("listitem").filter({ hasText: "Shared project" });
     await expect(projectRow.getByRole("term")).toHaveText(["To do", "In progress", "Done"]);
     await expect(projectRow.getByRole("definition")).toHaveText(["1", "0", "0"]);
@@ -102,6 +118,9 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     await guest.getByRole("link", { name: "Shared project" }).press("Enter");
     await expect(guest).toHaveURL(detailPath);
     await expect(guest.getByRole("heading", { name: "Shared project" })).toBeVisible();
+    await expect(guest.getByLabel("Client", { exact: true })).toHaveCount(0);
+    await expect(guest.getByText("Private Team client")).toHaveCount(0);
+    expect((await guest.request.get(clientApi)).status()).toBe(403);
     await expect(guest.getByRole("heading", { name: "Rate history" })).toHaveCount(0);
     await expect(guest.getByRole("link", { name: "Time", exact: true })).toHaveCount(0);
     await expect(guest.getByRole("button", { name: "Archive project" })).toHaveCount(0);

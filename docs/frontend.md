@@ -102,6 +102,13 @@ Stop all unfinished timers in a project before you archive it. An archived proje
 
 On the workspace card, open **Time overview** for a Personal workspace or **Time summary** for a Team workspace. In **Timesheet export**, enter **Start date (UTC)** and **End date (UTC)**. Select **Download CSV**. Only the current workspace owner can export its saved entries. The export includes both dates in UTC. Refer to the [CSV columns and limits](api.md#timesheet-csv-export-implemented-v06-first-slice).
 
+## Clients and project assignment (Implemented, v0.6 second slice)
+
+- From **Projects** in a Personal or Team workspace that you own, open **Clients**. Enter a display name in **New client name**. Select **Create client**.
+- To rename a client, change its **Client name**. Select **Save client name**. Assigned projects use the new name.
+- To assign a client, open an active project. Select a name in **Client**. Select **Save client**. To clear the assignment, select **No client** and save.
+- Only the workspace owner can open the client directory or see the assignment controls. Team members can continue to open the project.
+
 ## Monthly Personal workspace dashboard (Implemented, v0.1 seventh slice)
 
 - **This month** shows recorded time, billable time, billable time without a rate, and estimated earnings for the current month in the owner's time zone. If the time zone is unavailable, the dashboard shows a message and uses UTC.

@@ -40,6 +40,7 @@ const PROJECTS_BASELINE_MIGRATIONS = [...BASELINE_MIGRATIONS, "20261202120000_pr
 const TASKS_BASELINE_MIGRATIONS = [...PROJECTS_BASELINE_MIGRATIONS, "20261202130000_tasks"];
 const COMPLETED_TIMER_SESSIONS_MIGRATION = "20261210120000_completed_timer_sessions";
 const MERGE_OUTBOX_MIGRATION = "20261214123000_merge_outbox";
+const PROJECT_CLIENTS_MIGRATION = "20261215120000_project_clients";
 const MIGRATIONS = readdirSync("prisma/migrations", { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
   .map((entry) => entry.name)
@@ -209,6 +210,20 @@ const PROJECT_UPGRADES = [
     preserveGitHubConnection: true,
     preserveCompletedSessions: true,
     preserveMergeFact: true,
+  },
+  {
+    slice: "Project clients",
+    schema: `project_clients_upgrade_${randomBytes(6).toString("hex")}`,
+    migrations: MIGRATIONS.filter((migration) => migration < PROJECT_CLIENTS_MIGRATION),
+    preserveTasks: true,
+    preserveTimeEntries: true,
+    preserveTimers: true,
+    preservePrices: true,
+    preserveLinks: true,
+    preserveTerminal: true,
+    preserveControl: true,
+    preserveGitHubConnection: true,
+    preserveCompletedSessions: true,
   },
 ];
 
@@ -582,6 +597,7 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
       });
       const active = await client.project.create({
         data: { workspaceId, name: "Active fixture", creationKey: randomUUID(), revision: 2 },
+        omit: { clientId: true },
       });
       const archived = await client.project.create({
         data: {
@@ -591,6 +607,7 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
           revision: 3,
           archivedAt: new Date("2026-03-01T00:00:00Z"),
         },
+        omit: { clientId: true },
       });
       for (const project of [active, archived]) {
         await client.projectRate.createMany({
@@ -875,6 +892,7 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
               include: {
                 projects: {
                   orderBy: { id: "asc" },
+                  omit: { clientId: true },
                   include: { rates: { orderBy: { revision: "asc" } } },
                 },
               },
@@ -938,6 +956,12 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
         ]);
       }
       expect(await snapshot()).toEqual(before);
+      expect(
+        await client.project.findMany({
+          where: { workspaceId },
+          select: { clientId: true },
+        }),
+      ).toEqual([{ clientId: null }, { clientId: null }]);
       expect(await readTasks()).toEqual(tasksBefore);
       expect(await client.task.count({ where: { workspaceId, archivedAt: { not: null } } })).toBe(
         0,

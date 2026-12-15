@@ -1,4 +1,9 @@
-import { ProjectIdParams, ProjectItem, UpdateProjectInput } from "@devws/contracts";
+import {
+  ProjectDetailItem,
+  ProjectIdParams,
+  ProjectItem,
+  UpdateProjectInput,
+} from "@devws/contracts";
 import { getRouteFallbackHandlers } from "@/lib/api/fallback";
 import { apiHandler } from "@/lib/api/handler";
 import { getProjectDetail, updateProject } from "@/modules/projects";
@@ -9,7 +14,7 @@ export const GET = apiHandler({
   route,
   auth: true,
   params: ProjectIdParams,
-  response: ProjectItem,
+  response: ProjectDetailItem,
   async handle({ principal, params }) {
     const { project } = await getProjectDetail(principal, params.id, params.projectId);
     return { data: project };

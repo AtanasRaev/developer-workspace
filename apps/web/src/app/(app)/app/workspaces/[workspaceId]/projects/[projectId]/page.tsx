@@ -10,6 +10,7 @@ import { ProjectTimer } from "@/components/app/time-entries/project-timer";
 import { TerminalTokens } from "@/components/app/projects/terminal-tokens";
 import { buttonVariants } from "@/components/ui/button";
 import { requirePageSession } from "@/lib/page-session";
+import { listClients } from "@/modules/clients";
 import { readGitHubRepository } from "@/modules/github-repositories";
 import { getMe } from "@/modules/identity/me";
 import { listRepositoryLinks } from "@/modules/manual-links";
@@ -62,22 +63,31 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
     repositoryLinks,
     terminalTokens,
     githubRepository,
+    clients,
   } =
     workspace.isOwner && query.success
       ? await loadProjectPage(async () => {
           // Read the project revision first. If a rate changes during the page load, a write
           // using the earlier revision cannot overwrite that change.
-          const [rates, currentRates, me, repositoryLinks, terminalTokens, githubRepository] =
-            await Promise.all([
-              listProjectRates(principal, workspaceId, projectId, query.data),
-              query.data.cursor
-                ? listProjectRates(principal, workspaceId, projectId, { limit: 1 })
-                : undefined,
-              project.archivedAt === null ? getMe(principal) : undefined,
-              personal ? listRepositoryLinks(principal, workspaceId, projectId) : undefined,
-              personal ? listProjectTerminalTokens(principal, workspaceId, projectId) : undefined,
-              personal ? readGitHubRepository(principal, workspaceId, projectId) : undefined,
-            ]);
+          const [
+            rates,
+            currentRates,
+            me,
+            repositoryLinks,
+            terminalTokens,
+            githubRepository,
+            clients,
+          ] = await Promise.all([
+            listProjectRates(principal, workspaceId, projectId, query.data),
+            query.data.cursor
+              ? listProjectRates(principal, workspaceId, projectId, { limit: 1 })
+              : undefined,
+            project.archivedAt === null ? getMe(principal) : undefined,
+            personal ? listRepositoryLinks(principal, workspaceId, projectId) : undefined,
+            personal ? listProjectTerminalTokens(principal, workspaceId, projectId) : undefined,
+            personal ? readGitHubRepository(principal, workspaceId, projectId) : undefined,
+            project.archivedAt === null ? listClients(principal, workspaceId) : undefined,
+          ]);
           return {
             rates,
             currentRate: (currentRates ?? rates).items[0],
@@ -85,6 +95,7 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
             repositoryLinks,
             terminalTokens,
             githubRepository,
+            clients,
           };
         })
       : {};
@@ -179,6 +190,7 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
               pagePath={pagePath}
               workspaceId={workspaceId}
               project={project}
+              clients={clients ?? []}
               currentRate={currentRate}
               preferredCurrency={preferredCurrency}
             />

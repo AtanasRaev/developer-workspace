@@ -100,14 +100,14 @@ Each route requires a browser session and current Team membership. A Personal wo
 
 Each route starts with `/api/v1/workspaces/{id}/projects`. These rules apply to the Personal workspace. Only its owner can use these routes. The owner must have `OWNER` membership. Rate access has a separate check. Project list and detail responses contain no rate data.
 
-| Method  | Path after `projects` | Request                                                     | Result                                                                                                          |
-| ------- | --------------------- | ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `GET`   | None                  | Optional `archived`, `limit`, and `cursor` query parameters | `200` with one page of projects, newest first. `archived=true` lists archived projects. The default is `false`. |
-| `POST`  | None                  | `name`, `creationKey`                                       | `201` with the new project. The creation key is a client-generated UUID.                                        |
-| `GET`   | `/{projectId}`        | None                                                        | `200` with the project.                                                                                         |
-| `PATCH` | `/{projectId}`        | `revision` and either `name` or `archive: true`             | `200` with the project.                                                                                         |
-| `GET`   | `/{projectId}/rates`  | Optional `limit` and `cursor` query parameters              | `200` with rates in descending revision order. The first entry on the first page is the current rate.           |
-| `POST`  | `/{projectId}/rates`  | `revision`, `amount`, `currency`                            | `200` with the project. Read the rates to get the new history.                                                  |
+| Method  | Path after `projects` | Request                                                      | Result                                                                                                          |
+| ------- | --------------------- | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| `GET`   | None                  | Optional `archived`, `limit`, and `cursor` query parameters  | `200` with one page of projects, newest first. `archived=true` lists archived projects. The default is `false`. |
+| `POST`  | None                  | `name`, `creationKey`                                        | `201` with the new project. The creation key is a client-generated UUID.                                        |
+| `GET`   | `/{projectId}`        | None                                                         | `200` with the project.                                                                                         |
+| `PATCH` | `/{projectId}`        | `revision` and one of `name`, `archive: true`, or `clientId` | `200` with the project.                                                                                         |
+| `GET`   | `/{projectId}/rates`  | Optional `limit` and `cursor` query parameters               | `200` with rates in descending revision order. The first entry on the first page is the current rate.           |
+| `POST`  | `/{projectId}/rates`  | `revision`, `amount`, `currency`                             | `200` with the project. Read the rates to get the new history.                                                  |
 
 - A project has `id`, `name`, `archivedAt`, and `revision`. An active project has `archivedAt: null`. A name has 1 to 200 characters after the server removes leading and trailing spaces. Duplicate names are permitted.
 - A rate has `amount`, `currency`, `effectiveAt`, and `revision`. The request amount is a nonnegative decimal string with at most 15 digits before the decimal point and up to four digits after it. The response has four digits after the decimal point. See [the approved slice](projects-slice.md) for the supported currencies.
@@ -127,6 +127,22 @@ Only the Team Owner can list and set project rates, list and read time entries, 
 ### Team project status overview (Implemented, v0.4)
 
 The active Team project list adds `taskStatusCounts` to each project on the page. It contains the number of active tasks in each status for that project. The keys are `TODO`, `IN_PROGRESS`, and `DONE`. A status with no tasks has a count of zero. The field is absent from archived project lists, Personal project lists, and project detail responses.
+
+## Client records and project assignment (Implemented, v0.6 second slice)
+
+Use a browser session. Only the current owner of the Personal or Team workspace can use the client routes or change a project assignment. The owner must have `OWNER` membership. A member without the Owner role gets `403 FORBIDDEN`. A user without membership gets `404 WORKSPACE_NOT_FOUND`. Writes require the permitted Origin.
+
+| Method  | Path                                         | Request    | Result                                             |
+| ------- | -------------------------------------------- | ---------- | -------------------------------------------------- |
+| `GET`   | `/api/v1/workspaces/{id}/clients`            | None       | `200` with the client list, sorted by name and ID. |
+| `POST`  | `/api/v1/workspaces/{id}/clients`            | `{ name }` | `201` with the new client.                         |
+| `PATCH` | `/api/v1/workspaces/{id}/clients/{clientId}` | `{ name }` | `200` with the renamed client.                     |
+
+A client response has `id` and `name`. The server removes leading and trailing spaces from the display name. The result must have 1 to 200 UTF-16 code units. The server rejects control characters and unpaired surrogates in the result. Duplicate names are permitted. Each successful create request adds a record. If the result is unknown, read the directory before you retry.
+
+Send `{ revision, clientId }` to the project PATCH route. Use an ID from the same workspace to assign a client. Use `null` to clear the assignment. A client or project ID outside the workspace gives `404 NOT_FOUND`. The project must be active and the revision must be current. A change increases the revision by one. Saving the current assignment keeps the revision.
+
+The project detail GET response includes `clientId` for the owner. Its value is `null` for an unassigned project. Member responses omit this field. Project responses omit client names. Project lists omit client data. The timesheet export uses its existing columns.
 
 ## Task routes (Implemented, v0.1 second slice)
 

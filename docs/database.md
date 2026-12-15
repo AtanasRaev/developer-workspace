@@ -172,6 +172,13 @@ Run these commands from the repository root with `pnpm --filter @devws/web <comm
 | `20261203120000_project_timers`    | v0.1 fourth slice | Timer, interval, and receipt tables and write guards                                        |
 | `20261204120000_billable_earnings` | v0.1 sixth slice  | Billing choices, price segments, a rate lookup index, and a price coverage guard            |
 
+### Client records and project assignment (Implemented, v0.6 second slice)
+
+- Migration `20261215120000_project_clients` adds `Client` and the nullable `Project.clientId` column. Existing projects keep their data and start with a null client ID. The earlier app can still use the schema after the migration.
+- The client's only business field is its display name. The API validates the name before it writes the record.
+- The foreign key from `Project(workspaceId, clientId)` to `Client(workspaceId, id)` permits a null client ID. It rejects a reference to a client in a different workspace. Both column pairs have indexes.
+- If `devws_app_runtime` exists, the migration grants it SELECT and INSERT on `Client` and UPDATE on `name` and `updatedAt`. The role setup script grants the same access when it makes a new role.
+
 ### Make a migration without a database (Implemented, v0.0.3)
 
 This method does not need a database connection. v0.0.3 used it for `20261130200000_auth`. Do these steps in `apps/web`:
