@@ -1,4 +1,5 @@
 BEGIN;
+SET LOCAL lock_timeout = '5s';
 
 CREATE TABLE "Client" (
     "id" UUID NOT NULL,

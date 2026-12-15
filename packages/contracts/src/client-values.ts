@@ -6,4 +6,5 @@ export const ClientName = z
   .trim()
   .min(1)
   .max(200)
+  .refine((value) => value.length <= 200)
   .regex(/^[^\p{Cc}\p{Cs}]+$/u);

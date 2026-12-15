@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readdirSync } from "node:fs";
-import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -931,6 +931,43 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
           legacyMergeTime,
           legacyReceiptTime,
         );
+      }
+      if (fixture.slice === "Project clients") {
+        const sql = await readFile(
+          join("prisma/migrations", PROJECT_CLIENTS_MIGRATION, "migration.sql"),
+          "utf8",
+        );
+        const migration = new pg.Client({
+          ...poolConfig(process.env.TEST_DATABASE_URL!),
+          query_timeout: 12_000,
+        });
+        try {
+          await migration.connect();
+          const { rows } = await migration.query<{ name: string }>(
+            "SELECT current_database() AS name",
+          );
+          assertConnectedToTestDatabase(rows[0]?.name ?? "");
+          await migration.query(`SET search_path TO "${schema}"`);
+          await migration.query("SET statement_timeout = '10s'");
+          await client.$transaction(
+            async (reader) => {
+              await reader.$queryRawUnsafe(`SELECT "id" FROM "${schema}"."Project" WHERE false`);
+              await expect(migration.query(sql)).rejects.toMatchObject({ code: "55P03" });
+            },
+            { timeout: 15_000 },
+          );
+        } finally {
+          await migration.end();
+        }
+        expect(
+          await client.$queryRaw`
+          SELECT to_regclass(${`"${schema}"."Client"`})::text AS "clientTable",
+            EXISTS (
+              SELECT 1 FROM information_schema.columns
+              WHERE table_schema = ${schema} AND table_name = 'Project' AND column_name = 'clientId'
+            ) AS "clientColumn"
+        `,
+        ).toEqual([{ clientTable: null, clientColumn: false }]);
       }
       await deployMigrations(schema);
       expect(await appliedMigrations(schema)).toEqual(MIGRATIONS);

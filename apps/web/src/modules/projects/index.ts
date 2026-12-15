@@ -309,7 +309,8 @@ export async function updateProject(
       );
     }
     if ("clientId" in input) {
-      const { revision, clientId } = input;
+      const { revision } = input;
+      const clientId = input.clientId?.toLowerCase() ?? null;
       const project = await editableProject(transaction, key, revision);
       if (project.clientId === clientId) return toProjectItem(project);
       if (

@@ -91,6 +91,10 @@ it.each(["PERSONAL", "TEAM"] as const)(
     expect(client).toEqual({ id: expect.any(String), name: "First client" });
     expect(await read(await api.assign(project.id, 0, client.id))).toMatchObject({ revision: 1 });
     expect(await read(await api.assign(project.id, 1, client.id))).toMatchObject({ revision: 1 });
+    const mixedCaseId = client.id.replace(/[a-f]/, (letter: string) => letter.toUpperCase());
+    expect(await read(await api.assign(project.id, 1, mixedCaseId))).toMatchObject({
+      revision: 1,
+    });
     await rejected(await api.assign(project.id, 0, null), 409, "CONFLICT");
 
     expect(await read(await api.rename(client.id, "Renamed client"))).toEqual({
@@ -174,10 +178,17 @@ it("rejects invalid client names on create and rename", async () => {
   const owner = await createSignedInUser(db, "owner@example.com");
   const workspaceId = await createTeamWorkspace(db, owner.userId);
   const api = workspaceRequests(workspaceId, owner.cookie);
-  const client = await read(await api.create("A".repeat(200)), 201);
-  for (const name of ["", " \t ", "A".repeat(201), "A\u0000B", "\ud800"]) {
+  const createName = "😀".repeat(100);
+  const renameName = "🙂".repeat(100);
+  const client = await read(await api.create(` ${createName} `), 201);
+  expect(client.name).toBe(createName);
+  expect(await read(await api.rename(client.id, ` ${renameName} `))).toEqual({
+    id: client.id,
+    name: renameName,
+  });
+  for (const name of ["", " \t ", "A".repeat(201), `${createName}a`, "A\u0000B", "\ud800"]) {
     await rejected(await api.create(name), 400, "VALIDATION_ERROR");
     await rejected(await api.rename(client.id, name), 400, "VALIDATION_ERROR");
   }
-  expect(await read(await api.list())).toEqual([client]);
+  expect(await read(await api.list())).toEqual([{ id: client.id, name: renameName }]);
 });

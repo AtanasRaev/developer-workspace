@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { E2E_MAIL_PORT, E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, signUp, test } from "./support/fixtures";
@@ -61,9 +62,10 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     const projectApi = detailPath.replace(/^\/app\//, "/api/v1/");
     const summaryApi = `${projectApi.split("/projects/")[0]}/time-summary`;
     const clientApi = `${projectApi.split("/projects/")[0]}/clients`;
+    const clientName = `Private Team client ${randomUUID()}`;
     const clientResponse = await page.request.post(clientApi, {
       headers: { origin: baseURL! },
-      data: { name: "Private Team client" },
+      data: { name: clientName },
     });
     expect(clientResponse.status()).toBe(201);
     const { data: client } = await clientResponse.json();
@@ -119,7 +121,19 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     await expect(guest).toHaveURL(detailPath);
     await expect(guest.getByRole("heading", { name: "Shared project" })).toBeVisible();
     await expect(guest.getByLabel("Client", { exact: true })).toHaveCount(0);
-    await expect(guest.getByText("Private Team client")).toHaveCount(0);
+    await expect(guest.getByText(clientName)).toHaveCount(0);
+    const ownerDetail = await page.request.get(detailPath);
+    expect(ownerDetail.status()).toBe(200);
+    const ownerBody = await ownerDetail.text();
+    expect(ownerBody).toContain(clientName);
+    expect(ownerBody).toContain(client.id);
+    for (const path of [listPath, detailPath]) {
+      const response = await guest.request.get(path);
+      expect(response.status()).toBe(200);
+      const body = await response.text();
+      expect(body).not.toContain(clientName);
+      expect(body).not.toContain(client.id);
+    }
     expect((await guest.request.get(clientApi)).status()).toBe(403);
     await expect(guest.getByRole("heading", { name: "Rate history" })).toHaveCount(0);
     await expect(guest.getByRole("link", { name: "Time", exact: true })).toHaveCount(0);

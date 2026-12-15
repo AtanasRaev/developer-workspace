@@ -60,6 +60,29 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
   await expect(page.getByRole("button", { name: "Save client name" })).toBeEnabled();
   await page.reload();
   await expect(clientName).toHaveValue("Renamed client");
+
+  const clientApi = path.replace(/^\/app\//, "/api/v1/").replace(/\/projects$/, "/clients");
+  async function addClient(name: string) {
+    const response = await page.request.post(clientApi, {
+      headers: { origin: BASE_URL },
+      data: { name },
+    });
+    expect(response.status()).toBe(201);
+    const { data } = await response.json();
+    return data.id as string;
+  }
+  const duplicateIds = [
+    await addClient("Duplicate client"),
+    await addClient("Duplicate client"),
+  ] as const;
+  const namedNoClientId = await addClient("No client");
+  const duplicateLabels = duplicateIds.map((id) => `Duplicate client (${id.slice(-8)})`);
+  const namedNoClientLabel = `No client (${namedNoClientId.slice(-8)})`;
+  const directory = page.getByRole("list", { name: "Client directory" });
+  await page.reload();
+  for (const label of [...duplicateLabels, namedNoClientLabel]) {
+    await expect(directory.getByText(label, { exact: true })).toBeVisible();
+  }
   await expectNoHorizontalScroll(page);
 
   await page.getByRole("link", { name: "Back to projects" }).press("Enter");
@@ -71,11 +94,24 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
   await expect(saveClient).toBeEnabled();
   await page.reload();
   await expect(client.locator("option:checked")).toHaveText("Renamed client");
-  await client.selectOption("");
-  await saveClient.press("Enter");
-  await expect(saveClient).toBeEnabled();
-  await page.reload();
-  await expect(client).toHaveValue("");
+  for (const label of [...duplicateLabels, namedNoClientLabel, "No client"]) {
+    await expect(client.getByRole("option", { name: label, exact: true })).toHaveCount(1);
+  }
+  const projectApi = new URL(page.url()).pathname.replace(/^\/app\//, "/api/v1/");
+  for (const [label, id] of [
+    [duplicateLabels[1]!, duplicateIds[1]],
+    [namedNoClientLabel, namedNoClientId],
+    ["No client", null],
+  ] as const) {
+    await client.selectOption({ label });
+    await saveClient.press("Enter");
+    await expect(saveClient).toBeEnabled();
+    const response = await page.request.get(projectApi);
+    expect(response.status()).toBe(200);
+    expect((await response.json()).data.clientId).toBe(id);
+    await page.reload();
+    await expect(client).toHaveValue(id ?? "");
+  }
 
   await page.getByRole("button", { name: "Archive project" }).press("Enter");
   await expect(page.getByRole("button", { name: "Save rate" })).toHaveCount(0);
