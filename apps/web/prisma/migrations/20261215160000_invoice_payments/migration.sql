@@ -1,6 +1,10 @@
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 
+CREATE TABLE "InvoicePaymentRecordId" (
+    "id" uuid PRIMARY KEY
+);
+
 CREATE TABLE "InvoicePayment" (
     "id" uuid PRIMARY KEY,
     "workspaceId" uuid NOT NULL,
@@ -95,20 +99,6 @@ BEGIN
             CONSTRAINT = 'InvoicePayment_finalized_invoice_guard';
     END IF;
 
-    -- Lock the workspace for inserts on different invoices. Write a new row
-    -- version so a transaction with an earlier snapshot must retry.
-    UPDATE "Workspace" SET "ownerId" = "ownerId" WHERE "id" = NEW."workspaceId";
-
-    IF (TG_TABLE_NAME = 'InvoicePaymentReversal' AND EXISTS (
-        SELECT 1 FROM "InvoicePayment" WHERE "workspaceId" = NEW."workspaceId" AND "id" = NEW."id"
-    )) OR (TG_TABLE_NAME = 'InvoicePayment' AND EXISTS (
-        SELECT 1 FROM "InvoicePaymentReversal" WHERE "workspaceId" = NEW."workspaceId" AND "id" = NEW."id"
-    )) THEN
-        RAISE check_violation USING
-            MESSAGE = 'The payment record ID is already in use.',
-            CONSTRAINT = 'InvoicePayment_record_id_guard';
-    END IF;
-
     NEW."recordedAt" := statement_timestamp();
     IF TG_TABLE_NAME = 'InvoicePaymentReversal' THEN
         -- The foreign key and unique constraint permit one reversal of an existing payment.
@@ -139,6 +129,16 @@ BEGIN
 END;
 $$;
 
+CREATE FUNCTION assign_invoice_payment_record_id() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path FROM CURRENT AS $$
+BEGIN
+    -- One primary key reserves IDs for both record types in all workspaces.
+    INSERT INTO "InvoicePaymentRecordId" ("id") VALUES (gen_random_uuid())
+    RETURNING "id" INTO NEW."id";
+    RETURN NEW;
+END;
+$$;
+
 CREATE TRIGGER "InvoicePayment_guard"
 BEFORE INSERT ON "InvoicePayment"
 FOR EACH ROW EXECUTE FUNCTION guard_invoice_payment();
@@ -147,8 +147,16 @@ CREATE TRIGGER "InvoicePaymentReversal_guard"
 BEFORE INSERT ON "InvoicePaymentReversal"
 FOR EACH ROW EXECUTE FUNCTION guard_invoice_payment();
 
-REVOKE ALL ON "InvoicePayment", "InvoicePaymentReversal" FROM PUBLIC;
-REVOKE ALL ON FUNCTION guard_invoice_payment() FROM PUBLIC;
+CREATE TRIGGER "InvoicePayment_id_guard"
+BEFORE INSERT ON "InvoicePayment"
+FOR EACH ROW EXECUTE FUNCTION assign_invoice_payment_record_id();
+
+CREATE TRIGGER "InvoicePaymentReversal_id_guard"
+BEFORE INSERT ON "InvoicePaymentReversal"
+FOR EACH ROW EXECUTE FUNCTION assign_invoice_payment_record_id();
+
+REVOKE ALL ON "InvoicePayment", "InvoicePaymentReversal", "InvoicePaymentRecordId" FROM PUBLIC;
+REVOKE ALL ON FUNCTION guard_invoice_payment(), assign_invoice_payment_record_id() FROM PUBLIC;
 
 DO $access$
 DECLARE
@@ -157,18 +165,19 @@ DECLARE
 BEGIN
     EXECUTE format('ALTER FUNCTION guard_invoice_state() SET search_path = pg_catalog, %I, pg_temp', target_schema);
     EXECUTE format('ALTER FUNCTION guard_invoice_payment() SET search_path = pg_catalog, %I, pg_temp', target_schema);
+    EXECUTE format('ALTER FUNCTION assign_invoice_payment_record_id() SET search_path = pg_catalog, %I, pg_temp', target_schema);
 
     FOR entry IN
         SELECT DISTINCT 'TABLE' AS kind, format('%I', c.relname) AS target, a.grantee
         FROM pg_class c
         CROSS JOIN LATERAL aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) a
-        WHERE c.oid IN ('"InvoicePayment"'::regclass, '"InvoicePaymentReversal"'::regclass)
+        WHERE c.oid IN ('"InvoicePayment"'::regclass, '"InvoicePaymentReversal"'::regclass, '"InvoicePaymentRecordId"'::regclass)
             AND a.grantee <> c.relowner AND a.grantee <> 0
         UNION
         SELECT DISTINCT 'FUNCTION', format('%I()', p.proname), a.grantee
         FROM pg_proc p
         CROSS JOIN LATERAL aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
-        WHERE p.oid = 'guard_invoice_payment()'::regprocedure
+        WHERE p.oid IN ('guard_invoice_payment()'::regprocedure, 'assign_invoice_payment_record_id()'::regprocedure)
             AND a.grantee <> p.proowner AND a.grantee <> 0
     LOOP
         EXECUTE format('REVOKE ALL ON %s %s FROM %I', entry.kind, entry.target, pg_get_userbyid(entry.grantee));

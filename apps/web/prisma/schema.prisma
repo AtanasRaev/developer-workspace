@@ -542,7 +542,7 @@ model InvoiceLine {
 
 /// One manual payment in the saved invoice currency.
 model InvoicePayment {
-  id          String   @id @default(uuid(7)) @db.Uuid
+  id          String   @id @default(dbgenerated()) @db.Uuid
   workspaceId String   @db.Uuid
   invoiceId   String   @db.Uuid
   requestId   String   @db.Uuid
@@ -559,7 +559,7 @@ model InvoicePayment {
 
 /// One full reversal. The original payment supplies the amount.
 model InvoicePaymentReversal {
-  id          String   @id @default(uuid(7)) @db.Uuid
+  id          String   @id @default(dbgenerated()) @db.Uuid
   workspaceId String   @db.Uuid
   invoiceId   String   @db.Uuid
   paymentId   String   @db.Uuid
@@ -568,6 +568,11 @@ model InvoicePaymentReversal {
   payment InvoicePayment @relation(fields: [workspaceId, invoiceId, paymentId], references: [workspaceId, invoiceId, id], onDelete: Restrict, onUpdate: NoAction, map: "InvoicePaymentReversal_payment_fkey")
 
   @@unique([workspaceId, invoiceId, paymentId], map: "InvoicePaymentReversal_payment_key")
+}
+
+/// The database reserves IDs for payments and reversals in one table.
+model InvoicePaymentRecordId {
+  id String @id @db.Uuid
 }
 
 /// One timer state per Personal workspace. Keep its revision when the timer is idle.

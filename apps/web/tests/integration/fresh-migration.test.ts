@@ -342,6 +342,7 @@ describe("fresh migration", () => {
           "Invoice",
           "InvoiceLine",
           "InvoicePayment",
+          "InvoicePaymentRecordId",
           "InvoicePaymentReversal",
           "OutboxEvent",
           "OutboxConsumerCompletion",
