@@ -80,12 +80,20 @@ export default async function OverviewPage() {
                       </a>
                     </nav>
                     <MonthlyDashboard dashboard={dashboard} />
-                    <a
-                      href={`/app/workspaces/${workspace.id}/herdr-devices`}
-                      className={buttonVariants({ variant: "outline" })}
-                    >
-                      Herdr devices
-                    </a>
+                    <nav aria-label="Herdr" className="flex flex-wrap gap-2">
+                      <a
+                        href={`/app/workspaces/${workspace.id}/herdr-devices`}
+                        className={buttonVariants({ variant: "outline" })}
+                      >
+                        Herdr devices
+                      </a>
+                      <a
+                        href={`/app/workspaces/${workspace.id}/herdr-monitoring`}
+                        className={buttonVariants({ variant: "outline" })}
+                      >
+                        Herdr monitoring
+                      </a>
+                    </nav>
                   </>
                 ) : workspace.type === "TEAM" ? (
                   <nav aria-label="Team workspace" className="flex flex-wrap gap-2">

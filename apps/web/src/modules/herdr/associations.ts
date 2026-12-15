@@ -1,0 +1,199 @@
+import "server-only";
+import type { HerdrLinkInput, HerdrTargetQuery } from "@devws/contracts/herdr-monitoring";
+import { Prisma } from "@/generated/prisma/client";
+import { ApiError } from "@/lib/api/errors";
+import { getDb } from "@/lib/db";
+import { getProjectDetail } from "@/modules/projects";
+import {
+  requirePersonalWorkspaceOwner,
+  type Principal,
+  type WorkspaceAccess,
+} from "@/modules/workspaces/authorization";
+
+type Target = HerdrLinkInput["target"];
+type TargetFields = { projectId: string; taskId: string | null; workSessionId: string | null };
+type TargetRow = TargetFields & {
+  projectName: string;
+  taskTitle: string | null;
+  stoppedAt: Date | null;
+};
+
+function targetDetails(row: TargetRow): { target: Target; label: string } {
+  const { projectName, projectId, taskId, taskTitle, workSessionId, stoppedAt } = row;
+  if (taskId && taskTitle !== null) {
+    return { target: { type: "task", projectId, taskId }, label: `${projectName} / ${taskTitle}` };
+  }
+  if (workSessionId && stoppedAt) {
+    return {
+      target: { type: "workSession", projectId, workSessionId },
+      label: `${projectName} / ${stoppedAt.toISOString()}`,
+    };
+  }
+  return { target: { type: "project", projectId }, label: projectName };
+}
+
+export async function listAssociations(
+  db: Prisma.TransactionClient,
+  { workspaceId, userId }: WorkspaceAccess,
+) {
+  const rows = await db.$queryRaw<
+    (TargetRow & {
+      id: string;
+      deviceId: string;
+      streamId: string;
+      agentSessionId: string;
+      archived: boolean;
+    })[]
+  >`
+    SELECT a.id, a."deviceId", a."streamId", a."agentSessionId", a."projectId", a."taskId", a."workSessionId",
+        p.name AS "projectName", t.title AS "taskTitle", s."stoppedAt",
+        (p."archivedAt" IS NOT NULL OR t."archivedAt" IS NOT NULL) AS archived
+    FROM "HerdrAssociation" a
+    JOIN "Project" p ON p."workspaceId" = a."workspaceId" AND p.id = a."projectId"
+    LEFT JOIN "Task" t ON t."workspaceId" = a."workspaceId" AND t."projectId" = p.id AND t.id = a."taskId"
+    LEFT JOIN "CompletedTimerSession" s ON s."workspaceId" = a."workspaceId" AND s."projectId" = p.id
+        AND s.id = a."workSessionId"
+    WHERE a."workspaceId" = ${workspaceId}::uuid AND a."userId" = ${userId}::uuid
+        AND (a."taskId" IS NULL OR t.id IS NOT NULL) AND (a."workSessionId" IS NULL OR s.id IS NOT NULL)
+    ORDER BY a.id
+  `;
+  return rows.map(({ id, deviceId, streamId, agentSessionId, archived, ...target }) => ({
+    id,
+    agent: { deviceId, streamId, agentSessionId },
+    archived,
+    ...targetDetails(target),
+  }));
+}
+
+export async function listHerdrTargets(
+  principal: Principal,
+  requestedWorkspaceId: string,
+  query: HerdrTargetQuery,
+) {
+  return getDb().$transaction(
+    async (db) => {
+      const { workspaceId, userId } = await requirePersonalWorkspaceOwner(
+        principal,
+        requestedWorkspaceId,
+        db,
+      );
+      const task = query.type === "task";
+      const session = query.type === "workSession";
+      const limit = 20;
+      const label = task
+        ? Prisma.sql`p.name || ' / ' || t.title`
+        : session
+          ? Prisma.sql`p.name || ' / ' || to_char(s."stoppedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS')`
+          : Prisma.sql`p.name`;
+      const rows = await db.$queryRaw<TargetRow[]>`
+      SELECT p.id AS "projectId", p.name AS "projectName",
+        ${task ? Prisma.sql`t.id` : Prisma.sql`NULL::uuid`} AS "taskId",
+        ${task ? Prisma.sql`t.title` : Prisma.sql`NULL::text`} AS "taskTitle",
+        ${session ? Prisma.sql`s.id` : Prisma.sql`NULL::uuid`} AS "workSessionId",
+        ${session ? Prisma.sql`s."stoppedAt"` : Prisma.sql`NULL::timestamptz`} AS "stoppedAt"
+      FROM "Project" p
+      JOIN "Workspace" w ON w.id = p."workspaceId" AND w."ownerId" = ${userId}::uuid
+      ${task ? Prisma.sql`JOIN "Task" t ON t."workspaceId" = p."workspaceId" AND t."projectId" = p.id AND t."archivedAt" IS NULL` : Prisma.empty}
+      ${session ? Prisma.sql`JOIN "CompletedTimerSession" s ON s."workspaceId" = p."workspaceId" AND s."projectId" = p.id` : Prisma.empty}
+      WHERE p."workspaceId" = ${workspaceId}::uuid AND p."archivedAt" IS NULL
+          AND strpos(lower(${label}), lower(${query.search})) > 0
+      ORDER BY ${label}, p.id ${task ? Prisma.sql`, t.id` : Prisma.empty}
+          ${session ? Prisma.sql`, s.id` : Prisma.empty}
+      LIMIT ${limit + 1} OFFSET ${(query.page - 1) * limit}
+    `;
+      return { items: rows.slice(0, limit).map(targetDetails), hasMore: rows.length > limit };
+    },
+    { isolationLevel: "RepeatableRead" },
+  );
+}
+
+export async function createHerdrAssociation(
+  principal: Principal,
+  requestedWorkspaceId: string,
+  { agent, target }: HerdrLinkInput,
+) {
+  return getDb().$transaction(async (db) => {
+    const { workspaceId, userId } = await requirePersonalWorkspaceOwner(
+      principal,
+      requestedWorkspaceId,
+      db,
+    );
+    const { project } = await getProjectDetail(principal, workspaceId, target.projectId, db);
+    if (project.archivedAt) throw new ApiError("CONFLICT");
+
+    const scope = { workspaceId, projectId: project.id };
+    const taskId = target.type === "task" ? target.taskId : null;
+    const workSessionId = target.type === "workSession" ? target.workSessionId : null;
+    if (taskId) {
+      const task = await db.task.findUnique({
+        where: { ...scope, id: taskId },
+        select: { archivedAt: true },
+      });
+      if (!task) throw new ApiError("NOT_FOUND");
+      if (task.archivedAt) throw new ApiError("CONFLICT");
+    }
+    if (
+      workSessionId &&
+      !(await db.completedTimerSession.findUnique({
+        where: { ...scope, id: workSessionId },
+        select: { id: true },
+      }))
+    )
+      throw new ApiError("NOT_FOUND");
+
+    const [saved] = await db.$queryRaw<{ id: string }[]>`
+      INSERT INTO "HerdrAssociation" ("workspaceId", "userId", "deviceId", "streamId",
+          "agentSessionId", "projectId", "taskId", "workSessionId")
+      VALUES (${workspaceId}::uuid, ${userId}::uuid, ${agent.deviceId}::uuid, ${agent.streamId}::uuid,
+          ${agent.agentSessionId}::uuid, ${project.id}::uuid, ${taskId}::uuid, ${workSessionId}::uuid)
+      ON CONFLICT DO NOTHING
+      RETURNING id
+    `;
+    if (!saved) throw new ApiError("CONFLICT");
+    return saved;
+  });
+}
+
+export async function removeHerdrAssociation(
+  principal: Principal,
+  requestedWorkspaceId: string,
+  associationId: string,
+) {
+  return getDb().$transaction(async (db) => {
+    const { workspaceId, userId } = await requirePersonalWorkspaceOwner(
+      principal,
+      requestedWorkspaceId,
+      db,
+    );
+    const scope = { workspaceId, userId, id: associationId };
+    const link = await db.herdrAssociation.findFirst({
+      where: scope,
+      select: { projectId: true, taskId: true },
+    });
+    if (!link) throw new ApiError("NOT_FOUND");
+    const [project] = await db.$queryRaw<{ archivedAt: Date | null }[]>`
+      SELECT p."archivedAt"
+      FROM "Project" p JOIN "Workspace" w ON w.id = p."workspaceId"
+      JOIN "WorkspaceMember" m ON m."workspaceId" = w.id AND m."userId" = w."ownerId"
+      WHERE p."workspaceId" = ${workspaceId}::uuid AND p.id = ${link.projectId}::uuid
+          AND w.type = 'PERSONAL' AND w."ownerId" = ${userId}::uuid AND m.role = 'OWNER'
+      FOR SHARE OF w, m, p
+    `;
+    if (!project) throw new ApiError("NOT_FOUND");
+    if (project.archivedAt) throw new ApiError("CONFLICT");
+    if (link.taskId) {
+      const [task] = await db.$queryRaw<{ archivedAt: Date | null }[]>`
+        SELECT "archivedAt" FROM "Task"
+        WHERE "workspaceId" = ${workspaceId}::uuid AND "projectId" = ${link.projectId}::uuid
+            AND id = ${link.taskId}::uuid
+        FOR SHARE
+      `;
+      if (!task) throw new ApiError("NOT_FOUND");
+      if (task.archivedAt) throw new ApiError("CONFLICT");
+    }
+
+    const { count } = await db.herdrAssociation.deleteMany({ where: scope });
+    if (!count) throw new ApiError("NOT_FOUND");
+    return { id: associationId };
+  });
+}

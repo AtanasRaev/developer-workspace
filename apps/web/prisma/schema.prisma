@@ -175,6 +175,7 @@ model Project {
   githubRepository        ProjectGitHubRepository?
   terminalTokens          ProjectTerminalToken[]
   completedTimerSessions  CompletedTimerSession[]
+  herdrAssociations       HerdrAssociation[]
   githubPullRequestMerges GitHubPullRequestMerge[]
   externalReports         ExternalReport[]
 
@@ -220,6 +221,7 @@ model Task {
   pullRequestLinks   TaskPullRequestLink[]
   assignment         TeamTaskAssignment?
   completedAssignees Json?
+  herdrAssociations  HerdrAssociation[]
 
   @@unique([workspaceId, projectId, creationKey])
   @@unique([workspaceId, projectId, id])
@@ -668,9 +670,10 @@ model CompletedTimerSession {
   startRequestKey String   @db.Uuid
   stoppedAt       DateTime @db.Timestamptz(3)
 
-  project      Project                            @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade, map: "CompletedTimerSession_project_fkey")
-  startRequest ProjectTimerRequest                @relation(fields: [workspaceId, startRequestKey], references: [workspaceId, requestKey], onDelete: NoAction, map: "CompletedTimerSession_start_fkey")
-  pullRequests CompletedTimerSessionPullRequest[]
+  project           Project                            @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade, map: "CompletedTimerSession_project_fkey")
+  startRequest      ProjectTimerRequest                @relation(fields: [workspaceId, startRequestKey], references: [workspaceId, requestKey], onDelete: NoAction, map: "CompletedTimerSession_start_fkey")
+  pullRequests      CompletedTimerSessionPullRequest[]
+  herdrAssociations HerdrAssociation[]
 
   @@unique([workspaceId, startRequestKey], map: "CompletedTimerSession_start_key")
   @@unique([workspaceId, projectId, id], map: "CompletedTimerSession_scope_key")
@@ -810,10 +813,12 @@ model HerdrDevice {
   freshAt          DateTime? @db.Timestamptz(3)
   needsBaseline    Boolean   @default(dbgenerated("true"))
 
-  member      WorkspaceMember   @relation(fields: [workspaceId, userId], references: [workspaceId, userId], onDelete: Cascade, onUpdate: Restrict)
-  submissions HerdrSubmission[]
+  member       WorkspaceMember    @relation(fields: [workspaceId, userId], references: [workspaceId, userId], onDelete: Cascade, onUpdate: Restrict)
+  submissions  HerdrSubmission[]
+  associations HerdrAssociation[]
 
   @@unique([workspaceId, id])
+  @@unique([workspaceId, userId, id], map: "HerdrDevice_owner_scope_key")
   @@index([workspaceId, userId])
 }
 
@@ -836,4 +841,25 @@ model HerdrSubmission {
   @@unique([deviceId, submissionId])
   @@unique([deviceId, streamId, sequence])
   @@index([workspaceId, deviceId])
+}
+
+model HerdrAssociation {
+  id             String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId    String  @db.Uuid
+  userId         String  @db.Uuid
+  deviceId       String  @db.Uuid
+  streamId       String  @db.Uuid
+  agentSessionId String  @db.Uuid
+  projectId      String  @db.Uuid
+  taskId         String? @db.Uuid
+  workSessionId  String? @db.Uuid
+
+  device      HerdrDevice            @relation(fields: [workspaceId, userId, deviceId], references: [workspaceId, userId, id], onDelete: Cascade, onUpdate: Restrict, map: "HerdrAssociation_device_fkey")
+  project     Project                @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade, onUpdate: Restrict, map: "HerdrAssociation_project_fkey")
+  task        Task?                  @relation(fields: [workspaceId, projectId, taskId], references: [workspaceId, projectId, id], onDelete: Cascade, onUpdate: Restrict, map: "HerdrAssociation_task_fkey")
+  workSession CompletedTimerSession? @relation(fields: [workspaceId, projectId, workSessionId], references: [workspaceId, projectId, id], onDelete: Cascade, onUpdate: Restrict, map: "HerdrAssociation_work_session_fkey")
+
+  @@unique([workspaceId, userId, deviceId, streamId, agentSessionId, projectId, taskId, workSessionId], map: "HerdrAssociation_link_key")
+  @@index([workspaceId, projectId, taskId, workSessionId], map: "HerdrAssociation_target_idx")
+  @@index([workspaceId, projectId, workSessionId], map: "HerdrAssociation_work_session_idx")
 }

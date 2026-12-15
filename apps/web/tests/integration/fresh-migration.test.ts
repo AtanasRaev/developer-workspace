@@ -5,6 +5,7 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
+import type { HerdrSubmissionInput } from "@devws/contracts/herdr-values";
 import { PrismaPg } from "@prisma/adapter-pg";
 import pg from "pg";
 import { afterAll, describe, expect, it, vi } from "vitest";
@@ -13,6 +14,7 @@ import { createAuth } from "@/lib/auth";
 import { getDb, poolConfig } from "@/lib/db";
 import { getAuthEnv } from "@/lib/env/server";
 import { assertConnectedToTestDatabase } from "../../prisma/db-target-guard";
+import { herdrBaseline, herdrSignal } from "../fixtures/herdr-monitoring";
 import { authRequest, sessionCookie } from "../setup/auth-request";
 import { PASSWORD } from "../setup/users";
 
@@ -341,6 +343,7 @@ describe("fresh migration", () => {
           "GitHubWebhookDelivery",
           "Invoice",
           "InvoiceLine",
+          "HerdrAssociation",
           "HerdrDevice",
           "HerdrSubmission",
           "InvoicePayment",
@@ -1452,7 +1455,7 @@ describe("timer migration lock order", () => {
 });
 
 it(
-  "upgrades populated data and enforces Herdr grants and ordering under the runtime role",
+  "upgrades populated Herdr data and enforces intake and monitoring grants under the runtime role",
   { timeout: 180_000 },
   async () => {
     await assertTestDatabase();
@@ -1507,8 +1510,14 @@ it(
       GRANT UPDATE ("name", "ownerId") ON "Workspace" TO devws_app_runtime
     `);
 
-      await deployMigrations(schema);
-      expect(await appliedMigrations(schema)).toEqual(MIGRATIONS);
+      const intakeMigration = MIGRATIONS[herdrMigration]!;
+      await cp(
+        join("prisma/migrations", intakeMigration),
+        join(directory, "migrations", intakeMigration),
+        { recursive: true },
+      );
+      await deployMigrations(schema, join(directory, "prisma.config.ts"));
+      expect(await appliedMigrations(schema)).toEqual(MIGRATIONS.slice(0, herdrMigration + 1));
       expect(await ownerDb.project.findUnique({ where: { id: project.id } })).toEqual(project);
       expect(await ownerDb.workspace.findUnique({ where: { id: workspace.id } })).toEqual(
         workspace,
@@ -1648,6 +1657,240 @@ it(
         [device.id],
       );
       expect((await append(2, "heartbeat", randomUUID())).rowCount).toBe(0);
+
+      await connection.query("RESET ROLE");
+      await connection.query(`
+        GRANT SELECT, INSERT, UPDATE ON "Project", "Task" TO devws_app_runtime;
+        GRANT SELECT, INSERT ON "CompletedTimerSession" TO devws_app_runtime;
+      `);
+      const effectiveExisting = () =>
+        connection.query(`
+        SELECT c.relname, a.attname, op, has_column_privilege('devws_app_runtime', c.oid, a.attnum, op) AS allowed
+        FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid
+        CROSS JOIN unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'REFERENCES']) op
+        WHERE c.oid IN ('"Project"'::regclass, '"Task"'::regclass, '"Workspace"'::regclass,
+          '"WorkspaceMember"'::regclass, '"CompletedTimerSession"'::regclass, '"RateLimit"'::regclass)
+          AND a.attnum > 0 AND NOT a.attisdropped
+        ORDER BY c.relname, a.attname, op
+      `);
+      const preservedGrants = (await effectiveExisting()).rows;
+      const preservedDevice = await ownerDb.herdrDevice.findUnique({ where: { id: device.id } });
+      const preservedReceipts = await ownerDb.herdrSubmission.findMany({ orderBy: { id: "asc" } });
+      await deployMigrations(schema);
+      expect(await appliedMigrations(schema)).toEqual(MIGRATIONS);
+      expect(await ownerDb.herdrDevice.findUnique({ where: { id: device.id } })).toEqual(
+        preservedDevice,
+      );
+      expect(await ownerDb.herdrSubmission.findMany({ orderBy: { id: "asc" } })).toEqual(
+        preservedReceipts,
+      );
+      expect((await effectiveExisting()).rows).toEqual(preservedGrants);
+
+      const acl = await connection.query(`
+        SELECT CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END AS grantee
+        FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a
+        WHERE c.oid = '"HerdrAssociation"'::regclass AND a.grantee <> c.relowner
+        ORDER BY a.privilege_type
+      `);
+      expect(acl.rows).toEqual([
+        { grantee: "devws_app_runtime" },
+        { grantee: "devws_app_runtime" },
+      ]);
+      const associationGrants = await connection.query(`
+        SELECT a.attname, op
+        FROM pg_attribute a
+        CROSS JOIN unnest(ARRAY['INSERT', 'UPDATE', 'REFERENCES']) op
+        WHERE a.attrelid = '"HerdrAssociation"'::regclass AND a.attnum > 0
+            AND has_column_privilege('devws_app_runtime', a.attrelid, a.attnum, op)
+        ORDER BY a.attname, op
+      `);
+      expect(associationGrants.rows).toEqual(
+        [
+          "agentSessionId",
+          "deviceId",
+          "projectId",
+          "streamId",
+          "taskId",
+          "userId",
+          "workSessionId",
+          "workspaceId",
+        ].map((attname) => ({ attname, op: "INSERT" })),
+      );
+      const guardAccess = await connection.query(
+        `
+        SELECT has_function_privilege($1, 'guard_herdr_association()', 'EXECUTE') AS "reader",
+            has_function_privilege('devws_app_runtime', 'guard_herdr_association()', 'EXECUTE') AS "runtime"
+      `,
+        [reader],
+      );
+      expect(guardAccess.rows).toEqual([{ reader: false, runtime: false }]);
+      const stateGrants = await connection.query(`
+        SELECT c.relname, a.attname, op
+        FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid
+        CROSS JOIN unnest(ARRAY['SELECT', 'UPDATE']) op
+        WHERE c.oid IN ('"HerdrDevice"'::regclass, '"HerdrSubmission"'::regclass)
+          AND a.attnum > 0 AND has_column_privilege('devws_app_runtime', c.oid, a.attnum, op)
+        ORDER BY c.relname, a.attname, op
+      `);
+      expect(stateGrants.rows).toEqual([
+        ...[
+          "createdAt",
+          "credentialDigest",
+          "freshAt",
+          "id",
+          "needsBaseline",
+          "revokedAt",
+          "sequence",
+          "streamId",
+          "userId",
+          "workspaceId",
+        ].flatMap((attname) => [
+          { relname: "HerdrDevice", attname, op: "SELECT" },
+          ...(attname === "revokedAt" ? [{ relname: "HerdrDevice", attname, op: "UPDATE" }] : []),
+        ]),
+        ...[
+          "deviceId",
+          "digest",
+          "gapBeforeBaseline",
+          "id",
+          "kind",
+          "observations",
+          "receivedAt",
+          "sentAt",
+          "sequence",
+          "streamId",
+          "submissionId",
+          "workspaceId",
+        ].map((attname) => ({ relname: "HerdrSubmission", attname, op: "SELECT" })),
+      ]);
+
+      const live = await limited.herdrDevice.create({
+        data: { workspaceId: workspace.id, userId: owner.id, credentialDigest: Buffer.alloc(32) },
+        select: { id: true },
+      });
+      const baseline = herdrBaseline();
+      await connection.query("SET ROLE devws_app_runtime");
+      const save = (
+        { kind, sequence, submissionId, streamId, sentAt }: HerdrSubmissionInput,
+        observations: unknown = [],
+      ) =>
+        connection.query(
+          `
+          INSERT INTO "HerdrSubmission" ("workspaceId", "deviceId", "submissionId", "streamId",
+            "sequence", "kind", "sentAt", "digest", "observations", "gapBeforeBaseline")
+          VALUES ($1, $2, $3, $4, $5, $6, $7, decode(repeat('00', 32), 'hex'), $8::jsonb, false)
+          RETURNING id
+        `,
+          [
+            workspace.id,
+            live.id,
+            submissionId,
+            streamId,
+            sequence,
+            kind,
+            sentAt,
+            JSON.stringify(observations),
+          ],
+        );
+      expect((await save(baseline, baseline.observations)).rowCount).toBe(1);
+      expect((await save(herdrSignal(baseline, 1))).rowCount).toBe(1);
+
+      const association = [
+        workspace.id,
+        owner.id,
+        live.id,
+        baseline.streamId,
+        baseline.observations[0]!.agentSessionId,
+        project.id,
+      ];
+      const insert = `
+        INSERT INTO "HerdrAssociation" ("workspaceId", "userId", "deviceId", "streamId", "agentSessionId", "projectId")
+        VALUES ($1, $2, $3, $4, $5, $6) RETURNING id
+      `;
+      expect(
+        (await connection.query(insert, [...association.slice(0, 4), randomUUID(), project.id]))
+          .rowCount,
+      ).toBe(0);
+      expect(
+        (await connection.query(insert, [workspace.id, randomUUID(), ...association.slice(2)]))
+          .rowCount,
+      ).toBe(0);
+      const localTask = await ownerDb.task.create({
+        data: {
+          workspaceId: workspace.id,
+          projectId: project.id,
+          title: "Synthetic task",
+          type: "BUG",
+          creationKey: randomUUID(),
+        },
+      });
+      await expect(
+        connection.query(
+          insert.replace('"projectId")', '"projectId", "workSessionId")').replace("$6)", "$6, $7)"),
+          [...association, randomUUID()],
+        ),
+      ).rejects.toMatchObject({ code: "23503" });
+      await expect(
+        connection.query(
+          insert
+            .replace('"projectId")', '"projectId", "taskId", "workSessionId")')
+            .replace("$6)", "$6, $7, $8)"),
+          [...association, localTask.id, randomUUID()],
+        ),
+      ).rejects.toMatchObject({ code: "23514" });
+
+      const linked = await connection.query(insert, association);
+      expect(linked.rows[0].id).toMatch(/^[a-f0-9-]{36}$/);
+      await expect(connection.query(insert, association)).rejects.toMatchObject({ code: "23505" });
+      await expect(
+        connection.query('UPDATE "HerdrAssociation" SET "projectId" = $1', [project.id]),
+      ).rejects.toMatchObject({ code: "42501" });
+      await expect(
+        connection.query(
+          insert
+            .replace('"projectId")', '"projectId", id)')
+            .replace("$6)", "$6, gen_random_uuid())"),
+          association,
+        ),
+      ).rejects.toMatchObject({ code: "42501" });
+
+      const writer = new pg.Client(poolConfig(process.env.TEST_DATABASE_URL!));
+      await writer.connect();
+      try {
+        expect((await writer.query("SELECT current_database() AS name")).rows[0].name).toMatch(
+          /_test$/,
+        );
+        await writer.query(`SET search_path TO "${schema}"; SET ROLE devws_app_runtime`);
+        await connection.query("BEGIN");
+        expect((await save(herdrSignal(baseline, 2, "gap"))).rowCount).toBe(1);
+        const pid = Number((await connection.query("SELECT pg_backend_pid() AS pid")).rows[0].pid);
+        const staleWrite = writer.query(insert, [
+          ...association.slice(0, 4),
+          baseline.observations[1]!.agentSessionId,
+          project.id,
+        ]);
+        try {
+          await expect
+            .poll(
+              async () =>
+                (
+                  await db.$queryRaw<{ blocked: boolean }[]>`
+            SELECT EXISTS (SELECT FROM pg_stat_activity WHERE ${pid}::int = ANY(pg_blocking_pids(pid))) AS blocked
+          `
+                )[0]?.blocked,
+            )
+            .toBe(true);
+        } finally {
+          await connection.query("COMMIT");
+        }
+        expect((await staleWrite).rowCount).toBe(0);
+        expect(
+          (await writer.query('DELETE FROM "HerdrAssociation" WHERE id = $1', [linked.rows[0].id]))
+            .rowCount,
+        ).toBe(1);
+      } finally {
+        await writer.end();
+      }
     } finally {
       await limited?.$disconnect();
       await ownerDb.$disconnect();

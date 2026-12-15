@@ -1,0 +1,82 @@
+import { z } from "zod";
+import { HerdrId, herdrAgentStatuses, herdrAgentTypes } from "./herdr-values";
+
+export const HerdrAgentIdentity = z.strictObject({
+  deviceId: HerdrId,
+  streamId: HerdrId,
+  agentSessionId: HerdrId,
+});
+
+export const HerdrReading = z.object({
+  agentSessionId: HerdrId,
+  agentType: z.enum(herdrAgentTypes),
+  status: z.enum(herdrAgentStatuses),
+  observedAt: z.iso.datetime({ precision: 3 }),
+});
+
+export const HerdrTarget = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("project"), projectId: z.uuid() }),
+  z.strictObject({ type: z.literal("task"), projectId: z.uuid(), taskId: z.uuid() }),
+  z.strictObject({
+    type: z.literal("workSession"),
+    projectId: z.uuid(),
+    workSessionId: z.uuid(),
+  }),
+]);
+
+export const HerdrLinkInput = z.strictObject({
+  agent: HerdrAgentIdentity,
+  target: HerdrTarget,
+});
+export type HerdrLinkInput = z.infer<typeof HerdrLinkInput>;
+
+const TargetType = z.enum(["project", "task", "workSession"]);
+export const HerdrTargetQuery = z.strictObject({
+  type: TargetType,
+  search: z.string().trim().max(100).default(""),
+  page: z.coerce.number().int().min(1).max(10_000).default(1),
+});
+export type HerdrTargetQuery = z.infer<typeof HerdrTargetQuery>;
+
+const TargetLabel = z.string().max(803);
+export const HerdrTargetOptions = z.object({
+  items: z.array(z.object({ target: HerdrTarget, label: TargetLabel })),
+  hasMore: z.boolean(),
+});
+export type HerdrTargetOptions = z.infer<typeof HerdrTargetOptions>;
+
+const HerdrAssociation = z.object({
+  id: HerdrId,
+  agent: HerdrAgentIdentity,
+  target: HerdrTarget,
+  label: TargetLabel,
+  archived: z.boolean(),
+});
+
+const marker = z.object({
+  kind: z.enum(["gap", "baseline"]),
+  streamId: HerdrId,
+  receivedAt: z.iso.datetime({ precision: 3 }),
+});
+
+export const HerdrMonitoring = z.object({
+  checkedAt: z.iso.datetime({ precision: 3 }),
+  devices: z.array(
+    z.object({
+      id: HerdrId,
+      freshness: z.enum(["online", "offline", "revoked"]),
+      coverage: z.enum(["current", "stale", "awaitingBaseline"]),
+      lastHeartbeatAt: z.iso.datetime({ precision: 3 }).nullable(),
+      streamId: HerdrId.nullable(),
+      readings: HerdrReading.array(),
+      history: z.array(
+        z.union([
+          marker,
+          HerdrReading.extend({ kind: z.literal("observation"), streamId: HerdrId }),
+        ]),
+      ),
+    }),
+  ),
+  associations: HerdrAssociation.array(),
+});
+export type HerdrMonitoring = z.infer<typeof HerdrMonitoring>;
