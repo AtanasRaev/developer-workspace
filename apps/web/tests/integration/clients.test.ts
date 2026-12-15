@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import pg from "pg";
 import { afterAll, beforeEach, expect, it } from "vitest";
 import { PATCH as renameClient } from "@/app/api/v1/workspaces/[id]/clients/[clientId]/route";
 import {
@@ -10,7 +11,7 @@ import {
   PATCH as patchProject,
 } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/route";
 import { GET as listProjects } from "@/app/api/v1/workspaces/[id]/projects/route";
-import { getDb } from "@/lib/db";
+import { getDb, poolConfig } from "@/lib/db";
 import { apiRequest } from "../setup/api-request";
 import { BASE_URL } from "../setup/auth-request";
 import { resetTestDatabase } from "../setup/reset-db";
@@ -153,9 +154,18 @@ it("rejects foreign IDs in the API and in a direct database update", async () =>
   await rejected(await api.rename(foreign.id, "Wrong workspace"), 404, "NOT_FOUND");
   await rejected(await api.assign(project.id, 0, foreign.id), 404, "NOT_FOUND");
   await rejected(await api.assign(foreignProject.id, 0, local.id), 404, "NOT_FOUND");
-  await expect(db.$executeRaw`
-    UPDATE "Project" SET "clientId" = ${foreign.id}::uuid WHERE id = ${project.id}::uuid
-  `).rejects.toMatchObject({ code: "P2010", meta: { code: "23503" } });
+  const connection = new pg.Client(poolConfig(process.env.TEST_DATABASE_URL!));
+  await connection.connect();
+  try {
+    await expect(
+      connection.query('UPDATE "Project" SET "clientId" = $1 WHERE id = $2', [
+        foreign.id,
+        project.id,
+      ]),
+    ).rejects.toMatchObject({ code: "23503", constraint: "Project_workspaceId_clientId_fkey" });
+  } finally {
+    await connection.end();
+  }
   expect(await read(await api.detail(project.id))).toMatchObject({ clientId: null, revision: 0 });
   expect(await read(await foreignApi.list())).toEqual([foreign]);
 });
