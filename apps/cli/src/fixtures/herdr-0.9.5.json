@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "ping": {
+    "id": "discovery:ping",
+    "result": {
+      "type": "pong",
+      "version": "0.9.5",
+      "protocol": 22,
+      "capabilities": { "live_handoff": false }
+    }
+  },
+  "inventory": {
+    "id": "discovery:agent.list",
+    "result": {
+      "type": "agent_list",
+      "agents": [
+        {
+          "workspace_id": "SENSITIVE_workspace_approved",
+          "tab_id": "SENSITIVE_tab",
+          "pane_id": "SENSITIVE_pane",
+          "terminal_id": "SENSITIVE_terminal",
+          "agent": "codex",
+          "agent_status": "working",
+          "focused": true,
+          "revision": 51632,
+          "completion_seq": 91743,
+          "state_change_seq": 81724,
+          "cwd": "/fixture/SENSITIVE_cwd",
+          "foreground_cwd": "/fixture/SENSITIVE_foreground",
+          "name": "SENSITIVE_name",
+          "display_agent": "SENSITIVE_display_label",
+          "terminal_title": "SENSITIVE_terminal_title",
+          "terminal_title_stripped": "SENSITIVE_stripped_title",
+          "title": "SENSITIVE_title",
+          "state_labels": { "working": "SENSITIVE_status_message" },
+          "tokens": { "model": "SENSITIVE_model", "usage": "SENSITIVE_usage" },
+          "agent_session": {
+            "agent": "codex",
+            "kind": "path",
+            "source": "SENSITIVE_source",
+            "value": "/fixture/SENSITIVE_session_path"
+          }
+        },
+        {
+          "workspace_id": "SENSITIVE_workspace_excluded",
+          "tab_id": "SENSITIVE_excluded_tab",
+          "pane_id": "SENSITIVE_excluded_pane",
+          "terminal_id": "SENSITIVE_excluded_terminal",
+          "agent": "pi",
+          "agent_status": "blocked",
+          "focused": false,
+          "revision": 10
+        }
+      ]
+    }
+  }
+}

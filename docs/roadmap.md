@@ -141,6 +141,10 @@ Completion criterion: the application collects most development metadata automat
 
 Herdr completion criterion. A developer can connect a machine that runs Herdr and see supported agents, their status, and their links to projects, tasks, and work sessions in Devaxis. The developer can receive notifications and review available activity statistics without recording each agent session by hand. Collection requires explicit consent. The integration provides read-only monitoring and no remote execution.
 
+### Herdr fixture-backed discovery (Implemented, v0.7 slice 1)
+
+The local adapter checks approval for one endpoint and a selected workspace set. It uses synthetic Herdr replies to test agent discovery and the observation fields. [Fixture coverage and pending live checks](v0.7-herdr.md#fixture-backed-discovery-implemented-v07-slice-1)
+
 ## v0.8 — Distribution and production hardening (Planned)
 
 Self-hosting with Docker Compose, public registration (after email verification and password recovery), production environment and database, security hardening, runtime database role with minimum permissions, `trustedProxies` for self-hosting, onboarding, accessibility, performance, backups, data export.

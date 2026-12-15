@@ -1,0 +1,145 @@
+// Subset of the Herdr 0.9.5 socket schema (schema version 1).
+// The schema version belongs to the schema document. Pong carries the server version and protocol.
+const SERVER_VERSION = "0.9.5";
+const PROTOCOL = 22;
+const MAX_REPLY_BYTES = 256 * 1024;
+const MAX_AGENTS = 256;
+
+const decoder = new TextDecoder("utf-8", { fatal: true });
+
+type JsonObject = Record<string, unknown>;
+type InventoryAgent = JsonObject & {
+  workspace_id: string;
+  agent_status: string;
+};
+
+function isObject(value: unknown): value is JsonObject {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isUint(value: unknown, max = Number(2n ** 64n - 1n)): boolean {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= max;
+}
+
+function malformed(): never {
+  throw new Error("HERDR_MALFORMED_REPLY");
+}
+
+export function readHerdrResult(reply: Uint8Array, id: string): JsonObject {
+  if (!(reply instanceof Uint8Array)) malformed();
+  if (reply.byteLength > MAX_REPLY_BYTES) throw new Error("HERDR_REPLY_TOO_LARGE");
+
+  let envelope: unknown;
+  try {
+    envelope = JSON.parse(decoder.decode(reply));
+  } catch {
+    malformed();
+  }
+  if (
+    !isObject(envelope) ||
+    envelope.id !== id ||
+    !isObject(envelope.result) ||
+    Object.keys(envelope).length !== 2
+  ) {
+    malformed();
+  }
+  return envelope.result;
+}
+
+export function parsePong(pong: JsonObject): void {
+  const { type, version, protocol, capabilities } = pong;
+  if (
+    type !== "pong" ||
+    typeof version !== "string" ||
+    !isUint(protocol, 2 ** 32 - 1) ||
+    !validCapabilities(capabilities)
+  ) {
+    malformed();
+  }
+  if (version !== SERVER_VERSION || protocol !== PROTOCOL) {
+    throw new Error("HERDR_UNSUPPORTED_VERSION");
+  }
+}
+
+function validCapabilities(value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  if (!isObject(value) || typeof value.live_handoff !== "boolean") return false;
+  const generation = value.endpoint_protocol_generation;
+  return (
+    (generation === undefined || generation === null || isUint(generation, 2 ** 32 - 1)) &&
+    ["detached_server_daemon", "health_check", "ssh_agent_registration", "surface_interest"].every(
+      (key) => value[key] === undefined || typeof value[key] === "boolean",
+    )
+  );
+}
+
+export function parseAgentList(result: JsonObject): InventoryAgent[] {
+  const { type, agents } = result;
+  if (type !== "agent_list" || !Array.isArray(agents)) malformed();
+  if (agents.length > MAX_AGENTS) throw new Error("HERDR_TOO_MANY_AGENTS");
+  if (!agents.every(isInventoryAgent)) malformed();
+  return agents;
+}
+
+function isInventoryAgent(value: unknown): value is InventoryAgent {
+  if (!isObject(value)) return false;
+  const {
+    workspace_id,
+    agent_status,
+    focused,
+    revision,
+    completion_seq,
+    state_change_seq,
+    agent_session,
+    state_labels,
+    tokens,
+  } = value;
+  // An unrecognized status string is uncertainty. A missing or wrongly typed status is malformed.
+  return (
+    typeof workspace_id === "string" &&
+    typeof agent_status === "string" &&
+    ["terminal_id", "tab_id", "pane_id"].every((key) => typeof value[key] === "string") &&
+    typeof focused === "boolean" &&
+    isUint(revision) &&
+    (completion_seq === undefined || completion_seq === null || isUint(completion_seq)) &&
+    (state_change_seq === undefined || isUint(state_change_seq)) &&
+    ["interactive_ready", "launch_pending", "screen_detection_skipped"].every(
+      (key) => value[key] === undefined || typeof value[key] === "boolean",
+    ) &&
+    [
+      "agent",
+      "cwd",
+      "display_agent",
+      "foreground_cwd",
+      "name",
+      "terminal_title",
+      "terminal_title_stripped",
+      "title",
+    ].every(
+      (key) => value[key] === undefined || value[key] === null || typeof value[key] === "string",
+    ) &&
+    validSession(agent_session) &&
+    (state_labels === undefined || isStringMap(state_labels)) &&
+    (tokens === undefined || validTokens(tokens))
+  );
+}
+
+function validSession(value: unknown): boolean {
+  return (
+    value === undefined ||
+    value === null ||
+    (isObject(value) &&
+      (value.kind === "id" || value.kind === "path") &&
+      ["source", "agent", "value"].every((key) => typeof value[key] === "string"))
+  );
+}
+
+function isStringMap(value: unknown): value is Record<string, string> {
+  return isObject(value) && Object.values(value).every((item) => typeof item === "string");
+}
+
+function validTokens(value: unknown): boolean {
+  if (!isStringMap(value)) return false;
+  const keys = Object.keys(value);
+  return keys.length <= 32 && keys.every((key) => /^[A-Za-z0-9_-]{1,32}$/.test(key));
+}
