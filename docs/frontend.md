@@ -209,3 +209,11 @@ The picker includes eligible time in active and archived projects. It shows save
 Open a finalized invoice as its workspace owner. **Payments** shows the net amount paid, the outstanding balance, the payment status, and the history. Enter an amount in the invoice currency and select **Record payment**. The payment date starts with the current UTC date. You can change it before you save. A paid invoice has no payment form.
 
 To correct a payment, select **Reverse payment**, then **Confirm reversal**. The history keeps the original payment and the full reversal with their recording times. Enter a replacement payment if necessary. The print view shows the saved invoice.
+
+## Development cost report (Implemented, v0.6 sixth slice)
+
+1. On the workspace card, select **Development cost report**.
+2. Enter **Start date (UTC)** and **End date (UTC)**. The initial range starts on the first day of the current UTC month and ends today.
+3. Select **Show report**.
+
+The report shows one tracked time total per project. It shows billable time without a rate separately. Each currency has its own row for priced billable time, billable amount, finalized invoices, net paid, and outstanding. The report shows a project ID if two results have the same project name. It includes archived projects with records in the range. Refer to the [report rules](v0.6-closeout.md#report-rules-implemented).

@@ -8,6 +8,7 @@ import {
   processMergeOutboxBatch,
   requeueMergeOutboxEvent,
 } from "../src/modules/github-repositories/merge-outbox.ts";
+import { UTC_POSTGRES_OPTIONS } from "../prisma/postgres-time-zone.ts";
 
 async function readReason() {
   let reason = "";
@@ -89,7 +90,7 @@ async function main(args: string[]) {
     ...connection,
     connectionTimeoutMillis: 2500,
     statement_timeout: 5000,
-    options: "-c search_path=pg_catalog",
+    options: `-c search_path=pg_catalog ${UTC_POSTGRES_OPTIONS}`,
   });
   try {
     await db.connect();

@@ -5,9 +5,16 @@ import { getDb } from "@/lib/db";
 import type { Principal } from "@/modules/workspaces/authorization";
 import { requireWorkspaceOwner } from "@/modules/workspaces/team-owner";
 
-const DAY_MS = 86_400_000;
-const MAX_DAYS = 366;
+import { MAX_SAVED_ENTRY_RANGE_DAYS, savedEntryUtcInterval } from "./saved-entry-range";
+
 const MAX_ROWS = 10_000;
+
+interface TimesheetRow {
+  projectName: string;
+  workDate: string;
+  seconds: bigint;
+  billable: boolean | null;
+}
 
 function projectCell(name: string): string {
   // Some spreadsheets ignore spaces and control characters before a formula.
@@ -25,36 +32,34 @@ export async function exportTimesheetCsv(
   const rows = await getDb().$transaction(
     async (db) => {
       const { workspaceId } = await requireWorkspaceOwner(db, principal, requestedWorkspaceId);
-      const start = Date.parse(`${query.start}T00:00:00Z`);
-      const end = Date.parse(`${query.end}T00:00:00Z`) + DAY_MS;
-      if (end <= start) {
+      const { start, end, days } = savedEntryUtcInterval(query);
+      if (days <= 0) {
         throw new ApiError("VALIDATION_ERROR", {
           details: [{ path: ["end"], code: "reversed_range" }],
         });
       }
-      if (end - start > MAX_DAYS * DAY_MS) throw new ApiError("TIMESHEET_EXPORT_LIMIT");
+      if (days > MAX_SAVED_ENTRY_RANGE_DAYS) throw new ApiError("TIMESHEET_EXPORT_LIMIT");
 
-      return db.timeEntry.findMany({
-        where: { workspaceId, startsAt: { gte: new Date(start), lt: new Date(end) } },
-        orderBy: [{ startsAt: "asc" }, { id: "asc" }],
-        take: MAX_ROWS + 1,
-        select: {
-          project: { select: { name: true } },
-          startsAt: true,
-          endsAt: true,
-          billable: true,
-        },
-      });
+      return db.$queryRaw<TimesheetRow[]>`
+        SELECT project.name AS "projectName", entry.billable,
+               to_char(entry."startsAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS "workDate",
+               EXTRACT(EPOCH FROM entry."endsAt" - entry."startsAt")::bigint AS seconds
+        FROM "TimeEntry" entry
+        JOIN "Project" project ON project."workspaceId" = entry."workspaceId"
+          AND project.id = entry."projectId"
+        WHERE entry."workspaceId" = ${workspaceId}::uuid
+          AND entry."startsAt" >= ${start} AND entry."startsAt" < ${end}
+        ORDER BY entry."startsAt", entry.id
+        LIMIT ${MAX_ROWS + 1}
+      `;
     },
     { isolationLevel: "RepeatableRead" },
   );
   if (rows.length > MAX_ROWS) throw new ApiError("TIMESHEET_EXPORT_LIMIT");
 
   const lines = ["Project,Work date (UTC),Duration (seconds),Billable"];
-  for (const { project, startsAt, endsAt, billable } of rows) {
-    const date = startsAt.toISOString().slice(0, 10);
-    const seconds = (endsAt.getTime() - startsAt.getTime()) / 1000;
-    lines.push(`${projectCell(project.name)},${date},${seconds},${billable === true}`);
+  for (const { projectName, workDate, seconds, billable } of rows) {
+    lines.push(`${projectCell(projectName)},${workDate},${seconds},${billable === true}`);
   }
   return `${lines.join("\r\n")}\r\n`;
 }

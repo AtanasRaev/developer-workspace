@@ -103,7 +103,7 @@ Transactional outbox, background processing with retries and idempotency, extern
 
 Completion criterion: a report from an external application becomes a workspace task automatically, with reliable synchronization and no duplicates.
 
-## v0.6 — Advanced finances (Planned)
+## v0.6 — Advanced finances (Implemented)
 
 ### Timesheet CSV export (Implemented)
 
@@ -125,11 +125,13 @@ Personal and Team workspace owners can [prepare, print, discard, or finalize an 
 
 Personal and Team workspace owners can [record or reverse manual payments](frontend.md#manual-invoice-payments-implemented-v06-fifth-slice) on finalized invoices. The detail page shows the payment history, balance, and payment status.
 
+### Development cost report (Implemented)
+
+Personal and Team workspace owners can [compare saved time, billable amounts, invoice balances, and budget usage](v0.6-closeout.md#report-rules-implemented) for a range of UTC dates. The report includes up to 500 projects. Chromium verified the billing flow and checked report access after an ownership transfer. [Development owner acceptance is pending.](v0.6-closeout.md#development-owner-acceptance-planned)
+
 ### Remaining work (Planned)
 
-Voiding finalized invoices, invoice email, PDF services, tax calculation, bank and payment integrations, development cost reports, currency conversion, and budgets with more than one currency.
-
-Completion criterion: freelancers can prepare billing data without a separate spreadsheet.
+Voiding finalized invoices, invoice email, PDF services, tax calculation, bank and payment integrations, currency conversion, and budgets with more than one currency.
 
 ## v0.7 — Advanced AI integration (Planned)
 

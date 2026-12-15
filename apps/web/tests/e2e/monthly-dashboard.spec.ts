@@ -46,6 +46,8 @@ test("refreshes the monthly dashboard after edits and timer actions, including B
   await page.keyboard.press("Tab");
   await expect(page.getByRole("link", { name: "Time overview", exact: true })).toBeFocused();
   await page.keyboard.press("Tab");
+  await expect(page.getByRole("link", { name: "Development cost report" })).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(month.getByRole("button", { name: "Refresh" })).toBeFocused();
   await projects.press("Enter");
   const projectName = "SyntheticDashboardProject".repeat(4);

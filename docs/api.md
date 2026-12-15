@@ -434,10 +434,10 @@ Each response from the `/api/v1` handler has `Cache-Control: no-store`. The `/ap
 
 ## Health and readiness (Implemented, v0.0.4)
 
-| Route            | Check                                                                        | Failure                   |
-| ---------------- | ---------------------------------------------------------------------------- | ------------------------- |
-| `/api/v1/health` | The process runs. No database call. No environment variables are read.       | None                      |
-| `/api/v1/ready`  | The database answers `SELECT 1` in 2000 ms or less (`READINESS_TIMEOUT_MS`). | `503 SERVICE_UNAVAILABLE` |
+| Route            | Check                                                                                     | Failure                   |
+| ---------------- | ----------------------------------------------------------------------------------------- | ------------------------- |
+| `/api/v1/health` | The process runs. No database call. No environment variables are read.                    | None                      |
+| `/api/v1/ready`  | The database reports a UTC session time zone in 2000 ms or less (`READINESS_TIMEOUT_MS`). | `503 SERVICE_UNAVAILABLE` |
 
 - `/api/v1/health` returns `200` when the database is not available.
 - The readiness check stops after 2000 ms. A database that does not answer cannot stop the request for a longer time.
@@ -537,3 +537,12 @@ Use a browser session as the current workspace owner with the Owner role. This r
 Send the amount as a positive decimal string with the precision of the saved invoice currency. Send the payment date as a valid calendar date in `YYYY-MM-DD` format. A draft or a payment greater than the outstanding balance gives `409 CONFLICT`.
 
 Use a new UUID for the `requestId` of a new payment on the invoice. The database supplies the record IDs for payments and reversals. If the result is unknown, repeat the request with the same request ID, amount, and date. The server returns the original payment, also after a reversal. If you reuse a request ID for a different amount or date on the same invoice, the server gives `409 CONFLICT`. A reversal retry returns the saved reversal. A payment outside the requested invoice or a reversal ID in place of a payment ID gives `404 NOT_FOUND`.
+
+## Development cost report (Implemented, v0.6 sixth slice)
+
+Send `GET /api/v1/workspaces/{id}/development-cost-report?start=2025-01-01&end=2025-01-31`.
+Use a browser session as the current Personal or Team workspace owner with the `OWNER` role. Requests without a session give `401 UNAUTHENTICATED`. A member without the Owner role gets `403 FORBIDDEN`. A user without membership gets `404 WORKSPACE_NOT_FOUND`. The response uses `Cache-Control: no-store`.
+
+Use the same UTC dates and saved-entry rule as the [timesheet export](#timesheet-csv-export-implemented-v06-first-slice). Both dates are included. Invalid dates, reversed dates, and ranges longer than 366 days give `400 VALIDATION_ERROR`. If more than 500 projects match, the response gives `400 DEVELOPMENT_COST_REPORT_LIMIT`. Select a shorter date range.
+
+The response gives the dates and a `projects` array in `data`. An empty result gives an empty array. Each project has the current name, a unique `projectLabel`, a stable ID, an archive flag, a duplicate name flag, total tracked seconds, and unrated billable seconds. When project names match after normalization, the label includes a short ID suffix. Each currency row gives priced billable seconds, the billable amount, the finalized invoice total, net paid, and outstanding. Money and budget percentages are decimal strings. The `budget` field has the current amount and the period usage percentage for a matching currency. It is null for all other currencies. Refer to the [report rules](v0.6-closeout.md#report-rules-implemented).

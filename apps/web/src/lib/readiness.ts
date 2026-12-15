@@ -1,6 +1,7 @@
 import "server-only";
-import type { PrismaClient } from "@/generated/prisma/client";
+import { Prisma, type PrismaClient } from "@/generated/prisma/client";
 import { getLogger, reduceLogArg } from "@/lib/logger";
+import { READINESS_SQL } from "@/lib/readiness-sql";
 
 /** Maximum time in milliseconds for the readiness query. */
 export const READINESS_TIMEOUT_MS = 2_000;
@@ -13,7 +14,7 @@ class ReadinessTimeout extends Error {
 }
 
 /**
- * Returns true if the database answers `SELECT 1` within `timeoutMs`. It never throws. On failure
+ * Returns true if a database session reports UTC within `timeoutMs`. It never throws. On failure
  * it logs the error class name and the safe code only (no message, no host, no connection string).
  */
 export async function checkReadiness(
@@ -25,7 +26,11 @@ export async function checkReadiness(
     timer = setTimeout(() => reject(new ReadinessTimeout()), timeoutMs);
   });
   try {
-    await Promise.race([db.$queryRaw`SELECT 1`, timeout]);
+    const [session] = await Promise.race([
+      db.$queryRaw<{ utc: boolean }[]>(Prisma.raw(READINESS_SQL)),
+      timeout,
+    ]);
+    if (session?.utc !== true) throw new Error("The database session time zone must be UTC.");
     return true;
   } catch (error) {
     getLogger().error(

@@ -15,6 +15,7 @@ describe("error codes", () => {
     expect(ERROR_STATUS).toEqual({
       VALIDATION_ERROR: 400,
       TIMESHEET_EXPORT_LIMIT: 400,
+      DEVELOPMENT_COST_REPORT_LIMIT: 400,
       UNAUTHENTICATED: 401,
       FORBIDDEN: 403,
       WORKSPACE_NOT_FOUND: 404,
@@ -182,6 +183,7 @@ describe("buildOpenApiDocument", () => {
       "/api/v1/account/email-verification": ["post"],
       "/api/v1/team-invitations": ["get", "post"],
       "/api/v1/workspaces/{id}/timesheet.csv": ["get"],
+      "/api/v1/workspaces/{id}/development-cost-report": ["get"],
       [teamAssignmentPath]: ["patch"],
       [teamStatusPath]: ["patch"],
       ...personalWorkspacePaths,
@@ -247,6 +249,7 @@ describe("buildOpenApiDocument", () => {
       "/api/v1/account/email-verification",
       "/api/v1/team-invitations",
       "/api/v1/workspaces/{id}/timesheet.csv",
+      "/api/v1/workspaces/{id}/development-cost-report",
       teamAssignmentPath,
       teamStatusPath,
       ...Object.keys(personalWorkspacePaths),

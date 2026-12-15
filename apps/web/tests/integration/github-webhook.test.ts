@@ -7,6 +7,7 @@ import {
   requeueMergeOutboxEvent,
 } from "@/modules/github-repositories/merge-outbox";
 import { getDb, poolConfig } from "@/lib/db";
+import { READINESS_SQL } from "@/lib/readiness-sql";
 import { assertConnectedToTestDatabase, databaseIdentity } from "../../prisma/db-target-guard";
 import { webhookRoleOperation } from "../../scripts/webhook-db-roles";
 import {
@@ -31,7 +32,8 @@ async function observeReadiness(operator: Client, runtime: Client) {
     "SELECT pg_backend_pid() AS pid",
   );
   const { pid } = runtimeRows[0]!;
-  await runtime.query("SELECT 1");
+  const { rows: readinessRows } = await runtime.query<{ utc: boolean }>(READINESS_SQL);
+  expect(readinessRows[0]?.utc).toBe(true);
   const { rows } = await operator.query<{ queryStartedAt: string }>(
     `SELECT to_char(query_start AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "queryStartedAt"
     FROM pg_stat_activity WHERE pid = $1`,

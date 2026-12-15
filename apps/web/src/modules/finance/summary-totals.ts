@@ -20,8 +20,11 @@ export function parseDecimalUnits(amount: string, digits: number): bigint {
 
 export function formatMinorUnits(minorUnits: bigint, currency: ProjectCurrency): string {
   const digits = projectCurrencyMinorUnitDigits(currency);
-  const amount = minorUnits.toString().padStart(digits + 1, "0");
-  return digits === 0 ? amount : `${amount.slice(0, -digits)}.${amount.slice(-digits)}`;
+  if (digits === 0) return minorUnits.toString();
+  const magnitude = minorUnits < 0n ? -minorUnits : minorUnits;
+  const sign = minorUnits < 0n ? "-" : "";
+  const amount = magnitude.toString().padStart(digits + 1, "0");
+  return `${sign}${amount.slice(0, -digits)}.${amount.slice(-digits)}`;
 }
 
 export function roundEarnings(rateUnitsSeconds: string, currency: ProjectCurrency): string {

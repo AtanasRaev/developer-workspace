@@ -23,6 +23,7 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { withUtcDatabaseUrl } from "../prisma/postgres-time-zone.ts";
 
 export const APPROVAL_MARKER = "expand-contract-approved";
 export const MIGRATION_FILE = "migration.sql";
@@ -363,7 +364,7 @@ export function checkAgainstBase(directory: string, base: string): CheckResult {
 export async function readAppliedMigrations(databaseUrl: string): Promise<AppliedMigration[]> {
   const { default: pg } = await import("pg");
   const client = new pg.Client({
-    connectionString: databaseUrl,
+    connectionString: withUtcDatabaseUrl(databaseUrl),
     connectionTimeoutMillis: 10_000,
     query_timeout: 30_000,
   });

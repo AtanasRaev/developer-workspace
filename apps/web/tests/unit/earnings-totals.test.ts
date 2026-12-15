@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { emptyEarnings, readEarningsTotals, roundEarnings } from "@/modules/finance/summary-totals";
+import {
+  emptyEarnings,
+  formatMinorUnits,
+  readEarningsTotals,
+  roundEarnings,
+} from "@/modules/finance/summary-totals";
 
 describe("earnings rounding", () => {
   it("uses half-up rounding in each currency's minor unit", () => {
@@ -16,6 +21,12 @@ describe("earnings rounding", () => {
     expect(roundEarnings(String(slice), "USD")).toBe("0.00");
     expect(roundEarnings(String(slice + slice), "USD")).toBe("0.01");
   });
+});
+
+it("formats signed balances to the currency precision", () => {
+  expect(formatMinorUnits(-1n, "EUR")).toBe("-0.01");
+  expect(formatMinorUnits(-123n, "EUR")).toBe("-1.23");
+  expect(formatMinorUnits(-1n, "JPY")).toBe("-1");
 });
 
 describe("earnings totals", () => {

@@ -295,14 +295,14 @@ async function deployBaseline(schema: string, directory: string, migrations: str
     await cp(join("prisma/migrations", migration), join(baseline, migration), { recursive: true });
   }
   const config = join(directory, "prisma.config.ts");
-  // Use the real target guard with the old migrations and the inspected test schema.
+  // Keep the connection settings and use the old migrations for the test schema.
   await writeFile(
     config,
-    `import { resolveMigrationUrl } from ${JSON.stringify(resolve("prisma/db-target-guard.ts"))};
+    `import config from ${JSON.stringify(resolve("prisma.config.ts"))};
 export default {
+  ...config,
   schema: ${JSON.stringify(resolve("prisma/schema.prisma"))},
   migrations: { path: ${JSON.stringify(baseline)} },
-  datasource: { url: resolveMigrationUrl(process.env) },
 };`,
   );
   await deployMigrations(schema, config);

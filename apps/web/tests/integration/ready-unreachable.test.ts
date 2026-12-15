@@ -18,9 +18,9 @@ vi.mock("@/lib/db", async (importOriginal) => {
   const { PrismaPg } = await import("@prisma/adapter-pg");
   const { user, password, host, port, database } = UNREACHABLE;
   const client = new PrismaClient({
-    adapter: new PrismaPg({
-      connectionString: `postgresql://${user}:${password}@${host}:${port}/${database}`,
-    }),
+    adapter: new PrismaPg(
+      original.poolConfig(`postgresql://${user}:${password}@${host}:${port}/${database}`),
+    ),
   });
   return { ...original, getDb: () => client };
 });

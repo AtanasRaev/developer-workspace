@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { after, before, beforeEach, test } from "node:test";
 import { Client } from "pg";
+import { UTC_POSTGRES_OPTIONS, withUtcDatabaseUrl } from "../prisma/postgres-time-zone.ts";
 import {
   credentialConfirmation,
   credentialNeonApi,
@@ -58,7 +59,13 @@ function settingsList(row: unknown, hiddenProductionEnvCount = 0) {
 }
 
 before(async () => {
-  const maintenance = new Client({ host: socket, port, user: "postgres", database: "postgres" });
+  const maintenance = new Client({
+    host: socket,
+    port,
+    user: "postgres",
+    database: "postgres",
+    options: UTC_POSTGRES_OPTIONS,
+  });
   await maintenance.connect();
   try {
     // Refuse to reuse a database or roles from another run.
@@ -72,7 +79,13 @@ before(async () => {
   } finally {
     await maintenance.end();
   }
-  admin = new Client({ host: socket, port, user: "postgres", database });
+  admin = new Client({
+    host: socket,
+    port,
+    user: "postgres",
+    database,
+    options: UTC_POSTGRES_OPTIONS,
+  });
   await admin.connect();
   await admin.query(`
     GRANT SELECT ON pg_catalog.pg_authid TO ${operator};
@@ -316,7 +329,7 @@ test("deprecated pooler metadata does not block the fixed update after fresh aut
         [operatorSecret, token, neonKey].some((secret) => value.includes(secret)),
         false,
       );
-      const client = new Client({ connectionString: value });
+      const client = new Client({ connectionString: withUtcDatabaseUrl(value) });
       try {
         await client.connect();
         authenticated =
@@ -340,7 +353,7 @@ test("deprecated pooler metadata does not block the fixed update after fresh aut
   assert.equal(destination.patches(), 1);
   assert.equal(await isPasswordless(), false);
   assert.deepEqual((await admin.query(privileges)).rows, before);
-  const old = new Client({ connectionString: directUrl });
+  const old = new Client({ connectionString: withUtcDatabaseUrl(directUrl) });
   try {
     await old.connect();
     assert.equal((await old.query("SELECT current_user AS role")).rows[0].role, operator);
@@ -952,6 +965,7 @@ test("receiver resets only its own login, authenticates directly, and retains de
           database,
           user: receiver,
           password: replacement,
+          options: UTC_POSTGRES_OPTIONS,
         });
         await client.connect();
         try {

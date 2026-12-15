@@ -17,9 +17,9 @@ describe("checkReadiness", () => {
     expect(READINESS_TIMEOUT_MS).toBe(2_000);
   });
 
-  it("returns true when the query succeeds", async () => {
+  it("returns true when the session uses UTC", async () => {
     const logs = captureLogs();
-    await expect(checkReadiness(fakeDb(async () => [{ "?column?": 1 }]))).resolves.toBe(true);
+    await expect(checkReadiness(fakeDb(async () => [{ utc: true }]))).resolves.toBe(true);
     expect(logs.lines()).toEqual([]);
   });
 
@@ -57,7 +57,7 @@ describe("checkReadiness", () => {
   it("leaves no timer after success", async () => {
     vi.useFakeTimers();
     captureLogs();
-    await checkReadiness(fakeDb(async () => [1]));
+    await checkReadiness(fakeDb(async () => [{ utc: true }]));
     expect(vi.getTimerCount()).toBe(0);
   });
 });
