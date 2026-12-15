@@ -339,6 +339,8 @@ describe("fresh migration", () => {
           "GitHubPullRequestMerge",
           "GitHubWebhookBinding",
           "GitHubWebhookDelivery",
+          "Invoice",
+          "InvoiceLine",
           "OutboxEvent",
           "OutboxConsumerCompletion",
           "OutboxReplay",
@@ -447,9 +449,21 @@ describe("fresh migration", () => {
         JOIN pg_namespace n ON n.oid = t.relnamespace
         JOIN pg_proc p ON p.oid = g.tgfoid
         WHERE n.nspname = ${SCHEMA} AND NOT g.tgisinternal AND g.tgenabled = 'O'
-          AND t.relname IN ('Project', 'TimeEntry')
+          AND t.relname IN ('Invoice', 'InvoiceLine', 'Project', 'TimeEntry')
         ORDER BY t.relname, g.tgname`;
       expect(guards).toEqual([
+        {
+          table_name: "Invoice",
+          trigger_name: "Invoice_state_guard",
+          initially_deferred: false,
+          function_volatility: "v",
+        },
+        {
+          table_name: "InvoiceLine",
+          trigger_name: "InvoiceLine_snapshot_guard",
+          initially_deferred: false,
+          function_volatility: "v",
+        },
         {
           table_name: "Project",
           trigger_name: "Project_unfinished_timer_guard",

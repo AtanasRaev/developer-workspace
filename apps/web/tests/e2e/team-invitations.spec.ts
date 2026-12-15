@@ -140,12 +140,18 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     await expect(guest.getByLabel("Budget amount")).toHaveCount(0);
     await expect(guest.getByRole("button", { name: "Save budget" })).toHaveCount(0);
     for (const path of [listPath, detailPath]) {
-      const response = await guest.request.get(path);
-      expect(response.status()).toBe(200);
-      const body = await response.text();
-      expect(body).not.toContain(clientName);
-      expect(body).not.toContain(client.id);
-      expect(body).not.toContain(budgetAmount);
+      for (const rsc of [false, true]) {
+        const response = await guest.request.get(path, { headers: rsc ? { RSC: "1" } : {} });
+        expect(response.status()).toBe(200);
+        expect(response.headers()["content-type"]).toContain(
+          rsc ? "text/x-component" : "text/html",
+        );
+        const body = await response.text();
+        expect(body).not.toContain(clientName);
+        expect(body).not.toContain(client.id);
+        expect(body).not.toContain(budgetAmount);
+        expect(body).not.toMatch(/\b(?:budget|budgetAmount|budgetCurrency)\b/);
+      }
     }
     expect((await guest.request.get(clientApi)).status()).toBe(403);
     await expect(guest.getByRole("heading", { name: "Rate history" })).toHaveCount(0);

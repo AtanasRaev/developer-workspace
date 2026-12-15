@@ -432,6 +432,10 @@ If deployment fails after the migration, identify the build that the stable URL 
 
 If the ledger has an unfinished failure or the checksum or schema differs, stop and ask the owner before recovery. Keep the link tables and creation keys in each forward fix.
 
+### Invoice preparation (Implemented, v0.6 fourth slice)
+
+The migration `20261215140000_invoice_preparation` adds the invoice tables and their guards. The previous application can use the expanded schema. To restore the previous application, keep the migration and all invoice records. After you restore the invoice feature, read the saved invoices before you prepare more invoices. The saved source claims still apply.
+
 ## Definition of done, items 8 to 10 (Planned check after the external actions)
 
 The items are changed for the owner decision (private repository on GitHub Free). The plan text is in the plan file. The changed text is the reference for v0.0.7.

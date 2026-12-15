@@ -15,7 +15,7 @@ export default async function AppLayout({ children }: Readonly<{ children: React
   const me = await withPageErrors(() => getMe(principal));
   return (
     <div className="flex min-h-dvh flex-col">
-      <header className="border-b border-border">
+      <header className="border-b border-border print:hidden">
         <div className="mx-auto flex w-full max-w-3xl flex-wrap items-center justify-between gap-3 px-4 py-3">
           <OverviewLink className="font-semibold">Developer Workspace</OverviewLink>
           <div className="flex min-w-0 items-center gap-3">

@@ -1,0 +1,429 @@
+import { randomUUID } from "node:crypto";
+import { InvoiceItem, InvoicePicker, TimeEntryItem } from "@devws/contracts";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  DELETE,
+  GET,
+  PATCH,
+} from "@/app/api/v1/workspaces/[id]/projects/[projectId]/invoices/[invoiceId]/route";
+import { GET as picker } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/invoices/eligible-entries/route";
+import {
+  GET as list,
+  POST,
+} from "@/app/api/v1/workspaces/[id]/projects/[projectId]/invoices/route";
+import { PATCH as correctEntry } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/time-entries/[entryId]/route";
+import { POST as createEntry } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/time-entries/route";
+import type { ProjectCurrency } from "@/generated/prisma/client";
+import { getDb } from "@/lib/db";
+import { apiRequest } from "../setup/api-request";
+import { BASE_URL } from "../setup/auth-request";
+import { resetTestDatabase } from "../setup/reset-db";
+import { createSignedInUser, createTeamWorkspace } from "../setup/users";
+
+const db = getDb();
+const headers = { origin: BASE_URL, "content-type": "application/json" };
+const origin = new Date("2024-12-30T00:00:00Z").getTime();
+const at = (second: number) => new Date(origin + second * 1000).toISOString().replace(".000Z", "Z");
+
+beforeEach(() => resetTestDatabase(db));
+afterAll(() => db.$disconnect());
+
+async function setupProject(workspaceId: string, cookie: string) {
+  const client = await db.client.create({ data: { workspaceId, name: "Private invoice client" } });
+  const project = await db.project.create({
+    data: {
+      workspaceId,
+      clientId: client.id,
+      name: "Private invoice project",
+      creationKey: randomUUID(),
+    },
+  });
+  return { workspaceId, projectId: project.id, clientId: client.id, cookie };
+}
+
+async function setup() {
+  const owner = await createSignedInUser(db, "invoice-owner@example.com");
+  const member = await createSignedInUser(db, "invoice-member@example.com");
+  const outsider = await createSignedInUser(db, "invoice-outsider@example.com");
+  const workspaceId = await createTeamWorkspace(db, owner.userId, [
+    { userId: member.userId, role: "MEMBER" },
+  ]);
+  return { project: await setupProject(workspaceId, owner.cookie), owner, member, outsider };
+}
+
+type Project = Awaited<ReturnType<typeof setupProject>>;
+type Handler = Parameters<typeof apiRequest>[0];
+
+async function data(res: Response, status: number) {
+  const body = await res.json();
+  expect(res.status, JSON.stringify(body.error)).toBe(status);
+  expect(res.headers.get("cache-control")).toBe("no-store");
+  return body.data;
+}
+
+function request(
+  project: Project,
+  handler: Handler,
+  method = "GET",
+  options: { invoiceId?: string; body?: object; suffix?: string; cookie?: string } = {},
+) {
+  const { invoiceId, body, suffix = "", cookie = project.cookie } = options;
+  return apiRequest(
+    handler,
+    `/workspaces/${project.workspaceId}/projects/${project.projectId}/invoices${invoiceId ? `/${invoiceId}` : ""}${suffix}`,
+    {
+      method,
+      cookie,
+      params: {
+        id: project.workspaceId,
+        projectId: project.projectId,
+        ...(invoiceId ? { invoiceId } : {}),
+      },
+      headers,
+      body: body && JSON.stringify(body),
+    },
+  );
+}
+
+function rate(
+  { workspaceId, projectId }: Project,
+  revision: number,
+  second: number,
+  amount: string,
+  currency: ProjectCurrency,
+) {
+  return db.projectRate.create({
+    data: { workspaceId, projectId, effectiveAt: new Date(at(second)), revision, amount, currency },
+  });
+}
+
+async function entry(
+  { workspaceId, projectId, cookie }: Project,
+  start: number,
+  end: number,
+  billable = true,
+) {
+  return TimeEntryItem.parse(
+    await data(
+      await apiRequest(
+        createEntry,
+        `/workspaces/${workspaceId}/projects/${projectId}/time-entries`,
+        {
+          method: "POST",
+          cookie,
+          params: { id: workspaceId, projectId },
+          headers,
+          body: JSON.stringify({
+            startsAt: at(start),
+            endsAt: at(end),
+            billable,
+            creationKey: randomUUID(),
+          }),
+        },
+      ),
+      201,
+    ),
+  );
+}
+
+function create(project: Project, entryIds: string[], clientId = project.clientId) {
+  return request(project, POST, "POST", { body: { clientId, entryIds } });
+}
+
+async function draft(project: Project, entryIds: string[]) {
+  return InvoiceItem.parse(await data(await create(project, entryIds), 201));
+}
+
+function finalize(project: Project, invoiceId: string) {
+  return request(project, PATCH, "PATCH", { invoiceId, body: { action: "finalize" } });
+}
+
+function discard(project: Project, invoiceId: string) {
+  return request(project, DELETE, "DELETE", { invoiceId, body: { action: "discard" } });
+}
+
+describe("Invoice preparation", () => {
+  it("uses saved rates, rounds the invoice once, and preserves snapshots and claims through source changes", async () => {
+    const { project } = await setup();
+    await rate(project, 1, 0, "9", "EUR");
+    await rate(project, 2, 1, "18", "EUR");
+    const first = await entry(project, 0, 2);
+    const second = await entry(project, 2, 3);
+    const third = await entry(project, 3, 4);
+    const invoice = await draft(project, [third.id, first.id, second.id]);
+    expect(invoice).toMatchObject({
+      number: null,
+      finalizedAt: null,
+      clientName: "Private invoice client",
+      projectName: "Private invoice project",
+      currency: "EUR",
+      total: "0.02",
+      lines: [
+        { sourceEntryId: first.id, durationSeconds: 2, amount: "0.01" },
+        { sourceEntryId: second.id, durationSeconds: 1, amount: "0.00" },
+        { sourceEntryId: third.id, durationSeconds: 1, amount: "0.01" },
+      ],
+    });
+    await db.project.update({
+      where: { id: project.projectId },
+      data: { name: "Changed project", clientId: null },
+    });
+    await db.client.update({ where: { id: project.clientId }, data: { name: "Changed client" } });
+    await rate(project, 3, 4, "200", "EUR");
+    const { workspaceId, projectId, cookie } = project;
+    await data(
+      await apiRequest(
+        correctEntry,
+        `/workspaces/${workspaceId}/projects/${projectId}/time-entries/${first.id}`,
+        {
+          method: "PATCH",
+          cookie,
+          params: { id: workspaceId, projectId, entryId: first.id },
+          headers,
+          body: JSON.stringify({
+            revision: first.revision,
+            startsAt: at(0),
+            endsAt: at(1),
+            billable: false,
+          }),
+        },
+      ),
+      200,
+    );
+    expect(await data(await request(project, GET, "GET", { invoiceId: invoice.id }), 200)).toEqual(
+      invoice,
+    );
+    const finalized = InvoiceItem.parse(await data(await finalize(project, invoice.id), 200));
+    expect(finalized).toEqual({ ...invoice, number: "1", finalizedAt: expect.any(String) });
+    await db.timeEntry.delete({ where: { id: first.id } });
+    expect(await data(await request(project, GET, "GET", { invoiceId: invoice.id }), 200)).toEqual(
+      finalized,
+    );
+    expect(await db.invoiceLine.count({ where: { workspaceId, sourceEntryId: first.id } })).toBe(1);
+    expect((await discard(project, invoice.id)).status).toBe(409);
+    await db.workspace.delete({ where: { id: workspaceId } });
+    expect(await db.invoiceLine.count({ where: { workspaceId } })).toBe(0);
+  });
+
+  it("rejects invalid selections and uses whole-unit rounding for JPY", async () => {
+    const { project, owner } = await setup();
+    const another = await setupProject(project.workspaceId, owner.cookie);
+    await rate(project, 1, 0, "18", "EUR");
+    await rate(project, 2, 5, "1800", "JPY");
+    const missing = await entry(project, -1, 1);
+    const eur = await entry(project, 1, 2);
+    const nonBillable = await entry(project, 2, 3, false);
+    const mixed = await entry(project, 4, 6);
+    const jpy = await entry(project, 6, 7);
+    await rate(another, 1, 0, "25", "EUR");
+    const other = await entry(another, 20, 21);
+
+    const result = InvoicePicker.parse(
+      await data(await request(project, picker, "GET", { suffix: "/eligible-entries" }), 200),
+    );
+    expect(result.entries.map(({ id }) => id).sort()).toEqual([eur.id, jpy.id].sort());
+    for (const ids of [
+      [missing.id],
+      [mixed.id],
+      [nonBillable.id],
+      [other.id],
+      [eur.id, jpy.id],
+      [randomUUID()],
+    ]) {
+      expect((await create(project, ids)).status).toBe(409);
+    }
+    expect((await create(project, [eur.id], another.clientId)).status).toBe(409);
+    expect((await create(project, [eur.id, eur.id.toUpperCase()])).status).toBe(400);
+    expect((await create(project, [])).status).toBe(400);
+    expect(
+      (
+        await create(
+          project,
+          Array.from({ length: 101 }, () => randomUUID()),
+        )
+      ).status,
+    ).toBe(400);
+    expect(await db.invoice.count()).toBe(0);
+    expect(await draft(project, [jpy.id])).toMatchObject({
+      currency: "JPY",
+      total: "1",
+      lines: [{ amount: "1" }],
+    });
+    await db.project.update({ where: { id: project.projectId }, data: { clientId: null } });
+    expect((await create(project, [eur.id])).status).toBe(409);
+  });
+
+  it("bounds and pages the picker without repeating entries", async () => {
+    const { project } = await setup();
+    const { workspaceId, projectId } = project;
+    const rows = Array.from({ length: 101 }, (_, index) => ({
+      id: randomUUID(),
+      workspaceId,
+      projectId,
+      creationKey: randomUUID(),
+      startsAt: new Date(at(index)),
+      endsAt: new Date(at(index + 1)),
+      billable: true,
+    }));
+    await db.$transaction(async (tx) => {
+      await tx.timeEntry.createMany({ data: rows });
+      await tx.timeEntryPriceSegment.createMany({
+        data: rows.map(({ id, startsAt, endsAt }) => ({
+          workspaceId,
+          entryId: id,
+          startsAt,
+          endsAt,
+          rateAmount: "0",
+          currency: "EUR",
+          rateRevision: 1,
+        })),
+      });
+    });
+    const first = InvoicePicker.parse(
+      await data(await request(project, picker, "GET", { suffix: "/eligible-entries" }), 200),
+    );
+    expect(first.entries).toHaveLength(100);
+    const second = InvoicePicker.parse(
+      await data(
+        await request(project, picker, "GET", {
+          suffix: `/eligible-entries?after=${first.nextAfter}`,
+        }),
+        200,
+      ),
+    );
+    expect(second.entries).toHaveLength(1);
+    expect(second.nextAfter).toBeNull();
+    expect(new Set([...first.entries, ...second.entries].map(({ id }) => id)).size).toBe(101);
+    expect(
+      await draft(
+        project,
+        first.entries.map(({ id }) => id),
+      ),
+    ).toMatchObject({ total: "0.00" });
+  });
+
+  it("serializes concurrent claims, discards a draft atomically, and blocks direct duplicate claims", async () => {
+    const { project } = await setup();
+    await rate(project, 1, 0, "18", "EUR");
+    const source = await entry(project, 0, 1);
+    const other = await entry(project, 1, 2);
+    const results = await Promise.all([create(project, [source.id]), create(project, [source.id])]);
+    expect(results.map((res) => res.status).sort()).toEqual([201, 409]);
+    const saved = await db.invoice.findFirstOrThrow();
+    const another = await draft(project, [other.id]);
+    await expect(db.$executeRaw`
+      INSERT INTO "InvoiceLine"
+      SELECT "workspaceId", "sourceEntryId", ${another.id}::uuid, "sourceRevision",
+        "startsAt", "endsAt", "durationSeconds", "amount"
+      FROM "InvoiceLine" WHERE "invoiceId" = ${saved.id}::uuid
+    `).rejects.toMatchObject({
+      meta: { driverAdapterError: { cause: { originalCode: "23505" } } },
+    });
+    await data(await discard(project, saved.id), 200);
+    expect(await db.invoiceLine.count({ where: { sourceEntryId: source.id } })).toBe(0);
+    expect((await draft(project, [source.id])).id).not.toBe(saved.id);
+  });
+
+  it("allocates numbers by workspace, returns the same finalization on retry and serializes discard with finalize", async () => {
+    const { project, owner } = await setup();
+    const personal = await db.workspace.findFirstOrThrow({
+      where: { ownerId: owner.userId, type: "PERSONAL" },
+    });
+    const other = await setupProject(personal.id, owner.cookie);
+    await rate(project, 1, 0, "36", "EUR");
+    await rate(other, 1, 0, "36", "EUR");
+    const first = await draft(project, [(await entry(project, 1, 2)).id]);
+    const second = await draft(project, [(await entry(project, 2, 3)).id]);
+    const third = await draft(project, [(await entry(project, 3, 4)).id]);
+    const elsewhere = await draft(other, [(await entry(other, 1, 2)).id]);
+
+    const results = await Promise.all([
+      finalize(project, first.id),
+      finalize(project, second.id),
+      finalize(project, first.id),
+      finalize(other, elsewhere.id),
+    ]);
+    const [a, b, retry, independent] = await Promise.all(
+      results.map(async (res) => InvoiceItem.parse(await data(res, 200))),
+    );
+    expect(a).toEqual(retry);
+    expect([a?.number, b?.number].sort()).toEqual(["1", "2"]);
+    expect(independent?.number).toBe("1");
+    const [fin, del] = await Promise.all([finalize(project, third.id), discard(project, third.id)]);
+    expect([
+      [200, 409],
+      [404, 200],
+    ]).toContainEqual([fin.status, del.status]);
+    expect(await db.invoiceLine.count({ where: { invoiceId: third.id } })).toBe(fin.ok ? 1 : 0);
+
+    const next = await draft(project, [(await entry(project, 4, 5)).id]);
+    await expect(db.$executeRaw`
+      UPDATE "Invoice" SET "number" = ${BigInt(a!.number!)}, "finalizedAt" = now() WHERE id = ${next.id}::uuid
+    `).rejects.toMatchObject({
+      meta: { driverAdapterError: { cause: { originalCode: "23505" } } },
+    });
+    for (const sql of [
+      db.$executeRaw`UPDATE "Invoice" SET "number" = NULL, "finalizedAt" = NULL WHERE id = ${first.id}::uuid`,
+      db.$executeRaw`DELETE FROM "Invoice" WHERE id = ${first.id}::uuid`,
+      db.$executeRaw`UPDATE "InvoiceLine" SET amount = 0 WHERE "invoiceId" = ${first.id}::uuid`,
+      db.$executeRaw`DELETE FROM "InvoiceLine" WHERE "invoiceId" = ${first.id}::uuid`,
+    ]) {
+      await expect(sql).rejects.toMatchObject({
+        meta: { driverAdapterError: { cause: { code: "23514" } } },
+      });
+    }
+  });
+
+  it("withholds financial data and writes from unauthenticated, member and cross-workspace requests", async () => {
+    const { project, owner, member, outsider } = await setup();
+    await rate(project, 1, 0, "18", "EUR");
+    const source = await entry(project, 1, 2);
+    const invoice = await draft(project, [source.id]);
+    const otherProject = await setupProject(project.workspaceId, owner.cookie);
+    expect((await request(otherProject, GET, "GET", { invoiceId: invoice.id })).status).toBe(404);
+
+    for (const [cookie, status] of [
+      ["", 401],
+      [member.cookie, 403],
+      [outsider.cookie, 404],
+    ] as const) {
+      const responses = await Promise.all([
+        request(project, list, "GET", { cookie }),
+        request(project, picker, "GET", { cookie, suffix: "/eligible-entries" }),
+        request(project, GET, "GET", { cookie, invoiceId: invoice.id }),
+        request(project, POST, "POST", {
+          cookie,
+          body: { clientId: project.clientId, entryIds: [source.id] },
+        }),
+        request(project, PATCH, "PATCH", {
+          cookie,
+          invoiceId: invoice.id,
+          body: { action: "finalize" },
+        }),
+        request(project, DELETE, "DELETE", {
+          cookie,
+          invoiceId: invoice.id,
+          body: { action: "discard" },
+        }),
+      ]);
+      for (const response of responses) {
+        expect(response.status).toBe(status);
+        const body = await response.text();
+        for (const privateValue of [
+          invoice.id,
+          source.id,
+          invoice.projectName,
+          invoice.clientName,
+          "sourceEntryId",
+          "clientName",
+          "total",
+        ]) {
+          expect(body).not.toContain(privateValue);
+        }
+      }
+    }
+    expect(await data(await request(project, GET, "GET", { invoiceId: invoice.id }), 200)).toEqual(
+      invoice,
+    );
+  });
+});

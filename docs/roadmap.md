@@ -117,9 +117,13 @@ Personal and Team workspace owners can [manage client names and assign one clien
 
 Personal and Team workspace owners can [set, change, or clear a budget on a project](frontend.md#project-budgets-implemented-v06-third-slice).
 
+### Invoice preparation (Implemented)
+
+Personal and Team workspace owners can [prepare, print, discard, or finalize an invoice](frontend.md#invoice-preparation-implemented-v06-fourth-slice) from saved billable time.
+
 ### Remaining work (Planned)
 
-Payments, invoices, development cost reports, currency conversion, and budgets with more than one currency.
+Payments, voiding finalized invoices, invoice email, PDF services, tax calculation, bank and payment integrations, development cost reports, currency conversion, and budgets with more than one currency.
 
 Completion criterion: freelancers can prepare billing data without a separate spreadsheet.
 

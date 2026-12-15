@@ -123,6 +123,9 @@ describe("buildOpenApiDocument", () => {
     "/api/v1/workspaces/{id}/projects/{projectId}/github-repository/branches": ["get"],
     "/api/v1/workspaces/{id}/projects/{projectId}/github-repository/commits": ["get"],
     "/api/v1/workspaces/{id}/projects/{projectId}/github-repository/issues": ["get"],
+    "/api/v1/workspaces/{id}/projects/{projectId}/invoices": ["get", "post"],
+    "/api/v1/workspaces/{id}/projects/{projectId}/invoices/eligible-entries": ["get"],
+    "/api/v1/workspaces/{id}/projects/{projectId}/invoices/{invoiceId}": ["delete", "get", "patch"],
     "/api/v1/workspaces/{id}/projects/{projectId}/rates": ["get", "post"],
     "/api/v1/workspaces/{id}/projects/{projectId}/terminal-tokens": ["get", "post"],
     "/api/v1/workspaces/{id}/projects/{projectId}/terminal-tokens/{tokenId}": ["delete"],
@@ -260,6 +263,34 @@ describe("buildOpenApiDocument", () => {
         expect(operation.security).toBeUndefined();
       }
     }
+  });
+
+  it("encodes budget positivity and currency precision in the OpenAPI schema", () => {
+    const { anyOf } = doc.components.schemas.UpdateProjectInput as {
+      anyOf: { properties: Record<string, unknown> }[];
+    };
+    const { anyOf: budget } = anyOf.find(({ properties }) => properties.budget)!.properties
+      .budget as {
+      anyOf: {
+        anyOf: { properties: { amount: { pattern: string }; currency: { enum: string[] } } }[];
+      }[];
+    };
+    const variants = budget.find((variant) => variant.anyOf)!.anyOf;
+    const whole = variants.find(({ properties }) =>
+      properties.currency.enum.includes("JPY"),
+    )!.properties;
+    const decimal = variants.find(({ properties }) =>
+      properties.currency.enum.includes("EUR"),
+    )!.properties;
+    expect(whole.currency.enum).toEqual(["JPY", "KRW"]);
+    expect(decimal.currency.enum).toHaveLength(21);
+    expect(decimal.currency.enum).not.toContain("KRW");
+    expect(new RegExp(whole.amount.pattern).test("1")).toBe(true);
+    expect(new RegExp(whole.amount.pattern).test("1.50")).toBe(false);
+    expect(new RegExp(whole.amount.pattern).test("0")).toBe(false);
+    expect(new RegExp(decimal.amount.pattern).test("0.01")).toBe(true);
+    expect(new RegExp(decimal.amount.pattern).test("0.00")).toBe(false);
+    expect(new RegExp(decimal.amount.pattern).test("1.001")).toBe(false);
   });
 
   it("has the x-request-id header and a 500 response on every operation", () => {

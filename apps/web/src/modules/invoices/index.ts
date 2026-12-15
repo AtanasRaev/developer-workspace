@@ -1,0 +1,302 @@
+import "server-only";
+import {
+  INVOICE_ENTRY_LIMIT,
+  InvoiceIdParams,
+  ProjectIdParams,
+  type CreateInvoiceInput,
+  type InvoiceItem,
+} from "@devws/contracts";
+import {
+  projectCurrencyMinorUnitDigits,
+  type ProjectCurrency,
+} from "@devws/contracts/project-values";
+import { Prisma } from "@/generated/prisma/client";
+import { ApiError } from "@/lib/api/errors";
+import { getDb } from "@/lib/db";
+import { isUniqueViolation } from "@/lib/prisma-errors";
+import { formatMinorUnits, roundEarningsMinorUnits } from "@/modules/finance/summary-totals";
+import {
+  lockTimeProject,
+  lockWorkspaceForTimeWrite,
+  timeWriteTransaction,
+} from "@/modules/time-tracking/locks";
+import type { Principal } from "@/modules/workspaces/authorization";
+import { requireWorkspaceOwner } from "@/modules/workspaces/team-owner";
+
+type Scope = { workspaceId: string; projectId: string };
+const readTransaction = { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead };
+const listLimit = 20;
+const lineOrder = [
+  { startsAt: "asc" },
+  { sourceEntryId: "asc" },
+] satisfies Prisma.InvoiceLineOrderByWithRelationInput[];
+const withLines = { lines: { orderBy: lineOrder } };
+type Invoice = Prisma.InvoiceGetPayload<{ include: typeof withLines }>;
+
+async function authorize(
+  db: Prisma.TransactionClient,
+  principal: Principal,
+  requested: Scope,
+  write = false,
+) {
+  const { workspaceId } = await requireWorkspaceOwner(db, principal, requested.workspaceId, write);
+  if (!ProjectIdParams.shape.projectId.safeParse(requested.projectId).success) {
+    throw new ApiError("NOT_FOUND");
+  }
+  if (write) await lockWorkspaceForTimeWrite(db, workspaceId);
+  return { workspaceId, projectId: requested.projectId };
+}
+
+async function getProject(db: Prisma.TransactionClient, scope: Scope) {
+  const project = await db.project.findUnique({
+    where: { workspaceId_id: { workspaceId: scope.workspaceId, id: scope.projectId } },
+    select: { name: true, client: { select: { id: true, name: true } } },
+  });
+  if (!project) throw new ApiError("NOT_FOUND");
+  return project;
+}
+
+async function findInvoice(db: Prisma.TransactionClient, scope: Scope, id: string) {
+  if (!InvoiceIdParams.shape.invoiceId.safeParse(id).success) throw new ApiError("NOT_FOUND");
+  const invoice = await db.invoice.findUnique({ where: { ...scope, id }, include: withLines });
+  if (!invoice) throw new ApiError("NOT_FOUND");
+  return invoice;
+}
+
+function interval(row: { startsAt: Date; endsAt: Date; durationSeconds: bigint }) {
+  return {
+    startsAt: row.startsAt.toISOString(),
+    endsAt: row.endsAt.toISOString(),
+    durationSeconds: Number(row.durationSeconds),
+  };
+}
+
+function toListItem(row: Omit<Invoice, "lines">) {
+  return {
+    id: row.id,
+    projectId: row.projectId,
+    projectName: row.projectName,
+    clientId: row.clientId,
+    clientName: row.clientName,
+    currency: row.currency,
+    number: row.number?.toString() ?? null,
+    createdAt: row.createdAt.toISOString(),
+    finalizedAt: row.finalizedAt?.toISOString() ?? null,
+    total: row.total.toFixed(projectCurrencyMinorUnitDigits(row.currency)),
+  };
+}
+
+function toItem({ lines, ...row }: Invoice): InvoiceItem {
+  const digits = projectCurrencyMinorUnitDigits(row.currency);
+  return {
+    ...toListItem(row),
+    lines: lines.map((line) => ({
+      ...interval(line),
+      sourceEntryId: line.sourceEntryId,
+      sourceRevision: line.sourceRevision,
+      amount: line.amount.toFixed(digits),
+    })),
+  };
+}
+
+interface EligibleEntry {
+  id: string;
+  revision: number;
+  startsAt: Date;
+  endsAt: Date;
+  durationSeconds: bigint;
+  currency: ProjectCurrency;
+  numerator: string;
+}
+
+function eligibleEntries(
+  db: Prisma.TransactionClient,
+  scope: Scope,
+  selection: { ids: string[] } | { after: string | undefined },
+) {
+  const filter =
+    "ids" in selection
+      ? Prisma.sql`AND e.id IN (${Prisma.join(selection.ids.map((id) => Prisma.sql`${id}::uuid`))})`
+      : selection.after
+        ? Prisma.sql`AND e.id < ${selection.after}::uuid`
+        : Prisma.empty;
+  const order =
+    "ids" in selection
+      ? Prisma.sql`ORDER BY e."startsAt", e.id`
+      : Prisma.sql`ORDER BY e.id DESC LIMIT ${INVOICE_ENTRY_LIMIT + 1}`;
+  return db.$queryRaw<EligibleEntry[]>`
+    SELECT e.id, e.revision, e."startsAt", e."endsAt", price."durationSeconds",
+           price.currency, price.numerator
+    FROM "TimeEntry" e
+    JOIN LATERAL (
+      SELECT min(s.currency::text) AS currency,
+             sum(extract(epoch FROM s."endsAt" - s."startsAt"))::bigint AS "durationSeconds",
+             trunc(sum(s."rateAmount" * 10000 * extract(epoch FROM s."endsAt" - s."startsAt")))::text AS numerator
+      FROM "TimeEntryPriceSegment" s
+      WHERE s."workspaceId" = e."workspaceId" AND s."entryId" = e.id
+      HAVING count(*) = count(s."rateAmount")
+         AND min(s.currency::text) = max(s.currency::text)
+         AND range_agg(tstzrange(s."startsAt", s."endsAt", '[)')) = tstzmultirange(tstzrange(e."startsAt", e."endsAt", '[)'))
+         AND sum(s."endsAt" - s."startsAt") = e."endsAt" - e."startsAt"
+    ) price ON true
+    WHERE e."workspaceId" = ${scope.workspaceId}::uuid AND e."projectId" = ${scope.projectId}::uuid
+      AND e.billable IS TRUE
+      AND NOT EXISTS (
+        SELECT 1 FROM "InvoiceLine" l WHERE l."workspaceId" = e."workspaceId" AND l."sourceEntryId" = e.id
+      )
+      ${filter}
+    ${order}
+  `;
+}
+
+function invalidPageBoundary() {
+  return new ApiError("VALIDATION_ERROR", {
+    details: [{ path: ["after"], code: "invalid_cursor" }],
+  });
+}
+
+export function listInvoices(principal: Principal, requested: Scope, after?: string) {
+  return getDb().$transaction(async (db) => {
+    const scope = await authorize(db, principal, requested);
+    await getProject(db, scope);
+    if (
+      after &&
+      !(await db.invoice.findUnique({ where: { ...scope, id: after }, select: { id: true } }))
+    ) {
+      throw invalidPageBoundary();
+    }
+    const rows = await db.invoice.findMany({
+      where: { ...scope, ...(after ? { id: { lt: after } } : {}) },
+      orderBy: { id: "desc" },
+      take: listLimit + 1,
+    });
+    const items = rows.slice(0, listLimit).map(toListItem);
+    return {
+      items,
+      pagination: { nextCursor: rows.length > listLimit ? (items.at(-1)?.id ?? null) : null },
+    };
+  }, readTransaction);
+}
+
+export function getInvoicePicker(principal: Principal, requested: Scope, after?: string) {
+  return getDb().$transaction(async (db) => {
+    const scope = await authorize(db, principal, requested);
+    const { name, client } = await getProject(db, scope);
+    if (
+      after &&
+      !(await db.timeEntry.findUnique({ where: { ...scope, id: after }, select: { id: true } }))
+    ) {
+      throw invalidPageBoundary();
+    }
+    const rows = client ? await eligibleEntries(db, scope, { after }) : [];
+    const entries = rows.slice(0, INVOICE_ENTRY_LIMIT).map((row) => ({
+      id: row.id,
+      currency: row.currency,
+      ...interval(row),
+    }));
+    return {
+      projectName: name,
+      client,
+      entries,
+      nextAfter: rows.length > INVOICE_ENTRY_LIMIT ? (entries.at(-1)?.id ?? null) : null,
+    };
+  }, readTransaction);
+}
+
+export function getInvoice(principal: Principal, requested: Scope, id: string) {
+  return getDb().$transaction(async (db) => {
+    const scope = await authorize(db, principal, requested);
+    return toItem(await findInvoice(db, scope, id));
+  }, readTransaction);
+}
+
+export async function createInvoice(
+  principal: Principal,
+  requested: Scope,
+  input: CreateInvoiceInput,
+) {
+  try {
+    return await getDb().$transaction(async (db) => {
+      const scope = await authorize(db, principal, requested, true);
+      await lockTimeProject(db, scope.workspaceId, scope.projectId);
+      const project = await getProject(db, scope);
+      if (!project.client || project.client.id !== input.clientId) throw new ApiError("CONFLICT");
+
+      const entries = await eligibleEntries(db, scope, { ids: input.entryIds });
+      const currency = entries[0]?.currency;
+      if (
+        !currency ||
+        entries.length !== input.entryIds.length ||
+        entries.some((entry) => entry.currency !== currency)
+      ) {
+        throw new ApiError("CONFLICT");
+      }
+
+      // Each line is the change in the rounded running total. The printed lines add to the total.
+      let numerator = 0n;
+      let rounded = 0n;
+      const lines = entries.map((entry) => {
+        numerator += BigInt(entry.numerator);
+        const next = roundEarningsMinorUnits(numerator, currency);
+        const amount = formatMinorUnits(next - rounded, currency);
+        rounded = next;
+        return {
+          sourceEntryId: entry.id,
+          sourceRevision: entry.revision,
+          startsAt: entry.startsAt,
+          endsAt: entry.endsAt,
+          durationSeconds: entry.durationSeconds,
+          amount,
+        };
+      });
+      const invoice = await db.invoice.create({
+        data: {
+          ...scope,
+          clientId: project.client.id,
+          projectName: project.name,
+          clientName: project.client.name,
+          currency,
+          total: formatMinorUnits(rounded, currency),
+          lines: { createMany: { data: lines } },
+        },
+        include: withLines,
+      });
+      return toItem(invoice);
+    }, timeWriteTransaction);
+  } catch (error) {
+    if (isUniqueViolation(error, "InvoiceLine_pkey")) throw new ApiError("CONFLICT");
+    throw error;
+  }
+}
+
+export function finalizeInvoice(principal: Principal, requested: Scope, id: string) {
+  return getDb().$transaction(async (db) => {
+    const scope = await authorize(db, principal, requested, true);
+    const invoice = await findInvoice(db, scope, id);
+    if (invoice.number !== null) return toItem(invoice);
+
+    // Every finalization holds the workspace row lock before reading this unique index.
+    const [allocation] = await db.$queryRaw<{ number: bigint; finalizedAt: Date }[]>`
+      SELECT coalesce(max("number"), 0) + 1 AS "number", clock_timestamp() AS "finalizedAt"
+      FROM "Invoice" WHERE "workspaceId" = ${scope.workspaceId}::uuid
+    `;
+    if (!allocation) throw new Error("Missing invoice number allocation.");
+    return toItem(
+      await db.invoice.update({
+        where: { ...scope, id },
+        data: allocation,
+        include: withLines,
+      }),
+    );
+  }, timeWriteTransaction);
+}
+
+export function discardInvoice(principal: Principal, requested: Scope, id: string) {
+  return getDb().$transaction(async (db) => {
+    const scope = await authorize(db, principal, requested, true);
+    const invoice = await findInvoice(db, scope, id);
+    if (invoice.number !== null) throw new ApiError("CONFLICT");
+    await db.invoice.delete({ where: { ...scope, id } });
+    return { id };
+  }, timeWriteTransaction);
+}

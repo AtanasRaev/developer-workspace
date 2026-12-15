@@ -310,3 +310,24 @@ export function seedReceivedReports(projectId: string): Promise<void> {
     if (!rows[0]?.processed) throw new Error("E2E: expected one processed report.");
   });
 }
+
+export function seedInvoiceProject(projectId: string): Promise<void> {
+  return withTestDatabase(async (client) => {
+    const { rows } = await client.query<{ workspaceId: string }>(
+      `INSERT INTO "ProjectRate" ("id", "workspaceId", "projectId", "revision", "amount", "currency", "effectiveAt")
+       SELECT gen_random_uuid(), project."workspaceId", project.id, 1, 18, 'EUR', '2024-12-30T00:00:00Z'::timestamptz
+       FROM "Project" project JOIN "Workspace" workspace ON workspace.id = project."workspaceId"
+       JOIN "User" owner ON owner.id = workspace."ownerId"
+       WHERE project.id = $1 AND workspace.type = 'TEAM' AND owner.email = $2
+       RETURNING "workspaceId"`,
+      [projectId, E2E_USERS.invoiceOwner.email],
+    );
+    if (!rows[0]) throw new Error("Missing synthetic invoice project.");
+    const { rowCount } = await client.query(
+      `INSERT INTO "WorkspaceMember" ("workspaceId", "userId", "role", "updatedAt")
+       SELECT $1, id, 'MEMBER', now() FROM "User" WHERE email = $2`,
+      [rows[0].workspaceId, E2E_USERS.invoiceMember.email],
+    );
+    if (rowCount !== 1) throw new Error("Missing synthetic invoice member.");
+  });
+}
