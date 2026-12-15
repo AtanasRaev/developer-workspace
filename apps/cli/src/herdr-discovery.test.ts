@@ -436,7 +436,7 @@ test("provider text grants no authority and stays out of observations, errors, a
   ]);
   assert.deepEqual(
     errors.map((error) => (error instanceof Error ? error.message : error)),
-    ["HERDR_READ_FAILED", "HERDR_MALFORMED_REPLY"],
+    ["HERDR_READ_FAILED", "HERDR_PROVIDER_ERROR"],
   );
   for (const error of errors) {
     assert.ok(error instanceof Error);

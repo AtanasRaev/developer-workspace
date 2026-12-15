@@ -2,12 +2,8 @@ import { lstatSync, realpathSync } from "node:fs";
 import { createConnection } from "node:net";
 import { dirname, normalize } from "node:path";
 import { debuglog } from "node:util";
-import {
-  isObject,
-  MAX_REPLY_BYTES,
-  readHerdrFrame,
-  readHerdrResult,
-} from "./herdr-discovery-contract.ts";
+import { MAX_REPLY_BYTES, readHerdrResult } from "./herdr-discovery-contract.ts";
+import { lifecycleTypes, readHerdrEvent, type HerdrEvent } from "./herdr-event-contract.ts";
 
 export function isLocalPath(value: unknown): value is string {
   return (
@@ -62,47 +58,7 @@ export function endpointIdentity(endpoint: string): string {
   }
 }
 
-const lifecycleTypes = ["pane.agent_detected", "pane.moved", "pane.exited", "pane.closed"] as const;
-const lifecycleEvents = new Set(lifecycleTypes.map((type) => type.replace(".", "_")));
-
 type Operation = "ping" | "agent.list" | "lifecycle" | readonly string[];
-export type HerdrEvent = {
-  panes: { workspaceId: string; paneId: string }[];
-  identityBoundary: boolean;
-};
-
-function eventPane(workspaceId: unknown, paneId: unknown) {
-  if (typeof workspaceId !== "string" || typeof paneId !== "string") {
-    throw new Error("HERDR_MALFORMED_REPLY");
-  }
-  return { workspaceId, paneId };
-}
-
-function readEvent(line: Buffer, operation: Operation, paneIds: ReadonlySet<string>): HerdrEvent {
-  const envelope = readHerdrFrame(line);
-  if (isObject(envelope) && isObject(envelope.data) && typeof envelope.event === "string") {
-    const { event, data } = envelope;
-    if (operation === "lifecycle" && lifecycleEvents.has(event) && data.type === event) {
-      if (event === "pane_moved") {
-        if (!isObject(data.pane)) throw new Error("HERDR_MALFORMED_REPLY");
-        return {
-          panes: [
-            eventPane(data.previous_workspace_id, data.previous_pane_id),
-            eventPane(data.pane.workspace_id, data.pane.pane_id),
-          ],
-          identityBoundary: true,
-        };
-      }
-      return { panes: [eventPane(data.workspace_id, data.pane_id)], identityBoundary: true };
-    }
-    if (event === "pane.agent_status_changed" && typeof data.agent_status === "string") {
-      const pane = eventPane(data.workspace_id, data.pane_id);
-      if (paneIds.has(pane.paneId)) return { panes: [pane], identityBoundary: false };
-    }
-  }
-  // This includes subscription errors such as events_lost.
-  throw new Error("HERDR_STREAM_GAP");
-}
 
 type Connection = {
   endpoint: string;
@@ -195,7 +151,7 @@ export function exchangeHerdr(
           partial = Buffer.alloc(0);
           offset = newline + 1;
           if (acknowledged) {
-            stream?.event(readEvent(line, operation, paneIds));
+            stream?.event(readHerdrEvent(line, operation === "lifecycle", paneIds));
             continue;
           }
           check();
@@ -204,7 +160,7 @@ export function exchangeHerdr(
             stream &&
             (result.type !== "subscription_started" || Object.keys(result).length !== 1)
           ) {
-            throw new Error("HERDR_STREAM_GAP");
+            throw new Error("HERDR_MALFORMED_REPLY");
           }
           acknowledged = true;
           clearTimeout(timeout);
@@ -212,8 +168,9 @@ export function exchangeHerdr(
           if (!stream) close();
         }
       } catch (error) {
-        const invalidReply = error instanceof Error && error.message === "HERDR_MALFORMED_REPLY";
-        fail(!stream && invalidReply ? "HERDR_MALFORMED_REPLY" : "HERDR_READ_FAILED");
+        const reason = error instanceof Error ? error.message : undefined;
+        if (reason === "HERDR_MALFORMED_REPLY" || reason === "HERDR_PROVIDER_ERROR") fail(reason);
+        else fail();
       }
     });
   });

@@ -1,6 +1,7 @@
 import {
   closeSync,
   constants,
+  existsSync,
   fstatSync,
   fsyncSync,
   lstatSync,
@@ -20,7 +21,7 @@ export type HerdrSelection = Readonly<{
   endpoint: string;
   scope: "session" | readonly string[];
 }>;
-type Approval = HerdrSelection & { id: string };
+type Approval = HerdrSelection & { id: string; interrupted?: true };
 export type Gap = Pick<AgentObservation, "order" | "observedAt" | "observationId"> & {
   kind: "gap";
 };
@@ -206,11 +207,15 @@ export class HerdrLocalState {
   approval(): Approval | undefined {
     const value = this.#read("consent.json", 512 * 1024);
     if (value === undefined) return undefined;
-    if (isObject(value) && Object.keys(value).length === 1 && value.stopped === true)
+    if (
+      isObject(value) &&
+      value.stopped === true &&
+      Object.keys(value).length === (value.interrupted === true ? 2 : 1)
+    )
       return undefined;
     if (
       isObject(value) &&
-      Object.keys(value).length === 3 &&
+      Object.keys(value).length === (value.interrupted === true ? 4 : 3) &&
       isId(value.id) &&
       isSelection(value)
     ) {
@@ -231,19 +236,37 @@ export class HerdrLocalState {
 
   approve(selection: HerdrSelection) {
     if (!isSelection(selection)) throw new Error("HERDR_INVALID_SELECTION");
+    const previous = this.#read("consent.json", 512 * 1024);
+    const interrupted =
+      isObject(previous) && previous.stopped === true && previous.interrupted === true;
     const approval: Approval = {
       id: crypto.randomUUID(),
       endpoint: selection.endpoint,
       scope: selection.scope === "session" ? "session" : [...selection.scope].sort(),
+      ...(interrupted ? { interrupted: true } : {}),
     };
-    this.stop();
+    this.#clearConsent(interrupted);
     this.#write("consent.json", JSON.stringify(approval));
     return approval;
   }
 
   stop() {
+    let interrupted = existsSync(join(this.#directory, "queue.json"));
+    try {
+      const previous = this.#read("consent.json", 512 * 1024);
+      interrupted ||= isObject(previous) && previous.interrupted === true;
+    } catch {
+      // Stop also clears unreadable consent.
+    }
+    this.#clearConsent(interrupted);
+  }
+
+  #clearConsent(interrupted: boolean) {
     // Invalidate consent first. A crash between these two operations keeps collection off.
-    this.#write("consent.json", '{"stopped":true}');
+    this.#write(
+      "consent.json",
+      JSON.stringify(interrupted ? { stopped: true, interrupted } : { stopped: true }),
+    );
     try {
       unlinkSync(join(this.#directory, "queue.json"));
       this.#syncDirectory();
@@ -253,6 +276,18 @@ export class HerdrLocalState {
   }
 
   queue(approval: Approval, additions: readonly NewRecord[] = []): HerdrRecord[] {
+    return this.#queue(approval, additions);
+  }
+
+  begin(approval: Approval, starting: boolean): void {
+    this.#queue(approval, [], starting ? "starting" : "paused");
+  }
+
+  #queue(
+    approval: Approval,
+    additions: readonly NewRecord[],
+    period?: "starting" | "paused",
+  ): HerdrRecord[] {
     if (!this.permits(approval)) return [];
     const stored = this.#read("queue.json", defaultLimits.bytes);
     if (stored !== undefined && !isQueue(stored)) throw new Error("HERDR_LOCAL_STATE_UNAVAILABLE");
@@ -261,6 +296,8 @@ export class HerdrLocalState {
         ? stored
         : { approvalId: approval.id, nextOrder: 1, records: [] };
     const before = JSON.stringify(queue);
+    const previousPeriod = stored?.approvalId === approval.id || approval.interrupted;
+    if (period && previousPeriod) additions = [{ kind: "gap" }];
     const now = this.#now();
     const observedAt = new Date(now).toISOString();
     for (const record of additions) {
@@ -305,14 +342,18 @@ export class HerdrLocalState {
     let retainedGap: Gap | undefined;
     let serialized: string;
     for (;;) {
-      const gap: Gap | undefined = lostOrder
-        ? {
-            kind: "gap",
-            order: lostOrder,
-            observedAt,
-            observationId: (lossId ??= crypto.randomUUID()),
-          }
-        : retainedGap;
+      const first = queue.records[0];
+      let gap: Gap | undefined;
+      if (!first || !("kind" in first)) {
+        gap = lostOrder
+          ? {
+              kind: "gap",
+              order: lostOrder,
+              observedAt,
+              observationId: (lossId ??= crypto.randomUUID()),
+            }
+          : retainedGap;
+      }
       const records = gap ? [gap, ...queue.records] : queue.records;
       serialized = JSON.stringify({ ...queue, records });
       if (
@@ -326,7 +367,9 @@ export class HerdrLocalState {
       if ("kind" in oldest) retainedGap = oldest;
       else drop(oldest);
     }
-    if (serialized !== before) this.#write("queue.json", serialized, () => this.permits(approval));
+    if (serialized !== before || (period === "starting" && !previousPeriod)) {
+      this.#write("queue.json", serialized, () => this.permits(approval));
+    }
     return this.permits(approval) ? queue.records : [];
   }
 }

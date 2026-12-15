@@ -1,7 +1,9 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { compareAgents, normalizeAgent, type AgentObservation } from "./agent-observation.ts";
 import { parseAgentList, parsePong, type InventoryAgent } from "./herdr-discovery-contract.ts";
-import { endpointIdentity, exchangeHerdr, type HerdrEvent } from "./herdr-ipc.ts";
+import { lockHerdrEndpoint } from "./herdr-endpoint-lock.ts";
+import type { HerdrEvent } from "./herdr-event-contract.ts";
+import { endpointIdentity, exchangeHerdr } from "./herdr-ipc.ts";
 import { HerdrLocalState, type HerdrSelection } from "./herdr-local-state.ts";
 
 type Approval = NonNullable<ReturnType<HerdrLocalState["approval"]>>;
@@ -16,9 +18,15 @@ function occupantIdentity({ workspace_id, terminal_id, agent, agent_session }: I
   return JSON.stringify([workspace_id, terminal_id, agent ?? null, reference]);
 }
 
+function isReadFailure(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    (error.message === "HERDR_READ_FAILED" || error.message === "HERDR_PROVIDER_ERROR")
+  );
+}
+
 const clock: Clock = { now: Date.now, wait: (ms, signal) => sleep(ms, undefined, { signal }) };
 const activeDirectories = new Set<string>();
-const activeEndpoints = new Set<string>();
 const refreshMs = 30_000;
 
 export class HerdrConnector {
@@ -87,23 +95,22 @@ export class HerdrConnector {
       if (!approval) return;
       const confirmation = this.#confirmation?.id === approval.id ? this.#confirmation : undefined;
       if (!confirmation && approval.scope !== "session") {
-        this.#state.queue(approval, [{ kind: "gap" }]);
+        this.#state.begin(approval, false);
         this.#health = "confirmation-required";
         return;
       }
-      if (activeEndpoints.has(approval.endpoint)) throw new Error("HERDR_CONNECTOR_ACTIVE");
       const controller = new AbortController();
+      const release = lockHerdrEndpoint(approval.endpoint);
       this.#controller = controller;
       this.#confirmation = undefined;
       this.#health = "stale";
-      activeEndpoints.add(approval.endpoint);
       this.#task = this.#run(approval, confirmation?.identity, controller.signal)
         .catch(() => {
           if (!controller.signal.aborted) this.#health = "error";
         })
         .finally(() => {
-          activeEndpoints.delete(approval.endpoint);
           controller.abort();
+          release();
         });
     } catch (error) {
       this.#health = "error";
@@ -156,17 +163,14 @@ export class HerdrConnector {
   async #run(approval: Approval, confirmedIdentity: string | undefined, signal: AbortSignal) {
     const permitted = () => !signal.aborted && this.#state.permits(approval);
     let delay = 250;
-    let gap = !confirmedIdentity;
+    this.#state.begin(approval, true);
     while (permitted()) {
-      if (gap) {
-        this.#state.queue(approval, [{ kind: "gap" }]);
-        gap = false;
-      }
       const baseline = () => {
         delay = 250;
       };
       const segment = new AbortController();
       const segmentSignal = AbortSignal.any([signal, segment.signal]);
+      let providerRejected = false;
       try {
         const identity = endpointIdentity(approval.endpoint);
         if (confirmedIdentity && identity !== confirmedIdentity)
@@ -181,6 +185,7 @@ export class HerdrConnector {
         await this.#observe(connection, segment, approval, baseline);
       } catch (error) {
         if (!permitted()) break;
+        providerRejected = error instanceof Error && error.message === "HERDR_PROVIDER_ERROR";
         if (
           error instanceof Error &&
           (error.message === "HERDR_UNSUPPORTED_VERSION" ||
@@ -195,12 +200,12 @@ export class HerdrConnector {
       if (!permitted()) break;
       this.#health = "stale";
       this.#state.queue(approval, [{ kind: "gap" }]);
-      if (approval.scope !== "session") {
+      if (approval.scope !== "session" && !providerRejected) {
         // A path, socket metadata, and the version do not prove continuity after stream loss.
         this.#health = "confirmation-required";
         return;
       }
-      confirmedIdentity = undefined;
+      if (approval.scope === "session") confirmedIdentity = undefined;
       await this.#wait(delay, signal);
       delay = Math.min(delay * 2, 8_000);
     }
@@ -270,7 +275,7 @@ export class HerdrConnector {
       } catch (error) {
         if (signal.aborted || !permitted()) return;
         // A malformed inventory ends the run. A read failure uses the live lifecycle anchor.
-        if (!(error instanceof Error) || error.message !== "HERDR_READ_FAILED") throw error;
+        if (!isReadFailure(error)) throw error;
         this.#health = "stale";
         statusGap = true;
         continue;
@@ -304,8 +309,10 @@ export class HerdrConnector {
           };
           try {
             await exchangeHerdr(statusConnection, panes, { event, failed: statusFailed });
-          } catch {
-            if (!statusSignal.aborted) statusFailed();
+          } catch (error) {
+            if (statusSignal.aborted) continue;
+            if (!isReadFailure(error)) throw error;
+            statusFailed();
           }
         }
         continue;

@@ -1,5 +1,18 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { fork } from "node:child_process";
+import { createHash } from "node:crypto";
+import { once } from "node:events";
+import {
+  chmod,
+  link,
+  mkdir,
+  readFile,
+  rename,
+  stat,
+  symlink,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fakeHerdr, reply, until } from "./fixtures/herdr-server.ts";
@@ -7,7 +20,7 @@ import fixture from "./fixtures/herdr-0.9.5.json" with { type: "json" };
 import { HerdrConnector } from "./herdr-connector.ts";
 import { HerdrLocalState } from "./herdr-local-state.ts";
 
-const skip = process.platform === "win32" || process.geteuid?.() === 0;
+const skip = process.platform !== "linux" || process.geteuid?.() === 0;
 const [approved, excluded] = fixture.inventory.result.agents;
 assert.ok(approved && excluded);
 const ack = { type: "subscription_started" };
@@ -216,12 +229,19 @@ for (const moved of [false, true]) {
 
       update(status);
       const invalid = await call(fake, 5, "agent.list");
+      const movedPane = {
+        ...approved,
+        workspace_id: excluded.workspace_id,
+        pane_id: "moved-pane",
+        tab_id: "moved-tab",
+      };
       if (moved) {
         event(lifecycle, "pane_moved", {
           type: "pane_moved",
           previous_workspace_id: approved.workspace_id,
           previous_pane_id: approved.pane_id,
-          pane: { ...approved, workspace_id: excluded.workspace_id },
+          previous_tab_id: approved.tab_id,
+          pane: movedPane,
         });
       } else {
         occupant(lifecycle, approved);
@@ -230,7 +250,7 @@ for (const moved of [false, true]) {
       assert.equal(fake.calls.length, 6);
       inventory(invalid, [{ ...approved, agent_status: "done" }]);
       if (moved) {
-        inventory(await call(fake, 6, "agent.list"), [excluded]);
+        inventory(await call(fake, 6, "agent.list"), [movedPane, excluded]);
       } else {
         const renewed = await subscribeStatus(fake, 6);
         reply(renewed, ack, true);
@@ -271,6 +291,115 @@ test(
     );
   },
 );
+
+for (const approveFirst of [true, false]) {
+  test(
+    `restart records one gap when ${approveFirst ? "approve" : "start"} comes first`,
+    { skip },
+    async (t) => {
+      const { connector, fake, selection, open } = await setup(t);
+      connector.approve(selection);
+      await connector.start();
+      await baseline(fake);
+      await until(() => connector.health === "current");
+      const history = connector.pending();
+      assert.equal(history.length, 1);
+      await connector.close();
+
+      const restarted = open();
+      if (!approveFirst) {
+        await restarted.start();
+        assert.equal(restarted.health, "confirmation-required");
+      }
+      restarted.approve(selection);
+      await restarted.start();
+      await baseline(fake, 5);
+      await until(() => restarted.health === "current");
+      const [first, gap, fresh] = restarted.pending();
+      assert.deepEqual(first, history[0]);
+      assert.ok(gap && "kind" in gap && gap.kind === "gap" && gap.order === 2);
+      assert.ok(fresh && "agentSessionId" in fresh && fresh.order === 3);
+      assert.notEqual(fresh.agentSessionId, "agentSessionId" in first! && first.agentSessionId);
+      assert.equal(restarted.pending().length, 3);
+    },
+  );
+}
+
+test("provider errors during the handshake retry with the confirmed scope", { skip }, async (t) => {
+  const { connector, fake, selection, clock } = await setup(t);
+  connector.approve(selection);
+  await connector.start();
+  streamError(await call(fake, 0, "ping"), "SENSITIVE_provider_code");
+  await until(() => clock.waits().includes(250));
+  assert.equal(connector.health, "stale");
+  const [gap] = connector.pending();
+  assert.ok(gap && "kind" in gap && gap.kind === "gap" && gap.order === 1);
+  clock.advance(250);
+
+  streamError(await handshake(fake, 1), "SENSITIVE_provider_code");
+  await until(() => clock.waits().includes(500));
+  assert.deepEqual(connector.pending(), [gap]);
+  clock.advance(500);
+  await baseline(fake, 3);
+  await until(() => connector.health === "current");
+  const records = connector.pending();
+  assert.equal(records.length, 2);
+  assert.deepEqual(records[0], gap);
+  assert.ok(records[1] && "agentSessionId" in records[1] && records[1].order === 2);
+});
+
+for (const malformed of [false, true]) {
+  test(
+    malformed
+      ? "a malformed inventory success stops collection"
+      : "provider inventory errors use bounded read retries",
+    { skip },
+    async (t) => {
+      const { connector, fake, selection, clock, stateDir } = await setup(t);
+      const logs: unknown[] = [];
+      for (const method of ["log", "warn", "error"] as const) {
+        t.mock.method(console, method, (...args: unknown[]) => logs.push(args));
+      }
+      connector.approve(selection);
+      await connector.start();
+      const { status } = await baseline(fake);
+      await until(() => connector.health === "current");
+      const history = connector.pending();
+      update(status);
+      const interrupted = await call(fake, 5, "agent.list");
+      if (malformed) {
+        reply(interrupted, { type: "agent_list", agents: "SENSITIVE_malformed" });
+        await until(() => connector.health === "error");
+        assert.deepEqual(clock.waits(), []);
+        assert.equal(fake.calls.length, 6);
+        assert.deepEqual(connector.pending(), history);
+      } else {
+        let failed = interrupted;
+        const delays = [250, 500, 1000, 2000, 4000, 8000, 8000];
+        for (const [index, delay] of delays.entries()) {
+          streamError(failed, "SENSITIVE_provider_code");
+          await until(() => clock.waits().includes(delay));
+          assert.equal(connector.health, "stale");
+          assert.equal(fake.calls.length, 6 + index);
+          clock.advance(delay);
+          failed = await call(fake, 6 + index, "agent.list");
+        }
+        inventory(failed, [approved, excluded]);
+        reply(await call(fake, 13, "events.subscribe"), ack, true);
+        inventory(await call(fake, 14, "agent.list"), [approved, excluded]);
+        await until(() => connector.health === "current");
+        const records = connector.pending();
+        assert.deepEqual(records.slice(0, 1), history);
+        assert.deepEqual(
+          records.map((record) => ("kind" in record ? record.kind : record.status)),
+          ["working", "gap", "working"],
+        );
+      }
+      assert.doesNotMatch(await readFile(join(stateDir, "queue.json"), "utf8"), /SENSITIVE_/);
+      assert.deepEqual(logs, []);
+    },
+  );
+}
 
 test(
   "lifecycle disconnect pauses selected scope across restart and same-path server replacement",
@@ -461,8 +590,21 @@ for (const inFlight of [false, true]) {
       assert.deepEqual(restarted.pending(), []);
       assert.deepEqual(clock.waits(), []);
       assert.equal(fake.calls.length, before);
-      assert.equal(await readFile(join(stateDir, "consent.json"), "utf8"), '{"stopped":true}');
+      assert.equal(
+        await readFile(join(stateDir, "consent.json"), "utf8"),
+        '{"stopped":true,"interrupted":true}',
+      );
       await assert.rejects(stat(join(stateDir, "queue.json")), { code: "ENOENT" });
+      if (inFlight) {
+        restarted.approve(selection);
+        await restarted.start();
+        await baseline(fake, before);
+        await until(() => restarted.health === "current");
+        assert.deepEqual(
+          restarted.pending().map((record) => ("kind" in record ? record.kind : record.status)),
+          ["gap", "working", "blocked"],
+        );
+      }
     },
   );
 }
@@ -536,6 +678,31 @@ for (const limit of ["count", "bytes", "ageMs"] as const) {
   );
 }
 
+test("a restart and queue expiry produce one gap before the next baseline", { skip }, async (t) => {
+  const { connector, fake, selection, clock, open } = await setup(t);
+  connector.approve(selection);
+  await connector.start();
+  await baseline(fake);
+  await until(() => connector.health === "current");
+  await connector.close();
+  clock.advance(24 * 60 * 60 * 1000);
+
+  const restarted = open();
+  restarted.approve(selection);
+  await restarted.start();
+  await baseline(fake, 5);
+  await until(() => restarted.health === "current");
+  assert.deepEqual(
+    restarted
+      .pending()
+      .map((record) => [record.order, "kind" in record ? record.kind : record.status]),
+    [
+      [2, "gap"],
+      [3, "working"],
+    ],
+  );
+});
+
 test("unsafe state file permissions block reads and queued output", { skip }, async (t) => {
   const { connector, fake, selection, stateDir } = await setup(t);
   connector.approve(selection);
@@ -561,6 +728,116 @@ test(
     await assert.rejects(second.start(), { message: "HERDR_CONNECTOR_ACTIVE" });
     await call(fake, 0, "ping");
     assert.equal(fake.calls.length, 1);
+  },
+);
+
+for (const crash of [false, true]) {
+  test(
+    `a second Node process can acquire the endpoint only after ${crash ? "a crash" : "close"}`,
+    { skip },
+    async (t) => {
+      const fake = await fakeHerdr(t);
+      const directory = dirname(fake.endpoint);
+      const firstDir = join(directory, "first");
+      const secondDir = join(directory, "second");
+      function reader(state: string) {
+        const process = fork(
+          new URL("./fixtures/herdr-connector-process.ts", import.meta.url),
+          [state, fake.endpoint],
+          {
+            execArgv: [],
+            stdio: ["ignore", "ignore", "ignore", "ipc"],
+          },
+        );
+        t.after(() => {
+          if (process.exitCode === null && process.signalCode === null) process.kill();
+        });
+        return process;
+      }
+      async function sendAndExpect(
+        process: ReturnType<typeof reader>,
+        message: string,
+        expected: object,
+      ) {
+        const response = once(process, "message", { signal: AbortSignal.timeout(2000) });
+        process.send(message);
+        const [status] = await response;
+        assert.deepEqual(status, expected);
+      }
+
+      const first = reader(firstDir);
+      const second = reader(secondDir);
+      await sendAndExpect(first, "start", { health: "stale" });
+      const { status } = await baseline(fake);
+      const queue = join(firstDir, "queue.json");
+      await until(() => fake.calls[4]!.socket.destroyed);
+      // The status stream and the pending inventory hold the endpoint while the second starts.
+      update(status);
+      const held = await call(fake, 5, "agent.list");
+      const history = JSON.parse(await readFile(queue, "utf8")).records;
+      assert.equal(history.length, 2);
+      await sendAndExpect(second, "start", { health: "error", error: "HERDR_CONNECTOR_ACTIVE" });
+      assert.equal(fake.calls.length, 6);
+      const disconnected = once(held.socket, "close", { signal: AbortSignal.timeout(2000) });
+      if (crash) {
+        const exit = once(first, "exit", { signal: AbortSignal.timeout(2000) });
+        first.kill("SIGKILL");
+        assert.deepEqual(await exit, [null, "SIGKILL"]);
+      } else {
+        await sendAndExpect(first, "close", { health: "off" });
+      }
+      await disconnected;
+      await sendAndExpect(second, "start", { health: "stale" });
+      await call(fake, 6, "ping");
+      await sendAndExpect(second, "close", { health: "off" });
+
+      if (crash) {
+        const recovered = new HerdrConnector(firstDir);
+        t.after(() => recovered.close());
+        recovered.approve({ endpoint: fake.endpoint, scope: "session" });
+        await recovered.start();
+        await baseline(fake, 7);
+        await until(() => recovered.health === "current");
+        const records = recovered.pending();
+        assert.deepEqual(records.slice(0, 2), history);
+        assert.deepEqual(
+          records.map((record) => [record.order, "kind" in record ? record.kind : record.status]),
+          [
+            [1, "working"],
+            [2, "blocked"],
+            [3, "gap"],
+            [4, "working"],
+            [5, "blocked"],
+          ],
+        );
+      }
+    },
+  );
+}
+
+test(
+  "the endpoint lock rejects symbolic links, hard links and group access",
+  { skip },
+  async (t) => {
+    const { connector, fake, selection } = await setup(t);
+    const directory = `/tmp/devws-herdr-locks-${process.geteuid!()}`;
+    await mkdir(directory, { mode: 0o700, recursive: true });
+    const lock = join(directory, createHash("sha256").update(fake.endpoint).digest("hex"));
+    const target = join(dirname(fake.endpoint), "target");
+    await writeFile(target, "untouched", { mode: 0o600 });
+    t.after(() => unlink(lock).catch(() => undefined));
+    connector.approve(selection);
+    await symlink(target, lock);
+    await assert.rejects(connector.start(), { message: "HERDR_ENDPOINT_LOCK_UNAVAILABLE" });
+    await unlink(lock);
+    await link(target, lock);
+    await assert.rejects(connector.start(), { message: "HERDR_ENDPOINT_LOCK_UNAVAILABLE" });
+    await unlink(lock);
+    await writeFile(lock, "", { mode: 0o660 });
+    await chmod(lock, 0o660);
+    await assert.rejects(connector.start(), { message: "HERDR_ENDPOINT_LOCK_UNAVAILABLE" });
+    assert.equal(await readFile(target, "utf8"), "untouched");
+    assert.deepEqual(fake.calls, []);
   },
 );
 
