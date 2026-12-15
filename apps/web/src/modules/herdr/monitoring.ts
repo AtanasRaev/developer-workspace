@@ -12,6 +12,7 @@ import { listAssociations } from "./associations";
 
 type Device = HerdrMonitoring["devices"][number];
 const historyLimit = 50;
+const agentLimit = 256;
 
 async function listDevices(
   db: Prisma.TransactionClient,
@@ -23,13 +24,12 @@ async function listDevices(
     {
       id: string;
       streamId: string | null;
-      sequence: number | null;
       lastHeartbeatAt: Date | null;
       freshness: Device["freshness"];
       coverage: Device["coverage"];
     }[]
   >`
-    SELECT d.id, d."streamId", d.sequence, d."freshAt" AS "lastHeartbeatAt",
+    SELECT d.id, d."streamId", d."freshAt" AS "lastHeartbeatAt",
       CASE
         WHEN d."revokedAt" IS NOT NULL THEN 'revoked'
         WHEN d."freshAt" > ${checkedAt}::timestamptz - interval '90 seconds' THEN 'online'
@@ -52,22 +52,17 @@ async function listDevices(
   `;
 
   return Promise.all(
-    devices.map(async ({ sequence, ...device }) => {
-      // Only the active baseline and newer records can supply current state. Within a stream
-      // use sequence and batch position because provider timestamps can arrive out of order.
-      const current = device.streamId
-        ? await db.$queryRaw<{ value: unknown }[]>`
-      SELECT DISTINCT ON (o.value->>'agentSessionId') o.value
-      FROM "HerdrSubmission" s
-      JOIN "HerdrSubmission" b ON b."workspaceId" = s."workspaceId" AND b."deviceId" = s."deviceId"
-          AND b."streamId" = s."streamId" AND b.sequence = 0 AND b.kind = 'baseline'
-      CROSS JOIN LATERAL jsonb_array_elements(s.observations) WITH ORDINALITY o(value, position)
-      WHERE s."workspaceId" = ${workspaceId}::uuid AND s."deviceId" = ${device.id}::uuid
-          AND s."streamId" = ${device.streamId}::uuid AND s.sequence <= ${sequence} AND s.kind IN ('baseline', 'observations')
-      ORDER BY o.value->>'agentSessionId', s.sequence DESC, o.position DESC
-      LIMIT 256
-    `
-        : [];
+    devices.map(async (device) => {
+      const current =
+        device.coverage !== "awaitingBaseline"
+          ? await db.$queryRaw<{ value: unknown }[]>`
+        SELECT "latestReading" AS value
+        FROM "HerdrAgentState"
+        WHERE "workspaceId" = ${workspaceId}::uuid AND "deviceId" = ${device.id}::uuid
+        ORDER BY "agentSessionId"
+        LIMIT ${agentLimit}
+      `
+          : [];
       // A baseline's accepted send time orders streams. The server receipt clock supplies
       // freshness, and can move independently of the accepted activity order.
       const historyRows = await db.$queryRaw<

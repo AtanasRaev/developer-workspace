@@ -47,7 +47,6 @@ it("clips paired intervals at the window, the first heartbeat, and 90 seconds of
     ],
     at(15),
     at(120),
-    firstStream,
   );
   expect([...sessions.values()]).toEqual([
     {
@@ -68,7 +67,6 @@ it("clips paired intervals at the window, the first heartbeat, and 90 seconds of
     ],
     at(0),
     at(130),
-    firstStream,
   );
   expect([...result.sessions.values()][0]?.observedMilliseconds.working).toBe(80_000);
 });
@@ -93,7 +91,6 @@ it("breaks pairs at freshness expiry, gaps, reconnects and timestamp regressions
     ],
     at(0),
     at(110),
-    next,
   );
   expect(
     [...result.sessions.values()].map(({ observedMilliseconds }) => observedMilliseconds),
@@ -113,7 +110,6 @@ it("stops a duration at heartbeat expiry when the next observation is ahead of r
     ],
     at(0),
     at(96),
-    firstStream,
   );
   expect([...sessions.values()][0]?.observedMilliseconds.working).toBe(81_000);
 });
@@ -130,7 +126,6 @@ it.each(["unknown", "working"] as const)(
       ],
       at(0),
       at(10),
-      firstStream,
     );
     expect([...sessions.values()][0]?.observedMilliseconds.working).toBe(0);
   },
@@ -148,29 +143,6 @@ it("clears state on tied Unknown and ignores Working replayed at that time", () 
     ],
     at(0),
     at(10),
-    firstStream,
   );
   expect([...sessions.values()][0]?.observedMilliseconds.working).toBe(0);
-});
-
-it("expires an alert 90 seconds after its marked reading despite a later Blocked reading", () => {
-  const blocked = row("observations", 10, "blocked");
-  blocked.attentionPositions = [1];
-  const rows = [
-    row("baseline", 0, "working"),
-    row("heartbeat", 1),
-    blocked,
-    row("observations", 15, "working", 5),
-    row("heartbeat", 80),
-    row("observations", 95, "blocked"),
-  ];
-  expect(summarizeHerdrActivity(rows, at(0), at(99), firstStream).attention).toEqual([
-    {
-      receiptId: blocked.id,
-      agentSessionId: agent,
-      agentType: "codex",
-      observedAt: at(10).toISOString(),
-    },
-  ]);
-  expect(summarizeHerdrActivity(rows, at(0), at(100), firstStream).attention).toEqual([]);
 });

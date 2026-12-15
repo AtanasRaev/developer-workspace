@@ -346,7 +346,9 @@ describe("fresh migration", () => {
           "GitHubWebhookDelivery",
           "Invoice",
           "InvoiceLine",
+          "HerdrAgentState",
           "HerdrAssociation",
+          "HerdrCoverage",
           "HerdrDevice",
           "HerdrSubmission",
           "InvoicePayment",
@@ -1682,6 +1684,39 @@ it(
           AND a.attnum > 0 AND NOT a.attisdropped
         ORDER BY c.relname, a.attname, op
       `);
+      const backfillDevice = await limited.herdrDevice.create({
+        data: { workspaceId: workspace.id, userId: owner.id, credentialDigest: Buffer.alloc(32) },
+        select: { id: true },
+      });
+      const backfillBase = herdrBaseline([randomUUID()]);
+      const backfillBlocked = herdrObservation(
+        backfillBase,
+        backfillBase.observations[0]!,
+        2,
+        "blocked",
+        new Date().toISOString(),
+      );
+      for (const input of [backfillBase, herdrSignal(backfillBase, 1), backfillBlocked]) {
+        expect(
+          (
+            await connection.query(
+              `INSERT INTO "HerdrSubmission" ("workspaceId", "deviceId", "submissionId", "streamId",
+            sequence, kind, "sentAt", digest, observations, "gapBeforeBaseline")
+          VALUES ($1, $2, $3, $4, $5, $6, $7, decode(repeat('00', 32), 'hex'), $8::jsonb, false)`,
+              [
+                workspace.id,
+                backfillDevice.id,
+                input.submissionId,
+                input.streamId,
+                input.sequence,
+                input.kind,
+                input.sentAt,
+                JSON.stringify("observations" in input ? input.observations : []),
+              ],
+            )
+          ).rowCount,
+        ).toBe(1);
+      }
       const preservedGrants = (await effectiveExisting()).rows;
       const preservedDevice = await ownerDb.herdrDevice.findUnique({ where: { id: device.id } });
       const receiptQuery = { orderBy: { id: "asc" }, omit: { attentionPositions: true } } as const;
@@ -1696,6 +1731,56 @@ it(
         await ownerDb.herdrSubmission.count({ where: { attentionPositions: { isEmpty: false } } }),
       ).toBe(0);
       expect((await effectiveExisting()).rows).toEqual(preservedGrants);
+
+      expect(
+        await limited.herdrCoverage.findFirst({ where: { deviceId: backfillDevice.id } }),
+      ).toMatchObject({
+        streamId: backfillBase.streamId,
+        periodSequence: 0,
+        startedAt: expect.any(Date),
+        heartbeatReceivedAt: expect.any(Date),
+        heartbeatObservedAt: expect.any(Date),
+      });
+      expect(
+        await limited.herdrAgentState.findFirst({ where: { deviceId: backfillDevice.id } }),
+      ).toMatchObject({
+        status: "blocked",
+        sequence: 2,
+        position: 1,
+        workingSince: null,
+        maxObservedAt: new Date(backfillBlocked.observations[0].observedAt),
+        attentionAt: null,
+      });
+      const activityGrants = await connection.query(`
+        SELECT c.relname AS "table",
+          CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END AS grantee,
+          a.privilege_type AS privilege
+        FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a
+        WHERE c.oid IN ('"HerdrCoverage"'::regclass, '"HerdrAgentState"'::regclass)
+            AND a.grantee <> c.relowner
+        ORDER BY c.relname, a.grantee, a.privilege_type
+      `);
+      expect(activityGrants.rows).toEqual([
+        { table: "HerdrAgentState", grantee: "devws_app_runtime", privilege: "SELECT" },
+        { table: "HerdrCoverage", grantee: "devws_app_runtime", privilege: "SELECT" },
+      ]);
+      const activityFunctions = await connection.query(
+        `
+        SELECT proname AS routine, prosecdef AS definer, proconfig AS config,
+          has_function_privilege($1, oid, 'EXECUTE') AS reader,
+          has_function_privilege('devws_app_runtime', oid, 'EXECUTE') AS runtime
+        FROM pg_proc
+        WHERE oid IN ('mark_herdr_attention()'::regprocedure,
+            'apply_herdr_activity("HerdrSubmission", boolean)'::regprocedure)
+        ORDER BY proname
+      `,
+        [reader],
+      );
+      const config = [`search_path=pg_catalog, ${schema}, pg_temp`];
+      expect(activityFunctions.rows).toEqual([
+        { routine: "apply_herdr_activity", definer: false, config, reader: false, runtime: false },
+        { routine: "mark_herdr_attention", definer: true, config, reader: false, runtime: false },
+      ]);
 
       const acl = await connection.query(`
         SELECT CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END AS grantee

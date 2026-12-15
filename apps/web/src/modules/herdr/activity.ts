@@ -53,12 +53,7 @@ function sumByAgentType(sessions: Iterable<Totals>) {
   return [...groups.values()].sort((a, b) => a.agentType.localeCompare(b.agentType));
 }
 
-export function summarizeHerdrActivity(
-  ordered: ActivityRow[],
-  windowStart: Date | null,
-  checkedAt: Date,
-  liveStreamId: string | null,
-) {
+export function summarizeHerdrActivity(ordered: ActivityRow[], windowStart: Date, checkedAt: Date) {
   type Sample = {
     at: number;
     status: Reading["status"];
@@ -67,8 +62,7 @@ export function summarizeHerdrActivity(
   const sessions = new Map<string, Totals>();
   const latestObservedAt = new Map<string, number>();
   const previous = new Map<string, Sample>();
-  const attention = new Map<string, Attention>();
-  const startOfWindow = windowStart?.getTime();
+  const startOfWindow = windowStart.getTime();
   const checked = checkedAt.getTime();
   let streamId: string | undefined;
   let heartbeat: number | undefined;
@@ -85,7 +79,6 @@ export function summarizeHerdrActivity(
       (priorReceipt !== undefined && received < priorReceipt)
     ) {
       previous.clear();
-      attention.clear();
       heartbeat = undefined;
       freshSince = undefined;
     }
@@ -110,76 +103,49 @@ export function summarizeHerdrActivity(
       const inOrder =
         latest === undefined || at > latest || (status === "unknown" && at === latest);
       if (inOrder) latestObservedAt.set(agentSessionId, at);
-      if (startOfWindow !== undefined) {
-        const prior = previous.get(agentSessionId);
-        if (at >= startOfWindow && at <= checked) {
-          const key = `${row.streamId}:${agentSessionId}:${agentType}`;
-          const total = sessions.get(key) ?? {
-            agentType,
-            sessions: 1,
-            observations: 0,
-            attentionEvents: 0,
-            observedMilliseconds: { idle: 0, working: 0, blocked: 0, done: 0 },
-          };
-          total.observations += 1;
-          if (marked) total.attentionEvents += 1;
-          if (
-            inOrder &&
-            prior &&
-            prior.status !== "unknown" &&
-            prior.agentType === agentType &&
-            freshSince !== undefined &&
-            heartbeat !== undefined
-          ) {
-            const start = Math.max(prior.at, freshSince, startOfWindow);
-            const end = Math.min(at, prior.at + freshnessMs, heartbeat + freshnessMs);
-            total.observedMilliseconds[prior.status] += Math.max(0, end - start);
-          }
-          sessions.set(key, total);
-        }
-        // A known repeat at the same time leaves a covered reading open.
-        const covered = heartbeat !== undefined || row.kind === "baseline";
-        const repeat =
-          !inOrder &&
-          at === latest &&
-          prior?.at === at &&
-          prior.status === status &&
-          prior.agentType === agentType;
-        if (covered && inOrder) {
-          previous.set(agentSessionId, { at, status, agentType });
-        } else if (!covered || !repeat) {
-          previous.delete(agentSessionId);
-        }
-      }
-
-      if (!inOrder || row.streamId !== liveStreamId) continue;
-      if (status !== "blocked" || attention.get(agentSessionId)?.agentType !== agentType) {
-        attention.delete(agentSessionId);
-      }
-      if (marked && status === "blocked") {
-        attention.set(agentSessionId, {
-          receiptId: row.id,
-          agentSessionId,
+      const prior = previous.get(agentSessionId);
+      if (at >= startOfWindow && at <= checked) {
+        const key = `${row.streamId}:${agentSessionId}:${agentType}`;
+        const total = sessions.get(key) ?? {
           agentType,
-          observedAt: reading.observedAt,
-        });
+          sessions: 1,
+          observations: 0,
+          attentionEvents: 0,
+          observedMilliseconds: { idle: 0, working: 0, blocked: 0, done: 0 },
+        };
+        total.observations += 1;
+        if (marked) total.attentionEvents += 1;
+        if (
+          inOrder &&
+          prior &&
+          prior.status !== "unknown" &&
+          prior.agentType === agentType &&
+          freshSince !== undefined &&
+          heartbeat !== undefined
+        ) {
+          const start = Math.max(prior.at, freshSince, startOfWindow);
+          const end = Math.min(at, prior.at + freshnessMs, heartbeat + freshnessMs);
+          total.observedMilliseconds[prior.status] += Math.max(0, end - start);
+        }
+        sessions.set(key, total);
+      }
+      // A known repeat at the same time leaves a covered reading open.
+      const covered = heartbeat !== undefined || row.kind === "baseline";
+      const repeat =
+        !inOrder &&
+        at === latest &&
+        prior?.at === at &&
+        prior.status === status &&
+        prior.agentType === agentType;
+      if (covered && inOrder) {
+        previous.set(agentSessionId, { at, status, agentType });
+      } else if (!covered || !repeat) {
+        previous.delete(agentSessionId);
       }
     }
   }
 
-  return {
-    sessions,
-    attention:
-      streamId === liveStreamId && heartbeat !== undefined && checked < heartbeat + freshnessMs
-        ? [...attention.values()]
-            .filter(({ observedAt }) => {
-              const at = Date.parse(observedAt);
-              return at <= checked && at > checked - freshnessMs;
-            })
-            .reverse()
-            .slice(0, attentionLimit)
-        : [],
-  };
+  return { sessions };
 }
 
 async function listHerdrAttention(
@@ -189,23 +155,27 @@ async function listHerdrAttention(
   streamId: string,
   checkedAt: Date,
 ) {
-  // A marked reading may be up to five seconds ahead of its receipt. Its
-  // preceding heartbeat can be up to 90 seconds before that receipt.
-  const coverageStart = new Date(checkedAt.getTime() - 2 * freshnessMs - receiptClockSkewMs);
-  const rows = await db.$queryRaw<ActivityRow[]>`
-    SELECT s.id, s."streamId", s.kind, s."receivedAt", s.observations, s."attentionPositions"
-    FROM "HerdrSubmission" s
-    WHERE s."workspaceId" = ${workspaceId}::uuid AND s."deviceId" = ${deviceId}::uuid
-        AND s."streamId" = ${streamId}::uuid
-        AND s."receivedAt" >= ${coverageStart} AND s."receivedAt" <= ${checkedAt}
-        AND EXISTS (
-          SELECT FROM "HerdrSubmission" b
-          WHERE b."workspaceId" = ${workspaceId}::uuid AND b."deviceId" = ${deviceId}::uuid
-              AND b."streamId" = ${streamId}::uuid AND b.sequence = 0 AND b.kind = 'baseline'
-        )
-    ORDER BY s.sequence
+  const oldest = new Date(checkedAt.getTime() - freshnessMs);
+  // A marker can be observed up to five seconds after receipt.
+  const oldestReceipt = new Date(oldest.getTime() - receiptClockSkewMs);
+  const rows = await db.$queryRaw<(Omit<Attention, "observedAt"> & { observedAt: Date })[]>`
+    SELECT a."attentionReceiptId" AS "receiptId", a."agentSessionId", a."agentType",
+        a."attentionAt" AS "observedAt"
+    FROM "HerdrCoverage" c
+    CROSS JOIN LATERAL (
+      SELECT "attentionReceiptId", "agentSessionId", "agentType", "attentionAt"
+      FROM "HerdrAgentState"
+      WHERE "workspaceId" = c."workspaceId" AND "deviceId" = c."deviceId"
+          AND "periodSequence" = c."periodSequence"
+          AND "attentionReceivedAt" > ${oldestReceipt} AND "attentionReceivedAt" <= ${checkedAt}
+          AND "attentionAt" > ${oldest} AND "attentionAt" <= ${checkedAt}
+      ORDER BY "attentionReceivedAt" DESC, "attentionSequence" DESC, "attentionPosition" DESC
+      LIMIT ${attentionLimit}
+    ) a
+    WHERE c."workspaceId" = ${workspaceId}::uuid AND c."deviceId" = ${deviceId}::uuid
+        AND c."streamId" = ${streamId}::uuid AND c."heartbeatReceivedAt" > ${oldest}
   `;
-  return summarizeHerdrActivity(rows, null, checkedAt, streamId).attention;
+  return rows.map(({ observedAt, ...row }) => ({ ...row, observedAt: observedAt.toISOString() }));
 }
 
 export async function listRecentHerdrActivity(
@@ -241,7 +211,6 @@ export async function listRecentHerdrActivity(
     rows.filter(({ baselineAt }) => baselineAt !== null),
     windowStart,
     checkedAt,
-    null,
   );
 
   const projectSessions = new Map<string, { label: string; sessions: Set<Totals> }>();

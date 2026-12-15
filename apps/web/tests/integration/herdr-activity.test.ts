@@ -16,6 +16,7 @@ const db = database.getDb();
 let runtime: PrismaClient;
 let userId: string;
 let workspaceId: string;
+let acceptDefinition: string | undefined;
 
 beforeAll(async () => {
   const testUrl = process.env.TEST_DATABASE_URL!;
@@ -31,6 +32,16 @@ beforeAll(async () => {
     );
     assertConnectedToTestDatabase(rows[0]!.name);
     if (!rows[0]!.installed) await webhookRoleOperation(operator, rows[0]!.name, "provision");
+    const definition = await operator.query<{ body: string }>(
+      "SELECT pg_get_functiondef('accept_herdr_submission()'::regprocedure) AS body",
+    );
+    acceptDefinition = definition.rows[0]!.body;
+    const testClock = acceptDefinition.replace(
+      'NEW."receivedAt" := clock_timestamp();',
+      `NEW."receivedAt" := coalesce(nullif(current_setting('herdr_test.received_at', true), '')::timestamptz, clock_timestamp());`,
+    );
+    expect(testClock).not.toBe(acceptDefinition);
+    await operator.query(testClock);
   } finally {
     await operator.end();
   }
@@ -46,6 +57,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await runtime?.$disconnect();
+  if (acceptDefinition) await db.$executeRawUnsafe(acceptDefinition);
 });
 
 beforeEach(async () => {
@@ -54,35 +66,63 @@ beforeEach(async () => {
   ({ id: workspaceId } = await db.workspace.findFirstOrThrow({ where: { ownerId: userId } }));
 });
 
-async function startStream(agents: string[]) {
+type Baseline = ReturnType<typeof herdrBaseline>;
+type ReadQuery = { sql: string; rows: number };
+
+async function startStream(agents: string[], baseline?: { input: Baseline; receivedAt: string }) {
   const { id } = await runtime.herdrDevice.create({
     data: { workspaceId, userId, credentialDigest: Buffer.alloc(32) },
     select: { id: true },
   });
-  const base = herdrBaseline(agents);
-  async function submit(value: unknown) {
+  const base = baseline?.input ?? herdrBaseline(agents);
+  async function submit(value: unknown, receivedAt?: string) {
     const input = HerdrSubmissionInput.parse(value);
-    const [receipt] = await runtime.$queryRaw<{ id: string }[]>`
+    const insert = async (tx: Pick<PrismaClient, "$queryRaw">) => tx.$queryRaw<
+      { id: string; attentionPositions: number[] }[]
+    >`
       INSERT INTO "HerdrSubmission" ("workspaceId", "deviceId", "submissionId", "streamId",
         "sequence", "kind", "sentAt", "digest", "observations", "gapBeforeBaseline")
       VALUES (${workspaceId}::uuid, ${id}::uuid, ${input.submissionId}::uuid,
         ${input.streamId}::uuid, ${input.sequence}, ${input.kind}, ${new Date(input.sentAt)},
         decode(repeat('00', 32), 'hex'), ${JSON.stringify("observations" in input ? input.observations : [])}::jsonb,
         ${input.kind === "baseline" && input.gapBeforeBaseline})
-      RETURNING id
+      RETURNING id, "attentionPositions"
     `;
+    const [receipt] = receivedAt
+      ? await runtime.$transaction(async (tx) => {
+          await tx.$queryRaw`SELECT set_config('herdr_test.received_at', ${receivedAt}, true)`;
+          return insert(tx);
+        })
+      : await insert(runtime);
     expect(receipt?.id).toBeDefined();
-    return receipt!.id;
+    return receipt!;
   }
-  await submit(base);
-  await submit(herdrSignal(base, 1));
-  async function monitor() {
-    const connection = vi.spyOn(database, "getDb").mockReturnValueOnce(runtime);
+  await submit(base, baseline?.receivedAt);
+  if (!baseline) await submit(herdrSignal(base, 1));
+
+  async function monitor(checkedAt?: string, queries?: ReadQuery[]) {
+    const client = runtime.$extends({
+      query: {
+        async $queryRaw({ args, query }) {
+          const sql = (args as unknown as { text: string }).text;
+          if (checkedAt && sql.includes("statement_timestamp()")) {
+            return [{ checkedAt: new Date(checkedAt) }];
+          }
+          const result = await query(args);
+          if (Array.isArray(result)) queries?.push({ sql, rows: result.length });
+          return result;
+        },
+      },
+    });
+    const connection = vi
+      .spyOn(database, "getDb")
+      .mockReturnValueOnce(client as unknown as PrismaClient);
     try {
       const result = await getHerdrMonitoring(
         { authMethod: "session", userId, sessionId: randomUUID() },
         workspaceId,
       );
+      if (checkedAt) expect(result.checkedAt).toBe(checkedAt);
       return result.devices.find((device) => device.id === id)!;
     } finally {
       connection.mockRestore();
@@ -101,7 +141,7 @@ it.each([
     const { base, submit, monitor, time } = await startStream([randomUUID(), randomUUID()]);
     const [first, second] = base.observations;
     const blocked = herdrObservation(base, first!, 2, "blocked", time(100));
-    const receiptId = await submit(blocked);
+    const { id: receiptId } = await submit(blocked);
     const attention = [
       {
         receiptId,
@@ -181,3 +221,204 @@ it.each(["one batch", "separate receipts", "replayed observation ID"] as const)(
     });
   },
 );
+
+const reviewTime = (ms: number) => new Date(Date.UTC(2026, 11, 15, 12) + ms).toISOString();
+
+function reviewReceiptTime(sequence: number) {
+  // 90 receipts in each UTC minute, then sequence 360 at noon.
+  return -240_000 + Math.floor(sequence / 90) * 60_000 + (sequence % 90) * 20;
+}
+
+it.each([false, true])(
+  "keeps continuous heartbeat coverage at the former receipt limit (extra Idle: %s)",
+  async (extraIdle) => {
+    const base = herdrBaseline([], reviewTime(-182_000));
+    const [agent, other] = herdrBaseline([randomUUID(), randomUUID()]).observations;
+    const { submit, monitor } = await startStream([], { input: base, receivedAt: base.sentAt });
+    const heartbeats = new Map([
+      [1, -181_980],
+      [211, -99_850],
+      [326, -23_600],
+      [355, -4_750],
+    ]);
+    for (let sequence = 1; sequence <= (extraIdle ? 361 : 360); sequence++) {
+      const heartbeat = heartbeats.get(sequence);
+      let offset =
+        heartbeat ??
+        (sequence === 210 ? -100_500 : sequence === 361 ? 4_000 : reviewReceiptTime(sequence));
+      if (sequence >= 2 && sequence < 90) offset += 58_000;
+      if (sequence >= 90 && sequence < 180) offset += 3_000;
+      if (sequence >= 212 && sequence < 270) offset += 23_000;
+      if (sequence >= 327 && sequence < 355) offset += 39_000;
+      if (sequence >= 356 && sequence < 360) offset += 58_000;
+      const at = reviewTime(offset);
+      const input =
+        heartbeat !== undefined
+          ? herdrSignal(base, sequence)
+          : herdrObservation(
+              base,
+              sequence === 210 ? agent! : other!,
+              sequence,
+              sequence === 210 ? "working" : "idle",
+              at,
+            );
+      await submit({ ...input, sentAt: at }, at);
+    }
+
+    const blocked = herdrObservation(
+      base,
+      agent!,
+      extraIdle ? 362 : 361,
+      "blocked",
+      reviewTime(-12_000),
+    );
+    const receivedAt = reviewTime(4_000);
+    const marker = await submit({ ...blocked, sentAt: receivedAt }, receivedAt);
+    expect(marker.attentionPositions).toEqual([1]);
+    expect(await monitor(receivedAt)).toMatchObject({
+      coverage: "current",
+      attention: [{ receiptId: marker.id, observedAt: reviewTime(-12_000) }],
+    });
+  },
+  30_000,
+);
+
+it.each([false, true])(
+  "keeps an expired blocked period closed to replay (extra Idle: %s)",
+  async (extraIdle) => {
+    const base = herdrBaseline([randomUUID()], reviewTime(-177_600));
+    const idle = { ...base.observations[0]!, status: "idle" } as const;
+    base.observations = [idle];
+    const other = herdrBaseline([randomUUID()]).observations[0]!;
+    const { submit, monitor } = await startStream([], {
+      input: base,
+      receivedAt: reviewTime(-182_000),
+    });
+    const heartbeats = new Map([
+      [1, -181_980],
+      [95, -177_000],
+      [210, -100_500],
+      [326, -23_600],
+      [355, -4_750],
+    ]);
+    for (let sequence = 1; sequence <= (extraIdle ? 362 : 361); sequence++) {
+      const heartbeat = heartbeats.get(sequence);
+      let offset = heartbeat ?? reviewReceiptTime(sequence);
+      if (sequence === 2) offset = -181_960;
+      if (sequence >= 3 && sequence < 90) offset += 58_000;
+      if (sequence > 95 && sequence < 180) offset += 3_000;
+      if (sequence === 211) offset = -99_850;
+      if (sequence >= 212 && sequence < 270) offset += 23_000;
+      if (sequence >= 327 && sequence < 355) offset += 39_000;
+      if (sequence >= 356 && sequence < 360) offset += 58_000;
+      const at = reviewTime(offset);
+      if (sequence === 2) {
+        const observedAt = reviewTime(-177_200);
+        const blocked = herdrObservation(base, idle, sequence, "blocked", observedAt);
+        const receipt = await submit({ ...blocked, sentAt: observedAt }, at);
+        expect(receipt.attentionPositions).toEqual([1]);
+        expect((await monitor(reviewTime(-177_201))).attention).toEqual([]);
+        expect((await monitor(observedAt)).attention).toMatchObject([{ receiptId: receipt.id }]);
+      } else if (sequence === 211) {
+        await submit(
+          {
+            ...herdrSignal(base, sequence),
+            kind: "observations",
+            sentAt: reviewTime(-130_000),
+            observations: [idle],
+          },
+          at,
+        );
+      } else {
+        const sentAt = reviewTime(Math.max(offset, -177_600));
+        const input =
+          heartbeat === undefined
+            ? herdrObservation(base, other, sequence, "idle", sentAt)
+            : herdrSignal(base, sequence);
+        await submit({ ...input, sentAt }, at);
+      }
+    }
+
+    expect((await monitor(reviewTime(40))).attention).toEqual([]);
+    const sequence = extraIdle ? 363 : 362;
+    const blocked = herdrObservation(base, idle, sequence, "blocked", reviewTime(-88_000));
+    const receipt = await submit({ ...blocked, sentAt: reviewTime(-45_000) }, reviewTime(100));
+    expect(receipt.attentionPositions).toEqual([]);
+    expect(await monitor(reviewTime(100))).toMatchObject({ coverage: "current", attention: [] });
+  },
+  30_000,
+);
+
+it("uses the same bounded monitor reads with 256 readings per receipt and 450 receipts", async () => {
+  const base = herdrBaseline([], reviewTime(-182_000));
+  const { submit, monitor } = await startStream([], { input: base, receivedAt: base.sentAt });
+  const agents = herdrBaseline(Array.from({ length: 256 }, () => randomUUID())).observations;
+  async function fill(first: number, last: number) {
+    for (let sequence = first; sequence <= last; sequence++) {
+      const at = reviewTime(-182_000 + 400 * sequence);
+      const signal = { ...herdrSignal(base, sequence), sentAt: at };
+      if (sequence % 89 === 1) {
+        await submit(signal, at);
+      } else {
+        await submit(
+          {
+            ...signal,
+            kind: "observations",
+            observations: agents.map((agent) => ({ ...agent, status: "idle", observedAt: at })),
+          },
+          at,
+        );
+      }
+    }
+  }
+
+  await fill(1, 271);
+  const control: ReadQuery[] = [];
+  const first = await monitor(reviewTime(-73_600), control);
+  await fill(272, 449);
+  const loaded: ReadQuery[] = [];
+  const second = await monitor(reviewTime(-2_400), loaded);
+
+  expect(loaded).toEqual(control);
+  expect(loaded.find(({ sql }) => sql.includes('SELECT "latestReading"'))?.rows).toBe(256);
+  expect(loaded.find(({ sql }) => sql.includes('"attentionAt" AS "observedAt"'))).toMatchObject({
+    sql: expect.stringContaining('FROM "HerdrAgentState"'),
+    rows: 0,
+  });
+  expect(second).toMatchObject({ coverage: "current", attention: [], activity: { limited: true } });
+  expect(second.activity.byAgentType).toEqual(first.activity.byAgentType);
+}, 60_000);
+
+it.each([89_999, 90_000])("checks alert expiry and a heartbeat interval of %i ms", async (gap) => {
+  const base = herdrBaseline([randomUUID()], reviewTime(0));
+  const { id, submit, monitor } = await startStream([], { input: base, receivedAt: base.sentAt });
+  const firstHeartbeat = reviewTime(1_000);
+  await submit({ ...herdrSignal(base, 1), sentAt: firstHeartbeat }, firstHeartbeat);
+
+  const secondHeartbeatSentAt = reviewTime(1_001);
+  await submit({ ...herdrSignal(base, 2), sentAt: secondHeartbeatSentAt }, firstHeartbeat);
+  expect(await runtime.herdrCoverage.findFirst({ where: { deviceId: id } })).toMatchObject({
+    startedAt: new Date(firstHeartbeat),
+    heartbeatReceivedAt: new Date(firstHeartbeat),
+    heartbeatObservedAt: new Date(secondHeartbeatSentAt),
+  });
+
+  const blockedAt = reviewTime(15_000);
+  const blocked = herdrObservation(base, base.observations[0]!, 3, "blocked", blockedAt);
+  const receipt = await submit({ ...blocked, sentAt: blockedAt }, reviewTime(10_000));
+  expect(receipt.attentionPositions).toEqual([1]);
+  expect((await monitor(reviewTime(14_999))).attention).toEqual([]);
+  const attention = [{ receiptId: receipt.id, observedAt: blockedAt }];
+  expect((await monitor(blockedAt)).attention).toMatchObject(attention);
+
+  const renewedAt = reviewTime(1_000 + gap);
+  await submit({ ...herdrSignal(base, 4), sentAt: renewedAt }, renewedAt);
+  const later = reviewTime(95_000);
+  const repeated = herdrObservation(base, base.observations[0]!, 5, "blocked", later);
+  expect((await submit({ ...repeated, sentAt: later }, later)).attentionPositions).toEqual([]);
+  expect(await monitor(reviewTime(104_999))).toMatchObject({
+    coverage: "current",
+    attention: gap === 89_999 ? attention : [],
+  });
+  expect((await monitor(reviewTime(105_000))).attention).toEqual([]);
+});

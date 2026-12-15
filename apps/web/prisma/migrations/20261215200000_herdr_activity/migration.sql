@@ -4,6 +4,10 @@ SET LOCAL lock_timeout = '5s';
 CREATE INDEX "HerdrSubmission_recent_idx"
     ON "HerdrSubmission" ("workspaceId", "deviceId", "receivedAt" DESC, "streamId", "sequence" DESC);
 
+CREATE INDEX "HerdrSubmission_history_idx"
+    ON "HerdrSubmission" ("workspaceId", "deviceId", "streamId", sequence DESC)
+    WHERE kind <> 'heartbeat';
+
 ALTER TABLE "HerdrSubmission"
     ADD COLUMN "attentionPositions" integer[] NOT NULL DEFAULT '{}',
     ADD CONSTRAINT "HerdrSubmission_attention_check" CHECK (
@@ -13,114 +17,265 @@ ALTER TABLE "HerdrSubmission"
         AND (kind = 'observations' OR "attentionPositions" = '{}')
     );
 
--- Mark each confirmed transition by its one-based batch position. This trigger
--- runs after HerdrSubmission_accept under the same device lock.
-CREATE FUNCTION mark_herdr_attention() RETURNS trigger
+CREATE TABLE "HerdrCoverage" (
+    "workspaceId" uuid NOT NULL,
+    "deviceId" uuid NOT NULL,
+    "streamId" uuid NOT NULL,
+    "baselineReceivedAt" timestamptz(3) NOT NULL,
+    "periodSequence" integer NOT NULL,
+    "startedAt" timestamptz(3),
+    "heartbeatReceivedAt" timestamptz(3),
+    "heartbeatObservedAt" timestamptz(3),
+    PRIMARY KEY ("workspaceId", "deviceId"),
+    CONSTRAINT "HerdrCoverage_device_fkey" FOREIGN KEY ("workspaceId", "deviceId")
+        REFERENCES "HerdrDevice" ("workspaceId", "id") ON DELETE CASCADE ON UPDATE RESTRICT
+);
+
+CREATE TABLE "HerdrAgentState" (
+    "workspaceId" uuid NOT NULL,
+    "deviceId" uuid NOT NULL,
+    "agentSessionId" text NOT NULL,
+    "latestReading" jsonb NOT NULL,
+    "status" text NOT NULL,
+    "agentType" text NOT NULL,
+    "sequence" integer NOT NULL,
+    "position" integer NOT NULL,
+    "maxObservedAt" timestamptz(3) NOT NULL,
+    "periodSequence" integer,
+    "attentionReceiptId" uuid,
+    "attentionReceivedAt" timestamptz(3),
+    "attentionSequence" integer,
+    "attentionPosition" integer,
+    "attentionAt" timestamptz(3),
+    "workingSince" timestamptz(3),
+    PRIMARY KEY ("workspaceId", "deviceId", "agentSessionId"),
+    CONSTRAINT "HerdrAgentState_coverage_fkey" FOREIGN KEY ("workspaceId", "deviceId")
+        REFERENCES "HerdrCoverage" ("workspaceId", "deviceId") ON DELETE CASCADE ON UPDATE RESTRICT
+);
+
+CREATE INDEX "HerdrAgentState_attention_idx"
+    ON "HerdrAgentState" ("workspaceId", "deviceId", "periodSequence", "attentionReceivedAt" DESC,
+        "attentionSequence" DESC, "attentionPosition" DESC)
+    WHERE "attentionReceivedAt" IS NOT NULL;
+
+-- The caller holds the device lock. The migration also uses this function while
+-- it has exclusive access to receipts. A period key makes earlier evidence
+-- ineligible after a gap without resetting the observation time for any agent.
+CREATE FUNCTION apply_herdr_activity(receipt "HerdrSubmission", emit_attention boolean) RETURNS integer[]
 LANGUAGE plpgsql AS $$
+DECLARE
+    coverage "HerdrCoverage"%ROWTYPE;
+    agent "HerdrAgentState"%ROWTYPE;
+    sample record;
+    agent_id text;
+    sample_status text;
+    sample_type text;
+    sample_time timestamptz(3);
+    sample_period integer;
+    in_order boolean;
+    positions integer[] := '{}';
 BEGIN
-    NEW."attentionPositions" := '{}';
-    IF NEW.kind <> 'observations' OR NOT NEW.observations @> '[{"status":"blocked"}]'::jsonb
-        OR NOT EXISTS (
-            SELECT FROM "HerdrDevice" d
-            WHERE d.id = NEW."deviceId" AND d."workspaceId" = NEW."workspaceId"
-                AND d."freshAt" > NEW."receivedAt" - interval '90 seconds'
-        ) OR NOT EXISTS (
-            SELECT FROM "HerdrSubmission" b
-            WHERE b."deviceId" = NEW."deviceId" AND b."workspaceId" = NEW."workspaceId"
-                AND b."streamId" = NEW."streamId" AND b.sequence = 0 AND b.kind = 'baseline'
-        ) THEN
-        RETURN NEW;
+    IF receipt.kind = 'baseline' THEN
+        DELETE FROM "HerdrAgentState"
+        WHERE "workspaceId" = receipt."workspaceId" AND "deviceId" = receipt."deviceId";
+        INSERT INTO "HerdrCoverage" (
+            "workspaceId", "deviceId", "streamId", "baselineReceivedAt", "periodSequence"
+        ) VALUES (
+            receipt."workspaceId", receipt."deviceId", receipt."streamId", receipt."receivedAt", 0
+        ) ON CONFLICT ("workspaceId", "deviceId") DO UPDATE SET
+            "streamId" = excluded."streamId", "baselineReceivedAt" = excluded."baselineReceivedAt",
+            "periodSequence" = 0, "startedAt" = NULL, "heartbeatReceivedAt" = NULL,
+            "heartbeatObservedAt" = NULL;
     END IF;
 
-    WITH recent AS MATERIALIZED (
-        SELECT s.sequence, s.kind, s."receivedAt", s.observations
-        FROM "HerdrSubmission" s
-        WHERE s."deviceId" = NEW."deviceId" AND s."workspaceId" = NEW."workspaceId"
-            AND s."streamId" = NEW."streamId" AND s.sequence < NEW.sequence
-        ORDER BY s.sequence DESC
-        LIMIT 360
-    ), signals AS (
-        SELECT sequence, kind, "receivedAt",
-            lag("receivedAt") OVER (ORDER BY sequence) AS previous
-        FROM recent
-        WHERE kind IN ('baseline', 'heartbeat')
-    ), epoch AS (
-        SELECT max(sequence) FILTER (
-            WHERE previous IS NULL OR "receivedAt" >= previous + interval '90 seconds'
-        ) AS start_sequence
-        FROM signals
-    ), coverage AS (
-        SELECT epoch.start_sequence, min(signals.sequence) AS first_heartbeat
-        FROM epoch JOIN signals ON signals.sequence >= epoch.start_sequence AND signals.kind = 'heartbeat'
-        GROUP BY epoch.start_sequence
-    ), candidates AS (
-        SELECT DISTINCT o.value->>'agentSessionId' AS agent
-        FROM jsonb_array_elements(NEW.observations) o(value)
-        WHERE o.value->>'status' = 'blocked'
-    ), samples AS (
-        SELECT s.sequence, o.position, c.agent, o.value->>'status' AS status,
-            o.value->>'agentType' AS agent_type, (o.value->>'observedAt')::timestamptz AS observed_at
-        FROM (
-            SELECT sequence, observations FROM recent
-            UNION ALL SELECT NEW.sequence, NEW.observations
-        ) s
-        CROSS JOIN LATERAL jsonb_array_elements(s.observations) WITH ORDINALITY o(value, position)
-        JOIN candidates c ON c.agent = o.value->>'agentSessionId'
-    ), ordered AS (
-        SELECT samples.*,
-            max(observed_at) OVER (
-                reading_order ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
-            ) AS prior_time
-        FROM samples
-        WINDOW reading_order AS (PARTITION BY agent ORDER BY sequence, position)
-    ), transitions AS (
-        SELECT ordered.*,
-            lag(status) OVER reading_order AS previous_status,
-            lag(agent_type) OVER reading_order AS previous_type,
-            lag(sequence) OVER reading_order AS previous_sequence,
-            lag(observed_at) OVER reading_order AS previous_time
-        FROM ordered
-        -- Match summarizeHerdrActivity. A known state must advance the time
-        -- for this agent. Unknown can also clear the state at the same time.
-        WHERE prior_time IS NULL OR observed_at > prior_time
-            OR (status = 'unknown' AND observed_at = prior_time)
-        WINDOW reading_order AS (PARTITION BY agent ORDER BY sequence, position)
-    )
-    SELECT coalesce(array_agg(position::integer ORDER BY position), '{}') INTO NEW."attentionPositions"
-    FROM transitions CROSS JOIN coverage
-    WHERE sequence = NEW.sequence AND status = 'blocked'
-        AND previous_status IN ('working', 'idle', 'done') AND previous_type = agent_type
-        AND (previous_sequence >= first_heartbeat OR (previous_sequence = 0 AND start_sequence = 0))
-        AND observed_at <= NEW."receivedAt" + interval '5 seconds'
-        AND observed_at <= previous_time + interval '90 seconds'
-        AND observed_at > NEW."receivedAt" - interval '90 seconds';
+    SELECT * INTO coverage FROM "HerdrCoverage"
+    WHERE "workspaceId" = receipt."workspaceId" AND "deviceId" = receipt."deviceId"
+        AND "streamId" = receipt."streamId";
+    IF NOT FOUND THEN
+        RETURN positions;
+    END IF;
+
+    IF receipt.kind = 'gap'
+        OR receipt."receivedAt" >= coalesce(
+            coverage."heartbeatReceivedAt",
+            CASE WHEN coverage."periodSequence" = 0 THEN coverage."baselineReceivedAt" END
+        ) + interval '90 seconds' THEN
+        coverage."periodSequence" := receipt.sequence;
+        coverage."startedAt" := NULL;
+        coverage."heartbeatReceivedAt" := NULL;
+        coverage."heartbeatObservedAt" := NULL;
+    END IF;
+    IF receipt.kind = 'heartbeat' THEN
+        coverage."startedAt" := coalesce(coverage."startedAt", receipt."receivedAt");
+        coverage."heartbeatReceivedAt" := receipt."receivedAt";
+        coverage."heartbeatObservedAt" := receipt."sentAt";
+    END IF;
+    UPDATE "HerdrCoverage" SET
+        "periodSequence" = coverage."periodSequence", "startedAt" = coverage."startedAt",
+        "heartbeatReceivedAt" = coverage."heartbeatReceivedAt",
+        "heartbeatObservedAt" = coverage."heartbeatObservedAt"
+    WHERE "workspaceId" = receipt."workspaceId" AND "deviceId" = receipt."deviceId"
+        AND ("periodSequence", "heartbeatReceivedAt", "heartbeatObservedAt") IS DISTINCT FROM
+            (coverage."periodSequence", coverage."heartbeatReceivedAt", coverage."heartbeatObservedAt");
+
+    IF receipt.kind = 'baseline' OR coverage."heartbeatReceivedAt" IS NOT NULL THEN
+        sample_period := coverage."periodSequence";
+    END IF;
+
+    FOR sample IN
+        SELECT value, position::integer
+        FROM jsonb_array_elements(receipt.observations) WITH ORDINALITY AS o(value, position)
+        ORDER BY position
+    LOOP
+        agent_id := sample.value->>'agentSessionId';
+        sample_status := sample.value->>'status';
+        sample_type := sample.value->>'agentType';
+        -- The API validates the batch. Skip incomplete legacy data at upgrade.
+        IF agent_id IS NULL OR sample_status IS NULL OR sample_type IS NULL
+            OR pg_input_is_valid(sample.value->>'observedAt', 'timestamptz') IS DISTINCT FROM true THEN
+            CONTINUE;
+        END IF;
+        sample_time := (sample.value->>'observedAt')::timestamptz;
+
+        SELECT * INTO agent FROM "HerdrAgentState"
+        WHERE "workspaceId" = receipt."workspaceId" AND "deviceId" = receipt."deviceId"
+            AND "agentSessionId" = agent_id;
+        in_order := NOT FOUND OR sample_time > agent."maxObservedAt"
+            OR (sample_status = 'unknown' AND sample_time = agent."maxObservedAt");
+
+        IF agent."periodSequence" IS DISTINCT FROM sample_period OR sample_period IS NULL THEN
+            agent."attentionReceiptId" := NULL;
+            agent."attentionReceivedAt" := NULL;
+            agent."attentionSequence" := NULL;
+            agent."attentionPosition" := NULL;
+            agent."attentionAt" := NULL;
+            agent."workingSince" := NULL;
+            agent."periodSequence" := NULL;
+        END IF;
+        IF in_order THEN
+            IF sample_status <> 'blocked' OR agent."agentType" <> sample_type
+                OR agent."attentionAt" <= receipt."receivedAt" - interval '90 seconds' THEN
+                agent."attentionReceiptId" := NULL;
+                agent."attentionReceivedAt" := NULL;
+                agent."attentionSequence" := NULL;
+                agent."attentionPosition" := NULL;
+                agent."attentionAt" := NULL;
+            END IF;
+            IF emit_attention AND sample_status = 'blocked'
+                AND coverage."heartbeatReceivedAt" IS NOT NULL
+                AND agent."periodSequence" = sample_period
+                AND agent."status" IN ('working', 'idle', 'done') AND agent."agentType" = sample_type
+                AND sample_time <= agent."maxObservedAt" + interval '90 seconds'
+                AND sample_time <= receipt."receivedAt" + interval '5 seconds'
+                AND sample_time > receipt."receivedAt" - interval '90 seconds' THEN
+                positions := array_append(positions, sample.position);
+                agent."attentionReceiptId" := receipt.id;
+                agent."attentionReceivedAt" := receipt."receivedAt";
+                agent."attentionSequence" := receipt.sequence;
+                agent."attentionPosition" := sample.position;
+                agent."attentionAt" := sample_time;
+            END IF;
+            IF sample_status = 'working' AND sample_period IS NOT NULL THEN
+                IF agent."agentType" IS DISTINCT FROM sample_type
+                    OR sample_time > agent."maxObservedAt" + interval '90 seconds' THEN
+                    agent."workingSince" := NULL;
+                END IF;
+                agent."workingSince" := coalesce(agent."workingSince", sample_time);
+            ELSE
+                agent."workingSince" := NULL;
+            END IF;
+            agent."status" := sample_status;
+            agent."agentType" := sample_type;
+            agent.sequence := receipt.sequence;
+            agent.position := sample.position;
+            agent."maxObservedAt" := sample_time;
+            agent."periodSequence" := sample_period;
+        ELSIF sample_time < agent."maxObservedAt" OR agent."status" <> sample_status
+            OR agent."agentType" <> sample_type THEN
+            agent."workingSince" := NULL;
+        END IF;
+
+        INSERT INTO "HerdrAgentState" (
+            "workspaceId", "deviceId", "agentSessionId", "latestReading", status, "agentType",
+            sequence, position, "maxObservedAt", "periodSequence", "attentionReceiptId",
+            "attentionReceivedAt", "attentionSequence", "attentionPosition", "attentionAt", "workingSince"
+        ) VALUES (
+            receipt."workspaceId", receipt."deviceId", agent_id, sample.value,
+            agent.status, agent."agentType", agent.sequence, agent.position, agent."maxObservedAt",
+            agent."periodSequence", agent."attentionReceiptId", agent."attentionReceivedAt",
+            agent."attentionSequence", agent."attentionPosition",
+            agent."attentionAt", agent."workingSince"
+        ) ON CONFLICT ("workspaceId", "deviceId", "agentSessionId") DO UPDATE SET
+            "latestReading" = excluded."latestReading", status = excluded.status,
+            "agentType" = excluded."agentType", sequence = excluded.sequence, position = excluded.position,
+            "maxObservedAt" = excluded."maxObservedAt", "periodSequence" = excluded."periodSequence",
+            "attentionReceiptId" = excluded."attentionReceiptId", "attentionReceivedAt" = excluded."attentionReceivedAt",
+            "attentionSequence" = excluded."attentionSequence", "attentionPosition" = excluded."attentionPosition",
+            "attentionAt" = excluded."attentionAt", "workingSince" = excluded."workingSince";
+    END LOOP;
+    RETURN positions;
+END;
+$$;
+
+CREATE FUNCTION mark_herdr_attention() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER AS $$
+BEGIN
+    NEW."attentionPositions" := apply_herdr_activity(NEW, true);
     RETURN NEW;
 END;
 $$;
 
-CREATE TRIGGER "HerdrSubmission_attention"
-BEFORE INSERT ON "HerdrSubmission"
-FOR EACH ROW EXECUTE FUNCTION mark_herdr_attention();
-
-REVOKE ALL ON FUNCTION mark_herdr_attention() FROM PUBLIC;
+REVOKE ALL ON "HerdrCoverage", "HerdrAgentState" FROM PUBLIC;
+REVOKE ALL ON FUNCTION mark_herdr_attention(), apply_herdr_activity("HerdrSubmission", boolean) FROM PUBLIC;
 
 DO $access$
 DECLARE
-    grantee oid;
+    entry record;
+    target_schema name := current_schema();
 BEGIN
-    EXECUTE format('ALTER FUNCTION mark_herdr_attention() SET search_path = pg_catalog, %I, pg_temp', current_schema());
-    FOR grantee IN
-        SELECT DISTINCT a.grantee
+    EXECUTE format('ALTER FUNCTION mark_herdr_attention() SET search_path = pg_catalog, %I, pg_temp', target_schema);
+    EXECUTE format('ALTER FUNCTION apply_herdr_activity("HerdrSubmission", boolean) SET search_path = pg_catalog, %I, pg_temp', target_schema);
+    FOR entry IN
+        SELECT DISTINCT 'TABLE' AS kind, format('%I', c.relname) AS target, a.grantee
+        FROM pg_class c CROSS JOIN LATERAL aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) a
+        WHERE c.oid IN ('"HerdrCoverage"'::regclass, '"HerdrAgentState"'::regclass)
+            AND a.grantee <> c.relowner AND a.grantee <> 0
+        UNION
+        SELECT DISTINCT 'FUNCTION', p.oid::regprocedure::text, a.grantee
         FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
-        WHERE p.oid = 'mark_herdr_attention()'::regprocedure AND a.grantee <> p.proowner AND a.grantee <> 0
+        WHERE p.oid IN ('mark_herdr_attention()'::regprocedure, 'apply_herdr_activity("HerdrSubmission", boolean)'::regprocedure)
+            AND a.grantee <> p.proowner AND a.grantee <> 0
     LOOP
-        EXECUTE format('REVOKE ALL ON FUNCTION mark_herdr_attention() FROM %I', pg_get_userbyid(grantee));
+        EXECUTE format('REVOKE ALL ON %s %s FROM %I', entry.kind, entry.target, pg_get_userbyid(entry.grantee));
     END LOOP;
 
     IF to_regrole('devws_app_runtime') IS NOT NULL THEN
         GRANT SELECT ("attentionPositions") ON "HerdrSubmission" TO devws_app_runtime;
+        GRANT SELECT ON "HerdrCoverage", "HerdrAgentState" TO devws_app_runtime;
     END IF;
 END;
 $access$;
+
+-- Initialize the active stream of each device once. Existing receipts predate
+-- attention tracking. Replay their state without emitting alerts.
+DO $backfill$
+DECLARE
+    receipt "HerdrSubmission"%ROWTYPE;
+BEGIN
+    FOR receipt IN
+        SELECT s.* FROM "HerdrDevice" d
+        JOIN "HerdrSubmission" s ON s."deviceId" = d.id AND s."workspaceId" = d."workspaceId"
+            AND s."streamId" = d."streamId" AND s.sequence <= d.sequence
+        ORDER BY d.id, s.sequence
+    LOOP
+        PERFORM apply_herdr_activity(receipt, false);
+    END LOOP;
+END;
+$backfill$;
+
+-- This trigger follows HerdrSubmission_accept under the same device lock.
+CREATE TRIGGER "HerdrSubmission_attention"
+BEFORE INSERT ON "HerdrSubmission"
+FOR EACH ROW EXECUTE FUNCTION mark_herdr_attention();
 
 COMMIT;
