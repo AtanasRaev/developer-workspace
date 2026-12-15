@@ -77,6 +77,12 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
   ] as const;
   const namedNoClientId = await addClient("No client");
   const spacedNoClientId = await addClient("No  client");
+  const zeroWidthName = "No \u200bclient";
+  const zeroWidthId = await addClient(zeroWidthName);
+  const composedName = "Café";
+  const decomposedName = "Cafe\u0301";
+  const composedId = await addClient(composedName);
+  const decomposedId = await addClient(decomposedName);
   const generatedLabel = `Duplicate client (${duplicateIds[0].slice(-8)})`;
   const generatedLabelId = await addClient(generatedLabel);
   const choices = [
@@ -84,6 +90,9 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
     [`Duplicate client (${duplicateIds[1].slice(-8)})`, duplicateIds[1]],
     [`No client (${namedNoClientId.slice(-8)})`, namedNoClientId],
     [`No client (${spacedNoClientId.slice(-8)})`, spacedNoClientId],
+    [`${zeroWidthName} (${zeroWidthId.slice(-8)})`, zeroWidthId],
+    [`${composedName} (${composedId.slice(-8)})`, composedId],
+    [`${decomposedName} (${decomposedId.slice(-8)})`, decomposedId],
     [generatedLabel, generatedLabelId],
   ] as const;
   const directory = page.getByRole("list", { name: "Client directory" });
@@ -113,11 +122,12 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
     await client.selectOption({ label });
     await saveClient.press("Enter");
     await expect(saveClient).toBeEnabled();
+    await page.reload();
+    await expect(client).toHaveValue(id ?? "");
+    await expect(client.locator("option:checked")).toHaveText(label);
     const response = await page.request.get(projectApi);
     expect(response.status()).toBe(200);
     expect((await response.json()).data.clientId).toBe(id);
-    await page.reload();
-    await expect(client).toHaveValue(id ?? "");
   }
 
   await page.getByRole("button", { name: "Archive project" }).press("Enter");
