@@ -570,8 +570,9 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
     const client = new PrismaClient({
       adapter: new PrismaPg(poolConfig(process.env.TEST_DATABASE_URL!), { schema }),
     });
-    const outboxRole = `${schema}_restricted`;
-    let outboxRoleCreated = false;
+    const restrictedRole = `${schema}_restricted`;
+    let restrictedRoleCreated = false;
+    let runtimeRoleCreated = false;
     try {
       const [target] = await client.$queryRaw<
         { name: string }[]
@@ -910,18 +911,20 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
         expect(project.rates).toHaveLength(2);
 
       const preserveMergeFact = "preserveMergeFact" in fixture;
+      const projectClientsUpgrade = fixture.slice === "Project clients";
       const legacyMergeTime = new Date("2026-02-01T10:00:00Z");
       const legacyReceiptTime = new Date("2026-02-01T10:01:00Z");
+      if (preserveMergeFact || projectClientsUpgrade) {
+        await client.$executeRawUnsafe(`CREATE ROLE "${restrictedRole}"`);
+        restrictedRoleCreated = true;
+        await client.$executeRawUnsafe(
+          `ALTER DEFAULT PRIVILEGES IN SCHEMA "${schema}" GRANT SELECT ON TABLES TO "${restrictedRole}"`,
+        );
+      }
       if (preserveMergeFact) {
-        await client.$executeRawUnsafe(`CREATE ROLE "${outboxRole}"`);
-        outboxRoleCreated = true;
         await client.$executeRawUnsafe(
-          `ALTER DEFAULT PRIVILEGES IN SCHEMA "${schema}" GRANT EXECUTE ON FUNCTIONS TO "${outboxRole}"`,
+          `ALTER DEFAULT PRIVILEGES IN SCHEMA "${schema}" GRANT EXECUTE ON FUNCTIONS TO "${restrictedRole}"`,
         );
-        await client.$executeRawUnsafe(
-          `ALTER DEFAULT PRIVILEGES IN SCHEMA "${schema}" GRANT SELECT ON TABLES TO "${outboxRole}"`,
-        );
-
         await client.$executeRawUnsafe(
           `INSERT INTO "${schema}"."GitHubPullRequestMerge"
             ("workspaceId", "projectId", "repositoryId", "number", "mergedAt", "receivedAt")
@@ -932,7 +935,18 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
           legacyReceiptTime,
         );
       }
-      if (fixture.slice === "Project clients") {
+      if (projectClientsUpgrade) {
+        const [runtime] = await client.$queryRaw<{ missing: boolean }[]>`
+          SELECT to_regrole('devws_app_runtime') IS NULL AS missing
+        `;
+        if (runtime?.missing) {
+          await client.$executeRaw`CREATE ROLE devws_app_runtime`;
+          runtimeRoleCreated = true;
+        }
+        await client.$executeRawUnsafe(`GRANT USAGE ON SCHEMA "${schema}" TO "${restrictedRole}"`);
+        await client.$executeRawUnsafe(
+          `ALTER DEFAULT PRIVILEGES IN SCHEMA "${schema}" GRANT UPDATE ON TABLES TO devws_app_runtime`,
+        );
         const sql = await readFile(
           join("prisma/migrations", PROJECT_CLIENTS_MIGRATION, "migration.sql"),
           "utf8",
@@ -971,6 +985,26 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
       }
       await deployMigrations(schema);
       expect(await appliedMigrations(schema)).toEqual(MIGRATIONS);
+      if (projectClientsUpgrade) {
+        const clientTable = `"${schema}"."Client"`;
+        expect(
+          await client.$queryRaw`
+          SELECT has_any_column_privilege(${restrictedRole}, ${clientTable}, 'SELECT') AS read,
+            has_table_privilege('devws_app_runtime', ${clientTable}, 'SELECT') AS "runtimeRead",
+            has_table_privilege('devws_app_runtime', ${clientTable}, 'INSERT') AS "runtimeInsert",
+            has_table_privilege('devws_app_runtime', ${clientTable}, 'UPDATE') AS "runtimeUpdate"
+        `,
+        ).toEqual([{ read: false, runtimeRead: true, runtimeInsert: true, runtimeUpdate: false }]);
+        expect(
+          await client.$queryRaw`
+          SELECT attname::text AS name
+          FROM pg_attribute
+          WHERE attrelid = ${clientTable}::regclass AND attnum > 0 AND NOT attisdropped
+            AND has_column_privilege('devws_app_runtime', attrelid, attnum, 'UPDATE')
+          ORDER BY name
+        `,
+        ).toEqual([{ name: "name" }, { name: "updatedAt" }]);
+      }
       if (preserveMergeFact) {
         const access = await client.$queryRaw<
           { functions: bigint; tables: bigint; allowedFunctions: bigint; allowedTables: bigint }[]
@@ -980,11 +1014,11 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
             count(*) FILTER (WHERE kind = 'function' AND allowed) AS "allowedFunctions",
             count(*) FILTER (WHERE kind = 'table' AND allowed) AS "allowedTables"
           FROM (
-            SELECT 'function' AS kind, has_function_privilege(${outboxRole}, p.oid, 'EXECUTE') AS allowed
+            SELECT 'function' AS kind, has_function_privilege(${restrictedRole}, p.oid, 'EXECUTE') AS allowed
             FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
             WHERE n.nspname = ${schema} AND p.proname LIKE 'merge_outbox_%'
             UNION ALL
-            SELECT 'table', has_table_privilege(${outboxRole}, c.oid, 'SELECT')
+            SELECT 'table', has_table_privilege(${restrictedRole}, c.oid, 'SELECT')
             FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
             WHERE n.nspname = ${schema} AND c.relname IN ('OutboxEvent', 'OutboxConsumerCompletion', 'OutboxReplay')
           ) access
@@ -1287,10 +1321,16 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
     } finally {
       try {
         try {
-          if (outboxRoleCreated) {
+          if (restrictedRoleCreated || runtimeRoleCreated) {
             await assertTestDatabase();
-            await client.$executeRawUnsafe(`DROP OWNED BY "${outboxRole}"`);
-            await client.$executeRawUnsafe(`DROP ROLE "${outboxRole}"`);
+          }
+          if (restrictedRoleCreated) {
+            await client.$executeRawUnsafe(`DROP OWNED BY "${restrictedRole}"`);
+            await client.$executeRawUnsafe(`DROP ROLE "${restrictedRole}"`);
+          }
+          if (runtimeRoleCreated) {
+            await client.$executeRaw`DROP OWNED BY devws_app_runtime`;
+            await client.$executeRaw`DROP ROLE devws_app_runtime`;
           }
         } finally {
           await client.$disconnect();

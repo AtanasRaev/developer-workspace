@@ -20,13 +20,24 @@ ALTER TABLE "Project" ADD CONSTRAINT "Project_workspaceId_clientId_fkey"
     FOREIGN KEY ("workspaceId", "clientId") REFERENCES "Client"("workspaceId", "id")
     ON DELETE NO ACTION ON UPDATE NO ACTION;
 
-DO $$
+DO $access$
+DECLARE
+    entry record;
 BEGIN
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'devws_app_runtime') THEN
+    FOR entry IN
+        SELECT DISTINCT a.grantee
+        FROM pg_class c
+        CROSS JOIN LATERAL aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) a
+        WHERE c.oid = '"Client"'::regclass AND a.grantee <> c.relowner
+    LOOP
+        EXECUTE format('REVOKE ALL ON "Client" FROM %s',
+            CASE WHEN entry.grantee = 0 THEN 'PUBLIC' ELSE quote_ident(pg_get_userbyid(entry.grantee)) END);
+    END LOOP;
+    IF to_regrole('devws_app_runtime') IS NOT NULL THEN
         GRANT SELECT, INSERT ON "Client" TO devws_app_runtime;
         GRANT UPDATE ("name", "updatedAt") ON "Client" TO devws_app_runtime;
     END IF;
-END
-$$;
+END;
+$access$;
 
 COMMIT;

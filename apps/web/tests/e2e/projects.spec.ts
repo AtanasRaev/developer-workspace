@@ -76,12 +76,25 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
     await addClient("Duplicate client"),
   ] as const;
   const namedNoClientId = await addClient("No client");
-  const duplicateLabels = duplicateIds.map((id) => `Duplicate client (${id.slice(-8)})`);
-  const namedNoClientLabel = `No client (${namedNoClientId.slice(-8)})`;
+  const spacedNoClientId = await addClient("No  client");
+  const generatedLabel = `Duplicate client (${duplicateIds[0].slice(-8)})`;
+  const generatedLabelId = await addClient(generatedLabel);
+  const choices = [
+    [`Duplicate client (${duplicateIds[0].slice(-9)})`, duplicateIds[0]],
+    [`Duplicate client (${duplicateIds[1].slice(-8)})`, duplicateIds[1]],
+    [`No client (${namedNoClientId.slice(-8)})`, namedNoClientId],
+    [`No client (${spacedNoClientId.slice(-8)})`, spacedNoClientId],
+    [generatedLabel, generatedLabelId],
+  ] as const;
   const directory = page.getByRole("list", { name: "Client directory" });
   await page.reload();
-  for (const label of [...duplicateLabels, namedNoClientLabel]) {
-    await expect(directory.getByText(label, { exact: true })).toBeVisible();
+  for (const [label, id] of choices) {
+    if (id === generatedLabelId) {
+      await expect(directory.locator(`input[value="${generatedLabel}"]`)).toHaveCount(1);
+      await expect(directory.getByText(label, { exact: true })).toHaveCount(0);
+    } else {
+      await expect(directory.getByText(label, { exact: true })).toBeVisible();
+    }
   }
   await expectNoHorizontalScroll(page);
 
@@ -94,15 +107,9 @@ test("edits a Personal project and manages its client at 320 px", async ({ page 
   await expect(saveClient).toBeEnabled();
   await page.reload();
   await expect(client.locator("option:checked")).toHaveText("Renamed client");
-  for (const label of [...duplicateLabels, namedNoClientLabel, "No client"]) {
-    await expect(client.getByRole("option", { name: label, exact: true })).toHaveCount(1);
-  }
   const projectApi = new URL(page.url()).pathname.replace(/^\/app\//, "/api/v1/");
-  for (const [label, id] of [
-    [duplicateLabels[1]!, duplicateIds[1]],
-    [namedNoClientLabel, namedNoClientId],
-    ["No client", null],
-  ] as const) {
+  for (const [label, id] of [...choices, ["No client", null]] as const) {
+    await expect(client.getByRole("option", { name: label, exact: true })).toHaveCount(1);
     await client.selectOption({ label });
     await saveClient.press("Enter");
     await expect(saveClient).toBeEnabled();
