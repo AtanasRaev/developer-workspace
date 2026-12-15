@@ -11,6 +11,15 @@ CREATE TABLE "InvoicePayment" (
     "recordedAt" timestamptz(3) NOT NULL DEFAULT clock_timestamp(),
     CONSTRAINT "InvoicePayment_scoped_id_key" UNIQUE ("workspaceId", "invoiceId", "id"),
     CONSTRAINT "InvoicePayment_request_key" UNIQUE ("workspaceId", "invoiceId", "requestId"),
+    -- z.uuid() accepts RFC UUIDs with versions 1 to 8, the Nil UUID, and the Max UUID.
+    CONSTRAINT "InvoicePayment_id_check" CHECK (
+        "id"::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        OR "id" IN ('00000000-0000-0000-0000-000000000000', 'ffffffff-ffff-ffff-ffff-ffffffffffff')
+    ),
+    CONSTRAINT "InvoicePayment_requestId_check" CHECK (
+        "requestId"::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        OR "requestId" IN ('00000000-0000-0000-0000-000000000000', 'ffffffff-ffff-ffff-ffff-ffffffffffff')
+    ),
     CONSTRAINT "InvoicePayment_amount_check" CHECK ("amount" > 0 AND "amount" < 'Infinity'::numeric),
     CONSTRAINT "InvoicePayment_paymentDate_check" CHECK ("paymentDate" BETWEEN DATE '0001-01-01' AND DATE '9999-12-31'),
     CONSTRAINT "InvoicePayment_workspaceId_invoiceId_fkey" FOREIGN KEY ("workspaceId", "invoiceId")
@@ -24,6 +33,10 @@ CREATE TABLE "InvoicePaymentReversal" (
     "paymentId" uuid NOT NULL,
     "recordedAt" timestamptz(3) NOT NULL DEFAULT clock_timestamp(),
     CONSTRAINT "InvoicePaymentReversal_payment_key" UNIQUE ("workspaceId", "invoiceId", "paymentId"),
+    CONSTRAINT "InvoicePaymentReversal_id_check" CHECK (
+        "id"::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        OR "id" IN ('00000000-0000-0000-0000-000000000000', 'ffffffff-ffff-ffff-ffff-ffffffffffff')
+    ),
     CONSTRAINT "InvoicePaymentReversal_payment_fkey" FOREIGN KEY ("workspaceId", "invoiceId", "paymentId")
         REFERENCES "InvoicePayment" ("workspaceId", "invoiceId", "id") ON DELETE RESTRICT ON UPDATE NO ACTION
 );
@@ -82,15 +95,19 @@ BEGIN
             CONSTRAINT = 'InvoicePayment_finalized_invoice_guard';
     END IF;
 
-    IF TG_TABLE_NAME = 'InvoicePayment' THEN
-        IF scale(NEW."amount") > (CASE WHEN invoice_currency IN ('JPY', 'KRW') THEN 0 ELSE 2 END) THEN
-            RAISE check_violation USING
-                MESSAGE = 'The payment amount exceeds the currency precision.',
-                CONSTRAINT = 'InvoicePayment_scale_guard';
-        END IF;
+    NEW."recordedAt" := statement_timestamp();
+    IF TG_TABLE_NAME = 'InvoicePaymentReversal' THEN
+        -- The foreign key and unique constraint permit one reversal of an existing payment.
+        RETURN NEW;
     END IF;
 
-    -- The sum includes the rows from the current insert.
+    IF scale(NEW."amount") > (CASE WHEN invoice_currency IN ('JPY', 'KRW') THEN 0 ELSE 2 END) THEN
+        RAISE check_violation USING
+            MESSAGE = 'The payment amount exceeds the currency precision.',
+            CONSTRAINT = 'InvoicePayment_scale_guard';
+    END IF;
+
+    -- Include earlier rows from this statement. Add the new amount before the row can be reversed.
     SELECT coalesce(sum(p."amount"), 0) INTO net_paid
     FROM "InvoicePayment" p
     WHERE p."workspaceId" = NEW."workspaceId" AND p."invoiceId" = NEW."invoiceId"
@@ -99,9 +116,9 @@ BEGIN
             WHERE r."workspaceId" = p."workspaceId" AND r."invoiceId" = p."invoiceId"
                 AND r."paymentId" = p."id"
         );
-    IF net_paid < 0 OR net_paid > invoice_total THEN
+    IF net_paid + NEW."amount" > invoice_total THEN
         RAISE check_violation USING
-            MESSAGE = 'The net payments must be between zero and the invoice total.',
+            MESSAGE = 'The payment exceeds the outstanding invoice balance.',
             CONSTRAINT = 'InvoicePayment_balance_guard';
     END IF;
     RETURN NEW;
@@ -109,11 +126,11 @@ END;
 $$;
 
 CREATE TRIGGER "InvoicePayment_guard"
-AFTER INSERT ON "InvoicePayment"
+BEFORE INSERT ON "InvoicePayment"
 FOR EACH ROW EXECUTE FUNCTION guard_invoice_payment();
 
 CREATE TRIGGER "InvoicePaymentReversal_guard"
-AFTER INSERT ON "InvoicePaymentReversal"
+BEFORE INSERT ON "InvoicePaymentReversal"
 FOR EACH ROW EXECUTE FUNCTION guard_invoice_payment();
 
 REVOKE ALL ON "InvoicePayment", "InvoicePaymentReversal" FROM PUBLIC;

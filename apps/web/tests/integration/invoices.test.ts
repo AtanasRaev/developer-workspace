@@ -641,12 +641,12 @@ describe("Manual invoice payments", () => {
       project: Project,
       invoiceId: string,
       amount: string,
+      { id = randomUUID(), requestId = randomUUID() }: { id?: string; requestId?: string } = {},
     ) {
-      const id = randomUUID();
       await connection.query(
         `INSERT INTO "InvoicePayment" (id, "workspaceId", "invoiceId", "requestId", amount, "paymentDate")
          VALUES ($1, $2, $3, $4, $5, DATE '2024-02-29')`,
-        [id, project.workspaceId, invoiceId, randomUUID(), amount],
+        [id, project.workspaceId, invoiceId, requestId, amount],
       );
       return id;
     }
@@ -718,6 +718,155 @@ describe("Manual invoice payments", () => {
         expect((await detail(project, id)).payments?.history).toHaveLength(2);
       },
     );
+
+    it("rejects a statement that inserts and reverses an overpayment", async () => {
+      const { project } = await setup();
+      await rate(project, 1, 0, "360.0000", "EUR");
+      const id = await makeInvoice(project);
+      const paid = await insertPayment(runtime, project, id, "0.30");
+
+      await expect(
+        runtime.query(
+          `WITH payment AS (
+             INSERT INTO "InvoicePayment" (id, "workspaceId", "invoiceId", "requestId", amount, "paymentDate")
+             VALUES ($1, $2, $3, $4, 1000.00, DATE '2024-02-29')
+             RETURNING id, "workspaceId", "invoiceId"
+           )
+           INSERT INTO "InvoicePaymentReversal" (id, "workspaceId", "invoiceId", "paymentId")
+           SELECT $5, "workspaceId", "invoiceId", id FROM payment`,
+          [randomUUID(), project.workspaceId, id, randomUUID(), randomUUID()],
+        ),
+      ).rejects.toMatchObject({ code: "23514", constraint: "InvoicePayment_balance_guard" });
+      expect((await detail(project, id)).payments).toMatchObject({
+        netPaid: "0.30",
+        history: [{ id: paid }],
+      });
+    });
+
+    it("checks each payment in a multi-row insert and rolls back the full statement", async () => {
+      const { project } = await setup();
+      await rate(project, 1, 0, "360.0000", "EUR");
+      const id = await makeInvoice(project);
+      const insert = (lastAmount: string) =>
+        runtime.query(
+          `INSERT INTO "InvoicePayment" (id, "workspaceId", "invoiceId", "requestId", amount, "paymentDate")
+           VALUES ($1, $2, $3, $4, 0.20, DATE '2024-02-29'),
+                  ($5, $2, $3, $6, $7, DATE '2024-02-29')`,
+          [
+            randomUUID(),
+            project.workspaceId,
+            id,
+            randomUUID(),
+            randomUUID(),
+            randomUUID(),
+            lastAmount,
+          ],
+        );
+
+      await expect(insert("0.20")).rejects.toMatchObject({
+        code: "23514",
+        constraint: "InvoicePayment_balance_guard",
+      });
+      expect((await detail(project, id)).payments?.history).toEqual([]);
+      await insert("0.10");
+      const payments = (await detail(project, id)).payments;
+      expect(payments?.netPaid).toBe("0.30");
+      expect(payments?.history).toHaveLength(2);
+    });
+
+    it.each(["infinity", "10000-01-01"])(
+      "replaces an explicit recording time of %s on payments and reversals",
+      async (timestamp) => {
+        const { project } = await setup();
+        await rate(project, 1, 0, "360.0000", "EUR");
+        const id = await makeInvoice(project);
+        const paymentId = randomUUID();
+        const payment = await runtime.query(
+          `INSERT INTO "InvoicePayment" (id, "workspaceId", "invoiceId", "requestId", amount, "paymentDate", "recordedAt")
+           VALUES ($1, $2, $3, $4, 0.30, DATE '2024-02-29', $5)
+           RETURNING ("recordedAt" = statement_timestamp()::timestamptz(3)) AS "usesStatementTime"`,
+          [paymentId, project.workspaceId, id, randomUUID(), timestamp],
+        );
+        expect((await detail(project, id)).payments?.history).toMatchObject([{ id: paymentId }]);
+        expect(payment.rows).toEqual([{ usesStatementTime: true }]);
+
+        const reversalId = randomUUID();
+        const reversal = await runtime.query(
+          `INSERT INTO "InvoicePaymentReversal" (id, "workspaceId", "invoiceId", "paymentId", "recordedAt")
+           VALUES ($1, $2, $3, $4, $5)
+           RETURNING ("recordedAt" = statement_timestamp()::timestamptz(3)) AS "usesStatementTime"`,
+          [reversalId, project.workspaceId, id, paymentId, timestamp],
+        );
+        expect((await detail(project, id)).payments).toMatchObject({
+          netPaid: "0.00",
+          history: [{ id: paymentId }, { id: reversalId, paymentId }],
+        });
+        expect(reversal.rows).toEqual([{ usesStatementTime: true }]);
+        expect(await data(await reverse(project, id, paymentId), 200)).toMatchObject({
+          id: reversalId,
+        });
+      },
+    );
+
+    it("uses the API UUID rules for direct payment and reversal inserts", async () => {
+      const { project } = await setup();
+      await rate(project, 1, 0, "360.0000", "EUR");
+      const id = await makeInvoice(project);
+      const insertReversal = (reversalId: string, paymentId: string) =>
+        runtime.query(
+          `INSERT INTO "InvoicePaymentReversal" (id, "workspaceId", "invoiceId", "paymentId")
+           VALUES ($1, $2, $3, $4)`,
+          [reversalId, project.workspaceId, id, paymentId],
+        );
+
+      const invalidIds = [
+        "11111111-1111-1111-1111-111111111111",
+        "11111111-1111-9111-8111-111111111111",
+      ];
+      for (const invalidId of invalidIds) {
+        await expect(
+          insertPayment(runtime, project, id, "0.10", { id: invalidId }),
+        ).rejects.toMatchObject({
+          code: "23514",
+          constraint: "InvoicePayment_id_check",
+        });
+        await expect(
+          insertPayment(runtime, project, id, "0.10", { requestId: invalidId }),
+        ).rejects.toMatchObject({
+          code: "23514",
+          constraint: "InvoicePayment_requestId_check",
+        });
+      }
+      const validIds = [
+        "00000000-0000-0000-0000-000000000000",
+        "ffffffff-ffff-ffff-ffff-ffffffffffff",
+        "11111111-1111-8111-b111-111111111111",
+      ];
+      for (const validId of validIds) {
+        await insertPayment(runtime, project, id, "0.10", { id: validId, requestId: validId });
+      }
+      for (const invalidId of invalidIds) {
+        await expect(insertReversal(invalidId, validIds[0]!)).rejects.toMatchObject({
+          code: "23514",
+          constraint: "InvoicePaymentReversal_id_check",
+        });
+      }
+      for (const validId of validIds) {
+        await insertReversal(validId, validId);
+        expect(await data(await reverse(project, id, validId), 200)).toMatchObject({ id: validId });
+      }
+      const payments = (await detail(project, id)).payments;
+      expect(payments?.netPaid).toBe("0.00");
+      expect(payments?.history).toHaveLength(6);
+      for (const validId of validIds) {
+        expect(payments?.history).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ id: validId, kind: "payment" }),
+            expect.objectContaining({ id: validId, kind: "reversal", paymentId: validId }),
+          ]),
+        );
+      }
+    });
 
     it.each(["READ COMMITTED", "REPEATABLE READ"] as const)(
       "rejects a competing payment under %s",
