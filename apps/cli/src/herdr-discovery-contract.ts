@@ -4,6 +4,8 @@ const SERVER_VERSION = "0.9.5";
 const PROTOCOL = 22;
 const MAX_REPLY_BYTES = 256 * 1024;
 const MAX_AGENTS = 256;
+const MAX_UINT64 = "18446744073709551615";
+const VALID_COUNTER = Symbol("valid Herdr counter");
 
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
@@ -17,8 +19,20 @@ function isObject(value: unknown): value is JsonObject {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function isUint(value: unknown, max = Number(2n ** 64n - 1n)): boolean {
+function isUint(value: unknown, max: number): boolean {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= max;
+}
+
+function validateCounter(key: string, value: unknown, context?: { source?: string }): unknown {
+  if (typeof value !== "number") return value;
+  if (key !== "revision" && key !== "completion_seq" && key !== "state_change_seq") return value;
+
+  const source = context?.source ?? "";
+  // Node 24 supplies the original token. Compare equal-length digit strings without rounding.
+  return /^(0|[1-9][0-9]{0,19})$/.test(source) &&
+    (source.length < MAX_UINT64.length || source <= MAX_UINT64)
+    ? VALID_COUNTER
+    : value;
 }
 
 function malformed(): never {
@@ -31,7 +45,7 @@ export function readHerdrResult(reply: Uint8Array, id: string): JsonObject {
 
   let envelope: unknown;
   try {
-    envelope = JSON.parse(decoder.decode(reply));
+    envelope = JSON.parse(decoder.decode(reply), validateCounter);
   } catch {
     malformed();
   }
@@ -100,9 +114,9 @@ function isInventoryAgent(value: unknown): value is InventoryAgent {
     typeof agent_status === "string" &&
     ["terminal_id", "tab_id", "pane_id"].every((key) => typeof value[key] === "string") &&
     typeof focused === "boolean" &&
-    isUint(revision) &&
-    (completion_seq === undefined || completion_seq === null || isUint(completion_seq)) &&
-    (state_change_seq === undefined || isUint(state_change_seq)) &&
+    revision === VALID_COUNTER &&
+    (completion_seq === undefined || completion_seq === null || completion_seq === VALID_COUNTER) &&
+    (state_change_seq === undefined || state_change_seq === VALID_COUNTER) &&
     ["interactive_ready", "launch_pending", "screen_detection_skipped"].every(
       (key) => value[key] === undefined || typeof value[key] === "boolean",
     ) &&

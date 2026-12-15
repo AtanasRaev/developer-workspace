@@ -215,6 +215,41 @@ test("rejects the entire inventory on a malformed row or when a limit is exceede
   }
 });
 
+for (const field of ["revision", "completion_seq", "state_change_seq"]) {
+  for (const [source, valid] of [
+    ["0", true],
+    ["9007199254740993", true],
+    ["18446744073709551615", true],
+    ["18446744073709551616", false],
+    ["18446744073709551617", false],
+    ["-1", false],
+    ["-0", false],
+    ["1.0", false],
+    ["1e0", false],
+    ["01", false],
+    ['"1"', false],
+  ] as const) {
+    test(`checks the original JSON for ${field}: ${source}`, async () => {
+      const inventory = JSON.stringify(
+        inventoryWith({ ...approved, [field]: "COUNTER_TEST_TOKEN" }),
+      ).replace('"COUNTER_TEST_TOKEN"', source);
+      const { transport } = fakeTransport(async (_endpoint, request) =>
+        request.method === "ping" ? encode(fixture.ping) : Buffer.from(inventory),
+      );
+      const result = discoverHerdrAgents(
+        selection,
+        new HerdrDiscoveryApproval(selection),
+        transport,
+      );
+      if (valid) {
+        assert.equal((await result).length, 1);
+      } else {
+        await assert.rejects(result, { message: "HERDR_MALFORMED_REPLY" });
+      }
+    });
+  }
+}
+
 test("accepts an empty inventory and an inventory at both response limits", async () => {
   const atRecordLimit = encode(inventoryWith(approved, ...Array(255).fill(excluded)));
   const atBothLimits = Buffer.concat([
@@ -309,6 +344,12 @@ test("excluded activity and provider ordering leave the accepted output and orde
 });
 
 test("provider text grants no authority and stays out of observations, errors, and logs", async (t) => {
+  const observedAt = "2026-01-02T03:04:05.000Z";
+  const agentSessionId = "d13e489f-3733-4931-8c1f-14492f151632";
+  const observationId = "00000000-0000-4000-8000-000000000002";
+  t.mock.method(Date, "now", () => Date.parse(observedAt));
+  let issuedIds = 0;
+  t.mock.method(crypto, "randomUUID", () => (issuedIds++ === 0 ? agentSessionId : observationId));
   const logged: string[] = [];
   const capture = (chunk: unknown) => {
     logged.push(String(chunk));
@@ -382,7 +423,17 @@ test("provider text grants no authority and stays out of observations, errors, a
   assert.deepEqual(calls, exactCalls);
   assert.deepEqual(broken.calls, exactCalls);
   assert.deepEqual(providerError.calls, exactCalls.slice(0, 1));
-  assert.equal(observations.length, 1);
+  assert.deepEqual(observations, [
+    {
+      provider: "herdr",
+      agentSessionId,
+      observationId,
+      agentType: "codex",
+      status: "working",
+      observedAt,
+      order: 1,
+    },
+  ]);
   assert.deepEqual(
     errors.map((error) => (error instanceof Error ? error.message : error)),
     ["HERDR_READ_FAILED", "HERDR_MALFORMED_REPLY"],
@@ -392,10 +443,7 @@ test("provider text grants no authority and stays out of observations, errors, a
     assert.equal(error.cause, undefined);
     assert.doesNotMatch(String(error.stack), /SENSITIVE_/);
   }
-  assert.doesNotMatch(
-    JSON.stringify({ observations, errors, logged }),
-    /SENSITIVE_|51632|91743|81724/,
-  );
+  assert.doesNotMatch(JSON.stringify({ observations, errors, logged }), /SENSITIVE_/);
   assert.deepEqual(logged, []);
   assert.deepEqual(sideEffects, []);
 });
