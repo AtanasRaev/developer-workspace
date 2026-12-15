@@ -20,7 +20,7 @@ type ActivityRow = {
   kind: "baseline" | "gap" | "heartbeat" | "observations";
   receivedAt: Date;
   observations: unknown[];
-  attentionAgentIds: string[];
+  attentionPositions: number[];
 };
 
 export function readings(values: unknown[]) {
@@ -92,17 +92,14 @@ export function summarizeHerdrActivity(
       freshSince ??= received;
     }
 
-    const samples = readings(row.observations);
-    const markedAgents = new Set(row.attentionAgentIds);
-    const markedSamples = new Map(
-      samples
-        .filter(({ agentSessionId }) => markedAgents.has(agentSessionId))
-        .map((reading) => [reading.agentSessionId, reading]),
-    );
-    for (const reading of samples) {
+    const markedPositions = new Set(row.attentionPositions);
+    for (const [index, value] of row.observations.entries()) {
+      const parsed = HerdrReading.safeParse(value);
+      if (!parsed.success) continue;
+      const reading = parsed.data;
       const { agentSessionId, status, agentType } = reading;
       const at = Date.parse(reading.observedAt);
-      const marked = markedSamples.get(agentSessionId) === reading;
+      const marked = markedPositions.has(index + 1);
       const prior = previous.get(agentSessionId);
       const inOrder = !prior || at >= prior.at;
       const key = `${row.streamId}:${agentSessionId}:${agentType}`;
@@ -121,10 +118,11 @@ export function summarizeHerdrActivity(
           prior?.ordered &&
           prior.status !== "unknown" &&
           prior.agentType === agentType &&
-          freshSince !== undefined
+          freshSince !== undefined &&
+          heartbeat !== undefined
         ) {
           const start = Math.max(prior.at, freshSince, windowStart.getTime());
-          const end = Math.min(at, prior.at + freshnessMs);
+          const end = Math.min(at, prior.at + freshnessMs, heartbeat + freshnessMs);
           total.observedMilliseconds[prior.status] += Math.max(0, end - start);
         }
         sessions.set(key, total);
@@ -136,6 +134,8 @@ export function summarizeHerdrActivity(
           agentType,
           ordered: inOrder,
         });
+      } else {
+        previous.delete(agentSessionId);
       }
 
       if (status !== "blocked" || !inOrder || (prior && prior.agentType !== agentType)) {
@@ -182,7 +182,7 @@ export async function listRecentHerdrActivity(
   // outside the window prove stream identity but do not contribute samples.
   const rows = await db.$queryRaw<(ActivityRow & { baselineAt: Date | null; limited: boolean })[]>`
     WITH recent AS MATERIALIZED (
-      SELECT id, "streamId", sequence, kind, "receivedAt", observations, "attentionAgentIds"
+      SELECT id, "streamId", sequence, kind, "receivedAt", observations, "attentionPositions"
       FROM "HerdrSubmission"
       WHERE "workspaceId" = ${workspaceId}::uuid AND "deviceId" = ${deviceId}::uuid
           AND "receivedAt" >= ${windowStart} AND "receivedAt" <= ${checkedAt}

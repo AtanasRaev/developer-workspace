@@ -5,7 +5,7 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
-import type { HerdrSubmissionInput } from "@devws/contracts/herdr-values";
+import { HerdrSubmissionInput } from "@devws/contracts/herdr-values";
 import { PrismaPg } from "@prisma/adapter-pg";
 import pg from "pg";
 import { afterAll, describe, expect, it, vi } from "vitest";
@@ -13,6 +13,7 @@ import { PrismaClient } from "@/generated/prisma/client";
 import { createAuth } from "@/lib/auth";
 import { getDb, poolConfig } from "@/lib/db";
 import { getAuthEnv } from "@/lib/env/server";
+import { listRecentHerdrActivity } from "@/modules/herdr/activity";
 import { assertConnectedToTestDatabase } from "../../prisma/db-target-guard";
 import { herdrBaseline, herdrObservation, herdrSignal } from "../fixtures/herdr-monitoring";
 import { authRequest, sessionCookie } from "../setup/auth-request";
@@ -1617,12 +1618,18 @@ it(
         { reader: false, runtime: false },
       ]);
 
+      const runtimeUrl = new URL(process.env.TEST_DATABASE_URL!);
+      const options = runtimeUrl.searchParams.get("options") ?? "";
+      runtimeUrl.searchParams.set(
+        "options",
+        `${options} -c role=devws_app_runtime -c search_path=${schema}`.trim(),
+      );
       limited = new PrismaClient({
-        adapter: new PrismaPg(
-          { ...poolConfig(process.env.TEST_DATABASE_URL!), options: "-c role=devws_app_runtime" },
-          { schema },
-        ),
+        adapter: new PrismaPg(poolConfig(runtimeUrl.toString()), { schema }),
       });
+      expect(
+        await limited.$queryRaw`SELECT current_user AS role, current_schema() AS schema`,
+      ).toEqual([{ role: "devws_app_runtime", schema }]);
       const device = await limited.herdrDevice.create({
         data: { workspaceId: workspace.id, userId: owner.id, credentialDigest: Buffer.alloc(32) },
         select: { id: true, revokedAt: true },
@@ -1675,7 +1682,7 @@ it(
       `);
       const preservedGrants = (await effectiveExisting()).rows;
       const preservedDevice = await ownerDb.herdrDevice.findUnique({ where: { id: device.id } });
-      const receiptQuery = { orderBy: { id: "asc" }, omit: { attentionAgentIds: true } } as const;
+      const receiptQuery = { orderBy: { id: "asc" }, omit: { attentionPositions: true } } as const;
       const preservedReceipts = await ownerDb.herdrSubmission.findMany(receiptQuery);
       await deployMigrations(schema);
       expect(await appliedMigrations(schema)).toEqual(MIGRATIONS);
@@ -1684,7 +1691,7 @@ it(
       );
       expect(await ownerDb.herdrSubmission.findMany(receiptQuery)).toEqual(preservedReceipts);
       expect(
-        await ownerDb.herdrSubmission.count({ where: { attentionAgentIds: { isEmpty: false } } }),
+        await ownerDb.herdrSubmission.count({ where: { attentionPositions: { isEmpty: false } } }),
       ).toBe(0);
       expect((await effectiveExisting()).rows).toEqual(preservedGrants);
 
@@ -1755,7 +1762,7 @@ it(
           ...(attname === "revokedAt" ? [{ relname: "HerdrDevice", attname, op: "UPDATE" }] : []),
         ]),
         ...[
-          "attentionAgentIds",
+          "attentionPositions",
           "deviceId",
           "digest",
           "gapBeforeBaseline",
@@ -1786,6 +1793,7 @@ it(
           sentAt,
         }: Pick<HerdrSubmissionInput, "kind" | "sequence" | "submissionId" | "streamId" | "sentAt">,
         observations: unknown = [],
+        deviceId = live.id,
       ) =>
         connection.query(
           `
@@ -1796,7 +1804,7 @@ it(
         `,
           [
             workspace.id,
-            live.id,
+            deviceId,
             submissionId,
             streamId,
             sequence,
@@ -1820,20 +1828,128 @@ it(
       expect(
         (
           await connection.query(
-            'SELECT "attentionAgentIds" FROM "HerdrSubmission" WHERE id = $1',
+            'SELECT "attentionPositions" FROM "HerdrSubmission" WHERE id = $1',
             [accepted.rows[0].id],
           )
         ).rows,
-      ).toEqual([{ attentionAgentIds: [baseline.observations[0]!.agentSessionId] }]);
+      ).toEqual([{ attentionPositions: [1] }]);
       const markGrants = await connection.query(
         `
-        SELECT has_column_privilege($1, '"HerdrSubmission"', 'attentionAgentIds', 'SELECT') AS reader,
-            has_column_privilege('devws_app_runtime', '"HerdrSubmission"', 'attentionAgentIds', 'INSERT') AS insert,
-            has_column_privilege('devws_app_runtime', '"HerdrSubmission"', 'attentionAgentIds', 'UPDATE') AS update
+        SELECT has_column_privilege($1, '"HerdrSubmission"', 'attentionPositions', 'SELECT') AS reader,
+            has_column_privilege('devws_app_runtime', '"HerdrSubmission"', 'attentionPositions', 'INSERT') AS insert,
+            has_column_privilege('devws_app_runtime', '"HerdrSubmission"', 'attentionPositions', 'UPDATE') AS update
       `,
         [reader],
       );
       expect(markGrants.rows).toEqual([{ reader: false, insert: false, update: false }]);
+
+      const startAttentionStream = async () => {
+        const device = await limited!.herdrDevice.create({
+          data: { workspaceId: workspace.id, userId: owner.id, credentialDigest: Buffer.alloc(32) },
+          select: { id: true },
+        });
+        const base = herdrBaseline([randomUUID()]);
+        const submit = async (input: unknown) => {
+          const parsed = HerdrSubmissionInput.parse(input);
+          const result = await save(
+            parsed,
+            "observations" in parsed ? parsed.observations : [],
+            device.id,
+          );
+          expect(result.rowCount).toBe(1);
+          const { rows } = await connection.query<{ count: number }>(
+            'SELECT cardinality("attentionPositions") AS count FROM "HerdrSubmission" WHERE id = $1',
+            [result.rows[0].id],
+          );
+          return rows[0]!.count;
+        };
+        await submit(base);
+        await submit(herdrSignal(base, 1));
+        const observation = (
+          status: (typeof base.observations)[number]["status"],
+          offset: number,
+        ) =>
+          herdrObservation(
+            base,
+            base.observations[0]!,
+            2,
+            status,
+            new Date(Date.parse(base.sentAt) + offset).toISOString(),
+          ).observations[0];
+        const batch = (sequence: number, observations: (typeof base.observations)[number][]) =>
+          submit({
+            ...herdrSignal(base, sequence),
+            kind: "observations",
+            observations: observations.map((reading, index) => ({ ...reading, order: index + 1 })),
+          });
+        const activity = () =>
+          listRecentHerdrActivity(limited!, workspace.id, device.id, base.streamId, new Date(), []);
+        return { batch, observation, activity };
+      };
+
+      const repeated = await startAttentionStream();
+      const firstBlocked = repeated.observation("blocked", 100);
+      expect
+        .soft(
+          await repeated.batch(2, [firstBlocked, repeated.observation("blocked", 200)]),
+          "Two Blocked readings in one batch mark one transition",
+        )
+        .toBe(1);
+      expect((await repeated.activity()).attention.map(({ observedAt }) => observedAt)).toEqual([
+        firstBlocked.observedAt,
+      ]);
+
+      const separate = await startAttentionStream();
+      expect([
+        await separate.batch(2, [separate.observation("blocked", 100)]),
+        await separate.batch(3, [separate.observation("blocked", 200)]),
+      ]).toEqual([1, 0]);
+
+      const twoTransitions = await startAttentionStream();
+      const lastBlocked = twoTransitions.observation("blocked", 300);
+      expect
+        .soft(
+          await twoTransitions.batch(2, [
+            twoTransitions.observation("blocked", 100),
+            twoTransitions.observation("idle", 200),
+            lastBlocked,
+          ]),
+          "Blocked, Idle, Blocked in one batch mark two transitions",
+        )
+        .toBe(2);
+      const current = await twoTransitions.activity();
+      expect(current.activity.byAgentType[0]?.attentionEvents).toBe(2);
+      expect(current.attention.map(({ observedAt }) => observedAt)).toEqual([
+        lastBlocked.observedAt,
+      ]);
+      expect(
+        await twoTransitions.batch(3, [
+          twoTransitions.observation("idle", 400),
+          twoTransitions.observation("blocked", 500),
+          twoTransitions.observation("idle", 600),
+        ]),
+      ).toBe(1);
+      const recovered = await twoTransitions.activity();
+      expect(recovered.activity.byAgentType[0]?.attentionEvents).toBe(3);
+      expect(recovered.attention).toEqual([]);
+
+      const replay = await startAttentionStream();
+      const working = replay.observation("working", 100);
+      expect
+        .soft(
+          [
+            await replay.batch(2, [working]),
+            await replay.batch(3, [replay.observation("blocked", 200)]),
+            await replay.batch(4, [working]),
+            await replay.batch(5, [replay.observation("blocked", 300)]),
+          ],
+          "A replayed Working reading cannot confirm recovery",
+        )
+        .toEqual([0, 1, 0, 0]);
+      expect([
+        await replay.batch(6, [replay.observation("working", 400)]),
+        await replay.batch(7, [replay.observation("blocked", 500)]),
+      ]).toEqual([0, 1]);
 
       const association = [
         workspace.id,

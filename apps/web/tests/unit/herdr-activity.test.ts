@@ -22,7 +22,7 @@ function row(
     kind,
     streamId,
     receivedAt: at(received),
-    attentionAgentIds: [],
+    attentionPositions: [],
     observations: state
       ? [
           {
@@ -101,4 +101,34 @@ it("breaks pairs at freshness expiry, gaps, reconnects and timestamp regressions
     { working: 89_000, blocked: 0, idle: 2_000, done: 0 },
     { working: 0, blocked: 0, idle: 2_000, done: 0 },
   ]);
+});
+
+it("stops a duration at heartbeat expiry when the next observation is ahead of receipt time", () => {
+  const { sessions } = summarizeHerdrActivity(
+    [
+      row("baseline", 0),
+      row("heartbeat", 1),
+      row("observations", 10, "working"),
+      row("observations", 90, "idle", 94),
+    ],
+    at(0),
+    at(96),
+    firstStream,
+  );
+  expect([...sessions.values()][0]?.observedMilliseconds.working).toBe(81_000);
+});
+
+it("clears the baseline state when Unknown arrives before the first heartbeat", () => {
+  const { sessions } = summarizeHerdrActivity(
+    [
+      row("baseline", 0, "working"),
+      row("observations", 1, "unknown"),
+      row("heartbeat", 5),
+      row("observations", 10, "idle"),
+    ],
+    at(0),
+    at(10),
+    firstStream,
+  );
+  expect([...sessions.values()][0]?.observedMilliseconds.working).toBe(0);
 });

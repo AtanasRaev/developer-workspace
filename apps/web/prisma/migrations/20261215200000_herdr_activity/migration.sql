@@ -5,19 +5,20 @@ CREATE INDEX "HerdrSubmission_recent_idx"
     ON "HerdrSubmission" ("workspaceId", "deviceId", "receivedAt" DESC, "streamId", "sequence" DESC);
 
 ALTER TABLE "HerdrSubmission"
-    ADD COLUMN "attentionAgentIds" uuid[] NOT NULL DEFAULT '{}',
+    ADD COLUMN "attentionPositions" integer[] NOT NULL DEFAULT '{}',
     ADD CONSTRAINT "HerdrSubmission_attention_check" CHECK (
-        cardinality("attentionAgentIds") <= jsonb_array_length("observations")
-        AND (kind = 'observations' OR "attentionAgentIds" = '{}')
+        cardinality("attentionPositions") <= jsonb_array_length("observations")
+        AND 0 < ALL ("attentionPositions")
+        AND jsonb_array_length("observations") >= ALL ("attentionPositions")
+        AND (kind = 'observations' OR "attentionPositions" = '{}')
     );
 
--- Runs after HerdrSubmission_accept, under the same device lock. Mark at most
--- one current transition per agent and receipt. A receipt retry never reaches
--- this trigger, and the marker has exactly the lifetime of the receipt.
+-- Mark each confirmed transition by its one-based batch position. This trigger
+-- runs after HerdrSubmission_accept under the same device lock.
 CREATE FUNCTION mark_herdr_attention() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
-    NEW."attentionAgentIds" := '{}';
+    NEW."attentionPositions" := '{}';
     IF NEW.kind <> 'observations' OR NOT NEW.observations @> '[{"status":"blocked"}]'::jsonb
         OR NOT EXISTS (
             SELECT FROM "HerdrDevice" d
@@ -53,10 +54,9 @@ BEGIN
         FROM epoch JOIN signals ON signals.sequence >= epoch.start_sequence AND signals.kind = 'heartbeat'
         GROUP BY epoch.start_sequence
     ), candidates AS (
-        SELECT DISTINCT ON (o.value->>'agentSessionId')
-            o.value->>'agentSessionId' AS agent, o.value->>'status' AS status
-        FROM jsonb_array_elements(NEW.observations) WITH ORDINALITY o(value, position)
-        ORDER BY o.value->>'agentSessionId', o.position DESC
+        SELECT DISTINCT o.value->>'agentSessionId' AS agent
+        FROM jsonb_array_elements(NEW.observations) o(value)
+        WHERE o.value->>'status' = 'blocked'
     ), samples AS (
         SELECT s.sequence, o.position, c.agent, o.value->>'status' AS status,
             o.value->>'agentType' AS agent_type, (o.value->>'observedAt')::timestamptz AS observed_at
@@ -65,28 +65,31 @@ BEGIN
             UNION ALL SELECT NEW.sequence, NEW.observations
         ) s
         CROSS JOIN LATERAL jsonb_array_elements(s.observations) WITH ORDINALITY o(value, position)
-        JOIN candidates c ON c.status = 'blocked' AND c.agent = o.value->>'agentSessionId'
+        JOIN candidates c ON c.agent = o.value->>'agentSessionId'
     ), ordered AS (
         SELECT samples.*,
-            lag(status) OVER reading_order AS previous_status,
-            lag(agent_type) OVER reading_order AS previous_type,
-            lag(sequence) OVER reading_order AS previous_sequence,
             max(observed_at) OVER (
                 reading_order ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
             ) AS prior_time
         FROM samples
         WINDOW reading_order AS (PARTITION BY agent ORDER BY sequence, position)
-    ), last_read AS (
-        SELECT DISTINCT ON (agent) * FROM ordered
-        ORDER BY agent, sequence DESC, position DESC
+    ), transitions AS (
+        SELECT ordered.*,
+            lag(status) OVER reading_order AS previous_status,
+            lag(agent_type) OVER reading_order AS previous_type,
+            lag(sequence) OVER reading_order AS previous_sequence,
+            lag(observed_at) OVER reading_order AS previous_time
+        FROM ordered
+        WHERE prior_time IS NULL OR observed_at > prior_time
+        WINDOW reading_order AS (PARTITION BY agent ORDER BY sequence, position)
     )
-    SELECT coalesce(array_agg(agent::uuid ORDER BY agent), '{}') INTO NEW."attentionAgentIds"
-    FROM last_read CROSS JOIN coverage
+    SELECT coalesce(array_agg(position::integer ORDER BY position), '{}') INTO NEW."attentionPositions"
+    FROM transitions CROSS JOIN coverage
     WHERE sequence = NEW.sequence AND status = 'blocked'
         AND previous_status IN ('working', 'idle', 'done') AND previous_type = agent_type
         AND (previous_sequence >= first_heartbeat OR (previous_sequence = 0 AND start_sequence = 0))
-        AND observed_at > prior_time AND observed_at <= NEW."receivedAt" + interval '5 seconds'
-        AND observed_at <= prior_time + interval '90 seconds'
+        AND observed_at <= NEW."receivedAt" + interval '5 seconds'
+        AND observed_at <= previous_time + interval '90 seconds'
         AND observed_at > NEW."receivedAt" - interval '90 seconds';
     RETURN NEW;
 END;
@@ -112,7 +115,7 @@ BEGIN
     END LOOP;
 
     IF to_regrole('devws_app_runtime') IS NOT NULL THEN
-        GRANT SELECT ("attentionAgentIds") ON "HerdrSubmission" TO devws_app_runtime;
+        GRANT SELECT ("attentionPositions") ON "HerdrSubmission" TO devws_app_runtime;
     END IF;
 END;
 $access$;

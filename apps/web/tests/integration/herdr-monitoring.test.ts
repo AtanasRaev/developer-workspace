@@ -494,10 +494,10 @@ it("marks one live attention transition under concurrent intake, retries and rep
   const blocked = event(4, "blocked", 300);
   await submit(credential, event(5, "blocked", 400), 409);
   await Promise.all(Array.from({ length: 5 }, () => submit(credential, blocked)));
-  const [receipt] = await db.$queryRaw<{ id: string; attentionAgentIds: string[] }[]>`
-    SELECT id, "attentionAgentIds" FROM "HerdrSubmission" WHERE "deviceId" = ${id}::uuid AND sequence = 4
+  const [receipt] = await db.$queryRaw<{ id: string; attentionPositions: number[] }[]>`
+    SELECT id, "attentionPositions" FROM "HerdrSubmission" WHERE "deviceId" = ${id}::uuid AND sequence = 4
   `;
-  expect(receipt?.attentionAgentIds).toEqual([first.agentSessionId]);
+  expect(receipt?.attentionPositions).toEqual([1]);
   const { raw, data } = await snapshot();
   expect(data.devices[0]?.attention).toEqual([
     {
@@ -517,7 +517,7 @@ it("marks one live attention transition under concurrent intake, retries and rep
   expect((await snapshot()).data.devices[0]?.attention).toEqual([]);
   const marks = () => db.$queryRaw<{ sequence: number }[]>`
     SELECT sequence FROM "HerdrSubmission" WHERE "deviceId" = ${id}::uuid
-      AND cardinality("attentionAgentIds") > 0 ORDER BY sequence
+      AND cardinality("attentionPositions") > 0 ORDER BY sequence
   `;
   expect(await marks()).toEqual([{ sequence: 4 }]);
 

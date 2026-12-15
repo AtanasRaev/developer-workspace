@@ -420,6 +420,6 @@ Authentication runs the bootstrap after each user creation and after each sessio
 
 ## Herdr observed activity and attention (Implemented locally, v0.7 slice 5)
 
-The additive migration `20261215200000_herdr_activity` adds a recent-receipt index, an attention column, and a trigger. The column has an empty default. Existing receipts keep their IDs and data and receive no alerts. The trigger runs after intake accepts a submission under the device lock. It marks a confirmed transition on the same receipt. The database-generated receipt ID and the agent session ID identify the notification. Receipt uniqueness prevents a retry from adding a second marker.
+The additive migration `20261215200000_herdr_activity` adds a recent-receipt index, an attention column, and a trigger. The column has an empty default. Existing receipts keep their IDs and data and receive no alerts. The trigger runs after intake accepts a submission under the device lock. It stores the one-based batch position of each confirmed transition on the same receipt. Receipt uniqueness prevents a retry from adding markers.
 
-The app runtime gains column-level SELECT on `HerdrSubmission.attentionAgentIds`. The trigger determines the marker. The app runtime gains no INSERT or UPDATE access to the column. The migration removes PUBLIC and non-owner default EXECUTE grants from the trigger function.
+The app runtime gains column-level SELECT on `HerdrSubmission.attentionPositions`. The trigger determines the marker. The app runtime gains no INSERT or UPDATE access to the column. The migration removes PUBLIC and non-owner default EXECUTE grants from the trigger function.
