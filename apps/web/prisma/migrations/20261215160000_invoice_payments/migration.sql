@@ -95,6 +95,20 @@ BEGIN
             CONSTRAINT = 'InvoicePayment_finalized_invoice_guard';
     END IF;
 
+    -- Lock the workspace for inserts on different invoices. Write a new row
+    -- version so a transaction with an earlier snapshot must retry.
+    UPDATE "Workspace" SET "ownerId" = "ownerId" WHERE "id" = NEW."workspaceId";
+
+    IF (TG_TABLE_NAME = 'InvoicePaymentReversal' AND EXISTS (
+        SELECT 1 FROM "InvoicePayment" WHERE "workspaceId" = NEW."workspaceId" AND "id" = NEW."id"
+    )) OR (TG_TABLE_NAME = 'InvoicePayment' AND EXISTS (
+        SELECT 1 FROM "InvoicePaymentReversal" WHERE "workspaceId" = NEW."workspaceId" AND "id" = NEW."id"
+    )) THEN
+        RAISE check_violation USING
+            MESSAGE = 'The payment record ID is already in use.',
+            CONSTRAINT = 'InvoicePayment_record_id_guard';
+    END IF;
+
     NEW."recordedAt" := statement_timestamp();
     IF TG_TABLE_NAME = 'InvoicePaymentReversal' THEN
         -- The foreign key and unique constraint permit one reversal of an existing payment.

@@ -620,6 +620,7 @@ describe("Manual invoice payments", () => {
         await db.$executeRaw`GRANT SELECT, DELETE ON "Invoice" TO devws_app_runtime`;
         await db.$executeRaw`GRANT UPDATE ("finalizedAt") ON "Invoice" TO devws_app_runtime`;
         await db.$executeRaw`GRANT SELECT ON "Workspace" TO devws_app_runtime`;
+        await db.$executeRaw`GRANT UPDATE ("ownerId") ON "Workspace" TO devws_app_runtime`;
         await db.$executeRaw`
           GRANT SELECT, INSERT ON "InvoicePayment", "InvoicePaymentReversal" TO devws_app_runtime
         `;
@@ -647,6 +648,21 @@ describe("Manual invoice payments", () => {
         `INSERT INTO "InvoicePayment" (id, "workspaceId", "invoiceId", "requestId", amount, "paymentDate")
          VALUES ($1, $2, $3, $4, $5, DATE '2024-02-29')`,
         [id, project.workspaceId, invoiceId, requestId, amount],
+      );
+      return id;
+    }
+
+    async function insertReversal(
+      connection: Client,
+      project: Project,
+      invoiceId: string,
+      paymentId: string,
+      id: string = randomUUID(),
+    ) {
+      await connection.query(
+        `INSERT INTO "InvoicePaymentReversal" (id, "workspaceId", "invoiceId", "paymentId")
+         VALUES ($1, $2, $3, $4)`,
+        [id, project.workspaceId, invoiceId, paymentId],
       );
       return id;
     }
@@ -808,16 +824,11 @@ describe("Manual invoice payments", () => {
       },
     );
 
-    it("uses the API UUID rules for direct payment and reversal inserts", async () => {
+    it("rejects direct payment and reversal inserts with invalid UUIDs", async () => {
       const { project } = await setup();
       await rate(project, 1, 0, "360.0000", "EUR");
       const id = await makeInvoice(project);
-      const insertReversal = (reversalId: string, paymentId: string) =>
-        runtime.query(
-          `INSERT INTO "InvoicePaymentReversal" (id, "workspaceId", "invoiceId", "paymentId")
-           VALUES ($1, $2, $3, $4)`,
-          [reversalId, project.workspaceId, id, paymentId],
-        );
+      const paymentId = await insertPayment(runtime, project, id, "0.10");
 
       const invalidIds = [
         "11111111-1111-1111-1111-111111111111",
@@ -836,37 +847,129 @@ describe("Manual invoice payments", () => {
           code: "23514",
           constraint: "InvoicePayment_requestId_check",
         });
-      }
-      const validIds = [
-        "00000000-0000-0000-0000-000000000000",
-        "ffffffff-ffff-ffff-ffff-ffffffffffff",
-        "11111111-1111-8111-b111-111111111111",
-      ];
-      for (const validId of validIds) {
-        await insertPayment(runtime, project, id, "0.10", { id: validId, requestId: validId });
-      }
-      for (const invalidId of invalidIds) {
-        await expect(insertReversal(invalidId, validIds[0]!)).rejects.toMatchObject({
+        await expect(
+          insertReversal(runtime, project, id, paymentId, invalidId),
+        ).rejects.toMatchObject({
           code: "23514",
           constraint: "InvoicePaymentReversal_id_check",
         });
       }
-      for (const validId of validIds) {
-        await insertReversal(validId, validId);
-        expect(await data(await reverse(project, id, validId), 200)).toMatchObject({ id: validId });
-      }
-      const payments = (await detail(project, id)).payments;
-      expect(payments?.netPaid).toBe("0.00");
-      expect(payments?.history).toHaveLength(6);
-      for (const validId of validIds) {
-        expect(payments?.history).toEqual(
-          expect.arrayContaining([
-            expect.objectContaining({ id: validId, kind: "payment" }),
-            expect.objectContaining({ id: validId, kind: "reversal", paymentId: validId }),
-          ]),
-        );
-      }
     });
+
+    it.each(["payment", "reversal"] as const)(
+      "accepts the API UUID forms in a direct %s insert",
+      async (kind) => {
+        const { project } = await setup();
+        await rate(project, 1, 0, "360.0000", "EUR");
+        const id = await makeInvoice(project);
+        const validIds = [
+          "00000000-0000-0000-0000-000000000000",
+          "ffffffff-ffff-ffff-ffff-ffffffffffff",
+          "11111111-1111-8111-b111-111111111111",
+        ];
+        const history = [];
+        for (const validId of validIds) {
+          const paymentId = await insertPayment(runtime, project, id, "0.10", {
+            id: kind === "payment" ? validId : randomUUID(),
+            requestId: validId,
+          });
+          const reversalId = await insertReversal(
+            runtime,
+            project,
+            id,
+            paymentId,
+            kind === "reversal" ? validId : randomUUID(),
+          );
+          expect(await data(await reverse(project, id, paymentId), 200)).toMatchObject({
+            id: reversalId,
+          });
+          history.push(
+            { id: paymentId, kind: "payment" },
+            { id: reversalId, kind: "reversal", paymentId },
+          );
+        }
+        const payments = (await detail(project, id)).payments;
+        expect(payments?.netPaid).toBe("0.00");
+        expect(payments?.history).toHaveLength(6);
+        expect(payments?.history).toEqual(
+          expect.arrayContaining(history.map((record) => expect.objectContaining(record))),
+        );
+      },
+    );
+
+    it.each([false, true])(
+      "rejects ID reuse in both insert orders (different invoices: %s)",
+      async (differentInvoices) => {
+        const { project } = await setup();
+        await rate(project, 1, 0, "360.0000", "EUR");
+        const reversalInvoiceId = await makeInvoice(project);
+        const paymentInvoiceId = differentInvoices
+          ? await makeInvoice(project, 3)
+          : reversalInvoiceId;
+        const paymentToReverse = await insertPayment(runtime, project, reversalInvoiceId, "0.10");
+        const paymentId = await insertPayment(runtime, project, paymentInvoiceId, "0.10");
+
+        await expect(
+          insertReversal(runtime, project, reversalInvoiceId, paymentToReverse, paymentId),
+        ).rejects.toMatchObject({
+          code: "23514",
+          constraint: "InvoicePayment_record_id_guard",
+        });
+        const reversalId = await insertReversal(
+          runtime,
+          project,
+          reversalInvoiceId,
+          paymentToReverse,
+        );
+        await expect(
+          insertPayment(runtime, project, paymentInvoiceId, "0.10", { id: reversalId }),
+        ).rejects.toMatchObject({
+          code: "23514",
+          constraint: "InvoicePayment_record_id_guard",
+        });
+        expect((await reverse(project, reversalInvoiceId, reversalId)).status).toBe(404);
+      },
+    );
+
+    it.each([
+      { isolation: "READ COMMITTED", first: "payment" },
+      { isolation: "READ COMMITTED", first: "reversal" },
+      { isolation: "REPEATABLE READ", first: "payment" },
+      { isolation: "REPEATABLE READ", first: "reversal" },
+    ] as const)(
+      "rejects concurrent ID reuse across invoices under $isolation with $first first",
+      async ({ isolation, first }) => {
+        const { project } = await setup();
+        await rate(project, 1, 0, "360.0000", "EUR");
+        const paymentInvoiceId = await makeInvoice(project);
+        const reversalInvoiceId = await makeInvoice(project, 3);
+        const paymentToReverse = await insertPayment(runtime, project, reversalInvoiceId, "0.10");
+        const id = randomUUID();
+        const payment = (connection: Client) =>
+          insertPayment(connection, project, paymentInvoiceId, "0.10", { id });
+        const reversal = (connection: Client) =>
+          insertReversal(connection, project, reversalInvoiceId, paymentToReverse, id);
+
+        await runtime.query("BEGIN");
+        try {
+          const [insertFirst, insertSecond] =
+            first === "payment" ? [payment, reversal] : [reversal, payment];
+          await insertFirst(runtime);
+          await peer.query(`BEGIN ISOLATION LEVEL ${isolation}`);
+          const attempted = insertSecond(peer).catch((error: unknown) => error);
+          await waitForPeer();
+          await runtime.query("COMMIT");
+          expect(await attempted).toMatchObject(
+            isolation === "READ COMMITTED"
+              ? { code: "23514", constraint: "InvoicePayment_record_id_guard" }
+              : { code: "40001" },
+          );
+        } finally {
+          await runtime.query("ROLLBACK");
+          await peer.query("ROLLBACK");
+        }
+      },
+    );
 
     it.each(["READ COMMITTED", "REPEATABLE READ"] as const)(
       "rejects a competing payment under %s",
