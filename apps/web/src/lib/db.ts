@@ -3,6 +3,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import type { PoolConfig } from "pg";
 import { PrismaClient } from "@/generated/prisma/client";
 import { getDatabaseEnv } from "@/lib/env/server";
+import { withUtcDatabaseUrl } from "../../prisma/postgres-time-zone";
 
 /**
  * Maximum time in milliseconds to open a new database connection. Without a limit, pg waits
@@ -21,7 +22,7 @@ export const QUERY_TIMEOUT_MS = 10_000;
 /** Pool settings for the runtime client. */
 export function poolConfig(connectionString: string): PoolConfig {
   return {
-    connectionString,
+    connectionString: withUtcDatabaseUrl(connectionString),
     connectionTimeoutMillis: CONNECTION_TIMEOUT_MS,
     query_timeout: QUERY_TIMEOUT_MS,
   };

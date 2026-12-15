@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import pg from "pg";
+import { withUtcDatabaseUrl } from "../../../prisma/postgres-time-zone";
 import { assertConnectedToTestDatabase } from "../../../prisma/db-target-guard";
 import { E2E_GITHUB_BINDING, E2E_USERS, testDatabaseUrl } from "./env";
 
@@ -8,7 +9,7 @@ import { E2E_GITHUB_BINDING, E2E_USERS, testDatabaseUrl } from "./env";
  * server must report a database name that ends with `_test`.
  */
 async function withTestDatabase<T>(fn: (client: pg.Client) => Promise<T>): Promise<T> {
-  const client = new pg.Client({ connectionString: testDatabaseUrl() });
+  const client = new pg.Client({ connectionString: withUtcDatabaseUrl(testDatabaseUrl()) });
   try {
     await client.connect();
   } catch {

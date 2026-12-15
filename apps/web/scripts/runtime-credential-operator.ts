@@ -5,6 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { Client, DatabaseError } from "pg";
 import { checkReceiverTableGrants } from "./webhook-db-roles.ts";
+import { UTC_POSTGRES_OPTIONS } from "../prisma/postgres-time-zone.ts";
 
 const runtime = "devws_app_runtime";
 const receiver = "devws_webhook_receiver";
@@ -88,6 +89,7 @@ function connection(target: Targets, host: string, user: string, password: strin
     ssl: target.tls ? { rejectUnauthorized: true } : false,
     connectionTimeoutMillis: 5_000,
     query_timeout: 7_000,
+    options: UTC_POSTGRES_OPTIONS,
     // The pooler does not promise to accept arbitrary startup parameters.
     ...(user === operator ? { statement_timeout: 5_000, lock_timeout: 3_000 } : {}),
     application_name:

@@ -8,10 +8,14 @@ export async function inDatabaseTimeZone<T>(
   timeZone: "UTC" | "America/Los_Angeles",
   read: () => Promise<T>,
 ): Promise<T> {
+  // Deliberately use a different session zone to test UTC SQL and readiness.
+  const config = database.poolConfig(process.env.DATABASE_URL!);
+  const url = new URL(config.connectionString!);
+  url.searchParams.set("options", `-c timezone=${timeZone}`);
   const db = new PrismaClient({
     adapter: new PrismaPg({
-      ...database.poolConfig(process.env.DATABASE_URL!),
-      options: `-c TimeZone=${timeZone}`,
+      ...config,
+      connectionString: url.toString(),
     }),
   });
   try {

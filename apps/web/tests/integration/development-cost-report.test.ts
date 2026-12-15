@@ -325,7 +325,9 @@ it("accepts 366 inclusive UTC dates and rejects longer or reversed ranges", asyn
 it("keeps all currencies at the project limit and rejects an over-limit range within five seconds", async () => {
   const owner = await personalOwner();
   const cap = MAX_DEVELOPMENT_COST_REPORT_PROJECTS;
-  const [seed] = await db.$queryRaw<{ projectId: string; entryId: string }[]>`
+  const [seed] = await db.$queryRaw<
+    { projectId: string; entryId: string; startsAt: Date; endsAt: Date }[]
+  >`
     WITH projects AS (
       INSERT INTO "Project" (id, "workspaceId", name, "creationKey", "updatedAt")
       SELECT gen_random_uuid(), ${owner.id}::uuid, 'Project ' || n, gen_random_uuid(), now()
@@ -343,16 +345,15 @@ it("keeps all currencies at the project limit and rejects an over-limit range wi
       SELECT gen_random_uuid(), ${owner.id}::uuid, project_id, gen_random_uuid(), starts_at,
              starts_at + INTERVAL '2 seconds', NULL, now()
       FROM entries
-      RETURNING id, "projectId"
+      RETURNING id, "projectId", "startsAt", "endsAt"
     )
-    SELECT saved.id AS "entryId", saved."projectId" FROM saved
+    SELECT saved.id AS "entryId", saved."projectId", saved."startsAt", saved."endsAt" FROM saved
     JOIN entries ON entries.project_id = saved."projectId" WHERE entries.priced
   `;
-  const startsAt = new Date("2025-01-02T00:00:02Z");
-  const middle = new Date("2025-01-02T00:00:03Z");
-  const endsAt = new Date("2025-01-02T00:00:04Z");
+  const { entryId, projectId, startsAt, endsAt } = seed!;
+  const middle = new Date(startsAt.getTime() + 1_000);
   await db.timeEntry.update({
-    where: { id: seed!.entryId },
+    where: { id: entryId },
     data: {
       billable: true,
       priceSegments: {
@@ -377,7 +378,7 @@ it("keeps all currencies at the project limit and rejects an over-limit range wi
   expect(atLimit.status).toBe(200);
   const report = DevelopmentCostReport.parse((await atLimit.json()).data);
   expect(report.projects).toHaveLength(cap);
-  const priced = report.projects.find(({ projectId }) => projectId === seed!.projectId);
+  const priced = report.projects.find((project) => project.projectId === projectId);
   expect(priced?.currencies.map(({ currency }) => currency)).toEqual(["EUR", "USD"]);
 });
 

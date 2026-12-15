@@ -6,7 +6,7 @@ import { getLogger, reduceLogArg } from "@/lib/logger";
 import { checkReadiness } from "@/lib/readiness";
 import { getOnlyRouteHandlers } from "@/lib/api/fallback";
 
-// Readiness: the database answers a bounded query. A failure gives a generic 503.
+// Readiness checks the database session time zone. A failure gives a generic 503.
 export const GET = apiHandler({
   route: "/api/v1/ready",
   auth: false,

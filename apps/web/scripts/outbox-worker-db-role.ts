@@ -5,6 +5,7 @@ import {
   assertTestDatabaseUrl,
   databaseIdentity,
 } from "../prisma/db-target-guard.ts";
+import { UTC_POSTGRES_OPTIONS } from "../prisma/postgres-time-zone.ts";
 
 const worker = "devws_outbox_worker";
 const routines = [
@@ -41,7 +42,7 @@ export function localWorkerTarget(raw: string, test: boolean, otherUrls: (string
       database,
       password: decodeURIComponent(url.password),
       ssl: false,
-      options: "-c search_path=pg_catalog",
+      options: `-c search_path=pg_catalog ${UTC_POSTGRES_OPTIONS}`,
       connectionTimeoutMillis: 2500,
       statement_timeout: 10000,
     };

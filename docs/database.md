@@ -25,6 +25,8 @@ Prisma 7 does not use `url` or `directUrl` in `schema.prisma`. The connection UR
 
 The server validates `DATABASE_URL` when `getDb()` runs for the first time (`apps/web/src/lib/env/server.ts`). `prisma generate` and `next build` do not need database variables.
 
+The application, Prisma CLI, scripts, and test helpers set the session time zone to UTC when they connect.
+
 The pool stops the attempt to open a new connection after 5000 ms. Without this limit, `pg` waits without end when the database cannot be reached, and requests wait in the pool. `/api/v1/ready` has its own limit of 2000 ms (see [docs/api.md](api.md)).
 
 `pg` stops the wait for the result of one query after 10000 ms (`query_timeout`). Without this limit, a database that accepts connections but does not answer keeps each caller waiting without end. The limit is longer than the readiness limit, so `/api/v1/ready` gives its own `503` first. It is a client limit only: `pg` returns an error to the caller, but the database server can continue to run the query, and the connection can stay busy until the server answers. The project does not set a server `statement_timeout`.

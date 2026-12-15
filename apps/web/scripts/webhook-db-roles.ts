@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { Client } from "pg";
 import { assertConnectedToTestDatabase, databaseIdentity } from "../prisma/db-target-guard.ts";
+import { UTC_POSTGRES_OPTIONS, withUtcDatabaseUrl } from "../prisma/postgres-time-zone.ts";
 
 const runtime = "devws_app_runtime";
 const owner = "devws_webhook_owner";
@@ -520,6 +521,7 @@ async function main() {
   const db = new Client({
     ...(catalogUrl
       ? {
+          options: UTC_POSTGRES_OPTIONS,
           host: developmentHost,
           port: 5432,
           user: "neondb_owner",
@@ -527,7 +529,7 @@ async function main() {
           password: decodeURIComponent(catalogUrl.password),
           ssl: { rejectUnauthorized: true },
         }
-      : { connectionString }),
+      : { connectionString: withUtcDatabaseUrl(connectionString!) }),
     connectionTimeoutMillis: 5_000,
     statement_timeout: 10_000,
   });
@@ -546,7 +548,7 @@ async function main() {
         throw new RoleError("runtime_connection_mismatch");
       }
       const app = new Client({
-        connectionString: runtimeUrl,
+        connectionString: withUtcDatabaseUrl(runtimeUrl!),
         connectionTimeoutMillis: 5_000,
         statement_timeout: 5_000,
       });

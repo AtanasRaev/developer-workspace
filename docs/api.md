@@ -434,10 +434,10 @@ Each response from the `/api/v1` handler has `Cache-Control: no-store`. The `/ap
 
 ## Health and readiness (Implemented, v0.0.4)
 
-| Route            | Check                                                                        | Failure                   |
-| ---------------- | ---------------------------------------------------------------------------- | ------------------------- |
-| `/api/v1/health` | The process runs. No database call. No environment variables are read.       | None                      |
-| `/api/v1/ready`  | The database answers `SELECT 1` in 2000 ms or less (`READINESS_TIMEOUT_MS`). | `503 SERVICE_UNAVAILABLE` |
+| Route            | Check                                                                                     | Failure                   |
+| ---------------- | ----------------------------------------------------------------------------------------- | ------------------------- |
+| `/api/v1/health` | The process runs. No database call. No environment variables are read.                    | None                      |
+| `/api/v1/ready`  | The database reports a UTC session time zone in 2000 ms or less (`READINESS_TIMEOUT_MS`). | `503 SERVICE_UNAVAILABLE` |
 
 - `/api/v1/health` returns `200` when the database is not available.
 - The readiness check stops after 2000 ms. A database that does not answer cannot stop the request for a longer time.

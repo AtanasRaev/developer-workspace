@@ -6,7 +6,7 @@ import { GET as listWorkspaces } from "@/app/api/v1/workspaces/route";
 import { PrismaClient } from "@/generated/prisma/client";
 import { apiHandler } from "@/lib/api/handler";
 import { getAuth } from "@/lib/auth";
-import { getDb } from "@/lib/db";
+import { getDb, poolConfig } from "@/lib/db";
 import { checkReadiness } from "@/lib/readiness";
 import { uuidv7 } from "@/lib/uuidv7";
 import { apiRequest } from "../setup/api-request";
@@ -198,7 +198,7 @@ describe("readiness against a real database and a refused connection", () => {
 
   it("is false for a refused connection, and logs no address (tests/unit/readiness.test.ts proves the timeout)", async () => {
     const unreachable = new PrismaClient({
-      adapter: new PrismaPg({ connectionString: "postgresql://u:secretpw@127.0.0.1:1/x_test" }),
+      adapter: new PrismaPg(poolConfig("postgresql://u:secretpw@127.0.0.1:1/x_test")),
     });
     try {
       const start = performance.now();
