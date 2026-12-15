@@ -143,13 +143,19 @@ function discard(project: Project, invoiceId: string) {
 }
 
 describe("Invoice preparation", () => {
-  it("uses saved rates, rounds the invoice once, and preserves snapshots and claims through source changes", async () => {
+  it("allows mixed rates in one currency and preserves the exact rate breakdown through source changes", async () => {
     const { project } = await setup();
-    await rate(project, 1, 0, "9", "EUR");
-    await rate(project, 2, 1, "18", "EUR");
-    const first = await entry(project, 0, 2);
-    const second = await entry(project, 2, 3);
+    await rate(project, 1, 0, "9.1234", "EUR");
+    await rate(project, 2, 2, "18.2345", "EUR");
+    const first = await entry(project, 0, 1);
+    const second = await entry(project, 1, 3);
     const third = await entry(project, 3, 4);
+    const eligible = InvoicePicker.parse(
+      await data(await request(project, picker, "GET", { suffix: "/eligible-entries" }), 200),
+    );
+    expect(eligible.entries.map(({ id }) => id)).toEqual(
+      expect.arrayContaining([first.id, second.id, third.id]),
+    );
     const invoice = await draft(project, [third.id, first.id, second.id]);
     expect(invoice).toMatchObject({
       number: null,
@@ -159,9 +165,27 @@ describe("Invoice preparation", () => {
       currency: "EUR",
       total: "0.02",
       lines: [
-        { sourceEntryId: first.id, durationSeconds: 2, amount: "0.01" },
-        { sourceEntryId: second.id, durationSeconds: 1, amount: "0.00" },
-        { sourceEntryId: third.id, durationSeconds: 1, amount: "0.01" },
+        {
+          sourceEntryId: first.id,
+          durationSeconds: 1,
+          amount: "0.00",
+          rateBreakdown: [{ hourlyRate: "9.1234", billableSeconds: 1, amount: "0.00" }],
+        },
+        {
+          sourceEntryId: second.id,
+          durationSeconds: 2,
+          amount: "0.01",
+          rateBreakdown: [
+            { hourlyRate: "9.1234", billableSeconds: 1, amount: "0.01" },
+            { hourlyRate: "18.2345", billableSeconds: 1, amount: "0.00" },
+          ],
+        },
+        {
+          sourceEntryId: third.id,
+          durationSeconds: 1,
+          amount: "0.01",
+          rateBreakdown: [{ hourlyRate: "18.2345", billableSeconds: 1, amount: "0.01" }],
+        },
       ],
     });
     await db.project.update({
@@ -174,16 +198,16 @@ describe("Invoice preparation", () => {
     await data(
       await apiRequest(
         correctEntry,
-        `/workspaces/${workspaceId}/projects/${projectId}/time-entries/${first.id}`,
+        `/workspaces/${workspaceId}/projects/${projectId}/time-entries/${second.id}`,
         {
           method: "PATCH",
           cookie,
-          params: { id: workspaceId, projectId, entryId: first.id },
+          params: { id: workspaceId, projectId, entryId: second.id },
           headers,
           body: JSON.stringify({
-            revision: first.revision,
-            startsAt: at(0),
-            endsAt: at(1),
+            revision: second.revision,
+            startsAt: at(1),
+            endsAt: at(2),
             billable: false,
           }),
         },
@@ -195,11 +219,11 @@ describe("Invoice preparation", () => {
     );
     const finalized = InvoiceItem.parse(await data(await finalize(project, invoice.id), 200));
     expect(finalized).toEqual({ ...invoice, number: "1", finalizedAt: expect.any(String) });
-    await db.timeEntry.delete({ where: { id: first.id } });
+    await db.timeEntry.deleteMany({ where: { id: { in: [first.id, second.id, third.id] } } });
     expect(await data(await request(project, GET, "GET", { invoiceId: invoice.id }), 200)).toEqual(
       finalized,
     );
-    expect(await db.invoiceLine.count({ where: { workspaceId, sourceEntryId: first.id } })).toBe(1);
+    expect(await db.invoiceLine.count({ where: { workspaceId, invoiceId: invoice.id } })).toBe(3);
     expect((await discard(project, invoice.id)).status).toBe(409);
     await db.workspace.delete({ where: { id: workspaceId } });
     expect(await db.invoiceLine.count({ where: { workspaceId } })).toBe(0);
@@ -247,7 +271,12 @@ describe("Invoice preparation", () => {
     expect(await draft(project, [jpy.id])).toMatchObject({
       currency: "JPY",
       total: "1",
-      lines: [{ amount: "1" }],
+      lines: [
+        {
+          amount: "1",
+          rateBreakdown: [{ hourlyRate: "1800.0000", billableSeconds: 1, amount: "1" }],
+        },
+      ],
     });
     await db.project.update({ where: { id: project.projectId }, data: { clientId: null } });
     expect((await create(project, [eur.id])).status).toBe(409);
@@ -314,7 +343,7 @@ describe("Invoice preparation", () => {
     await expect(db.$executeRaw`
       INSERT INTO "InvoiceLine"
       SELECT "workspaceId", "sourceEntryId", ${another.id}::uuid, "sourceRevision",
-        "startsAt", "endsAt", "durationSeconds", "amount"
+        "startsAt", "endsAt", "durationSeconds", "amount", "rateBreakdown"
       FROM "InvoiceLine" WHERE "invoiceId" = ${saved.id}::uuid
     `).rejects.toMatchObject({
       meta: { driverAdapterError: { cause: { originalCode: "23505" } } },
@@ -323,6 +352,78 @@ describe("Invoice preparation", () => {
     expect(await db.invoiceLine.count({ where: { sourceEntryId: source.id } })).toBe(0);
     expect((await draft(project, [source.id])).id).not.toBe(saved.id);
   });
+
+  it("requires a non-empty rate breakdown that matches the saved duration and line amount", async () => {
+    const { project } = await setup();
+    await rate(project, 1, 0, "3600", "EUR");
+    const invoice = await draft(project, [(await entry(project, 0, 1)).id]);
+    const segment = { hourlyRate: "3600.0000", billableSeconds: 1, amount: "1.00" };
+    for (const breakdown of [
+      [],
+      segment,
+      [{ ...segment, hourlyRate: "3600" }],
+      [{ ...segment, billableSeconds: 2 }],
+      [{ ...segment, amount: "0.99" }],
+    ]) {
+      await expect(db.$executeRaw`
+        INSERT INTO "InvoiceLine"
+        SELECT "workspaceId", ${randomUUID()}::uuid, "invoiceId", "sourceRevision",
+          "startsAt", "endsAt", "durationSeconds", "amount", ${JSON.stringify(breakdown)}::jsonb
+        FROM "InvoiceLine" WHERE "invoiceId" = ${invoice.id}::uuid
+      `).rejects.toMatchObject({
+        meta: { driverAdapterError: { cause: { code: "23514" } } },
+      });
+    }
+    await expect(db.$executeRaw`
+      UPDATE "InvoiceLine"
+      SET "rateBreakdown" = ${JSON.stringify([{ ...segment, hourlyRate: "3601.0000" }])}::jsonb
+      WHERE "invoiceId" = ${invoice.id}::uuid
+    `).rejects.toMatchObject({
+      meta: { driverAdapterError: { cause: { code: "23514" } } },
+    });
+  });
+
+  it.each([
+    ["RepeatableRead", "40001"],
+    ["ReadCommitted", "23514"],
+  ] as const)(
+    "rejects an incorrect total after a concurrent insert at %s",
+    async (isolationLevel, code) => {
+      const { project } = await setup();
+      await rate(project, 1, 0, "3600", "EUR");
+      const invoice = await draft(project, [(await entry(project, 0, 1)).id]);
+      const additionalSource = randomUUID();
+
+      await expect(
+        db.$transaction(
+          async (finalizer) => {
+            expect(await finalizer.invoiceLine.count({ where: { invoiceId: invoice.id } })).toBe(1);
+            // The pool uses a second connection while the finalizer holds its snapshot.
+            await db.$executeRaw`
+          INSERT INTO "InvoiceLine"
+          SELECT "workspaceId", ${additionalSource}::uuid, "invoiceId", "sourceRevision",
+            "startsAt", "endsAt", "durationSeconds", "amount", "rateBreakdown"
+          FROM "InvoiceLine" WHERE "invoiceId" = ${invoice.id}::uuid
+        `;
+            await finalizer.$executeRaw`
+          UPDATE "Invoice" SET "number" = 1, "finalizedAt" = now() WHERE id = ${invoice.id}::uuid
+        `;
+          },
+          { isolationLevel },
+        ),
+      ).rejects.toMatchObject({
+        meta: { driverAdapterError: { cause: { originalCode: code } } },
+      });
+
+      const saved = await db.invoice.findUniqueOrThrow({
+        where: { id: invoice.id },
+        include: { lines: true },
+      });
+      expect(saved.number).toBeNull();
+      expect(saved.total.toFixed(2)).toBe("1.00");
+      expect(saved.lines.map((line) => line.amount.toFixed(2))).toEqual(["1.00", "1.00"]);
+    },
+  );
 
   it("allocates numbers by workspace, returns the same finalization on retry and serializes discard with finalize", async () => {
     const { project, owner } = await setup();

@@ -44,12 +44,23 @@ const sourceInterval = z.object({
   durationSeconds: z.int().positive(),
 });
 
+export const InvoiceRateBreakdown = z
+  .array(
+    z.object({
+      hourlyRate: z.string().regex(/^(?:0|[1-9][0-9]{0,14})\.[0-9]{4}$/),
+      billableSeconds: z.int().positive(),
+      amount,
+    }),
+  )
+  .min(1);
+
 export const InvoiceItem = InvoiceListItem.extend({
   lines: z.array(
     sourceInterval.extend({
       sourceEntryId: z.uuid(),
       sourceRevision: z.int().nonnegative(),
       amount,
+      rateBreakdown: InvoiceRateBreakdown,
     }),
   ),
 });

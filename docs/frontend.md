@@ -199,7 +199,7 @@ Open **Projects** on the Team card. On **Active projects**, each project shows i
 2. If the project has no client, assign a client on the project page first.
 3. Select up to 100 saved entries from one picker page. Select entries in one currency. The picker shows UTC times and uses the full record ID to identify a project, client, or entry with the same label as another record.
 4. Select **Create draft**. The invoice list has the saved draft.
-5. Open **Print view** on the invoice detail page and select **Print invoice**. The browser print dialog opens. The print view shows **Draft invoice** until you finalize the invoice.
+5. Open **Print view** on the invoice detail page. Select **Print invoice** to open the browser print dialog. Each printed draft page shows **Draft invoice**.
 6. Select **Finalize invoice** and confirm to assign an invoice number. Select **Discard draft** and confirm to remove a draft and release its entries.
 
-The picker includes eligible time in active and archived projects. It shows saved billable time only when all seconds have saved rates in one currency and the source has no invoice claim. The saved invoice shows its original client, project, UTC work intervals, durations, amounts, and currency. See [Invoice records](database.md#invoice-records-implemented-v06-fourth-slice).
+The picker includes eligible time in active and archived projects. It shows saved billable time only when all seconds have saved rates in one currency and the source has no invoice claim. The saved invoice shows its original client, project, UTC work intervals, durations, hourly rates, amounts, and currency. If a line has more than one rate segment, it shows the duration and amount for each segment. See [Invoice records](database.md#invoice-records-implemented-v06-fourth-slice).

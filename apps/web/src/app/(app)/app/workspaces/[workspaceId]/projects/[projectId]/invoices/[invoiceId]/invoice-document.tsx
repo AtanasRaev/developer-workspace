@@ -11,7 +11,7 @@ function WorkTime({ value }: { value: string }) {
 
 export function InvoiceDocument({ invoice }: { invoice: InvoiceItem }) {
   return (
-    <article className="grid gap-5 print:text-black">
+    <article className="grid gap-5 print:block print:space-y-5 print:text-black">
       <h1 className="text-2xl font-semibold">
         {invoice.number ? `Invoice #${invoice.number}` : "Draft invoice"}
       </h1>
@@ -37,12 +37,22 @@ export function InvoiceDocument({ invoice }: { invoice: InvoiceItem }) {
         <table className="w-full border-collapse text-sm">
           <caption className="sr-only">Invoice lines</caption>
           <thead className="text-left">
+            {!invoice.number ? (
+              <tr className="hidden print:table-row">
+                <th colSpan={4} className="p-2">
+                  Draft invoice
+                </th>
+              </tr>
+            ) : null}
             <tr className="border-b">
               <th scope="col" className="p-2">
                 Work interval (UTC)
               </th>
               <th scope="col" className="p-2">
                 Duration
+              </th>
+              <th scope="col" className="p-2">
+                Hourly rate ({invoice.currency})
               </th>
               <th scope="col" className="p-2 text-right">
                 Amount ({invoice.currency})
@@ -58,13 +68,29 @@ export function InvoiceDocument({ invoice }: { invoice: InvoiceItem }) {
                   <WorkTime value={line.endsAt} />
                 </td>
                 <td className="p-2">{formatDuration(line.durationSeconds)}</td>
+                <td className="p-2 tabular-nums">
+                  {line.rateBreakdown.length === 1 ? (
+                    line.rateBreakdown[0]?.hourlyRate
+                  ) : (
+                    <ul className="space-y-1">
+                      {line.rateBreakdown.map((segment, index) => (
+                        <li key={index}>
+                          {segment.hourlyRate}
+                          <br />
+                          {formatDuration(segment.billableSeconds)} · {segment.amount}{" "}
+                          {invoice.currency}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </td>
                 <td className="p-2 text-right tabular-nums">{line.amount}</td>
               </tr>
             ))}
           </tbody>
           <tfoot className="print:table-row-group">
             <tr className="font-semibold">
-              <th colSpan={2} scope="row" className="p-2 text-left">
+              <th colSpan={3} scope="row" className="p-2 text-left">
                 Total
               </th>
               <td className="p-2 text-right tabular-nums">

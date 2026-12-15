@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, expectNoHorizontalScroll, signUp, test } from "./support/fixtures";
 import { E2E_USERS } from "./support/env";
-import { seedInvoiceProject } from "./support/test-db";
+import { seedInvoiceEntries, seedInvoiceProject } from "./support/test-db";
 
 test.use({ viewport: { width: 320, height: 640 } });
 
@@ -9,7 +9,7 @@ test("the owner selects time, prints a draft, and finalizes an invoice", async (
   page,
   browser,
   baseURL,
-}) => {
+}, testInfo) => {
   const anonymous = await browser.newContext({ baseURL });
   const teammate = await browser.newContext({ baseURL });
   const outside = await browser.newContext({ baseURL });
@@ -60,7 +60,7 @@ test("the owner selects time, prints a draft, and finalizes an invoice", async (
         creationKey: randomUUID(),
         billable: true,
         startsAt: "2024-12-30T00:00:01Z",
-        endsAt: "2024-12-30T00:00:02Z",
+        endsAt: "2024-12-30T00:00:03Z",
       },
     });
     expect(entry.status()).toBe(201);
@@ -95,6 +95,12 @@ test("the owner selects time, prints a draft, and finalizes an invoice", async (
     await expect(page.getByRole("heading", { name: "Draft invoice" })).toBeVisible();
     await expect(page.getByRole("row", { name: "Total 0.01 EUR" })).toBeVisible();
     await expect(page.getByRole("columnheader", { name: "Amount (EUR)" })).toBeVisible();
+    await expect(page.getByRole("listitem").filter({ hasText: "9.0001" })).toHaveText(
+      /9\.0001\s*1 s · 0\.00 EUR/,
+    );
+    await expect(page.getByRole("listitem").filter({ hasText: "18.1234" })).toHaveText(
+      /18\.1234\s*1 s · 0\.01 EUR/,
+    );
     await page.emulateMedia({ media: "screen" });
     const printPath = new URL(page.url()).pathname;
 
@@ -167,6 +173,21 @@ test("the owner selects time, prints a draft, and finalizes an invoice", async (
     await page.getByRole("link", { name: "Print view" }).press("Enter");
     await expect(page.getByRole("heading", { name: "Invoice #1" })).toBeVisible();
     await expect(page.getByRole("row", { name: "Total 0.01 EUR" })).toBeVisible();
+
+    const largeDraft = await page.request.post(`${project.api}/invoices`, {
+      headers,
+      data: { clientId: project.clientId, entryIds: await seedInvoiceEntries(project.projectId) },
+    });
+    expect(largeDraft.status()).toBe(201);
+    const { id } = (await largeDraft.json()).data;
+    await page.goto(`${project.path}/invoices/${id}/print`);
+    await page.emulateMedia({ media: "print" });
+    const header = page.getByRole("table", { name: "Invoice lines" }).locator("thead");
+    await expect(header).toHaveCSS("display", "table-header-group");
+    await expect(header.getByRole("columnheader", { name: "Draft invoice" })).toBeVisible();
+    await expect(page.getByRole("cell", { name: "18.1234", exact: true })).toHaveCount(100);
+    const pdf = await page.pdf({ format: "A4", path: testInfo.outputPath("multi-page-draft.pdf") });
+    expect(pdf.toString("latin1").match(/\/Type\s*\/Page\b/g)?.length).toBeGreaterThan(1);
   } finally {
     await anonymous.close();
     await teammate.close();

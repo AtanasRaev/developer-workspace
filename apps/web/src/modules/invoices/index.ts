@@ -2,6 +2,7 @@ import "server-only";
 import {
   INVOICE_ENTRY_LIMIT,
   InvoiceIdParams,
+  InvoiceRateBreakdown,
   ProjectIdParams,
   type CreateInvoiceInput,
   type InvoiceItem,
@@ -95,6 +96,7 @@ function toItem({ lines, ...row }: Invoice): InvoiceItem {
       sourceEntryId: line.sourceEntryId,
       sourceRevision: line.sourceRevision,
       amount: line.amount.toFixed(digits),
+      rateBreakdown: InvoiceRateBreakdown.parse(line.rateBreakdown),
     })),
   };
 }
@@ -106,7 +108,7 @@ interface EligibleEntry {
   endsAt: Date;
   durationSeconds: bigint;
   currency: ProjectCurrency;
-  numerator: string;
+  rateSegments: { hourlyRate: string; billableSeconds: number }[];
 }
 
 function eligibleEntries(
@@ -126,12 +128,15 @@ function eligibleEntries(
       : Prisma.sql`ORDER BY e.id DESC LIMIT ${INVOICE_ENTRY_LIMIT + 1}`;
   return db.$queryRaw<EligibleEntry[]>`
     SELECT e.id, e.revision, e."startsAt", e."endsAt", price."durationSeconds",
-           price.currency, price.numerator
+           price.currency, price."rateSegments"
     FROM "TimeEntry" e
     JOIN LATERAL (
       SELECT min(s.currency::text) AS currency,
              sum(extract(epoch FROM s."endsAt" - s."startsAt"))::bigint AS "durationSeconds",
-             trunc(sum(s."rateAmount" * 10000 * extract(epoch FROM s."endsAt" - s."startsAt")))::text AS numerator
+             jsonb_agg(jsonb_build_object(
+               'hourlyRate', s."rateAmount"::text,
+               'billableSeconds', extract(epoch FROM s."endsAt" - s."startsAt")::bigint
+             ) ORDER BY s."startsAt") AS "rateSegments"
       FROM "TimeEntryPriceSegment" s
       WHERE s."workspaceId" = e."workspaceId" AND s."entryId" = e.id
       HAVING count(*) = count(s."rateAmount")
@@ -232,21 +237,27 @@ export async function createInvoice(
         throw new ApiError("CONFLICT");
       }
 
-      // Each line is the change in the rounded running total. The printed lines add to the total.
+      // Use the rounded running total for each segment. The segment and line amounts add up.
       let numerator = 0n;
       let rounded = 0n;
       const lines = entries.map((entry) => {
-        numerator += BigInt(entry.numerator);
-        const next = roundEarningsMinorUnits(numerator, currency);
-        const amount = formatMinorUnits(next - rounded, currency);
-        rounded = next;
+        const beforeLine = rounded;
+        const rateBreakdown = entry.rateSegments.map((segment) => {
+          const rateUnits = BigInt(segment.hourlyRate.replace(".", ""));
+          numerator += rateUnits * BigInt(segment.billableSeconds);
+          const next = roundEarningsMinorUnits(numerator, currency);
+          const amount = formatMinorUnits(next - rounded, currency);
+          rounded = next;
+          return { ...segment, amount };
+        });
         return {
           sourceEntryId: entry.id,
           sourceRevision: entry.revision,
           startsAt: entry.startsAt,
           endsAt: entry.endsAt,
           durationSeconds: entry.durationSeconds,
-          amount,
+          amount: formatMinorUnits(rounded - beforeLine, currency),
+          rateBreakdown,
         };
       });
       const invoice = await db.invoice.create({
