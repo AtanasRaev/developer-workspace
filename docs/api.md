@@ -100,14 +100,14 @@ Each route requires a browser session and current Team membership. A Personal wo
 
 Each route starts with `/api/v1/workspaces/{id}/projects`. These rules apply to the Personal workspace. Only its owner can use these routes. The owner must have `OWNER` membership. Rate access has a separate check. Project list and detail responses contain no rate data.
 
-| Method  | Path after `projects` | Request                                                      | Result                                                                                                          |
-| ------- | --------------------- | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
-| `GET`   | None                  | Optional `archived`, `limit`, and `cursor` query parameters  | `200` with one page of projects, newest first. `archived=true` lists archived projects. The default is `false`. |
-| `POST`  | None                  | `name`, `creationKey`                                        | `201` with the new project. The creation key is a client-generated UUID.                                        |
-| `GET`   | `/{projectId}`        | None                                                         | `200` with the project.                                                                                         |
-| `PATCH` | `/{projectId}`        | `revision` and one of `name`, `archive: true`, or `clientId` | `200` with the project.                                                                                         |
-| `GET`   | `/{projectId}/rates`  | Optional `limit` and `cursor` query parameters               | `200` with rates in descending revision order. The first entry on the first page is the current rate.           |
-| `POST`  | `/{projectId}/rates`  | `revision`, `amount`, `currency`                             | `200` with the project. Read the rates to get the new history.                                                  |
+| Method  | Path after `projects` | Request                                                                | Result                                                                                                          |
+| ------- | --------------------- | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `GET`   | None                  | Optional `archived`, `limit`, and `cursor` query parameters            | `200` with one page of projects, newest first. `archived=true` lists archived projects. The default is `false`. |
+| `POST`  | None                  | `name`, `creationKey`                                                  | `201` with the new project. The creation key is a client-generated UUID.                                        |
+| `GET`   | `/{projectId}`        | None                                                                   | `200` with the project.                                                                                         |
+| `PATCH` | `/{projectId}`        | `revision` and one of `name`, `archive: true`, `clientId`, or `budget` | `200` with the project.                                                                                         |
+| `GET`   | `/{projectId}/rates`  | Optional `limit` and `cursor` query parameters                         | `200` with rates in descending revision order. The first entry on the first page is the current rate.           |
+| `POST`  | `/{projectId}/rates`  | `revision`, `amount`, `currency`                                       | `200` with the project. Read the rates to get the new history.                                                  |
 
 - A project has `id`, `name`, `archivedAt`, and `revision`. An active project has `archivedAt: null`. A name has 1 to 200 characters after the server removes leading and trailing spaces. Duplicate names are permitted.
 - A rate has `amount`, `currency`, `effectiveAt`, and `revision`. The request amount is a nonnegative decimal string with at most 15 digits before the decimal point and up to four digits after it. The response has four digits after the decimal point. See [the approved slice](projects-slice.md) for the supported currencies.
@@ -143,6 +143,14 @@ A client response has `id` and `name`. The server removes leading and trailing s
 Send `{ revision, clientId }` to the project PATCH route. Use an ID from the same workspace to assign a client. Use `null` to clear the assignment. A client or project ID outside the workspace gives `404 NOT_FOUND`. The project must be active and the revision must be current. A change increases the revision by one. Saving the current assignment keeps the revision.
 
 The project detail GET response includes `clientId` for the owner. Its value is `null` for an unassigned project. Member responses omit this field. Project responses omit client names. Project lists omit client data. The timesheet export uses its existing columns.
+
+## Project budgets (Implemented, v0.6 third slice)
+
+- On `GET /api/v1/workspaces/{id}/projects/{projectId}`, the current Personal or Team workspace owner receives `budget`. Its value is `null` or an object with `amount` and `currency`. Team member responses and all project lists omit `budget`.
+- Use the same path with PATCH and the permitted Origin. Send `{ "revision": 4, "budget": { "amount": "1250.50", "currency": "EUR" } }` to set or change a budget. Send `{ "revision": 4, "budget": null }` to clear it. Send the budget as a separate project edit. A PATCH without `budget` keeps the saved amount and currency. Read the project to get the saved budget after a successful PATCH.
+- Send a positive decimal string with at most 15 digits before the decimal point. Use the supported project currency codes in uppercase. JPY and KRW use whole amounts with a maximum of `999999999999999`. The other supported currencies use up to two decimal places with a maximum of `999999999999999.99`. GET returns the amount as a string with the number of decimal places for the currency. When you change the currency, send the amount in the selected currency.
+- The owner must have `OWNER` membership. A missing session gives `401 UNAUTHENTICATED`. A Team member's budget write gives `403 FORBIDDEN`. A workspace outside the user's membership gives `404 WORKSPACE_NOT_FOUND`. A project outside the authorized workspace gives `404 NOT_FOUND`.
+- Invalid budget fields give `400 VALIDATION_ERROR`. A stale revision or a budget write to an archived project gives `409 CONFLICT`. A budget change increases the project revision by one. Saving the current budget at the current revision keeps the revision. The owner can read a budget on an archived project.
 
 ## Task routes (Implemented, v0.1 second slice)
 

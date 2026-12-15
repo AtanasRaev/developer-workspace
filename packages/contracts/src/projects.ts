@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ClientId } from "./client-values";
 import {
+  projectCurrencyMinorUnitDigits,
   ProjectCurrency,
   ProjectId,
   ProjectName,
@@ -40,8 +41,28 @@ export const ProjectItem = z.object({
 });
 export type ProjectItem = z.infer<typeof ProjectItem>;
 
+const ProjectBudget = z
+  .strictObject({
+    amount: z
+      .string()
+      .regex(/^(?:0|[1-9][0-9]{0,14})(?:\.[0-9]{1,2})?$/)
+      .refine((amount) => /[1-9]/.test(amount), "The budget must be positive.")
+      .describe(
+        "A positive decimal string with at most 15 integer digits and the currency's minor unit precision.",
+      ),
+    currency: ProjectCurrency,
+  })
+  .refine(
+    ({ amount, currency }) => projectCurrencyMinorUnitDigits(currency) > 0 || !amount.includes("."),
+    {
+      path: ["amount"],
+      message: "Use a whole amount for this currency.",
+    },
+  );
+
 export const ProjectDetailItem = ProjectItem.extend({
   clientId: ClientId.nullable().optional().describe("Available to the workspace owner."),
+  budget: ProjectBudget.nullable().optional().describe("Available to the workspace owner."),
 });
 export type ProjectDetailItem = z.infer<typeof ProjectDetailItem>;
 
@@ -67,6 +88,7 @@ export type CreateProjectInput = z.infer<typeof CreateProjectInput>;
 export const UpdateProjectInput = z.union([
   z.strictObject({ revision: ProjectRevision, name: ProjectName }),
   z.strictObject({ revision: ProjectRevision, clientId: ClientId.nullable() }),
+  z.strictObject({ revision: ProjectRevision, budget: ProjectBudget.nullable() }),
   z.strictObject({
     revision: ProjectRevision,
     archive: z.boolean().describe("Use false to restore an archived Team project."),

@@ -14,6 +14,7 @@ import {
   OPTIONS as projectsOptions,
   POST as createProject,
 } from "@/app/api/v1/workspaces/[id]/projects/route";
+import { PATCH as transferOwnership } from "@/app/api/v1/workspaces/[id]/members/route";
 import { getDb } from "@/lib/db";
 import { apiRequest } from "../setup/api-request";
 import { BASE_URL } from "../setup/auth-request";
@@ -40,7 +41,13 @@ async function personalOwner(email = "owner@example.com") {
 
 type Owner = Awaited<ReturnType<typeof personalOwner>>;
 type Handler = Parameters<typeof apiRequest>[0];
-type Project = { id: string; name: string; revision: number; archivedAt: string | null };
+type Project = {
+  id: string;
+  name: string;
+  revision: number;
+  archivedAt: string | null;
+  budget?: { amount: string; currency: string } | null;
+};
 type Rate = { amount: string; currency: string; revision: number; effectiveAt: string };
 
 function projectsPath(workspaceId: string) {
@@ -87,7 +94,7 @@ function update(
   owner: Owner,
   projectId: string,
   revision: number,
-  patch: { name: string } | { archive: boolean },
+  patch: { name: string } | { archive: boolean } | { budget: unknown },
 ) {
   return projectRequest(patchProject, owner, {
     method: "PATCH",
@@ -187,7 +194,7 @@ describe("Personal projects and hourly rates", () => {
     });
     expect(
       await expectProject(await projectRequest(getProject, owner, { projectId: project.id }), 200),
-    ).toEqual({ ...archived, clientId: null });
+    ).toEqual({ ...archived, clientId: null, budget: null });
     expect((await readRates(owner, project.id)).data).toEqual(history);
 
     const activeList = await projectRequest(listProjects, owner);
@@ -691,5 +698,173 @@ describe("Team projects", () => {
     await expectError(await detail(teamGuest), 404, "WORKSPACE_NOT_FOUND");
     expect(await db.project.count()).toBe(2);
     expect(await db.projectRate.count()).toBe(1);
+  });
+});
+
+describe("project budgets", () => {
+  it.each(["PERSONAL", "TEAM"] as const)(
+    "sets, reads, changes, and clears a %s budget",
+    async (type) => {
+      const personal = await personalOwner();
+      const owner =
+        type === "PERSONAL"
+          ? personal
+          : {
+              ...personal,
+              workspaceId: await createTeamWorkspace(db, personal.userId),
+            };
+      const project = await expectProject(await create(owner), 201);
+      const detail = async () =>
+        expectProject(await projectRequest(getProject, owner, { projectId: project.id }), 200);
+      expect((await detail()).budget).toBeNull();
+
+      const budget = { amount: "999999999999999.99", currency: "EUR" };
+      expect(
+        await expectProject(await update(owner, project.id, 0, { budget }), 200),
+      ).toMatchObject({ revision: 1 });
+      expect((await detail()).budget).toEqual(budget);
+      expect(
+        await expectProject(await update(owner, project.id, 1, { budget }), 200),
+      ).toMatchObject({ revision: 1 });
+      expect(
+        await expectProject(await update(owner, project.id, 1, { name: "Renamed" }), 200),
+      ).toMatchObject({ revision: 2 });
+      expect(await expectProject(await rate(owner, project.id, 2, "50", "USD"), 200)).toMatchObject(
+        { revision: 3 },
+      );
+      expect((await detail()).budget).toEqual(budget);
+      await expectError(await update(owner, project.id, 1, { budget: null }), 409, "CONFLICT");
+
+      const changed = { amount: "80000", currency: "JPY" };
+      expect(
+        await expectProject(await update(owner, project.id, 3, { budget: changed }), 200),
+      ).toMatchObject({ revision: 4 });
+      expect((await detail()).budget).toEqual(changed);
+      if (type === "TEAM") {
+        await expectProject(await update(owner, project.id, 4, { archive: true }), 200);
+        expect((await detail()).budget).toEqual(changed);
+        await expectError(await update(owner, project.id, 5, { budget: null }), 409, "CONFLICT");
+        await expectProject(await update(owner, project.id, 5, { archive: false }), 200);
+      }
+      const revision = (await detail()).revision;
+      await expectProject(await update(owner, project.id, revision, { budget: null }), 200);
+      expect((await detail()).budget).toBeNull();
+      expect(
+        await db.project.findUnique({
+          where: { workspaceId_id: { workspaceId: owner.workspaceId, id: project.id } },
+          select: { budgetAmount: true, budgetCurrency: true },
+        }),
+      ).toEqual({ budgetAmount: null, budgetCurrency: null });
+      expect(
+        await expectProject(await update(owner, project.id, revision + 1, { budget: null }), 200),
+      ).toMatchObject({ revision: revision + 1 });
+    },
+  );
+
+  it("rejects amounts, currencies, and precision outside the contract", async () => {
+    const owner = await personalOwner();
+    const { id } = await expectProject(await create(owner), 201);
+    for (const budget of [
+      { amount: "", currency: "EUR" },
+      { amount: "0", currency: "EUR" },
+      { amount: "0.00", currency: "EUR" },
+      { amount: "-1", currency: "EUR" },
+      { amount: "1e2", currency: "EUR" },
+      { amount: 1, currency: "EUR" },
+      { amount: "1.001", currency: "EUR" },
+      { amount: "1.00", currency: "JPY" },
+      { amount: "1.01", currency: "KRW" },
+      { amount: "1000000000000000", currency: "EUR" },
+      { amount: "1", currency: "ZZZ" },
+      { amount: "1", currency: "eur" },
+      { amount: "1" },
+      { currency: "EUR" },
+      { amount: null, currency: null },
+    ]) {
+      await expectError(await update(owner, id, 0, { budget }), 400, "VALIDATION_ERROR");
+    }
+    expect(
+      await expectProject(await projectRequest(getProject, owner, { projectId: id }), 200),
+    ).toMatchObject({ revision: 0, budget: null });
+  });
+
+  it("omits budgets for members and rejects writes outside current ownership", async () => {
+    const personal = await personalOwner();
+    const other = await personalOwner("budget-member@example.com");
+    const workspaceId = await createTeamWorkspace(db, personal.userId);
+    const owner = { ...personal, workspaceId };
+    const member = { ...other, workspaceId };
+    const { id } = await expectProject(await create(owner), 201);
+    const budget = { amount: "25.5", currency: "USD" };
+    await expectProject(await update(owner, id, 0, { budget }), 200);
+    const detail = (user: Owner) => projectRequest(getProject, user, { projectId: id });
+
+    const anonymous = { ...owner, cookie: "" };
+    await expectError(await detail(anonymous), 401, "UNAUTHENTICATED");
+    await expectError(await update(anonymous, id, 1, { budget: null }), 401, "UNAUTHENTICATED");
+    await expectError(await detail(member), 404, "WORKSPACE_NOT_FOUND");
+    await expectError(await update(member, id, 1, { budget: null }), 404, "WORKSPACE_NOT_FOUND");
+    await expectError(await detail(other), 404, "NOT_FOUND");
+    await expectError(await update(other, id, 1, { budget: null }), 404, "NOT_FOUND");
+
+    const membership = await db.workspaceMember.create({
+      data: { workspaceId, userId: other.userId, role: "MEMBER" },
+    });
+    expect(await expectProject(await detail(member), 200)).not.toHaveProperty("budget");
+    const list = await projectRequest(listProjects, member);
+    expect(list.status).toBe(200);
+    const { data } = await list.json();
+    expect(data).toMatchObject([{ id }]);
+    expect(data[0]).not.toHaveProperty("budget");
+    await expectError(await update(member, id, 1, { budget: null }), 403, "FORBIDDEN");
+    expect(await expectProject(await detail(owner), 200)).toMatchObject({
+      revision: 1,
+      budget: { amount: "25.50", currency: "USD" },
+    });
+
+    const transfer = await apiRequest(transferOwnership, `/workspaces/${workspaceId}/members`, {
+      method: "PATCH",
+      params: { id: workspaceId },
+      cookie: owner.cookie,
+      headers: { origin: BASE_URL, "content-type": "application/json" },
+      body: JSON.stringify({
+        userId: other.userId,
+        membershipVersion: membership.membershipVersion,
+      }),
+    });
+    expect(transfer.status).toBe(200);
+    expect(await expectProject(await detail(owner), 200)).not.toHaveProperty("budget");
+    await expectError(await update(owner, id, 1, { budget: null }), 403, "FORBIDDEN");
+    expect(await expectProject(await detail(member), 200)).toMatchObject({
+      revision: 1,
+      budget: { amount: "25.50", currency: "USD" },
+    });
+    await expectProject(await update(member, id, 1, { budget: null }), 200);
+  });
+
+  it("rejects incomplete pairs, nonpositive amounts, and fractional whole-currency budgets in PostgreSQL", async () => {
+    const owner = await personalOwner();
+    const { id } = await expectProject(await create(owner), 201);
+    for (const [amount, currency, constraint] of [
+      ["10", null, "Project_budget_pair_check"],
+      [null, "EUR", "Project_budget_pair_check"],
+      ["0", "EUR", "Project_budget_amount_check"],
+      ["-1", "EUR", "Project_budget_amount_check"],
+      ["NaN", "EUR", "Project_budget_amount_check"],
+      ["1.01", "JPY", "Project_budget_minor_units_check"],
+    ] as const) {
+      await expect(db.$executeRaw`
+        UPDATE "Project"
+        SET "budgetAmount" = ${amount}::numeric, "budgetCurrency" = ${currency}::"ProjectCurrency"
+        WHERE "workspaceId" = ${owner.workspaceId}::uuid AND id = ${id}::uuid
+      `).rejects.toMatchObject({
+        code: "P2010",
+        meta: {
+          driverAdapterError: {
+            cause: { code: "23514", message: expect.stringContaining(constraint) },
+          },
+        },
+      });
+    }
   });
 });

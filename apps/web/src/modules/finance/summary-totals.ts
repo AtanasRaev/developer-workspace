@@ -1,36 +1,12 @@
 import type { EarningsTotal } from "@devws/contracts";
-import type { ProjectCurrency } from "@devws/contracts/project-values";
-
-// ISO 4217 List One (SIX), for the currencies in ProjectCurrency.
-const minorUnitDigits: Record<ProjectCurrency, 0 | 2> = {
-  AUD: 2,
-  BRL: 2,
-  CAD: 2,
-  CHF: 2,
-  CNY: 2,
-  CZK: 2,
-  DKK: 2,
-  EUR: 2,
-  GBP: 2,
-  HKD: 2,
-  INR: 2,
-  JPY: 0,
-  KRW: 0,
-  MXN: 2,
-  NOK: 2,
-  NZD: 2,
-  PLN: 2,
-  RON: 2,
-  SEK: 2,
-  SGD: 2,
-  TRY: 2,
-  USD: 2,
-  ZAR: 2,
-};
+import {
+  projectCurrencyMinorUnitDigits,
+  type ProjectCurrency,
+} from "@devws/contracts/project-values";
 
 /** Rate units are ten-thousandths of one currency unit per hour. */
 export function roundEarnings(rateUnitsSeconds: string, currency: ProjectCurrency): string {
-  const digits = minorUnitDigits[currency];
+  const digits = projectCurrencyMinorUnitDigits(currency);
   const divisor = 3_600n * 10n ** BigInt(4 - digits);
   const minorUnits = (BigInt(rateUnitsSeconds) + divisor / 2n) / divisor;
   const amount = minorUnits.toString().padStart(digits + 1, "0");

@@ -16,7 +16,7 @@ import { Label } from "@/components/ui/label";
 import { labelClients, NO_CLIENT_LABEL } from "../clients/client-labels";
 import { MutationFeedback, SAVE_NO_SCRIPT, useResourceMutation } from "../resource-mutation";
 
-type Edit = "name" | "client" | "rate" | "archive";
+type Edit = "name" | "client" | "rate" | "budget" | "archive";
 
 export function EditProjectForms({
   pagePath,
@@ -96,6 +96,25 @@ export function EditProjectForms({
       conflictMessage,
       afterSave,
     );
+  }
+
+  function saveBudget(
+    budget: { amount: FormDataEntryValue | null; currency: FormDataEntryValue | null } | null,
+  ) {
+    if (disabled) return;
+    setEdit("budget");
+    setUnchanged(false);
+    void submit("PATCH", apiPath, { revision, budget }, conflictMessage, afterSave, (status) =>
+      status === 400
+        ? "Enter a positive budget amount with the correct number of decimal places."
+        : undefined,
+    );
+  }
+
+  function setBudget(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    saveBudget({ amount: data.get("amount"), currency: data.get("currency") });
   }
 
   function archiveProject(event: FormEvent<HTMLFormElement>) {
@@ -233,6 +252,67 @@ export function EditProjectForms({
         <Button type="submit" disabled={disabled} className="w-fit">
           {pending && edit === "rate" ? "Saving…" : "Save rate"}
         </Button>
+      </form>
+      <form
+        method="post"
+        action={pagePath}
+        onSubmit={setBudget}
+        aria-busy={pending && edit === "budget"}
+        className="grid gap-3 rounded-lg border border-border p-4"
+      >
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-2">
+            <Label htmlFor="project-budget-amount">Budget amount</Label>
+            <Input
+              id="project-budget-amount"
+              name="amount"
+              defaultValue={project.budget?.amount ?? ""}
+              placeholder="No budget set"
+              inputMode="decimal"
+              required
+              autoComplete="off"
+              aria-describedby="project-budget-hint"
+              aria-invalid={(issue?.kind === "invalid" && edit === "budget") || undefined}
+              disabled={disabled}
+            />
+            <p id="project-budget-hint" className="text-sm text-muted-foreground">
+              Use up to two decimal places. For JPY and KRW, use a whole amount.
+            </p>
+          </div>
+          <div className="grid content-start gap-2">
+            <Label htmlFor="project-budget-currency">Budget currency</Label>
+            <select
+              id="project-budget-currency"
+              name="currency"
+              defaultValue={project.budget?.currency ?? preferredCurrency ?? ""}
+              required
+              disabled={disabled}
+              className="h-9 w-full min-w-0 rounded-lg border border-input bg-background px-3 text-base outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring disabled:opacity-50 md:text-sm"
+            >
+              <option value="">Select a currency</option>
+              {SUPPORTED_PROJECT_CURRENCIES.map((currency) => (
+                <option key={currency} value={currency}>
+                  {currency}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button type="submit" disabled={disabled}>
+            {pending && edit === "budget" ? "Saving…" : "Save budget"}
+          </Button>
+          {project.budget ? (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={disabled}
+              onClick={() => saveBudget(null)}
+            >
+              Clear budget
+            </Button>
+          ) : null}
+        </div>
       </form>
       <form
         method="post"

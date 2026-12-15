@@ -77,6 +77,15 @@ test("an owner invites, revokes and removes, and only the verified recipient can
         })
       ).status(),
     ).toBe(200);
+    const budgetAmount = "987654321.23";
+    expect(
+      (
+        await page.request.patch(projectApi, {
+          headers: { origin: baseURL! },
+          data: { revision: 1, budget: { amount: budgetAmount, currency: "USD" } },
+        })
+      ).status(),
+    ).toBe(200);
     await seedTeamTask(detailPath.split("/").at(-1)!);
     await page.goto("/app");
     await ownerTeam.getByRole("link", { name: "Team members" }).press("Enter");
@@ -127,12 +136,16 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     const ownerBody = await ownerDetail.text();
     expect(ownerBody).toContain(clientName);
     expect(ownerBody).toContain(client.id);
+    expect(ownerBody).toContain(budgetAmount);
+    await expect(guest.getByLabel("Budget amount")).toHaveCount(0);
+    await expect(guest.getByRole("button", { name: "Save budget" })).toHaveCount(0);
     for (const path of [listPath, detailPath]) {
       const response = await guest.request.get(path);
       expect(response.status()).toBe(200);
       const body = await response.text();
       expect(body).not.toContain(clientName);
       expect(body).not.toContain(client.id);
+      expect(body).not.toContain(budgetAmount);
     }
     expect((await guest.request.get(clientApi)).status()).toBe(403);
     await expect(guest.getByRole("heading", { name: "Rate history" })).toHaveCount(0);

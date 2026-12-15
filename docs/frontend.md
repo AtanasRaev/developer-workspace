@@ -109,6 +109,13 @@ On the workspace card, open **Time overview** for a Personal workspace or **Time
 - To assign a client, open an active project. Select a name in **Client**. Select **Save client**. To clear the assignment, select **No client** and save.
 - Only the workspace owner can open the client directory or see the assignment controls. Team members can continue to open the project.
 
+## Project budgets (Implemented, v0.6 third slice)
+
+- Open an active project in a Personal or Team workspace that you own. Enter a positive **Budget amount**. Select a **Budget currency**. Select **Save budget**.
+- Use up to two decimal places. For JPY and KRW, use a whole amount. When you change the currency, enter the amount in that currency.
+- To remove a saved budget, select **Clear budget**. New and existing projects start with no budget.
+- Only the current workspace owner can see the budget and its controls. An archived project shows the saved budget to the owner in a read-only view. Refer to the [project budget API](api.md#project-budgets-implemented-v06-third-slice).
+
 ## Monthly Personal workspace dashboard (Implemented, v0.1 seventh slice)
 
 - **This month** shows recorded time, billable time, billable time without a rate, and estimated earnings for the current month in the owner's time zone. If the time zone is unavailable, the dashboard shows a message and uses UTC.

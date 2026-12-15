@@ -179,6 +179,14 @@ Run these commands from the repository root with `pnpm --filter @devws/web <comm
 - The foreign key from `Project(workspaceId, clientId)` to `Client(workspaceId, id)` permits a null client ID. It rejects a reference to a client in a different workspace. Both column pairs have indexes.
 - If `devws_app_runtime` exists, the migration grants it SELECT and INSERT on `Client` and UPDATE on `name` and `updatedAt`. The role setup script grants the same access when it makes a new role.
 
+### Project budgets (Implemented, v0.6 third slice)
+
+Migration `20261215130000_project_budgets` adds nullable `budgetAmount` and `budgetCurrency` columns to `Project`. Existing rows keep their data and start with both columns set to null. The previous app can continue to read and write projects.
+
+`budgetAmount` uses `DECIMAL(17, 2)`. `budgetCurrency` uses the existing `ProjectCurrency` enum. Check constraints require both values or two nulls. A saved amount must be positive and cannot be NaN. JPY and KRW require whole amounts. The API checks precision before the database write.
+
+The migration adds no tables and changes no grants. The runtime uses its existing access to `Project`. The application checks current workspace ownership before it reads or writes a budget.
+
 ### Make a migration without a database (Implemented, v0.0.3)
 
 This method does not need a database connection. v0.0.3 used it for `20261130200000_auth`. Do these steps in `apps/web`:
