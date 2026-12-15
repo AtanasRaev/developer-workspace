@@ -75,3 +75,41 @@ export const InvoicePicker = z.object({
   entries: z.array(InvoicePickerItem),
   nextAfter: z.uuid().nullable(),
 });
+
+export const RecordInvoicePaymentInput = z.strictObject({
+  requestId: z.uuid(),
+  amount: z.string().regex(/^(?:0|[1-9][0-9]{0,27})(?:\.[0-9]{1,2})?$/),
+  paymentDate: z.iso.date().refine((date) => !date.startsWith("0000-")),
+});
+export type RecordInvoicePaymentInput = z.infer<typeof RecordInvoicePaymentInput>;
+
+export const InvoicePaymentIdParams = InvoiceIdParams.extend({ paymentId: z.uuid() });
+export const ReverseInvoicePaymentInput = z.strictObject({ action: z.literal("reverse") });
+
+const paymentRecord = z.object({
+  id: z.uuid(),
+  amount,
+  recordedAt: z.iso.datetime(),
+});
+
+export const InvoicePaymentItem = paymentRecord.extend({
+  kind: z.literal("payment"),
+  paymentDate: z.iso.date(),
+});
+
+export const InvoicePaymentReversalItem = paymentRecord.extend({
+  kind: z.literal("reversal"),
+  paymentId: z.uuid(),
+});
+
+export const InvoicePaymentSummary = z.object({
+  netPaid: amount,
+  outstanding: amount,
+  status: z.enum(["unpaid", "partially_paid", "paid"]),
+  history: z.array(z.discriminatedUnion("kind", [InvoicePaymentItem, InvoicePaymentReversalItem])),
+});
+export type InvoicePaymentSummary = z.infer<typeof InvoicePaymentSummary>;
+
+export const InvoiceDetailItem = InvoiceItem.extend({
+  payments: InvoicePaymentSummary.nullable(),
+});

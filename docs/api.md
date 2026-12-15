@@ -522,3 +522,18 @@ An entry must belong to the requested project in the authorized workspace. It mu
 Each saved line includes a `rateBreakdown` array in work time order. Each segment has an `hourlyRate` string with four decimal places, integer `billableSeconds`, and an `amount` string in the invoice currency. The segment amounts add to the line amount. A correction or deletion of the source entry cannot change the saved rate breakdown.
 
 An invoice number is a decimal string. Its value is null on a draft. See [Invoice records](database.md#invoice-records-implemented-v06-fourth-slice) for rounding, claims, and numbering.
+
+## Manual invoice payments (Implemented, v0.6 fifth slice)
+
+The invoice detail response has a `payments` field. It is null for a draft. For a finalized invoice, it contains `netPaid`, `outstanding`, `status`, and `history`. The possible status values are `unpaid`, `partially_paid`, and `paid`. Each history record has a recording time in UTC. A payment includes its payment date. A reversal includes the original payment ID. The amount on each record is positive. Subtract reversals when you calculate the net amount paid.
+
+Use a browser session as the current workspace owner with the Owner role. This rule applies to the invoice detail and both payment writes. Writes require the permitted Origin. These paths follow `/api/v1/workspaces/{id}/projects/{projectId}/invoices/{invoiceId}`.
+
+| Method and path                       | Request body                         | Result                         |
+| ------------------------------------- | ------------------------------------ | ------------------------------ |
+| `POST /payments`                      | `{ requestId, amount, paymentDate }` | `201` with the saved payment.  |
+| `POST /payments/{paymentId}/reversal` | `{ action: "reverse" }`              | `200` with the saved reversal. |
+
+Send the amount as a positive decimal string with the precision of the saved invoice currency. Send the payment date as a valid calendar date in `YYYY-MM-DD` format. A draft or a payment greater than the outstanding balance gives `409 CONFLICT`.
+
+Use a new UUID for the `requestId` of a new payment on the invoice. The database supplies the record IDs for payments and reversals. If the result is unknown, repeat the request with the same request ID, amount, and date. The server returns the original payment, also after a reversal. If you reuse a request ID for a different amount or date on the same invoice, the server gives `409 CONFLICT`. A reversal retry returns the saved reversal. A payment outside the requested invoice or a reversal ID in place of a payment ID gives `404 NOT_FOUND`.

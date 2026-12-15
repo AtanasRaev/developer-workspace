@@ -203,3 +203,9 @@ Open **Projects** on the Team card. On **Active projects**, each project shows i
 6. Select **Finalize invoice** and confirm to assign an invoice number. Select **Discard draft** and confirm to remove a draft and release its entries.
 
 The picker includes eligible time in active and archived projects. It shows saved billable time only when all seconds have saved rates in one currency and the source has no invoice claim. The saved invoice shows its original client, project, UTC work intervals, durations, hourly rates, amounts, and currency. If a line has more than one rate segment, it shows the duration and amount for each segment. See [Invoice records](database.md#invoice-records-implemented-v06-fourth-slice).
+
+## Manual invoice payments (Implemented, v0.6 fifth slice)
+
+Open a finalized invoice as its workspace owner. **Payments** shows the net amount paid, the outstanding balance, the payment status, and the history. Enter an amount in the invoice currency and select **Record payment**. The payment date starts with the current UTC date. You can change it before you save. A paid invoice has no payment form.
+
+To correct a payment, select **Reverse payment**, then **Confirm reversal**. The history keeps the original payment and the full reversal with their recording times. Enter a replacement payment if necessary. The print view shows the saved invoice.

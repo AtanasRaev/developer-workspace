@@ -515,6 +515,7 @@ model Invoice {
   workspace Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   project   Project       @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: NoAction, onUpdate: NoAction, map: "Invoice_project_fkey")
   lines     InvoiceLine[]
+  payments  InvoicePayment[]
 
   @@unique([workspaceId, id])
   @@unique([workspaceId, number])
@@ -537,6 +538,41 @@ model InvoiceLine {
 
   @@id([workspaceId, sourceEntryId])
   @@index([workspaceId, invoiceId])
+}
+
+/// One manual payment in the saved invoice currency.
+model InvoicePayment {
+  id          String   @id @default(dbgenerated()) @db.Uuid
+  workspaceId String   @db.Uuid
+  invoiceId   String   @db.Uuid
+  requestId   String   @db.Uuid
+  amount      Decimal  @db.Decimal
+  paymentDate DateTime @db.Date
+  recordedAt  DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(3)
+
+  invoice  Invoice                 @relation(fields: [workspaceId, invoiceId], references: [workspaceId, id], onDelete: Restrict, onUpdate: NoAction)
+  reversal InvoicePaymentReversal?
+
+  @@unique([workspaceId, invoiceId, id], map: "InvoicePayment_scoped_id_key")
+  @@unique([workspaceId, invoiceId, requestId], map: "InvoicePayment_request_key")
+}
+
+/// One full reversal. The original payment supplies the amount.
+model InvoicePaymentReversal {
+  id          String   @id @default(dbgenerated()) @db.Uuid
+  workspaceId String   @db.Uuid
+  invoiceId   String   @db.Uuid
+  paymentId   String   @db.Uuid
+  recordedAt  DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(3)
+
+  payment InvoicePayment @relation(fields: [workspaceId, invoiceId, paymentId], references: [workspaceId, invoiceId, id], onDelete: Restrict, onUpdate: NoAction, map: "InvoicePaymentReversal_payment_fkey")
+
+  @@unique([workspaceId, invoiceId, paymentId], map: "InvoicePaymentReversal_payment_key")
+}
+
+/// The database reserves IDs for payments and reversals in one table.
+model InvoicePaymentRecordId {
+  id String @id @db.Uuid
 }
 
 /// One timer state per Personal workspace. Keep its revision when the timer is idle.

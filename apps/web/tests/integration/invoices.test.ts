@@ -1,11 +1,21 @@
 import { randomUUID } from "node:crypto";
-import { InvoiceItem, InvoicePicker, TimeEntryItem } from "@devws/contracts";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  InvoiceDetailItem,
+  InvoiceItem,
+  InvoicePaymentItem,
+  InvoicePaymentReversalItem,
+  InvoicePicker,
+  TimeEntryItem,
+} from "@devws/contracts";
+import { Client } from "pg";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   DELETE,
   GET,
   PATCH,
 } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/invoices/[invoiceId]/route";
+import { POST as postPayment } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/invoices/[invoiceId]/payments/route";
+import { POST as postReversal } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/invoices/[invoiceId]/payments/[paymentId]/reversal/route";
 import { GET as picker } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/invoices/eligible-entries/route";
 import {
   GET as list,
@@ -14,7 +24,8 @@ import {
 import { PATCH as correctEntry } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/time-entries/[entryId]/route";
 import { POST as createEntry } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/time-entries/route";
 import type { ProjectCurrency } from "@/generated/prisma/client";
-import { getDb } from "@/lib/db";
+import { getDb, poolConfig } from "@/lib/db";
+import { assertConnectedToTestDatabase } from "../../prisma/db-target-guard";
 import { apiRequest } from "../setup/api-request";
 import { BASE_URL } from "../setup/auth-request";
 import { resetTestDatabase } from "../setup/reset-db";
@@ -65,9 +76,15 @@ function request(
   project: Project,
   handler: Handler,
   method = "GET",
-  options: { invoiceId?: string; body?: object; suffix?: string; cookie?: string } = {},
+  options: {
+    invoiceId?: string;
+    body?: object;
+    suffix?: string;
+    cookie?: string;
+    paymentId?: string;
+  } = {},
 ) {
-  const { invoiceId, body, suffix = "", cookie = project.cookie } = options;
+  const { invoiceId, body, suffix = "", cookie = project.cookie, paymentId } = options;
   return apiRequest(
     handler,
     `/workspaces/${project.workspaceId}/projects/${project.projectId}/invoices${invoiceId ? `/${invoiceId}` : ""}${suffix}`,
@@ -78,6 +95,7 @@ function request(
         id: project.workspaceId,
         projectId: project.projectId,
         ...(invoiceId ? { invoiceId } : {}),
+        ...(paymentId ? { paymentId } : {}),
       },
       headers,
       body: body && JSON.stringify(body),
@@ -214,15 +232,17 @@ describe("Invoice preparation", () => {
       ),
       200,
     );
-    expect(await data(await request(project, GET, "GET", { invoiceId: invoice.id }), 200)).toEqual(
-      invoice,
-    );
+    expect(await data(await request(project, GET, "GET", { invoiceId: invoice.id }), 200)).toEqual({
+      ...invoice,
+      payments: null,
+    });
     const finalized = InvoiceItem.parse(await data(await finalize(project, invoice.id), 200));
     expect(finalized).toEqual({ ...invoice, number: "1", finalizedAt: expect.any(String) });
     await db.timeEntry.deleteMany({ where: { id: { in: [first.id, second.id, third.id] } } });
-    expect(await data(await request(project, GET, "GET", { invoiceId: invoice.id }), 200)).toEqual(
-      finalized,
-    );
+    expect(await data(await request(project, GET, "GET", { invoiceId: invoice.id }), 200)).toEqual({
+      ...finalized,
+      payments: { netPaid: "0.00", outstanding: finalized.total, status: "unpaid", history: [] },
+    });
     expect(await db.invoiceLine.count({ where: { workspaceId, invoiceId: invoice.id } })).toBe(3);
     expect((await discard(project, invoice.id)).status).toBe(409);
     await db.workspace.delete({ where: { id: workspaceId } });
@@ -523,8 +543,681 @@ describe("Invoice preparation", () => {
         }
       }
     }
-    expect(await data(await request(project, GET, "GET", { invoiceId: invoice.id }), 200)).toEqual(
-      invoice,
+    expect(await data(await request(project, GET, "GET", { invoiceId: invoice.id }), 200)).toEqual({
+      ...invoice,
+      payments: null,
+    });
+  });
+});
+
+describe("Manual invoice payments", () => {
+  function paymentInput(amount: string, paymentDate = "2024-02-29") {
+    return { requestId: randomUUID(), amount, paymentDate };
+  }
+
+  function record(project: Project, invoiceId: string, body: object, cookie = project.cookie) {
+    return request(project, postPayment, "POST", { invoiceId, suffix: "/payments", body, cookie });
+  }
+
+  function reverse(
+    project: Project,
+    invoiceId: string,
+    paymentId: string,
+    cookie = project.cookie,
+  ) {
+    return request(project, postReversal, "POST", {
+      invoiceId,
+      paymentId,
+      suffix: `/payments/${paymentId}/reversal`,
+      body: { action: "reverse" },
+      cookie,
+    });
+  }
+
+  async function detail(project: Project, invoiceId: string) {
+    return InvoiceDetailItem.parse(
+      await data(await request(project, GET, "GET", { invoiceId }), 200),
     );
+  }
+
+  async function makeInvoice(project: Project, second = 0, finalized = true) {
+    const source = await entry(project, second, second + 3);
+    const invoice = await draft(project, [source.id]);
+    if (finalized) await data(await finalize(project, invoice.id), 200);
+    return invoice.id;
+  }
+
+  describe("database payment guards", () => {
+    let runtime: Client;
+    let peer: Client;
+    let createdRuntime = false;
+
+    async function connectRuntime() {
+      const connection = new Client(poolConfig(process.env.TEST_DATABASE_URL!));
+      await connection.connect();
+      try {
+        const { rows } = await connection.query<{ name: string }>(
+          "SELECT current_database() AS name",
+        );
+        assertConnectedToTestDatabase(rows[0]!.name);
+        await connection.query("SET ROLE devws_app_runtime; SET statement_timeout = '8s'");
+        return connection;
+      } catch (error) {
+        await connection.end();
+        throw error;
+      }
+    }
+
+    beforeAll(async () => {
+      const [database] = await db.$queryRaw<{ name: string; missingRole: boolean }[]>`
+        SELECT current_database() AS name, to_regrole('devws_app_runtime') IS NULL AS "missingRole"
+      `;
+      assertConnectedToTestDatabase(database!.name);
+      if (database!.missingRole) {
+        // CI applies the migrations before it creates the runtime role.
+        await db.$executeRaw`CREATE ROLE devws_app_runtime`;
+        createdRuntime = true;
+        await db.$executeRaw`GRANT SELECT, DELETE ON "Invoice" TO devws_app_runtime`;
+        await db.$executeRaw`GRANT UPDATE ("finalizedAt") ON "Invoice" TO devws_app_runtime`;
+        await db.$executeRaw`GRANT SELECT ON "Workspace" TO devws_app_runtime`;
+        await db.$executeRaw`
+          GRANT SELECT, INSERT ON "InvoicePayment", "InvoicePaymentReversal" TO devws_app_runtime
+        `;
+      }
+      runtime = await connectRuntime();
+      peer = await connectRuntime();
+    });
+
+    afterAll(async () => {
+      await Promise.all([peer?.end(), runtime?.end()]);
+      if (createdRuntime) {
+        await db.$executeRaw`DROP OWNED BY devws_app_runtime`;
+        await db.$executeRaw`DROP ROLE devws_app_runtime`;
+      }
+    });
+
+    async function insertPayment(
+      connection: Client,
+      project: Project,
+      invoiceId: string,
+      amount: string,
+      { id = randomUUID(), requestId = randomUUID() }: { id?: string; requestId?: string } = {},
+    ) {
+      const { rows } = await connection.query<{ id: string }>(
+        `INSERT INTO "InvoicePayment" (id, "workspaceId", "invoiceId", "requestId", amount, "paymentDate")
+         VALUES ($1, $2, $3, $4, $5, DATE '2024-02-29') RETURNING id`,
+        [id, project.workspaceId, invoiceId, requestId, amount],
+      );
+      return rows[0]!.id;
+    }
+
+    async function insertReversal(
+      connection: Client,
+      project: Project,
+      invoiceId: string,
+      paymentId: string,
+      id: string = randomUUID(),
+    ) {
+      const { rows } = await connection.query<{ id: string }>(
+        `INSERT INTO "InvoicePaymentReversal" (id, "workspaceId", "invoiceId", "paymentId")
+         VALUES ($1, $2, $3, $4) RETURNING id`,
+        [id, project.workspaceId, invoiceId, paymentId],
+      );
+      return rows[0]!.id;
+    }
+
+    async function waitForPeer() {
+      const {
+        rows: [holder],
+      } = await runtime.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+      await expect
+        .poll(
+          async () => {
+            const [blocked] = await db.$queryRaw<{ waiting: boolean }[]>`
+          SELECT EXISTS (
+            SELECT 1 FROM pg_stat_activity WHERE ${holder!.pid}::integer = ANY(pg_blocking_pids(pid))
+          ) AS waiting
+        `;
+            return blocked?.waiting;
+          },
+          { interval: 25, timeout: 5_000 },
+        )
+        .toBe(true);
+    }
+
+    it("gives the runtime only SELECT and INSERT on payments and reversals", async () => {
+      const { rows } = await runtime.query(
+        `SELECT name, array_agg(privilege ORDER BY privilege)
+                 FILTER (WHERE has_table_privilege(name, privilege)) AS privileges
+         FROM unnest(ARRAY['"InvoicePayment"', '"InvoicePaymentReversal"', '"InvoicePaymentRecordId"']) AS name
+         CROSS JOIN unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER', 'MAINTAIN']) AS privilege
+         GROUP BY name ORDER BY name`,
+      );
+      expect(rows).toEqual([
+        { name: '"InvoicePayment"', privileges: ["INSERT", "SELECT"] },
+        { name: '"InvoicePaymentRecordId"', privileges: null },
+        { name: '"InvoicePaymentReversal"', privileges: ["INSERT", "SELECT"] },
+      ]);
+      const { rows: guards } = await runtime.query(
+        `SELECT name, has_function_privilege(name, 'EXECUTE') AS "canExecute"
+         FROM unnest(ARRAY['assign_invoice_payment_record_id()', 'guard_invoice_payment()']) AS name
+         ORDER BY name`,
+      );
+      expect(guards).toEqual([
+        { name: "assign_invoice_payment_record_id()", canExecute: false },
+        { name: "guard_invoice_payment()", canExecute: false },
+      ]);
+    });
+
+    it("rejects a draft payment and preserves payments when invoice deletion fails", async () => {
+      const { project } = await setup();
+      await rate(project, 1, 0, "1200.0000", "JPY");
+      const id = await makeInvoice(project, 0, false);
+      await expect(insertPayment(runtime, project, id, "1")).rejects.toMatchObject({
+        code: "23514",
+        constraint: "InvoicePayment_finalized_invoice_guard",
+      });
+
+      await data(await finalize(project, id), 200);
+      const paymentId = await insertPayment(runtime, project, id, "1");
+      expect((await discard(project, id)).status).toBe(409);
+      await expect(
+        runtime.query('DELETE FROM "Invoice" WHERE "workspaceId" = $1 AND id = $2', [
+          project.workspaceId,
+          id,
+        ]),
+      ).rejects.toMatchObject({ code: "23514", constraint: "Invoice_state_guard" });
+      // The invoice state guard permits administrative workspace deletion. The payment FK blocks it.
+      await expect(
+        db.$executeRaw`DELETE FROM "Workspace" WHERE id = ${project.workspaceId}::uuid`,
+      ).rejects.toThrow("InvoicePayment_workspaceId_invoiceId_fkey");
+      expect((await detail(project, id)).payments?.history).toMatchObject([{ id: paymentId }]);
+    });
+
+    it.each([
+      { currency: "EUR", bad: ["0.009", "1.000"], good: "1.00" },
+      { currency: "JPY", bad: ["0.01", "1.0"], good: "1" },
+    ] as const)(
+      "rejects excess $currency scale and reads and reverses a valid payment",
+      async ({ currency, bad, good }) => {
+        const { project } = await setup();
+        await rate(project, 1, 0, "2400.0000", currency);
+        const id = await makeInvoice(project);
+        for (const amount of bad) {
+          await expect(insertPayment(runtime, project, id, amount)).rejects.toMatchObject({
+            code: "23514",
+            constraint: "InvoicePayment_scale_guard",
+          });
+        }
+        const paymentId = await insertPayment(runtime, project, id, good);
+        expect((await detail(project, id)).payments?.history).toMatchObject([
+          { id: paymentId, amount: good },
+        ]);
+        await data(await reverse(project, id, paymentId), 200);
+        expect((await detail(project, id)).payments?.history).toHaveLength(2);
+      },
+    );
+
+    it("rejects a statement that inserts and reverses an overpayment", async () => {
+      const { project } = await setup();
+      await rate(project, 1, 0, "360.0000", "EUR");
+      const id = await makeInvoice(project);
+      const paid = await insertPayment(runtime, project, id, "0.30");
+
+      await expect(
+        runtime.query(
+          `WITH payment AS (
+             INSERT INTO "InvoicePayment" (id, "workspaceId", "invoiceId", "requestId", amount, "paymentDate")
+             VALUES ($1, $2, $3, $4, 1000.00, DATE '2024-02-29')
+             RETURNING id, "workspaceId", "invoiceId"
+           )
+           INSERT INTO "InvoicePaymentReversal" (id, "workspaceId", "invoiceId", "paymentId")
+           SELECT $5, "workspaceId", "invoiceId", id FROM payment`,
+          [randomUUID(), project.workspaceId, id, randomUUID(), randomUUID()],
+        ),
+      ).rejects.toMatchObject({ code: "23514", constraint: "InvoicePayment_balance_guard" });
+      expect((await detail(project, id)).payments).toMatchObject({
+        netPaid: "0.30",
+        history: [{ id: paid }],
+      });
+    });
+
+    it("checks each payment in a multi-row insert and rolls back the full statement", async () => {
+      const { project } = await setup();
+      await rate(project, 1, 0, "360.0000", "EUR");
+      const id = await makeInvoice(project);
+      const insert = (lastAmount: string) =>
+        runtime.query(
+          `INSERT INTO "InvoicePayment" (id, "workspaceId", "invoiceId", "requestId", amount, "paymentDate")
+           VALUES ($1, $2, $3, $4, 0.20, DATE '2024-02-29'),
+                  ($5, $2, $3, $6, $7, DATE '2024-02-29')`,
+          [
+            randomUUID(),
+            project.workspaceId,
+            id,
+            randomUUID(),
+            randomUUID(),
+            randomUUID(),
+            lastAmount,
+          ],
+        );
+
+      await expect(insert("0.20")).rejects.toMatchObject({
+        code: "23514",
+        constraint: "InvoicePayment_balance_guard",
+      });
+      expect((await detail(project, id)).payments?.history).toEqual([]);
+      await insert("0.10");
+      const payments = (await detail(project, id)).payments;
+      expect(payments?.netPaid).toBe("0.30");
+      expect(payments?.history).toHaveLength(2);
+    });
+
+    it.each(["infinity", "10000-01-01"])(
+      "replaces an explicit recording time of %s on payments and reversals",
+      async (timestamp) => {
+        const { project } = await setup();
+        await rate(project, 1, 0, "360.0000", "EUR");
+        const id = await makeInvoice(project);
+        const payment = await runtime.query<{ id: string; usesStatementTime: boolean }>(
+          `INSERT INTO "InvoicePayment" (id, "workspaceId", "invoiceId", "requestId", amount, "paymentDate", "recordedAt")
+           VALUES ($1, $2, $3, $4, 0.30, DATE '2024-02-29', $5)
+           RETURNING id, ("recordedAt" = statement_timestamp()::timestamptz(3)) AS "usesStatementTime"`,
+          [randomUUID(), project.workspaceId, id, randomUUID(), timestamp],
+        );
+        const { id: paymentId } = payment.rows[0]!;
+        expect((await detail(project, id)).payments?.history).toMatchObject([{ id: paymentId }]);
+        expect(payment.rows).toEqual([{ id: paymentId, usesStatementTime: true }]);
+
+        const reversal = await runtime.query<{ id: string; usesStatementTime: boolean }>(
+          `INSERT INTO "InvoicePaymentReversal" (id, "workspaceId", "invoiceId", "paymentId", "recordedAt")
+           VALUES ($1, $2, $3, $4, $5)
+           RETURNING id, ("recordedAt" = statement_timestamp()::timestamptz(3)) AS "usesStatementTime"`,
+          [randomUUID(), project.workspaceId, id, paymentId, timestamp],
+        );
+        const { id: reversalId } = reversal.rows[0]!;
+        expect((await detail(project, id)).payments).toMatchObject({
+          netPaid: "0.00",
+          history: [{ id: paymentId }, { id: reversalId, paymentId }],
+        });
+        expect(reversal.rows).toEqual([{ id: reversalId, usesStatementTime: true }]);
+        expect(await data(await reverse(project, id, paymentId), 200)).toMatchObject({
+          id: reversalId,
+        });
+      },
+    );
+
+    it("replaces supplied record IDs and checks the request UUID", async () => {
+      const { project } = await setup();
+      await rate(project, 1, 0, "360.0000", "EUR");
+      const id = await makeInvoice(project);
+      const invalidIds = [
+        "11111111-1111-1111-1111-111111111111",
+        "11111111-1111-9111-8111-111111111111",
+      ];
+      for (const invalidId of invalidIds) {
+        await expect(
+          insertPayment(runtime, project, id, "0.10", { requestId: invalidId }),
+        ).rejects.toMatchObject({
+          code: "23514",
+          constraint: "InvoicePayment_requestId_check",
+        });
+        const paymentId = await insertPayment(runtime, project, id, "0.10", { id: invalidId });
+        const reversalId = await insertReversal(runtime, project, id, paymentId, invalidId);
+        expect(paymentId).not.toBe(invalidId);
+        expect(reversalId).not.toBe(invalidId);
+        expect(await data(await reverse(project, id, paymentId), 200)).toMatchObject({
+          id: reversalId,
+        });
+      }
+    });
+
+    it("accepts the API request UUID forms and returns the saved IDs on retry", async () => {
+      const { project } = await setup();
+      await rate(project, 1, 0, "360.0000", "EUR");
+      const id = await makeInvoice(project);
+      const requestIds = [
+        "00000000-0000-0000-0000-000000000000",
+        "ffffffff-ffff-ffff-ffff-ffffffffffff",
+        "11111111-1111-8111-b111-111111111111",
+      ];
+      for (const requestId of requestIds) {
+        const paymentId = await insertPayment(runtime, project, id, "0.10", { requestId });
+        const reversalId = await insertReversal(runtime, project, id, paymentId);
+        expect(
+          await data(await record(project, id, { ...paymentInput("0.10"), requestId }), 201),
+        ).toMatchObject({ id: paymentId });
+        expect(await data(await reverse(project, id, paymentId), 200)).toMatchObject({
+          id: reversalId,
+        });
+      }
+      const payments = (await detail(project, id)).payments;
+      expect(payments?.netPaid).toBe("0.00");
+      expect(payments?.history).toHaveLength(6);
+    });
+
+    async function setupPaymentWorkspaces() {
+      const { project, owner } = await setup();
+      const other = await setupProject(await createTeamWorkspace(db, owner.userId), owner.cookie);
+      await rate(project, 1, 0, "360.0000", "EUR");
+      await rate(other, 1, 0, "360.0000", "EUR");
+      return {
+        project,
+        other,
+        reversalInvoiceId: await makeInvoice(project),
+        paymentInvoiceId: await makeInvoice(other),
+      };
+    }
+
+    async function expectReversalIdNotFound(
+      project: Project,
+      invoiceId: string,
+      reversalId: string,
+    ) {
+      const response = await reverse(project, invoiceId, reversalId);
+      expect(response.status).toBe(404);
+      expect(await response.json()).toMatchObject({ error: { code: "NOT_FOUND" } });
+    }
+
+    it.each(["same invoice", "different invoices", "different workspaces"] as const)(
+      "replaces IDs from the other table in both insert orders on %s",
+      async (scope) => {
+        const { project, other, reversalInvoiceId, paymentInvoiceId } =
+          await setupPaymentWorkspaces();
+        const target = scope === "different workspaces" ? other : project;
+        const targetInvoiceId =
+          scope === "different workspaces"
+            ? paymentInvoiceId
+            : scope === "different invoices"
+              ? await makeInvoice(project, 3)
+              : reversalInvoiceId;
+        const paymentToReverse = await insertPayment(runtime, project, reversalInvoiceId, "0.10");
+        const paymentId = await insertPayment(runtime, target, targetInvoiceId, "0.10");
+        const reversalId = await insertReversal(
+          runtime,
+          project,
+          reversalInvoiceId,
+          paymentToReverse,
+          paymentId,
+        );
+        const nextPaymentId = await insertPayment(runtime, target, targetInvoiceId, "0.10", {
+          id: reversalId,
+        });
+
+        expect(new Set([paymentToReverse, paymentId, reversalId, nextPaymentId]).size).toBe(4);
+        await expectReversalIdNotFound(project, reversalInvoiceId, reversalId);
+        await expectReversalIdNotFound(target, targetInvoiceId, reversalId);
+      },
+    );
+
+    it.each([
+      { isolation: "READ COMMITTED", first: "payment" },
+      { isolation: "READ COMMITTED", first: "reversal" },
+      { isolation: "REPEATABLE READ", first: "payment" },
+      { isolation: "REPEATABLE READ", first: "reversal" },
+    ] as const)(
+      "assigns distinct IDs to concurrent inserts in two workspaces under $isolation with $first first",
+      async ({ isolation, first }) => {
+        const { project, other, reversalInvoiceId, paymentInvoiceId } =
+          await setupPaymentWorkspaces();
+        const paymentToReverse = await insertPayment(runtime, project, reversalInvoiceId, "0.10");
+        const id = randomUUID();
+        const payment = (connection: Client) =>
+          insertPayment(connection, other, paymentInvoiceId, "0.10", { id });
+        const reversal = (connection: Client) =>
+          insertReversal(connection, project, reversalInvoiceId, paymentToReverse, id);
+        const [insertFirst, insertSecond] =
+          first === "payment" ? [payment, reversal] : [reversal, payment];
+
+        await runtime.query(`BEGIN ISOLATION LEVEL ${isolation}`);
+        let firstId: string;
+        let secondId: string;
+        try {
+          firstId = await insertFirst(runtime);
+          await peer.query(`BEGIN ISOLATION LEVEL ${isolation}`);
+          secondId = await insertSecond(peer);
+          await peer.query("COMMIT");
+          await runtime.query("COMMIT");
+        } finally {
+          await runtime.query("ROLLBACK");
+          await peer.query("ROLLBACK");
+        }
+
+        expect(new Set([id, paymentToReverse, firstId, secondId]).size).toBe(4);
+        const [paymentId, reversalId] =
+          first === "payment" ? [firstId, secondId] : [secondId, firstId];
+        const reservations = await db.invoicePaymentRecordId.findMany();
+        expect(reservations.map((record) => record.id).sort()).toEqual(
+          [paymentToReverse, paymentId, reversalId].sort(),
+        );
+        expect((await detail(other, paymentInvoiceId)).payments?.history).toMatchObject([
+          { id: paymentId, kind: "payment" },
+        ]);
+        expect((await detail(project, reversalInvoiceId)).payments?.history).toMatchObject([
+          { id: paymentToReverse, kind: "payment" },
+          { id: reversalId, paymentId: paymentToReverse, kind: "reversal" },
+        ]);
+        await expectReversalIdNotFound(project, reversalInvoiceId, reversalId);
+        await expectReversalIdNotFound(other, paymentInvoiceId, reversalId);
+      },
+    );
+
+    it.each(["READ COMMITTED", "REPEATABLE READ"] as const)(
+      "rejects a competing payment under %s",
+      async (isolation) => {
+        const { project } = await setup();
+        await rate(project, 1, 0, "360.0000", "EUR");
+        const id = await makeInvoice(project);
+        await peer.query(`BEGIN ISOLATION LEVEL ${isolation}`);
+        await peer.query('SELECT id FROM "Invoice" WHERE id = $1', [id]);
+        await runtime.query("BEGIN");
+        try {
+          await insertPayment(runtime, project, id, "0.20");
+          const attempted = insertPayment(peer, project, id, "0.20").catch(
+            (error: unknown) => error,
+          );
+          await waitForPeer();
+          await runtime.query("COMMIT");
+          expect(await attempted).toMatchObject(
+            isolation === "READ COMMITTED"
+              ? { code: "23514", constraint: "InvoicePayment_balance_guard" }
+              : { code: "40001" },
+          );
+        } finally {
+          await runtime.query("ROLLBACK");
+          await peer.query("ROLLBACK");
+        }
+        await insertPayment(runtime, project, id, "0.10");
+        await expect(insertPayment(runtime, project, id, "0.01")).rejects.toMatchObject({
+          code: "23514",
+          constraint: "InvoicePayment_balance_guard",
+        });
+        expect((await detail(project, id)).payments).toMatchObject({
+          netPaid: "0.30",
+          status: "paid",
+        });
+      },
+    );
+
+    it("checks a competing payment after the reversal commits", async () => {
+      const { project } = await setup();
+      await rate(project, 1, 0, "360.0000", "EUR");
+      const id = await makeInvoice(project);
+      const paymentId = await insertPayment(runtime, project, id, "0.30");
+      let reversalId: string;
+      await runtime.query("BEGIN");
+      try {
+        reversalId = await insertReversal(runtime, project, id, paymentId);
+        const attempted = insertPayment(peer, project, id, "0.30").catch((error: unknown) => error);
+        await waitForPeer();
+        await runtime.query("COMMIT");
+        expect(await attempted).toEqual(expect.any(String));
+      } finally {
+        await runtime.query("ROLLBACK");
+      }
+      expect((await detail(project, id)).payments).toMatchObject({
+        netPaid: "0.30",
+        status: "paid",
+        history: expect.arrayContaining([
+          {
+            id: reversalId,
+            kind: "reversal",
+            paymentId,
+            amount: "0.30",
+            recordedAt: expect.any(String),
+          },
+        ]),
+      });
+    });
+  });
+
+  it("calculates exact partial and full payments and returns the original payment on retry", async () => {
+    const { project } = await setup();
+    await rate(project, 1, 0, "360.0000", "EUR");
+    const id = await makeInvoice(project);
+    expect((await detail(project, id)).payments).toEqual({
+      netPaid: "0.00",
+      outstanding: "0.30",
+      status: "unpaid",
+      history: [],
+    });
+
+    const input = paymentInput("0.1");
+    const payment = InvoicePaymentItem.parse(await data(await record(project, id, input), 201));
+    expect(payment).toMatchObject({ amount: "0.10", paymentDate: "2024-02-29" });
+    expect((await detail(project, id)).payments).toEqual({
+      netPaid: "0.10",
+      outstanding: "0.20",
+      status: "partially_paid",
+      history: [payment],
+    });
+    expect((await record(project, id, paymentInput("0.21"))).status).toBe(409);
+    expect((await record(project, id, { ...input, amount: "0.11" })).status).toBe(409);
+    expect((await record(project, id, { ...input, paymentDate: "2024-03-01" })).status).toBe(409);
+
+    const full = await data(await record(project, id, paymentInput("0.20")), 201);
+    expect(await detail(project, id)).toMatchObject({
+      total: "0.30",
+      payments: { netPaid: "0.30", outstanding: "0.00", status: "paid", history: [payment, full] },
+    });
+    expect(await data(await record(project, id, { ...input, amount: "0.10" }), 201)).toEqual(
+      payment,
+    );
+    expect((await record(project, id, paymentInput("0.01"))).status).toBe(409);
+  });
+
+  it("checks calendar dates, currency precision, zero balances and draft state", async () => {
+    const { project } = await setup();
+    await rate(project, 1, 0, "1200.0000", "JPY");
+    const id = await makeInvoice(project);
+    for (const amount of ["0", "0.00", "1.0", "0.9", "1.000", "-1", "1e0", "NaN", "1.00 "]) {
+      expect((await record(project, id, paymentInput(amount))).status, amount).toBe(400);
+    }
+    for (const date of [
+      "2025-02-29",
+      "2024-04-31",
+      "2024-13-01",
+      "2024-2-29",
+      "0000-01-01",
+      "2024-01-01T00:00:00Z",
+    ]) {
+      expect((await record(project, id, paymentInput("1", date))).status, date).toBe(400);
+    }
+    expect((await record(project, id, { ...paymentInput("1"), currency: "EUR" })).status).toBe(400);
+    expect((await record(project, id, { ...paymentInput("1"), amount: 1 })).status).toBe(400);
+    expect(await data(await record(project, id, paymentInput("1")), 201)).toMatchObject({
+      amount: "1",
+    });
+    expect((await detail(project, id)).payments).toMatchObject({ netPaid: "1", status: "paid" });
+
+    await rate(project, 2, 3, "0.0000", "EUR");
+    const zero = await makeInvoice(project, 3);
+    expect((await detail(project, zero)).payments).toEqual({
+      netPaid: "0.00",
+      outstanding: "0.00",
+      status: "paid",
+      history: [],
+    });
+    expect((await record(project, zero, paymentInput("0.001"))).status).toBe(400);
+    expect((await record(project, zero, paymentInput("0.01"))).status).toBe(409);
+    const draftId = await makeInvoice(project, 6, false);
+    expect((await detail(project, draftId)).payments).toBeNull();
+    expect((await record(project, draftId, paymentInput("0.01"))).status).toBe(409);
+    expect((await reverse(project, draftId, randomUUID())).status).toBe(409);
+  });
+
+  it("serializes concurrent payments and reversals and accepts a replacement after reversal", async () => {
+    const { project } = await setup();
+    await rate(project, 1, 0, "360.0000", "EUR");
+    const id = await makeInvoice(project);
+    const inputs = [paymentInput("0.20"), paymentInput("0.20")];
+    const attempts = await Promise.all(inputs.map((input) => record(project, id, input)));
+    expect(attempts.map((res) => res.status).sort()).toEqual([201, 409]);
+    const winner = attempts.findIndex((res) => res.status === 201);
+    const payment = InvoicePaymentItem.parse(await data(attempts[winner]!, 201));
+    const reversals = await Promise.all([
+      reverse(project, id, payment.id),
+      reverse(project, id, payment.id),
+    ]);
+    const [reversal, retry] = await Promise.all(
+      reversals.map(async (res) => InvoicePaymentReversalItem.parse(await data(res, 200))),
+    );
+    expect(retry).toEqual(reversal);
+    expect(reversal).toMatchObject({ paymentId: payment.id, amount: "0.20" });
+    expect((await reverse(project, id, reversal!.id)).status).toBe(404);
+    expect((await detail(project, id)).payments).toEqual({
+      netPaid: "0.00",
+      outstanding: "0.30",
+      status: "unpaid",
+      history: [payment, reversal],
+    });
+    expect(await data(await record(project, id, inputs[winner]!), 201)).toEqual(payment);
+
+    const replacement = paymentInput("0.30");
+    const duplicates = await Promise.all([
+      record(project, id, replacement),
+      record(project, id, replacement),
+    ]);
+    const [first, second] = await Promise.all(duplicates.map((res) => data(res, 201)));
+    expect(first).toEqual(second);
+    expect((await detail(project, id)).payments).toEqual({
+      netPaid: "0.30",
+      outstanding: "0.00",
+      status: "paid",
+      history: [payment, reversal, first],
+    });
+  });
+
+  it("keeps payment data owner-only and scopes reversal targets to the invoice and workspace", async () => {
+    const { project, member, outsider } = await setup();
+    await rate(project, 1, 0, "360.0000", "EUR");
+    const id = await makeInvoice(project);
+    const other = await makeInvoice(project, 3);
+    const payment = InvoicePaymentItem.parse(
+      await data(await record(project, id, paymentInput("0.13")), 201),
+    );
+    const secondWorkspace = await createTeamWorkspace(db, outsider.userId, []);
+    const otherProject = await setupProject(secondWorkspace, outsider.cookie);
+    await rate(otherProject, 1, 0, "360.0000", "EUR");
+    const crossWorkspace = await makeInvoice(otherProject);
+
+    for (const [cookie, status] of [
+      ["", 401],
+      [member.cookie, 403],
+      [outsider.cookie, 404],
+    ] as const) {
+      const responses = [
+        await request(project, GET, "GET", { invoiceId: id, cookie }),
+        await record(project, id, paymentInput("0.01"), cookie),
+        await reverse(project, id, payment.id, cookie),
+      ];
+      for (const res of responses) {
+        expect(res.status).toBe(status);
+        expect(await res.text()).not.toMatch(/2024-02-29|0\.13|recordedAt|netPaid|outstanding/);
+      }
+    }
+    expect((await reverse(project, other, payment.id)).status).toBe(404);
+    expect((await reverse(otherProject, crossWorkspace, payment.id)).status).toBe(404);
+    expect((await detail(project, id)).payments?.history).toEqual([payment]);
   });
 });

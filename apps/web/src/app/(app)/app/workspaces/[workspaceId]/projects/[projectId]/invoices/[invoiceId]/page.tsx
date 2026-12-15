@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { DraftInvoiceActions } from "@/components/app/invoices/invoice-actions";
+import { InvoicePayments } from "@/components/app/invoices/invoice-payments";
 import { requirePageSession } from "@/lib/page-session";
-import { getInvoice } from "@/modules/invoices";
+import { getInvoiceDetail } from "@/modules/invoices";
 import { loadProjectPage } from "../../../page-data";
 import { InvoiceDocument } from "./invoice-document";
 
@@ -15,7 +16,7 @@ export default async function InvoicePage({
 }) {
   const principal = await requirePageSession();
   const { invoiceId, ...scope } = await params;
-  const invoice = await loadProjectPage(() => getInvoice(principal, scope, invoiceId));
+  const invoice = await loadProjectPage(() => getInvoiceDetail(principal, scope, invoiceId));
   const resource = `/workspaces/${scope.workspaceId}/projects/${scope.projectId}/invoices`;
   const listPath = `/app${resource}`;
   const pagePath = `${listPath}/${invoiceId}`;
@@ -34,6 +35,14 @@ export default async function InvoicePage({
         <DraftInvoiceActions
           endpoint={`/api/v1${resource}/${invoiceId}`}
           listPath={listPath}
+          pagePath={pagePath}
+        />
+      ) : invoice.payments ? (
+        <InvoicePayments
+          summary={invoice.payments}
+          currency={invoice.currency}
+          today={new Date().toISOString().slice(0, 10)}
+          endpoint={`/api/v1${resource}/${invoiceId}/payments`}
           pagePath={pagePath}
         />
       ) : null}

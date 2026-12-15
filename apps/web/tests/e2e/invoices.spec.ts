@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { extractText } from "unpdf";
 import { expect, expectNoHorizontalScroll, signUp, test } from "./support/fixtures";
 import { E2E_USERS } from "./support/env";
 import { seedInvoiceEntries, seedInvoiceProject } from "./support/test-db";
@@ -170,9 +171,78 @@ test("the owner selects time, prints a draft, and finalizes an invoice", async (
     await expect(page.getByRole("heading", { name: "Draft invoice" })).toBeVisible();
     await confirmation.press("Enter");
     await expect(page.getByRole("heading", { name: "Invoice #1" })).toBeVisible();
+    const payments = page.getByRole("region", { name: "Payments" });
+    await expect(payments.getByText("Unpaid", { exact: true })).toBeVisible();
+    const amount = payments.getByLabel("Amount (EUR)");
+    const date = payments.getByLabel("Payment date (UTC)");
+    await expect(date).toHaveValue(new Date().toISOString().slice(0, 10));
+    await amount.fill("0.001");
+    await payments.getByRole("button", { name: "Record payment" }).click();
+    await expect(payments.getByRole("alert")).toContainText("up to two decimal places");
+    await amount.fill("0.01");
+    await date.fill("2024-02-29");
+    await payments.getByRole("button", { name: "Record payment" }).click();
+    await expect(payments.getByText("Paid", { exact: true })).toBeVisible();
+    await expect(amount).toHaveCount(0);
+    await payments.getByRole("button", { name: "Reverse payment" }).click();
+    await payments.getByRole("button", { name: "Confirm reversal" }).click();
+    await expect(payments.getByText("Unpaid", { exact: true })).toBeVisible();
+    await expect(payments.getByText("Reversed", { exact: true })).toBeVisible();
+    await expect(payments.getByText("Reversal −0.01 EUR")).toBeVisible();
+    await expect(payments.locator("time[datetime*='T']")).toHaveCount(2);
+    await amount.fill("0.01");
+    await payments.getByRole("button", { name: "Record payment" }).click();
+    await expect(payments.getByText("Paid", { exact: true })).toBeVisible();
+    await expectNoHorizontalScroll(page);
+
+    const paymentPage = new URL(page.url()).pathname;
+    const paymentApi = paymentPage.replace(/^\/app/, "/api/v1");
+    const detail = await page.request.get(paymentApi);
+    expect(detail.status()).toBe(200);
+    const history = (await detail.json()).data.payments.history;
+    expect(history).toHaveLength(3);
+    const paymentId = history[0].id;
+    const reversalId = history[1].id;
+    const reversalPath = `${paymentApi}/payments/${paymentId}/reversal`;
+    for (const [context, apiStatus] of [
+      [anonymous, 401],
+      [teammate, 403],
+      [outside, 404],
+    ] as const) {
+      const responses = [
+        await context.request.get(paymentApi),
+        await context.request.post(`${paymentApi}/payments`, {
+          headers,
+          data: { requestId: randomUUID(), amount: "0.01", paymentDate: "2024-02-29" },
+        }),
+        await context.request.post(reversalPath, { headers, data: { action: "reverse" } }),
+      ];
+      for (const response of responses) {
+        expect(response.status()).toBe(apiStatus);
+        const body = await response.text();
+        expect(body).not.toContain(paymentId);
+        expect(body).not.toContain(reversalId);
+        expect(body).not.toMatch(/2024-02-29|recordedAt|netPaid|outstanding/);
+      }
+      for (const rsc of [false, true]) {
+        const response = await context.request.get(paymentPage, {
+          headers: rsc ? { RSC: "1" } : {},
+          maxRedirects: apiStatus === 401 ? 0 : undefined,
+        });
+        expect(apiStatus === 401 ? [307] : [404, 200]).toContain(response.status());
+        const body = await response.text();
+        expect(body).not.toContain(paymentId);
+        expect(body).not.toContain(reversalId);
+        expect(body).not.toMatch(
+          /2024-02-29|Outstanding balance|Payment history|recordedAt|netPaid/,
+        );
+      }
+    }
+
     await page.getByRole("link", { name: "Print view" }).press("Enter");
     await expect(page.getByRole("heading", { name: "Invoice #1" })).toBeVisible();
     await expect(page.getByRole("row", { name: "Total 0.01 EUR" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Payment history" })).toHaveCount(0);
 
     const largeDraft = await page.request.post(`${project.api}/invoices`, {
       headers,
@@ -187,7 +257,12 @@ test("the owner selects time, prints a draft, and finalizes an invoice", async (
     await expect(header.getByRole("columnheader", { name: "Draft invoice" })).toBeVisible();
     await expect(page.getByRole("cell", { name: "18.1234", exact: true })).toHaveCount(100);
     const pdf = await page.pdf({ format: "A4", path: testInfo.outputPath("multi-page-draft.pdf") });
-    expect(pdf.toString("latin1").match(/\/Type\s*\/Page\b/g)?.length).toBeGreaterThan(1);
+    const { totalPages, text } = await extractText(new Uint8Array(pdf), { mergePages: false });
+    expect(totalPages).toBeGreaterThan(1);
+    expect(text).toHaveLength(totalPages);
+    for (const [index, pageText] of text.entries()) {
+      expect(pageText, `PDF page ${index + 1}`).toContain("Draft invoice");
+    }
   } finally {
     await anonymous.close();
     await teammate.close();

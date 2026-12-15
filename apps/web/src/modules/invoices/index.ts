@@ -6,6 +6,7 @@ import {
   ProjectIdParams,
   type CreateInvoiceInput,
   type InvoiceItem,
+  type RecordInvoicePaymentInput,
 } from "@devws/contracts";
 import {
   projectCurrencyMinorUnitDigits,
@@ -15,7 +16,11 @@ import { Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
 import { isUniqueViolation } from "@/lib/prisma-errors";
-import { formatMinorUnits, roundEarningsMinorUnits } from "@/modules/finance/summary-totals";
+import {
+  formatMinorUnits,
+  parseDecimalUnits,
+  roundEarningsMinorUnits,
+} from "@/modules/finance/summary-totals";
 import {
   lockTimeProject,
   lockWorkspaceForTimeWrite,
@@ -23,6 +28,7 @@ import {
 } from "@/modules/time-tracking/locks";
 import type { Principal } from "@/modules/workspaces/authorization";
 import { requireWorkspaceOwner } from "@/modules/workspaces/team-owner";
+import { readInvoicePayments, saveInvoicePayment, saveInvoicePaymentReversal } from "./payments";
 
 type Scope = { workspaceId: string; projectId: string };
 const readTransaction = { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead };
@@ -215,6 +221,56 @@ export function getInvoice(principal: Principal, requested: Scope, id: string) {
   }, readTransaction);
 }
 
+export function getInvoiceDetail(principal: Principal, requested: Scope, id: string) {
+  return getDb().$transaction(async (db) => {
+    const scope = await authorize(db, principal, requested);
+    const invoice = await findInvoice(db, scope, id);
+    return { ...toItem(invoice), payments: await readInvoicePayments(db, invoice) };
+  }, readTransaction);
+}
+
+function writePayment<Result>(
+  principal: Principal,
+  requested: Scope,
+  id: string,
+  save: (db: Prisma.TransactionClient, invoice: Invoice) => Promise<Result>,
+) {
+  return getDb().$transaction(async (db) => {
+    const scope = await authorize(db, principal, requested, true);
+    const invoice = await findInvoice(db, scope, id);
+    if (!invoice.finalizedAt) throw new ApiError("CONFLICT");
+    // Take the same row lock as the payment guards before reading the payment records.
+    await db.$queryRaw`
+      SELECT id FROM "Invoice"
+      WHERE "workspaceId" = ${scope.workspaceId}::uuid AND id = ${id}::uuid
+      FOR NO KEY UPDATE
+    `;
+    return save(db, invoice);
+  }, timeWriteTransaction);
+}
+
+export function recordInvoicePayment(
+  principal: Principal,
+  requested: Scope,
+  id: string,
+  input: RecordInvoicePaymentInput,
+) {
+  return writePayment(principal, requested, id, (db, invoice) =>
+    saveInvoicePayment(db, invoice, input),
+  );
+}
+
+export function reverseInvoicePayment(
+  principal: Principal,
+  requested: Scope,
+  id: string,
+  paymentId: string,
+) {
+  return writePayment(principal, requested, id, (db, invoice) =>
+    saveInvoicePaymentReversal(db, invoice, paymentId),
+  );
+}
+
 export async function createInvoice(
   principal: Principal,
   requested: Scope,
@@ -243,7 +299,7 @@ export async function createInvoice(
       const lines = entries.map((entry) => {
         const beforeLine = rounded;
         const rateBreakdown = entry.rateSegments.map((segment) => {
-          const rateUnits = BigInt(segment.hourlyRate.replace(".", ""));
+          const rateUnits = parseDecimalUnits(segment.hourlyRate, 4);
           numerator += rateUnits * BigInt(segment.billableSeconds);
           const next = roundEarningsMinorUnits(numerator, currency);
           const amount = formatMinorUnits(next - rounded, currency);
