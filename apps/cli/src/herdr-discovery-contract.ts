@@ -2,7 +2,7 @@
 // The schema version belongs to the schema document. Pong carries the server version and protocol.
 const SERVER_VERSION = "0.9.5";
 const PROTOCOL = 22;
-const MAX_REPLY_BYTES = 256 * 1024;
+export const MAX_REPLY_BYTES = 256 * 1024;
 const MAX_AGENTS = 256;
 const MAX_UINT64 = "18446744073709551615";
 const VALID_COUNTER = Symbol("valid Herdr counter");
@@ -10,12 +10,15 @@ const VALID_COUNTER = Symbol("valid Herdr counter");
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
 type JsonObject = Record<string, unknown>;
-type InventoryAgent = JsonObject & {
+export type InventoryAgent = JsonObject & {
   workspace_id: string;
+  pane_id: string;
+  terminal_id: string;
   agent_status: string;
+  agent_session?: { source: string; agent: string; kind: "id" | "path"; value: string } | null;
 };
 
-function isObject(value: unknown): value is JsonObject {
+export function isObject(value: unknown): value is JsonObject {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
@@ -39,16 +42,19 @@ function malformed(): never {
   throw new Error("HERDR_MALFORMED_REPLY");
 }
 
-export function readHerdrResult(reply: Uint8Array, id: string): JsonObject {
+export function readHerdrFrame(reply: Uint8Array): unknown {
   if (!(reply instanceof Uint8Array)) malformed();
   if (reply.byteLength > MAX_REPLY_BYTES) throw new Error("HERDR_REPLY_TOO_LARGE");
 
-  let envelope: unknown;
   try {
-    envelope = JSON.parse(decoder.decode(reply), validateCounter);
+    return JSON.parse(decoder.decode(reply), validateCounter) as unknown;
   } catch {
     malformed();
   }
+}
+
+export function readHerdrResult(reply: Uint8Array, id: string): JsonObject {
+  const envelope = readHerdrFrame(reply);
   if (
     !isObject(envelope) ||
     envelope.id !== id ||
