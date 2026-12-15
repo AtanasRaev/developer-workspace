@@ -1456,6 +1456,8 @@ it(
   { timeout: 180_000 },
   async () => {
     await assertTestDatabase();
+    const herdrMigration = MIGRATIONS.indexOf("20261215180000_herdr_device_intake");
+    expect(herdrMigration).toBeGreaterThanOrEqual(0);
     const schema = `herdr_upgrade_${randomBytes(6).toString("hex")}`;
     const reader = `${schema}_reader`;
     const directory = await mkdtemp(join(tmpdir(), "devws-herdr-upgrade-"));
@@ -1467,8 +1469,7 @@ it(
     let createdRuntime = false;
     try {
       await db.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`);
-      await deployBaseline(schema, directory, MIGRATIONS.slice(0, -1));
-      expect(MIGRATIONS.at(-1)).toBe("20261215180000_herdr_device_intake");
+      await deployBaseline(schema, directory, MIGRATIONS.slice(0, herdrMigration));
       const owner = await ownerDb.user.create({
         data: { name: "Synthetic Herdr owner", email: "herdr-upgrade@example.com" },
       });

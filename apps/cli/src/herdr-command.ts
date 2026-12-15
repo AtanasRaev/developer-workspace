@@ -56,7 +56,11 @@ export async function runHerdrCommand(args: readonly string[], output: (message:
   if (!isAbsolute(directory) || !isAbsolute(endpoint)) throw new CliError(usage);
 
   const credential = await store.read(target);
-  const connector = new HerdrConnector(directory, { destination: { ...target, credential } });
+  const connector = new HerdrConnector(directory, {
+    destination: { ...target, credential },
+    onDeliveryBlocked: () =>
+      output("Herdr uploads stopped for this run. Check the device enrollment and credential."),
+  });
   let stopped = false;
   function stop() {
     stopped = true;

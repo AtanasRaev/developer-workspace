@@ -237,8 +237,11 @@ export class HerdrLocalState {
   approve(selection: HerdrSelection) {
     if (!isSelection(selection)) throw new Error("HERDR_INVALID_SELECTION");
     const previous = this.#read("consent.json", 512 * 1024);
+    // An empty queue also marks a previous observation period.
     const interrupted =
-      isObject(previous) && previous.stopped === true && previous.interrupted === true;
+      isObject(previous) &&
+      (previous.interrupted === true ||
+        (isId(previous.id) && existsSync(join(this.#directory, "queue.json"))));
     const approval: Approval = {
       id: crypto.randomUUID(),
       endpoint: selection.endpoint,
@@ -287,9 +290,9 @@ export class HerdrLocalState {
     this.#queue(approval, [], undefined, through);
   }
 
-  bindDelivery(approval: Approval, binding: string): void {
+  bindDelivery(approval: Approval, binding: string): Approval {
     const previous = this.#delivery();
-    if (previous?.binding === binding) return;
+    if (previous?.binding === binding) return approval;
     if (!this.permits(approval)) throw new Error("HERDR_LOCAL_STATE_UNAVAILABLE");
     // Discard the queue before changing its destination, including on first enrollment.
     try {
@@ -298,9 +301,15 @@ export class HerdrLocalState {
     } catch (error) {
       if (!missing(error)) throw new Error("HERDR_LOCAL_STATE_UNAVAILABLE");
     }
+    const { id, endpoint, scope } = approval;
+    const boundApproval = { id, endpoint, scope };
+    if (approval.interrupted) {
+      this.#write("consent.json", JSON.stringify(boundApproval), () => this.permits(approval));
+    }
     this.#write("delivery.json", JSON.stringify({ binding, lastStart: 0 }), () =>
-      this.permits(approval),
+      this.permits(boundApproval),
     );
+    return boundApproval;
   }
 
   startDeliveryStream(approval: Approval, binding: string, now: number): number {

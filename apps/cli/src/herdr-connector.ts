@@ -48,6 +48,7 @@ export class HerdrConnector {
       clock?: Clock;
       limits?: ConstructorParameters<typeof HerdrLocalState>[2];
       destination?: HerdrDestination;
+      onDeliveryBlocked?: () => void;
     } = {},
   ) {
     if (activeDirectories.has(directory)) throw new Error("HERDR_CONNECTOR_ACTIVE");
@@ -55,7 +56,12 @@ export class HerdrConnector {
     this.#clock = options.clock ?? clock;
     this.#state = new HerdrLocalState(directory, this.#clock.now, options.limits);
     if (options.destination) {
-      this.#delivery = new HerdrDelivery(options.destination, this.#state, this.#clock);
+      this.#delivery = new HerdrDelivery(
+        options.destination,
+        this.#state,
+        this.#clock,
+        options.onDeliveryBlocked,
+      );
     }
     activeDirectories.add(directory);
     this.#maintenance = setInterval(() => {
@@ -173,10 +179,10 @@ export class HerdrConnector {
     this.#health = "off";
   }
 
-  async #run(approval: Approval, confirmedIdentity: string | undefined, signal: AbortSignal) {
+  async #run(confirmed: Approval, confirmedIdentity: string | undefined, signal: AbortSignal) {
+    const approval = this.#delivery?.begin(confirmed) ?? confirmed;
     const permitted = () => !signal.aborted && this.#state.permits(approval);
     let delay = 250;
-    this.#delivery?.begin(approval);
     this.#state.begin(approval, true);
     while (permitted()) {
       const baseline = () => {

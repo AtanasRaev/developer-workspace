@@ -38,8 +38,14 @@ export class HerdrDelivery {
   #retryAt = 0;
   #gap = false;
   #blocked = false;
+  readonly #onBlocked?: () => void;
 
-  constructor(destination: HerdrDestination, state: HerdrLocalState, clock: Clock) {
+  constructor(
+    destination: HerdrDestination,
+    state: HerdrLocalState,
+    clock: Clock,
+    onBlocked?: () => void,
+  ) {
     requirePrivateDiagnostics();
     const origin = parseOrigin(destination.server, false);
     checkHerdrCredential(destination.deviceId, destination.credential);
@@ -50,11 +56,12 @@ export class HerdrDelivery {
       .digest("hex");
     this.#state = state;
     this.#clock = clock;
+    this.#onBlocked = onBlocked;
   }
 
   begin(approval: Approval) {
-    this.#state.bindDelivery(approval, this.#binding);
     this.interrupt();
+    return this.#state.bindDelivery(approval, this.#binding);
   }
 
   interrupt() {
@@ -145,7 +152,9 @@ export class HerdrDelivery {
     } catch (error) {
       this.interrupt();
       if (error instanceof Error && error.message === "HERDR_LOCAL_STATE_UNAVAILABLE") throw error;
-      if (!signal.aborted && permitted()) this.#retryAt = this.#clock.now() + 8_000;
+      if (!this.#blocked && !signal.aborted && permitted()) {
+        this.#retryAt = this.#clock.now() + 8_000;
+      }
     }
   }
 
@@ -170,9 +179,12 @@ export class HerdrDelivery {
       );
       if (signal.aborted || !permitted()) break;
       if (status === 204) return;
-      if (status === 401 || status === 403) this.#blocked = true;
-      if (status === 409 || this.#blocked || (status >= 400 && status < 500 && status !== 429))
+      if (status === 401 || status === 403) {
+        this.#blocked = true;
+        this.#onBlocked?.();
         break;
+      }
+      if (status >= 400 && status < 500 && status !== 429) break;
       if (attempt < 2) await this.#clock.wait(250 * 2 ** attempt, signal);
     }
     throw new Error("HERDR_INTAKE_UNAVAILABLE");
