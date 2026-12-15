@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { fork } from "node:child_process";
-import { createHash } from "node:crypto";
+import childProcess, { execFileSync, fork, type SpawnOptions } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import {
   chmod,
@@ -13,10 +13,17 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises";
+import https, { createServer } from "node:https";
+import { syncBuiltinESMExports } from "node:module";
+import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
+import { PassThrough, Writable } from "node:stream";
+import { fileURLToPath } from "node:url";
+import { HerdrSubmissionInput } from "@devws/contracts/herdr-values";
 import { test, type TestContext } from "node:test";
 import { fakeHerdr, reply, until } from "./fixtures/herdr-server.ts";
 import fixture from "./fixtures/herdr-0.9.5.json" with { type: "json" };
+import { runHerdrCommand } from "./herdr-command.ts";
 import { HerdrConnector } from "./herdr-connector.ts";
 import { HerdrLocalState } from "./herdr-local-state.ts";
 
@@ -877,5 +884,292 @@ test(
     assert.throws(() => connector.pending(), { message: "HERDR_LOCAL_STATE_UNAVAILABLE" });
     connector.stop();
     await assert.rejects(stat(path), { code: "ENOENT" });
+  },
+);
+
+function mockIntake(t: TestContext, status: () => number) {
+  const submissions: HerdrSubmissionInput[] = [];
+  type Response = PassThrough & { statusCode: number; headers: Record<string, string> };
+  t.mock.method(
+    https,
+    "request",
+    (_url: URL, _options: unknown, receive: (res: Response) => void) => {
+      let body = "";
+      return new Writable({
+        write(chunk, _encoding, done) {
+          body += chunk.toString();
+          done();
+        },
+        final(done) {
+          submissions.push(HerdrSubmissionInput.parse(JSON.parse(body)));
+          const statusCode = status();
+          const response = Object.assign(new PassThrough(), { statusCode, headers: {} });
+          receive(response);
+          response.end(statusCode === 204 ? undefined : "SENSITIVE_server_text");
+          done();
+        },
+      });
+    },
+  );
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  return submissions;
+}
+
+for (const restart of ["same scope", "changed scope", "changed enrollment"] as const) {
+  test(`restarts delivery after a lifecycle interruption with ${restart}`, { skip }, async (t) => {
+    const submissions = mockIntake(t, () => 204);
+    const fake = await fakeHerdr(t);
+    const stateDir = join(dirname(fake.endpoint), "state");
+    const clock = manualClock();
+    const device = () => {
+      const deviceId = randomUUID();
+      const credential = `herdr1.${deviceId}.${"A".repeat(43)}`;
+      return { server: "https://example.com", deviceId, credential };
+    };
+    const destination = device();
+    const connector = new HerdrConnector(stateDir, { clock, destination });
+    t.after(() => connector.close());
+    const selection = { endpoint: fake.endpoint, scope: [approved.workspace_id] };
+    connector.approve(selection);
+    await connector.start();
+    const { lifecycle } = await baseline(fake);
+    await until(() => submissions[1]?.kind === "heartbeat");
+    lifecycle.socket.destroy();
+    await until(() => connector.health === "confirmation-required");
+    assert.deepEqual(
+      connector.pending().map((record) => "kind" in record && record.kind),
+      ["gap"],
+    );
+    await connector.close();
+
+    const restarted = new HerdrConnector(stateDir, {
+      clock,
+      destination: restart === "changed enrollment" ? device() : destination,
+    });
+    t.after(() => restarted.close());
+    await restarted.start();
+    assert.equal(restarted.health, "confirmation-required");
+    restarted.approve({
+      ...selection,
+      scope: restart === "same scope" ? selection.scope : "session",
+    });
+    clock.advance(1);
+    await restarted.start();
+    assert.equal(
+      restarted.pending().filter((record) => "kind" in record).length,
+      restart === "changed enrollment" ? 0 : 1,
+    );
+    await baseline(fake, 5);
+    await until(() => submissions[3]?.kind === "heartbeat");
+    const first = submissions[0]!;
+    const next = submissions[2]!;
+    assert.equal(first.kind, "baseline");
+    assert.equal(next.kind, "baseline");
+    assert.equal(next.gapBeforeBaseline, restart !== "changed enrollment");
+    assert.notEqual(next.streamId, first.streamId);
+    assert.ok(next.sentAt > first.sentAt);
+    assert.equal(next.observations.length, restart === "same scope" ? 1 : 2);
+    assert.notEqual(next.observations[0]!.agentSessionId, first.observations[0]!.agentSessionId);
+  });
+}
+
+for (const denied of [401, 403]) {
+  test(
+    `reports HTTP ${denied} once and keeps uploads off while collection continues`,
+    { skip },
+    async (t) => {
+      let status = denied;
+      const submissions = mockIntake(t, () => status);
+      const fake = await fakeHerdr(t);
+      const stateDir = join(dirname(fake.endpoint), "state");
+      const deviceId = randomUUID();
+      const credential = `herdr1.${deviceId}.${"A".repeat(43)}`;
+      const spawn = childProcess.spawn;
+      t.mock.method(
+        childProcess,
+        "spawn",
+        (file: string, args: string[], options: SpawnOptions) => {
+          if (file !== "/usr/bin/secret-tool") return spawn(file, args, options);
+          return spawn(
+            process.execPath,
+            ["-e", "process.stdout.write(process.argv[1])", credential],
+            options,
+          );
+        },
+      );
+      syncBuiltinESMExports();
+      const previousBus = process.env.DBUS_SESSION_BUS_ADDRESS;
+      process.env.DBUS_SESSION_BUS_ADDRESS = "unix:path=/synthetic-herdr-test";
+      t.after(() => {
+        if (previousBus === undefined) delete process.env.DBUS_SESSION_BUS_ADDRESS;
+        else process.env.DBUS_SESSION_BUS_ADDRESS = previousBus;
+      });
+
+      const output: string[] = [];
+      const running = runHerdrCommand(
+        [
+          "run",
+          "--server",
+          "https://example.com",
+          "--device",
+          deviceId,
+          "--state",
+          stateDir,
+          "--endpoint",
+          fake.endpoint,
+          "--scope",
+          approved.workspace_id,
+        ],
+        (message) => output.push(message),
+      );
+      try {
+        const { status: stream } = await baseline(fake);
+        await until(() => output.length === 1);
+        assert.deepEqual(output, [
+          "Herdr uploads stopped for this run. Check the device enrollment and credential.",
+        ]);
+        status = 204;
+        update(stream);
+        inventory(await call(fake, 5, "agent.list"), [{ ...approved, agent_status: "done" }]);
+        const state = new HerdrLocalState(stateDir, Date.now);
+        const approval = state.approval()!;
+        await until(() =>
+          state.queue(approval).some((record) => !("kind" in record) && record.status === "done"),
+        );
+        await fake.close();
+        await running;
+        assert.equal(submissions.length, 1);
+        assert.equal(output.length, 2);
+        assert.match(output[1]!, /^Herdr continuity ended\./);
+      } finally {
+        await fake.close();
+        await running;
+      }
+    },
+  );
+}
+
+test(
+  "retries bounded HTTPS submissions, recovers with a fresh baseline, and aborts on stop",
+  { skip, timeout: 12_000 },
+  async (t) => {
+    const fake = await fakeHerdr(t);
+    const directory = dirname(fake.endpoint);
+    const key = join(directory, "synthetic.pem");
+    const cert = join(directory, "synthetic-cert.pem");
+    execFileSync(
+      "openssl",
+      [
+        "req",
+        "-x509",
+        "-newkey",
+        "rsa:2048",
+        "-nodes",
+        "-days",
+        "1",
+        "-subj",
+        "/CN=127.0.0.1",
+        "-addext",
+        "subjectAltName=IP:127.0.0.1",
+        "-keyout",
+        key,
+        "-out",
+        cert,
+      ],
+      { stdio: "ignore" },
+    );
+    const deviceId = randomUUID();
+    const credential = `herdr1.${deviceId}.${"A".repeat(43)}`;
+    const requests: { bytes: string; expectedPath: boolean; authenticated: boolean }[] = [];
+    let abandoned = false;
+    const server = createServer(
+      { key: await readFile(key), cert: await readFile(cert) },
+      (req, res) => {
+        req.setEncoding("utf8");
+        let bytes = "";
+        req.on("data", (chunk: string) => {
+          bytes += chunk;
+        });
+        req.on("end", () => {
+          requests.push({
+            bytes,
+            expectedPath: req.url === "/api/v1/herdr/intake",
+            authenticated: req.headers.authorization === `Bearer ${credential}`,
+          });
+          if (requests.length === 1) {
+            res.writeHead(302, { Location: "/unexpected" }).end("SENSITIVE_redirect");
+          } else if (requests.length === 2) {
+            res.writeHead(503).end("SENSITIVE_ignored_error");
+          } else if (requests.length < 6) {
+            res.writeHead(204).end();
+          } else {
+            res.once("close", () => {
+              abandoned = true;
+            });
+          }
+        });
+      },
+    );
+    t.after(() => {
+      server.closeAllConnections();
+      server.close();
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const serverOrigin = `https://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const stateDir = join(directory, "outbound");
+    const child = fork(
+      fileURLToPath(new URL("./fixtures/herdr-delivery-process.ts", import.meta.url)),
+      [stateDir, fake.endpoint],
+      {
+        stdio: ["ignore", "ignore", "ignore", "ipc"],
+        env: { ...process.env, NODE_EXTRA_CA_CERTS: cert },
+      },
+    );
+    t.after(() => {
+      child.kill("SIGKILL");
+    });
+    const started = once(child, "message");
+    child.send({ server: serverOrigin, deviceId, credential });
+    assert.equal((await started)[0], "started");
+
+    const first = await baseline(fake);
+    await until(() => requests.length === 4);
+    assert.equal(requests[0]!.bytes, requests[1]!.bytes);
+    assert.equal(requests[0]!.bytes, requests[2]!.bytes);
+    const start = HerdrSubmissionInput.parse(JSON.parse(requests[2]!.bytes));
+    assert.equal(start.kind, "baseline");
+    if (start.kind !== "baseline") throw new Error("Missing baseline");
+    assert.equal(start.observations.length, 2);
+    assert.equal(start.gapBeforeBaseline, true); // The one-record queue overran.
+    const heartbeat = HerdrSubmissionInput.parse(JSON.parse(requests[3]!.bytes));
+    assert.equal(heartbeat.kind, "heartbeat");
+    assert.equal(heartbeat.streamId, start.streamId);
+    assert.equal(heartbeat.sequence, 1);
+
+    first.lifecycle.socket.destroy();
+    await baseline(fake, 5);
+    await until(() => requests.length === 6);
+    const reconnected = HerdrSubmissionInput.parse(JSON.parse(requests[4]!.bytes));
+    assert.equal(reconnected.kind, "baseline");
+    assert.notEqual(reconnected.streamId, start.streamId);
+    assert.ok(reconnected.sentAt > start.sentAt);
+
+    const stopped = once(child, "message");
+    child.send("stop");
+    assert.equal((await stopped)[0], "stopped");
+    await until(() => abandoned);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    assert.equal(requests.length, 6);
+    for (const request of requests) {
+      assert.ok(request.expectedPath && request.authenticated);
+      assert.ok(!request.bytes.includes("SENSITIVE") && !request.bytes.includes(credential));
+    }
+    await assert.rejects(readFile(join(stateDir, "queue.json")), { code: "ENOENT" });
+    assert.ok(!(await readFile(join(stateDir, "delivery.json"), "utf8")).includes(credential));
   },
 );

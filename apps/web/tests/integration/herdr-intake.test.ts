@@ -1,0 +1,288 @@
+import { createHash, randomUUID } from "node:crypto";
+import { HERDR_MAX_BODY_BYTES, type HerdrSubmissionInput } from "@devws/contracts/herdr-values";
+import { Client } from "pg";
+import { beforeEach, expect, it } from "vitest";
+import { POST as intake } from "@/app/api/v1/herdr/intake/route";
+import { DELETE as revoke } from "@/app/api/v1/workspaces/[id]/herdr-devices/[deviceId]/route";
+import { GET as list, POST as enroll } from "@/app/api/v1/workspaces/[id]/herdr-devices/route";
+import { getDb, poolConfig } from "@/lib/db";
+import { assertConnectedToTestDatabase } from "../../prisma/db-target-guard";
+import { BASE_URL } from "../setup/auth-request";
+import { resetTestDatabase } from "../setup/reset-db";
+import { createSignedInUser, createTeamWorkspace } from "../setup/users";
+
+const db = getDb();
+const timestamp = (offset = 0) => new Date(Date.now() + offset).toISOString();
+let cookie: string;
+let workspace: string;
+
+beforeEach(async () => {
+  await resetTestDatabase(db);
+  const owner = await createSignedInUser(db, "herdr-owner@example.com");
+  cookie = owner.cookie;
+  workspace = (await db.workspace.findFirstOrThrow({ where: { ownerId: owner.userId } })).id;
+});
+
+function browser(method: string, session = cookie, origin = BASE_URL) {
+  return new Request(`${BASE_URL}/api/v1/workspaces/${workspace}/herdr-devices`, {
+    method,
+    headers: { cookie: session, origin, "content-type": "application/json" },
+    body: method === "GET" ? undefined : JSON.stringify(method === "POST" ? { enroll: true } : {}),
+  });
+}
+
+function context(id = workspace, deviceId?: string) {
+  return { params: Promise.resolve({ id, deviceId }) };
+}
+
+async function device() {
+  const response = await enroll(browser("POST"), context());
+  expect(response.status).toBe(201);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  return (await response.json()).data as { id: string; credential: string };
+}
+
+function request(credential: string, body: unknown, headers: HeadersInit = {}) {
+  return new Request(`${BASE_URL}/api/v1/herdr/intake`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${credential}`,
+      ...headers,
+    },
+    body: typeof body === "string" ? body : JSON.stringify(body),
+  });
+}
+
+function baseline(
+  offset = 0,
+  streamId: string = randomUUID(),
+): Extract<HerdrSubmissionInput, { kind: "baseline" }> {
+  const sentAt = timestamp(offset);
+  return {
+    version: 1,
+    submissionId: randomUUID(),
+    streamId,
+    sequence: 0,
+    sentAt,
+    kind: "baseline",
+    gapBeforeBaseline: false,
+    observations: [
+      {
+        provider: "herdr",
+        agentSessionId: randomUUID(),
+        observationId: randomUUID(),
+        observedAt: sentAt,
+        agentType: "codex",
+        status: "working",
+        order: 1,
+      },
+    ],
+  };
+}
+
+function signal(
+  stream: { streamId: string },
+  sequence: number,
+  kind: "gap" | "heartbeat" = "heartbeat",
+) {
+  return {
+    version: 1,
+    submissionId: randomUUID(),
+    streamId: stream.streamId,
+    sequence,
+    kind,
+    sentAt: timestamp(),
+  };
+}
+
+it("limits browser actions to the Personal owner and exposes the credential only on issuance", async () => {
+  const outsider = await createSignedInUser(db, "herdr-outsider@example.com");
+  const owner = await db.workspace.findUniqueOrThrow({ where: { id: workspace } });
+  const team = await createTeamWorkspace(db, owner.ownerId);
+  expect((await enroll(browser("POST", ""), context())).status).toBe(401);
+  expect((await enroll(browser("POST", cookie, "https://invalid.example"), context())).status).toBe(
+    403,
+  );
+  expect((await enroll(browser("POST"), context(team))).status).toBe(404);
+  expect((await enroll(browser("POST", outsider.cookie), context())).status).toBe(404);
+  const first = await device();
+  const second = await device();
+  const stored = await db.herdrDevice.findUniqueOrThrow({ where: { id: first.id } });
+  const digest = createHash("sha256").update(first.credential.split(".")[2]!).digest("hex");
+  expect(Buffer.from(stored.credentialDigest).toString("hex")).toBe(digest);
+
+  const response = await list(browser("GET"), context());
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  const raw = await response.text();
+  expect(raw.includes(first.credential) || raw.includes(digest)).toBe(false);
+  expect(Object.keys(JSON.parse(raw).data[0]).sort()).toEqual(["createdAt", "id", "revokedAt"]);
+  expect((await list(browser("GET", outsider.cookie), context())).status).toBe(404);
+  expect(
+    (await revoke(browser("DELETE", outsider.cookie), context(workspace, first.id))).status,
+  ).toBe(404);
+
+  const bearer = new Request(`${BASE_URL}/api/v1/workspaces/${workspace}/herdr-devices`, {
+    headers: { authorization: `Bearer ${first.credential}` },
+  });
+  expect((await list(bearer, context())).status).toBe(401);
+  const crossed = `herdr1.${second.id}.${first.credential.split(".")[2]}`;
+  expect((await intake(request(crossed, baseline()))).status).toBe(401);
+  expect(
+    (await intake(request(first.credential, { ...baseline(), deviceId: second.id }))).status,
+  ).toBe(400);
+  const unsafe = "SYNTHETIC_UNALLOWLISTED";
+  const rejected = await intake(request(first.credential, { ...baseline(), [unsafe]: unsafe }));
+  expect(rejected.status).toBe(400);
+  const errorBody = await rejected.text();
+  expect(errorBody.includes(unsafe) || errorBody.includes(first.credential)).toBe(false);
+  expect((await intake(request(first.credential, baseline(), { cookie }))).status).toBe(401);
+});
+
+it("serializes concurrent exact retries and conflicts and never refreshes freshness on replay", async () => {
+  const { id, credential } = await device();
+  const stream = baseline(-100);
+  const responses = await Promise.all(
+    Array.from({ length: 5 }, () => intake(request(credential, stream))),
+  );
+  expect(responses.map((response) => response.status)).toEqual([204, 204, 204, 204, 204]);
+  expect(await db.herdrSubmission.count()).toBe(1);
+  const heartbeat = signal(stream, 1);
+  const conflict = { ...heartbeat, sentAt: timestamp(-20) };
+  const racing = await Promise.all(
+    [heartbeat, conflict].map((input) => intake(request(credential, input))),
+  );
+  expect(racing.map(({ status }) => status).sort()).toEqual([204, 409]);
+  const accepted = await db.herdrDevice.findUniqueOrThrow({ where: { id } });
+  expect(accepted.freshAt).toEqual(accepted.lastReceiptAt);
+  expect(accepted.freshAt).not.toBeNull();
+  const saved = racing[0]!.status === 204 ? heartbeat : conflict;
+  const reordered = Object.fromEntries(Object.entries(saved).reverse());
+  expect((await intake(request(credential, reordered))).status).toBe(204);
+  expect((await intake(request(credential, signal(stream, 1)))).status).toBe(409);
+  expect(
+    (await intake(request(credential, { ...signal(stream, 2), sentAt: timestamp(-61_000) })))
+      .status,
+  ).toBe(409);
+  expect(
+    (await intake(request(credential, { ...signal(stream, 2), sentAt: timestamp(6_000) }))).status,
+  ).toBe(409);
+  expect((await db.herdrDevice.findUniqueOrThrow({ where: { id } })).freshAt).toEqual(
+    accepted.freshAt,
+  );
+  expect(await db.herdrSubmission.count()).toBe(2);
+});
+
+it("requires a new baseline after a gap and rejects skipped sequences and older streams", async () => {
+  const { id, credential } = await device();
+  const stream = baseline(-200);
+  expect((await intake(request(credential, signal(stream, 1)))).status).toBe(409);
+  expect((await intake(request(credential, stream))).status).toBe(204);
+  expect((await intake(request(credential, signal(stream, 2)))).status).toBe(409);
+  expect((await intake(request(credential, signal(stream, 1, "gap")))).status).toBe(204);
+  const next = {
+    ...signal(stream, 2),
+    kind: "observations",
+    observations: stream.observations,
+  };
+  expect((await intake(request(credential, next))).status).toBe(409);
+  const delayed = baseline(-100);
+  const current = { ...baseline(), gapBeforeBaseline: true };
+  expect((await intake(request(credential, current))).status).toBe(204);
+  expect((await intake(request(credential, delayed))).status).toBe(409);
+  expect((await intake(request(credential, baseline(5, stream.streamId)))).status).toBe(409);
+  expect((await intake(request(credential, signal(stream, 2)))).status).toBe(409);
+  expect((await intake(request(credential, stream))).status).toBe(204);
+  expect((await db.herdrDevice.findUniqueOrThrow({ where: { id } })).freshAt).toBeNull();
+  expect((await intake(request(credential, signal(current, 1)))).status).toBe(204);
+});
+
+it("orders intake behind an in-flight revocation and rejects further writes or retries", async () => {
+  const { id, credential } = await device();
+  const stream = baseline(-100);
+  expect((await intake(request(credential, stream))).status).toBe(204);
+  expect((await intake(request(credential, signal(stream, 1)))).status).toBe(204);
+  const revoker = new Client(poolConfig(process.env.TEST_DATABASE_URL!));
+  await revoker.connect();
+  try {
+    const {
+      rows: [holder],
+    } = await revoker.query("SELECT current_database() AS name, pg_backend_pid() AS pid");
+    assertConnectedToTestDatabase(holder.name);
+    await revoker.query("BEGIN");
+    await revoker.query('UPDATE "HerdrDevice" SET "revokedAt" = clock_timestamp() WHERE id = $1', [
+      id,
+    ]);
+    const pending = intake(request(credential, signal(stream, 2)));
+    await expect
+      .poll(async () => {
+        const [row] = await db.$queryRaw<{ blocked: boolean }[]>`
+        SELECT EXISTS (
+          SELECT FROM pg_stat_activity WHERE ${holder.pid}::int = ANY(pg_blocking_pids(pid))
+        ) AS blocked
+      `;
+        return row?.blocked;
+      })
+      .toBe(true);
+    await revoker.query("COMMIT");
+    expect((await pending).status).toBe(401);
+  } finally {
+    await revoker.end();
+  }
+  expect((await intake(request(credential, stream))).status).toBe(401);
+  const revoked = await revoke(browser("DELETE"), context(workspace, id));
+  expect(revoked.status).toBe(200);
+  const stored = await db.herdrDevice.findUniqueOrThrow({ where: { id } });
+  expect(stored.freshAt).toBeNull();
+  expect(stored.sequence).toBe(1);
+  expect(await db.herdrSubmission.count()).toBe(2);
+});
+
+it("bounds bytes, batches, body read time, encoding, and request rates", async () => {
+  const { id, credential } = await device();
+  expect((await intake(request(credential, " ".repeat(HERDR_MAX_BODY_BYTES + 1)))).status).toBe(
+    400,
+  );
+  expect(
+    (
+      await intake(
+        request(credential, baseline(), { "content-length": String(HERDR_MAX_BODY_BYTES + 1) }),
+      )
+    ).status,
+  ).toBe(400);
+  expect(
+    (await intake(request(credential, baseline(), { "content-encoding": "gzip" }))).status,
+  ).toBe(400);
+  const batch = baseline();
+  batch.observations = Array.from({ length: 257 }, (_, index) => ({
+    ...batch.observations[0]!,
+    observationId: randomUUID(),
+    order: index + 1,
+  }));
+  expect((await intake(request(credential, batch))).status).toBe(400);
+  let cancelled = false;
+  const slow = new Request(`${BASE_URL}/api/v1/herdr/intake`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
+    body: new ReadableStream({
+      cancel() {
+        cancelled = true;
+      },
+    }),
+    duplex: "half",
+  } as RequestInit);
+  expect((await intake(slow)).status).toBe(400);
+  expect(cancelled).toBe(true);
+
+  async function fill(key: string, count: number) {
+    await db.rateLimit.update({
+      where: { key },
+      data: { count, lastRequest: BigInt(Date.now() + 60_000) },
+    });
+  }
+  await fill(`herdr:v1:device:${id}`, 90);
+  expect((await intake(request(credential, baseline()))).status).toBe(429);
+  await fill("herdr:v1:ingress", 600);
+  expect((await intake(request("invalid", baseline()))).status).toBe(429);
+  expect(await db.herdrSubmission.count()).toBe(0);
+});

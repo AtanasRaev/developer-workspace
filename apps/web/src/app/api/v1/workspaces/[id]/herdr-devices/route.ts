@@ -1,0 +1,34 @@
+import { HerdrCredential, HerdrDeviceItem } from "@devws/contracts/herdr-values";
+import { z } from "zod";
+import { getRouteFallbackHandlers } from "@/lib/api/fallback";
+import { apiHandler } from "@/lib/api/handler";
+import { enrollHerdrDevice, listHerdrDevices } from "@/modules/herdr/devices";
+
+const route = "/api/v1/workspaces/[id]/herdr-devices";
+const params = z.object({ id: z.string() });
+
+export const GET = apiHandler({
+  route,
+  params,
+  auth: true,
+  logRequest: false,
+  response: HerdrDeviceItem.array(),
+  async handle({ principal, params }) {
+    return { data: await listHerdrDevices(principal, params.id) };
+  },
+});
+
+export const POST = apiHandler({
+  route,
+  params,
+  auth: true,
+  logRequest: false,
+  body: z.strictObject({ enroll: z.literal(true) }),
+  response: HerdrDeviceItem.extend({ credential: HerdrCredential }),
+  successStatus: 201,
+  async handle({ principal, params }) {
+    return { data: await enrollHerdrDevice(principal, params.id) };
+  },
+});
+
+export const { OPTIONS, PUT, PATCH, DELETE } = getRouteFallbackHandlers(route, "POST");

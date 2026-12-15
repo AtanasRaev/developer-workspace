@@ -11,6 +11,7 @@
     "./manual-link-values": "./src/manual-link-values.ts",
     "./project-values": "./src/project-values.ts",
     "./terminal": "./src/terminal.ts",
+    "./herdr-values": "./src/herdr-values.ts",
     "./task-values": "./src/task-values.ts",
     "./time-entry-values": "./src/time-entry-values.ts",
     "./workspace-values": "./src/workspace-values.ts"

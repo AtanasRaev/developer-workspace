@@ -235,6 +235,14 @@ Use `POST .../tasks/{taskId}/pull-request-links/from-github`. Send `number`, `co
 
 An exact retry reads the creation receipt with current workspace and task authorization. The PR can be closed and the repository can be disconnected. A removed link returns a conflict. A stale connection, missing permission, or unavailable PR also returns a conflict. A temporary provider failure returns `503 SERVICE_UNAVAILABLE`. No provider failure changes the saved connection.
 
+## Herdr device routes (Implemented locally, v0.7 slice 3)
+
+- `GET /api/v1/workspaces/{id}/herdr-devices` lists the signed-in owner's Personal devices. The response includes `id`, `createdAt`, and `revokedAt`.
+- `POST /api/v1/workspaces/{id}/herdr-devices` requires the permitted Origin and `{"enroll":true}`. It returns HTTP 201 with the device fields and `credential`. Save the credential on the selected device. The response has `Cache-Control: no-store`.
+- `DELETE /api/v1/workspaces/{id}/herdr-devices/{deviceId}` requires the permitted Origin and `{}`. It revokes that device. A retry returns the saved revocation time.
+- `POST /api/v1/herdr/intake` accepts a device bearer credential and a version 1 JSON submission. Send no cookies or query parameters. The body limit is 96 KiB and the read deadline is 2.5 seconds. A batch has at most 256 observations. Use `baseline`, `observations`, `heartbeat`, or `gap`. The service allows 600 intake requests per minute in one shared counter and 90 requests per minute per authenticated device. The minute starts at a UTC minute boundary.
+- HTTP 204 acknowledges a new submission or a retry with the same normalized content. HTTP 409 indicates a conflict with the saved receipt or stream, or a send time outside the allowed interval. Errors use the standard fixed envelope. [Stream rules and credential use](v0.7-herdr.md#personal-device-enrollment-and-outbound-intake-implemented-v07-slice-3)
+
 ## External report routes (Implemented locally, v0.5)
 
 - `POST /api/v1/reports` accepts a signed report for one configured project.

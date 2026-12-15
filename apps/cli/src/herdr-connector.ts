@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { compareAgents, normalizeAgent, type AgentObservation } from "./agent-observation.ts";
 import { parseAgentList, parsePong, type InventoryAgent } from "./herdr-discovery-contract.ts";
+import { HerdrDelivery, type HerdrDestination } from "./herdr-delivery.ts";
 import { lockHerdrEndpoint } from "./herdr-endpoint-lock.ts";
 import type { HerdrEvent } from "./herdr-event-contract.ts";
 import { endpointIdentity, exchangeHerdr } from "./herdr-ipc.ts";
@@ -38,16 +39,30 @@ export class HerdrConnector {
   #controller?: AbortController;
   #task?: Promise<void>;
   #closed = false;
+  #delivery?: HerdrDelivery;
   #maintenance: ReturnType<typeof setInterval>;
 
   constructor(
     directory: string,
-    options: { clock?: Clock; limits?: ConstructorParameters<typeof HerdrLocalState>[2] } = {},
+    options: {
+      clock?: Clock;
+      limits?: ConstructorParameters<typeof HerdrLocalState>[2];
+      destination?: HerdrDestination;
+      onDeliveryBlocked?: () => void;
+    } = {},
   ) {
     if (activeDirectories.has(directory)) throw new Error("HERDR_CONNECTOR_ACTIVE");
     this.#directory = directory;
     this.#clock = options.clock ?? clock;
     this.#state = new HerdrLocalState(directory, this.#clock.now, options.limits);
+    if (options.destination) {
+      this.#delivery = new HerdrDelivery(
+        options.destination,
+        this.#state,
+        this.#clock,
+        options.onDeliveryBlocked,
+      );
+    }
     activeDirectories.add(directory);
     this.#maintenance = setInterval(() => {
       try {
@@ -118,6 +133,10 @@ export class HerdrConnector {
     }
   }
 
+  async finished(): Promise<void> {
+    await this.#task;
+  }
+
   pending() {
     this.#requireOpen();
     try {
@@ -160,7 +179,8 @@ export class HerdrConnector {
     this.#health = "off";
   }
 
-  async #run(approval: Approval, confirmedIdentity: string | undefined, signal: AbortSignal) {
+  async #run(confirmed: Approval, confirmedIdentity: string | undefined, signal: AbortSignal) {
+    const approval = this.#delivery?.begin(confirmed) ?? confirmed;
     const permitted = () => !signal.aborted && this.#state.permits(approval);
     let delay = 250;
     this.#state.begin(approval, true);
@@ -196,6 +216,7 @@ export class HerdrConnector {
           throw error;
       } finally {
         segment.abort();
+        this.#delivery?.interrupt();
       }
       if (!permitted()) break;
       this.#health = "stale";
@@ -230,6 +251,8 @@ export class HerdrConnector {
     let statusPanes: string[] = [];
     let statusGap = false;
     let retryMs = 250;
+    let upload: AbortController | undefined;
+    let deliveryBoundary = false;
     const stopStatus = () => {
       paneStream?.abort();
       statusPanes = [];
@@ -239,6 +262,8 @@ export class HerdrConnector {
       const accepted = panes.filter(({ workspaceId }) => inScope(workspaceId));
       if (!accepted.length) return;
       if (identityBoundary) {
+        upload?.abort();
+        deliveryBoundary = true;
         this.#health = "stale";
         lifecycleRevision++;
         if (accepted.some(({ paneId }) => statusPanes.includes(paneId))) stopStatus();
@@ -258,6 +283,7 @@ export class HerdrConnector {
 
       if (statusGap) {
         stopStatus();
+        deliveryBoundary = true;
         occupants.clear();
         this.#state.queue(approval, [{ kind: "gap" }]);
         statusGap = false;
@@ -287,7 +313,10 @@ export class HerdrConnector {
       const current = new Map(agents.map((agent) => [agent.pane_id, agent]));
       for (const [pane, occupant] of occupants) {
         const agent = current.get(pane);
-        if (!agent || occupant.identity !== occupantIdentity(agent)) occupants.delete(pane);
+        if (!agent || occupant.identity !== occupantIdentity(agent)) {
+          occupants.delete(pane);
+          deliveryBoundary = true;
+        }
       }
       const panes = agents.map((agent) => agent.pane_id).sort();
       if (new Set(panes).size !== panes.length || panes.some((pane) => !pane)) {
@@ -295,6 +324,7 @@ export class HerdrConnector {
       }
       if (panes.length !== statusPanes.length || panes.some((pane, i) => pane !== statusPanes[i])) {
         this.#health = "stale";
+        deliveryBoundary = true;
         stopStatus();
         // Install the new set, then read a fresh baseline with both subscriptions running.
         if (panes.length) {
@@ -305,6 +335,7 @@ export class HerdrConnector {
           const statusFailed = () => {
             this.#health = "stale";
             statusGap = true;
+            upload?.abort();
             wake?.abort();
           };
           try {
@@ -324,7 +355,26 @@ export class HerdrConnector {
       baseline();
       retryMs = 250;
 
-      if (!dirty) {
+      if (this.#delivery) {
+        if (deliveryBoundary) {
+          this.#delivery.interrupt();
+          deliveryBoundary = false;
+        }
+        upload = new AbortController();
+        const uploadSignal = AbortSignal.any([signal, upload.signal]);
+        const uploadPermitted = () =>
+          permitted() && !uploadSignal.aborted && endpointIdentity(endpoint) === identity;
+        await this.#delivery.deliver(
+          approval,
+          accepted.records,
+          accepted.inventory,
+          uploadSignal,
+          uploadPermitted,
+        );
+        upload = undefined;
+      }
+
+      if (!dirty && !statusGap) {
         wake = new AbortController();
         await this.#wait(refreshMs, AbortSignal.any([signal, wake.signal]));
         wake = undefined;
@@ -343,18 +393,21 @@ export class HerdrConnector {
     normalized.sort(
       (a, b) => compareAgents(a, b) || a.agent.pane_id.localeCompare(b.agent.pane_id),
     );
-    const additions: Omit<AgentObservation, "order" | "observedAt" | "observationId">[] = [];
+    type Sample = Omit<AgentObservation, "order" | "observedAt" | "observationId">;
+    const additions: Sample[] = [];
+    const inventory: Sample[] = [];
     for (const { agent, agentType, status } of normalized) {
       const identity = occupantIdentity(agent);
       const previous = occupants.get(agent.pane_id);
       const same = previous?.identity === identity;
-      if (same && previous.status === status) continue;
       const sessionId = same ? previous.sessionId : crypto.randomUUID();
       occupants.set(agent.pane_id, { sessionId, identity, status });
-      additions.push({ provider: "herdr", agentSessionId: sessionId, agentType, status });
+      const sample: Sample = { provider: "herdr", agentSessionId: sessionId, agentType, status };
+      inventory.push(sample);
+      if (!same || previous.status !== status) additions.push(sample);
     }
-    this.#state.queue(approval, additions);
-    return permitted();
+    const records = this.#state.queue(approval, additions);
+    return permitted() ? { records, inventory } : undefined;
   }
 
   async #wait(ms: number, signal: AbortSignal) {

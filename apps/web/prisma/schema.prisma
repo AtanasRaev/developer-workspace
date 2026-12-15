@@ -75,16 +75,16 @@ model User {
   createdAt     DateTime @default(now()) @db.Timestamptz(3)
   updatedAt     DateTime @updatedAt @db.Timestamptz(3)
 
-  emailVerification AccountEmailVerification?
-  preferences     UserPreferences?
-  ownedWorkspaces Workspace[]
-  memberships     WorkspaceMember[]
-  sessions        Session[]
-  accounts        Account[]
-  terminalTokens  ProjectTerminalToken[]
-  receivedTeamInvitations TeamInvitation[] @relation("TeamInvitationRecipient")
-  issuedTeamInvitations TeamInvitation[] @relation("TeamInvitationIssuer")
-  reportNotifications ReportNotification[]
+  emailVerification       AccountEmailVerification?
+  preferences             UserPreferences?
+  ownedWorkspaces         Workspace[]
+  memberships             WorkspaceMember[]
+  sessions                Session[]
+  accounts                Account[]
+  terminalTokens          ProjectTerminalToken[]
+  receivedTeamInvitations TeamInvitation[]          @relation("TeamInvitationRecipient")
+  issuedTeamInvitations   TeamInvitation[]          @relation("TeamInvitationIssuer")
+  reportNotifications     ReportNotification[]
 }
 
 /// One challenge or completed email verification for an account.
@@ -307,12 +307,12 @@ model GitHubWebhookDelivery {
 
 /// One immutable merge fact, visible on exact PR associations in the original project.
 model GitHubPullRequestMerge {
-  workspaceId  String   @db.Uuid
-  projectId    String   @db.Uuid
-  repositoryId String   @db.VarChar(16)
+  workspaceId  String    @db.Uuid
+  projectId    String    @db.Uuid
+  repositoryId String    @db.VarChar(16)
   number       BigInt
-  mergedAt     DateTime @db.Timestamptz(3)
-  receivedAt   DateTime @default(now()) @db.Timestamptz(3)
+  mergedAt     DateTime  @db.Timestamptz(3)
+  receivedAt   DateTime  @default(now()) @db.Timestamptz(3)
   readyAt      DateTime? @db.Timestamptz(3)
 
   project Project @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade, map: "GitHubPullRequestMerge_project_fkey")
@@ -512,8 +512,8 @@ model Invoice {
   finalizedAt DateTime?       @db.Timestamptz(3)
   createdAt   DateTime        @default(now()) @db.Timestamptz(3)
 
-  workspace Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade, onUpdate: NoAction)
-  project   Project       @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: NoAction, onUpdate: NoAction, map: "Invoice_project_fkey")
+  workspace Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  project   Project          @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: NoAction, onUpdate: NoAction, map: "Invoice_project_fkey")
   lines     InvoiceLine[]
   payments  InvoicePayment[]
 
@@ -711,6 +711,7 @@ model WorkspaceMember {
   user         User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
   assignments  TeamTaskAssignment[]
   activeTimers TeamProjectTimer[]
+  herdrDevices HerdrDevice[]
 
   @@id([workspaceId, userId])
   @@index([userId])
@@ -793,4 +794,46 @@ model RateLimit {
   key         String @unique
   count       Int
   lastRequest BigInt
+}
+
+model HerdrDevice {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId      String    @db.Uuid
+  userId           String    @db.Uuid
+  credentialDigest Bytes
+  createdAt        DateTime  @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(3)
+  revokedAt        DateTime? @db.Timestamptz(3)
+  streamId         String?   @db.Uuid
+  streamStartedAt  DateTime? @db.Timestamptz(3)
+  sequence         Int?
+  lastReceiptAt    DateTime? @db.Timestamptz(3)
+  freshAt          DateTime? @db.Timestamptz(3)
+  needsBaseline    Boolean   @default(dbgenerated("true"))
+
+  member      WorkspaceMember   @relation(fields: [workspaceId, userId], references: [workspaceId, userId], onDelete: Cascade, onUpdate: Restrict)
+  submissions HerdrSubmission[]
+
+  @@unique([workspaceId, id])
+  @@index([workspaceId, userId])
+}
+
+model HerdrSubmission {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId       String   @db.Uuid
+  deviceId          String   @db.Uuid
+  submissionId      String   @db.Uuid
+  streamId          String   @db.Uuid
+  sequence          Int
+  kind              String
+  sentAt            DateTime @db.Timestamptz(3)
+  receivedAt        DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(3)
+  digest            Bytes
+  observations      Json
+  gapBeforeBaseline Boolean
+
+  device HerdrDevice @relation(fields: [workspaceId, deviceId], references: [workspaceId, id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@unique([deviceId, submissionId])
+  @@unique([deviceId, streamId, sequence])
+  @@index([workspaceId, deviceId])
 }

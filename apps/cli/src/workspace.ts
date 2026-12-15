@@ -3,7 +3,8 @@
 import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { realpathSync } from "node:fs";
-import { debuglog } from "node:util";
+import { requirePrivateDiagnostics } from "./private-diagnostics.ts";
+import { runHerdrCommand } from "./herdr-command.ts";
 import {
   TaskReadTokenSecret,
   TerminalStartInput,
@@ -55,25 +56,15 @@ type Options = {
   output?: (message: string) => void;
 };
 
-function requirePrivateDiagnostics() {
-  // Node debug output can inspect request options, raw terminal input, and Git arguments.
-  const debugCategories = ["http", "https", "net", "tls", "stream", "child_process"];
-  const tlsDiagnostic = /^--(?:trace-tls|tls-keylog)(?:=|$)/;
-  const nodeOptions = (process.env.NODE_OPTIONS ?? "").replaceAll(/["\\]/g, "").split(/\s+/);
-  const tracesTls = [...process.execArgv, ...nodeOptions].some((option) =>
-    tlsDiagnostic.test(option.replaceAll("_", "-")),
-  );
-
-  if (tracesTls || debugCategories.some((category) => debuglog(category).enabled)) {
-    throw new CliError("Disable Node diagnostics before running workspace.");
-  }
-}
-
 export async function runWorkspace(args: readonly string[], options: Options = {}) {
   const [command, ...commandArgs] = args;
   const output = options.output ?? ((message: string) => process.stdout.write(`${message}\n`));
   if (command === "--help" && commandArgs.length === 0) {
-    output(usage);
+    output(usage + " Use workspace herdr for device enrollment and collection.");
+    return;
+  }
+  if (command === "herdr") {
+    await runHerdrCommand(commandArgs, output);
     return;
   }
   const timerCommand =

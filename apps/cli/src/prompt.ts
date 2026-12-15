@@ -1,9 +1,9 @@
 import { CliError } from "./error.ts";
 import { stdin, stderr } from "node:process";
 
-export function promptToken() {
+export function promptToken(label = "Project token") {
   if (!stdin.isTTY || !stderr.isTTY) {
-    throw new CliError("Use an interactive terminal to enter the project token.");
+    throw new CliError(`Use an interactive terminal to enter the ${label.toLowerCase()}.`);
   }
 
   return new Promise<string>((resolve, reject) => {
@@ -38,7 +38,7 @@ export function promptToken() {
     }
 
     stdin.setRawMode(true);
-    stderr.write("Project token: ");
+    stderr.write(`${label}: `);
     stdin.once("end", cancel);
     stdin.once("error", cancel);
     process.once("SIGINT", cancel);

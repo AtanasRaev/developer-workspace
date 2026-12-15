@@ -147,6 +147,10 @@ Herdr completion criterion. A developer can connect a machine that runs Herdr an
 
 The local adapter checks approval for one endpoint and a selected workspace set. It uses synthetic Herdr replies to test agent discovery and the observation fields. [Fixture coverage and pending live checks](v0.7-herdr.md#fixture-backed-discovery-implemented-v07-slice-1)
 
+### Herdr connector lifecycle and intake (Implemented locally, v0.7 slices 2–3)
+
+The local connector reads Herdr after approval. An owner can enroll or revoke a device in their Personal workspace. The connector sends normalized observations and heartbeats to the configured Devaxis origin. [Setup and verification limits](v0.7-herdr.md#personal-device-enrollment-and-outbound-intake-implemented-v07-slice-3)
+
 ## v0.8 — Distribution and production hardening (Planned)
 
 Self-hosting with Docker Compose, public registration (after email verification and password recovery), production environment and database, security hardening, runtime database role with minimum permissions, `trustedProxies` for self-hosting, onboarding, accessibility, performance, backups, data export.

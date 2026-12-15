@@ -80,6 +80,12 @@ export default async function OverviewPage() {
                       </a>
                     </nav>
                     <MonthlyDashboard dashboard={dashboard} />
+                    <a
+                      href={`/app/workspaces/${workspace.id}/herdr-devices`}
+                      className={buttonVariants({ variant: "outline" })}
+                    >
+                      Herdr devices
+                    </a>
                   </>
                 ) : workspace.type === "TEAM" ? (
                   <nav aria-label="Team workspace" className="flex flex-wrap gap-2">

@@ -11,6 +11,8 @@ export type CredentialStore = {
   remove(target: Target, purpose: CredentialPurpose): Promise<void>;
 };
 
+type DeviceTarget = { server: string; deviceId: string };
+
 type StoreOptions = {
   env?: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
@@ -24,14 +26,12 @@ const linuxOnly = "Saved credentials require Linux with Secret Service. Use the 
 const localBus = /^unix:(?:path=\/|abstract=)[A-Za-z0-9_./%-]+(?:,guid=[0-9a-f]{32})?$/i;
 const maxOutputBytes = 100;
 
-function attributes(target: Target, purpose: CredentialPurpose) {
-  const key = createHash("sha256")
-    .update(JSON.stringify([target.server, target.workspace, target.project, purpose]))
-    .digest("hex");
+function attributes(identity: readonly string[]) {
+  const key = createHash("sha256").update(JSON.stringify(identity)).digest("hex");
   return ["service", service, "target", key];
 }
 
-export function createSecretToolStore(options: StoreOptions = {}): CredentialStore {
+function createLocalSecretStore(options: StoreOptions) {
   const {
     env = process.env,
     platform = process.platform,
@@ -98,29 +98,50 @@ export function createSecretToolStore(options: StoreOptions = {}): CredentialSto
   }
 
   return {
-    async save(target, purpose, token) {
-      await run(
-        ["store", "--label=Developer Workspace CLI", ...attributes(target, purpose)],
-        token,
-      ).catch(() => {
-        throw new CliError(
-          "Could not confirm credential storage. Check your keyring before retrying.",
-        );
-      });
+    async save(identity: string[], token: string) {
+      await run(["store", "--label=Developer Workspace CLI", ...attributes(identity)], token).catch(
+        () => {
+          throw new CliError(
+            "Could not confirm credential storage. Check your keyring before retrying.",
+          );
+        },
+      );
     },
-    async read(target, purpose) {
-      return run(["lookup", ...attributes(target, purpose)]).catch(() => {
+    async read(identity: string[]) {
+      return run(["lookup", ...attributes(identity)]).catch(() => {
         throw new CliError(
           "No saved credential is accessible. Unlock the keyring or use the hidden prompt.",
         );
       });
     },
-    async remove(target, purpose) {
-      await run(["clear", ...attributes(target, purpose)]).catch(() => {
+    async remove(identity: string[]) {
+      await run(["clear", ...attributes(identity)]).catch(() => {
         throw new CliError(
           "Could not confirm credential removal. Check the keyring or revoke the token in the browser.",
         );
       });
     },
+  };
+}
+
+export function createSecretToolStore(options: StoreOptions = {}): CredentialStore {
+  const store = createLocalSecretStore(options);
+  return {
+    save: ({ server, workspace, project }, purpose, token) =>
+      store.save([server, workspace, project, purpose], token),
+    read: ({ server, workspace, project }, purpose) =>
+      store.read([server, workspace, project, purpose]),
+    remove: ({ server, workspace, project }, purpose) =>
+      store.remove([server, workspace, project, purpose]),
+  };
+}
+
+export function createHerdrCredentialStore(options: StoreOptions = {}) {
+  const store = createLocalSecretStore(options);
+  return {
+    save: ({ server, deviceId }: DeviceTarget, token: string) =>
+      store.save(["herdr", server, deviceId], token),
+    read: ({ server, deviceId }: DeviceTarget) => store.read(["herdr", server, deviceId]),
+    remove: ({ server, deviceId }: DeviceTarget) => store.remove(["herdr", server, deviceId]),
   };
 }

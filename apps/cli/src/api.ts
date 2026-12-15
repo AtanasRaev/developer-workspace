@@ -70,3 +70,49 @@ export function field(value: unknown, key: string): unknown {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   return (value as Record<string, unknown>)[key];
 }
+
+/** Sends one HTTPS submission. Only an empty 204 response acknowledges it. */
+export function postAcknowledgment(url: URL, token: string, body: string, signal: AbortSignal) {
+  return new Promise<number>((resolve, reject) => {
+    const fail = () => reject(new CliError("HERDR_INTAKE_UNAVAILABLE"));
+    const outgoing = httpsRequest(
+      url,
+      {
+        agent: httpsAgent,
+        signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
+        maxHeaderSize: 8192,
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Content-Length": Buffer.byteLength(body),
+          Authorization: `Bearer ${token}`,
+        },
+      },
+      (response) => {
+        const status = response.statusCode ?? 0;
+        if (status !== 204) {
+          response.destroy();
+          if (status >= 300 && status < 400) fail();
+          else resolve(status);
+          return;
+        }
+        const length = response.headers["content-length"];
+        if ((length !== undefined && length !== "0") || response.headers["transfer-encoding"]) {
+          response.destroy();
+          fail();
+          return;
+        }
+        response.once("error", fail);
+        response.once("aborted", fail);
+        response.once("data", () => {
+          response.destroy();
+          fail();
+        });
+        response.once("end", () => resolve(204));
+        response.resume();
+      },
+    );
+    outgoing.once("error", fail);
+    outgoing.end(body);
+  });
+}
