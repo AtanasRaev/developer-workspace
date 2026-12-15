@@ -1,11 +1,20 @@
 import { randomUUID } from "node:crypto";
-import { InvoiceItem, InvoicePicker, TimeEntryItem } from "@devws/contracts";
+import {
+  InvoiceDetailItem,
+  InvoiceItem,
+  InvoicePaymentItem,
+  InvoicePaymentReversalItem,
+  InvoicePicker,
+  TimeEntryItem,
+} from "@devws/contracts";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import {
   DELETE,
   GET,
   PATCH,
 } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/invoices/[invoiceId]/route";
+import { POST as postPayment } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/invoices/[invoiceId]/payments/route";
+import { POST as postReversal } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/invoices/[invoiceId]/payments/[paymentId]/reversal/route";
 import { GET as picker } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/invoices/eligible-entries/route";
 import {
   GET as list,
@@ -65,9 +74,15 @@ function request(
   project: Project,
   handler: Handler,
   method = "GET",
-  options: { invoiceId?: string; body?: object; suffix?: string; cookie?: string } = {},
+  options: {
+    invoiceId?: string;
+    body?: object;
+    suffix?: string;
+    cookie?: string;
+    paymentId?: string;
+  } = {},
 ) {
-  const { invoiceId, body, suffix = "", cookie = project.cookie } = options;
+  const { invoiceId, body, suffix = "", cookie = project.cookie, paymentId } = options;
   return apiRequest(
     handler,
     `/workspaces/${project.workspaceId}/projects/${project.projectId}/invoices${invoiceId ? `/${invoiceId}` : ""}${suffix}`,
@@ -78,6 +93,7 @@ function request(
         id: project.workspaceId,
         projectId: project.projectId,
         ...(invoiceId ? { invoiceId } : {}),
+        ...(paymentId ? { paymentId } : {}),
       },
       headers,
       body: body && JSON.stringify(body),
@@ -214,15 +230,17 @@ describe("Invoice preparation", () => {
       ),
       200,
     );
-    expect(await data(await request(project, GET, "GET", { invoiceId: invoice.id }), 200)).toEqual(
-      invoice,
-    );
+    expect(await data(await request(project, GET, "GET", { invoiceId: invoice.id }), 200)).toEqual({
+      ...invoice,
+      payments: null,
+    });
     const finalized = InvoiceItem.parse(await data(await finalize(project, invoice.id), 200));
     expect(finalized).toEqual({ ...invoice, number: "1", finalizedAt: expect.any(String) });
     await db.timeEntry.deleteMany({ where: { id: { in: [first.id, second.id, third.id] } } });
-    expect(await data(await request(project, GET, "GET", { invoiceId: invoice.id }), 200)).toEqual(
-      finalized,
-    );
+    expect(await data(await request(project, GET, "GET", { invoiceId: invoice.id }), 200)).toEqual({
+      ...finalized,
+      payments: { netPaid: "0.00", outstanding: finalized.total, status: "unpaid", history: [] },
+    });
     expect(await db.invoiceLine.count({ where: { workspaceId, invoiceId: invoice.id } })).toBe(3);
     expect((await discard(project, invoice.id)).status).toBe(409);
     await db.workspace.delete({ where: { id: workspaceId } });
@@ -523,8 +541,197 @@ describe("Invoice preparation", () => {
         }
       }
     }
-    expect(await data(await request(project, GET, "GET", { invoiceId: invoice.id }), 200)).toEqual(
-      invoice,
+    expect(await data(await request(project, GET, "GET", { invoiceId: invoice.id }), 200)).toEqual({
+      ...invoice,
+      payments: null,
+    });
+  });
+});
+
+describe("Manual invoice payments", () => {
+  function paymentInput(amount: string, paymentDate = "2024-02-29") {
+    return { requestId: randomUUID(), amount, paymentDate };
+  }
+
+  function record(project: Project, invoiceId: string, body: object, cookie = project.cookie) {
+    return request(project, postPayment, "POST", { invoiceId, suffix: "/payments", body, cookie });
+  }
+
+  function reverse(
+    project: Project,
+    invoiceId: string,
+    paymentId: string,
+    cookie = project.cookie,
+  ) {
+    return request(project, postReversal, "POST", {
+      invoiceId,
+      paymentId,
+      suffix: `/payments/${paymentId}/reversal`,
+      body: { action: "reverse" },
+      cookie,
+    });
+  }
+
+  async function detail(project: Project, invoiceId: string) {
+    return InvoiceDetailItem.parse(
+      await data(await request(project, GET, "GET", { invoiceId }), 200),
     );
+  }
+
+  async function makeInvoice(project: Project, second = 0, finalized = true) {
+    const source = await entry(project, second, second + 3);
+    const invoice = await draft(project, [source.id]);
+    if (finalized) await data(await finalize(project, invoice.id), 200);
+    return invoice.id;
+  }
+
+  it("calculates exact partial and full payments and returns the original payment on retry", async () => {
+    const { project } = await setup();
+    await rate(project, 1, 0, "360.0000", "EUR");
+    const id = await makeInvoice(project);
+    expect((await detail(project, id)).payments).toEqual({
+      netPaid: "0.00",
+      outstanding: "0.30",
+      status: "unpaid",
+      history: [],
+    });
+
+    const input = paymentInput("0.1");
+    const payment = InvoicePaymentItem.parse(await data(await record(project, id, input), 201));
+    expect(payment).toMatchObject({ amount: "0.10", paymentDate: "2024-02-29" });
+    expect((await detail(project, id)).payments).toEqual({
+      netPaid: "0.10",
+      outstanding: "0.20",
+      status: "partially_paid",
+      history: [payment],
+    });
+    expect((await record(project, id, paymentInput("0.21"))).status).toBe(409);
+    expect((await record(project, id, { ...input, amount: "0.11" })).status).toBe(409);
+    expect((await record(project, id, { ...input, paymentDate: "2024-03-01" })).status).toBe(409);
+
+    const full = await data(await record(project, id, paymentInput("0.20")), 201);
+    expect(await detail(project, id)).toMatchObject({
+      total: "0.30",
+      payments: { netPaid: "0.30", outstanding: "0.00", status: "paid", history: [payment, full] },
+    });
+    expect(await data(await record(project, id, { ...input, amount: "0.10" }), 201)).toEqual(
+      payment,
+    );
+    expect((await record(project, id, paymentInput("0.01"))).status).toBe(409);
+  });
+
+  it("checks calendar dates, currency precision, zero balances and draft state", async () => {
+    const { project } = await setup();
+    await rate(project, 1, 0, "1200.0000", "JPY");
+    const id = await makeInvoice(project);
+    for (const amount of ["0", "0.00", "1.0", "0.9", "1.000", "-1", "1e0", "NaN", "1.00 "]) {
+      expect((await record(project, id, paymentInput(amount))).status, amount).toBe(400);
+    }
+    for (const date of [
+      "2025-02-29",
+      "2024-04-31",
+      "2024-13-01",
+      "2024-2-29",
+      "0000-01-01",
+      "2024-01-01T00:00:00Z",
+    ]) {
+      expect((await record(project, id, paymentInput("1", date))).status, date).toBe(400);
+    }
+    expect((await record(project, id, { ...paymentInput("1"), currency: "EUR" })).status).toBe(400);
+    expect((await record(project, id, { ...paymentInput("1"), amount: 1 })).status).toBe(400);
+    expect(await data(await record(project, id, paymentInput("1")), 201)).toMatchObject({
+      amount: "1",
+    });
+    expect((await detail(project, id)).payments).toMatchObject({ netPaid: "1", status: "paid" });
+
+    await rate(project, 2, 3, "0.0000", "EUR");
+    const zero = await makeInvoice(project, 3);
+    expect((await detail(project, zero)).payments).toEqual({
+      netPaid: "0.00",
+      outstanding: "0.00",
+      status: "paid",
+      history: [],
+    });
+    expect((await record(project, zero, paymentInput("0.001"))).status).toBe(400);
+    expect((await record(project, zero, paymentInput("0.01"))).status).toBe(409);
+    const draftId = await makeInvoice(project, 6, false);
+    expect((await detail(project, draftId)).payments).toBeNull();
+    expect((await record(project, draftId, paymentInput("0.01"))).status).toBe(409);
+    expect((await reverse(project, draftId, randomUUID())).status).toBe(409);
+  });
+
+  it("serializes concurrent payments and reversals and accepts a replacement after reversal", async () => {
+    const { project } = await setup();
+    await rate(project, 1, 0, "360.0000", "EUR");
+    const id = await makeInvoice(project);
+    const inputs = [paymentInput("0.20"), paymentInput("0.20")];
+    const attempts = await Promise.all(inputs.map((input) => record(project, id, input)));
+    expect(attempts.map((res) => res.status).sort()).toEqual([201, 409]);
+    const winner = attempts.findIndex((res) => res.status === 201);
+    const payment = InvoicePaymentItem.parse(await data(attempts[winner]!, 201));
+    const reversals = await Promise.all([
+      reverse(project, id, payment.id),
+      reverse(project, id, payment.id),
+    ]);
+    const [reversal, retry] = await Promise.all(
+      reversals.map(async (res) => InvoicePaymentReversalItem.parse(await data(res, 200))),
+    );
+    expect(retry).toEqual(reversal);
+    expect(reversal).toMatchObject({ paymentId: payment.id, amount: "0.20" });
+    expect((await reverse(project, id, reversal!.id)).status).toBe(404);
+    expect((await detail(project, id)).payments).toEqual({
+      netPaid: "0.00",
+      outstanding: "0.30",
+      status: "unpaid",
+      history: [payment, reversal],
+    });
+    expect(await data(await record(project, id, inputs[winner]!), 201)).toEqual(payment);
+
+    const replacement = paymentInput("0.30");
+    const duplicates = await Promise.all([
+      record(project, id, replacement),
+      record(project, id, replacement),
+    ]);
+    const [first, second] = await Promise.all(duplicates.map((res) => data(res, 201)));
+    expect(first).toEqual(second);
+    expect((await detail(project, id)).payments).toEqual({
+      netPaid: "0.30",
+      outstanding: "0.00",
+      status: "paid",
+      history: [payment, reversal, first],
+    });
+  });
+
+  it("keeps payment data owner-only and scopes reversal targets to the invoice and workspace", async () => {
+    const { project, member, outsider } = await setup();
+    await rate(project, 1, 0, "360.0000", "EUR");
+    const id = await makeInvoice(project);
+    const other = await makeInvoice(project, 3);
+    const payment = InvoicePaymentItem.parse(
+      await data(await record(project, id, paymentInput("0.13")), 201),
+    );
+    const secondWorkspace = await createTeamWorkspace(db, outsider.userId, []);
+    const otherProject = await setupProject(secondWorkspace, outsider.cookie);
+    await rate(otherProject, 1, 0, "360.0000", "EUR");
+    const crossWorkspace = await makeInvoice(otherProject);
+
+    for (const [cookie, status] of [
+      ["", 401],
+      [member.cookie, 403],
+      [outsider.cookie, 404],
+    ] as const) {
+      const responses = [
+        await request(project, GET, "GET", { invoiceId: id, cookie }),
+        await record(project, id, paymentInput("0.01"), cookie),
+        await reverse(project, id, payment.id, cookie),
+      ];
+      for (const res of responses) {
+        expect(res.status).toBe(status);
+        expect(await res.text()).not.toMatch(/2024-02-29|0\.13|recordedAt|netPaid|outstanding/);
+      }
+    }
+    expect((await reverse(project, other, payment.id)).status).toBe(404);
+    expect((await reverse(otherProject, crossWorkspace, payment.id)).status).toBe(404);
+    expect((await detail(project, id)).payments?.history).toEqual([payment]);
   });
 });

@@ -126,6 +126,9 @@ describe("buildOpenApiDocument", () => {
     "/api/v1/workspaces/{id}/projects/{projectId}/invoices": ["get", "post"],
     "/api/v1/workspaces/{id}/projects/{projectId}/invoices/eligible-entries": ["get"],
     "/api/v1/workspaces/{id}/projects/{projectId}/invoices/{invoiceId}": ["delete", "get", "patch"],
+    "/api/v1/workspaces/{id}/projects/{projectId}/invoices/{invoiceId}/payments": ["post"],
+    "/api/v1/workspaces/{id}/projects/{projectId}/invoices/{invoiceId}/payments/{paymentId}/reversal":
+      ["post"],
     "/api/v1/workspaces/{id}/projects/{projectId}/rates": ["get", "post"],
     "/api/v1/workspaces/{id}/projects/{projectId}/terminal-tokens": ["get", "post"],
     "/api/v1/workspaces/{id}/projects/{projectId}/terminal-tokens/{tokenId}": ["delete"],

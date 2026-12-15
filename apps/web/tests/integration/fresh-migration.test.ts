@@ -341,6 +341,8 @@ describe("fresh migration", () => {
           "GitHubWebhookDelivery",
           "Invoice",
           "InvoiceLine",
+          "InvoicePayment",
+          "InvoicePaymentReversal",
           "OutboxEvent",
           "OutboxConsumerCompletion",
           "OutboxReplay",

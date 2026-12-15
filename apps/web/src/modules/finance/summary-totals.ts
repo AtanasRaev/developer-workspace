@@ -11,6 +11,13 @@ export function roundEarningsMinorUnits(rateUnitsSeconds: bigint, currency: Proj
   return (rateUnitsSeconds + divisor / 2n) / divisor;
 }
 
+/** Convert a validated decimal string without rounding. */
+export function parseDecimalUnits(amount: string, digits: number): bigint {
+  const [whole, fraction = ""] = amount.split(".");
+  if (fraction.length > digits) throw new RangeError("Amount exceeds the required precision.");
+  return BigInt(whole + fraction.padEnd(digits, "0"));
+}
+
 export function formatMinorUnits(minorUnits: bigint, currency: ProjectCurrency): string {
   const digits = projectCurrencyMinorUnitDigits(currency);
   const amount = minorUnits.toString().padStart(digits + 1, "0");

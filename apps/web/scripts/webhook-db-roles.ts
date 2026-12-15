@@ -27,6 +27,8 @@ const appTables = {
   GitHubPullRequestMerge: "SELECT",
   Invoice: "SELECT, INSERT, DELETE",
   InvoiceLine: "SELECT, INSERT",
+  InvoicePayment: "SELECT, INSERT",
+  InvoicePaymentReversal: "SELECT, INSERT",
   Project: "SELECT, INSERT, UPDATE",
   Client: "SELECT, INSERT",
   ProjectGitHubRepository: "SELECT, INSERT, UPDATE",

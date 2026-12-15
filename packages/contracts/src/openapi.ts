@@ -56,6 +56,12 @@ import {
   InvoiceListItem,
   InvoiceListQuery,
   InvoicePicker,
+  InvoiceDetailItem,
+  InvoicePaymentIdParams,
+  InvoicePaymentItem,
+  InvoicePaymentReversalItem,
+  RecordInvoicePaymentInput,
+  ReverseInvoicePaymentInput,
 } from "./invoices";
 import { TASK_WRITE_MAX_BODY_BYTES } from "./task-values";
 import {
@@ -169,6 +175,9 @@ const components = {
   ProjectListEnvelope: listEnvelope(ProjectListItem),
   ProjectRateListEnvelope: listEnvelope(ProjectRateItem),
   InvoiceEnvelope: dataEnvelope(InvoiceItem),
+  InvoiceDetailEnvelope: dataEnvelope(InvoiceDetailItem),
+  InvoicePaymentEnvelope: dataEnvelope(InvoicePaymentItem),
+  InvoicePaymentReversalEnvelope: dataEnvelope(InvoicePaymentReversalItem),
   InvoiceIdEnvelope: dataEnvelope(InvoiceIdItem),
   InvoiceListEnvelope: listEnvelope(InvoiceListItem),
   InvoicePickerEnvelope: dataEnvelope(InvoicePicker),
@@ -205,6 +214,8 @@ const components = {
 const writeSchemas = {
   CreateInvoiceInput,
   DiscardInvoiceInput,
+  RecordInvoicePaymentInput,
+  ReverseInvoicePaymentInput,
   FinalizeInvoiceInput,
   RemoveTeamMemberInput,
   LeaveTeamInput,
@@ -1001,7 +1012,10 @@ export function buildOpenApiDocument() {
           security: SESSION_SECURITY,
           parameters: [workspaceIdParameter, projectIdParameter, invoiceIdParameter],
           responses: {
-            "200": successResponse("The saved invoice.", "InvoiceEnvelope"),
+            "200": successResponse(
+              "The saved invoice and its payment history if finalized.",
+              "InvoiceDetailEnvelope",
+            ),
             ...PROJECT_ERRORS,
           },
         },
@@ -1039,6 +1053,59 @@ export function buildOpenApiDocument() {
           },
         },
       },
+      "/api/v1/workspaces/{id}/projects/{projectId}/invoices/{invoiceId}/payments": {
+        post: {
+          operationId: "recordInvoicePayment",
+          summary: "Record a manual payment on a finalized invoice.",
+          security: SESSION_SECURITY,
+          parameters: [
+            workspaceIdParameter,
+            projectIdParameter,
+            invoiceIdParameter,
+            originParameter,
+          ],
+          requestBody: writeBody("RecordInvoicePaymentInput"),
+          responses: {
+            "201": successResponse(
+              "The saved payment, including on retry.",
+              "InvoicePaymentEnvelope",
+            ),
+            "409": errorResponse(
+              "The invoice is a draft, the amount exceeds the balance, or the request ID has different values.",
+            ),
+            ...PROJECT_ERRORS,
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/projects/{projectId}/invoices/{invoiceId}/payments/{paymentId}/reversal":
+        {
+          post: {
+            operationId: "reverseInvoicePayment",
+            summary: "Record a full reversal of a manual invoice payment.",
+            security: SESSION_SECURITY,
+            parameters: [
+              workspaceIdParameter,
+              projectIdParameter,
+              invoiceIdParameter,
+              {
+                name: "paymentId",
+                in: "path",
+                required: true,
+                schema: parameterSchema(InvoicePaymentIdParams.shape.paymentId),
+              },
+              originParameter,
+            ],
+            requestBody: writeBody("ReverseInvoicePaymentInput"),
+            responses: {
+              "200": successResponse(
+                "The saved reversal, including on retry.",
+                "InvoicePaymentReversalEnvelope",
+              ),
+              "409": errorResponse("The invoice is a draft."),
+              ...PROJECT_ERRORS,
+            },
+          },
+        },
       "/api/v1/workspaces/{id}/projects/{projectId}/rates": {
         get: {
           operationId: "listProjectRates",

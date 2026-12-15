@@ -121,9 +121,13 @@ Personal and Team workspace owners can [set, change, or clear a budget on a proj
 
 Personal and Team workspace owners can [prepare, print, discard, or finalize an invoice](frontend.md#invoice-preparation-implemented-v06-fourth-slice) from saved billable time.
 
+### Manual invoice payments (Implemented)
+
+Personal and Team workspace owners can [record or reverse manual payments](frontend.md#manual-invoice-payments-implemented-v06-fifth-slice) on finalized invoices. The detail page shows the payment history, balance, and payment status.
+
 ### Remaining work (Planned)
 
-Payments, voiding finalized invoices, invoice email, PDF services, tax calculation, bank and payment integrations, development cost reports, currency conversion, and budgets with more than one currency.
+Voiding finalized invoices, invoice email, PDF services, tax calculation, bank and payment integrations, development cost reports, currency conversion, and budgets with more than one currency.
 
 Completion criterion: freelancers can prepare billing data without a separate spreadsheet.
 

@@ -1,5 +1,6 @@
 import {
   DiscardInvoiceInput,
+  InvoiceDetailItem,
   FinalizeInvoiceInput,
   InvoiceIdItem,
   InvoiceIdParams,
@@ -7,7 +8,7 @@ import {
 } from "@devws/contracts";
 import { getExplicitRouteFallbackHandlers } from "@/lib/api/fallback";
 import { apiHandler } from "@/lib/api/handler";
-import { discardInvoice, finalizeInvoice, getInvoice } from "@/modules/invoices";
+import { discardInvoice, finalizeInvoice, getInvoiceDetail } from "@/modules/invoices";
 
 const route = "/api/v1/workspaces/[id]/projects/[projectId]/invoices/[invoiceId]";
 
@@ -15,9 +16,9 @@ export const GET = apiHandler({
   route,
   auth: true,
   params: InvoiceIdParams,
-  response: InvoiceItem,
+  response: InvoiceDetailItem,
   async handle({ principal, params: { id: workspaceId, projectId, invoiceId } }) {
-    return { data: await getInvoice(principal, { workspaceId, projectId }, invoiceId) };
+    return { data: await getInvoiceDetail(principal, { workspaceId, projectId }, invoiceId) };
   },
 });
 
