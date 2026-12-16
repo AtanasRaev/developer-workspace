@@ -44,6 +44,10 @@ Details: "Review before merge" in [docs/deployment.md](docs/deployment.md).
 - pnpm 10.34.9. Corepack installs this version from the `packageManager` field in `package.json`.
 - Network access during `pnpm install` and `pnpm build`.
 
+## Self-hosting (Implemented, v0.8)
+
+Use Docker Compose to run the web app and PostgreSQL on your computer or server. Follow the [self-hosting guide](docs/self-hosting.md) to start the services and register the first user.
+
 ## Local development
 
 1. Make sure that Corepack is available:

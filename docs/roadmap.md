@@ -167,9 +167,15 @@ The Personal owner can review recent observed activity by agent type and linked 
 
 The local MCP process reads private monitoring data through the existing monitor. An opted-in connector accepts typed hints and confirms agent states through its inventory. [Local setup and planned live checks](v0.7-herdr.md#local-mcp-and-observation-hooks-implemented-locally-v07-slice-6)
 
-## v0.8 — Distribution and production hardening (Planned)
+## v0.8 — Distribution and production hardening (In progress)
 
-Self-hosting with Docker Compose, public registration (after email verification and password recovery), production environment and database, security hardening, runtime database role with minimum permissions, `trustedProxies` for self-hosting, onboarding, accessibility, performance, backups, data export.
+### Self-hosting with Docker Compose (Implemented, v0.8 slice 1)
+
+Compose builds and starts the web app and PostgreSQL. A separate service applies database migrations. The first user registers with an email address on the allowlist. See the [self-hosting guide](self-hosting.md).
+
+### Remaining work (Planned, v0.8)
+
+Public registration after email verification and password recovery. A production environment and database. Security hardening. A runtime database role with minimum permissions. `trustedProxies` for self-hosting. Onboarding, accessibility, performance, backups and data export.
 
 Completion criterion: a developer who does not know the project can install or register, connect a project and start work without help.
 
