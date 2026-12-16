@@ -633,3 +633,47 @@ it("excludes receipts from activity and notifications when their baseline is mis
     attention: [],
   });
 });
+
+it("bounds device monitoring and checks current Personal workspace access for filtered reads", async () => {
+  const { id, credential } = await device();
+  await device();
+  const baseline = herdrBaseline();
+  await submit(credential, baseline);
+  await submit(credential, herdrSignal(baseline, 1));
+  const agent = {
+    deviceId: id,
+    streamId: baseline.streamId,
+    agentSessionId: baseline.observations[0]!.agentSessionId,
+  };
+  const target = { type: "project", projectId: (await project()).id };
+  expect((await link(browser("POST", { agent, target }), context())).status).toBe(201);
+  const firstDevice = (await snapshot()).data.devices[0]!;
+  const limited = await monitor(browser("GET", undefined, cookie, "?deviceLimit=1"), context());
+  expect(limited.status).toBe(200);
+  expect((await limited.json()).data).toMatchObject({
+    devices: [{ id: firstDevice.id }],
+    devicesTruncated: true,
+  });
+  const filter = `?deviceId=${id}`;
+  const read = (session = cookie) => monitor(browser("GET", undefined, session, filter), context());
+  const own = await read();
+  expect(own.status).toBe(200);
+  const data = (await own.json()).data as HerdrMonitoring;
+  expect(data.devices.map((item) => item.id)).toEqual([id]);
+  expect(data.associations).toMatchObject([{ agent, target }]);
+  const stranger = await createSignedInUser(db, "other-monitor@example.com");
+  const foreign = await read(stranger.cookie);
+  expect(foreign.status).toBe(404);
+  expect(await foreign.text()).not.toContain(agent.agentSessionId);
+  expect(await db.herdrAssociation.count({ where: { workspaceId } })).toBe(1);
+  expect(await db.herdrSubmission.count({ where: { workspaceId } })).toBe(2);
+  const replacement = await db.user.create({
+    data: { name: "Synthetic replacement owner", email: "replacement-monitor@example.com" },
+  });
+  await db.workspace.update({ where: { id: workspaceId }, data: { ownerId: replacement.id } });
+  expect((await read()).status).toBe(404);
+  await db.workspaceMember.delete({ where: { workspaceId_userId: { workspaceId, userId } } });
+  const former = await read();
+  expect(former.status).toBe(404);
+  expect(await former.text()).not.toContain(target.projectId);
+});

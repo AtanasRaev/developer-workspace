@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { herdrTargetLabelMaxLength, herdrTargetSearchMaxLength } from "./herdr-target-values";
-import { HERDR_MAX_BATCH, HerdrId, herdrAgentStatuses, herdrAgentTypes } from "./herdr-values";
+import { herdrTargetLabelMaxLength, herdrTargetSearchMaxLength } from "./herdr-target-values.ts";
+import { HERDR_MAX_BATCH, HerdrId, herdrAgentStatuses, herdrAgentTypes } from "./herdr-values.ts";
 
 export const HerdrAgentIdentity = z.strictObject({
   deviceId: HerdrId,
@@ -96,12 +96,16 @@ export const HerdrMonitoringQuery = z
   .strictObject({
     olderAlerts: AlertCursorQuery.optional(),
     newerAlerts: AlertCursorQuery.optional(),
+    deviceId: HerdrId.optional(),
+    deviceLimit: cursorInteger(20).optional(),
   })
-  .refine(({ olderAlerts, newerAlerts }) => !olderAlerts || !newerAlerts);
+  .refine(({ olderAlerts, newerAlerts }) => !olderAlerts || !newerAlerts)
+  .refine(({ deviceId, deviceLimit }) => !deviceId || deviceLimit === undefined);
 export type HerdrMonitoringQuery = z.infer<typeof HerdrMonitoringQuery>;
 
 export const HerdrMonitoring = z.object({
   checkedAt: z.iso.datetime({ precision: 3 }),
+  devicesTruncated: z.boolean().optional(),
   devices: z.array(
     z.object({
       id: HerdrId,

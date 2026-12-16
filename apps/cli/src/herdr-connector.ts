@@ -4,13 +4,19 @@ import { parseAgentList, parsePong, type InventoryAgent } from "./herdr-discover
 import { HerdrDelivery, type HerdrDestination } from "./herdr-delivery.ts";
 import { lockHerdrEndpoint } from "./herdr-endpoint-lock.ts";
 import type { HerdrEvent } from "./herdr-event-contract.ts";
+import { parseLocalObservation, type HookResult, type LocalObservation } from "./herdr-hooks.ts";
 import { endpointIdentity, exchangeHerdr } from "./herdr-ipc.ts";
 import { HerdrLocalState, type HerdrSelection } from "./herdr-local-state.ts";
 
 type Approval = NonNullable<ReturnType<HerdrLocalState["approval"]>>;
 type Clock = { now: () => number; wait: (ms: number, signal: AbortSignal) => Promise<void> };
 type Health = "off" | "stale" | "current" | "confirmation-required" | "error";
-type Occupant = { status: AgentObservation["status"]; sessionId: string; identity: string };
+type Occupant = {
+  status: AgentObservation["status"];
+  sessionId: string;
+  identity: string;
+  hints: Set<AgentObservation["status"]>;
+};
 
 function occupantIdentity({ workspace_id, terminal_id, agent, agent_session }: InventoryAgent) {
   const reference = agent_session
@@ -40,6 +46,8 @@ export class HerdrConnector {
   #task?: Promise<void>;
   #closed = false;
   #delivery?: HerdrDelivery;
+  readonly #shareHooks: boolean;
+  #offerHook?: (observation: LocalObservation) => HookResult;
   #maintenance: ReturnType<typeof setInterval>;
 
   constructor(
@@ -48,6 +56,7 @@ export class HerdrConnector {
       clock?: Clock;
       limits?: ConstructorParameters<typeof HerdrLocalState>[2];
       destination?: HerdrDestination;
+      shareHooks?: boolean;
       onDeliveryBlocked?: () => void;
     } = {},
   ) {
@@ -55,6 +64,7 @@ export class HerdrConnector {
     this.#directory = directory;
     this.#clock = options.clock ?? clock;
     this.#state = new HerdrLocalState(directory, this.#clock.now, options.limits);
+    this.#shareHooks = options.shareHooks === true;
     if (options.destination) {
       this.#delivery = new HerdrDelivery(
         options.destination,
@@ -76,6 +86,17 @@ export class HerdrConnector {
 
   get health(): Health {
     return this.#health;
+  }
+
+  observeHook(value: unknown): HookResult {
+    const observation = parseLocalObservation(value);
+    if (!observation) return "invalid";
+    if (!this.#shareHooks || this.#health === "off" || this.#closed) return "off";
+    try {
+      return this.#offerHook?.(observation) ?? "unavailable";
+    } catch {
+      return "unavailable";
+    }
   }
 
   // Call only after explicit local confirmation of this endpoint and scope.
@@ -216,6 +237,7 @@ export class HerdrConnector {
           throw error;
       } finally {
         segment.abort();
+        this.#offerHook = undefined;
         this.#delivery?.interrupt();
       }
       if (!permitted()) break;
@@ -253,6 +275,26 @@ export class HerdrConnector {
     let retryMs = 250;
     let upload: AbortController | undefined;
     let deliveryBoundary = false;
+    this.#offerHook = ({ agentSessionId, status }) => {
+      if (!permitted()) return "off";
+      if (
+        signal.aborted ||
+        this.#health !== "current" ||
+        !this.#delivery?.hasRecentAcknowledgment ||
+        endpointIdentity(endpoint) !== identity
+      )
+        return "unavailable";
+      const occupant = [...occupants.values()].find(
+        ({ sessionId }) => sessionId === agentSessionId,
+      );
+      if (!occupant) return "unavailable";
+      if (occupant.status === status || occupant.hints.has(status)) return "duplicate";
+      occupant.hints.add(status);
+      // Only a reconciled inventory can confirm a state and add an observation.
+      dirty = true;
+      wake?.abort();
+      return "accepted";
+    };
     const stopStatus = () => {
       paneStream?.abort();
       statusPanes = [];
@@ -401,10 +443,12 @@ export class HerdrConnector {
       const previous = occupants.get(agent.pane_id);
       const same = previous?.identity === identity;
       const sessionId = same ? previous.sessionId : crypto.randomUUID();
-      occupants.set(agent.pane_id, { sessionId, identity, status });
+      const changed = !same || previous.status !== status;
+      const hints = changed ? new Set<AgentObservation["status"]>() : previous.hints;
+      occupants.set(agent.pane_id, { sessionId, identity, status, hints });
       const sample: Sample = { provider: "herdr", agentSessionId: sessionId, agentType, status };
       inventory.push(sample);
-      if (!same || previous.status !== status) additions.push(sample);
+      if (changed) additions.push(sample);
     }
     const records = this.#state.queue(approval, additions);
     return permitted() ? { records, inventory } : undefined;

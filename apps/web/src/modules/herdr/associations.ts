@@ -45,6 +45,7 @@ function targetDetails(row: TargetRow): { target: Target; label: string } {
 export async function listAssociations(
   db: Prisma.TransactionClient,
   { workspaceId, userId }: WorkspaceAccess,
+  deviceId?: string,
 ) {
   const rows = await db.$queryRaw<
     (TargetRow & {
@@ -64,6 +65,7 @@ export async function listAssociations(
     LEFT JOIN "CompletedTimerSession" s ON s."workspaceId" = a."workspaceId" AND s."projectId" = p.id
         AND s.id = a."workSessionId"
     WHERE a."workspaceId" = ${workspaceId}::uuid AND a."userId" = ${userId}::uuid
+        AND (${deviceId ?? null}::uuid IS NULL OR a."deviceId" = ${deviceId ?? null}::uuid)
         AND (a."taskId" IS NULL OR t.id IS NOT NULL) AND (a."workSessionId" IS NULL OR s.id IS NOT NULL)
     ORDER BY a.id
   `;

@@ -159,6 +159,10 @@ The Personal owner can read device freshness, current observations, and recent h
 
 The Personal owner can review recent observed activity by agent type and linked project. The monitor shows private attention notifications for recent confirmed changes to Blocked. [Summary and notification rules](v0.7-herdr.md#recent-observed-activity-and-attention-implemented-locally-v07-slice-5)
 
+### Read-only MCP and local observation hooks (Implemented locally, v0.7 slice 6)
+
+The local MCP process reads private monitoring data through the existing monitor. An opted-in connector accepts typed hints and confirms agent states through its inventory. [Local setup and planned live checks](v0.7-herdr.md#local-mcp-and-observation-hooks-implemented-locally-v07-slice-6)
+
 ## v0.8 — Distribution and production hardening (Planned)
 
 Self-hosting with Docker Compose, public registration (after email verification and password recovery), production environment and database, security hardening, runtime database role with minimum permissions, `trustedProxies` for self-hosting, onboarding, accessibility, performance, backups, data export.

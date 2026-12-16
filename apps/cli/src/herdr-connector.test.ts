@@ -1223,3 +1223,150 @@ test(
     assert.ok(!(await readFile(join(stateDir, "delivery.json"), "utf8")).includes(credential));
   },
 );
+
+test("the connector does not accept hook observations by default", { skip }, async (t) => {
+  const { connector, fake, selection } = await setup(t);
+  connector.approve(selection);
+  await connector.start();
+  await baseline(fake);
+  await until(() => connector.health === "current");
+  const pending = connector.pending();
+  const observation = pending.find((record) => !("kind" in record));
+  assert.ok(observation && !("kind" in observation));
+  assert.equal(
+    connector.observeHook({
+      kind: "agent_observed",
+      agentSessionId: observation.agentSessionId,
+      status: "blocked",
+    }),
+    "off",
+  );
+  assert.deepEqual(connector.pending(), pending);
+  assert.equal(fake.calls.length, 5);
+});
+
+test(
+  "opt-in hooks reconcile through the inventory and stop on gaps, revocation and local stop",
+  { skip },
+  async (t) => {
+    let intakeStatus = 204;
+    const submissions = mockIntake(t, () => intakeStatus);
+    const fake = await fakeHerdr(t);
+    const clock = manualClock();
+    const deviceId = randomUUID();
+    const credential = `herdr1.${deviceId}.${"A".repeat(43)}`;
+    const connector = new HerdrConnector(join(dirname(fake.endpoint), "state"), {
+      clock,
+      shareHooks: true,
+      destination: { server: "https://example.com", deviceId, credential },
+    });
+    t.after(() => connector.close());
+    const selection = { endpoint: fake.endpoint, scope: [approved.workspace_id] };
+    const makeHook = (agentSessionId: string, status = "blocked") => ({
+      kind: "agent_observed",
+      agentSessionId,
+      status,
+    });
+    const errors = t.mock.method(process.stderr, "write", () => true);
+    const logs = t.mock.method(console, "log", () => {});
+    assert.equal(connector.observeHook(makeHook(randomUUID())), "off");
+
+    connector.approve(selection);
+    assert.equal(connector.observeHook(makeHook(randomUUID())), "unavailable");
+    await connector.start();
+    const { lifecycle } = await baseline(fake);
+    await until(() => submissions[1]?.kind === "heartbeat");
+    const first = submissions[0]!;
+    assert.equal(first.kind, "baseline");
+    const hook = makeHook(first.observations[0]!.agentSessionId);
+    const privateValue = "SENSITIVE_hook_payload";
+    const { readHerdrHooks } = await import("./herdr-hooks.ts");
+    const input = new PassThrough();
+    const output: string[] = [];
+    const reading = readHerdrHooks(
+      input,
+      (frame) => connector.observeHook(frame),
+      (line) => {
+        output.push(line);
+      },
+    );
+    input.end(
+      [
+        JSON.stringify({ ...hook, raw: privateValue }),
+        '{ "secret": "SENSITIVE_malformed"',
+        JSON.stringify({ ...hook, raw: privateValue.repeat(20) }),
+        JSON.stringify(makeHook(approved.pane_id)),
+        JSON.stringify(makeHook(randomUUID())),
+        JSON.stringify(hook),
+        JSON.stringify(hook),
+      ].join("\n") + "\n",
+    );
+    await reading;
+    assert.deepEqual(
+      output.map((line) => JSON.parse(line)),
+      [
+        { status: "invalid" },
+        { status: "invalid" },
+        { status: "invalid" },
+        { status: "invalid" },
+        { status: "unavailable" },
+        { status: "accepted" },
+        { status: "duplicate" },
+      ],
+    );
+    assert.doesNotMatch(output.join("\n"), /SENSITIVE|credential|\/tmp\//);
+    assert.equal(errors.mock.callCount(), 0);
+    assert.equal(logs.mock.callCount(), 0);
+    assert.ok(!JSON.stringify(submissions).includes(credential));
+
+    // A hint cannot supply the state. An unchanged inventory has no new observation.
+    inventory(await call(fake, 5, "agent.list"), [approved, excluded]);
+    await until(() => clock.waits().includes(30_000));
+    assert.equal(submissions.length, 2);
+    assert.equal(connector.observeHook(hook), "duplicate");
+
+    const next = makeHook(first.observations[0]!.agentSessionId, "done");
+    assert.equal(connector.observeHook(next), "accepted");
+    inventory(await call(fake, 6, "agent.list"), [
+      { ...approved, agent_status: "blocked" },
+      excluded,
+    ]);
+    await until(() => submissions[2]?.kind === "observations");
+    const observed = submissions[2]!;
+    assert.equal(observed.kind, "observations");
+    assert.deepEqual(
+      observed.observations.map(({ agentSessionId, status }) => ({ agentSessionId, status })),
+      [{ agentSessionId: hook.agentSessionId, status: "blocked" }],
+    );
+    assert.doesNotMatch(JSON.stringify(submissions), /SENSITIVE|agent_observed/);
+
+    lifecycle.socket.destroy();
+    await until(() => connector.health === "confirmation-required");
+    assert.equal(connector.observeHook(next), "unavailable");
+    connector.approve(selection);
+    clock.advance(1);
+    await connector.start();
+    const resumed = await baseline(fake, 7);
+    await until(() => submissions[4]?.kind === "heartbeat");
+    const replacement = submissions[3]!;
+    assert.equal(replacement.kind, "baseline");
+    assert.equal(replacement.gapBeforeBaseline, true);
+    assert.notEqual(replacement.observations[0]!.agentSessionId, hook.agentSessionId);
+    assert.equal(connector.observeHook(next), "unavailable");
+
+    const current = makeHook(replacement.observations[0]!.agentSessionId);
+    intakeStatus = 403;
+    assert.equal(connector.observeHook(current), "accepted");
+    inventory(await call(fake, 12, "agent.list"), [
+      { ...approved, agent_status: "blocked" },
+      excluded,
+    ]);
+    await until(() => submissions[5]?.kind === "observations");
+    assert.equal(connector.observeHook(makeHook(current.agentSessionId, "idle")), "unavailable");
+    connector.stop();
+    update(resumed.status);
+    assert.equal(connector.observeHook(current), "off");
+    assert.deepEqual(connector.pending(), []);
+    assert.equal(fake.calls.length, 13);
+  },
+);

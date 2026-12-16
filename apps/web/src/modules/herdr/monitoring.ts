@@ -19,8 +19,8 @@ async function listDevices(
   { workspaceId, userId }: WorkspaceAccess,
   checkedAt: Date,
   associations: Awaited<ReturnType<typeof listAssociations>>,
-  { olderAlerts, newerAlerts }: HerdrMonitoringQuery,
-): Promise<Device[]> {
+  { olderAlerts, newerAlerts, deviceId, deviceLimit }: HerdrMonitoringQuery,
+) {
   const devices = await db.$queryRaw<
     {
       id: string;
@@ -49,12 +49,15 @@ async function listDevices(
       END AS coverage
     FROM "HerdrDevice" d
     WHERE d."workspaceId" = ${workspaceId}::uuid AND d."userId" = ${userId}::uuid
+        AND (${deviceId ?? null}::uuid IS NULL OR d.id = ${deviceId ?? null}::uuid)
     ORDER BY d."createdAt" DESC, d.id
+    LIMIT ${deviceLimit === undefined ? null : deviceLimit + 1}::int
   `;
   const cursor = olderAlerts ?? newerAlerts;
+  const truncated = deviceLimit !== undefined && devices.length > deviceLimit;
 
-  return Promise.all(
-    devices.map(async (device) => {
+  const items = await Promise.all(
+    devices.slice(0, deviceLimit).map(async (device): Promise<Device> => {
       const current =
         device.coverage !== "awaitingBaseline"
           ? await db.$queryRaw<{ value: unknown }[]>`
@@ -138,6 +141,7 @@ async function listDevices(
       };
     }),
   );
+  return { items, truncated };
 }
 
 export async function getHerdrMonitoring(
@@ -152,11 +156,12 @@ export async function getHerdrMonitoring(
         { checkedAt: Date }[]
       >`SELECT statement_timestamp() AS "checkedAt"`;
       const checkedAt = clock!.checkedAt;
-      const associations = await listAssociations(db, access);
+      const associations = await listAssociations(db, access, query.deviceId);
       const devices = await listDevices(db, access, checkedAt, associations, query);
       return {
         checkedAt: checkedAt.toISOString(),
-        devices,
+        devices: devices.items,
+        ...(query.deviceLimit === undefined ? {} : { devicesTruncated: devices.truncated }),
         associations: associations.map(({ id, agent, target, label, archived }) => ({
           id,
           agent,

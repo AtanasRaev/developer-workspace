@@ -69,6 +69,14 @@ export class HerdrDelivery {
     this.#stream = undefined;
   }
 
+  get hasRecentAcknowledgment() {
+    const heartbeat = this.#stream?.heartbeatAt;
+    const now = this.#clock.now();
+    return (
+      !this.#blocked && heartbeat !== undefined && now >= heartbeat && now - heartbeat < 60_000
+    );
+  }
+
   async deliver(
     approval: Approval,
     records: readonly HerdrRecord[],

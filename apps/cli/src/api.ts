@@ -24,6 +24,28 @@ export function requestJson(
   maxResponse: number,
   body?: string,
 ) {
+  return requestBoundedJson(url, { Authorization: `Bearer ${token}` }, service, maxResponse, body);
+}
+
+export function requestLocalMonitoring(url: URL, cookie: string) {
+  if (
+    url.protocol !== "http:" ||
+    !["127.0.0.1", "[::1]"].includes(url.hostname) ||
+    url.username ||
+    url.password
+  ) {
+    throw new CliError("Use a literal loopback HTTP origin.");
+  }
+  return requestBoundedJson(url, { Cookie: cookie }, "monitoring", 4 * 1024 * 1024);
+}
+
+function requestBoundedJson(
+  url: URL,
+  auth: { Authorization: string } | { Cookie: string },
+  service: "timer" | "task" | "monitoring",
+  maxResponse: number,
+  body?: string,
+) {
   const secure = url.protocol === "https:";
   const send = secure ? httpsRequest : httpRequest;
 
@@ -33,8 +55,10 @@ export function requestJson(
       {
         agent: secure ? httpsAgent : httpAgent,
         signal: AbortSignal.timeout(10_000),
+        ...(service === "monitoring" ? { maxHeaderSize: 8192 } : {}),
         method: body === undefined ? "GET" : "PATCH",
         headers: {
+          ...auth,
           Accept: "application/json",
           ...(body === undefined
             ? {}
@@ -50,6 +74,11 @@ export function requestJson(
           );
           return;
         }
+        if (service === "monitoring" && status !== 200) {
+          response.destroy();
+          resolve({ status, body: undefined });
+          return;
+        }
 
         try {
           resolve({ status, body: await readJson(response, maxResponse) });
@@ -61,7 +90,6 @@ export function requestJson(
     outgoing.once("error", () =>
       reject(new CliError(`The ${service} server could not be reached safely.`)),
     );
-    outgoing.setHeader("Authorization", `Bearer ${token}`);
     outgoing.end(body);
   });
 }
