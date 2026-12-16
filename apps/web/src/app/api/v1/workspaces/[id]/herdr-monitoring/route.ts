@@ -15,6 +15,7 @@ export const GET = apiHandler({
   params: z.object({ id: z.string() }),
   query: HerdrMonitoringQuery,
   auth: true,
+  refreshSession: false,
   logRequest: false,
   response: z.union([HerdrMonitoringSummary, HerdrMonitoring]),
   async handle({ principal, params, query }) {

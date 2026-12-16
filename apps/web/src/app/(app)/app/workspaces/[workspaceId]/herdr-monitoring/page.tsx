@@ -14,8 +14,18 @@ export default async function HerdrMonitoringPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const principal = await requirePageSession();
+  const parsed = HerdrMonitoringQuery.safeParse(await searchParams);
+  if (!parsed.success) {
+    return (
+      <main className="grid min-w-0 gap-4">
+        <h1 className="text-2xl font-semibold tracking-tight">Herdr monitoring</h1>
+        <p role="alert">Invalid monitoring query.</p>
+      </main>
+    );
+  }
+
   const { workspaceId } = await params;
-  const query = HerdrMonitoringQuery.safeParse(await searchParams).data ?? {};
+  const query = parsed.data;
   const data = await loadProjectPage(() => getHerdrMonitoring(principal, workspaceId, query));
   const { deviceId, deviceLimit } = query;
   const deviceFilter = {

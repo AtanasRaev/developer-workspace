@@ -1,10 +1,17 @@
+import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import {
   type HerdrLinkInput,
   type HerdrMonitoring,
   HerdrMonitoringQuery,
+  herdrDeviceListLimit,
 } from "@devws/contracts/herdr-monitoring";
-import { beforeEach, expect, it } from "vitest";
+import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { POST as intake } from "@/app/api/v1/herdr/intake/route";
 import { POST as enroll } from "@/app/api/v1/workspaces/[id]/herdr-devices/route";
 import { DELETE as unlink } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/associations/[associationId]/route";
@@ -13,10 +20,11 @@ import { GET as monitor } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/ro
 import { GET as targets } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/targets/route";
 import { getDb } from "@/lib/db";
 import { getHerdrMonitoring } from "@/modules/herdr/monitoring";
+import { requireAuth } from "@/modules/workspaces/authorization";
 import { herdrBaseline, herdrObservation, herdrSignal } from "../fixtures/herdr-monitoring";
 import { BASE_URL } from "../setup/auth-request";
 import { resetTestDatabase } from "../setup/reset-db";
-import { createSignedInUser, createTeamWorkspace } from "../setup/users";
+import { cookieHeaders, createSignedInUser, createTeamWorkspace } from "../setup/users";
 
 const db = getDb();
 let cookie: string;
@@ -69,6 +77,104 @@ async function snapshot() {
 async function project(scope = workspaceId, name = "Synthetic project") {
   return db.project.create({ data: { workspaceId: scope, name, creationKey: randomUUID() } });
 }
+
+it.each(["monitor_devices", "monitor_device"])(
+  "%s leaves a browser session due for refresh to expire at its original time",
+  async (tool) => {
+    const enrolled = await device();
+    const { sessionId } = await requireAuth(cookieHeaders(cookie), { refresh: false });
+    const now = Date.now();
+    const expiresAt = new Date(now + 4_000);
+    const where = { id: sessionId };
+    await db.session.update({ where, data: { expiresAt } });
+
+    const path = `/api/v1/workspaces/${workspaceId}/herdr-monitoring`;
+    const list = tool === "monitor_devices";
+    const query = list ? `deviceLimit=${herdrDeviceListLimit}` : `deviceId=${enrolled.id}`;
+    const requests: { method: string | undefined; url: string | undefined; status: number }[] = [];
+    const server = createServer(async (request, outgoing) => {
+      const { method, url } = request;
+      if (method !== "GET" || url !== `${path}?${query}`) {
+        requests.push({ method, url, status: 404 });
+        outgoing.writeHead(404).end();
+        return;
+      }
+      const response = await monitor(
+        new Request(new URL(url, BASE_URL), { headers: { cookie: request.headers.cookie ?? "" } }),
+        context(),
+      );
+      requests.push({ method, url, status: response.status });
+      outgoing.writeHead(response.status, Object.fromEntries(response.headers));
+      outgoing.end(await response.text());
+    });
+    const listening = once(server, "listening");
+    server.listen(0, "127.0.0.1");
+    await listening;
+    onTestFinished(() => new Promise<void>((resolve) => server.close(() => resolve())));
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+    async function read() {
+      const frames = [
+        {
+          id: 1,
+          method: "initialize",
+          params: {
+            protocolVersion: "2025-11-25",
+            capabilities: {},
+            clientInfo: { name: "herdr-session-test", version: "1" },
+          },
+        },
+        { method: "notifications/initialized" },
+        {
+          id: 2,
+          method: "tools/call",
+          params: { name: tool, arguments: list ? {} : { deviceId: enrolled.id } },
+        },
+      ];
+      const cli = fileURLToPath(new URL("../../../cli/src/workspace.ts", import.meta.url));
+      const running = promisify(execFile)(
+        process.execPath,
+        [cli, "herdr", "mcp", "--server", origin, "--workspace", workspaceId],
+        { env: { NODE_ENV: "test", DEVWS_MCP_SESSION_COOKIE: cookie }, timeout: 8_000 },
+      );
+      running.child.stdin!.end(
+        frames.map((frame) => JSON.stringify({ jsonrpc: "2.0", ...frame })).join("\n") + "\n",
+      );
+      const { stdout, stderr } = await running;
+      expect(stderr).toBe("");
+      return stdout
+        .trim()
+        .split("\n")
+        .map((reply) => JSON.parse(reply))
+        .find(({ id }) => id === 2)?.result;
+    }
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    vi.setSystemTime(now);
+    expect(await read()).toMatchObject({
+      isError: false,
+      structuredContent: list
+        ? { devices: [{ id: enrolled.id }] }
+        : { device: { id: enrolled.id } },
+    });
+    expect
+      .soft((await db.session.findUniqueOrThrow({ where })).expiresAt.getTime())
+      .toBe(+expiresAt);
+
+    vi.setSystemTime(expiresAt.getTime() + 1);
+    expect.soft(await read()).toEqual({
+      content: [{ type: "text", text: '{"status":"unavailable"}' }],
+      structuredContent: { status: "unavailable" },
+      isError: true,
+    });
+    expect(requests).toEqual(
+      [200, 401].map((status) => ({ method: "GET", url: `${path}?${query}`, status })),
+    );
+  },
+);
 
 it("uses receipt freshness and stream sequence, and shows bounded observations and gaps", async () => {
   const { id, credential } = await device();

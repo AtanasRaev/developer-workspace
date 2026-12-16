@@ -624,7 +624,7 @@ for (const [count, owner, clearNewer] of [
   });
 }
 
-test("keeps the selected device and its links in scope when paging alerts", async ({
+test("keeps monitoring data in scope when paging alerts or rejecting invalid queries", async ({
   page,
   request,
 }) => {
@@ -688,6 +688,7 @@ test("keeps the selected device and its links in scope when paging alerts", asyn
   ] as const) {
     await page.goto(`${path}?${filter}=${value}`);
     await expect(alerts).toHaveCount(20);
+    await expect(newerHeading).toBeVisible();
     await expect(olderHeading).toHaveCount(0);
     await expect(links).toHaveCount(0);
     for (const [label, cursor, count] of [
@@ -703,6 +704,21 @@ test("keeps the selected device and its links in scope when paging alerts", asyn
       expect(searchParams.get(filter)).toBe(value);
       expect(searchParams.get(cursor)).toBeTruthy();
       expect([...searchParams.keys()].sort()).toEqual([filter, cursor].sort());
+    }
+
+    for (const invalid of ["olderAlerts=invalid", "utm_source=bookmark"]) {
+      await test.step(`rejects ${invalid} with ${filter}`, async () => {
+        const query = `?${filter}=${value}&${invalid}`;
+        expect((await page.request.get(`${api}${query}`)).status()).toBe(400);
+        const response = await page.goto(`${path}${query}`);
+        const html = await response!.text();
+        expect(html.includes(olderDevice.id)).toBe(false);
+        expect(html.includes(projectId)).toBe(false);
+        await expect(page.getByText("Invalid monitoring query.")).toBeVisible();
+        await expect(olderHeading).toHaveCount(0);
+        await expect(newerHeading).toHaveCount(0);
+        await expect(links).toHaveCount(0);
+      });
     }
   }
 });
