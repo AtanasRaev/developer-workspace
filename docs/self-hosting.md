@@ -7,6 +7,8 @@
 - Internet access to download the container images, dependencies and fonts for the build.
 - A local checkout of the repository. Run the commands in the repository root.
 
+The container images come from the Amazon ECR Public mirror of Docker Official Images (`public.ecr.aws/docker/library/`). Each image reference includes an exact tag and digest.
+
 The web port is available on IPv4 loopback only. Reverse-proxy support is planned for a later v0.8 slice.
 
 ## Quick start (Implemented, v0.8)
@@ -91,7 +93,7 @@ Backup and restore procedures come in a later v0.8 slice. Until then, use your P
 | Symptom                                                      | Action                                                                                                                                                                                     |
 | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Compose reports a missing value                              | Set the named variable in `.env`. Run `docker compose config --quiet` to check the configuration without printing it.                                                                      |
-| The build fails to download files                            | Check access to Docker Hub, the package registry and Google Fonts. Run `docker compose build` again.                                                                                       |
+| The build fails to download files                            | Check access to `public.ecr.aws`, the package registry and Google Fonts. Run `docker compose build` again.                                                                                 |
 | The web port is in use                                       | Set `WEB_PORT` to a free port. If you set `BETTER_AUTH_URL`, update its port too. Run `docker compose up --wait`.                                                                          |
 | The web service is unhealthy or does not start               | Run `docker compose ps -a`. Run `docker compose logs postgres migrate web`. A migration failure prevents the web service from starting.                                                    |
 | PostgreSQL rejects the password after a configuration change | Restore the previous value in `.env`. The owner password in an existing volume stays the same when you edit `POSTGRES_PASSWORD`.                                                           |

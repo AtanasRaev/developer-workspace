@@ -279,7 +279,7 @@ The plan made this check manual. `integration/api-logging.test.ts` ("one request
 
 The CI job `Verify` (`.github/workflows/ci.yml`) runs all tests for each push and each pull request. The owner checks `Verify` by hand before a merge (no branch protection on GitHub Free for private repositories). Refer to [docs/deployment.md](deployment.md), "CI workflow".
 
-- The database is a PostgreSQL 17 service container (`postgres:17.11-alpine` with a digest). It is new and empty for each run.
+- The database is a PostgreSQL 17 service container (`public.ecr.aws/docker/library/postgres:17.11-alpine` with a digest). It is new and empty for each run.
 - `TEST_DATABASE_URL` is `postgresql://devws_test_owner:ci-only-password-not-a-secret@localhost:5432/devws_test`. The user name, the password and the database exist only in the container. The test database guard accepts the URL (host, user, name with `_test`). `DATABASE_URL` and `DIRECT_URL` are not set in CI.
 - Order: `pnpm --filter @devws/web db:test:deploy` (migrations on the empty database), `pnpm test`, `pnpm test:integration`, the build without secrets, the Chromium install, `pnpm test:e2e`. The integration tests and the E2E tests run one after the other in the same job.
 - `CI=true` turns on `forbidOnly` in `playwright.config.ts`. A `test.only` then fails the run.

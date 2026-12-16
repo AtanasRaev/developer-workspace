@@ -20,10 +20,11 @@ const compose = parse(readFileSync(resolve(root, "compose.yaml"), "utf8"), { mer
 const { services } = compose;
 const { postgres, migrate, web } = services;
 const dockerfile = readFileSync(resolve(root, "apps/web/Dockerfile"), "utf8");
-const imagePin = /^[\w./-]+:\d+\.\d+(?:\.\d+)?(?:-[\w.-]+)?@sha256:[0-9a-f]{64}$/;
+const imagePin =
+  /^public\.ecr\.aws\/docker\/library\/[\w-]+:\d+\.\d+(?:\.\d+)?(?:-[\w.-]+)?@sha256:[0-9a-f]{64}$/;
 
 describe("self-hosting with Compose", () => {
-  it("pins all external images by exact tag and digest", () => {
+  it("pins all external images from the ECR Public mirror by exact tag and digest", () => {
     const images = Object.values(services).flatMap(({ image }) => (image ? [image] : []));
     expect(images).toHaveLength(1);
     for (const image of images) expect(image).toMatch(imagePin);
