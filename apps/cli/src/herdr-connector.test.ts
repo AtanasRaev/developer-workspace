@@ -22,6 +22,7 @@ import { HerdrSubmissionInput } from "@devws/contracts/herdr-values";
 import { test, type TestContext } from "node:test";
 import { getCACertificates, setDefaultCACertificates } from "node:tls";
 import { postAcknowledgment } from "./api.ts";
+import { CliError } from "./error.ts";
 import { fakeHerdr, reply, until } from "./fixtures/herdr-server.ts";
 import { syntheticHttps } from "./fixtures/herdr-https.ts";
 import fixture from "./fixtures/herdr-0.9.5.json" with { type: "json" };
@@ -1049,6 +1050,40 @@ function mockHerdrKeyring(t: TestContext, credential: string) {
     else process.env.DBUS_SESSION_BUS_ADDRESS = previousBus;
   });
 }
+
+test("the run command explains how to secure the socket directory", { skip }, async (t) => {
+  const fake = await fakeHerdr(t);
+  const directory = dirname(fake.endpoint);
+  const deviceId = randomUUID();
+  mockHerdrKeyring(t, `herdr1.${deviceId}.${"A".repeat(43)}`);
+  const stateDir = join(directory, "state");
+  await mkdir(stateDir, { mode: 0o700 });
+  await chmod(directory, 0o755);
+
+  await assert.rejects(
+    runHerdrCommand(
+      [
+        "run",
+        "--server",
+        "https://example.com",
+        "--device",
+        deviceId,
+        "--state",
+        stateDir,
+        "--endpoint",
+        fake.endpoint,
+        "--scope",
+        approved.workspace_id,
+      ],
+      () => assert.fail("Unexpected CLI output"),
+    ),
+    (error) =>
+      error instanceof CliError &&
+      error.message ===
+        "Use a private Herdr socket. Set its directory to owner-only access (chmod 700).",
+  );
+  assert.deepEqual(fake.calls, []);
+});
 
 for (const denied of [401, 403]) {
   test(

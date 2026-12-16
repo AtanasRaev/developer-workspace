@@ -533,6 +533,14 @@ GitHub merged [PR #1](https://github.com/AtanasRaev/developer-workspace/pull/1) 
 
 The status in GitHub App **Recent Deliveries** and the delivery latency remain unverified.
 
+##### Receiver and outbox check on 2026-12-16 (Implemented in development)
+
+The owner approved a receiver-only deployment of `main` at `9ad837c63b5918f079b3233bd3bf866317c54435` to `nasko5/devws-webhook-development`. The deployment used a clean export of tracked files, Node 24, and `vercel@65.16.0`. Deployment `dpl_BwUALqsUyMAnz7z6pVU7sF7adcjn` reached `READY` at the stable alias `devws-webhook-development.vercel.app`.
+
+- An unsigned JSON POST to `/api/github/webhook` returned HTTP 401 with `{"outcome":"invalid_signature"}`.
+- GitHub manual redelivery `47dea3b4-f88b-11f1-86a1-958ee6b59fbe` (`pull_request.closed`, PR #30) completed at `2026-12-16T13:06:36Z` in 1.71 s. It returned HTTP 200 with `{"outcome":"accepted","marker":"pending"}`. The first delivery returned HTTP 503 on the previous build. The [manual outbox run](v0.5-outbox.md#live-merge-delivery-on-2026-12-16-implemented-in-development) delivered the event.
+- GitHub manual redelivery `10930794-f942-11f1-98fa-62fdf333a315` (PR #37 merge) returned HTTP 200 with `{"outcome":"ignored"}` in 1.4 s. The first delivery returned HTTP 503 on the previous build. The result matched the expected result for a pull request with no linked session.
+
 ##### Live merge check procedure (Implemented)
 
 Before merging the test pull request, confirm that it is linked to a completed timer session on an active project in the bound Personal workspace. Confirm that the project has a verified connection that matches the current binding and still has access to the repository. The receiver can return HTTP 200 with `{"outcome":"ignored"}` when it finds no matching association. That response does not record a merge.

@@ -97,11 +97,13 @@ Team analytics use the existing aggregate task counts.
 
 Completion criterion: a team can use a shared workspace. Personal projects and financial data without permission stay private.
 
-## v0.5 — Event system and external integrations (Planned)
+## v0.5 — Event system and external integrations (Implemented in development)
 
 Transactional outbox, background processing with retries and idempotency, external reports, webhooks, status synchronization, notifications (refer to [docs/architecture.md](architecture.md), "Event model").
 
 Completion criterion: a report from an external application becomes a workspace task automatically, with reliable synchronization and no duplicates.
+
+The [live receiver and outbox check](v0.5-outbox.md#live-merge-delivery-on-2026-12-16-implemented-in-development) passed on 2026-12-16 (UTC). v0.5 is ready for the v0.5.0 release. The relay creates the release after the merge.
 
 ## v0.6 — Advanced finances (Implemented)
 
