@@ -195,7 +195,7 @@ export async function runHerdrCommand(
     } catch (error) {
       if (error instanceof Error && error.message === "HERDR_UNSAFE_ENDPOINT") {
         throw new CliError(
-          "Use a private Herdr socket. Set its directory to owner-only access (chmod 700).",
+          "Check the Herdr socket path, ownership, and permissions. Make sure only your user account can access the socket directory (for example, chmod 700).",
         );
       }
       throw error;
