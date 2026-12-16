@@ -27,12 +27,14 @@ describe("self-hosting with Compose", () => {
     for (const image of images) expect(image).toMatch(imagePin);
 
     const stages = new Set<string>();
-    for (const [, base, name] of dockerfile.matchAll(/^FROM (\S+) AS (\S+)$/gm)) {
+    for (const [, base, name] of dockerfile.matchAll(
+      /^[ \t]*FROM[ \t]+(\S+)[ \t]+AS[ \t]+(\S+)[ \t]*$/gim,
+    )) {
       if (!stages.has(base!)) expect(base).toMatch(imagePin);
       stages.add(name!);
     }
     expect(stages).toEqual(new Set(["dependencies", "migrate", "build", "web"]));
-    expect(dockerfile.match(/^FROM\s+/gm)).toHaveLength(stages.size);
+    expect(dockerfile.match(/^[ \t]*FROM[ \t]+/gim)).toHaveLength(stages.size);
   });
 
   it("publishes only the web port on loopback", () => {
@@ -62,15 +64,20 @@ describe("self-hosting with Compose", () => {
     expect(web.depends_on?.migrate?.condition).toBe("service_completed_successfully");
 
     const [migrationBase, migrationStage] = dockerfile
-      .split(/^FROM .* AS build$/m)[0]!
-      .split(/^FROM .* AS migrate$/m);
-    expect(migrationStage?.match(/^CMD .+$/gm)).toEqual([
-      'CMD ["./node_modules/.bin/prisma", "migrate", "deploy"]',
+      .split(/^[ \t]*FROM .* AS build[ \t]*$/im)[0]!
+      .split(/^[ \t]*FROM .* AS migrate[ \t]*$/im);
+    const commands = [...(migrationStage ?? "").matchAll(/^[ \t]*CMD[ \t]+(.+)$/gim)];
+    expect(commands.map((match) => JSON.parse(match[1]!))).toEqual([
+      [
+        "sh",
+        "-c",
+        "./node_modules/.bin/prisma migrate deploy && exec node scripts/self-host-runtime-role.ts",
+      ],
     ]);
     for (const stage of [migrationBase, migrationStage]) {
-      expect(stage).not.toMatch(/^ENTRYPOINT /m);
+      expect(stage).not.toMatch(/^[ \t]*ENTRYPOINT[ \t]+/im);
     }
-    expect(dockerfile.split(/^FROM .* AS web$/m)[1]).toContain(
+    expect(dockerfile.split(/^[ \t]*FROM .* AS web[ \t]*$/im)[1]).toContain(
       'USER node\nEXPOSE 3000\nCMD ["sh", "-c", "node --conditions=react-server startup/scripts/validate-server-env.ts && exec node apps/web/server.js"]',
     );
   });
@@ -80,7 +87,13 @@ describe("self-hosting with Compose", () => {
     const url = `postgresql://devws:${password}@postgres:5432/devws`;
     expect(postgres.environment?.POSTGRES_PASSWORD).toBe(password);
     expect(migrate.environment?.DIRECT_URL).toBe(url);
-    expect(web.environment?.DATABASE_URL).toBe(url);
+    const runtimePassword = "${RUNTIME_DATABASE_PASSWORD:?Set RUNTIME_DATABASE_PASSWORD in .env}";
+    expect(migrate.environment?.RUNTIME_DATABASE_PASSWORD).toBe(runtimePassword);
+    expect(web.environment?.DATABASE_URL).toBe(
+      `postgresql://devws_app_runtime:${runtimePassword}@postgres:5432/devws`,
+    );
+    expect(JSON.stringify(web)).not.toMatch(/POSTGRES_PASSWORD|DIRECT_URL|postgresql:\/\/devws:/);
+    for (const service of [web, migrate]) expect(service).not.toHaveProperty("env_file");
     expect(web.environment?.BETTER_AUTH_SECRET).toBe(
       "${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET in .env}",
     );
@@ -89,7 +102,7 @@ describe("self-hosting with Compose", () => {
       expect(web.environment?.[key]).toBe(`${"${"}${key}:-}`);
     }
     expect(dockerfile).not.toMatch(
-      /\b(POSTGRES_PASSWORD|DATABASE_URL|DIRECT_URL|BETTER_AUTH_SECRET)\b/,
+      /\b(POSTGRES_PASSWORD|RUNTIME_DATABASE_PASSWORD|DATABASE_URL|DIRECT_URL|BETTER_AUTH_SECRET)\b/,
     );
   });
 });

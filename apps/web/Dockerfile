@@ -12,18 +12,26 @@ WORKDIR /workspace/apps/web
 COPY apps/web/prisma.config.ts ./
 COPY apps/web/prisma/schema.prisma apps/web/prisma/db-target-guard.ts apps/web/prisma/postgres-time-zone.ts ./prisma/
 COPY apps/web/prisma/migrations ./prisma/migrations
+COPY apps/web/scripts/app-db-role.ts apps/web/scripts/self-host-runtime-role.ts ./scripts/
 # Download the Prisma schema engine during the image build.
 RUN ./node_modules/.bin/prisma --version
 USER node
-CMD ["./node_modules/.bin/prisma", "migrate", "deploy"]
+CMD ["sh", "-c", "./node_modules/.bin/prisma migrate deploy && exec node scripts/self-host-runtime-role.ts"]
 
 FROM dependencies AS build
 COPY tsconfig.base.json ./
 COPY apps/web apps/web
 COPY packages/contracts packages/contracts
+# Prevent accidental publication of credentials, backups and linked files.
+RUN mkdir -p apps/web/public \
+    && blocked="$(find apps/web/public ! -type d \
+      \( ! -type f -o -iname '*.pem' -o -iname '*.key' -o -iname '*.sql*' \
+        -o -iname '*.dump*' -o -iname '*.gz' -o -iname '*.p12' -o -iname '*.pfx' \
+        -o -iname '*.bak' -o -iname '*.backup' \) -print -quit)" \
+    && test -z "$blocked" \
+    || { echo "Remove sensitive files and links from apps/web/public before building." >&2; exit 1; }
 RUN pnpm --filter @devws/web db:generate
 RUN CI=true NEXT_TELEMETRY_DISABLED=1 DEVWS_STANDALONE=1 pnpm build
-RUN mkdir -p apps/web/public
 # Copy the startup check and its runtime dependencies outside Next.js file tracing.
 RUN cd apps/web \
     && mkdir -p /startup/node_modules \
