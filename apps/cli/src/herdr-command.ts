@@ -192,6 +192,13 @@ export async function runHerdrCommand(
       } else if (connector.health === "error") {
         throw new CliError("Herdr collection ended with an error.");
       }
+    } catch (error) {
+      if (error instanceof Error && error.message === "HERDR_UNSAFE_ENDPOINT") {
+        throw new CliError(
+          "Check the Herdr socket path, ownership, and permissions. Make sure only your user account can access the socket directory (for example, chmod 700).",
+        );
+      }
+      throw error;
     } finally {
       hookInput.abort();
       await hookTask;
