@@ -3,6 +3,7 @@ import pg, { type PoolClient, type PoolConfig } from "pg";
 import type { Ingest, IngestResult, MergeDelivery } from "./receiver.ts";
 
 const retryDelayMs = 100;
+const clientCloseTimeoutMs = 100;
 const databaseTimeouts = {
   connectionTimeoutMillis: 3_250,
   lock_timeout: 750,
@@ -28,6 +29,18 @@ class ReceiverClient extends pg.Client {
       if (error) this.connection.stream.destroy();
       done(error, client);
     });
+  }
+
+  override end(): Promise<void>;
+  override end(callback: Parameters<pg.Client["end"]>[0]): void;
+  override end(callback?: Parameters<pg.Client["end"]>[0]) {
+    const stream = this.connection.stream;
+    if (!stream.destroyed) {
+      // Let pg send Terminate, but close the local stream if the peer keeps its side open.
+      const forceClose = setTimeout(() => stream.destroy(), clientCloseTimeoutMs).unref();
+      stream.once("close", () => clearTimeout(forceClose));
+    }
+    return callback ? super.end(callback) : super.end();
   }
 }
 

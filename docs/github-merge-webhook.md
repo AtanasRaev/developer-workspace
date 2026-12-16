@@ -368,7 +368,9 @@ The hosted pool allows two database operations at a time in each receiver proces
 
 Before each checkout, the receiver checks that the full 3.25-second connection timeout and 2.5-second query timeout fit before the 6.25-second request deadline. If the time is insufficient, it returns HTTP 503 immediately. If startup fails, the receiver closes the socket. It can wait 100 ms and make one more attempt. The delay must also fit before the same deadline. The session defaults are 750 ms for a lock and 1.75 seconds for a statement.
 
-The receiver starts to monitor client errors in the checkout callback. It sends the ingest statement at most once. It releases each client once and discards it after a client error, query failure, or timeout. When it discards a client, it closes the local socket immediately, even if the database keeps its socket open. If the receiver cannot complete ingest, it returns HTTP 503 with `{"outcome":"temporarily_unavailable"}`. Use manual redelivery after a temporary failure. Confirm cold and warm response times after an approved receiver deployment. The revised timeout budget has local verification only.
+The receiver starts to monitor client errors in the checkout callback. It sends the ingest statement at most once. It releases each client once and discards it after a client error, query failure, or timeout. When it discards a client, it closes the local socket immediately. If the receiver cannot complete ingest, it returns HTTP 503 with `{"outcome":"temporarily_unavailable"}`. Use manual redelivery after a temporary failure.
+
+The hosted pool can reuse a client after a successful operation. It removes the client after 5 seconds of idle time. When the pool ends a client connection, the receiver gives the database up to 100 ms to close it. The receiver then closes the local socket if it is still open. Confirm cold and warm response times after an approved receiver deployment. The revised timeout budget has local verification only.
 
 ##### Receiver project handoff (Planned)
 
