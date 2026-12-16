@@ -19,6 +19,7 @@ import { createHostedConfiguration, createVercelWebhookHandler } from "./vercel.
 const endpoint = "https://receiver.example/api/github/webhook";
 const host = "ep-synthetic.us-east-2.aws.neon.tech";
 const credential = "synthetic-password";
+const idleTimeoutMs = 5_000;
 const secret = Buffer.alloc(43, "s");
 const repository = { id: 44, owner: { id: 33 } };
 const body = JSON.stringify(
@@ -82,10 +83,24 @@ const ready = Buffer.concat([
   postgresMessage("Z", Buffer.from("I")),
 ]);
 
+function readQueryMessages(socket: Socket, onSync: () => void, onTerminate?: () => void) {
+  let pending = Buffer.alloc(0);
+  socket.on("data", (data: Buffer) => {
+    pending = Buffer.concat([pending, data]);
+    while (pending.length >= 5) {
+      const length = pending.readUInt32BE(1) + 1;
+      if (pending.length < length) break;
+      if (pending[0] === "S".charCodeAt(0)) onSync();
+      if (pending[0] === "X".charCodeAt(0)) onTerminate?.();
+      pending = pending.subarray(length);
+    }
+  });
+}
+
 async function loopbackDatabase(
   t: TestContext,
   start: (socket: Socket, index: number) => void,
-  tlsFixture?: Buffer,
+  tls?: { fixture: Buffer; negotiation: "direct" | "postgres" },
 ) {
   const connections: { closedAt?: number }[] = [];
   const openSockets = new Set<Socket>();
@@ -108,12 +123,29 @@ async function loopbackDatabase(
     }
     socket.on("data", receiveStartup);
   }
-  const server = tlsFixture
+  const tlsServer = tls
     ? createTlsServer(
-        { key: tlsFixture, cert: tlsFixture, allowHalfOpen: true, ALPNProtocols: ["postgresql"] },
+        { key: tls.fixture, cert: tls.fixture, allowHalfOpen: true, ALPNProtocols: ["postgresql"] },
         onConnection,
       )
-    : createServer(onConnection);
+    : undefined;
+  const server =
+    tls?.negotiation === "postgres" && tlsServer
+      ? createServer({ allowHalfOpen: true }, (socket) => {
+          openSockets.add(socket);
+          socket.on("error", () => {});
+          socket.once("close", () => openSockets.delete(socket));
+          socket.on("readable", function readSslRequest() {
+            const request = socket.read(8) as Buffer | null;
+            if (!request) return;
+            socket.off("readable", readSslRequest);
+            assert.equal(request.readUInt32BE(0), 8);
+            assert.equal(request.readUInt32BE(4), 80877103);
+            socket.write("S");
+            tlsServer.emit("connection", socket);
+          });
+        })
+      : (tlsServer ?? createServer(onConnection));
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
@@ -123,19 +155,21 @@ async function loopbackDatabase(
   const config = receiverDatabaseConfig(
     `postgresql://test:${credential}@127.0.0.1:${address.port}/webhook_test`,
   );
-  if (tlsFixture) {
-    config.ssl = { ca: tlsFixture };
-    config.sslnegotiation = "direct";
+  if (tls) {
+    config.ssl = { ca: tls.fixture };
+    config.sslnegotiation = tls.negotiation;
   }
-  const database = createReceiverDatabase({ ...config, max: 2 }, "devws_webhook");
+  const database = createReceiverDatabase(
+    { ...config, max: 2, idleTimeoutMillis: idleTimeoutMs },
+    "devws_webhook",
+  );
+  let shutdown: Promise<void> | undefined;
+  const end = () => (shutdown ??= database.end());
   t.after(async () => {
     for (const socket of openSockets) socket.destroy();
-    await Promise.all([
-      database.end(),
-      new Promise<void>((resolve) => server.close(() => resolve())),
-    ]);
+    await Promise.all([end(), new Promise<void>((resolve) => server.close(() => resolve()))]);
   });
-  return { fetch: handler(database.ingest), connections };
+  return { fetch: handler(database.ingest), connections, end };
 }
 
 test("handles a fatal client error in the same write as startup completion", async (t) => {
@@ -201,24 +235,15 @@ for (const halfOpen of [false, true]) {
       t,
       (socket) => {
         socket.write(ready);
-        let pending = Buffer.alloc(0);
-        socket.on("data", (data: Buffer) => {
-          pending = Buffer.concat([pending, data]);
-          while (pending.length >= 5) {
-            const length = pending.readUInt32BE(1) + 1;
-            if (pending.length < length) break;
-            if (pending[0] === "S".charCodeAt(0)) {
-              syncs += 1;
-              if (syncs === 1) {
-                socket.write(failure);
-                if (!halfOpen) socket.pause();
-              }
-            }
-            pending = pending.subarray(length);
+        readQueryMessages(socket, () => {
+          syncs += 1;
+          if (syncs === 1) {
+            socket.write(failure);
+            if (!halfOpen) socket.pause();
           }
         });
       },
-      tlsFixture,
+      tlsFixture && { fixture: tlsFixture, negotiation: "direct" },
     );
 
     const request = post(body);
@@ -236,6 +261,94 @@ for (const halfOpen of [false, true]) {
     assert.ok(performance.now() < deadline, "local stream outlived the request deadline");
   });
 }
+
+test(
+  "destroys evicted and shutdown streams with a half-open PostgreSQL TLS peer",
+  { timeout: 10_000 },
+  async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const poolEvents = t.mock.method(pg.Pool.prototype, "emit");
+    const fixture = readFileSync(new URL("../test/fixtures/loopback-tls.pem", import.meta.url));
+    const field = Buffer.alloc(18);
+    field.writeUInt32BE(25, 6); // PostgreSQL text type.
+    field.writeInt16BE(-1, 10);
+    field.writeInt32BE(-1, 12);
+    const accepted = Buffer.concat([
+      postgresMessage("1", Buffer.alloc(0)), // ParseComplete
+      postgresMessage("2", Buffer.alloc(0)), // BindComplete
+      postgresMessage("T", Buffer.concat([Buffer.from("\x00\x01outcome\x00"), field])),
+      postgresMessage("D", Buffer.from("\x00\x01\x00\x00\x00\x08accepted")),
+      postgresMessage("C", Buffer.from("SELECT 1\x00")),
+      postgresMessage("Z", Buffer.from("I")),
+    ]);
+    const terminations: Promise<void>[] = [];
+    const db = await loopbackDatabase(
+      t,
+      (socket) => {
+        socket.write(ready);
+        terminations.push(
+          new Promise((resolve) =>
+            readQueryMessages(socket, () => socket.write(accepted), resolve),
+          ),
+        );
+      },
+      { fixture, negotiation: "postgres" },
+    );
+
+    async function sendPair() {
+      const responses = await Promise.all([db.fetch(post(body)), db.fetch(post(body))]);
+      await Promise.all(responses.map((response) => check(response, 200, "accepted")));
+    }
+
+    function clients(event: "acquire" | "release") {
+      return poolEvents.mock.calls
+        .filter(({ arguments: args }) => args[0] === event)
+        .map(({ arguments: args }) => args[event === "acquire" ? 1 : 2] as PoolClient);
+    }
+
+    await sendPair();
+    await sendPair();
+    assert.equal(db.connections.length, 2, "the second pair must reuse both clients");
+    const firstClients = new Set(clients("acquire"));
+    assert.equal(firstClients.size, 2);
+    for (const client of firstClients) assert.equal(client.connection.stream.destroyed, false);
+
+    t.mock.timers.tick(idleTimeoutMs);
+    await Promise.all(terminations);
+    t.mock.timers.tick(150);
+    for (const client of firstClients)
+      assert.ok(client.connection.stream.destroyed, "idle eviction must close the local stream");
+
+    await sendPair();
+    assert.equal(db.connections.length, 4);
+    const secondClients = clients("acquire").slice(4);
+    t.mock.timers.tick(idleTimeoutMs);
+    await Promise.all(terminations);
+    t.mock.timers.tick(150);
+    for (const client of secondClients)
+      assert.ok(client.connection.stream.destroyed, "idle eviction must close the local stream");
+
+    await sendPair();
+    assert.equal(db.connections.length, 6);
+    const lastClients = clients("acquire").slice(6);
+    await db.end();
+    await Promise.all(terminations);
+    t.mock.timers.tick(150);
+    for (const client of lastClients)
+      assert.ok(client.connection.stream.destroyed, "pool shutdown must close the local stream");
+
+    const acquired = clients("acquire");
+    const released = clients("release");
+    assert.equal(acquired.length, 8);
+    assert.equal(released.length, 8);
+    for (const client of new Set(acquired)) {
+      assert.equal(
+        released.filter((releasedClient) => releasedClient === client).length,
+        acquired.filter((acquiredClient) => acquiredClient === client).length,
+      );
+    }
+  },
+);
 
 test("rejects a third request with a slow body and closes all stalled sockets by its deadline", async (t) => {
   const connect = t.mock.method(pg.Pool.prototype, "connect");
