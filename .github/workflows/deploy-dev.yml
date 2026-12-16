@@ -7,8 +7,7 @@
 # (Neon development) -> vercel pull / build -> tip check -> vercel deploy --prebuilt --prod ->
 # alias check -> stable origin smoke tests and generated URL protection check.
 #
-# The repository is private on GitHub Free: no environments, no deployment branch rules and no
-# branch protection. Thus this workflow checks the ref, the commit and the CI result itself.
+# This workflow checks the ref, the commit and the CI result before deployment.
 # Secrets are repository secrets. These checks protect against mistakes, not against a person
 # with write access (docs/deployment.md, "Residual risk").
 name: Deploy development

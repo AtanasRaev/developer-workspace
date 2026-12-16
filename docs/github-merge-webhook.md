@@ -194,7 +194,6 @@ reviewed_ledger() {
     import { spawnSync } from "node:child_process";
     import { compareWithApplied, readAppliedMigrations, readMigrations }
       from "./apps/web/scripts/check-migrations.ts";
-    import { developmentNeonIds } from "./apps/web/scripts/hosted-targets.ts";
     let stage = "reviewed revision check";
     const run = (command, args) => spawnSync(command, args, {
       encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 30000
@@ -210,7 +209,10 @@ reviewed_ledger() {
           head.stdout.trim() !== revision || status.status !== 0 || status.stdout ||
           extra.status !== 0 || extra.stdout) throw new Error();
       stage = "target or migration ledger check";
-      const { projectId, branchId } = developmentNeonIds();
+      const projectId = process.env.WEBHOOK_NEON_PROJECT_ID;
+      const branchId = process.env.WEBHOOK_NEON_BRANCH_ID;
+      if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(projectId ?? "") ||
+          !/^br-[a-z0-9]+(?:-[a-z0-9]+)*$/.test(branchId ?? "")) throw new Error();
       const read = run("neon", ["connection-string", branchId,
         "--project-id", projectId, "--role-name", "neondb_owner",
         "--database-name", "devws_dev", "--endpoint-type", "read_write", "--ssl", "verify-full"]);

@@ -387,10 +387,10 @@ The sentence "No code reads the body" in v0.0.6 was not correct. Next.js reads t
 ## Deployment Protection (Implemented, v0.0.7)
 
 - The deployed development environment uses Vercel Deployment Protection with the scope **All Deployments** and **Vercel Authentication**. Only logged-in Vercel users with access to the project can open it. Standard Protection is not sufficient, because it does not protect the production domain of the Vercel project, and the stable origin is that domain. Refer to [docs/deployment.md](deployment.md), "Stable origin and Deployment Protection".
-- The deploy workflow uses Protection Bypass for Automation (header `x-vercel-protection-bypass`) for the smoke tests. The secret is a GitHub repository secret (GitHub Free with a private repository has no environments). The workflow writes the header to a file with mode 600, not to the command line or the log.
+- The deploy workflow uses Protection Bypass for Automation (header `x-vercel-protection-bypass`) for the smoke tests. Store this value as a GitHub repository secret. The workflow writes the header to a file with mode 600, not to the command line or the log.
 - Each deployment checks that a request without the bypass header does not get the app response.
 - Status: the configuration is in the repository. The protection is active after the external setup by the owner.
-- The deploy workflow hides the Vercel CLI output, the deployment URL, the development origin and the Vercel IDs from the Actions logs (refer to "Logs" in [docs/deployment.md](deployment.md)). The repository is private, but the visibility can change.
+- The deploy workflow hides the Vercel CLI output, the deployment URL, the development origin and the Vercel IDs from the Actions logs (refer to "Logs" in [docs/deployment.md](deployment.md)). The repository is public.
 - The deployment is manual (`workflow_dispatch`). The workflow refuses a run that is not on `main`, a commit that is not the tip of `main`, and a commit without a successful CI `Verify` run on a push to `main`. These checks protect against mistakes, not against a person with write access: repository secrets are available to runs on each branch. Do not add collaborators with write access (refer to "Residual risk" in [docs/deployment.md](deployment.md)).
 - CI uses `permissions: contents: read`. The deploy job uses `contents: read` and `actions: read` (to read the CI runs). Each third-party action has a full commit SHA. Secrets go to steps only through environment variables, never through `${{ }}` in a script.
 

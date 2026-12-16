@@ -59,7 +59,7 @@ Rules:
 
 - **Check name:** the job name is `Verify`. The deploy guard looks for a successful job `Verify`, and the owner checks `Verify` by hand before a merge. Do not rename the job without a change to `apps/web/scripts/deploy-guard.ts` and this document.
 - `Verify` runs the integration tests and E2E tests in sequence against its test database.
-- Permissions: `contents: read` only. The job uses no repository secrets. By default, workflows for pull requests from forks do not get repository secrets. Keep **Run workflows from fork pull requests**, **Send write tokens to workflows from pull requests** and **Send secrets to workflows from pull requests** off in **Settings → Actions → General → Fork pull request workflows**. [GitHub Actions settings for a repository](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository#enabling-workflows-for-forks-of-private-repositories)
+- The job uses only `contents: read`. It uses no repository secrets. For CI workflows on pull requests from forks, GitHub gives the workflow a read-only `GITHUB_TOKEN` and withholds repository secrets. [GitHub Actions events for forks](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflows-in-forked-repositories)
 - Concurrency: on other branches and for pull requests, a new run on the same ref cancels the old run (group `ci-<ref>`). On `main`, each commit has its own group (`ci-main-<sha>`). GitHub keeps only one waiting run in a group and cancels an older waiting run. With one shared group for `main`, three quick pushes would cancel the CI run of the second push while it waits. With one group for each commit, no CI run on `main` is cancelled, and each push to `main` gets its own CI result. (Fixed after the v0.0.7 review: the first version used one group for `main`.) The owner merges with fast-forward only, so a push to `main` occurs about one time for each milestone. Thus this rule costs few minutes (refer to "Costs of GitHub Actions").
 - Checkout: `fetch-depth: 0` (full history) for all events. The migration check of a pull request needs the base commit. Do not use an expression such as `${{ github.event_name == 'pull_request' && 0 || 1 }}`: `0` is falsy in GitHub expressions, so the result is always `1`. The first v0.0.7 version had this error, and the check stopped with "The base commit is not available" on each pull request. `apps/web/tests/unit/ci-workflow.test.ts` makes sure that `ci.yml` has `fetch-depth: 0` and no `&& <falsy value> ||` expression.
 - Each third-party action has a full commit SHA and a version comment. The PostgreSQL service uses `public.ecr.aws/docker/library/postgres` with an exact tag and digest.
@@ -109,7 +109,7 @@ Keep repository write access restricted to protect secrets:
 - Repository secrets are available to each workflow run of the repository, also to a run on another branch. A person with write access can push a branch with a changed workflow file (for example a deploy workflow without the checks, or a new workflow that reads the secrets), and start it on that branch.
 - Thus the checks in the workflow protect against **mistakes** (a wrong branch, an old commit, a commit without green CI). They do **not** protect against a person with write access who wants to misuse the secrets.
 - Do not add collaborators with write access to the repository. Give other people read access only, or no access.
-- By default, workflows for pull requests from forks do not get repository secrets. Keep the fork workflow settings off. Refer to "CI workflow".
+- CI workflows on pull requests from forks do not get repository secrets. Refer to "CI workflow".
 - Dependabot uses its own secrets (Dependabot secrets), not the Actions secrets. The project has no Dependabot configuration.
 - The deploy workflow does not run untrusted code from pull requests. It checks out only the tip of `main`.
 - The current workflow uses repository secrets. It does not use a GitHub environment.
@@ -393,7 +393,7 @@ A reviewer must check each migration for these changes by hand, also when the ch
 - A separate Vercel project (for example `devws-production`) and the Neon default branch with its own database and roles.
 - A runtime database role with minimum permissions. The migration role is a different role.
 - A custom domain, public registration only after email verification and password recovery (refer to [docs/security.md](security.md)).
-- The same workflow pattern: CI, migration check, `prisma migrate deploy`, `vercel deploy --prebuilt --prod`, smoke tests. Deployment only after a manual approval. Required environment reviewers for a private repository need GitHub Enterprise. On GitHub Free with a private repository, the owner starts the deployment with `workflow_dispatch`. [GitHub environment protection rules](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
+- The same workflow pattern: CI, migration check, `prisma migrate deploy`, `vercel deploy --prebuilt --prod`, smoke tests. The owner approves the deployment and starts it with `workflow_dispatch`. [GitHub environment protection rules](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
 - Backups and a restore test before the first production data.
 
 ## Rollback (Implemented, v0.0.7)
@@ -444,15 +444,15 @@ The migration `20261215140000_invoice_preparation` adds the invoice tables and t
 
 ## Definition of done, items 8 to 10 (Planned check after the external actions)
 
-The items are changed for the owner decision (private repository on GitHub Free). The plan text is in the plan file. The changed text is the reference for v0.0.7.
+Use the review procedure and manual deployment for the v0.0.7 checks.
 
 | Item | Text for v0.0.7                                                                                                                                                                                     | Check                                                                                                                                                                                                                                         |
 | ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 8    | GitHub Actions CI green on `main`. Branch protection is not available on GitHub Free for private repositories, so review before merge is procedural (documented in "Review before merge").          | After the fast-forward merge of v0.0.7, the run of `CI` for the new tip of `main` shows the job `Verify` with a green check. "Review before merge" is in this document, in `AGENTS.md` and in `README.md`.                                    |
+| 8    | GitHub Actions CI is green on `main`. Follow "Review before merge".                                                                                                                                 | After the fast-forward merge of v0.0.7, the run of `CI` for the new tip of `main` shows the job `Verify` with a green check. "Review before merge" is in this document, in `AGENTS.md` and in `README.md`.                                    |
 | 9    | The development deployment is manual (`workflow_dispatch` on `main`), it is reachable only through Vercel Deployment Protection (Vercel Authentication, All Deployments), and the smoke tests pass. | The run of `Deploy development` passes. The challenge check reports Vercel Authentication for both URLs. In a private browser window, each URL shows the Vercel login.                                                                        |
 | 10   | Two quick manual runs of `Deploy development`: the second run waits in the Actions log until the first run is complete.                                                                             | Click **Run workflow** two times, quickly. The log of the second run shows that it waits for the run in the concurrency group `deploy-development`. It starts after the first run is complete. Both runs deploy (both use the tip of `main`). |
 
-**Deviation from the plan (items 8 to 10), the owner must accept it:** the plan requires branch protection (item 8) and a deployment after each push to `main` (items 9 and 10: "two pushes in quick succession"). With a private repository on GitHub Free, branch protection is not available, and the deployment is manual. The procedural review and the manual runs replace them.
+The owner must accept the change to items 8 to 10. Item 8 uses the review procedure. Items 9 and 10 use manual deployment runs.
 
 ## Review before merge (Implemented, v0.0.7, procedure)
 
@@ -482,11 +482,7 @@ Do these steps in this order. They create external resources. The agent did not 
 ### 1. GitHub repository
 
 1. Create a repository on GitHub. Name: `developer-workspace`. Owner: your personal account. Do not add a README, a license or a `.gitignore` (the repository has them).
-2. Visibility: **Private** (owner decision). Plan: GitHub Free (personal account). Consequences:
-   - No environments, no environment secrets and no deployment branch rules (https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments). The workflows use repository secrets.
-   - No branch protection and no rulesets (https://docs.github.com/en/get-started/learning-about-github/githubs-plans). Review before merge is a procedure (refer to "Review before merge").
-   - Actions usage is limited. Refer to "Costs of GitHub Actions".
-   - Do not add collaborators with write access (refer to "Residual risk").
+2. Set the visibility to **Public**. Use GitHub Free on your personal account. Store workflow secrets as repository secrets. Keep write access with the owner.
 3. Add the remote and push `main` and the milestone branches. CI starts after each push.
 
 ### 2. Vercel project
@@ -520,7 +516,7 @@ Do these steps in this order. They create external resources. The agent did not 
 
 ### 5. Review before merge (no GitHub setting)
 
-Branch protection is not available. Follow "Review before merge" for each milestone.
+Follow "Review before merge" for each milestone.
 
 ### 6. First deployment
 
@@ -532,21 +528,11 @@ Branch protection is not available. Follow "Review before merge" for each milest
 
 ## Costs of GitHub Actions (Implemented, v0.0.7, estimates)
 
-### Facts (checked 2026-12-01)
-
-| Fact                                                                                                                                                             | Source                                                                     |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| GitHub Free (personal account): $12 of included Actions usage each month for private repositories. The included usage resets at the start of each billing cycle. | https://docs.github.com/en/billing/concepts/product-billing/github-actions |
-| The Linux 2-core x64 runner (`actions_linux`, used by `ubuntu-24.04`) costs $0.006 per minute. $12 is thus about 2,000 minutes.                                  | https://docs.github.com/en/billing/reference/actions-runner-pricing        |
-| "GitHub rounds the minutes and partial minutes each job uses up to the nearest whole minute."                                                                    | https://docs.github.com/en/billing/reference/actions-runner-pricing        |
-| Artifact storage: 500 MB (shared with GitHub Packages), measured in GB-hours. Cache storage: 10 GB for each repository, separate.                                | https://docs.github.com/en/billing/concepts/product-billing/github-actions |
-| Without a valid payment method, "usage is blocked once you consume the included compute usage."                                                                  | https://docs.github.com/en/billing/concepts/product-billing/github-actions |
-
-The mapping of `ubuntu-24.04` to the 2-core runner is not stated on the pricing page. The standard runner for private repositories is the 2-core runner.
+GitHub Actions usage on standard hosted runners is free for public repositories. [GitHub Actions billing](https://docs.github.com/en/actions/concepts/billing-and-usage).
 
 ### Estimate for one run
 
-The values are estimates for a 2-core runner without caches. They are not measured on GitHub. Local runs were faster for some steps and slower for the integration tests (the local test database is remote).
+These estimates use the original 2-core runner without caches. Actual run times can differ.
 
 | CI step (job `Verify`)                                               | Minutes (estimate)         |
 | -------------------------------------------------------------------- | -------------------------- |
@@ -567,18 +553,9 @@ The values are estimates for a 2-core runner without caches. They are not measur
 | Alias check and smoke tests                                         | 0.5 to 1.5              |
 | **Total for one deploy run**                                        | **about 6 to 9, use 8** |
 
-### Estimate for one month
-
-| Pace               | CI runs | CI minutes | Deploy runs (assumption) | Deploy minutes | Total       | Cost value                                    |
-| ------------------ | ------- | ---------- | ------------------------ | -------------- | ----------- | --------------------------------------------- |
-| 5 pushes each day  | 150     | 1,950      | 10                       | 80             | about 2,030 | about $12.20 (more than the included $12)     |
-| 10 pushes each day | 300     | 3,900      | 20                       | 160            | about 4,060 | about $24.40 (about 2 times the included $12) |
-| 2 pushes each day  | 60      | 780        | 10                       | 80             | about 860   | about $5.20                                   |
-
-- Each push of a branch starts one CI run. A new push to the same branch cancels the running run of that branch (only partly used minutes are billed, rounded up).
-- A pull request adds one more CI run for each push to its branch. The owner works without pull requests.
-- **When the included usage is used:** without a payment method, GitHub blocks Actions until the next billing cycle. Then CI does not run, `Verify` is not green for new commits, and the deploy guard refuses each deployment.
-- Artifacts: the workflow keeps `playwright-results` only for failed runs, for 7 days. Screenshots and traces are a few MB. The 500 MB limit is not a risk at this pace.
+- Each branch push starts a CI run. A new push to the same branch cancels a running branch check.
+- An open pull request also starts a CI run for each push to its branch.
+- The workflow keeps the `playwright-results` artifact for seven days after a failed run.
 
 ### Ways to use fewer minutes (decisions for the owner, not done)
 
@@ -587,7 +564,6 @@ These changes reduce minutes. Some reduce the CI coverage. The agent did not mak
 | Change                                                                           | Saving (estimate)                                                   | Effect on coverage                                                                                                                                       |
 | -------------------------------------------------------------------------------- | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Push less often: commit locally and push when the branch is ready for review     | Largest                                                             | None                                                                                                                                                     |
-| Add a payment method and a spending limit (budget) for Actions                   | None (it prevents the block)                                        | None                                                                                                                                                     |
 | Cache the pnpm store and the Playwright browser (`actions/cache`)                | 1 to 2 minutes for each run                                         | None. One more third-party action.                                                                                                                       |
 | Skip CI for changes to documentation only (`paths-ignore: ['**.md', 'docs/**']`) | One run for each documentation push                                 | A documentation commit has no `Verify` result. The procedure and the deploy guard need `Verify` for the commit, so the next code commit must come first. |
 | Run E2E only on `main` and on the last push before review                        | 3 to 5 minutes for each other run                                   | Branch pushes get no E2E check.                                                                                                                          |
