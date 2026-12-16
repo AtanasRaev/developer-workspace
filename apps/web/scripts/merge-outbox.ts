@@ -1,4 +1,5 @@
-import { Client } from "pg";
+import { setTimeout as delay } from "node:timers/promises";
+import { Client, DatabaseError, type ClientConfig } from "pg";
 import {
   assertConnectedToTestDatabase,
   assertTestDatabaseUrl,
@@ -40,6 +41,9 @@ function localDatabaseUrl(env: NodeJS.ProcessEnv) {
 
 const workerUser = "devws_outbox_worker";
 const workerDatabase = "devws_dev";
+const workerConnectAttempts = 3;
+const workerConnectTimeoutMs = 10_000;
+const workerRetryDelayMs = 1_000;
 
 function workerConnection(connectionString: string) {
   const { database, port, user } = databaseIdentity(connectionString);
@@ -61,6 +65,85 @@ function workerConnection(connectionString: string) {
     password: decodeURIComponent(url.password),
     ssl: { rejectUnauthorized: true },
   };
+}
+
+const transportErrorCodes = new Set([
+  "EAI_AGAIN",
+  "ECONNABORTED",
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "EPIPE",
+  "EPROTO",
+  "ETIMEDOUT",
+  "CERT_HAS_EXPIRED",
+  "CERT_NOT_YET_VALID",
+  "DEPTH_ZERO_SELF_SIGNED_CERT",
+  "SELF_SIGNED_CERT_IN_CHAIN",
+  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+]);
+
+function isRetryableStartupFailure(error: unknown, authenticationAccepted: boolean) {
+  if (error instanceof DatabaseError) {
+    return error.severity === "FATAL" && /^57P0[123]$/.test(error.code ?? "");
+  }
+  if (authenticationAccepted || !(error instanceof Error)) return false;
+  if ("code" in error && typeof error.code === "string") {
+    return transportErrorCodes.has(error.code) || /^ERR_(SSL|TLS)_/.test(error.code);
+  }
+  // pg reports startup timeouts and early socket closure without an error code.
+  return (
+    error.message === "timeout expired" ||
+    error.message === "Connection terminated unexpectedly" ||
+    error.message === "There was an error establishing an SSL connection"
+  );
+}
+
+function createClient(config: ClientConfig) {
+  const db = new Client(config);
+  const client = { db, failed: false };
+  // Keep the listener on this client through shutdown, including after a failed attempt.
+  db.on("error", () => {
+    client.failed = true;
+    db.connection.stream.destroy();
+  });
+  return client;
+}
+
+async function connectWorker(config: ClientConfig) {
+  for (let attempt = 1; ; attempt++) {
+    const client = createClient({ ...config, connectionTimeoutMillis: workerConnectTimeoutMs });
+    const { db } = client;
+    let authenticationStarted = false;
+    let authenticationAccepted = false;
+    let readyForQuery = false;
+    // pg emits "message" before it handles the message. A SCRAM error can reject
+    // connect() before pg reports the server's SQLSTATE.
+    db.connection.on("message", ({ name }: { name: string }) => {
+      if (name === "authenticationOk") authenticationAccepted = true;
+      else if (name.startsWith("authentication")) authenticationStarted = true;
+      else if (name === "readyForQuery") readyForQuery = true;
+    });
+    try {
+      await db.connect();
+      return client;
+    } catch (error) {
+      const retry =
+        attempt < workerConnectAttempts &&
+        !client.failed &&
+        !readyForQuery &&
+        !authenticationStarted &&
+        isRetryableStartupFailure(error, authenticationAccepted);
+      process.stderr.write("Merge outbox worker connection attempt failed.\n");
+      // pg clears its connect timer on startup errors. The peer can keep its socket open.
+      db.connection.stream.destroy();
+      await db.end();
+      if (!retry) throw error;
+      await delay(attempt * workerRetryDelayMs);
+    }
+  }
 }
 
 const workerUrl = process.env.DEVWS_OUTBOX_WORKER_DATABASE_URL;
@@ -86,14 +169,19 @@ async function main(args: string[]) {
       ? { connectionString: localDatabaseUrl(process.env) }
       : workerConnection(workerUrl);
   const reason = requeue ? await readReason() : null;
-  const db = new Client({
+  const config = {
     ...connection,
     connectionTimeoutMillis: 2500,
     statement_timeout: 5000,
     options: `-c search_path=pg_catalog ${UTC_POSTGRES_OPTIONS}`,
-  });
+  };
+  const client = workerUrl === undefined ? createClient(config) : await connectWorker(config);
+  const { db } = client;
+  let exitCode;
   try {
-    await db.connect();
+    if (workerUrl === undefined) await db.connect();
+    if (client.failed) throw new Error("outbox_client_failed");
+
     if (workerUrl === undefined) {
       const { rows } = await db.query<{ name: string }>("SELECT current_database() AS name");
       assertConnectedToTestDatabase(rows[0]!.name);
@@ -108,16 +196,18 @@ async function main(args: string[]) {
     if (reason !== null) {
       const requeued = await requeueMergeOutboxEvent(db, args[1]!, reason);
       process.stdout.write(requeued ? "Event requeued.\n" : "No terminal event found.\n");
-      return requeued ? 0 : 1;
+      exitCode = requeued ? 0 : 1;
+    } else {
+      const { selected, delivered, unhealthy } = await processMergeOutboxBatch(db);
+      process.stdout.write(`Selected ${selected} events. Delivered ${delivered} events.\n`);
+      if (unhealthy) process.stderr.write("Terminal or delayed merge events require attention.\n");
+      exitCode = unhealthy ? 1 : 0;
     }
-
-    const { selected, delivered, unhealthy } = await processMergeOutboxBatch(db);
-    process.stdout.write(`Selected ${selected} events. Delivered ${delivered} events.\n`);
-    if (unhealthy) process.stderr.write("Terminal or delayed merge events require attention.\n");
-    return unhealthy ? 1 : 0;
   } finally {
     await db.end();
   }
+  if (client.failed) throw new Error("outbox_client_failed");
+  return exitCode;
 }
 
 try {
