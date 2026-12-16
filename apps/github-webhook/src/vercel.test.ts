@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
+import { readFileSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { createServer as createTlsServer } from "node:tls";
 import pg, { type PoolClient } from "pg";
 import deployedRoute from "../api/github/webhook.ts";
 import {
@@ -80,10 +82,14 @@ const ready = Buffer.concat([
   postgresMessage("Z", Buffer.from("I")),
 ]);
 
-async function loopbackDatabase(t: TestContext, start: (socket: Socket, index: number) => void) {
+async function loopbackDatabase(
+  t: TestContext,
+  start: (socket: Socket, index: number) => void,
+  tlsFixture?: Buffer,
+) {
   const connections: { closedAt?: number }[] = [];
   const openSockets = new Set<Socket>();
-  const server = createServer((socket) => {
+  function onConnection(socket: Socket) {
     const index = connections.length;
     const connection: (typeof connections)[number] = {};
     connections.push(connection);
@@ -101,7 +107,13 @@ async function loopbackDatabase(t: TestContext, start: (socket: Socket, index: n
       start(socket, index);
     }
     socket.on("data", receiveStartup);
-  });
+  }
+  const server = tlsFixture
+    ? createTlsServer(
+        { key: tlsFixture, cert: tlsFixture, allowHalfOpen: true, ALPNProtocols: ["postgresql"] },
+        onConnection,
+      )
+    : createServer(onConnection);
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
@@ -111,6 +123,10 @@ async function loopbackDatabase(t: TestContext, start: (socket: Socket, index: n
   const config = receiverDatabaseConfig(
     `postgresql://test:${credential}@127.0.0.1:${address.port}/webhook_test`,
   );
+  if (tlsFixture) {
+    config.ssl = { ca: tlsFixture };
+    config.sslnegotiation = "direct";
+  }
   const database = createReceiverDatabase({ ...config, max: 2 }, "devws_webhook");
   t.after(async () => {
     for (const socket of openSockets) socket.destroy();
@@ -167,6 +183,60 @@ test("closes failed startup sockets even when the server keeps them open", async
   }
 });
 
+for (const halfOpen of [false, true]) {
+  test(`destroys the local stream after a statement error with a ${halfOpen ? "half-open TLS" : "silent TCP"} peer`, async (t) => {
+    const failure = Buffer.concat([
+      postgresMessage("E", Buffer.from("SERROR\0C57014\0Msynthetic statement cancellation\0\0")),
+      postgresMessage("Z", Buffer.from("I")),
+    ]);
+    const connect = t.mock.method(pg.Pool.prototype, "connect");
+    const poolEvents = t.mock.method(pg.Pool.prototype, "emit");
+    const query = t.mock.method(pg.Client.prototype, "query");
+    // This certificate and key are only for the loopback test server.
+    const tlsFixture = halfOpen
+      ? readFileSync(new URL("../test/fixtures/loopback-tls.pem", import.meta.url))
+      : undefined;
+    let syncs = 0;
+    const db = await loopbackDatabase(
+      t,
+      (socket) => {
+        socket.write(ready);
+        let pending = Buffer.alloc(0);
+        socket.on("data", (data: Buffer) => {
+          pending = Buffer.concat([pending, data]);
+          while (pending.length >= 5) {
+            const length = pending.readUInt32BE(1) + 1;
+            if (pending.length < length) break;
+            if (pending[0] === "S".charCodeAt(0)) {
+              syncs += 1;
+              if (syncs === 1) {
+                socket.write(failure);
+                if (!halfOpen) socket.pause();
+              }
+            }
+            pending = pending.subarray(length);
+          }
+        });
+      },
+      tlsFixture,
+    );
+
+    const request = post(body);
+    const deadline = performance.now() + requestTimeoutMs;
+    await check(await db.fetch(request), 503, "temporarily_unavailable");
+    assert.equal(connect.mock.callCount(), 1);
+    assert.equal(db.connections.length, 1);
+    assert.equal(query.mock.callCount(), 1);
+    assert.equal(syncs, 1);
+    const releases = poolEvents.mock.calls.filter(({ arguments: args }) => args[0] === "release");
+    assert.equal(releases.length, 1);
+    const [, discard, client] = releases[0]!.arguments as [string, boolean, PoolClient];
+    assert.equal(discard, true);
+    assert.ok(client.connection.stream.destroyed, "discard must destroy the local stream");
+    assert.ok(performance.now() < deadline, "local stream outlived the request deadline");
+  });
+}
+
 test("rejects a third request with a slow body and closes all stalled sockets by its deadline", async (t) => {
   const connect = t.mock.method(pg.Pool.prototype, "connect");
   const query = t.mock.method(pg.Client.prototype, "query");
@@ -220,6 +290,7 @@ function fakeDatabase(
   t.mock.method(performance, "now", () => now);
   const query = t.mock.fn(runQuery);
   const release = t.mock.fn<(destroy?: boolean) => void>();
+  const destroyStream = t.mock.fn();
   let nextAttempt = 0;
   const connect = t.mock.method(
     pg.Pool.prototype,
@@ -229,7 +300,11 @@ function fakeDatabase(
       assert.ok(attempt, "unexpected connection attempt");
       void (async () => attempt(this.options.connectionTimeoutMillis!))().then(
         () => {
-          const client = Object.assign(new EventEmitter(), { query, release });
+          const client = Object.assign(new EventEmitter(), {
+            query,
+            release,
+            connection: { stream: { destroy: destroyStream } },
+          });
           callback(undefined, client as unknown as PoolClient, release);
         },
         (error: Error) => callback(error, undefined, release),
@@ -247,6 +322,7 @@ function fakeDatabase(
     connect,
     query,
     release,
+    destroyStream,
     advance(ms: number) {
       now += ms;
     },
@@ -264,6 +340,7 @@ test("accepts a first connection that needs two seconds to start", async (t) => 
   assert.equal(db.connect.mock.callCount(), 1);
   assert.equal(db.query.mock.callCount(), 1);
   assert.deepEqual(db.release.mock.calls[0]?.arguments, [false]);
+  assert.equal(db.destroyStream.mock.callCount(), 0);
 });
 
 test("retries a connection failure before sending the statement once", async (t) => {
@@ -333,6 +410,7 @@ test("returns 503 and discards the connection after a query failure without retr
   assert.equal(db.connect.mock.callCount(), 1);
   assert.equal(db.query.mock.callCount(), 1);
   assert.deepEqual(db.release.mock.calls[0]?.arguments, [true]);
+  assert.equal(db.destroyStream.mock.callCount(), 1);
 });
 
 test("returns 503 at the request deadline and discards a connection with a stalled query", async (t) => {
@@ -353,6 +431,7 @@ test("returns 503 at the request deadline and discards a connection with a stall
   assert.equal(db.connect.mock.callCount(), 1);
   assert.equal(db.query.mock.callCount(), 1);
   assert.deepEqual(db.release.mock.calls[0]?.arguments, [true]);
+  assert.equal(db.destroyStream.mock.callCount(), 1);
 });
 
 test("Vercel route exports the Fetch entry point and rejects other paths and methods", async () => {

@@ -211,7 +211,12 @@ export function createReceiverDatabase(config: ReceiverDatabaseConfig, schema: s
       try {
         if (client) {
           client.removeListener("error", onClientError);
-          client.release(destroyClient);
+          try {
+            client.release(destroyClient);
+          } finally {
+            // The pool can close only the write side when the peer keeps its socket open.
+            if (destroyClient) client.connection.stream.destroy();
+          }
         }
       } finally {
         activeIngests -= 1;
