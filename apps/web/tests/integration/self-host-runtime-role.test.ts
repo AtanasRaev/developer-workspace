@@ -24,6 +24,7 @@ const operatorUrl = process.env.TEST_DATABASE_URL!;
 const operator = new Client(poolConfig(operatorUrl));
 let fixtureDb: PrismaClient;
 let runtimeDb: PrismaClient | undefined;
+let runtimeUrl: string;
 let createdRole = false;
 
 beforeAll(async () => {
@@ -56,9 +57,10 @@ beforeAll(async () => {
     await staleLogin.end();
   }
   url.password = newPassword;
+  runtimeUrl = url.toString();
   fixtureDb = new PrismaClient({ adapter: new PrismaPg(poolConfig(operatorUrl)) });
   await resetTestDatabase(fixtureDb);
-  vi.stubEnv("DATABASE_URL", url.toString());
+  vi.stubEnv("DATABASE_URL", runtimeUrl);
   runtimeDb = getDb();
 });
 
@@ -214,20 +216,26 @@ it("uses the restricted login for registration, project work, time tracking and 
 });
 
 it("denies schema changes and access to tables outside the app grants", async () => {
-  const db = runtimeDb!;
-  for (const statement of [
-    'DROP TABLE public."_prisma_migrations"',
-    'ALTER TABLE public."Project" ADD COLUMN runtime_test integer',
-    'SELECT * FROM public."GitHubWebhookDelivery"',
-    'SELECT * FROM public."Verification"',
-    "UPDATE public.\"UserPreferences\" SET timezone = 'UTC' WHERE false",
-    'DELETE FROM public."Account" WHERE false',
-  ]) {
-    await expect(
-      db.$transaction(async (transaction) => {
-        await transaction.$executeRawUnsafe(statement);
-        throw new Error("Runtime operation should have failed");
-      }),
-    ).rejects.toMatchObject({ meta: { code: "42501" } });
+  const client = new Client(poolConfig(runtimeUrl));
+  try {
+    await client.connect();
+    for (const statement of [
+      'DROP TABLE public."_prisma_migrations"',
+      'ALTER TABLE public."Project" ADD COLUMN runtime_test integer',
+      'SELECT * FROM public."GitHubWebhookDelivery"',
+      'SELECT * FROM public."Verification"',
+      "UPDATE public.\"UserPreferences\" SET timezone = 'UTC' WHERE false",
+      'DELETE FROM public."Account" WHERE false',
+    ]) {
+      try {
+        await expect(client.query(`BEGIN; ${statement}; ROLLBACK;`)).rejects.toMatchObject({
+          code: "42501",
+        });
+      } finally {
+        await client.query("ROLLBACK");
+      }
+    }
+  } finally {
+    await client.end();
   }
 });
