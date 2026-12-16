@@ -37,8 +37,8 @@ const directUrl = `postgresql://${operator}:${operatorSecret}@127.0.0.1:${port}/
 const token = randomBytes(32).toString("base64url");
 const neonKey = randomBytes(32).toString("base64url");
 const replacement = randomBytes(32).toString("base64url");
-const neonProject = "mute-firefly-76322409";
-const neonBranch = "br-solitary-credit-bhzv9v4p";
+const neonProject = "synthetic-project";
+const neonBranch = "br-synthetic-branch";
 const neonEndpoint = "ep-synthetic";
 const receiverHost = `${neonEndpoint}.c-10.eu-central-1.aws.neon.tech`;
 const operationId = "1b26c9fe-bf52-4221-a21b-c5804b959423";
@@ -212,7 +212,14 @@ function fakeNeon(
     });
   };
   return {
-    api: credentialNeonApi(neonKey, receiverHost, send, options.timeout, role),
+    api: credentialNeonApi(
+      neonKey,
+      receiverHost,
+      { projectId: neonProject, branchId: neonBranch },
+      send,
+      options.timeout,
+      role,
+    ),
     resets: () => resets,
     polls: () => polls,
   };

@@ -166,6 +166,53 @@ describe("AUTH_TRUSTED_PROXY=none", () => {
     const sessions = await db.session.findMany({ select: { ipAddress: true } });
     expect(sessions).toEqual([{ ipAddress: "127.0.0.1" }]);
   });
+
+  const signup = (email: string, ip: string) =>
+    authRequest("/sign-up/email", { auth, ip, body: { email, password: PASSWORD, name: "Test" } });
+
+  it.each([
+    {
+      path: "/sign-in/email",
+      first: () => wrongSignIn(auth, {}, "203.0.113.71"),
+      otherAccount: () => signInSecond(auth, "203.0.113.72"),
+      otherPath: () => signup("outside@example.com", "203.0.113.72"),
+      statuses: { first: 401, otherAccount: 200, otherPath: 403 },
+    },
+    {
+      path: "/sign-up/email",
+      first: () => signup("outside@example.com", "203.0.113.71"),
+      otherAccount: () => signup("different@example.com", "203.0.113.72"),
+      otherPath: () => signInSecond(auth, "203.0.113.72"),
+      statuses: { first: 403, otherAccount: 403, otherPath: 200 },
+    },
+  ])(
+    "caps $path at 1,000 requests across accounts and renews after one minute",
+    async ({ path, first, otherAccount, otherPath, statuses }) => {
+      const key = `127.0.0.1|${path}`;
+      await db.rateLimit.create({ data: { key, count: 999, lastRequest: BigInt(Date.now()) } });
+
+      expect((await first()).status).toBe(statuses.first);
+      expect(await db.rateLimit.findUniqueOrThrow({ where: { key } })).toMatchObject({
+        count: 1_000,
+      });
+      expect((await otherAccount()).status).toBe(429);
+      expect((await otherPath()).status).toBe(statuses.otherPath);
+
+      await db.rateLimit.update({
+        where: { key },
+        data: { lastRequest: BigInt(Date.now() - 60_001) },
+      });
+      expect((await otherAccount()).status).toBe(statuses.otherAccount);
+    },
+  );
+
+  it("limits private sign-up to three attempts per normalized email", async () => {
+    expect((await signup("outside@example.com", "203.0.113.1")).status).toBe(403);
+    expect((await signup("OUTSIDE@example.com", "203.0.113.2")).status).toBe(403);
+    expect((await signup("outside@example.com", "203.0.113.3")).status).toBe(403);
+    expect((await signup("OUTSIDE@example.com", "203.0.113.4")).status).toBe(429);
+    expect((await signup("different@example.com", "203.0.113.4")).status).toBe(403);
+  });
 });
 
 describe("AUTH_TRUSTED_PROXY=vercel", () => {

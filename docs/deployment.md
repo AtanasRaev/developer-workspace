@@ -158,7 +158,7 @@ The two requests without the bypass header send no credentials and follow no red
 
 ### Logs (Implemented, v0.0.7)
 
-The repository is private, so only people with access can read the Actions logs. The workflow still keeps account details out of the logs, because the visibility can change later and logs stay for 90 days by default. The Actions logs of a public repository are public. The Vercel CLI prints lines such as `Inspect: https://vercel.com/<team>/<project>/...`, and deployment URLs (`<project>-<hash>-<scope>.vercel.app`) contain the Vercel scope. Thus:
+Keep private values out of GitHub Actions logs at all repository visibility levels. The Vercel CLI can print account details in inspection and deployment URLs. The workflow uses these controls.
 
 - `.github/scripts/vercel-cli.sh` runs each Vercel CLI command. When the command succeeds, it prints only a fixed line (for example `vercel deploy: done.`). When the command fails, it prints the error with the exit code and the CLI output. In this output, it replaces `vercel.com` URLs, `*.vercel.app` hosts and `team_`, `prj_` and `dpl_` IDs with `<redacted>`. The error message stays readable. A team or user name that the CLI prints as plain text (not in a URL) is not removed.
 - The deploy step writes the CLI standard output (the deployment URL) to a file, masks the host (`::add-mask::`) before any use, and prints only "The deployment is created." The deploy step removes the file when it exits, also if the CLI fails.

@@ -406,7 +406,7 @@ export function createAuth(env: AuthEnv, db: PrismaClient) {
     try {
       const trusted = withTrustedClientIp(request, env.AUTH_TRUSTED_PROXY, env.TRUSTED_PROXY_HOPS);
       response =
-        trusted === null || (env.TRUSTED_PROXY_HOPS > 0 && missingForwardedFor)
+        trusted === null || (!privateAccess && missingForwardedFor)
           ? Response.json({ message: "Bad request." }, { status: 400 })
           : await handler(trusted);
     } catch (error) {

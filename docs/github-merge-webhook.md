@@ -98,19 +98,21 @@ Before the run, confirm the prior operator backend and lock are gone and that th
 
 Use the owner's private Linux terminal and the reviewed main commit in the repository root. Set `WEBHOOK_DEVELOPMENT_DB_HOST` from the approved direct endpoint in the private development configuration. Set `DEVELOPMENT_POOLER_DB_HOST` from the corresponding pooled endpoint for the later login check. Turn off core dumps. Use a terminal without recording, shell tracing, a debugger, or a relay.
 
-Set `WEBHOOK_VERCEL_TEAM_ID`, `WEBHOOK_APP_VERCEL_PROJECT_ID`, and `WEBHOOK_APP_VERCEL_HOST` to the approved values from private configuration.
+Set `WEBHOOK_VERCEL_TEAM_ID`, `WEBHOOK_APP_VERCEL_PROJECT_ID`, and `WEBHOOK_APP_VERCEL_HOST` to the approved values from private configuration. Set `WEBHOOK_NEON_PROJECT_ID` and `WEBHOOK_NEON_BRANCH_ID` as shown in the [legacy owner retirement procedure](#legacy-owner-retirement-procedure-planned).
 
 ```sh
 ulimit -c 0
 env -i PATH="$PATH" \
   WEBHOOK_DEVELOPMENT_DB_HOST="$WEBHOOK_DEVELOPMENT_DB_HOST" \
+  WEBHOOK_NEON_PROJECT_ID="$WEBHOOK_NEON_PROJECT_ID" \
+  WEBHOOK_NEON_BRANCH_ID="$WEBHOOK_NEON_BRANCH_ID" \
   WEBHOOK_VERCEL_TEAM_ID="$WEBHOOK_VERCEL_TEAM_ID" \
   WEBHOOK_APP_VERCEL_PROJECT_ID="$WEBHOOK_APP_VERCEL_PROJECT_ID" \
   WEBHOOK_APP_VERCEL_HOST="$WEBHOOK_APP_VERCEL_HOST" \
   node --disable-sigusr1 apps/web/scripts/runtime-credential-operator.ts
 ```
 
-Enter the existing direct owner database URL, the Neon API key, then the authorized Vercel REST API token at the three hidden prompts. Use a [project-scoped Neon organization API key](https://neon.com/docs/manage/api-keys#create-project-scoped-organization-api-keys) for project `mute-firefly-76322409`. It grants Editor access to that project, including branches outside this run's scope. Neon does not document branch-only scope or expiry for these keys. Use a key for this run and revoke it when the run and any approved recovery finish. The Vercel identity needs read access to project, alias, and setting metadata and write access to this existing Secret. Enter both API credentials at the hidden prompts. After the read-only checks, type `accept temporary password exposure on devws_dev` at the confirmation prompt only if the owner approved the run.
+Enter the existing direct owner database URL, the Neon API key, then the authorized Vercel REST API token at the three hidden prompts. Use a [project-scoped Neon organization API key](https://neon.com/docs/manage/api-keys#create-project-scoped-organization-api-keys) for the configured Neon project. It grants Editor access to that project, including branches outside this run's scope. Neon does not document branch-only scope or expiry for these keys. Use a key for this run and revoke it when the run and any approved recovery finish. The Vercel identity needs read access to project, alias, and setting metadata and write access to this existing Secret. Enter both API credentials at the hidden prompts. After the read-only checks, type `accept temporary password exposure on devws_dev` at the confirmation prompt only if the owner approved the run.
 
 #### Partial completion (Planned)
 
@@ -168,7 +170,16 @@ The relay ran the read-only backend query in the Neon SQL Editor on development 
 
 The read-only inventory found no active GitHub **Deploy development** run and no other `neondb_owner` client backend on the development compute. This is a point-in-time check. Known consumers are the GitHub repository secret `NEON_DEVELOPMENT_DIRECT_URL`, owner-backed Vercel deployments before the runtime cutover, and the direct and pooled URLs in the operator checkout's `apps/web/.env`. The current deployment uses `devws_app_runtime`. The test URL targets a different database. The owner previously confirmed private access to the working pooled owner URL in Neon. Confirm access to the exact development branch in the signed-in Neon Console and CLI before reset. Confirm other operator machines, scheduled jobs, and sibling database clients with the owner. Stop if a consumer is unknown or cannot tolerate the interruption. Hold manual deployments, migrations, and concurrent credential changes throughout the maintenance window.
 
-Before reset, record the existing GitHub secret metadata with `gh api repos/AtanasRaev/developer-workspace/actions/secrets/NEON_DEVELOPMENT_DIRECT_URL --jq .updated_at`. Use an authenticated GitHub CLI identity with repository secret write access. Check `neon roles reset-password --help` for `--project-id`, `--branch`, and the default wait behavior. Check `neon connection-string --help` for `--endpoint-type` and `--ssl`. Stop if the installed CLI lacks either command or the required options. Verify Neon CLI access with `neon roles list --project-id mute-firefly-76322409 --branch br-solitary-credit-bhzv9v4p`. Confirm the CLI lists `neondb_owner`. Confirm that Node.js 24 and the repository dependencies are available. Keep the old credential available only in the existing private operator configuration for the rejection tests.
+Before reset, record the existing GitHub secret metadata with `gh api repos/AtanasRaev/developer-workspace/actions/secrets/NEON_DEVELOPMENT_DIRECT_URL --jq .updated_at`. Use an authenticated GitHub CLI identity with repository secret write access. Check `neon roles reset-password --help` for `--project-id`, `--branch`, and the default wait behavior. Check `neon connection-string --help` for `--endpoint-type` and `--ssl`. Stop if the installed CLI lacks either command or the required options. Confirm that Node.js 24 and the repository dependencies are available. Keep the old credential available only in the existing private operator configuration for the rejection tests.
+
+Turn off shell tracing with `set +x`. Replace the placeholders below with the approved development values from private configuration. Export the values only in the private terminal.
+
+```bash
+export WEBHOOK_NEON_PROJECT_ID='<neon-project-id>'
+export WEBHOOK_NEON_BRANCH_ID='<neon-branch-id>'
+```
+
+Verify Neon CLI access with `neon roles list --project-id "${WEBHOOK_NEON_PROJECT_ID:?}" --branch "${WEBHOOK_NEON_BRANCH_ID:?}"`. Confirm that the CLI lists `neondb_owner`.
 
 Before the reset, open the development branch in the Neon Console. Verify the approved primary compute and the `neondb_owner` role. From private configuration, export `WEBHOOK_DEVELOPMENT_DB_HOST` with the approved direct hostname. Export `WEBHOOK_REVIEWED_REVISION` with the full commit SHA of the reviewed revision that matches the target database. Use a clean, detached worktree at that revision. Run all commands below from its root, in the same private terminal. Keep the revision and the database schema fixed throughout the procedure.
 
@@ -183,6 +194,7 @@ reviewed_ledger() {
     import { spawnSync } from "node:child_process";
     import { compareWithApplied, readAppliedMigrations, readMigrations }
       from "./apps/web/scripts/check-migrations.ts";
+    import { developmentNeonIds } from "./apps/web/scripts/hosted-targets.ts";
     let stage = "reviewed revision check";
     const run = (command, args) => spawnSync(command, args, {
       encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 30000
@@ -198,8 +210,9 @@ reviewed_ledger() {
           head.stdout.trim() !== revision || status.status !== 0 || status.stdout ||
           extra.status !== 0 || extra.stdout) throw new Error();
       stage = "target or migration ledger check";
-      const read = run("neon", ["connection-string", "br-solitary-credit-bhzv9v4p",
-        "--project-id", "mute-firefly-76322409", "--role-name", "neondb_owner",
+      const { projectId, branchId } = developmentNeonIds();
+      const read = run("neon", ["connection-string", branchId,
+        "--project-id", projectId, "--role-name", "neondb_owner",
         "--database-name", "devws_dev", "--endpoint-type", "read_write", "--ssl", "verify-full"]);
       if (read.status !== 0) throw new Error();
       const url = new URL(read.stdout.trim());
@@ -236,14 +249,16 @@ reviewed_ledger() {
 After explicit approval, run the pre-reset check and reset together. The reset runs only if the ledger check succeeds. On reset failure or an uncertain result, inspect the Neon branch operations. Do not retry the reset.
 
 ```bash
-if reviewed_ledger check; then
-  if neon roles reset-password neondb_owner --project-id mute-firefly-76322409 \
-    --branch br-solitary-credit-bhzv9v4p >/dev/null 2>&1; then
-    printf '%s\n' 'Neon reset completed.'
-  else
+reset_reviewed_owner() {
+  reviewed_ledger check || return 1
+  if ! neon roles reset-password neondb_owner --project-id "$WEBHOOK_NEON_PROJECT_ID" \
+    --branch "$WEBHOOK_NEON_BRANCH_ID" >/dev/null 2>&1; then
     printf '%s\n' 'Neon reset unconfirmed. Stop and inspect branch operations.' >&2
+    return 1
   fi
-fi
+  printf '%s\n' 'Neon reset completed.'
+}
+reset_reviewed_owner
 ```
 
 After confirmed reset success, verify the ledger with the new direct credential and transfer the URL in the same command.
@@ -448,7 +463,7 @@ The receiver credential operator uses the reviewed runtime bootstrap and reset p
 
 Run the command below only after the owner approves the temporary-password risk and confirms an immediate recovery path. Hold concurrent deployments, credential writes, grant changes, and receiver setting edits. From `apps/web` in the exact reviewed checkout, run on Node.js 24:
 
-Export `WEBHOOK_DEVELOPMENT_DB_HOST` with the approved direct database hostname. Export `WEBHOOK_VERCEL_TEAM_ID`, `WEBHOOK_RECEIVER_VERCEL_PROJECT_ID`, and `WEBHOOK_RECEIVER_VERCEL_HOST` with the approved receiver values from private configuration.
+Export `WEBHOOK_DEVELOPMENT_DB_HOST` with the approved direct database hostname. Export `WEBHOOK_NEON_PROJECT_ID` and `WEBHOOK_NEON_BRANCH_ID` as shown in the [legacy owner retirement procedure](#legacy-owner-retirement-procedure-planned). Export `WEBHOOK_VERCEL_TEAM_ID`, `WEBHOOK_RECEIVER_VERCEL_PROJECT_ID`, and `WEBHOOK_RECEIVER_VERCEL_HOST` with the approved receiver values from private configuration.
 
 ```sh
 node --disable-sigusr1 scripts/runtime-credential-operator.ts --receiver

@@ -25,13 +25,17 @@ async function withTestDatabase<T>(fn: (client: pg.Client) => Promise<T>): Promi
   }
 }
 
-/**
- * Deletes all rate-limit counters. The E2E server has no trusted proxy, so all requests share one
- * counter for each path (sign-up: 3, sign-in: 5 in 60 seconds).
- */
+/** Deletes all rate-limit counters before a test. */
 export function clearRateLimits(): Promise<void> {
   return withTestDatabase(async (client) => {
     await client.query('DELETE FROM "RateLimit"');
+  });
+}
+
+export function countRateLimits(): Promise<number> {
+  return withTestDatabase(async (client) => {
+    const { rows } = await client.query<{ count: number }>('SELECT count(*)::int FROM "RateLimit"');
+    return rows[0]!.count;
   });
 }
 

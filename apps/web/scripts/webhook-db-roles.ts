@@ -4,6 +4,7 @@ import { Client } from "pg";
 import { assertConnectedToTestDatabase, databaseIdentity } from "../prisma/db-target-guard.ts";
 import { UTC_POSTGRES_OPTIONS, withUtcDatabaseUrl } from "../prisma/postgres-time-zone.ts";
 import { READINESS_SQL } from "../src/lib/readiness-sql.ts";
+import { isDnsHostname } from "./hosted-targets.ts";
 
 import {
   appRoutines,
@@ -304,14 +305,9 @@ export function parseCatalogEvidence(
 export function assertCatalogTarget(raw: string, expectedHost: string | undefined) {
   if (!expectedHost)
     throw new RoleError("WEBHOOK_DEVELOPMENT_DB_HOST is required for catalog evidence");
-  const labels = expectedHost.split(".");
   if (
-    expectedHost.length > 253 ||
-    labels.length < 2 ||
-    labels.some(
-      (label) => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label) || /\s/.test(label),
-    ) ||
-    labels[0]!.toLowerCase().endsWith("-pooler")
+    !isDnsHostname(expectedHost) ||
+    expectedHost.split(".")[0]!.toLowerCase().endsWith("-pooler")
   ) {
     throw new RoleError("WEBHOOK_DEVELOPMENT_DB_HOST must be a direct database hostname");
   }

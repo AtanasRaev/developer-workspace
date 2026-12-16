@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { Client, DatabaseError } from "pg";
 import { checkReceiverTableGrants } from "./webhook-db-roles.ts";
 import { UTC_POSTGRES_OPTIONS } from "../prisma/postgres-time-zone.ts";
+import { developmentNeonIds, isDnsHostname } from "./hosted-targets.ts";
 
 const runtime = "devws_app_runtime";
 const receiver = "devws_webhook_receiver";
@@ -18,8 +19,6 @@ const receiverDatabaseHost = "GITHUB_WEBHOOK_DATABASE_HOST";
 const operator = "neondb_owner";
 const projectName = "devws-development";
 const teamSlug = "nasko5";
-const neonProject = "mute-firefly-76322409";
-const neonBranch = "br-solitary-credit-bhzv9v4p";
 export const receiverCredentialConfirmation =
   "accept temporary receiver password exposure on devws_dev";
 export const credentialConfirmation = "accept temporary password exposure on devws_dev";
@@ -34,15 +33,18 @@ type Targets = {
 };
 
 function developmentTargets(host: string, role: CredentialRole): Targets {
+  const pooledHost = host.replace(".", "-pooler.");
   if (
+    !isDnsHostname(host) ||
     !/^ep-[a-z0-9-]+(?:\.[a-z0-9-]+)+\.neon\.tech$/.test(host) ||
-    host.split(".")[0]!.endsWith("-pooler")
+    host.split(".")[0]!.endsWith("-pooler") ||
+    (role === runtime && !isDnsHostname(pooledHost))
   ) {
     throw new Error("invalid_target");
   }
   return {
     directHost: host,
-    pooledHost: host.replace(".", "-pooler."),
+    pooledHost,
     port: 5432,
     database: "devws_dev",
     tls: true,
@@ -319,6 +321,7 @@ function object(value: unknown): Record<string, unknown> {
 export function credentialNeonApi(
   token: string,
   directHost: string,
+  { projectId: neonProject, branchId: neonBranch }: ReturnType<typeof developmentNeonIds>,
   send: typeof fetch = fetch,
   timeout = 8_000,
   roleName: CredentialRole = runtime,
@@ -428,6 +431,7 @@ export function developmentVercelTarget(role: CredentialRole): VercelTarget {
     !projectId ||
     !/^prj_[a-z0-9]+$/i.test(projectId) ||
     !hostname ||
+    !isDnsHostname(hostname) ||
     !/^[a-z0-9]+(?:[.-][a-z0-9]+)+$/.test(hostname)
   ) {
     throw new Error("invalid_target");
@@ -870,6 +874,7 @@ async function main() {
   }
   const role = receiverMode ? receiver : runtime;
   const target = developmentTargets(process.env.WEBHOOK_DEVELOPMENT_DB_HOST ?? "", role);
+  const neonIds = developmentNeonIds();
   const vercel = developmentVercelTarget(role);
   const muted = new Writable({
     write(_chunk, _encoding, callback) {
@@ -895,7 +900,14 @@ async function main() {
     const directUrl = await ask("Enter the approved direct database URL in this hidden prompt.");
     const neonToken = await ask("Enter the project-scoped Neon API key in this hidden prompt.");
     const token = await ask("Enter the authorized Vercel API token in this hidden prompt.");
-    const neon = credentialNeonApi(neonToken, target.directHost, fetch, 8_000, target.role);
+    const neon = credentialNeonApi(
+      neonToken,
+      target.directHost,
+      neonIds,
+      fetch,
+      8_000,
+      target.role,
+    );
     const confirm = () =>
       ask(
         "The temporary password can appear in Neon telemetry and remain usable if reset fails. " +

@@ -3,7 +3,6 @@ import { GET, POST } from "@/app/api/auth/[...all]/route";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { type Auth, createAuth, getAuth } from "@/lib/auth";
 import { getDb } from "@/lib/db";
-import { MISSING_FORWARDED_FOR } from "@/lib/forwarded-for";
 import { getAuthEnv } from "@/lib/env/server";
 import { BASE_URL } from "../setup/auth-request";
 import { type CapturedLogs, captureLogs } from "../setup/logs";
@@ -82,24 +81,6 @@ describe("/api/auth request context", () => {
     expect(await res.text()).toBe("Not Found");
     expect(res.headers.get("x-request-id")).toBeTruthy();
     expect(await db.rateLimit.count()).toBe(0);
-  });
-
-  it("rejects a missing proxy header even when Next.js supplies the peer address", async () => {
-    const original = getAuth();
-    globalForAuth.auth = createAuth(
-      { ...getAuthEnv(), AUTH_TRUSTED_PROXY: "none", TRUSTED_PROXY_HOPS: 1 },
-      db,
-    );
-    try {
-      const res = await GET(routeRequest("/get-session", { method: "GET" }), {
-        params: Promise.resolve({ all: [MISSING_FORWARDED_FOR, "get-session"] }),
-      });
-      expect(res.status).toBe(400);
-      expect(await res.json()).toEqual({ message: "Bad request." });
-      expect(await db.rateLimit.count()).toBe(0);
-    } finally {
-      globalForAuth.auth = original;
-    }
   });
 
   it("keeps the generic 500 body", async () => {
