@@ -175,10 +175,14 @@ export async function getHerdrMonitoring(
       >`SELECT statement_timestamp() AS "checkedAt"`;
       const checkedAt = clock!.checkedAt;
       const rows = await listDeviceRows(db, access, checkedAt, query);
+      const selectedIds =
+        query.deviceId || query.deviceLimit !== undefined
+          ? rows.slice(0, query.deviceLimit).map(({ id }) => id)
+          : undefined;
       const links = await listAssociations(
         db,
         access,
-        query.deviceId,
+        selectedIds,
         query.deviceId ? herdrMonitoringLinkLimit + 1 : undefined,
       );
       const associations = query.deviceId ? links.slice(0, herdrMonitoringLinkLimit) : links;

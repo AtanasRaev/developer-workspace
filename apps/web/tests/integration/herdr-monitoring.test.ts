@@ -1,5 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { HerdrLinkInput, HerdrMonitoring } from "@devws/contracts/herdr-monitoring";
+import {
+  type HerdrLinkInput,
+  type HerdrMonitoring,
+  HerdrMonitoringQuery,
+} from "@devws/contracts/herdr-monitoring";
 import { beforeEach, expect, it } from "vitest";
 import { POST as intake } from "@/app/api/v1/herdr/intake/route";
 import { POST as enroll } from "@/app/api/v1/workspaces/[id]/herdr-devices/route";
@@ -8,6 +12,7 @@ import { POST as link } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/asso
 import { GET as monitor } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/route";
 import { GET as targets } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/targets/route";
 import { getDb } from "@/lib/db";
+import { getHerdrMonitoring } from "@/modules/herdr/monitoring";
 import { herdrBaseline, herdrObservation, herdrSignal } from "../fixtures/herdr-monitoring";
 import { BASE_URL } from "../setup/auth-request";
 import { resetTestDatabase } from "../setup/reset-db";
@@ -659,6 +664,15 @@ it("bounds device monitoring and checks current Personal workspace access for fi
   await db.herdrAssociation.createMany({
     data: projects.map(({ id: projectId }) => ({ workspaceId, userId, ...agent, projectId })),
   });
+  const pageQuery = HerdrMonitoringQuery.parse({ deviceLimit: "1" });
+  const principal = { authMethod: "session", userId, sessionId: randomUUID() } as const;
+  const pageData = await getHerdrMonitoring(principal, workspaceId, pageQuery);
+  expect(pageData.devices.map((item) => item.id)).toEqual([newer.id]);
+  expect(pageData.devicesTruncated).toBe(true);
+  expect(pageData.associations).toEqual([]);
+  expect(pageData.associationsTruncated).toBe(false);
+  const fullPageData = await getHerdrMonitoring(principal, workspaceId);
+  expect(fullPageData.associations).toHaveLength(76);
   const limited = await monitor(browser("GET", undefined, cookie, "?deviceLimit=1"), context());
   expect(limited.status).toBe(200);
   expect((await limited.json()).data).toEqual({

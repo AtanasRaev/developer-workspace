@@ -45,9 +45,10 @@ function targetDetails(row: TargetRow): { target: Target; label: string } {
 export async function listAssociations(
   db: Prisma.TransactionClient,
   { workspaceId, userId }: WorkspaceAccess,
-  deviceId?: string,
+  deviceIds?: readonly string[],
   limit?: number,
 ) {
+  if (deviceIds?.length === 0) return [];
   const rows = await db.$queryRaw<
     (TargetRow & {
       id: string;
@@ -60,7 +61,7 @@ export async function listAssociations(
     WITH links AS MATERIALIZED (
       SELECT * FROM "HerdrAssociation"
       WHERE "workspaceId" = ${workspaceId}::uuid AND "userId" = ${userId}::uuid
-          ${deviceId ? Prisma.sql`AND "deviceId" = ${deviceId}::uuid` : Prisma.empty}
+          ${deviceIds ? Prisma.sql`AND "deviceId" IN (${Prisma.join(deviceIds.map((id) => Prisma.sql`${id}::uuid`))})` : Prisma.empty}
       ORDER BY "deviceId", "streamId", "agentSessionId", "projectId", "taskId", "workSessionId"
       LIMIT ${limit ?? null}::int
     )

@@ -64,8 +64,7 @@ export async function runWorkspace(args: readonly string[], options: Options = {
     return;
   }
   if (command === "herdr") {
-    await runHerdrCommand(commandArgs, output);
-    return;
+    return runHerdrCommand(commandArgs, output);
   }
   const timerCommand =
     command === "start" ||
@@ -303,7 +302,8 @@ function invokedDirectly(path: string | undefined) {
 
 if (invokedDirectly(process.argv[1])) {
   try {
-    await runWorkspace(process.argv.slice(2));
+    const outputAbandoned = await runWorkspace(process.argv.slice(2));
+    if (outputAbandoned) process.exit();
   } catch (error) {
     const message =
       error instanceof CliError ? error.message : "The workspace command could not finish safely.";

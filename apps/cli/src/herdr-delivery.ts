@@ -70,8 +70,8 @@ export class HerdrDelivery {
     this.#stream = undefined;
   }
 
-  get blocked() {
-    return this.#blocked;
+  get canAuthorizeHint() {
+    return !this.#blocked && this.#stream?.heartbeatAt !== undefined;
   }
 
   async authorizeHint(signal: AbortSignal, permitted: () => boolean) {
@@ -94,6 +94,8 @@ export class HerdrDelivery {
       stream.heartbeatAt = now;
       return true;
     } catch {
+      // The server might have saved this heartbeat. Start a new stream at the next inventory.
+      this.interrupt();
       return false;
     }
   }

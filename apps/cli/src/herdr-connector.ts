@@ -35,6 +35,7 @@ function isReadFailure(error: unknown): boolean {
 const clock: Clock = { now: Date.now, wait: (ms, signal) => sleep(ms, undefined, { signal }) };
 const activeDirectories = new Set<string>();
 const refreshMs = 30_000;
+const hookTimeoutMs = 5_000;
 
 export class HerdrConnector {
   #state: HerdrLocalState;
@@ -275,7 +276,7 @@ export class HerdrConnector {
     let retryMs = 250;
     let upload: AbortController | undefined;
     let deliveryBoundary = false;
-    let pendingHook: (() => Promise<boolean>) | undefined;
+    let pendingHook: { run: () => Promise<boolean>; cancel: () => void } | undefined;
     const hookPermitted = () =>
       !signal.aborted &&
       permitted() &&
@@ -283,40 +284,55 @@ export class HerdrConnector {
       endpointIdentity(endpoint) === identity;
     this.#offerHook = async ({ agentSessionId, status }) => {
       if (!permitted()) return "off";
-      if (!this.#delivery || this.#delivery.blocked || !hookPermitted()) return "unavailable";
-      const occupant = [...occupants.values()].find(
-        ({ sessionId }) => sessionId === agentSessionId,
-      );
-      if (!occupant) return "unavailable";
+      const delivery = this.#delivery;
+      if (!delivery?.canAuthorizeHint || !hookPermitted()) return "unavailable";
+      const entry = [...occupants].find(([, { sessionId }]) => sessionId === agentSessionId);
+      if (!entry) return "unavailable";
+      const [paneId, occupant] = entry;
       if (occupant.status === status || occupant.hints.has(status)) return "duplicate";
       if (pendingHook) return "unavailable";
 
       return new Promise<HookResult>((resolve) => {
-        const cancel = () => resolve(this.#controller?.signal.aborted ? "off" : "unavailable");
-        signal.addEventListener("abort", cancel, { once: true });
-        pendingHook = async () => {
-          try {
-            const stillCurrent = () =>
-              hookPermitted() && [...occupants.values()].includes(occupant);
-            upload = new AbortController();
-            const uploadSignal = AbortSignal.any([signal, upload.signal]);
-            if (
-              (await this.#delivery!.authorizeHint(uploadSignal, stillCurrent)) &&
-              stillCurrent()
-            ) {
-              occupant.hints.add(status);
-              resolve("accepted");
-              return true;
-            }
-          } catch {
-            // Endpoint checks can fail if the local endpoint is replaced.
-          } finally {
-            upload = undefined;
-            signal.removeEventListener("abort", cancel);
-            cancel();
-          }
-          return false;
+        const request = new AbortController();
+        const deadline = this.#clock.now() + hookTimeoutMs;
+        const finish = (result: HookResult) => {
+          if (request.signal.aborted) return;
+          pendingHook = undefined;
+          signal.removeEventListener("abort", cancel);
+          request.abort();
+          resolve(result);
         };
+        const cancel = () => finish(this.#controller?.signal.aborted ? "off" : "unavailable");
+        pendingHook = {
+          cancel,
+          run: async () => {
+            try {
+              const stillCurrent = () =>
+                !request.signal.aborted &&
+                this.#clock.now() < deadline &&
+                hookPermitted() &&
+                occupants.get(paneId)?.sessionId === agentSessionId;
+              if (!stillCurrent()) return false;
+              const current = occupants.get(paneId)!;
+              if (current.status === status || current.hints.has(status)) {
+                finish("duplicate");
+                return false;
+              }
+              if ((await delivery.authorizeHint(request.signal, stillCurrent)) && stillCurrent()) {
+                current.hints.add(status);
+                finish("accepted");
+                return true;
+              }
+            } catch {
+              // Endpoint checks can fail if the local endpoint is replaced.
+            } finally {
+              cancel();
+            }
+            return false;
+          },
+        };
+        signal.addEventListener("abort", cancel, { once: true });
+        void this.#wait(hookTimeoutMs, request.signal).then(cancel, cancel);
         wake?.abort();
       });
     };
@@ -329,6 +345,7 @@ export class HerdrConnector {
       const accepted = panes.filter(({ workspaceId }) => inScope(workspaceId));
       if (!accepted.length) return;
       if (identityBoundary) {
+        pendingHook?.cancel();
         upload?.abort();
         deliveryBoundary = true;
         this.#health = "stale";
@@ -342,6 +359,13 @@ export class HerdrConnector {
     const failed = () => {
       this.#health = "stale";
       segment.abort();
+    };
+    const markStatusGap = () => {
+      this.#health = "stale";
+      statusGap = true;
+      pendingHook?.cancel();
+      upload?.abort();
+      wake?.abort();
     };
 
     await exchangeHerdr(connection, "lifecycle", { event, failed });
@@ -369,8 +393,7 @@ export class HerdrConnector {
         if (signal.aborted || !permitted()) return;
         // A malformed inventory ends the run. A read failure uses the live lifecycle anchor.
         if (!isReadFailure(error)) throw error;
-        this.#health = "stale";
-        statusGap = true;
+        markStatusGap();
         continue;
       }
       if (signal.aborted || !permitted()) return;
@@ -381,6 +404,7 @@ export class HerdrConnector {
       for (const [pane, occupant] of occupants) {
         const agent = current.get(pane);
         if (!agent || occupant.identity !== occupantIdentity(agent)) {
+          pendingHook?.cancel();
           occupants.delete(pane);
           deliveryBoundary = true;
         }
@@ -392,6 +416,7 @@ export class HerdrConnector {
       if (panes.length !== statusPanes.length || panes.some((pane, i) => pane !== statusPanes[i])) {
         this.#health = "stale";
         deliveryBoundary = true;
+        pendingHook?.cancel();
         stopStatus();
         // Install the new set, then read a fresh baseline with both subscriptions running.
         if (panes.length) {
@@ -399,18 +424,12 @@ export class HerdrConnector {
           statusPanes = panes;
           const statusSignal = AbortSignal.any([signal, paneStream.signal]);
           const statusConnection = { ...connection, signal: statusSignal };
-          const statusFailed = () => {
-            this.#health = "stale";
-            statusGap = true;
-            upload?.abort();
-            wake?.abort();
-          };
           try {
-            await exchangeHerdr(statusConnection, panes, { event, failed: statusFailed });
+            await exchangeHerdr(statusConnection, panes, { event, failed: markStatusGap });
           } catch (error) {
             if (statusSignal.aborted) continue;
             if (!isReadFailure(error)) throw error;
-            statusFailed();
+            markStatusGap();
           }
         }
         continue;
@@ -439,18 +458,27 @@ export class HerdrConnector {
           uploadPermitted,
         );
         upload = undefined;
+        if (!this.#delivery.canAuthorizeHint) pendingHook?.cancel();
       }
 
-      while (!dirty && !statusGap && !signal.aborted && permitted()) {
+      const nextInventoryAt = this.#clock.now() + refreshMs;
+      while (
+        !dirty &&
+        !statusGap &&
+        !signal.aborted &&
+        permitted() &&
+        this.#clock.now() < nextInventoryAt
+      ) {
         if (pendingHook) {
-          const authorized = await pendingHook();
-          pendingHook = undefined;
           // Only a reconciled inventory can confirm a state and add an observation.
-          if (authorized) break;
+          if (await pendingHook.run()) break;
           continue;
         }
         wake = new AbortController();
-        await this.#wait(refreshMs, AbortSignal.any([signal, wake.signal]));
+        await this.#wait(
+          nextInventoryAt - this.#clock.now(),
+          AbortSignal.any([signal, wake.signal]),
+        );
         wake = undefined;
         if (!pendingHook) break;
       }

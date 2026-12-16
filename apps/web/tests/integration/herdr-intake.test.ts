@@ -1,11 +1,23 @@
+import { fork } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { HERDR_MAX_BODY_BYTES, type HerdrSubmissionInput } from "@devws/contracts/herdr-values";
+import { once } from "node:events";
+import { dirname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import {
+  HERDR_INTAKE_PATH,
+  HERDR_MAX_BODY_BYTES,
+  HerdrSubmissionInput,
+} from "@devws/contracts/herdr-values";
 import { Client } from "pg";
-import { beforeEach, expect, it } from "vitest";
+import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { POST as intake } from "@/app/api/v1/herdr/intake/route";
 import { DELETE as revoke } from "@/app/api/v1/workspaces/[id]/herdr-devices/[deviceId]/route";
 import { GET as list, POST as enroll } from "@/app/api/v1/workspaces/[id]/herdr-devices/route";
 import { getDb, poolConfig } from "@/lib/db";
+import provider from "../../../cli/src/fixtures/herdr-0.9.5.json";
+import { syntheticHttps } from "../../../cli/src/fixtures/herdr-https";
+import { fakeHerdr, reply, until } from "../../../cli/src/fixtures/herdr-server";
 import { assertConnectedToTestDatabase } from "../../prisma/db-target-guard";
 import { BASE_URL } from "../setup/auth-request";
 import { resetTestDatabase } from "../setup/reset-db";
@@ -95,6 +107,157 @@ function signal(
     sentAt: timestamp(),
   };
 }
+
+it.each([false, true])(
+  "recovers a confirmed state after a failed hook heartbeat (heartbeat saved: %s)",
+  async (saved) => {
+    const { credential, id } = await device();
+    const fake = await fakeHerdr({ after: onTestFinished });
+    const agent = provider.inventory.result.agents[0]!;
+    const submissions: { input: HerdrSubmissionInput; status: number }[] = [];
+    const directory = dirname(fake.endpoint);
+    const { cert, origin } = await syntheticHttps(
+      { after: onTestFinished },
+      directory,
+      async (req, res) => {
+        if (req.url !== HERDR_INTAKE_PATH || req.method !== "POST") {
+          res.writeHead(404).end();
+          return;
+        }
+        try {
+          req.setEncoding("utf8");
+          let body = "";
+          for await (const chunk of req) body += chunk;
+          const input = HerdrSubmissionInput.parse(JSON.parse(body));
+          const failed = input.kind === "heartbeat" && input.sequence === 2;
+          const status =
+            failed && !saved
+              ? 503
+              : (
+                  await intake(
+                    request("", body, { authorization: req.headers.authorization ?? "" }),
+                  )
+                ).status;
+          submissions.push({ input, status });
+          res.writeHead(failed ? 503 : status).end();
+        } catch {
+          res.writeHead(500).end();
+        }
+      },
+    );
+    const child = fork(
+      fileURLToPath(
+        new URL("../../../cli/src/fixtures/herdr-delivery-process.ts", import.meta.url),
+      ),
+      [join(directory, "state"), fake.endpoint, "--hooks"],
+      {
+        execArgv: [],
+        stdio: ["ignore", "ignore", "ignore", "ipc"],
+        env: { NODE_ENV: "test", NODE_EXTRA_CA_CERTS: cert },
+      },
+    );
+    onTestFinished(async () => {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      const exited = once(child, "exit");
+      child.kill();
+      await exited;
+    });
+    const send = async (value: string | Record<string, string>) => {
+      const response = once(child, "message", { signal: AbortSignal.timeout(3_000) });
+      child.send(value);
+      return (await response)[0];
+    };
+    expect(await send({ server: origin, deviceId: id, credential })).toBe("started");
+    const call = async (index: number, method: string) => {
+      await until(() => fake.calls.length > index);
+      const current = fake.calls[index]!;
+      expect(current.request.method).toBe(method);
+      return current;
+    };
+    const ack = { type: "subscription_started" };
+    const inventory = { type: "agent_list", agents: [agent] };
+    reply(await call(0, "ping"), provider.ping.result);
+    reply(await call(1, "events.subscribe"), ack, true);
+    reply(await call(2, "agent.list"), inventory);
+    const statusStream = await call(3, "events.subscribe");
+    reply(statusStream, ack, true);
+    reply(await call(4, "agent.list"), inventory);
+    await until(() => submissions.length >= 2);
+    const first = submissions[0]!.input;
+    if (first.kind !== "baseline") throw new Error("Missing baseline");
+    expect(first.observations[0]!.status).toBe("working");
+    expect(submissions[1]).toMatchObject({ input: { sequence: 1 }, status: 204 });
+    // The intake can record heartbeat 1 before the child reads its response.
+    await vi.waitFor(async () => {
+      if (submissions.length === 2) {
+        expect(
+          await send({
+            kind: "agent_observed",
+            agentSessionId: first.observations[0]!.agentSessionId,
+            status: "blocked",
+          }),
+        ).toBe("unavailable");
+      }
+      expect(submissions).toHaveLength(3);
+    });
+    expect(submissions[2]).toMatchObject({
+      input: { kind: "heartbeat", sequence: 2, streamId: first.streamId },
+      status: saved ? 204 : 503,
+    });
+    expect(fake.calls).toHaveLength(5);
+
+    await sleep(1_000);
+    const update = (agentStatus: string) =>
+      statusStream.socket.write(
+        JSON.stringify({
+          event: "pane.agent_status_changed",
+          data: {
+            pane_id: agent.pane_id,
+            workspace_id: agent.workspace_id,
+            agent_status: agentStatus,
+          },
+        }) + "\n",
+      );
+    update("blocked");
+    reply(await call(5, "agent.list"), {
+      ...inventory,
+      agents: [{ ...agent, agent_status: "blocked" }],
+    });
+    await until(() => submissions.length >= 4);
+    expect(submissions[3]).toMatchObject({
+      input: {
+        kind: "baseline",
+        sequence: 0,
+        gapBeforeBaseline: true,
+        observations: [{ status: "blocked" }],
+      },
+      status: 204,
+    });
+    const recovered = submissions[3]!.input;
+    expect(recovered.streamId).not.toBe(first.streamId);
+    await until(() => submissions.length >= 5);
+    expect(submissions[4]).toMatchObject({
+      input: { kind: "heartbeat", sequence: 1, streamId: recovered.streamId },
+      status: 204,
+    });
+    update("working");
+    reply(await call(6, "agent.list"), inventory);
+    await until(() => submissions.length >= 6);
+    expect(submissions[5]).toMatchObject({
+      input: {
+        kind: "observations",
+        sequence: 2,
+        streamId: recovered.streamId,
+        observations: [{ status: "working" }],
+      },
+      status: 204,
+    });
+    expect(await send("stop")).toBe("stopped");
+    const exited = once(child, "exit", { signal: AbortSignal.timeout(3_000) });
+    child.disconnect();
+    expect(await exited).toEqual([0, null]);
+  },
+);
 
 it("limits browser actions to the Personal owner and exposes the credential only on issuance", async () => {
   const outsider = await createSignedInUser(db, "herdr-outsider@example.com");

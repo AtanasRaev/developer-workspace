@@ -24,6 +24,7 @@ async function withProtocolOutput(
   ) => Promise<void>,
 ) {
   const failed = new AbortController();
+  let outputAbandoned = false;
   const fail = () => failed.abort();
   // Keep the handlers for the lifetime of the CLI streams. A pending write can
   // report an error after collection has already stopped.
@@ -45,8 +46,11 @@ async function withProtocolOutput(
       };
       const cancel = () => {
         stdout.off("drain", drain);
-        // Close a stalled pipe so its pending write cannot keep the process alive.
-        if (stop?.aborted && !written) stdout.destroy();
+        if (stop?.aborted && !written) {
+          // Node can keep its stdout pipe open after destroy(). Let the CLI exit after cleanup.
+          if (stdout === process.stdout) outputAbandoned = true;
+          else stdout.destroy();
+        }
         reject(signal.reason);
       };
       if (signal.aborted) {
@@ -72,6 +76,7 @@ async function withProtocolOutput(
   } finally {
     if (failed.signal.aborted) stderr.write("The local Herdr output ended.\n");
   }
+  return outputAbandoned;
 }
 
 function ignoreNoticeError() {
@@ -193,6 +198,6 @@ export async function runHerdrCommand(
       await connector.close();
     }
   };
-  if (shareHooks) await withProtocolOutput(io, collect);
+  if (shareHooks) return withProtocolOutput(io, collect);
   else await collect();
 }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import childProcess, { execFileSync, fork, type SpawnOptions } from "node:child_process";
+import childProcess, { fork, type SpawnOptions } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import {
@@ -13,10 +13,8 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises";
-import type { RequestListener } from "node:http";
-import https, { createServer } from "node:https";
+import https from "node:https";
 import { syncBuiltinESMExports } from "node:module";
-import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
@@ -25,6 +23,7 @@ import { test, type TestContext } from "node:test";
 import { getCACertificates, setDefaultCACertificates } from "node:tls";
 import { postAcknowledgment } from "./api.ts";
 import { fakeHerdr, reply, until } from "./fixtures/herdr-server.ts";
+import { syntheticHttps } from "./fixtures/herdr-https.ts";
 import fixture from "./fixtures/herdr-0.9.5.json" with { type: "json" };
 import { runHerdrCommand } from "./herdr-command.ts";
 import { HerdrConnector } from "./herdr-connector.ts";
@@ -1108,41 +1107,6 @@ for (const denied of [401, 403]) {
   );
 }
 
-async function syntheticHttps(t: TestContext, directory: string, receive: RequestListener) {
-  const key = join(directory, "synthetic.pem");
-  const cert = join(directory, "synthetic-cert.pem");
-  execFileSync(
-    "openssl",
-    [
-      "req",
-      "-x509",
-      "-newkey",
-      "rsa:2048",
-      "-nodes",
-      "-days",
-      "1",
-      "-subj",
-      "/CN=127.0.0.1",
-      "-addext",
-      "subjectAltName=IP:127.0.0.1",
-      "-keyout",
-      key,
-      "-out",
-      cert,
-    ],
-    { stdio: "ignore" },
-  );
-  const server = createServer({ key: await readFile(key), cert: await readFile(cert) }, receive);
-  t.after(() => {
-    server.closeAllConnections();
-    server.close();
-  });
-  const ready = once(server, "listening");
-  server.listen(0, "127.0.0.1");
-  await ready;
-  return { cert, origin: `https://127.0.0.1:${(server.address() as AddressInfo).port}` };
-}
-
 test(
   "retries bounded HTTPS submissions, recovers with a fresh baseline, and aborts on stop",
   { skip, timeout: 12_000 },
@@ -1255,6 +1219,155 @@ test("the connector does not accept hook observations by default", { skip }, asy
   assert.deepEqual(connector.pending(), pending);
   assert.equal(fake.calls.length, 5);
 });
+
+async function setupHooks(t: TestContext, status: () => number) {
+  const submissions = mockIntake(t, status);
+  const fake = await fakeHerdr(t);
+  const clock = manualClock();
+  const deviceId = randomUUID();
+  const connector = new HerdrConnector(join(dirname(fake.endpoint), "state"), {
+    clock,
+    shareHooks: true,
+    destination: {
+      server: "https://example.com",
+      deviceId,
+      credential: `herdr1.${deviceId}.${"A".repeat(43)}`,
+    },
+  });
+  t.after(() => connector.close());
+  connector.approve({ endpoint: fake.endpoint, scope: [approved!.workspace_id] });
+  await connector.start();
+  const streams = await baseline(fake);
+  const hint = () => {
+    const first = submissions[0];
+    assert.equal(first?.kind, "baseline");
+    return {
+      kind: "agent_observed",
+      agentSessionId: first.observations[0]!.agentSessionId,
+      status: "blocked",
+    };
+  };
+  return { submissions, fake, clock, connector, streams, hint };
+}
+
+test("rejected hints leave the scheduled recovery inventory due", { skip }, async (t) => {
+  let response = 503;
+  const { connector, submissions, fake, clock, hint } = await setupHooks(t, () => response);
+  for (const delay of [250, 500]) {
+    await until(() => clock.waits().includes(delay));
+    clock.advance(delay);
+  }
+  await until(() => clock.waits().includes(30_000));
+  assert.equal(submissions.length, 3);
+  response = 204;
+
+  for (let elapsed = 10_000; elapsed <= 30_000; elapsed += 10_000) {
+    clock.advance(10_000);
+    assert.equal(await connector.observeHook(hint()), "unavailable");
+    if (elapsed < 30_000) assert.equal(fake.calls.length, 5);
+  }
+  inventory(await call(fake, 5, "agent.list"), [approved]);
+  await until(() => submissions[4]?.kind === "heartbeat");
+  assert.equal(submissions[3]?.kind, "baseline");
+  await until(() => clock.waits().includes(30_000));
+  assert.equal(await connector.observeHook(hint()), "accepted");
+  inventory(await call(fake, 6, "agent.list"), [approved]);
+});
+
+test("a hint rejected during cooldown keeps the remaining inventory wait", { skip }, async (t) => {
+  const { connector, fake, clock, hint } = await setupHooks(t, () => 204);
+  await until(() => clock.waits().includes(30_000));
+  assert.equal(await connector.observeHook(hint()), "accepted");
+  inventory(await call(fake, 5, "agent.list"), [approved]);
+  await until(() => clock.waits().includes(30_000));
+  clock.advance(1_000);
+  assert.equal(await connector.observeHook({ ...hint(), status: "idle" }), "unavailable");
+  await until(() => clock.waits().includes(29_000));
+  clock.advance(29_000);
+  inventory(await call(fake, 6, "agent.list"), [approved]);
+});
+
+for (const cause of [
+  "read gap",
+  "status stream loss",
+  "lifecycle loss",
+  "occupant loss",
+  "deadline",
+  "a stable read",
+] as const) {
+  test(
+    `the hook input resumes after ${cause} with a hint queued during inventory`,
+    { skip },
+    async (t) => {
+      const { connector, submissions, fake, clock, streams, hint } = await setupHooks(t, () => 204);
+      await until(() => clock.waits().includes(30_000));
+      update(streams.status);
+      let read = await call(fake, 5, "agent.list");
+      const input = new PassThrough();
+      const results: string[] = [];
+      let offered = false;
+      const reading = readHerdrHooks(
+        input,
+        (value) => {
+          offered = true;
+          return connector.observeHook(value);
+        },
+        async (frame) => {
+          results.push(frame);
+        },
+      );
+      input.end(JSON.stringify(hint()) + "\n\n");
+      try {
+        await until(() => offered);
+        assert.deepEqual(results, []);
+
+        switch (cause) {
+          case "read gap":
+            read.socket.end();
+            await until(() => clock.waits().includes(250));
+            assert.equal(connector.health, "stale");
+            break;
+          case "status stream loss":
+            streams.status.socket.end();
+            break;
+          case "lifecycle loss":
+            streams.lifecycle.socket.end();
+            break;
+          case "occupant loss":
+            inventory(read, [{ ...approved, terminal_id: "replacement" }]);
+            break;
+          case "deadline":
+            // Keep the inventory dirty for the entire hint wait.
+            for (let index = 0; index < 5; index++) {
+              update(streams.status);
+              clock.advance(1_000);
+              inventory(read, [approved]);
+              read = await call(fake, 6 + index, "agent.list");
+            }
+            break;
+          case "a stable read":
+            inventory(read, [approved]);
+            break;
+        }
+
+        await until(() => results.length === 2);
+        const accepted = cause === "a stable read";
+        assert.deepEqual(
+          results.map((frame) => JSON.parse(frame)),
+          [{ status: accepted ? "accepted" : "unavailable" }, { status: "invalid" }],
+        );
+        assert.equal(
+          submissions.some((item) => item.sequence === 2),
+          accepted,
+        );
+        if (accepted) inventory(await call(fake, 6, "agent.list"), [approved]);
+      } finally {
+        connector.stop();
+        await reading;
+      }
+    },
+  );
+}
 
 test(
   "opt-in hooks reconcile through the inventory and stop on gaps, revocation and local stop",
@@ -1606,6 +1719,79 @@ for (const end of ["stop", "error"] as const) {
     },
   );
 }
+
+test(
+  "the hook CLI exits after stop with a stalled stdout pipe",
+  { skip, timeout: 8_000 },
+  async (t) => {
+    const fake = await fakeHerdr(t);
+    const directory = dirname(fake.endpoint);
+    const deviceId = randomUUID();
+    let heartbeats = 0;
+    const { cert, origin } = await syntheticHttps(t, directory, (req, res) => {
+      req.setEncoding("utf8");
+      let body = "";
+      req.on("data", (chunk: string) => {
+        body += chunk;
+      });
+      req.on("end", () => {
+        if (HerdrSubmissionInput.parse(JSON.parse(body)).kind === "heartbeat") heartbeats++;
+        res.writeHead(204).end();
+      });
+    });
+    const child = fork(
+      fileURLToPath(new URL("./workspace.ts", import.meta.url)),
+      [
+        "herdr",
+        "run",
+        "--server",
+        origin,
+        "--device",
+        deviceId,
+        "--state",
+        join(directory, "child-state"),
+        "--endpoint",
+        fake.endpoint,
+        "--scope",
+        approved.workspace_id,
+        "--hooks",
+      ],
+      {
+        execArgv: [
+          "--import",
+          fileURLToPath(new URL("./fixtures/herdr-keyring-preload.ts", import.meta.url)),
+        ],
+        stdio: ["pipe", "pipe", "pipe", "ipc"],
+        env: {
+          ...process.env,
+          NODE_EXTRA_CA_CERTS: cert,
+          DBUS_SESSION_BUS_ADDRESS: "unix:path=/synthetic-herdr-test",
+          HERDR_TEST_CREDENTIAL: `herdr1.${deviceId}.${"A".repeat(43)}`,
+        },
+      },
+    );
+    t.after(() => {
+      child.kill("SIGKILL");
+      child.stdout?.destroy();
+    });
+    let notices = "";
+    child.stderr!.setEncoding("utf8").on("data", (chunk: string) => {
+      notices += chunk;
+    });
+    child.stdin!.on("error", () => {});
+
+    await baseline(fake);
+    await until(() => heartbeats === 1);
+    const stalled = once(child, "message", { signal: AbortSignal.timeout(2_000) });
+    child.stdin!.write("\n".repeat(10_000));
+    assert.equal((await stalled)[0], "stdout stalled");
+    const exited = once(child, "exit", { signal: AbortSignal.timeout(2_000) });
+    child.kill("SIGINT");
+    assert.deepEqual(await exited, [0, null]);
+    await until(() => notices === "Herdr collection stopped.\n");
+    lockHerdrEndpoint(fake.endpoint)();
+  },
+);
 
 test(
   "HTTPS intake rejects close, timeout and local abort without a response",
