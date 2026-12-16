@@ -138,11 +138,11 @@ export function githubApi(env: Readonly<Record<string, string | undefined>>, fet
       return branch.commit?.sha;
     },
     async ciRuns(sha: string): Promise<WorkflowRun[]> {
+      // GitHub can omit completed runs when the request filters by status.
       const query = new URLSearchParams({
         branch: "main",
         event: "push",
         head_sha: sha,
-        status: "success",
         per_page: "20",
       });
       const result = (await get(`/actions/workflows/ci.yml/runs?${query}`)) as {
