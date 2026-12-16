@@ -315,7 +315,11 @@ describe("hosted production environment", () => {
   };
   const runtimeUrl =
     "postgresql://devws_app_runtime:synthetic@ep-test-pooler.region.aws.neon.tech/devws_prod?sslmode=verify-full";
-  const database = { DEVWS_DEPLOYMENT: "production", DATABASE_URL: runtimeUrl };
+  const database = {
+    DEVWS_DEPLOYMENT: "production",
+    DATABASE_URL: runtimeUrl,
+    PRODUCTION_DB_ENDPOINT: "ep-test.region.aws.neon.tech",
+  };
 
   it("accepts invite-only authentication through Vercel and the pooled runtime login", () => {
     expect(parseAuthEnv(auth)).toMatchObject({
@@ -337,17 +341,23 @@ describe("hosted production environment", () => {
   it.each([undefined, "none"])("requires Vercel proxy mode (%s)", (AUTH_TRUSTED_PROXY) => {
     expect(() => parseAuthEnv({ ...auth, AUTH_TRUSTED_PROXY })).toThrow(/AUTH_TRUSTED_PROXY/);
   });
-  it("rejects insecure origins and the future registration flag", () => {
+  it("rejects insecure origins", () => {
     expect(() =>
       parseAuthEnv({ ...auth, BETTER_AUTH_URL: "http://production.example.com" }),
     ).toThrow(/must use HTTPS/);
-    expect(() => parseAuthEnv({ ...auth, ALLOW_OPEN_REGISTRATION: "true" })).toThrow(
-      /ALLOW_OPEN_REGISTRATION/,
-    );
   });
+  it.each(["", "false", "true"])(
+    "rejects a present open-registration flag (%j)",
+    (ALLOW_OPEN_REGISTRATION) => {
+      expect(() => parseAuthEnv({ ...auth, ALLOW_OPEN_REGISTRATION })).toThrow(
+        /ALLOW_OPEN_REGISTRATION/,
+      );
+    },
+  );
   it.each([
     runtimeUrl.replace("devws_app_runtime", "devws_prod_migrate"),
     runtimeUrl.replace("-pooler", ""),
+    runtimeUrl.replace("ep-test", "ep-clone"),
     runtimeUrl.replace("/devws_prod", "/devws_dev"),
     runtimeUrl.replace("verify-full", "require"),
     `${runtimeUrl}&user=devws_prod_migrate`,

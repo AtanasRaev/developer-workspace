@@ -14,6 +14,8 @@ import { PATCH as updateTimer } from "@/app/api/v1/workspaces/[id]/timer/route";
 import { PrismaClient } from "@/generated/prisma/client";
 import { getDb, poolConfig } from "@/lib/db";
 import { assertConnectedToTestDatabase, databaseIdentity } from "../../prisma/db-target-guard";
+import { identifier } from "../../scripts/app-db-role";
+import { grantProductionRoles } from "../../scripts/grant-production-roles";
 import { provisionSelfHostRuntime } from "../../scripts/self-host-runtime-role";
 import { apiRequest } from "../setup/api-request";
 import { authRequest, BASE_URL, SESSION_COOKIE } from "../setup/auth-request";
@@ -338,5 +340,95 @@ it("denies schema changes and access to tables outside the app grants", async ()
     }
   } finally {
     await client.end();
+  }
+});
+
+it("enforces the production grants for existing runtime and backup roles", async () => {
+  const { database } = databaseIdentity(operatorUrl);
+  const backup = "devws_prod_backup";
+  const { rows } = await operator.query<{ privileges: string }>(`
+    SELECT string_agg(privilege_type, ', ') AS privileges FROM pg_database d
+    CROSS JOIN LATERAL aclexplode(coalesce(d.datacl, acldefault('d', d.datdba)))
+    WHERE datname = current_database() AND grantee = 0
+  `);
+  const publicDatabaseGrants = rows[0]?.privileges;
+  const { rows: schema } = await operator.query<{ usage: boolean }>(
+    "SELECT has_schema_privilege('public', 'public', 'USAGE') AS usage",
+  );
+  expect(
+    (await operator.query("SELECT to_regrole('devws_prod_backup') IS NULL AS missing")).rows[0],
+  ).toMatchObject({ missing: true });
+  const password = randomBytes(32).toString("hex");
+  await operator.query(`CREATE ROLE ${backup} LOGIN NOINHERIT PASSWORD '${password}'`);
+  try {
+    await operator.query(`
+      ALTER ROLE ${backup} IN DATABASE ${identifier(database)} SET default_transaction_read_only = on;
+      GRANT EXECUTE ON FUNCTION public.merge_outbox_unhealthy(uuid[]) TO devws_app_runtime, ${backup};
+      GRANT UPDATE ON public."Project" TO ${backup};
+      GRANT USAGE, UPDATE ON SEQUENCE public.runtime_role_test_sequence TO devws_app_runtime, ${backup};
+      ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON ROUTINES TO devws_app_runtime, ${backup};
+      ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT UPDATE ON SEQUENCES TO ${backup};
+      ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT INSERT ON TABLES TO ${backup};
+      GRANT pg_read_all_data TO ${backup};
+    `);
+    await expect(grantProductionRoles(operator, database)).rejects.toThrow("Unsafe database role.");
+    await operator.query(`REVOKE pg_read_all_data FROM ${backup}`);
+    await operator.query(`GRANT pg_read_all_data TO devws_app_runtime`);
+    try {
+      await expect(grantProductionRoles(operator, database)).rejects.toThrow(
+        "Unsafe database role.",
+      );
+    } finally {
+      await operator.query("REVOKE pg_read_all_data FROM devws_app_runtime");
+    }
+
+    // Reset column grants as well as table-level grants.
+    await operator.query(`GRANT UPDATE (name) ON public."Project" TO ${backup}`);
+    await grantProductionRoles(operator, database);
+    await grantProductionRoles(operator, database);
+
+    const url = new URL(operatorUrl);
+    url.username = backup;
+    url.password = password;
+    const reader = new Client(poolConfig(url.toString()));
+    const app = new Client(poolConfig(runtimeUrl));
+    try {
+      await reader.connect();
+      await app.connect();
+      expect((await reader.query("SHOW default_transaction_read_only")).rows).toEqual([
+        { default_transaction_read_only: "on" },
+      ]);
+      await reader.query('SELECT 1 FROM public."_prisma_migrations" LIMIT 1');
+      await reader.query("SELECT last_value FROM public.runtime_role_test_sequence");
+      // A user-settable PostgreSQL default cannot confer write privileges.
+      await reader.query("SET default_transaction_read_only = off");
+      for (const statement of [
+        'UPDATE public."Project" SET name = name WHERE false',
+        'DELETE FROM public."Project" WHERE false',
+        'TRUNCATE public."Project"',
+        "CREATE TEMP TABLE backup_write (id int)",
+        "SELECT nextval('public.runtime_role_test_sequence')",
+        "SELECT public.merge_outbox_unhealthy(ARRAY[]::uuid[])",
+      ]) {
+        await expect(reader.query(statement), statement).rejects.toMatchObject({ code: "42501" });
+      }
+      for (const statement of [
+        "SELECT public.merge_outbox_unhealthy(ARRAY[]::uuid[])",
+        "SELECT nextval('public.runtime_role_test_sequence')",
+      ]) {
+        await expect(app.query(statement), statement).rejects.toMatchObject({ code: "42501" });
+      }
+    } finally {
+      await reader.end();
+      await app.end();
+    }
+  } finally {
+    await operator.query(`DROP OWNED BY ${backup}; DROP ROLE ${backup}`);
+    if (publicDatabaseGrants) {
+      await operator.query(
+        `GRANT ${publicDatabaseGrants} ON DATABASE ${identifier(database)} TO PUBLIC`,
+      );
+    }
+    if (schema[0]?.usage) await operator.query("GRANT USAGE ON SCHEMA public TO PUBLIC");
   }
 });

@@ -20,14 +20,19 @@ const databaseEnvSchema = z.object({
 export type DatabaseEnv = z.infer<typeof databaseEnvSchema>;
 const deployment = z.literal("production").optional();
 const databaseEnvSourceSchema = databaseEnvSchema
-  .extend({ DEVWS_DEPLOYMENT: deployment, DIRECT_URL: z.string().optional() })
+  .extend({
+    DEVWS_DEPLOYMENT: deployment,
+    DIRECT_URL: z.string().optional(),
+    PRODUCTION_DB_ENDPOINT: z.string().optional(),
+  })
   .superRefine((env, ctx) => {
     if (env.DEVWS_DEPLOYMENT !== "production") return;
-    if (!productionDatabaseUrl(env.DATABASE_URL, "runtime")) {
+    if (!productionDatabaseUrl(env.DATABASE_URL, "runtime", env.PRODUCTION_DB_ENDPOINT)) {
       ctx.addIssue({
         code: "custom",
         path: ["DATABASE_URL"],
-        message: "must use the pooled Neon production runtime role and verify-full TLS",
+        message:
+          "must use the pooled Neon production runtime role, PRODUCTION_DB_ENDPOINT and verify-full TLS",
       });
     }
     if (env.DIRECT_URL) {
@@ -136,12 +141,22 @@ const authEnvSourceSchema = authEnvSchema
   .extend({
     ...authBypassSchema.shape,
     DEVWS_DEPLOYMENT: deployment,
-    ALLOW_OPEN_REGISTRATION: unset(
-      "must be unset until email verification and password recovery are required for open registration",
-    ),
+    ALLOW_OPEN_REGISTRATION: z.string().optional(),
   })
   .superRefine((env, ctx) => {
-    if (env.DEVWS_DEPLOYMENT !== "production") return;
+    const production = env.DEVWS_DEPLOYMENT === "production";
+    if (
+      env.ALLOW_OPEN_REGISTRATION !== undefined &&
+      (production || env.ALLOW_OPEN_REGISTRATION !== "")
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["ALLOW_OPEN_REGISTRATION"],
+        message:
+          "must be unset until email verification and password recovery are required for open registration",
+      });
+    }
+    if (!production) return;
     const emails = (env.SIGNUP_ALLOWED_EMAILS ?? "")
       .split(",")
       .map((email) => email.trim())

@@ -233,8 +233,13 @@ describe("production workflows", () => {
     );
     expect(values(deploy, "cancel-in-progress")).toEqual(["false"]);
     expect(deploy).toMatch(
-      /deploy-guard\.ts all[\s\S]*check-production-config\.mts[\s\S]*db:check-migrations --database[\s\S]*deploy-guard\.ts tip[\s\S]*db:deploy[\s\S]*deploy-guard\.ts tip[\s\S]*deploy --prebuilt --prod/,
+      /deploy-guard\.ts all[\s\S]*check-production-config\.mts[\s\S]*db:check-migrations --database[\s\S]*deploy-guard\.ts tip[\s\S]*db:deploy[\s\S]*deploy-guard\.ts tip[\s\S]*release-production\.mts/,
     );
+  });
+
+  it("stages a production deployment without assigning the domain", () => {
+    const release = readFileSync(join(WORKFLOWS, "../scripts/release-production.mts"), "utf8");
+    expect(release).toMatch(/"deploy",\s*"--prebuilt",\s*"--prod",\s*"--skip-domain"/);
   });
 
   it("permits scheduled and manual backups on main and uploads only encrypted files", () => {

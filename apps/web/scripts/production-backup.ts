@@ -6,6 +6,7 @@ import { Readable } from "node:stream";
 import { text } from "node:stream/consumers";
 import { pipeline } from "node:stream/promises";
 import { Client } from "pg";
+import { withGuardedClient } from "./guarded-pg-client.ts";
 import { identifier } from "./app-db-role.ts";
 import {
   productionDatabase,
@@ -49,8 +50,9 @@ function waitForChild(child: ReturnType<typeof spawn>) {
   });
 }
 
-async function encrypt(input: Readable, recipient: string, file: string) {
+async function encrypt(input: Readable, recipient: string, file: string, signal: AbortSignal) {
   const age = spawn("age", ["--encrypt", "--recipient", recipient, "--output", file], {
+    signal,
     stdio: ["pipe", "ignore", "ignore"],
   });
   await Promise.all([waitForChild(age), pipeline(input, age.stdin)]);
@@ -58,8 +60,7 @@ async function encrypt(input: Readable, recipient: string, file: string) {
 
 async function backup(url: URL, recipient: string, directory: string) {
   const db = new Client({ connectionString: url.href, connectionTimeoutMillis: 10_000 });
-  await db.connect();
-  try {
+  await withGuardedClient(db, async (signal) => {
     await db.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
     const {
       rows: [source],
@@ -82,6 +83,7 @@ async function backup(url: URL, recipient: string, directory: string) {
         source.snapshot,
       ],
       {
+        signal,
         env: {
           NODE_ENV: process.env.NODE_ENV ?? "production",
           PATH: process.env.PATH,
@@ -93,6 +95,7 @@ async function backup(url: URL, recipient: string, directory: string) {
           PGSSLMODE: "verify-full",
           PGSSLROOTCERT: "system",
           PGCONNECT_TIMEOUT: "10",
+          PGOPTIONS: "-c default_transaction_read_only=on",
           PGCHANNELBINDING: url.searchParams.get("channel_binding") ?? "prefer",
         },
         stdio: ["ignore", "pipe", "ignore"],
@@ -100,16 +103,15 @@ async function backup(url: URL, recipient: string, directory: string) {
     );
     await Promise.all([
       waitForChild(dump),
-      encrypt(dump.stdout, recipient, join(directory, "database.dump.age")),
+      encrypt(dump.stdout, recipient, join(directory, "database.dump.age"), signal),
     ]);
     await encrypt(
       Readable.from([JSON.stringify(data)]),
       recipient,
       join(directory, "manifest.json.age"),
+      signal,
     );
-  } finally {
-    await db.end();
-  }
+  });
   console.log("Created the encrypted production archive and manifest.");
 }
 
@@ -122,8 +124,7 @@ async function checkRestore(socket: string) {
     port: 5432,
     ssl: false,
   });
-  await db.connect();
-  try {
+  await withGuardedClient(db, async () => {
     const actual = await manifest(db);
     const expected = JSON.parse(await text(process.stdin));
     if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error("manifest_mismatch");
@@ -139,16 +140,18 @@ async function checkRestore(socket: string) {
         throw new Error("migration_checksum_mismatch");
       }
     }
-  } finally {
-    await db.end();
-  }
+  });
   console.log("Restore test passed. Table counts and migration checksums match.");
 }
 
 async function main() {
   const [mode, directory] = process.argv.slice(2);
   if (mode === "check-restore" && directory?.startsWith("/")) return checkRestore(directory);
-  const url = productionDatabaseUrl(process.env.NEON_PRODUCTION_BACKUP_URL, "backup");
+  const url = productionDatabaseUrl(
+    process.env.NEON_PRODUCTION_BACKUP_URL,
+    "backup",
+    process.env.PRODUCTION_DB_ENDPOINT,
+  );
   const recipient = process.env.PRODUCTION_BACKUP_RECIPIENT;
   if (
     !url ||
@@ -158,7 +161,7 @@ async function main() {
     mode !== "backup"
   ) {
     console.error(
-      "::error::Set NEON_PRODUCTION_BACKUP_URL to the direct read-only production URL and PRODUCTION_BACKUP_RECIPIENT to a native age public key.",
+      "::error::Set NEON_PRODUCTION_BACKUP_URL to the direct read-only URL for PRODUCTION_DB_ENDPOINT and PRODUCTION_BACKUP_RECIPIENT to a native age public key.",
     );
     process.exitCode = 1;
     return;

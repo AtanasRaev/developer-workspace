@@ -32,6 +32,7 @@ jobs:
       actions: read
     env:
       PRODUCTION_ORIGIN: ${{ vars.PRODUCTION_ORIGIN }}
+      PRODUCTION_DB_ENDPOINT: ${{ secrets.PRODUCTION_DB_ENDPOINT }}
       DEPLOY_SHA: ${{ github.sha }}
     steps:
       - name: Refuse a run that is not on the branch main
@@ -70,6 +71,7 @@ jobs:
           VERCEL_TOKEN: ${{ secrets.VERCEL_PRODUCTION_TOKEN }}
           VERCEL_ORG_ID: ${{ secrets.VERCEL_PRODUCTION_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PRODUCTION_PROJECT_ID }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_PRODUCTION_BYPASS_SECRET }}
           DEVELOPMENT_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
           DEVELOPMENT_ORIGIN: ${{ vars.DEVELOPMENT_ORIGIN }}
         run: node .github/scripts/check-production-config.mts
@@ -95,7 +97,11 @@ jobs:
       - name: Check new migrations against the production database
         env:
           DIRECT_URL: ${{ secrets.NEON_PRODUCTION_DIRECT_URL }}
-        run: pnpm --filter @devws/web db:check-migrations --database
+        run: |
+          if ! pnpm --filter @devws/web db:check-migrations --database > /dev/null 2>&1; then
+            echo "::error::Production migration compatibility check failed."
+            exit 1
+          fi
 
       - name: Check again that the commit is the tip of main (before the migration)
         env:
@@ -110,7 +116,10 @@ jobs:
             echo "::error::Production migration failed. Inspect the migration ledger through the private Neon connection."
             exit 1
           fi
-          node apps/web/scripts/grant-production-roles.ts
+          if ! node apps/web/scripts/grant-production-roles.ts > /dev/null 2>&1; then
+            echo "::error::Production grant check failed. Check the roles and grants in a private session."
+            exit 1
+          fi
 
       - name: Build with the Vercel CLI
         env:
@@ -124,44 +133,15 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: node apps/web/scripts/deploy-guard.ts tip
 
-      - name: Deploy the prebuilt output
-        id: deploy
+      - name: Verify the protected candidate and promote it
         env:
+          DIRECT_URL: ${{ secrets.NEON_PRODUCTION_DIRECT_URL }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_PRODUCTION_BYPASS_SECRET }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_PRODUCTION_TOKEN }}
           VERCEL_ORG_ID: ${{ secrets.VERCEL_PRODUCTION_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PRODUCTION_PROJECT_ID }}
-        run: |
-          set -euo pipefail
-          umask 077
-          stdout="$(mktemp "${RUNNER_TEMP}/deploy-stdout.XXXXXX")"
-          trap 'rm -f -- "${stdout}"' EXIT
-          VERCEL_STDOUT="${stdout}" .github/scripts/vercel-cli.sh "vercel deploy" deploy --prebuilt --prod --archive=tgz --env DEVWS_DEPLOYMENT=production
-          # stdout is the deployment URL. It contains the Vercel scope. Mask it before any use.
-          url="$(grep -Eo 'https://[A-Za-z0-9.-]+\.vercel\.app' "${stdout}" | head -n 1 || true)"
-          if [ -z "${url}" ]; then
-            echo "::error::The Vercel CLI did not print a deployment URL."
-            exit 1
-          fi
-          echo "::add-mask::${url#https://}"
-          echo "url=${url}" >> "${GITHUB_OUTPUT}"
-          echo "The deployment is created."
-
-      - name: Check that the production origin points to the new deployment
-        # After an Instant Rollback, Vercel does not assign the production domain to new
-        # deployments. Then the smoke tests would test the old deployment (docs/deployment.md,
-        # "Rollback").
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_PRODUCTION_TOKEN }}
-          VERCEL_ORG_ID: ${{ secrets.VERCEL_PRODUCTION_ORG_ID }}
-          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PRODUCTION_PROJECT_ID }}
-          DEPLOYMENT_URL: ${{ steps.deploy.outputs.url }}
-        run: node apps/web/scripts/check-deployment-alias.ts production
-
-      - name: Check health, readiness, and app authentication
-        run: .github/scripts/smoke-production.sh
+        run: node .github/scripts/release-production.mts
 
       - name: Remove Vercel settings and temporary files
         if: always()
-        run: |
-          rm -rf .vercel apps/web/.vercel
-          rm -f -- "${RUNNER_TEMP}"/deploy-stdout.*
+        run: rm -rf .vercel apps/web/.vercel

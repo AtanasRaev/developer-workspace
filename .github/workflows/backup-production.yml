@@ -52,12 +52,17 @@ jobs:
       - name: Encrypt the dump and manifest from one database snapshot
         env:
           NEON_PRODUCTION_BACKUP_URL: ${{ secrets.NEON_PRODUCTION_BACKUP_URL }}
+          PRODUCTION_DB_ENDPOINT: ${{ secrets.PRODUCTION_DB_ENDPOINT }}
           PRODUCTION_BACKUP_RECIPIENT: ${{ vars.PRODUCTION_BACKUP_RECIPIENT }}
         run: |
           umask 077
           export PATH="/usr/lib/postgresql/17/bin:${PATH}"
           mkdir "${RUNNER_TEMP}/production-backup"
-          node apps/web/scripts/production-backup.ts backup "${RUNNER_TEMP}/production-backup"
+          if ! node apps/web/scripts/production-backup.ts backup "${RUNNER_TEMP}/production-backup" > /dev/null 2>&1; then
+            echo "::error::Production backup failed. Check the private database and backup settings."
+            exit 1
+          fi
+          echo "Created the encrypted production archive and manifest."
 
       - name: Upload the ciphertext
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
