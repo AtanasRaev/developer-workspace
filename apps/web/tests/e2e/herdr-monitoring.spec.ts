@@ -18,6 +18,25 @@ import { seedHerdrAlertFixtureLinks } from "./support/test-db";
 
 test.use({ viewport: { width: 320, height: 640 } });
 
+test("shows the empty device message for each filter", async ({ page }) => {
+  await signUp(page, E2E_USERS.herdrEmptyDevices);
+  const path = (await page.getByRole("link", { name: "Herdr monitoring" }).getAttribute("href"))!;
+  const origin = new URL(page.url()).origin;
+
+  await page.goto(path);
+  await expect(page.getByText("No enrolled devices.", { exact: true })).toBeVisible();
+  await page.goto(`${path}?deviceLimit=1`);
+  await expect(page.getByText("No matching device.", { exact: true })).toBeVisible();
+
+  const enrollment = await page.request.post(
+    path.replace("/app/", "/api/v1/").replace("/herdr-monitoring", "/herdr-devices"),
+    { headers: { origin }, data: { enroll: true } },
+  );
+  expect(enrollment.status()).toBe(201);
+  await page.goto(`${path}?deviceId=${randomUUID()}`);
+  await expect(page.getByText("No matching device.", { exact: true })).toBeVisible();
+});
+
 test("MCP reports history truncation only when the server omits entries", async ({
   page,
   request,

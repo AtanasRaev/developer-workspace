@@ -387,7 +387,13 @@ export function HerdrMonitoring({
         <p>
           Checked at <time dateTime={data.checkedAt}>{data.checkedAt}</time>
         </p>
-        {!data.devices.length && <p>No enrolled devices.</p>}
+        {!data.devices.length && (
+          <p>
+            {deviceFilter.deviceId !== undefined || deviceFilter.deviceLimit !== undefined
+              ? "No matching device."
+              : "No enrolled devices."}
+          </p>
+        )}
         {data.devices.map((device) => (
           <article
             key={device.id}

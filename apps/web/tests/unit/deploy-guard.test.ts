@@ -122,11 +122,16 @@ describe("isSuccessfulCiPush", () => {
 });
 
 describe("main", () => {
-  it("passes the happy path and filters the API request", async () => {
+  it("checks Verify only for successful CI runs in the list for the commit", async () => {
     const { code, lines, requests } = await run("all", ENV, {
       tip: SHA,
-      runs: [goodRun],
-      jobs: { 11: [verifyOk] },
+      runs: [
+        { ...goodRun, id: 14, status: "in_progress", conclusion: null },
+        { ...goodRun, id: 13, conclusion: "failure" },
+        { ...goodRun, id: 12 },
+        goodRun,
+      ],
+      jobs: { 12: [{ ...verifyOk, conclusion: "failure" }], 11: [verifyOk] },
     });
     expect(code).toBe(0);
     expect(lines.join("\n")).toContain(`CI run 11 (job Verify) succeeded for ${SHA}`);
@@ -136,8 +141,14 @@ describe("main", () => {
       branch: "main",
       event: "push",
       head_sha: SHA,
-      status: "success",
     });
+    expect(runsUrl.searchParams.has("status")).toBe(false);
+    expect(
+      requests.map(({ url }) => new URL(url).pathname).filter((path) => path.endsWith("/jobs")),
+    ).toEqual([
+      "/repos/owner/developer-workspace/actions/runs/12/jobs",
+      "/repos/owner/developer-workspace/actions/runs/11/jobs",
+    ]);
     expect(requests[0]!.headers.Authorization).toBe(`Bearer ${ENV.GITHUB_TOKEN}`);
     // The token is never in the output.
     expect(lines.join("\n")).not.toContain(ENV.GITHUB_TOKEN);
