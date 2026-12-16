@@ -1,4 +1,5 @@
-import { Client } from "pg";
+import { setTimeout as delay } from "node:timers/promises";
+import { Client, type ClientConfig } from "pg";
 import {
   assertConnectedToTestDatabase,
   assertTestDatabaseUrl,
@@ -40,6 +41,9 @@ function localDatabaseUrl(env: NodeJS.ProcessEnv) {
 
 const workerUser = "devws_outbox_worker";
 const workerDatabase = "devws_dev";
+const workerConnectAttempts = 3;
+const workerConnectTimeoutMs = 10_000;
+const workerRetryDelayMs = 1_000;
 
 function workerConnection(connectionString: string) {
   const { database, port, user } = databaseIdentity(connectionString);
@@ -61,6 +65,35 @@ function workerConnection(connectionString: string) {
     password: decodeURIComponent(url.password),
     ssl: { rejectUnauthorized: true },
   };
+}
+
+function isAuthenticationFailure(error: unknown) {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    typeof error.code === "string" &&
+    /^28[A-Z0-9]{3}$/.test(error.code)
+  );
+}
+
+async function connectWorker(config: ClientConfig) {
+  for (let attempt = 1; ; attempt++) {
+    const db = new Client({ ...config, connectionTimeoutMillis: workerConnectTimeoutMs });
+    // pg emits client errors for socket failures after startup, even during a query.
+    db.on("error", () => db.connection.stream.destroy());
+    try {
+      await db.connect();
+      return db;
+    } catch (error) {
+      process.stderr.write("Merge outbox worker connection attempt failed.\n");
+      // pg clears its connect timer on startup errors. The peer can keep its socket open.
+      db.connection.stream.destroy();
+      await db.end();
+      if (attempt === workerConnectAttempts || isAuthenticationFailure(error)) throw error;
+      await delay(attempt * workerRetryDelayMs);
+    }
+  }
 }
 
 const workerUrl = process.env.DEVWS_OUTBOX_WORKER_DATABASE_URL;
@@ -86,15 +119,16 @@ async function main(args: string[]) {
       ? { connectionString: localDatabaseUrl(process.env) }
       : workerConnection(workerUrl);
   const reason = requeue ? await readReason() : null;
-  const db = new Client({
+  const config = {
     ...connection,
     connectionTimeoutMillis: 2500,
     statement_timeout: 5000,
     options: `-c search_path=pg_catalog ${UTC_POSTGRES_OPTIONS}`,
-  });
+  };
+  const db = workerUrl === undefined ? new Client(config) : await connectWorker(config);
   try {
-    await db.connect();
     if (workerUrl === undefined) {
+      await db.connect();
       const { rows } = await db.query<{ name: string }>("SELECT current_database() AS name");
       assertConnectedToTestDatabase(rows[0]!.name);
     } else {
