@@ -1,5 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { createAuth } from "@/lib/auth";
 import { getDb } from "@/lib/db";
+import { getAuthEnv } from "@/lib/env/server";
 import { authRequest, BASE_URL, sessionCookie } from "../setup/auth-request";
 import { resetTestDatabase } from "../setup/reset-db";
 
@@ -25,6 +27,43 @@ afterAll(async () => {
 });
 
 describe("origin and CSRF checks", () => {
+  it("uses the configured HTTPS origin for CSRF checks and cookie flags behind a proxy", async () => {
+    await signUpAndCookie();
+    const publicOrigin = "https://workspace.example.invalid";
+    const auth = createAuth(
+      {
+        ...getAuthEnv(),
+        BETTER_AUTH_URL: publicOrigin,
+        AUTH_TRUSTED_PROXY: "none",
+        TRUSTED_PROXY_HOPS: 1,
+      },
+      db,
+    );
+    const options = {
+      auth,
+      body: { email: EMAIL, password: PASSWORD },
+      headers: {
+        host: "other.example.invalid",
+        "x-forwarded-host": "other.example.invalid",
+        "x-forwarded-proto": "http",
+        forwarded: "host=other.example.invalid;proto=http",
+      },
+    };
+    const rejected = await authRequest("/sign-in/email", {
+      ...options,
+      origin: "http://other.example.invalid",
+    });
+    expect(rejected.status).toBe(403);
+    expect(await rejected.json()).toMatchObject({ code: "INVALID_ORIGIN" });
+
+    const accepted = await authRequest("/sign-in/email", { ...options, origin: publicOrigin });
+    expect(accepted.status).toBe(200);
+    const cookie = accepted.headers
+      .getSetCookie()
+      .find((value) => value.startsWith("__Secure-better-auth.session_token="));
+    expect(cookie).toMatch(/(?:^|; )Secure(?:;|$)/);
+  });
+
   it("rejects sign-in from an untrusted Origin with 403 INVALID_ORIGIN", async () => {
     await signUpAndCookie();
     const res = await authRequest("/sign-in/email", {

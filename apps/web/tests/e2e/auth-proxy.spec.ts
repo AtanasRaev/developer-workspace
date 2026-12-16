@@ -1,0 +1,61 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import { expect, test } from "@playwright/test";
+import { serverEnv } from "./support/env";
+import { clearRateLimits, countRateLimits } from "./support/test-db";
+
+const nextCli = fileURLToPath(import.meta.resolve("next/dist/bin/next"));
+const authPath = "/api/auth/get-session";
+
+test.beforeEach(clearRateLimits);
+
+for (const [name, mode, hops] of [
+  ["Vercel mode", "vercel", "0"],
+  ["one-hop mode", "none", "1"],
+] as const) {
+  test(`rejects a missing forwarding header in ${name}`, async ({ request }) => {
+    // Reuse the production build. Send an HTTP request with no forwarding header to Next.js.
+    const server = spawn(process.execPath, [nextCli, "start", "-H", "127.0.0.1", "-p", "0"], {
+      env: {
+        ...serverEnv(),
+        NODE_ENV: "production",
+        AUTH_TRUSTED_PROXY: mode,
+        TRUSTED_PROXY_HOPS: hops,
+      },
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    const stopped = once(server, "close");
+    const output = createInterface({ input: server.stdout });
+    try {
+      let origin: string | undefined;
+      for await (const line of output) {
+        origin = /Local:\s+(http:\/\/127\.0\.0\.1:\d+)/.exec(line)?.[1];
+        if (origin) break;
+      }
+      if (!origin) throw new Error("The proxy test server did not start.");
+
+      const rejected = await request.get(origin + authPath);
+      expect(rejected.status()).toBe(400);
+      expect(await rejected.json()).toEqual({ message: "Bad request." });
+      expect(await countRateLimits()).toBe(0);
+
+      const accepted = await request.get(origin + authPath, {
+        headers: { "X-Forwarded-For": "203.0.113.1" },
+      });
+      expect(accepted.status()).toBe(200);
+      expect(await countRateLimits()).toBe(1);
+    } finally {
+      output.close();
+      server.kill("SIGTERM");
+      await stopped;
+    }
+  });
+}
+
+test("accepts a missing forwarding header in private zero-hop mode", async ({ request }) => {
+  const response = await request.get(authPath);
+  expect(response.status()).toBe(200);
+  expect(await countRateLimits()).toBe(1);
+});

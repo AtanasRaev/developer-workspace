@@ -28,7 +28,7 @@ The [roadmap](docs/roadmap.md) lists the remaining work for v0.1.
 
 ### Contribution workflow (Implemented, v0.0.7)
 
-The repository is private on GitHub Free. GitHub does not enforce branch protection on this plan. Thus these rules are a procedure:
+The repository is public. Follow this procedure for each milestone.
 
 1. Work on a milestone branch (`v0.0.N-<name>`). Do not commit to `main`.
 2. An independent review of the branch happens before the merge.

@@ -21,6 +21,7 @@ const SHELL = {
   BETTER_AUTH_SECRETS: "dev-shell-secrets",
   SIGNUP_ALLOWED_EMAILS: "dev-shell@example.test",
   AUTH_TRUSTED_PROXY: "vercel",
+  TRUSTED_PROXY_HOPS: "2",
   NODE_ENV: "development",
   NODE_OPTIONS: "--require /tmp/dev-shell.js",
   __NEXT_PROCESSED_ENV: "",
@@ -33,6 +34,7 @@ describe("E2E server environment", () => {
     expect(env.DIRECT_URL).toBe(TEST_URL);
     expect(env.__NEXT_PROCESSED_ENV).toBe("true");
     expect(env.AUTH_TRUSTED_PROXY).toBe("none");
+    expect(env.TRUSTED_PROXY_HOPS).toBe("0");
   });
 
   it("does not pass other variables of the shell to the server", () => {

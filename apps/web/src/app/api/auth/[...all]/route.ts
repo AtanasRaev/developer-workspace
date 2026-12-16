@@ -1,4 +1,5 @@
 import { getAuth, internalServerError } from "@/lib/auth";
+import { MISSING_FORWARDED_FOR } from "@/lib/forwarded-for";
 import { getLogger, reduceLogArg } from "@/lib/logger";
 import { withRequestContext } from "@/lib/request-context";
 
@@ -9,9 +10,13 @@ import { withRequestContext } from "@/lib/request-context";
 // An error that escapes `getAuth()` or the handler (for example an environment validation
 // error) does not go to Next.js, because Next.js logs its message and stack. The log line
 // has only the class name and the code. The response is the fixed authentication 500 body.
-async function handle(request: Request): Promise<Response> {
+type AuthRouteContext = { params: Promise<{ all: string[] }> };
+
+async function handle(request: Request, context?: AuthRouteContext): Promise<Response> {
   try {
-    return await getAuth().handler(request);
+    const params = await context?.params;
+    const missingForwardedFor = params?.all[0] === MISSING_FORWARDED_FOR;
+    return await getAuth().handler(request, missingForwardedFor);
   } catch (error) {
     getLogger().error(
       { event: "auth.unhandled_error", error: reduceLogArg(error) },
@@ -21,10 +26,10 @@ async function handle(request: Request): Promise<Response> {
   }
 }
 
-export function GET(request: Request): Promise<Response> {
-  return withRequestContext(request, () => handle(request));
+export function GET(request: Request, context?: AuthRouteContext): Promise<Response> {
+  return withRequestContext(request, () => handle(request, context));
 }
 
-export function POST(request: Request): Promise<Response> {
-  return withRequestContext(request, () => handle(request));
+export function POST(request: Request, context?: AuthRouteContext): Promise<Response> {
+  return withRequestContext(request, () => handle(request, context));
 }

@@ -96,16 +96,23 @@ The operator can prepare the existing development login `devws_app_runtime` and 
 
 Before the run, confirm the prior operator backend and lock are gone and that the runtime login is passwordless. Hold deployments and concurrent database credential and Vercel setting changes. Confirm that the owner can restore the working legacy pooled URL through a private channel. Never retrieve it from a deployment bundle or retrieve the current Secret value. The tool pins the development branch, compute, database, role, Vercel team, project, and stable alias. It reads Vercel setting metadata without decrypting the value. Read access alone does not establish write authority.
 
-Use the owner's private Linux terminal and the reviewed main commit in the repository root. Do not use a recorded terminal, shell tracing, a debugger, or a terminal relay. Turn off core dumps. The command contains target identifiers only.
+Use the owner's private Linux terminal and the reviewed main commit in the repository root. Set `WEBHOOK_DEVELOPMENT_DB_HOST` from the approved direct endpoint in the private development configuration. Set `DEVELOPMENT_POOLER_DB_HOST` from the corresponding pooled endpoint for the later login check. Turn off core dumps. Use a terminal without recording, shell tracing, a debugger, or a relay.
+
+Set `WEBHOOK_VERCEL_TEAM_ID`, `WEBHOOK_APP_VERCEL_PROJECT_ID`, and `WEBHOOK_APP_VERCEL_HOST` to the approved values from private configuration. Set `WEBHOOK_NEON_PROJECT_ID` and `WEBHOOK_NEON_BRANCH_ID` as shown in the [legacy owner retirement procedure](#legacy-owner-retirement-procedure-planned).
 
 ```sh
 ulimit -c 0
-env -i PATH="$PATH" node --disable-sigusr1 apps/web/scripts/runtime-credential-operator.ts \
-  ep-holy-grass-bhq8xvrq.c-10.eu-central-1.aws.neon.tech \
-  team_5wbl3L8VpvgQMWGvKs3MLN33 prj_AJUBIwf8LZd5XLwUHhiX4gTAbj9F
+env -i PATH="$PATH" \
+  WEBHOOK_DEVELOPMENT_DB_HOST="$WEBHOOK_DEVELOPMENT_DB_HOST" \
+  WEBHOOK_NEON_PROJECT_ID="$WEBHOOK_NEON_PROJECT_ID" \
+  WEBHOOK_NEON_BRANCH_ID="$WEBHOOK_NEON_BRANCH_ID" \
+  WEBHOOK_VERCEL_TEAM_ID="$WEBHOOK_VERCEL_TEAM_ID" \
+  WEBHOOK_APP_VERCEL_PROJECT_ID="$WEBHOOK_APP_VERCEL_PROJECT_ID" \
+  WEBHOOK_APP_VERCEL_HOST="$WEBHOOK_APP_VERCEL_HOST" \
+  node --disable-sigusr1 apps/web/scripts/runtime-credential-operator.ts
 ```
 
-Enter the existing direct owner database URL, the Neon API key, then the authorized Vercel REST API token at the three hidden prompts. Use a [project-scoped Neon organization API key](https://neon.com/docs/manage/api-keys#create-project-scoped-organization-api-keys) for project `mute-firefly-76322409`. It grants Editor access to that project, including branches outside this run's scope. Neon does not document branch-only scope or expiry for these keys. Use a key for this run and revoke it when the run and any approved recovery finish. The Vercel identity needs read access to project, alias, and setting metadata and write access to this existing Secret. The tool does not use a browser session, CLI session, environment variable, or GitHub secret for either API. After the read-only checks, type `accept temporary password exposure on devws_dev` at the confirmation prompt only if the owner approved the run.
+Enter the existing direct owner database URL, the Neon API key, then the authorized Vercel REST API token at the three hidden prompts. Use a [project-scoped Neon organization API key](https://neon.com/docs/manage/api-keys#create-project-scoped-organization-api-keys) for the configured Neon project. It grants Editor access to that project, including branches outside this run's scope. Neon does not document branch-only scope or expiry for these keys. Use a key for this run and revoke it when the run and any approved recovery finish. The Vercel identity needs read access to project, alias, and setting metadata and write access to this existing Secret. Enter both API credentials at the hidden prompts. After the read-only checks, type `accept temporary password exposure on devws_dev` at the confirmation prompt only if the owner approved the run.
 
 #### Partial completion (Planned)
 
@@ -137,7 +144,7 @@ Vercel environment variable changes apply to new deployments. Removing a URL fro
 
 1. Inventory owner-credential consumers and existing deployments on the development target. Identify any other client that needs the owner credential during the cutover.
 2. With the approved deployment procedure, deploy the browser app with the pooled `devws_app_runtime` login. Verify its live role and representative app operations. Verify the app has no migration credential. The GitHub workflow uses `NEON_DEVELOPMENT_DIRECT_URL` for migrations. Keep that reference separate from the Vercel runtime settings. Record the verified limited-runtime build for rollback.
-3. After the cutover, pause manual development workflow dispatches. Confirm no migration run is in progress. In the approved maintenance window, the owner rotates the development `neondb_owner` password and enters credentials privately. Wait for the reset operation to complete. With approval, the owner replaces the GitHub secret `NEON_DEVELOPMENT_DIRECT_URL` with the new direct credential. Update any separately approved operator reference. Keep the new credential out of browser deployments.
+3. After the cutover, pause manual development workflow dispatches. Confirm no migration run is in progress. Follow the [legacy owner retirement procedure](#legacy-owner-retirement-procedure-planned). Check the migration ledger against the reviewed revision before the reset and again before replacing the GitHub secret. Update any separately approved operator reference. Keep the new credential out of browser deployments.
 4. Retire older owner-backed deployments. Use `pg_stat_activity` and the client inventory to identify eligible pre-rotation client backends for `neondb_owner` on the development target. Terminate only confirmed legacy backends that the operator is authorized to terminate. Exclude the current operator session, unrelated clients, and Neon maintenance sessions. Stop if an eligible backend cannot be safely identified or terminated. Check that the identified backends are gone.
 5. From private clients, verify that new connections with the old credential fail authentication through both the direct and pooled endpoints. If pre-rotation test connections were available, check them with reconnect disabled and record the result. Verify the new direct credential with the read-only migration compatibility check and confirm the GitHub migration reference was updated. Resume workflow dispatch only after these checks pass. Keep delivery off if an observed legacy session still works, an eligible backend remains, or any required check fails.
 
@@ -145,7 +152,7 @@ Neon's [password reset procedure](https://neon.com/docs/reference/api/branches/r
 
 #### Development runtime cutover handoff (Implemented)
 
-On 2026-12-08, the owner reported `both_confirmed` for the runtime credential operator at `08d40c1b0b21188744f69e1aa6e9355401df6ed4` and began revoking the temporary API credentials. [Deploy development run 48108843346](https://github.com/AtanasRaev/developer-workspace/actions/runs/48108843346) built a fresh artifact at that commit. The signed-in relay confirmed READY deployment `dpl_BtytQu2UAMt4RKy5DZVQCd6TfFNu` on `project-hxr8y.vercel.app` and `devws-development-42805hz9x-nasko5.vercel.app`. Both URLs passed the protection and health checks. Readiness and the sign-in page passed on the stable URL. PostgreSQL recorded the readiness query under `devws_app_runtime` during the workflow smoke check.
+On 2026-12-08, the owner reported `both_confirmed` for the runtime credential operator at `08d40c1b0b21188744f69e1aa6e9355401df6ed4` and began revoking the temporary API credentials. Deploy development run `<github-actions-run-id>` built a fresh artifact at that commit. The signed-in relay confirmed READY deployment `<vercel-deployment-id>` on `<vercel-app-hostname>` and `<vercel-app-deployment-hostname>`. Both URLs passed the protection and health checks. Readiness and the sign-in page passed on the stable URL. PostgreSQL recorded the readiness query under `devws_app_runtime` during the workflow smoke check.
 
 The signed-in relay checked the Personal workspace overview and Projects page. The relay created and archived only the temporary project `relay-smoke-08d40c1` (`01a2568d-90fd-76cb-ad3e-6291d652eac0`). The database comparison confirmed that this archived project was the only change across the 22 tables in the preservation baseline. All 14 migration checksums matched, and no migration was pending. The private baseline was removed after the comparison.
 
@@ -155,7 +162,7 @@ Use this deployment as the verified limited-runtime build. Review the inventory 
 
 On 2026-12-08, the owner completed the `neondb_owner` password reset in the Neon Console on the development branch. The owner reported that GitHub CLI set `NEON_DEVELOPMENT_DIRECT_URL`. A separate GitHub metadata check confirmed that its update timestamp advanced from `2026-12-02T07:50:24Z` to `2026-12-08T17:31:36Z`. The owner authenticated with the new direct credential and confirmed all 14 migration checksums. Fresh direct and pooled connections with the old credential both returned PostgreSQL authentication error `28P01`.
 
-Before the reset, the signed-in relay confirmed that deployment `dpl_BtytQu2UAMt4RKy5DZVQCd6TfFNu` at `08d40c1b0b21188744f69e1aa6e9355401df6ed4` served the stable URL and that no deployment was building or queued. After the reset, anonymous health and readiness requests redirected to Vercel Authentication. The signed-in relay confirmed HTTP 200 on `/api/v1/health` with status `ok` and on `/api/v1/ready` with status `ready`.
+Before the reset, the signed-in relay confirmed that deployment `<vercel-deployment-id>` at `08d40c1b0b21188744f69e1aa6e9355401df6ed4` served the stable URL and that no deployment was building or queued. After the reset, anonymous health and readiness requests redirected to Vercel Authentication. The signed-in relay confirmed HTTP 200 on `/api/v1/health` with status `ok` and on `/api/v1/ready` with status `ready`.
 
 The relay ran the read-only backend query in the Neon SQL Editor on development `devws_dev`. It found zero other `neondb_owner` client backends, including zero that started before the GitHub secret update. No session was terminated. PostgreSQL activity cannot prove that every idle pooler client socket was invalidated. This uncertainty remains accepted for development. The legacy credential retirement checks are complete. Deployment and webhook activation still require separate approval.
 
@@ -163,61 +170,103 @@ The relay ran the read-only backend query in the Neon SQL Editor on development 
 
 The read-only inventory found no active GitHub **Deploy development** run and no other `neondb_owner` client backend on the development compute. This is a point-in-time check. Known consumers are the GitHub repository secret `NEON_DEVELOPMENT_DIRECT_URL`, owner-backed Vercel deployments before the runtime cutover, and the direct and pooled URLs in the operator checkout's `apps/web/.env`. The current deployment uses `devws_app_runtime`. The test URL targets a different database. The owner previously confirmed private access to the working pooled owner URL in Neon. Confirm access to the exact development branch in the signed-in Neon Console and CLI before reset. Confirm other operator machines, scheduled jobs, and sibling database clients with the owner. Stop if a consumer is unknown or cannot tolerate the interruption. Hold manual deployments, migrations, and concurrent credential changes throughout the maintenance window.
 
-Before reset, record the existing GitHub secret metadata with `gh api repos/AtanasRaev/developer-workspace/actions/secrets/NEON_DEVELOPMENT_DIRECT_URL --jq .updated_at`. Use an authenticated GitHub CLI identity with repository secret write access. Check `neon roles reset-password --help` for `--project-id`, `--branch`, and the default wait behavior. Check `neon connection-string --help` for `--endpoint-type` and `--ssl`. Stop if the installed CLI lacks either command or the required options. Verify Neon CLI access with `neon roles list --project-id mute-firefly-76322409 --branch br-solitary-credit-bhzv9v4p`. Confirm the CLI lists `neondb_owner`. Confirm that Node.js 24 and the repository dependencies are available. Keep the old credential available only in the existing private operator configuration for the rejection tests.
+Before reset, record the existing GitHub secret metadata with `gh api repos/AtanasRaev/developer-workspace/actions/secrets/NEON_DEVELOPMENT_DIRECT_URL --jq .updated_at`. Use an authenticated GitHub CLI identity with repository secret write access. Check `neon roles reset-password --help` for `--project-id`, `--branch`, and the default wait behavior. Check `neon connection-string --help` for `--endpoint-type` and `--ssl`. Stop if the installed CLI lacks either command or the required options. Confirm that Node.js 24 and the repository dependencies are available. Keep the old credential available only in the existing private operator configuration for the rejection tests.
 
-After explicit approval, open Neon Console → **developer-workspace** (`mute-firefly-76322409`) → **development** (`br-solitary-credit-bhzv9v4p`). Confirm that the primary compute is `ep-holy-grass-bhq8xvrq` and that **Postgres database** → **Roles** shows `neondb_owner`. Use the following command in a private Linux terminal with the already authenticated Neon CLI. It discards the password output. Run it once. Wait for success before you transfer the new URL. On failure or an uncertain result, inspect the Neon branch operations. Do not retry the reset.
+Turn off shell tracing with `set +x`. Replace the placeholders below with the approved development values from private configuration. Export the values only in the private terminal.
 
 ```bash
-set +x
-ulimit -c 0
-if neon roles reset-password neondb_owner --project-id mute-firefly-76322409 \
-  --branch br-solitary-credit-bhzv9v4p >/dev/null 2>&1; then
-  printf '%s\n' 'Neon reset completed.'
-else
-  printf '%s\n' 'Neon reset unconfirmed. Stop and inspect branch operations.' >&2
-fi
+export WEBHOOK_NEON_PROJECT_ID='<neon-project-id>'
+export WEBHOOK_NEON_BRANCH_ID='<neon-branch-id>'
 ```
 
-From the repository root, send the new direct URL to GitHub over a private pipe. The command checks the exact URL target, reads the migration ledger, and checks all 14 migration checksums before it invokes `gh`. It sends the URL to `gh` through standard input. GitHub CLI encrypts the value before upload. This command uses existing Neon and GitHub CLI authentication. Use a private terminal without recording or a debugger. Do not run `neon connection-string` on its own. [Neon CLI connection strings](https://neon.com/docs/cli/connection-string), [GitHub CLI secret input](https://cli.github.com/manual/gh_secret_set).
+Verify Neon CLI access with `neon roles list --project-id "${WEBHOOK_NEON_PROJECT_ID:?}" --branch "${WEBHOOK_NEON_BRANCH_ID:?}"`. Confirm that the CLI lists `neondb_owner`.
+
+Before the reset, open the development branch in the Neon Console. Verify the approved primary compute and the `neondb_owner` role. From private configuration, export `WEBHOOK_DEVELOPMENT_DB_HOST` with the approved direct hostname. Export `WEBHOOK_REVIEWED_REVISION` with the full commit SHA of the reviewed revision that matches the target database. Use a clean, detached worktree at that revision. Run all commands below from its root, in the same private terminal. Keep the revision and the database schema fixed throughout the procedure.
+
+Define the function below. It checks the checkout and all migration checksums against the live ledger. In transfer mode it repeats the same checks before it invokes GitHub CLI. It passes the URL through standard input. GitHub CLI encrypts the value before upload. Use a private terminal without recording or a debugger. Do not run `neon connection-string` on its own. [Neon CLI connection strings](https://neon.com/docs/cli/connection-string), [GitHub CLI secret input](https://cli.github.com/manual/gh_secret_set).
 
 ```bash
 set +x
 ulimit -c 0
 unset NODE_OPTIONS GH_DEBUG DEBUG
-node --disable-sigusr1 --input-type=module -e '
+reviewed_ledger() {
+  node --disable-sigusr1 --input-type=module -e '
     import { spawnSync } from "node:child_process";
     import { compareWithApplied, readAppliedMigrations, readMigrations }
       from "./apps/web/scripts/check-migrations.ts";
-    let stage = "target or migration ledger check";
+    let stage = "reviewed revision check";
+    const run = (command, args) => spawnSync(command, args, {
+      encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 30000
+    });
     try {
-      const read = spawnSync("neon", ["connection-string", "br-solitary-credit-bhzv9v4p",
-        "--project-id", "mute-firefly-76322409", "--role-name", "neondb_owner",
-        "--database-name", "devws_dev", "--endpoint-type", "read_write", "--ssl", "verify-full"],
-        { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 30000, maxBuffer: 4096 });
+      const mode = process.argv[1];
+      if (mode !== "check" && mode !== "transfer") throw new Error();
+      const revision = process.env.WEBHOOK_REVIEWED_REVISION;
+      const head = run("git", ["rev-parse", "HEAD"]);
+      const status = run("git", ["status", "--porcelain", "--untracked-files=all"]);
+      const extra = run("git", ["ls-files", "--others", "--", "apps/web/prisma/migrations"]);
+      if (!/^[0-9a-f]{40}$/.test(revision ?? "") || head.status !== 0 ||
+          head.stdout.trim() !== revision || status.status !== 0 || status.stdout ||
+          extra.status !== 0 || extra.stdout) throw new Error();
+      stage = "target or migration ledger check";
+      const projectId = process.env.WEBHOOK_NEON_PROJECT_ID;
+      const branchId = process.env.WEBHOOK_NEON_BRANCH_ID;
+      if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(projectId ?? "") ||
+          !/^br-[a-z0-9]+(?:-[a-z0-9]+)*$/.test(branchId ?? "")) throw new Error();
+      const read = run("neon", ["connection-string", branchId,
+        "--project-id", projectId, "--role-name", "neondb_owner",
+        "--database-name", "devws_dev", "--endpoint-type", "read_write", "--ssl", "verify-full"]);
       if (read.status !== 0) throw new Error();
       const url = new URL(read.stdout.trim());
       if (url.protocol !== "postgresql:" || url.username !== "neondb_owner" || !url.password ||
-          url.hostname !== "ep-holy-grass-bhq8xvrq.c-10.eu-central-1.aws.neon.tech" ||
+          url.hostname !== process.env.WEBHOOK_DEVELOPMENT_DB_HOST ||
           (url.port && url.port !== "5432") || url.pathname !== "/devws_dev" || url.hash ||
           url.searchParams.getAll("sslmode").length !== 1 ||
           url.searchParams.get("sslmode") !== "verify-full" ||
           [...url.searchParams].some(([name, value]) => name !== "sslmode" &&
             (name !== "channel_binding" || value !== "require"))) throw new Error();
+      const migrations = readMigrations("apps/web/prisma/migrations");
       const applied = await readAppliedMigrations(url.href);
-      const result = compareWithApplied(readMigrations("apps/web/prisma/migrations"), applied);
-      if (applied.length !== 14 || applied.some(row => !row.finished || row.rolledBack) ||
+      const result = compareWithApplied(migrations, applied);
+      if (migrations.size === 0 || applied.length !== migrations.size ||
+          applied.some(row => !row.finished || row.rolledBack) ||
           result.newMigrations.length || result.problems.length) throw new Error();
-      stage = "GitHub secret update unconfirmed";
-      const write = spawnSync("gh", ["secret", "set", "NEON_DEVELOPMENT_DIRECT_URL",
-        "--app", "actions", "--repo", "github.com/AtanasRaev/developer-workspace"],
-        { input: url.href, stdio: ["pipe", "ignore", "ignore"], timeout: 30000 });
-      if (write.status !== 0) throw new Error();
-      console.log("GitHub secret update confirmed by the CLI.");
+      console.log("The migration ledger matches the reviewed revision.");
+      if (mode === "transfer") {
+        stage = "GitHub secret update unconfirmed";
+        const write = spawnSync("gh", ["secret", "set", "NEON_DEVELOPMENT_DIRECT_URL",
+          "--app", "actions", "--repo", "github.com/AtanasRaev/developer-workspace"],
+          { input: url.href, stdio: ["pipe", "ignore", "ignore"], timeout: 30000 });
+        if (write.status !== 0) throw new Error();
+        console.log("GitHub secret update confirmed by the CLI.");
+      }
     } catch {
       console.error(`Stop: ${stage}.`);
       process.exitCode = 1;
     }
-  '
+  ' "$1"
+}
+```
+
+After explicit approval, run the pre-reset check and reset together. The reset runs only if the ledger check succeeds. On reset failure or an uncertain result, inspect the Neon branch operations. Do not retry the reset.
+
+```bash
+reset_reviewed_owner() {
+  reviewed_ledger check || return 1
+  if ! neon roles reset-password neondb_owner --project-id "$WEBHOOK_NEON_PROJECT_ID" \
+    --branch "$WEBHOOK_NEON_BRANCH_ID" >/dev/null 2>&1; then
+    printf '%s\n' 'Neon reset unconfirmed. Stop and inspect branch operations.' >&2
+    return 1
+  fi
+  printf '%s\n' 'Neon reset completed.'
+}
+reset_reviewed_owner
+```
+
+After confirmed reset success, verify the ledger with the new direct credential and transfer the URL in the same command.
+
+```bash
+reviewed_ledger transfer
 ```
 
 Check that the secret metadata timestamp advanced. If the reset succeeded and the transfer failed, keep the limited-runtime deployment in place and keep deployment dispatch on hold. Use the same signed-in development Neon project as the source for recovery of the new URL. Check Neon operations and GitHub secret metadata before any separately approved transfer. A changed timestamp alone does not verify the value if the CLI result was uncertain. Do not reset the role again, restore the old password, or put the new owner URL in Vercel. Leave stale local references unused until an approved private update or removal.
@@ -227,8 +276,8 @@ Retain the before-reset list of any positively identified legacy clients. Use `p
 In the private terminal, use `psql -X -W` to try the old password with both endpoints. Start a fresh process for each probe. Enter the old password only at the hidden prompt. Expect an explicit password authentication failure on each endpoint. A network or TLS error does not pass. If a deliberately held pre-reset direct or pooler connection remains, check it without reconnecting. Stop if it can still run a query.
 
 ```bash
-psql -X -W 'host=ep-holy-grass-bhq8xvrq.c-10.eu-central-1.aws.neon.tech dbname=devws_dev user=neondb_owner sslmode=verify-full connect_timeout=10' -c 'SELECT 1'
-psql -X -W 'host=ep-holy-grass-bhq8xvrq-pooler.c-10.eu-central-1.aws.neon.tech dbname=devws_dev user=neondb_owner sslmode=verify-full connect_timeout=10' -c 'SELECT 1'
+psql -X -W "host=$WEBHOOK_DEVELOPMENT_DB_HOST dbname=devws_dev user=neondb_owner sslmode=verify-full connect_timeout=10" -c 'SELECT 1'
+psql -X -W "host=$DEVELOPMENT_POOLER_DB_HOST dbname=devws_dev user=neondb_owner sslmode=verify-full connect_timeout=10" -c 'SELECT 1'
 ```
 
 Recheck the stable deployment's health as `devws_app_runtime`. Resume manual deploy eligibility only after the secret replacement and the session checks pass. Keep ingest and the receiver disabled.
@@ -281,7 +330,7 @@ SELECT count(*) AS records,
 FROM public._prisma_migrations;
 ```
 
-Run the reviewed commands from the repository root only after installation approval. Supply the direct operator URL in `DIRECT_URL` and the direct limited runtime URL in `DATABASE_URL` for these processes only. Use `devws_dev` at `ep-holy-grass-bhq8xvrq.c-10.eu-central-1.aws.neon.tech` with `sslmode=verify-full` for both. Do not source the old checkout configuration.
+Run the reviewed commands from the repository root only after installation approval. Supply the direct operator URL in `DIRECT_URL` and the direct limited runtime URL in `DATABASE_URL` for these processes only. Use the approved direct development host and the `devws_dev` database with `sslmode=verify-full` for both. Do not source the old checkout configuration.
 
 ```sh
 pnpm --filter @devws/web exec node scripts/webhook-db-roles.ts install --development
@@ -292,9 +341,9 @@ Run the second command only if the first succeeds. Require the exact result `web
 
 ##### Development catalog evidence for install and check (Implemented, hosted use planned)
 
-Use this explicit mode if the runtime credential exists only in Vercel. Supply only the private direct operator URL in `DIRECT_URL`. The command accepts only the documented development hostname, port 5432, database `devws_dev`, role `neondb_owner`, and `sslmode=verify-full`. Do not send the operator credential to Vercel.
+Use this mode if the runtime credential exists only in Vercel. Set `DIRECT_URL` to the private direct operator URL. Set `WEBHOOK_DEVELOPMENT_DB_HOST` to the approved direct hostname from private configuration. The command checks the URL against that hostname, port 5432, database `devws_dev`, role `neondb_owner`, and `sslmode=verify-full`. Keep the hostname and the operator credential in private configuration.
 
-Before each command, confirm the expected READY deployment on `project-hxr8y.vercel.app`. Make one signed-in GET request to `/api/v1/ready`. Require HTTP 200 and record the request time in UTC. In the SQL Editor for the development branch and `devws_dev`, read the matching backend PID and query start time. Replace the example timestamp with the lower bound of the confirmed request window. Use evidence only when one row matches that request window. Repeat the read-only readiness check if the row is gone or the match is ambiguous.
+Before each command, confirm the expected READY deployment on `<vercel-app-hostname>`. Make one signed-in GET request to `/api/v1/ready`. Require HTTP 200 and record the request time in UTC. In the SQL Editor for the development branch and `devws_dev`, read the matching backend PID and query start time. Replace the example timestamp with the lower bound of the confirmed request window. Use evidence only when one row matches that request window. Repeat the read-only readiness check if the row is gone or the match is ambiguous.
 
 ```sql
 SELECT pid, to_char(query_start AT TIME ZONE 'UTC',
@@ -378,7 +427,7 @@ The owner approved this exact request.
 
 > Approve creating one free receiver-only Hobby project in `nasko5` and manually deploying exact SHA `8376fbd954d0039ad07fc8f88bb53ffe7cb4fce0` from root `apps/github-webhook`. Use Framework Other, the default pnpm workspace install and Node.js 24 function builder, system environment variables enabled, and the committed 8-second limit. Leave Git disconnected and deploy hooks absent. Verify READY and the fixed failure response to an unsigned `POST /api/github/webhook` on the assigned HTTPS domain. Stop if a paid feature is required. This approval excludes credential writes, receiver EXECUTE, GitHub webhook activation, and changes to browser protection.
 
-The owner released the pause. The pinned CLI created `nasko5/devws-webhook-development` (`prj_PFye0ouMFGqxmAXt92xNMMLiztcF`) on Hobby with Git disconnected and no deploy hooks. It deployed only files tracked at the approved SHA. Vercel reported READY for `dpl_CfbS4Fj1kHSgfBFxdbaeMceaLntX` and assigned `devws-webhook-development.vercel.app`. The build used the workspace lockfile and pnpm 10.34.9. The unsigned POST returned HTTP 500 `FUNCTION_INVOCATION_FAILED` instead of the expected fixed HTTP 503. The runtime log reported `ERR_MODULE_NOT_FOUND` for `src/vercel.ts`. The build also logged TypeScript errors on the Fetch `Request` properties. The first verification stopped at this failure. Both secrets remain absent and receiver execution and GitHub delivery remain disabled.
+The owner released the pause. The pinned CLI created `nasko5/devws-webhook-development` (`<vercel-project-id>`) on Hobby with Git disconnected and no deploy hooks. It deployed only files tracked at the approved SHA. Vercel reported READY for `<vercel-deployment-id>` and assigned `<vercel-receiver-hostname>`. The build used the workspace lockfile and pnpm 10.34.9. The unsigned POST returned HTTP 500 `FUNCTION_INVOCATION_FAILED` instead of the expected fixed HTTP 503. The runtime log reported `ERR_MODULE_NOT_FOUND` for `src/vercel.ts`. The build also logged TypeScript errors on the Fetch `Request` properties. The first verification stopped at this failure. Both secrets remain absent and receiver execution and GitHub delivery remain disabled.
 
 ##### Receiver package check (Implemented locally)
 
@@ -412,9 +461,11 @@ env -i PATH="$PATH" VERCEL=1 VERCEL_ENV=production \
 
 The standalone build puts the traced dependencies in the function package for local invocation. The check loads the entry point named in the function metadata. It calls that entry point with an unsigned POST and no receiver configuration. The expected result is HTTP 503 with `Cache-Control: no-store` and `{"outcome":"temporarily_unavailable"}`. The check also verifies that the output has no static source files.
 
-The receiver credential operator uses the reviewed runtime bootstrap and reset procedure. It pins the Neon development project, branch, direct endpoint, database, and existing `devws_webhook_receiver` role. It pins team `nasko5`, project `prj_PFye0ouMFGqxmAXt92xNMMLiztcF` (`devws-webhook-development`), its stable domain, and the Production target. It checks that Git is disconnected and that neither database setting exists. The database preflight requires the installed ingest function with receiver execution disabled and no application table grants.
+The receiver credential operator uses the reviewed runtime bootstrap and reset procedure. It pins the Neon development project, branch, direct endpoint, database, and existing `devws_webhook_receiver` role. It pins team `nasko5`, project `<vercel-project-id>` (`devws-webhook-development`), its stable domain, and the Production target. It checks that Git is disconnected and that neither database setting exists. The database preflight requires the installed ingest function with receiver execution disabled and no application table grants.
 
 Run the command below only after the owner approves the temporary-password risk and confirms an immediate recovery path. Hold concurrent deployments, credential writes, grant changes, and receiver setting edits. From `apps/web` in the exact reviewed checkout, run on Node.js 24:
+
+Export `WEBHOOK_DEVELOPMENT_DB_HOST` with the approved direct database hostname. Export `WEBHOOK_NEON_PROJECT_ID` and `WEBHOOK_NEON_BRANCH_ID` as shown in the [legacy owner retirement procedure](#legacy-owner-retirement-procedure-planned). Export `WEBHOOK_VERCEL_TEAM_ID`, `WEBHOOK_RECEIVER_VERCEL_PROJECT_ID`, and `WEBHOOK_RECEIVER_VERCEL_HOST` with the approved receiver values from private configuration.
 
 ```sh
 node --disable-sigusr1 scripts/runtime-credential-operator.ts --receiver
@@ -430,13 +481,15 @@ The operations are not atomic. A failed or uncertain reset can leave the tempora
 
 The owner ran the operator once at `1993e5807a5828fcdec726585132fd48886cc3ea` and reported `receiver_credential: both_confirmed`. This outcome requires a fresh direct TLS login to development `devws_dev` as `devws_webhook_receiver`, rejection of the temporary password, and checks that the receiver has no application table access or ingest EXECUTE. These database results come from the owner run. The independent Neon catalog lookup could not access the project. Do not retrieve the saved URL or run the operator again to repeat these checks.
 
-A separate read-only Vercel metadata check confirmed that `GITHUB_WEBHOOK_DATABASE_HOST` and `GITHUB_WEBHOOK_DATABASE_URL` are both Production Sensitive settings on `nasko5/devws-webhook-development`. `GITHUB_WEBHOOK_SECRET` was absent. The stable domain still served READY deployment `dpl_DeK3p2EtACJzX7ghCjic4vELBGCv`. An unsigned POST to `/api/github/webhook` returned HTTP 503 with `Cache-Control: no-store` and `{"outcome":"temporarily_unavailable"}`. Hosted receiver database connectivity and latency still require verification after a separate deployment approval.
+A separate read-only Vercel metadata check confirmed that `GITHUB_WEBHOOK_DATABASE_HOST` and `GITHUB_WEBHOOK_DATABASE_URL` are both Production Sensitive settings on `nasko5/devws-webhook-development`. `GITHUB_WEBHOOK_SECRET` was absent. The stable domain still served READY deployment `<vercel-deployment-id>`. An unsigned POST to `/api/github/webhook` returned HTTP 503 with `Cache-Control: no-store` and `{"outcome":"temporarily_unavailable"}`. Hosted receiver database connectivity and latency still require verification after a separate deployment approval.
 
 ##### Signing-secret staging (Implemented locally)
 
 The [GitHub App webhook API](https://docs.github.com/en/rest/apps/webhooks#update-a-webhook-configuration-for-an-app) accepts a URL and secret. It does not expose the active state or document that an update keeps an inactive webhook disabled. The staging tool uses Vercel only. The later [GitHub App settings procedure](https://docs.github.com/en/apps/maintaining-github-apps/modifying-a-github-app-registration#activating-or-deactivating-the-github-app-webhook) requires a separate activation approval. The owner enters the same secret and receiver URL at that time. Keep the App private key out of the receiver.
 
 Run the tool only after separate owner approval. Hold deployments and concurrent receiver setting changes. Use Node.js 24 in a private owner terminal that supports `/dev/tty`. Do not use a recorded terminal, agent terminal, or screen share. From `apps/web` in the exact reviewed checkout, run:
+
+Export the approved receiver settings `WEBHOOK_VERCEL_TEAM_ID`, `WEBHOOK_RECEIVER_VERCEL_PROJECT_ID`, and `WEBHOOK_RECEIVER_VERCEL_HOST` from private configuration.
 
 ```sh
 node --disable-sigusr1 scripts/webhook-signing-secret-operator.ts
@@ -457,7 +510,7 @@ The owner ran the tool at `da22fad07e4e55e382b305f27294284daa41b31b` and reporte
 
 A read-only metadata check confirmed exactly one `GITHUB_WEBHOOK_SECRET` setting on `nasko5/devws-webhook-development`. It is Production Sensitive. The unsigned POST on the stable receiver URL still returned HTTP 503 with `Cache-Control: no-store` and `{"outcome":"temporarily_unavailable"}`.
 
-The owner approved one fresh receiver-only deployment with the staged settings. A clean checkout of `da22fad07e4e55e382b305f27294284daa41b31b` deployed from the receiver root with Node.js 24 and `vercel@65.16.0`. Vercel confirmed READY deployment [`dpl_AMMZJ7nW8HpfGTXcNDKXX2siUexS`](https://vercel.com/nasko5/devws-webhook-development/AMMZJ7nW8HpfGTXcNDKXX2siUexS) at that exact SHA. It assigned `devws-webhook-development.vercel.app` and generated `devws-webhook-development-exnrzttob-nasko5.vercel.app`. Git remains disconnected and there are no deploy hooks.
+The owner approved one fresh receiver-only deployment with the staged settings. A clean checkout of `da22fad07e4e55e382b305f27294284daa41b31b` deployed from the receiver root with Node.js 24 and `vercel@65.16.0`. Vercel confirmed READY deployment `<vercel-deployment-id>` at that exact SHA. It assigned `<vercel-receiver-hostname>` and generated `<vercel-receiver-deployment-hostname>`. Git remains disconnected and there are no deploy hooks.
 
 An unsigned JSON POST to the stable receiver URL returned HTTP 401 with `Cache-Control: no-store` and `{"outcome":"invalid_signature"}`. This check shows that the deployed receiver rejects unsigned input. Receiver EXECUTE and GitHub delivery were disabled at the time.
 
@@ -523,7 +576,7 @@ FROM f CROSS JOIN ledger;
 
 ##### GitHub delivery activation (Implemented)
 
-The owner confirmed webhook activation for GitHub App `6077506` on the development receiver at `https://devws-webhook-development.vercel.app/api/github/webhook`. The owner also confirmed that the receiver accepted GitHub's signed ping. The ping does not call ingest or verify database connectivity.
+The owner confirmed webhook activation for GitHub App `6077506` on the development receiver at `https://<vercel-receiver-hostname>/api/github/webhook`. The owner also confirmed that the receiver accepted GitHub's signed ping. The ping does not call ingest or verify database connectivity.
 
 A separate approval is necessary before an operator triggers or redelivers an eligible `pull_request` event for verification.
 
@@ -535,7 +588,7 @@ The status in GitHub App **Recent Deliveries** and the delivery latency remain u
 
 ##### Receiver and outbox check on 2026-12-16 (Implemented in development)
 
-The owner approved a receiver-only deployment of `main` at `9ad837c63b5918f079b3233bd3bf866317c54435` to `nasko5/devws-webhook-development`. The deployment used a clean export of tracked files, Node 24, and `vercel@65.16.0`. Deployment `dpl_BwUALqsUyMAnz7z6pVU7sF7adcjn` reached `READY` at the stable alias `devws-webhook-development.vercel.app`.
+The owner approved a receiver-only deployment of `main` at `9ad837c63b5918f079b3233bd3bf866317c54435` to `nasko5/devws-webhook-development`. The deployment used a clean export of tracked files, Node 24, and `vercel@65.16.0`. Deployment `<vercel-deployment-id>` reached `READY` at the stable alias `<vercel-receiver-hostname>`.
 
 - An unsigned JSON POST to `/api/github/webhook` returned HTTP 401 with `{"outcome":"invalid_signature"}`.
 - GitHub manual redelivery `47dea3b4-f88b-11f1-86a1-958ee6b59fbe` (`pull_request.closed`, PR #30) completed at `2026-12-16T13:06:36Z` in 1.71 s. It returned HTTP 200 with `{"outcome":"accepted","marker":"pending"}`. The first delivery returned HTTP 503 on the previous build. The [manual outbox run](v0.5-outbox.md#live-merge-delivery-on-2026-12-16-implemented-in-development) delivered the event.

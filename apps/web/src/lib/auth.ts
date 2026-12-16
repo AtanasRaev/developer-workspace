@@ -1,7 +1,9 @@
 import "server-only";
+import { createHmac } from "node:crypto";
+import { isIP } from "node:net";
 import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
-import { createAuthMiddleware } from "better-auth/api";
+import { APIError, createAuthMiddleware } from "better-auth/api";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { getDb } from "@/lib/db";
 import { type AuthEnv, getAuthEnv, type TrustedProxy } from "@/lib/env/server";
@@ -216,26 +218,37 @@ export function rejectUnlistedAuthRequest(request: Request): Response | null {
 export const CLIENT_IP_HEADER = "x-devws-client-ip";
 
 /**
- * The header with the client IP on Vercel. Vercel overwrites this header at its edge, so a
- * client cannot set it (https://vercel.com/docs/headers/request-headers). Better Auth accepts
- * only a single valid IP. Other values give no client IP (shared counter, see below).
+ * Vercel overwrites this header at its edge. That mode requires one address.
+ * The self-hosted mode selects an address by counting from the right.
  */
-export const VERCEL_CLIENT_IP_HEADER = "x-forwarded-for";
+const FORWARDED_FOR_HEADER = "x-forwarded-for";
 
 /**
- * Returns a copy of the request in which `CLIENT_IP_HEADER` contains only a value from the trusted
- * proxy. With `none`, the header is removed. Better Auth then has no client IP. In production it
- * uses one shared counter per path ("no-trusted-ip"), in development and test "127.0.0.1".
- * Do not use `disableIpTracking`: with it and no IP, Better Auth skips the rate limit.
+ * Copies the request with a server-selected client address. Returns null when a trusted
+ * proxy is configured and the forwarding header fails validation.
  */
-export function withTrustedClientIp(request: Request, trustedProxy: TrustedProxy): Request {
+export function withTrustedClientIp(
+  request: Request,
+  trustedProxy: TrustedProxy,
+  trustedProxyHops: number,
+): Request | null {
   const headers = new Headers(request.headers);
   headers.delete(CLIENT_IP_HEADER);
-  if (trustedProxy === "vercel") {
-    const ip = request.headers.get(VERCEL_CLIENT_IP_HEADER);
-    if (ip !== null) {
-      headers.set(CLIENT_IP_HEADER, ip);
+  const hops = trustedProxy === "vercel" ? 1 : trustedProxyHops;
+  if (hops > 0) {
+    const addresses = headers
+      .get(FORWARDED_FOR_HEADER)
+      ?.split(",")
+      .map((ip) => ip.replace(/^[ \t]+|[ \t]+$/g, ""));
+    if (
+      !addresses ||
+      addresses.length < hops ||
+      (trustedProxy === "vercel" && addresses.length !== 1) ||
+      addresses.some((ip) => ip.includes("%") || isIP(ip) === 0)
+    ) {
+      return null;
     }
+    headers.set(CLIENT_IP_HEADER, addresses[addresses.length - hops]!);
   }
   // Build the copy from its parts. `new Request(request, init)` fails in `next start`: the route
   // gets a wrapped request, and undici cannot read its internal state.
@@ -247,8 +260,50 @@ export function withTrustedClientIp(request: Request, trustedProxy: TrustedProxy
   return new Request(request.url, init);
 }
 
+const CREDENTIAL_LIMITS = new Map([
+  ["/sign-in/email", 5],
+  ["/sign-up/email", 3],
+]);
+const PRIVATE_CREDENTIAL_CAP = 1_000;
+
+async function limitPrivateCredential(
+  db: PrismaClient,
+  secret: string,
+  path: string,
+  email: string,
+  max: number,
+): Promise<void> {
+  const digest = createHmac("sha256", secret).update(email.trim().toLowerCase()).digest("hex");
+  const key = `private-credential|${path}|${digest}`;
+  const [counter] = await db.$queryRaw<{ count: number; retryAfter: number }[]>`
+    INSERT INTO "RateLimit" (id, key, count, "lastRequest")
+    VALUES (gen_random_uuid(), ${key}, 1, (extract(epoch FROM statement_timestamp()) * 1000)::bigint)
+    ON CONFLICT (key) DO UPDATE SET
+      count = CASE
+        WHEN "RateLimit"."lastRequest" <= excluded."lastRequest" - 60000 THEN 1
+        ELSE least("RateLimit".count + 1, ${max + 1})
+      END,
+      "lastRequest" = CASE
+        WHEN "RateLimit".count >= ${max}
+          AND "RateLimit"."lastRequest" > excluded."lastRequest" - 60000 THEN "RateLimit"."lastRequest"
+        ELSE greatest("RateLimit"."lastRequest", excluded."lastRequest")
+      END
+    RETURNING count, greatest(1, ceil(
+      ("lastRequest" + 60000 - extract(epoch FROM statement_timestamp()) * 1000) / 1000
+    ))::integer AS "retryAfter"
+  `;
+  if (!counter || counter.count > max) {
+    throw new APIError(
+      "TOO_MANY_REQUESTS",
+      { message: "Too many requests. Please try again later." },
+      { "X-Retry-After": String(counter?.retryAfter ?? 60) },
+    );
+  }
+}
+
 /** Creates a Better Auth instance. Call `getAuth()` in application code. */
 export function createAuth(env: AuthEnv, db: PrismaClient) {
+  const privateAccess = env.AUTH_TRUSTED_PROXY === "none" && env.TRUSTED_PROXY_HOPS === 0;
   const allowlist = parseSignupAllowlist(env.SIGNUP_ALLOWED_EMAILS);
   const bootstrap = (userId: string) =>
     bootstrapInAuthHook(userId, (id) => ensurePersonalWorkspace(id, db));
@@ -272,10 +327,12 @@ export function createAuth(env: AuthEnv, db: PrismaClient) {
       storage: "database",
       window: 60,
       max: 30,
-      customRules: {
-        "/sign-in/email": { window: 60, max: 5 },
-        "/sign-up/email": { window: 60, max: 3 },
-      },
+      customRules: Object.fromEntries(
+        Array.from(CREDENTIAL_LIMITS, ([path, max]) => [
+          path,
+          { window: 60, max: privateAccess ? PRIVATE_CREDENTIAL_CAP : max },
+        ]),
+      ),
     },
     advanced: {
       database: { generateId: "uuid" },
@@ -297,11 +354,15 @@ export function createAuth(env: AuthEnv, db: PrismaClient) {
       // Runs before the duplicate-email check of the endpoint, so a rejected email
       // gets the same response whether it exists or not (no account enumeration).
       before: createAuthMiddleware(async (ctx) => {
-        if (ctx.path !== "/sign-up/email") {
+        const email: unknown = ctx.body?.email;
+        if (typeof email !== "string") {
           return;
         }
-        const email: unknown = ctx.body?.email;
-        if (typeof email === "string" && !isSignupAllowed(email, allowlist)) {
+        const max = CREDENTIAL_LIMITS.get(ctx.path);
+        if (privateAccess && max !== undefined) {
+          await limitPrivateCredential(db, env.BETTER_AUTH_SECRET, ctx.path, email, max);
+        }
+        if (ctx.path === "/sign-up/email" && !isSignupAllowed(email, allowlist)) {
           throw signupNotAllowedError();
         }
       }),
@@ -332,7 +393,10 @@ export function createAuth(env: AuthEnv, db: PrismaClient) {
   });
 
   const handler = auth.handler;
-  const guardedHandler = async (request: Request): Promise<Response> => {
+  const guardedHandler = async (
+    request: Request,
+    missingForwardedFor = false,
+  ): Promise<Response> => {
     // Only enabled endpoints go to Better Auth (and thus to its database rate limiter).
     const rejected = rejectUnlistedAuthRequest(request);
     if (rejected) {
@@ -340,7 +404,11 @@ export function createAuth(env: AuthEnv, db: PrismaClient) {
     }
     let response: Response;
     try {
-      response = await handler(withTrustedClientIp(request, env.AUTH_TRUSTED_PROXY));
+      const trusted = withTrustedClientIp(request, env.AUTH_TRUSTED_PROXY, env.TRUSTED_PROXY_HOPS);
+      response =
+        trusted === null || (!privateAccess && missingForwardedFor)
+          ? Response.json({ message: "Bad request." }, { status: 400 })
+          : await handler(trusted);
     } catch (error) {
       // Unexpected errors (for example database errors). Only the class name and the code.
       writeAuthLog("error", "Unexpected error", reduceLogArg(error));

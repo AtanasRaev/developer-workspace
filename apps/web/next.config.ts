@@ -21,6 +21,19 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   // The shared contracts package is TypeScript source. Next.js compiles it.
   transpilePackages: ["@devws/contracts"],
+  async rewrites() {
+    return {
+      beforeFiles: [
+        {
+          source: "/api/auth/:path*",
+          missing: [{ type: "header", key: "x-forwarded-for" }],
+          destination: "/api/auth/_missing-forwarded-for/:path*",
+        },
+      ],
+      afterFiles: [],
+      fallback: [],
+    };
+  },
   async headers() {
     return [{ source: "/:path*", headers: [...SECURITY_HEADERS] }];
   },

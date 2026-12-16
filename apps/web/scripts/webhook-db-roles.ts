@@ -4,6 +4,7 @@ import { Client } from "pg";
 import { assertConnectedToTestDatabase, databaseIdentity } from "../prisma/db-target-guard.ts";
 import { UTC_POSTGRES_OPTIONS, withUtcDatabaseUrl } from "../prisma/postgres-time-zone.ts";
 import { READINESS_SQL } from "../src/lib/readiness-sql.ts";
+import { isDnsHostname } from "./hosted-targets.ts";
 
 import {
   appRoutines,
@@ -20,7 +21,6 @@ import {
 } from "./app-db-role.ts";
 const owner = "devws_webhook_owner";
 const receiver = "devws_webhook_receiver";
-const developmentHost = "ep-holy-grass-bhq8xvrq.c-10.eu-central-1.aws.neon.tech";
 const routine = "devws_webhook.github_webhook_ingest(uuid,text,text,text,text,bigint,timestamptz)";
 const ownerGrants: Grant[] = [
   { table: "Workspace", privilege: "SELECT", columns: ["ownerId", "id", "type"] },
@@ -302,12 +302,20 @@ export function parseCatalogEvidence(
   return { pid, queryStartedAt };
 }
 
-export function assertCatalogTarget(raw: string) {
+export function assertCatalogTarget(raw: string, expectedHost: string | undefined) {
+  if (!expectedHost)
+    throw new RoleError("WEBHOOK_DEVELOPMENT_DB_HOST is required for catalog evidence");
+  if (
+    !isDnsHostname(expectedHost) ||
+    expectedHost.split(".")[0]!.toLowerCase().endsWith("-pooler")
+  ) {
+    throw new RoleError("WEBHOOK_DEVELOPMENT_DB_HOST must be a direct database hostname");
+  }
   const url = URL.parse(raw);
   if (
     !url ||
     !["postgres:", "postgresql:"].includes(url.protocol) ||
-    url.hostname !== developmentHost ||
+    url.hostname.toLowerCase() !== expectedHost.toLowerCase() ||
     (url.port || "5432") !== "5432" ||
     url.username !== "neondb_owner" ||
     !url.password ||
@@ -402,6 +410,9 @@ async function main() {
   const runtimeEvidence = parseCatalogEvidence(action, mode, extra);
   const connectionString =
     mode === "--test" ? process.env.TEST_DATABASE_URL : process.env.DIRECT_URL;
+  const catalogUrl = runtimeEvidence
+    ? assertCatalogTarget(connectionString ?? "", process.env.WEBHOOK_DEVELOPMENT_DB_HOST)
+    : undefined;
   const target = databaseIdentity(connectionString ?? "");
   if (
     !target.user ||
@@ -412,14 +423,13 @@ async function main() {
     throw new RoleError("invalid_database_target");
   }
   if (mode === "--test") assertConnectedToTestDatabase(target.database);
-  const catalogUrl = runtimeEvidence ? assertCatalogTarget(connectionString ?? "") : undefined;
   // libpq startup options can select another Neon endpoint.
   if (catalogUrl && process.env.PGOPTIONS) throw new RoleError("invalid_catalog_target");
   const db = new Client({
     ...(catalogUrl
       ? {
           options: UTC_POSTGRES_OPTIONS,
-          host: developmentHost,
+          host: catalogUrl.hostname,
           port: 5432,
           user: "neondb_owner",
           database: "devws_dev",

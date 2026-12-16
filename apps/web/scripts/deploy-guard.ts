@@ -1,8 +1,7 @@
 /**
  * Deploy guard for `.github/workflows/deploy-dev.yml` (docs/deployment.md, "Deploy guard").
  *
- * The repository is private on GitHub Free. GitHub environments, deployment branch rules and
- * branch protection are not available. Thus the deploy workflow checks these rules itself:
+ * The deploy workflow checks these rules before deployment.
  *
  *   (a) The run was dispatched on the branch `refs/heads/main` (not another branch, not a tag).
  *   (b) The commit to deploy is the current tip of `main` (checked again before the migration

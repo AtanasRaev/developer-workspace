@@ -8,10 +8,10 @@ import {
   stageWebhookSigningSecret,
 } from "../../scripts/webhook-signing-secret-operator.ts";
 
-const projectId = "prj_PFye0ouMFGqxmAXt92xNMMLiztcF";
-const teamId = "team_5wbl3L8VpvgQMWGvKs3MLN33";
+const projectId = "prj_SyntheticReceiver";
+const teamId = "team_SyntheticReceiver";
 const name = "devws-webhook-development";
-const domain = name + ".vercel.app";
+const domain = "receiver.example.invalid";
 const key = "GITHUB_WEBHOOK_SECRET";
 const token = "synthetic-token-for-webhook-test";
 const project = {
@@ -87,7 +87,10 @@ function fixture() {
     signal: controller.signal,
   };
   const run = () =>
-    stageWebhookSigningSecret(receiverSigningSecretVercelApi(token, send), terminal);
+    stageWebhookSigningSecret(
+      receiverSigningSecretVercelApi({ projectId, teamId, hostname: domain, token }, send),
+      terminal,
+    );
   return { state, writes, terminal, events, run, controller };
 }
 

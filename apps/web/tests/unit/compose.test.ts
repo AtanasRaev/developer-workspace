@@ -101,6 +101,7 @@ describe("self-hosting with Compose", () => {
       "${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET in .env}",
     );
     expect(web.environment?.AUTH_TRUSTED_PROXY).toBe("none");
+    expect(web.environment?.TRUSTED_PROXY_HOPS).toBe("${TRUSTED_PROXY_HOPS-0}");
     for (const key of ["GITHUB_PILOT_PRIVATE_KEY", "RESEND_API_KEY"]) {
       expect(web.environment?.[key]).toBe(`${"${"}${key}:-}`);
     }

@@ -89,7 +89,8 @@ To keep the browsers in a different directory, set `PLAYWRIGHT_BROWSERS_PATH` fo
 | `BETTER_AUTH_SECRET`      | A synthetic value. It is not a secret.                              |
 | `BETTER_AUTH_URL`         | `http://localhost:3100`                                             |
 | `SIGNUP_ALLOWED_EMAILS`   | The three E2E emails (`e2e-*@example.com` in `env.ts`)              |
-| `AUTH_TRUSTED_PROXY`      | `none` (all clients share one rate-limit counter for each path)     |
+| `AUTH_TRUSTED_PROXY`      | `none` (credential limits use the path and normalized email)        |
+| `TRUSTED_PROXY_HOPS`      | `0`                                                                 |
 | `NEXT_TELEMETRY_DISABLED` | `1`                                                                 |
 | `__NEXT_PROCESSED_ENV`    | `true`. Next.js then does not load `apps/web/.env` into the server. |
 
@@ -277,7 +278,7 @@ The plan made this check manual. `integration/api-logging.test.ts` ("one request
 
 ## Tests in CI (Implemented, v0.0.7)
 
-The CI job `Verify` (`.github/workflows/ci.yml`) runs all tests for each push and each pull request. The owner checks `Verify` by hand before a merge (no branch protection on GitHub Free for private repositories). Refer to [docs/deployment.md](deployment.md), "CI workflow".
+The CI job `Verify` (`.github/workflows/ci.yml`) runs all tests for each push and each pull request. The owner checks `Verify` by hand before a merge. Refer to [docs/deployment.md](deployment.md), "CI workflow".
 
 - The database is a PostgreSQL 17 service container (`public.ecr.aws/docker/library/postgres:17.11-alpine` with a digest). It is new and empty for each run.
 - `TEST_DATABASE_URL` is `postgresql://devws_test_owner:ci-only-password-not-a-secret@localhost:5432/devws_test`. The user name, the password and the database exist only in the container. The test database guard accepts the URL (host, user, name with `_test`). `DATABASE_URL` and `DIRECT_URL` are not set in CI.

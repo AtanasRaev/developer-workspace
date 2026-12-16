@@ -16,7 +16,7 @@ Goal: the architecture, the development environment, the tests and the deploymen
 | v0.0.6    | Unit, integration and E2E tests, fresh-migration test, security fixes                                    | Implemented                                                                                                                                                                 |
 | v0.0.7    | CI, manual deployment of the development environment with a deploy guard, migration check, documentation | Implemented. The development environment is active. The hosted trusted-proxy check passed for the deployment tested on 2026-12-02. See [docs/deployment.md](deployment.md). |
 
-Completion criterion: the application is deployed to a development environment, users can authenticate, migrations work, the automated tests run and workspaces are isolated. The definition of done has 12 items. Items 8 to 10 need the external setup. For the owner decision (private repository on GitHub Free), items 8 to 10 are changed: CI green on `main` with a procedural review before merge (no branch protection), a manual deployment behind Vercel Deployment Protection, and two quick manual deploy runs where the second waits. Refer to [docs/deployment.md](deployment.md), "Definition of done, items 8 to 10".
+Completion criterion: the application is deployed to a development environment, users can authenticate, migrations work, the automated tests run and workspaces are isolated. The definition of done has 12 items. Items 8 to 10 need the external setup. Items 8 to 10 require a green CI result on `main`, the review procedure, and a manual deployment behind Vercel Deployment Protection. Start two manual deploy runs in quick succession. Check that the second run waits for the first. Refer to [docs/deployment.md](deployment.md), "Definition of done, items 8 to 10".
 
 ## v0.1 — Personal workspace (Implemented and owner-accepted, release pending)
 
@@ -177,11 +177,15 @@ Compose builds and starts the web app and PostgreSQL. A separate service applies
 
 The Compose web app uses `devws_app_runtime`. The migration service uses a separate database owner login. See [Self-hosting with Docker Compose](self-hosting.md).
 
+### Reverse proxy for self-hosting (Implemented, v0.8 slice 3)
+
+Compose supports a fixed trusted proxy path for authentication rate limits and session IPs. The default hop count is zero. The public HTTPS origin sets the cookie flags and the early sign-in redirect. See the [Caddy and nginx configurations](self-hosting.md#reverse-proxy-implemented-v08).
+
 ### Remaining work (Planned, v0.8)
 
 The owner will set up separate runtime and migration logins for hosted production and verify the serving app's database role.
 
-Public registration after email verification and password recovery. A production environment and database. Security hardening. `trustedProxies` for self-hosting. Onboarding, accessibility, performance, backups and data export.
+Public registration after email verification and password recovery. A production environment and database. Security hardening. Onboarding, accessibility, performance, backups and data export.
 
 Completion criterion: a developer who does not know the project can install or register, connect a project and start work without help.
 

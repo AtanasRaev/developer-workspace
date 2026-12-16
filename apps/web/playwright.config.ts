@@ -14,8 +14,7 @@ process.env[SERVER_LOG_KEY] ??= join(mkdtempSync(join(tmpdir(), "devws-e2e-")), 
  * E2E tests (docs/testing.md). The server is a production build (`next build`, `next start`)
  * against the test database, with synthetic secrets and a synthetic signup allowlist.
  *
- * One worker, no parallel tests: the auth rate limits use one shared counter for each path, and
- * the tests share the test database. Do not run the E2E tests and the integration tests at the
+ * One worker, no parallel tests: the tests share the test database. Do not run the E2E tests and the integration tests at the
  * same time.
  */
 export default defineConfig({

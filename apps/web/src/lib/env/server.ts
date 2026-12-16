@@ -47,8 +47,7 @@ const httpOrigin = z
 
 /**
  * The proxy in front of the app that sets the client IP header for the rate limits.
- * - `none` (default): no proxy is trusted. No client IP header is used, and all clients share
- *   one rate-limit counter per path.
+ * - `none` (default): use the self-hosted hop count, which defaults to zero.
  * - `vercel`: the Vercel edge network. The app uses the `x-forwarded-for` header that Vercel sets.
  *   Set this value only on Vercel. On other hosts a client can send any value in this header.
  */
@@ -62,11 +61,21 @@ const trustedProxy = z
   .optional()
   .transform((value): TrustedProxy => (value === undefined || value === "" ? "none" : value));
 
+const trustedProxyHops = z
+  .string()
+  .default("0")
+  .refine((value) => {
+    const hops = Number(value);
+    return Number.isSafeInteger(hops) && hops >= 0 && String(hops) === value;
+  }, "must be a non-negative safe integer in decimal notation")
+  .transform(Number);
+
 const authEnvSchema = z.object({
   BETTER_AUTH_SECRET: z.string().min(32, "must be at least 32 characters"),
   BETTER_AUTH_URL: httpOrigin,
   SIGNUP_ALLOWED_EMAILS: z.string().optional(),
   AUTH_TRUSTED_PROXY: trustedProxy,
+  TRUSTED_PROXY_HOPS: trustedProxyHops,
 });
 
 export type AuthEnv = z.infer<typeof authEnvSchema>;
@@ -103,11 +112,16 @@ const authBypassSchema = z.object({
 
 const authEnvSourceSchema = authEnvSchema
   .extend(authBypassSchema.shape)
+  .refine((env) => env.AUTH_TRUSTED_PROXY !== "vercel" || env.TRUSTED_PROXY_HOPS === 0, {
+    path: ["TRUSTED_PROXY_HOPS"],
+    message: "must be 0 when AUTH_TRUSTED_PROXY is vercel",
+  })
   .transform((env): AuthEnv => ({
     BETTER_AUTH_SECRET: env.BETTER_AUTH_SECRET,
     BETTER_AUTH_URL: env.BETTER_AUTH_URL,
     SIGNUP_ALLOWED_EMAILS: env.SIGNUP_ALLOWED_EMAILS,
     AUTH_TRUSTED_PROXY: env.AUTH_TRUSTED_PROXY,
+    TRUSTED_PROXY_HOPS: env.TRUSTED_PROXY_HOPS,
   }));
 
 export class EnvValidationError extends Error {

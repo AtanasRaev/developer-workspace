@@ -1,9 +1,14 @@
 import { NextRequest } from "next/server";
 import { getRedirectUrl, unstable_doesMiddlewareMatch } from "next/experimental/testing/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { config, isAppPath, proxy } from "@/proxy";
 
 const BASE = "http://localhost:3000";
+const PUBLIC_ORIGIN = "https://workspace.example.invalid";
+
+vi.mock("@/lib/env/server", () => ({
+  getAuthEnv: () => ({ BETTER_AUTH_URL: PUBLIC_ORIGIN }),
+}));
 
 function request(path: string, cookie?: string): NextRequest {
   const headers = new Headers();
@@ -19,7 +24,21 @@ describe("proxy: optimistic session check", () => {
   it.each(["/app", "/app/", "/app/settings"])("redirects %s without a session cookie", (path) => {
     const response = proxy(request(path));
     expect(response.status).toBe(307);
-    expect(getRedirectUrl(response)).toBe(`${BASE}/sign-in`);
+    expect(getRedirectUrl(response)).toBe(`${PUBLIC_ORIGIN}/sign-in`);
+  });
+
+  it("uses the configured origin regardless of the incoming host and protocol", () => {
+    const response = proxy(
+      new NextRequest(`${BASE}/app`, {
+        headers: {
+          host: "other.example.invalid",
+          "x-forwarded-host": "other.example.invalid",
+          "x-forwarded-proto": "http",
+          forwarded: "host=other.example.invalid;proto=http",
+        },
+      }),
+    );
+    expect(getRedirectUrl(response)).toBe(`${PUBLIC_ORIGIN}/sign-in`);
   });
 
   it.each([
@@ -34,7 +53,7 @@ describe("proxy: optimistic session check", () => {
 
   it("does not accept another cookie as a session", () => {
     const response = proxy(request("/app", "better-auth.session_data=abc"));
-    expect(getRedirectUrl(response)).toBe(`${BASE}/sign-in`);
+    expect(getRedirectUrl(response)).toBe(`${PUBLIC_ORIGIN}/sign-in`);
   });
 
   it.each(["/sign-in", "/sign-up", "/"])(

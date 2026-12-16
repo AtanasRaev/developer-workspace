@@ -73,7 +73,7 @@ describe("all workflows", () => {
   });
 });
 
-describe("deploy-dev.yml (GitHub Free, private repository: no environments)", () => {
+describe("deploy-dev.yml", () => {
   const deploy = readFileSync(join(WORKFLOWS, "deploy-dev.yml"), "utf8");
   /** The YAML without comment lines. */
   const code = deploy

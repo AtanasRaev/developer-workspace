@@ -79,12 +79,12 @@ These rules apply to all agents that change this repository. Read them before yo
 - Do not add secrets to `ci.yml`. CI uses only synthetic test values.
 - Migrations must follow expand-and-contract. Do not add `-- expand-contract-approved` to a migration without approval. Do not change a migration that is in `main`.
 - Do not deploy, and do not change Vercel, Neon or GitHub settings, without approval. The deployment is manual (`workflow_dispatch` on `main`). Keep the ref check, the deploy guard and the tip checks in `deploy-dev.yml`.
-- Do not add `environment:`, `workflow_run` or new secrets to the workflows without approval. The repository is private on GitHub Free: repository secrets are available to runs on each branch.
+- Do not add `environment:`, `workflow_run` or new secrets to the workflows without approval. Repository secrets are available to runs on each branch.
 
 ## Work process
 
 - Each milestone uses its own branch (`v0.0.N-<name>`) and one reviewed commit or pull request.
-- GitHub Free has no branch protection for this private repository. Thus review before merge is a procedure (refer to "Review before merge" in `docs/deployment.md`):
+- Follow the review procedure in "Review before merge" in `docs/deployment.md`:
   - Do the work on the milestone branch. Do not commit to `main`.
   - An independent review of the branch happens before the owner merges.
   - CI `Verify` must be green for the branch head commit. The owner checks this by hand in the Actions tab.
