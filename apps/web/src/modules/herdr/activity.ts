@@ -256,7 +256,10 @@ async function listHerdrAttention(
   let newerAlertCursor = null;
   if (paging && (!paging.newer || hasMore)) {
     if (page[0]) {
-      newerAlertCursor = cursorFor(page[0]).join("~");
+      const newerCursor = cursorFor(page[0]);
+      if (paging.newer || (await readAlerts(true, 1, newerCursor)).length > 0) {
+        newerAlertCursor = newerCursor.join("~");
+      }
     } else {
       const [, , time, sequence, position] = paging.cursor;
       // Start after the preceding position so the return page includes a live boundary alert.

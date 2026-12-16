@@ -2,7 +2,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import type { ProjectItem, TaskItem } from "@devws/contracts";
 import type { APIRequest, Page } from "@playwright/test";
-import { herdrBaseline, herdrObservation, herdrSignal } from "../fixtures/herdr-monitoring";
+import {
+  herdrBaseline,
+  herdrObservation,
+  herdrObservationBatch,
+  herdrSignal,
+} from "../fixtures/herdr-monitoring";
 import { E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
 import { SERVER_LOG_KEY } from "./support/start-server";
@@ -436,14 +441,15 @@ test("finds one target when a displayed reference is copied and pasted", async (
   }
 });
 
-for (const [count, owner] of [
-  [21, E2E_USERS.herdrAlertsOnePage],
-  [41, E2E_USERS.herdrAlertsTwoPages],
+for (const [count, owner, clearNewer] of [
+  [21, E2E_USERS.herdrAlertsOnePage, false],
+  [41, E2E_USERS.herdrAlertsTwoPages, false],
+  [41, E2E_USERS.herdrAlertsNewerClear, true],
 ] as const) {
-  test(`returns to the correct page after the oldest of ${count} alerts clears`, async ({
-    page,
-    playwright,
-  }) => {
+  const title = clearNewer
+    ? "review 240 hides Newer alerts after all 20 newer alerts clear"
+    : `returns to the correct page after the oldest of ${count} alerts clears`;
+  test(title, async ({ page, playwright }) => {
     await signUp(page, owner);
     const path = (await page.getByRole("link", { name: "Herdr monitoring" }).getAttribute("href"))!;
     const origin = new URL(page.url()).origin;
@@ -469,22 +475,35 @@ for (const [count, owner] of [
       }
       await send(base);
       await send(herdrSignal(base, 1));
-      const blocked = herdrSignal(base, 2);
-      await send({
-        ...blocked,
-        kind: "observations",
-        observations: base.observations.map((observation) => ({
-          ...observation,
-          status: "blocked",
-          observedAt: blocked.sentAt,
-          observationId: randomUUID(),
-        })),
-      });
+      await send(herdrObservationBatch(base, base.observations, 2, "blocked"));
 
       await page.goto(path);
       const alerts = page.getByRole("list", { name: "Herdr notifications" }).getByRole("listitem");
       const older = page.getByRole("link", { name: "Older alerts" });
       const newer = page.getByRole("link", { name: "Newer alerts" });
+      if (clearNewer) {
+        const notice = page.getByText("More attention alerts are available.");
+        const alertLabels = alerts.locator("p");
+        const labels = (agents: string[]) =>
+          agents.reverse().map((id) => `codex ${id.slice(0, 8)} · Observed Blocked`);
+        await expect(alertLabels).toHaveText(labels(ids.slice(21)));
+        const savedOlder = (await older.getAttribute("href"))!;
+
+        await send(herdrObservationBatch(base, base.observations.slice(21), 3, "idle"));
+        await expect(older).toHaveAttribute("href", savedOlder);
+        await older.press("Enter");
+        await expect(alertLabels).toHaveText(labels(ids.slice(1, 21)));
+        await expect(notice).toBeVisible();
+        await expect(older).toBeVisible();
+        await expect(newer).toHaveCount(0);
+        await expectNoHorizontalScroll(page);
+
+        await older.press("Enter");
+        await expect(alertLabels).toHaveText(labels(ids.slice(0, 1)));
+        await expect(older).toHaveCount(0);
+        await expect(newer).toBeVisible();
+        return;
+      }
       await older.press("Enter");
       if (count === 21) {
         await expect(alerts).toHaveCount(1);
