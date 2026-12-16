@@ -77,6 +77,7 @@ it("uses receipt freshness and stream sequence, and shows bounded observations a
     coverage: "awaitingBaseline",
     readings: [],
     history: [],
+    historyTruncated: false,
   });
 
   const base = herdrBaseline();
@@ -144,6 +145,7 @@ it("uses receipt freshness and stream sequence, and shows bounded observations a
   const bounded = (await snapshot()).data.devices[0]!;
   expect(bounded.readings).toHaveLength(60);
   expect(bounded.history).toHaveLength(50);
+  expect(bounded.historyTruncated).toBe(true);
 });
 
 it("places the reconnect gap after all observations in the new baseline", async () => {

@@ -2,7 +2,7 @@ import { isAbsolute } from "node:path";
 import { addAbortSignal, type Readable, type Writable } from "node:stream";
 import { HerdrId } from "@devws/contracts/herdr-values";
 import { createHerdrCredentialStore } from "./credential-store.ts";
-import { CliError } from "./error.ts";
+import { CliError, ProtocolOutputAbandonedError } from "./error.ts";
 import { HerdrConnector } from "./herdr-connector.ts";
 import { checkHerdrCredential } from "./herdr-delivery.ts";
 import { readHerdrHooks } from "./herdr-hooks.ts";
@@ -72,7 +72,10 @@ async function withProtocolOutput(
   try {
     await run(write, failed.signal);
   } catch (error) {
-    if (!failed.signal.aborted) throw error;
+    if (!failed.signal.aborted) {
+      if (outputAbandoned) throw new ProtocolOutputAbandonedError(undefined, { cause: error });
+      throw error;
+    }
   } finally {
     if (failed.signal.aborted) stderr.write("The local Herdr output ended.\n");
   }

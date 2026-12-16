@@ -1287,6 +1287,66 @@ test("a hint rejected during cooldown keeps the remaining inventory wait", { ski
   inventory(await call(fake, 6, "agent.list"), [approved]);
 });
 
+test("a stalled hook heartbeat leaves the inventory due at 30 seconds", { skip }, async (t) => {
+  const fake = await fakeHerdr(t);
+  const directory = dirname(fake.endpoint);
+  const clock = manualClock();
+  const deviceId = randomUUID();
+  const submissions: HerdrSubmissionInput[] = [];
+  let heartbeatClosed = false;
+  const { cert, origin } = await syntheticHttps(t, directory, async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req as AsyncIterable<Buffer>) chunks.push(chunk);
+    const submission = HerdrSubmissionInput.parse(JSON.parse(Buffer.concat(chunks).toString()));
+    submissions.push(submission);
+    if (submission.kind === "heartbeat" && submission.sequence === 2) {
+      res.once("close", () => {
+        heartbeatClosed = true;
+      });
+    } else res.writeHead(204).end();
+  });
+  const authority = getCACertificates("default");
+  setDefaultCACertificates([...authority, await readFile(cert, "utf8")]);
+  t.after(() => setDefaultCACertificates(authority));
+
+  const connector = new HerdrConnector(join(directory, "state"), {
+    clock,
+    shareHooks: true,
+    destination: { server: origin, deviceId, credential: `herdr1.${deviceId}.${"A".repeat(43)}` },
+  });
+  t.after(() => connector.close());
+  connector.approve({ endpoint: fake.endpoint, scope: [approved.workspace_id] });
+  await connector.start();
+  await baseline(fake, 0, [approved]);
+  await until(() => clock.waits().includes(30_000));
+  const first = submissions[0]!;
+  assert.equal(first.kind, "baseline");
+  assert.equal(first.observations[0]!.status, "working");
+  assert.equal(submissions[1]?.kind, "heartbeat");
+
+  clock.advance(29_000);
+  const hint = connector.observeHook({
+    kind: "agent_observed",
+    agentSessionId: first.observations[0]!.agentSessionId,
+    status: "blocked",
+  });
+  await until(() => submissions[2]?.kind === "heartbeat");
+  assert.equal(fake.calls.length, 5);
+  clock.advance(1_000);
+  inventory(await call(fake, 5, "agent.list"), [{ ...approved, agent_status: "blocked" }]);
+  assert.equal(await hint, "unavailable");
+  await until(() => heartbeatClosed && submissions[4]?.kind === "heartbeat");
+
+  const recovery = submissions[3]!;
+  assert.equal(recovery.kind, "baseline");
+  assert.equal(recovery.sequence, 0);
+  assert.notEqual(recovery.streamId, first.streamId);
+  assert.equal(recovery.gapBeforeBaseline, true);
+  assert.equal(recovery.observations[0]!.status, "blocked");
+  assert.equal(submissions[4]!.streamId, recovery.streamId);
+  assert.equal(submissions[4]!.sequence, 1);
+});
+
 for (const cause of [
   "read gap",
   "status stream loss",
@@ -1720,78 +1780,90 @@ for (const end of ["stop", "error"] as const) {
   );
 }
 
-test(
-  "the hook CLI exits after stop with a stalled stdout pipe",
-  { skip, timeout: 8_000 },
-  async (t) => {
-    const fake = await fakeHerdr(t);
-    const directory = dirname(fake.endpoint);
-    const deviceId = randomUUID();
-    let heartbeats = 0;
-    const { cert, origin } = await syntheticHttps(t, directory, (req, res) => {
-      req.setEncoding("utf8");
-      let body = "";
-      req.on("data", (chunk: string) => {
-        body += chunk;
+for (const end of ["stop", "collection error"] as const) {
+  test(
+    `the hook CLI exits after ${end} with a stalled stdout pipe`,
+    { skip, timeout: 8_000 },
+    async (t) => {
+      const fake = await fakeHerdr(t);
+      const directory = dirname(fake.endpoint);
+      const deviceId = randomUUID();
+      let heartbeats = 0;
+      const { cert, origin } = await syntheticHttps(t, directory, (req, res) => {
+        req.setEncoding("utf8");
+        let body = "";
+        req.on("data", (chunk: string) => {
+          body += chunk;
+        });
+        req.on("end", () => {
+          if (HerdrSubmissionInput.parse(JSON.parse(body)).kind === "heartbeat") heartbeats++;
+          res.writeHead(204).end();
+        });
       });
-      req.on("end", () => {
-        if (HerdrSubmissionInput.parse(JSON.parse(body)).kind === "heartbeat") heartbeats++;
-        res.writeHead(204).end();
-      });
-    });
-    const child = fork(
-      fileURLToPath(new URL("./workspace.ts", import.meta.url)),
-      [
-        "herdr",
-        "run",
-        "--server",
-        origin,
-        "--device",
-        deviceId,
-        "--state",
-        join(directory, "child-state"),
-        "--endpoint",
-        fake.endpoint,
-        "--scope",
-        approved.workspace_id,
-        "--hooks",
-      ],
-      {
-        execArgv: [
-          "--import",
-          fileURLToPath(new URL("./fixtures/herdr-keyring-preload.ts", import.meta.url)),
+      const child = fork(
+        fileURLToPath(new URL("./workspace.ts", import.meta.url)),
+        [
+          "herdr",
+          "run",
+          "--server",
+          origin,
+          "--device",
+          deviceId,
+          "--state",
+          join(directory, "child-state"),
+          "--endpoint",
+          fake.endpoint,
+          "--scope",
+          approved.workspace_id,
+          "--hooks",
         ],
-        stdio: ["pipe", "pipe", "pipe", "ipc"],
-        env: {
-          ...process.env,
-          NODE_EXTRA_CA_CERTS: cert,
-          DBUS_SESSION_BUS_ADDRESS: "unix:path=/synthetic-herdr-test",
-          HERDR_TEST_CREDENTIAL: `herdr1.${deviceId}.${"A".repeat(43)}`,
+        {
+          execArgv: [
+            "--import",
+            fileURLToPath(new URL("./fixtures/herdr-keyring-preload.ts", import.meta.url)),
+          ],
+          stdio: ["pipe", "pipe", "pipe", "ipc"],
+          env: {
+            ...process.env,
+            NODE_EXTRA_CA_CERTS: cert,
+            DBUS_SESSION_BUS_ADDRESS: "unix:path=/synthetic-herdr-test",
+            HERDR_TEST_CREDENTIAL: `herdr1.${deviceId}.${"A".repeat(43)}`,
+          },
         },
-      },
-    );
-    t.after(() => {
-      child.kill("SIGKILL");
-      child.stdout?.destroy();
-    });
-    let notices = "";
-    child.stderr!.setEncoding("utf8").on("data", (chunk: string) => {
-      notices += chunk;
-    });
-    child.stdin!.on("error", () => {});
+      );
+      t.after(() => {
+        child.kill("SIGKILL");
+        child.stdout?.destroy();
+      });
+      let notices = "";
+      child.stderr!.setEncoding("utf8").on("data", (chunk: string) => {
+        notices += chunk;
+      });
+      child.stdin!.on("error", () => {});
 
-    await baseline(fake);
-    await until(() => heartbeats === 1);
-    const stalled = once(child, "message", { signal: AbortSignal.timeout(2_000) });
-    child.stdin!.write("\n".repeat(10_000));
-    assert.equal((await stalled)[0], "stdout stalled");
-    const exited = once(child, "exit", { signal: AbortSignal.timeout(2_000) });
-    child.kill("SIGINT");
-    assert.deepEqual(await exited, [0, null]);
-    await until(() => notices === "Herdr collection stopped.\n");
-    lockHerdrEndpoint(fake.endpoint)();
-  },
-);
+      const { status } = await baseline(fake);
+      await until(() => heartbeats === 1);
+      const stalled = once(child, "message", { signal: AbortSignal.timeout(2_000) });
+      child.stdin!.write("\n".repeat(10_000));
+      assert.equal((await stalled)[0], "stdout stalled");
+      const exited = once(child, "exit", { signal: AbortSignal.timeout(2_000) });
+      if (end === "stop") child.kill("SIGINT");
+      else {
+        update(status);
+        reply(await call(fake, 5, "agent.list"), { type: "invalid" });
+      }
+      assert.deepEqual(await exited, [end === "stop" ? 0 : 1, null]);
+      await until(
+        () =>
+          notices ===
+          (end === "stop"
+            ? "Herdr collection stopped.\n"
+            : "Herdr collection ended with an error.\n"),
+      );
+      lockHerdrEndpoint(fake.endpoint)();
+    },
+  );
+}
 
 test(
   "HTTPS intake rejects close, timeout and local abort without a response",

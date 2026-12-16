@@ -77,10 +77,13 @@ function deviceDetails(
   return {
     ...deviceStatus(device),
     readings: bounded(device.readings, reading, device.readingsTruncated),
-    history: bounded(device.history, (entry) =>
-      entry.kind === "observation"
-        ? { kind: entry.kind, streamId: entry.streamId, ...reading(entry) }
-        : { kind: entry.kind, streamId: entry.streamId, receivedAt: entry.receivedAt },
+    history: bounded(
+      device.history,
+      (entry) =>
+        entry.kind === "observation"
+          ? { kind: entry.kind, streamId: entry.streamId, ...reading(entry) }
+          : { kind: entry.kind, streamId: entry.streamId, receivedAt: entry.receivedAt },
+      device.historyTruncated,
     ),
     activity: {
       windowStart: device.activity.windowStart,

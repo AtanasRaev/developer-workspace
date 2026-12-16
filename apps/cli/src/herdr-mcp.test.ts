@@ -165,6 +165,7 @@ test("MCP bounds and projects real stdout frames and preserves freshness and obs
     readings: Array(61).fill(reading),
     readingsTruncated: false,
     history: Array(50).fill({ kind: "observation", streamId, ...reading }),
+    historyTruncated: true,
     activity: {
       windowStart: checkedAt,
       limited: false,
@@ -229,6 +230,7 @@ test("MCP bounds and projects real stdout frames and preserves freshness and obs
     assert.equal(section.truncated, true);
   }
   assert.equal(detail.history.items.length, 50);
+  assert.equal(detail.history.truncated, true);
   assert.equal(detail.activity.byProject.truncated, true);
   assert.ok(
     detail.associations.items.every(
@@ -277,6 +279,7 @@ test(
           readings: items,
           readingsTruncated: false,
           history: [],
+          historyTruncated: false,
           attention: [],
           attentionTruncated: false,
           newerAlertCursor: null,
@@ -438,6 +441,7 @@ test("MCP rejects malformed UTF-8 in a permitted detail field", async (t) => {
         readings: [],
         readingsTruncated: false,
         history: [],
+        historyTruncated: false,
         attention: [],
         attentionTruncated: false,
         newerAlertCursor: null,

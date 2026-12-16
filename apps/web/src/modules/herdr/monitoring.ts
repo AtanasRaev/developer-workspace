@@ -74,6 +74,7 @@ async function listDevices(
   const { olderAlerts, newerAlerts, deviceLimit } = query;
   const cursor = olderAlerts ?? newerAlerts;
   const truncated = deviceLimit !== undefined && devices.length > deviceLimit;
+  const historyFetchLimit = historyLimit + 1;
 
   const items = await Promise.all(
     devices.slice(0, deviceLimit).map(async (device): Promise<Device> => {
@@ -104,7 +105,7 @@ async function listDevices(
         WHERE b."workspaceId" = ${workspaceId}::uuid AND b."deviceId" = ${device.id}::uuid
             AND b.kind = 'baseline'
         ORDER BY b."sentAt" DESC
-        LIMIT ${historyLimit}
+        LIMIT ${historyFetchLimit}
       ), activity AS (
         SELECT s.kind, s."streamId", s.sequence, s."receivedAt", s.observations,
             s."gapBeforeBaseline", b."sentAt" AS "baselineAt"
@@ -115,10 +116,10 @@ async function listDevices(
           WHERE s."workspaceId" = ${workspaceId}::uuid AND s."deviceId" = ${device.id}::uuid
               AND s."streamId" = b."streamId" AND s.kind <> 'heartbeat'
           ORDER BY s.sequence DESC
-          LIMIT ${historyLimit}
+          LIMIT ${historyFetchLimit}
         ) s
         ORDER BY b."sentAt" DESC, s.sequence DESC
-        LIMIT ${historyLimit}
+        LIMIT ${historyFetchLimit}
       )
       SELECT a.kind, a."streamId", a."receivedAt", a.observations,
         a."gapBeforeBaseline" OR (a.kind = 'baseline' AND EXISTS (
@@ -137,7 +138,7 @@ async function listDevices(
           history.push({ kind: "observation", streamId: row.streamId, ...observation });
         }
         if (row.kind === "gap" || row.gapBeforeBaseline) history.push({ kind: "gap", ...marker });
-        if (history.length >= historyLimit) break;
+        if (history.length > historyLimit) break;
       }
       const recent = await listRecentHerdrActivity(
         db,
@@ -156,6 +157,7 @@ async function listDevices(
         readings: readings(current.slice(0, agentLimit).map(({ value }) => value)),
         readingsTruncated: current.length > agentLimit,
         history: history.slice(0, historyLimit),
+        historyTruncated: history.length > historyLimit,
       };
     }),
   );

@@ -276,7 +276,8 @@ export class HerdrConnector {
     let retryMs = 250;
     let upload: AbortController | undefined;
     let deliveryBoundary = false;
-    let pendingHook: { run: () => Promise<boolean>; cancel: () => void } | undefined;
+    let pendingHook:
+      { run: (nextInventoryAt: number) => Promise<boolean>; cancel: () => void } | undefined;
     const hookPermitted = () =>
       !signal.aborted &&
       permitted() &&
@@ -305,11 +306,12 @@ export class HerdrConnector {
         const cancel = () => finish(this.#controller?.signal.aborted ? "off" : "unavailable");
         pendingHook = {
           cancel,
-          run: async () => {
+          run: async (nextInventoryAt) => {
             try {
+              const authorizationDeadline = Math.min(deadline, nextInventoryAt);
               const stillCurrent = () =>
                 !request.signal.aborted &&
-                this.#clock.now() < deadline &&
+                this.#clock.now() < authorizationDeadline &&
                 hookPermitted() &&
                 occupants.get(paneId)?.sessionId === agentSessionId;
               if (!stillCurrent()) return false;
@@ -317,6 +319,12 @@ export class HerdrConnector {
               if (current.status === status || current.hints.has(status)) {
                 finish("duplicate");
                 return false;
+              }
+              if (authorizationDeadline < deadline) {
+                void this.#wait(authorizationDeadline - this.#clock.now(), request.signal).then(
+                  cancel,
+                  cancel,
+                );
               }
               if ((await delivery.authorizeHint(request.signal, stillCurrent)) && stillCurrent()) {
                 current.hints.add(status);
@@ -471,7 +479,7 @@ export class HerdrConnector {
       ) {
         if (pendingHook) {
           // Only a reconciled inventory can confirm a state and add an observation.
-          if (await pendingHook.run()) break;
+          if (await pendingHook.run(nextInventoryAt)) break;
           continue;
         }
         wake = new AbortController();

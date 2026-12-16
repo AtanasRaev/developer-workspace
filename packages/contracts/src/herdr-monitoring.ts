@@ -156,6 +156,7 @@ const Device = DeviceSummary.extend({
     ]),
     herdrMonitoringHistoryLimit,
   ),
+  historyTruncated: z.boolean(),
 });
 
 export const HerdrMonitoring = z.strictObject({
