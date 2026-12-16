@@ -30,6 +30,10 @@ export const E2E_USERS = {
     email: "e2e-herdr-alerts-two-pages@example.com",
     name: "E2E Herdr Alerts",
   },
+  herdrAlertsNewerClear: {
+    email: "e2e-herdr-alerts-newer-clear@example.com",
+    name: "E2E Herdr Alerts",
+  },
   herdrRefresh: { email: "e2e-herdr-refresh@example.com", name: "E2E Herdr Refresh" },
   herdrLinkRefresh: { email: "e2e-herdr-link-refresh@example.com", name: "E2E Herdr Link Refresh" },
   herdrTargetSearch: {

@@ -10,7 +10,12 @@ import { receiveHerdrSubmission } from "@/modules/herdr/intake";
 import { getHerdrMonitoring } from "@/modules/herdr/monitoring";
 import { assertConnectedToTestDatabase, databaseIdentity } from "../../prisma/db-target-guard";
 import { webhookRoleOperation } from "../../scripts/webhook-db-roles";
-import { herdrBaseline, herdrObservation, herdrSignal } from "../fixtures/herdr-monitoring";
+import {
+  herdrBaseline,
+  herdrObservation,
+  herdrObservationBatch,
+  herdrSignal,
+} from "../fixtures/herdr-monitoring";
 import { resetTestDatabase } from "../setup/reset-db";
 import { createSignedInUser } from "../setup/users";
 
@@ -943,7 +948,7 @@ it.each([
   },
 );
 
-it.each([21, 41])("review 238 pages newer after the oldest of %i alerts clears", async (count) => {
+async function startReviewAlertStream(count: number) {
   const ids = Array.from({ length: count }, () => randomUUID());
   const base = herdrBaseline(ids, reviewTime(0));
   base.observations = base.observations.map((observation) => ({
@@ -953,21 +958,17 @@ it.each([21, 41])("review 238 pages newer after the oldest of %i alerts clears",
   const { submit, monitor } = await startReviewStream(base);
   await submit(timedSignal(base, 1, 1_000), reviewTime(1_000));
   await submit(
-    {
-      ...timedSignal(base, 2, 2_000),
-      kind: "observations",
-      observations: base.observations.map((observation) => ({
-        ...observation,
-        status: "blocked",
-        observedAt: reviewTime(2_000),
-        observationId: randomUUID(),
-      })),
-    },
+    herdrObservationBatch(base, base.observations, 2, "blocked", reviewTime(2_000)),
     reviewTime(2_000),
   );
   function pageAt(ms: number, query?: { olderAlerts?: string; newerAlerts?: string }) {
     return monitor(reviewTime(ms), undefined, HerdrMonitoringQuery.parse(query ?? {}));
   }
+  return { ids, base, submit, pageAt };
+}
+
+it.each([21, 41])("review 238 pages newer after the oldest of %i alerts clears", async (count) => {
+  const { ids, base, submit, pageAt } = await startReviewAlertStream(count);
   const first = await pageAt(2_000);
   const previous =
     count === 21 ? first : await pageAt(2_000, { olderAlerts: first.olderAlertCursor! });
@@ -997,6 +998,34 @@ it.each([21, 41])("review 238 pages newer after the oldest of %i alerts clears",
       newerAlertCursor: null,
     });
   }
+});
+
+it("review 240 omits the newer cursor after all 20 newer alerts clear", async () => {
+  const { ids, base, submit, pageAt } = await startReviewAlertStream(41);
+  const first = await pageAt(2_000);
+  expect(first.attention.map(({ agentSessionId }) => agentSessionId)).toEqual(
+    ids.slice(21).reverse(),
+  );
+  expect(first.olderAlertCursor).toEqual(expect.any(String));
+
+  await submit(
+    herdrObservationBatch(base, base.observations.slice(21), 3, "idle", reviewTime(3_000)),
+    reviewTime(3_000),
+  );
+  const older = await pageAt(3_000, { olderAlerts: first.olderAlertCursor! });
+  expect(older.attention.map(({ agentSessionId }) => agentSessionId)).toEqual(
+    ids.slice(1, 21).reverse(),
+  );
+  expect(older.attentionTruncated).toBe(true);
+  expect(older.olderAlertCursor).toEqual(expect.any(String));
+  const last = await pageAt(3_000, { olderAlerts: older.olderAlertCursor! });
+  expect(last).toMatchObject({
+    attention: [{ agentSessionId: ids[0] }],
+    attentionTruncated: false,
+    olderAlertCursor: null,
+    newerAlertCursor: expect.any(String),
+  });
+  expect(older.newerAlertCursor).toBeNull();
 });
 
 it("review 236 reaches the oldest alert when a newer alert clears between pages", async () => {

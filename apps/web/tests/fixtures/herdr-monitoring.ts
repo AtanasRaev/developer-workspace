@@ -56,3 +56,23 @@ export function herdrObservation(
     observations: [{ ...source, status, observedAt, observationId: randomUUID() }],
   } as const;
 }
+
+export function herdrObservationBatch(
+  baseline: Baseline,
+  sources: Observation[],
+  sequence: number,
+  status: Observation["status"],
+  sentAt = new Date().toISOString(),
+) {
+  return {
+    ...herdrSignal(baseline, sequence),
+    kind: "observations",
+    sentAt,
+    observations: sources.map((source) => ({
+      ...source,
+      status,
+      observedAt: sentAt,
+      observationId: randomUUID(),
+    })),
+  } as const;
+}
