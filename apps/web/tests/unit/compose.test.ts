@@ -1,6 +1,8 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
 type Service = {
@@ -18,21 +20,24 @@ const compose = parse(readFileSync(resolve(root, "compose.yaml"), "utf8"), { mer
 const { services } = compose;
 const { postgres, migrate, web } = services;
 const dockerfile = readFileSync(resolve(root, "apps/web/Dockerfile"), "utf8");
-const imagePin = /^[\w./-]+:\d+\.\d+(?:\.\d+)?(?:-[\w.-]+)?@sha256:[0-9a-f]{64}$/;
+const imagePin =
+  /^public\.ecr\.aws\/docker\/library\/[\w-]+:\d+\.\d+(?:\.\d+)?(?:-[\w.-]+)?@sha256:[0-9a-f]{64}$/;
 
 describe("self-hosting with Compose", () => {
-  it("pins all external images by exact tag and digest", () => {
+  it("pins all external images from the ECR Public mirror by exact tag and digest", () => {
     const images = Object.values(services).flatMap(({ image }) => (image ? [image] : []));
     expect(images).toHaveLength(1);
     for (const image of images) expect(image).toMatch(imagePin);
 
     const stages = new Set<string>();
-    for (const [, base, name] of dockerfile.matchAll(/^FROM (\S+) AS (\S+)$/gm)) {
+    for (const [, base, name] of dockerfile.matchAll(
+      /^[ \t]*FROM[ \t]+(\S+)[ \t]+AS[ \t]+(\S+)[ \t]*$/gim,
+    )) {
       if (!stages.has(base!)) expect(base).toMatch(imagePin);
       stages.add(name!);
     }
     expect(stages).toEqual(new Set(["dependencies", "migrate", "build", "web"]));
-    expect(dockerfile.match(/^FROM\s+/gm)).toHaveLength(stages.size);
+    expect(dockerfile.match(/^[ \t]*FROM[ \t]+/gim)).toHaveLength(stages.size);
   });
 
   it("publishes only the web port on loopback", () => {
@@ -62,15 +67,20 @@ describe("self-hosting with Compose", () => {
     expect(web.depends_on?.migrate?.condition).toBe("service_completed_successfully");
 
     const [migrationBase, migrationStage] = dockerfile
-      .split(/^FROM .* AS build$/m)[0]!
-      .split(/^FROM .* AS migrate$/m);
-    expect(migrationStage?.match(/^CMD .+$/gm)).toEqual([
-      'CMD ["./node_modules/.bin/prisma", "migrate", "deploy"]',
+      .split(/^[ \t]*FROM .* AS build[ \t]*$/im)[0]!
+      .split(/^[ \t]*FROM .* AS migrate[ \t]*$/im);
+    const commands = [...(migrationStage ?? "").matchAll(/^[ \t]*CMD[ \t]+(.+)$/gim)];
+    expect(commands.map((match) => JSON.parse(match[1]!))).toEqual([
+      [
+        "sh",
+        "-c",
+        "./node_modules/.bin/prisma migrate deploy && exec node scripts/self-host-runtime-role.ts",
+      ],
     ]);
     for (const stage of [migrationBase, migrationStage]) {
-      expect(stage).not.toMatch(/^ENTRYPOINT /m);
+      expect(stage).not.toMatch(/^[ \t]*ENTRYPOINT[ \t]+/im);
     }
-    expect(dockerfile.split(/^FROM .* AS web$/m)[1]).toContain(
+    expect(dockerfile.split(/^[ \t]*FROM .* AS web[ \t]*$/im)[1]).toContain(
       'USER node\nEXPOSE 3000\nCMD ["sh", "-c", "node --conditions=react-server startup/scripts/validate-server-env.ts && exec node apps/web/server.js"]',
     );
   });
@@ -80,7 +90,13 @@ describe("self-hosting with Compose", () => {
     const url = `postgresql://devws:${password}@postgres:5432/devws`;
     expect(postgres.environment?.POSTGRES_PASSWORD).toBe(password);
     expect(migrate.environment?.DIRECT_URL).toBe(url);
-    expect(web.environment?.DATABASE_URL).toBe(url);
+    const runtimePassword = "${RUNTIME_DATABASE_PASSWORD:?Set RUNTIME_DATABASE_PASSWORD in .env}";
+    expect(migrate.environment?.RUNTIME_DATABASE_PASSWORD).toBe(runtimePassword);
+    expect(web.environment?.DATABASE_URL).toBe(
+      `postgresql://devws_app_runtime:${runtimePassword}@postgres:5432/devws`,
+    );
+    expect(JSON.stringify(web)).not.toMatch(/POSTGRES_PASSWORD|DIRECT_URL|postgresql:\/\/devws:/);
+    for (const service of [web, migrate]) expect(service).not.toHaveProperty("env_file");
     expect(web.environment?.BETTER_AUTH_SECRET).toBe(
       "${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET in .env}",
     );
@@ -89,7 +105,53 @@ describe("self-hosting with Compose", () => {
       expect(web.environment?.[key]).toBe(`${"${"}${key}:-}`);
     }
     expect(dockerfile).not.toMatch(
-      /\b(POSTGRES_PASSWORD|DATABASE_URL|DIRECT_URL|BETTER_AUTH_SECRET)\b/,
+      /\b(POSTGRES_PASSWORD|RUNTIME_DATABASE_PASSWORD|DATABASE_URL|DIRECT_URL|BETTER_AUTH_SECRET)\b/,
     );
+  });
+});
+
+describe("public assets in the web image", () => {
+  const check = dockerfile.match(/^RUN (mkdir -p apps\/web\/public[\s\S]+?)\nRUN /m)![1]!;
+  let directory: string;
+  let nested: string;
+
+  beforeEach(() => {
+    directory = mkdtempSync(join(tmpdir(), "devws-public-"));
+    nested = join(directory, "apps/web/public/one/two");
+    mkdirSync(nested, { recursive: true });
+  });
+
+  afterEach(() => {
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  function runCheck() {
+    return spawnSync("sh", ["-c", check], { cwd: directory, encoding: "utf8" });
+  }
+
+  it("accepts public assets with mixed-case extensions in nested directories", () => {
+    for (const name of ["Logo.PNG", "font.woff2", "site.webmanifest", "robots.txt"]) {
+      writeFileSync(join(nested, name), "");
+    }
+    expect(runCheck().status).toBe(0);
+  });
+
+  it.each(["backup.DUMP.GZ", "ID_RSA", "ID_ED25519", ".ENV.local", ".hidden.txt"])(
+    "rejects the nested file %s",
+    (name) => {
+      writeFileSync(join(nested, name), "");
+      const result = runCheck();
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("apps/web/public");
+    },
+  );
+
+  it("rejects links and hidden directories", () => {
+    const link = join(nested, "logo.png");
+    symlinkSync("target.png", link);
+    expect(runCheck().status).toBe(1);
+    rmSync(link);
+    mkdirSync(join(nested, ".hidden"));
+    expect(runCheck().status).toBe(1);
   });
 });

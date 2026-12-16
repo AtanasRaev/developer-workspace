@@ -399,15 +399,22 @@ The sentence "No code reads the body" in v0.0.6 was not correct. Next.js reads t
 
 The integration tests use only a separate test database and a test-only role (`devws_test_owner`). This role exists only on the Neon `test` branch. A guard stops the tests before they change data in a database that is not a test database. Refer to [docs/database.md](database.md) for the full rules.
 
+## Runtime database role with minimum permissions (Implemented for self-hosting, v0.8)
+
+Compose gives the database owner URL to the migration service. The web app receives only the runtime URL. The runtime role has no superuser access, role memberships, or ownership of database objects. It has access to the application tables and columns that its operations need. See [Self-hosting with Docker Compose](self-hosting.md).
+
+### Hosted production (Planned, v0.8)
+
+The owner will configure a restricted runtime login and a separate migration login. The owner will verify the login that the serving app uses and check representative operations with that login.
+
 ## Agent monitoring boundary (Planned, v0.7)
 
 The local connector reads only the approved Herdr methods and sends only the separately approved metadata fields. The Herdr socket stays local and can control agents if another process has access to it. The connector uses outbound HTTPS and accepts no remote instructions. The developer authorizes collection and can stop it on the device. Read the [connector threat model](v0.7-herdr.md#threat-model-planned) for the controls and their limits under a compromised Devaxis account or backend.
 
 ## Planned
 
-| Item                                           | Version |
-| ---------------------------------------------- | ------- |
-| Invitations                                    | v0.4    |
-| Email verification and password recovery       | v0.8    |
-| `trustedProxies` for self-hosting              | v0.8    |
-| Runtime database role with minimum permissions | v0.8    |
+| Item                                     | Version |
+| ---------------------------------------- | ------- |
+| Invitations                              | v0.4    |
+| Email verification and password recovery | v0.8    |
+| `trustedProxies` for self-hosting        | v0.8    |

@@ -173,9 +173,15 @@ The local MCP process reads private monitoring data through the existing monitor
 
 Compose builds and starts the web app and PostgreSQL. A separate service applies database migrations. The first user registers with an email address on the allowlist. See the [self-hosting guide](self-hosting.md).
 
+### Runtime database role with minimum permissions (Implemented for self-hosting, v0.8 slice 2)
+
+The Compose web app uses `devws_app_runtime`. The migration service uses a separate database owner login. See [Self-hosting with Docker Compose](self-hosting.md).
+
 ### Remaining work (Planned, v0.8)
 
-Public registration after email verification and password recovery. A production environment and database. Security hardening. A runtime database role with minimum permissions. `trustedProxies` for self-hosting. Onboarding, accessibility, performance, backups and data export.
+The owner will set up separate runtime and migration logins for hosted production and verify the serving app's database role.
+
+Public registration after email verification and password recovery. A production environment and database. Security hardening. `trustedProxies` for self-hosting. Onboarding, accessibility, performance, backups and data export.
 
 Completion criterion: a developer who does not know the project can install or register, connect a project and start work without help.
 

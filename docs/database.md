@@ -31,6 +31,14 @@ The pool stops the attempt to open a new connection after 5000 ms. Without this 
 
 `pg` stops the wait for the result of one query after 10000 ms (`query_timeout`). Without this limit, a database that accepts connections but does not answer keeps each caller waiting without end. The limit is longer than the readiness limit, so `/api/v1/ready` gives its own `503` first. It is a client limit only: `pg` returns an error to the caller, but the database server can continue to run the query, and the connection can stay busy until the server answers. The project does not set a server `statement_timeout`.
 
+## Application runtime grants (Implemented, v0.8)
+
+The Docker Compose migration service and the hosted development role setup use the same table and column grants for `devws_app_runtime`. The runtime uses `Account` to add and read password login records. It uses `UserPreferences` to add and read the initial preference record. These tables grant `SELECT` and `INSERT` to the runtime.
+
+The runtime has no access to Better Auth's `Verification` table. Account email verification uses `AccountEmailVerification`. The grant migration removes the unused privileges if `devws_app_runtime` exists.
+
+On each Compose startup, the migration service removes routine and sequence grants in the `public` schema from `PUBLIC` and the runtime role. It gives the runtime permission to call the two timer overlap functions. It also removes default grants on routines and sequences for objects that the migration operator creates. Direct grants to the worker and webhook roles stay in effect. Setup stops if it finds an unexpected routine, sequence, or default grant.
+
 ## Environments (Implemented, v0.0.2)
 
 | Environment                                    | Database                                       | Database name |
