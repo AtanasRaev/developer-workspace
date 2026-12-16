@@ -139,6 +139,8 @@ MCP, agent hooks, more than one agent for each session, model statistics, token 
 
 Herdr is the first optional external agent-management provider. The [v0.7 integration plan](v0.7-herdr.md) covers read-only monitoring, activity history, analytics, notifications, and links to projects, tasks, and work sessions across connected devices. Remote development and agent control are [unversioned future work](v0.7-herdr.md#remote-development-planned-without-a-release-version).
 
+See the [Herdr closeout and owner acceptance checklist](v0.7-closeout.md) for the six implemented slices and the pending live checks.
+
 Completion criterion: the application collects most development metadata automatically, with explicit user consent.
 
 Herdr completion criterion. A developer can connect a machine that runs Herdr and see supported agents, their status, and their links to projects, tasks, and work sessions in Devaxis. The developer can receive notifications and review available activity statistics without recording each agent session by hand. Collection requires explicit consent. The integration provides read-only monitoring and no remote execution.
