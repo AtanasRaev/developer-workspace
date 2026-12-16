@@ -47,7 +47,7 @@ export class HerdrConnector {
   #closed = false;
   #delivery?: HerdrDelivery;
   readonly #shareHooks: boolean;
-  #offerHook?: (observation: LocalObservation) => HookResult;
+  #offerHook?: (observation: LocalObservation) => Promise<HookResult>;
   #maintenance: ReturnType<typeof setInterval>;
 
   constructor(
@@ -88,12 +88,12 @@ export class HerdrConnector {
     return this.#health;
   }
 
-  observeHook(value: unknown): HookResult {
+  async observeHook(value: unknown): Promise<HookResult> {
     const observation = parseLocalObservation(value);
     if (!observation) return "invalid";
     if (!this.#shareHooks || this.#health === "off" || this.#closed) return "off";
     try {
-      return this.#offerHook?.(observation) ?? "unavailable";
+      return (await this.#offerHook?.(observation)) ?? "unavailable";
     } catch {
       return "unavailable";
     }
@@ -275,25 +275,50 @@ export class HerdrConnector {
     let retryMs = 250;
     let upload: AbortController | undefined;
     let deliveryBoundary = false;
-    this.#offerHook = ({ agentSessionId, status }) => {
+    let pendingHook: (() => Promise<boolean>) | undefined;
+    const hookPermitted = () =>
+      !signal.aborted &&
+      permitted() &&
+      this.#health === "current" &&
+      endpointIdentity(endpoint) === identity;
+    this.#offerHook = async ({ agentSessionId, status }) => {
       if (!permitted()) return "off";
-      if (
-        signal.aborted ||
-        this.#health !== "current" ||
-        !this.#delivery?.hasRecentAcknowledgment ||
-        endpointIdentity(endpoint) !== identity
-      )
-        return "unavailable";
+      if (!this.#delivery || this.#delivery.blocked || !hookPermitted()) return "unavailable";
       const occupant = [...occupants.values()].find(
         ({ sessionId }) => sessionId === agentSessionId,
       );
       if (!occupant) return "unavailable";
       if (occupant.status === status || occupant.hints.has(status)) return "duplicate";
-      occupant.hints.add(status);
-      // Only a reconciled inventory can confirm a state and add an observation.
-      dirty = true;
-      wake?.abort();
-      return "accepted";
+      if (pendingHook) return "unavailable";
+
+      return new Promise<HookResult>((resolve) => {
+        const cancel = () => resolve(this.#controller?.signal.aborted ? "off" : "unavailable");
+        signal.addEventListener("abort", cancel, { once: true });
+        pendingHook = async () => {
+          try {
+            const stillCurrent = () =>
+              hookPermitted() && [...occupants.values()].includes(occupant);
+            upload = new AbortController();
+            const uploadSignal = AbortSignal.any([signal, upload.signal]);
+            if (
+              (await this.#delivery!.authorizeHint(uploadSignal, stillCurrent)) &&
+              stillCurrent()
+            ) {
+              occupant.hints.add(status);
+              resolve("accepted");
+              return true;
+            }
+          } catch {
+            // Endpoint checks can fail if the local endpoint is replaced.
+          } finally {
+            upload = undefined;
+            signal.removeEventListener("abort", cancel);
+            cancel();
+          }
+          return false;
+        };
+        wake?.abort();
+      });
     };
     const stopStatus = () => {
       paneStream?.abort();
@@ -416,10 +441,18 @@ export class HerdrConnector {
         upload = undefined;
       }
 
-      if (!dirty && !statusGap) {
+      while (!dirty && !statusGap && !signal.aborted && permitted()) {
+        if (pendingHook) {
+          const authorized = await pendingHook();
+          pendingHook = undefined;
+          // Only a reconciled inventory can confirm a state and add an observation.
+          if (authorized) break;
+          continue;
+        }
         wake = new AbortController();
         await this.#wait(refreshMs, AbortSignal.any([signal, wake.signal]));
         wake = undefined;
+        if (!pendingHook) break;
       }
     }
   }

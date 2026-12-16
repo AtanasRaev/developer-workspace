@@ -5,6 +5,7 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
+import { requestJson, requestLocalMonitoring } from "./api.ts";
 
 const checkedAt = "2026-03-01T10:00:00.000Z";
 const cookie = "better-auth.session_token=SENSITIVE_session";
@@ -25,10 +26,24 @@ const start = [
 const call = (id: number, name: string, args?: object) =>
   frame("tools/call", id, { name, arguments: args });
 
-async function run(origin: string, lines: string[], credential = cookie) {
+async function run(
+  origin: string,
+  lines: string[],
+  credential = cookie,
+  nodeOptions: string[] = [],
+) {
   const child = spawn(
     process.execPath,
-    ["src/workspace.ts", "herdr", "mcp", "--server", origin, "--workspace", workspaceId],
+    [
+      ...nodeOptions,
+      "src/workspace.ts",
+      "herdr",
+      "mcp",
+      "--server",
+      origin,
+      "--workspace",
+      workspaceId,
+    ],
     { env: { ...process.env, DEVWS_MCP_SESSION_COOKIE: credential }, stdio: "pipe" },
   );
   let stdout = "";
@@ -57,8 +72,9 @@ async function fakeApi(
   t: TestContext,
   response: {
     status?: number;
-    content?: string;
+    content?: string | Buffer;
     body?: unknown;
+    detail?: unknown;
   },
 ) {
   const requests: string[] = [];
@@ -72,7 +88,8 @@ async function fakeApi(
       Location: "https://SENSITIVE.example/",
       "Set-Cookie": "SENSITIVE_response_cookie",
     });
-    outgoing.end(response.content ?? JSON.stringify({ data: response.body, private: "SENSITIVE" }));
+    const data = request.url?.includes("?deviceId=") ? response.detail : response.body;
+    outgoing.end(response.content ?? JSON.stringify({ data }));
   });
   const listening = once(server, "listening");
   server.listen(0, "127.0.0.1");
@@ -127,34 +144,27 @@ test("MCP initializes, discovers fixed tools, and rejects invalid input without 
 });
 
 test("MCP bounds and projects real stdout frames and preserves freshness and observed state", async (t) => {
-  const reading = {
-    agentSessionId,
-    agentType: "codex",
-    status: "idle",
-    observedAt: checkedAt,
-    title: "SENSITIVE_terminal_title",
-    cwd: "SENSITIVE_home",
-    tokens: "SENSITIVE_tokens",
-  };
+  const reading = { agentSessionId, agentType: "codex", status: "idle", observedAt: checkedAt };
   const activity = {
     agentType: "codex",
     sessions: 1,
     observations: 61,
     attentionEvents: 0,
     observedMilliseconds: { idle: 0, working: 0, blocked: 0, done: 0 },
-    model: "SENSITIVE_model",
   };
   const projectId = randomUUID();
-  const device = {
+  const summary = {
     id: deviceId,
     streamId,
     freshness: "online",
     coverage: "stale",
     lastHeartbeatAt: checkedAt,
-    hostname: "SENSITIVE_hostname",
+  };
+  const device = {
+    ...summary,
     readings: Array(61).fill(reading),
     readingsTruncated: false,
-    history: Array(61).fill({ kind: "observation", streamId, ...reading }),
+    history: Array(50).fill({ kind: "observation", streamId, ...reading }),
     activity: {
       windowStart: checkedAt,
       limited: false,
@@ -171,27 +181,23 @@ test("MCP bounds and projects real stdout frames and preserves freshness and obs
       checkedAt,
       devicesTruncated: true,
       devices: [
-        device,
-        { ...device, id: randomUUID(), freshness: "offline" },
-        { ...device, id: randomUUID(), coverage: "current" },
-        ...Array.from({ length: 18 }, () => ({ ...device, id: randomUUID() })),
+        summary,
+        { ...summary, id: randomUUID(), freshness: "offline" },
+        { ...summary, id: randomUUID(), coverage: "current" },
+        ...Array.from({ length: 17 }, () => ({ ...summary, id: randomUUID() })),
       ],
-      associations: [
-        ...Array.from({ length: 51 }, () => ({
-          id: randomUUID(),
-          agent: { deviceId, streamId, agentSessionId },
-          target: { type: "project", projectId },
-          label: "SENSITIVE_label",
-          archived: false,
-        })),
-        {
-          id: randomUUID(),
-          agent: { deviceId: randomUUID(), streamId, agentSessionId },
-          target: { type: "project", projectId },
-          label: "SENSITIVE_cross_device",
-          archived: false,
-        },
-      ],
+    },
+    detail: {
+      checkedAt,
+      devices: [device],
+      associationsTruncated: true,
+      associations: Array.from({ length: 50 }, () => ({
+        id: randomUUID(),
+        agent: { deviceId, streamId, agentSessionId },
+        target: { type: "project", projectId },
+        label: "SENSITIVE_label",
+        archived: false,
+      })),
     },
   });
   const { code, stderr, frames } = await run(origin, [
@@ -218,10 +224,12 @@ test("MCP bounds and projects real stdout frames and preserves freshness and obs
     ],
   );
   assert.equal(detail.readings.items[0].status, "idle");
-  for (const section of [detail.readings, detail.history, detail.associations]) {
+  for (const section of [detail.readings, detail.associations]) {
     assert.equal(section.items.length, 50);
     assert.equal(section.truncated, true);
   }
+  assert.equal(detail.history.items.length, 50);
+  assert.equal(detail.activity.byProject.truncated, true);
   assert.ok(
     detail.associations.items.every(
       (item: { agent: { deviceId: string } }) => item.agent.deviceId === deviceId,
@@ -248,4 +256,212 @@ test("MCP returns fixed unavailable frames for missing access, redirects and inv
   assert.equal(rejected.code, 1);
   assert.deepEqual(rejected.frames, []);
   assert.equal(rejected.stderr, "Use a literal loopback HTTP origin.\n");
+});
+
+test(
+  "MCP rejects oversized device and nested arrays before parsing any elements",
+  { timeout: 10_000 },
+  async (t) => {
+    const response = { content: "" };
+    const { origin } = await fakeApi(t, response);
+    const items = Array(1_380_000).fill({});
+    for (const devices of [
+      items,
+      [
+        {
+          id: deviceId,
+          streamId,
+          freshness: "online",
+          coverage: "current",
+          lastHeartbeatAt: checkedAt,
+          readings: items,
+          readingsTruncated: false,
+          history: [],
+          attention: [],
+          attentionTruncated: false,
+          newerAlertCursor: null,
+          olderAlertCursor: null,
+          activity: { windowStart: checkedAt, limited: false, byProject: [], byAgentType: [] },
+        },
+      ],
+    ]) {
+      response.content = JSON.stringify({
+        data: { checkedAt, devices, associations: [], associationsTruncated: false },
+      });
+      assert.ok(Buffer.byteLength(response.content) < 4 * 1024 * 1024);
+      const result = await run(
+        origin,
+        [...start, call(2, "monitor_device", { deviceId }), frame("ping", 3)],
+        cookie,
+        ["--max-old-space-size=256"],
+      );
+      assert.equal(result.code, 0);
+      assert.equal(result.stderr, "");
+      assert.deepEqual(result.frames[1].result.structuredContent, { status: "unavailable" });
+      assert.deepEqual(result.frames[2].result, {});
+    }
+  },
+);
+
+test("MCP rejects an invalid envelope, nested fields and malformed UTF-8", async (t) => {
+  const response: { content?: string | Buffer } = {};
+  const { origin } = await fakeApi(t, response);
+  const empty = { checkedAt, devices: [], devicesTruncated: false };
+  const summary = {
+    id: deviceId,
+    streamId,
+    freshness: "online",
+    coverage: "current",
+    lastHeartbeatAt: checkedAt,
+  };
+  for (const reply of [
+    JSON.stringify({ data: empty, error: {} }),
+    JSON.stringify({ data: { ...empty, unknown: "SENSITIVE" } }),
+    JSON.stringify({ data: { ...empty, devices: [{ ...summary, unknown: true }] } }),
+    Buffer.concat([
+      Buffer.from(JSON.stringify({ data: empty }).slice(0, -1) + ',"unknown":"'),
+      Buffer.from([255]),
+      Buffer.from('"}'),
+    ]),
+    JSON.stringify({
+      data: { checkedAt, devices: [], associations: [], associationsTruncated: false },
+    }),
+  ]) {
+    response.content = reply;
+    const result = await run(origin, [...start, call(2, "monitor_devices")]);
+    assert.equal(result.code, 0);
+    assert.equal(result.stderr, "");
+    assert.deepEqual(result.frames[1].result.structuredContent, { status: "unavailable" });
+  }
+});
+
+test("MCP closes an HTTP upgrade and serves the next frame", { timeout: 4_000 }, async (t) => {
+  let socketClosed = false;
+  const server = createServer((request) => {
+    request.socket.once("close", () => {
+      socketClosed = true;
+    });
+    request.socket.write(
+      "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n",
+    );
+  });
+  const ready = once(server, "listening");
+  server.listen(0, "127.0.0.1");
+  await ready;
+  t.after(() => server.closeAllConnections());
+  t.after(() => server.close());
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const result = await run(origin, [...start, call(2, "monitor_devices"), frame("ping", 3)]);
+  assert.equal(result.code, 0);
+  assert.equal(result.stderr, "");
+  assert.equal(socketClosed, true);
+  assert.deepEqual(result.frames[1].result.structuredContent, { status: "unavailable" });
+  assert.deepEqual(result.frames[2].result, {});
+});
+
+test(
+  "MCP exits with a fixed notice when the parent closes stdout",
+  { timeout: 4_000 },
+  async () => {
+    const child = spawn(
+      process.execPath,
+      [
+        "src/workspace.ts",
+        "herdr",
+        "mcp",
+        "--server",
+        "http://127.0.0.1:3100",
+        "--workspace",
+        workspaceId,
+      ],
+      { stdio: "pipe" },
+    );
+    child.stdout.destroy();
+    let stderr = "";
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+      stderr += chunk;
+    });
+    child.stdin.write(start[0] + "\n");
+    assert.deepEqual(await once(child, "close"), [0, null]);
+    assert.equal(stderr, "The local Herdr output ended.\n");
+  },
+);
+
+test(
+  "JSON helpers reject socket close, incomplete responses and absolute timeouts",
+  { timeout: 4_000 },
+  async (t) => {
+    const timeout = AbortSignal.timeout;
+    t.mock.method(AbortSignal, "timeout", (ms: number) => {
+      assert.equal(ms, 10_000);
+      return timeout(150);
+    });
+    const server = createServer((request, outgoing) => {
+      if (request.url === "/close") request.socket.destroy();
+      if (request.url === "/partial") {
+        outgoing.writeHead(200, { "Content-Length": 40 }).write("{");
+        setImmediate(() => request.socket.destroy());
+      }
+    });
+    const ready = once(server, "listening");
+    server.listen(0, "127.0.0.1");
+    await ready;
+    t.after(() => server.closeAllConnections());
+    t.after(() => server.close());
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    for (const path of ["/close", "/partial", "/timeout"]) {
+      const url = new URL(path, origin);
+      await assert.rejects(
+        requestJson(url, "synthetic", "timer", 2048),
+        /^Error: The timer server/,
+      );
+      await assert.rejects(
+        requestJson(url, "synthetic", "task", 2048, "{}"),
+        /^Error: The task server/,
+      );
+      await assert.rejects(requestLocalMonitoring(url, cookie), /^Error: The monitoring server/);
+    }
+  },
+);
+
+test("MCP rejects malformed UTF-8 in a permitted detail field", async (t) => {
+  const projectId = randomUUID();
+  const data = {
+    checkedAt,
+    devices: [
+      {
+        id: deviceId,
+        streamId,
+        freshness: "online",
+        coverage: "current",
+        lastHeartbeatAt: checkedAt,
+        readings: [],
+        readingsTruncated: false,
+        history: [],
+        attention: [],
+        attentionTruncated: false,
+        newerAlertCursor: null,
+        olderAlertCursor: null,
+        activity: { windowStart: checkedAt, limited: false, byProject: [], byAgentType: [] },
+      },
+    ],
+    associations: [
+      {
+        id: randomUUID(),
+        agent: { deviceId, streamId, agentSessionId },
+        archived: false,
+        target: { type: "project", projectId },
+        label: "BAD_BYTE",
+      },
+    ],
+    associationsTruncated: false,
+  };
+  const [before, after] = JSON.stringify({ data }).split("BAD_BYTE");
+  const { origin } = await fakeApi(t, {
+    content: Buffer.concat([Buffer.from(before!), Buffer.from([255]), Buffer.from(after!)]),
+  });
+  const result = await run(origin, [...start, call(2, "monitor_device", { deviceId })]);
+  assert.equal(result.code, 0);
+  assert.equal(result.stderr, "");
+  assert.deepEqual(result.frames[1].result.structuredContent, { status: "unavailable" });
 });

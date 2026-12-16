@@ -1,5 +1,10 @@
 import type { Readable } from "node:stream";
-import { HerdrMonitoring } from "@devws/contracts/herdr-monitoring";
+import {
+  type HerdrMonitoring,
+  HerdrMonitoringDetailResponse,
+  HerdrMonitoringSummaryResponse,
+  herdrDeviceListLimit,
+} from "@devws/contracts/herdr-monitoring";
 import { HerdrId } from "@devws/contracts/herdr-values";
 import { field, requestLocalMonitoring } from "./api.ts";
 import { CliError } from "./error.ts";
@@ -9,7 +14,6 @@ import { requirePrivateDiagnostics } from "./private-diagnostics.ts";
 import { parseOrigin } from "./state.ts";
 
 const protocolVersions = ["2025-11-25", "2025-06-18", "2025-03-26"] as const;
-const deviceLimit = 20;
 const resultLimit = 50;
 const annotations = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 const tools = [
@@ -45,7 +49,11 @@ function bounded<T>(items: readonly T[], mapped: (item: T) => unknown, truncated
   };
 }
 
-function deviceDetails(device: Device, associations: HerdrMonitoring["associations"]) {
+function deviceDetails(
+  device: Device,
+  associations: HerdrMonitoring["associations"],
+  associationsTruncated: boolean,
+) {
   const reading = ({
     agentSessionId,
     agentType,
@@ -78,10 +86,14 @@ function deviceDetails(device: Device, associations: HerdrMonitoring["associatio
       windowStart: device.activity.windowStart,
       limited: device.activity.limited,
       byAgentType: bounded(device.activity.byAgentType, activity),
-      byProject: bounded(device.activity.byProject, ({ projectId, byAgentType }) => ({
-        projectId,
-        byAgentType: bounded(byAgentType, activity),
-      })),
+      byProject: bounded(
+        device.activity.byProject,
+        ({ projectId, byAgentType }) => ({
+          projectId,
+          byAgentType: bounded(byAgentType, activity),
+        }),
+        associationsTruncated,
+      ),
     },
     attention: bounded(
       device.attention,
@@ -93,13 +105,14 @@ function deviceDetails(device: Device, associations: HerdrMonitoring["associatio
       device.attentionTruncated,
     ),
     associations: bounded(
-      associations.filter(({ agent }) => agent.deviceId === device.id),
+      associations,
       ({ id, agent: { deviceId, streamId, agentSessionId }, target, archived }) => ({
         id,
         agent: { deviceId, streamId, agentSessionId },
         target,
         archived,
       }),
+      associationsTruncated,
     ),
   };
 }
@@ -122,23 +135,28 @@ async function readMonitoring(url: URL, cookie: string | undefined, deviceId?: s
 
   const target = new URL(url);
   if (deviceId) target.searchParams.set("deviceId", deviceId);
-  else target.searchParams.set("deviceLimit", String(deviceLimit));
+  else target.searchParams.set("deviceLimit", String(herdrDeviceListLimit));
   const result = await requestLocalMonitoring(target, cookie).catch(() => undefined);
   if (result?.status !== 200) return unavailable();
-  const data = HerdrMonitoring.safeParse(field(result.body, "data"));
-  if (!data.success) return unavailable();
-  const { checkedAt, devices, devicesTruncated, associations } = data.data;
+
   if (!deviceId) {
-    return toolResult({
-      checkedAt,
-      devices: devices.slice(0, deviceLimit).map(deviceStatus),
-      truncated: devicesTruncated === true || devices.length > deviceLimit,
-    });
+    const parsed = HerdrMonitoringSummaryResponse.safeParse(result.body);
+    if (!parsed.success) return unavailable();
+    const { checkedAt, devices, devicesTruncated } = parsed.data.data;
+    return toolResult({ checkedAt, devices, truncated: devicesTruncated });
   }
-  const device = devices.find(({ id }) => id === deviceId);
-  return device
-    ? toolResult({ checkedAt, device: deviceDetails(device, associations) })
-    : unavailable();
+
+  const parsed = HerdrMonitoringDetailResponse.safeParse(result.body);
+  if (!parsed.success) return unavailable();
+  const { checkedAt, devices, associations, associationsTruncated } = parsed.data.data;
+  const device = devices[0];
+  if (device?.id !== deviceId || associations.some(({ agent }) => agent.deviceId !== deviceId)) {
+    return unavailable();
+  }
+  return toolResult({
+    checkedAt,
+    device: deviceDetails(device, associations, associationsTruncated),
+  });
 }
 
 export async function runHerdrMcp(

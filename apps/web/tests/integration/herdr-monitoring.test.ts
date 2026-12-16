@@ -636,7 +636,8 @@ it("excludes receipts from activity and notifications when their baseline is mis
 
 it("bounds device monitoring and checks current Personal workspace access for filtered reads", async () => {
   const { id, credential } = await device();
-  await device();
+  const newer = await device();
+  await db.herdrDevice.update({ where: { id }, data: { createdAt: new Date(0) } });
   const baseline = herdrBaseline();
   await submit(credential, baseline);
   await submit(credential, herdrSignal(baseline, 1));
@@ -647,11 +648,30 @@ it("bounds device monitoring and checks current Personal workspace access for fi
   };
   const target = { type: "project", projectId: (await project()).id };
   expect((await link(browser("POST", { agent, target }), context())).status).toBe(201);
-  const firstDevice = (await snapshot()).data.devices[0]!;
+  const projects = await db.project.createManyAndReturn({
+    data: Array.from({ length: 75 }, (_, index) => ({
+      workspaceId,
+      name: `Synthetic project ${index}`,
+      creationKey: randomUUID(),
+    })),
+    select: { id: true },
+  });
+  await db.herdrAssociation.createMany({
+    data: projects.map(({ id: projectId }) => ({ workspaceId, userId, ...agent, projectId })),
+  });
   const limited = await monitor(browser("GET", undefined, cookie, "?deviceLimit=1"), context());
   expect(limited.status).toBe(200);
-  expect((await limited.json()).data).toMatchObject({
-    devices: [{ id: firstDevice.id }],
+  expect((await limited.json()).data).toEqual({
+    checkedAt: expect.any(String),
+    devices: [
+      {
+        id: newer.id,
+        freshness: "offline",
+        coverage: "awaitingBaseline",
+        lastHeartbeatAt: null,
+        streamId: null,
+      },
+    ],
     devicesTruncated: true,
   });
   const filter = `?deviceId=${id}`;
@@ -660,12 +680,17 @@ it("bounds device monitoring and checks current Personal workspace access for fi
   expect(own.status).toBe(200);
   const data = (await own.json()).data as HerdrMonitoring;
   expect(data.devices.map((item) => item.id)).toEqual([id]);
-  expect(data.associations).toMatchObject([{ agent, target }]);
+  expect(data.associationsTruncated).toBe(true);
+  expect(data.associations).toHaveLength(50);
+  expect(data.associations.every((item) => item.agent.deviceId === id)).toBe(true);
+  expect(data.devices[0]!.activity.byProject.map(({ projectId }) => projectId).sort()).toEqual(
+    data.associations.map(({ target }) => target.projectId).sort(),
+  );
   const stranger = await createSignedInUser(db, "other-monitor@example.com");
   const foreign = await read(stranger.cookie);
   expect(foreign.status).toBe(404);
   expect(await foreign.text()).not.toContain(agent.agentSessionId);
-  expect(await db.herdrAssociation.count({ where: { workspaceId } })).toBe(1);
+  expect(await db.herdrAssociation.count({ where: { workspaceId } })).toBe(76);
   expect(await db.herdrSubmission.count({ where: { workspaceId } })).toBe(2);
   const replacement = await db.user.create({
     data: { name: "Synthetic replacement owner", email: "replacement-monitor@example.com" },
@@ -675,5 +700,8 @@ it("bounds device monitoring and checks current Personal workspace access for fi
   await db.workspaceMember.delete({ where: { workspaceId_userId: { workspaceId, userId } } });
   const former = await read();
   expect(former.status).toBe(404);
+  expect(
+    (await monitor(browser("GET", undefined, cookie, "?deviceLimit=1"), context())).status,
+  ).toBe(404);
   expect(await former.text()).not.toContain(target.projectId);
 });

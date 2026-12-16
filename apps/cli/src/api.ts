@@ -1,5 +1,5 @@
 import { Agent as HttpAgent, request as httpRequest } from "node:http";
-import type { IncomingMessage } from "node:http";
+import type { ClientRequest, IncomingMessage } from "node:http";
 import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
 import { CliError } from "./error.ts";
 
@@ -14,7 +14,24 @@ async function readJson(response: IncomingMessage, maxResponse: number): Promise
     if (size > maxResponse) throw new Error();
     parts.push(chunk);
   }
-  return JSON.parse(Buffer.concat(parts).toString("utf8")) as unknown;
+  return JSON.parse(
+    new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(parts)),
+  ) as unknown;
+}
+
+function handleRequestFailure(outgoing: ClientRequest, fail: () => void) {
+  let responded = false;
+  outgoing.once("response", () => {
+    responded = true;
+  });
+  outgoing.once("upgrade", (_response, socket) => {
+    socket.destroy();
+    fail();
+  });
+  outgoing.once("error", fail);
+  outgoing.once("close", () => {
+    if (!responded) fail();
+  });
 }
 
 export function requestJson(
@@ -87,7 +104,7 @@ function requestBoundedJson(
         }
       },
     );
-    outgoing.once("error", () =>
+    handleRequestFailure(outgoing, () =>
       reject(new CliError(`The ${service} server could not be reached safely.`)),
     );
     outgoing.end(body);
@@ -132,6 +149,9 @@ export function postAcknowledgment(url: URL, token: string, body: string, signal
         }
         response.once("error", fail);
         response.once("aborted", fail);
+        response.once("close", () => {
+          if (!response.complete) fail();
+        });
         response.once("data", () => {
           response.destroy();
           fail();
@@ -140,7 +160,7 @@ export function postAcknowledgment(url: URL, token: string, body: string, signal
         response.resume();
       },
     );
-    outgoing.once("error", fail);
+    handleRequestFailure(outgoing, fail);
     outgoing.end(body);
   });
 }

@@ -468,6 +468,7 @@ export function HerdrMonitoring({ data, apiPath }: { data: MonitoringData; apiPa
           />
         )}
         <p role="status">{message}</p>
+        {data.associationsTruncated && <p>Shows the first 50 links and their project activity.</p>}
         {!data.associations.length && <p>No saved links.</p>}
         <ul className="grid gap-2" aria-label="Saved agent links">
           {data.associations.map(({ id, agent, target, label, archived }) => {

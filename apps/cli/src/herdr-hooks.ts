@@ -17,10 +17,14 @@ export function parseLocalObservation(value: unknown): LocalObservation | undefi
 
 export async function readHerdrHooks(
   input: Readable,
-  observe: (value: unknown) => HookResult,
-  output: (message: string) => void | Promise<void>,
+  observe: (value: unknown) => HookResult | Promise<HookResult>,
+  output: (message: string, stop?: AbortSignal) => Promise<void>,
+  stop?: AbortSignal,
 ) {
   for await (const value of readLocalJsonLines(input, 256)) {
-    await output(JSON.stringify({ status: observe(value) }));
+    if (stop?.aborted) return;
+    const status = await observe(value);
+    if (stop?.aborted) return;
+    await output(JSON.stringify({ status }), stop);
   }
 }
