@@ -32,7 +32,7 @@ owner: Actions → Deploy development → Run workflow (branch main)
 | CI                     | GitHub Actions job `Verify`                                          | PostgreSQL service container, database `devws_test`, new for each run | The runner only                                                       |
 | Development (deployed) | Vercel project `devws-development`, production target, stable domain | Neon branch `development`, database `devws_dev`                       | Vercel Deployment Protection (All Deployments, Vercel Authentication) |
 | Preview                | None (Planned)                                                       | Refer to "Preview database policy"                                    | —                                                                     |
-| Production             | None (Planned, v0.8)                                                 | Neon default branch (empty, reserved)                                 | —                                                                     |
+| Production             | Separate Vercel Hobby project (owner setup pending)                  | `devws_prod` on the default branch of a separate Neon Free project    | Public origin with app authentication and invite-only registration    |
 | Self-hosted            | [Docker Compose](self-hosting.md) (Implemented, v0.8)                | PostgreSQL container with a named volume                              | Loopback host port                                                    |
 
 The deployed development environment and local development use the same database (`devws_dev`). A migration that the deploy workflow applies is thus also applied for local development. Pull `main` before you continue local work.
@@ -388,13 +388,119 @@ A reviewer must check each migration for these changes by hand, also when the ch
 - A preview never connects to a shared database that has a different schema.
 - The Neon Free plan permits 10 branches for each project (https://neon.com/docs/introduction/plans). The `development`, `test` and default branches use 3. Delete a preview branch when the pull request closes.
 
-## Production (Planned, v0.8)
+## Production (Implemented in the repository, v0.8)
 
-- A separate Vercel project (for example `devws-production`) and the Neon default branch with its own database and roles.
-- A runtime database role with minimum permissions. The migration role is a different role.
-- A custom domain, public registration only after email verification and password recovery (refer to [docs/security.md](security.md)).
-- The same workflow pattern: CI, migration check, `prisma migrate deploy`, `vercel deploy --prebuilt --prod`, smoke tests. The owner approves the deployment and starts it with `workflow_dispatch`. [GitHub environment protection rules](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
-- Backups and a restore test before the first production data.
+The production workflow uses a separate Vercel Hobby project and a separate Neon Free project. The default branch of the Neon project holds `devws_prod`. The public origin uses app authentication. The owner controls who can register through `SIGNUP_ALLOWED_EMAILS`. Vercel Hobby permits personal, non-commercial use only. Upgrade to Vercel Pro before you offer paid subscriptions. [Vercel Hobby plan](https://vercel.com/docs/plans/hobby)
+
+### 1. Create the production database and roles (Planned, owner)
+
+1. Create a Neon Free project with PostgreSQL 17 in the region you will use for production. Select the default branch. Keep the existing development and test databases in their current project.
+2. In **Connect**, select the default branch and its initial database. Turn off connection pooling. Open `psql` as the Neon project owner. Use a private terminal. Use SQL to create the three logins. Neon gives roles created in the Console elevated privileges. [Neon role management](https://neon.com/docs/manage/roles)
+
+   ```sql
+   CREATE ROLE devws_prod_migrate LOGIN NOINHERIT NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+   CREATE ROLE devws_app_runtime LOGIN NOINHERIT NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+   CREATE ROLE devws_prod_backup LOGIN NOINHERIT NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+   GRANT devws_prod_migrate TO CURRENT_USER WITH SET TRUE;
+   CREATE DATABASE devws_prod OWNER devws_prod_migrate;
+   ```
+
+3. Use a different strong password for each role. Store the passwords in your password manager. Use these `psql` commands to set them at the password prompts.
+
+   ```text
+   \password devws_prod_migrate
+   \password devws_app_runtime
+   \password devws_prod_backup
+   ```
+
+4. Connect to `devws_prod` as the project owner. Run these statements in the new database. The migration role owns the schema and the objects that the migrations create. After each migration run, the deploy workflow applies the app grants for the runtime role and read grants for the backup role.
+
+   ```sql
+   ALTER ROLE devws_prod_backup IN DATABASE devws_prod SET default_transaction_read_only = on;
+   SET ROLE devws_prod_migrate;
+   REVOKE ALL ON DATABASE devws_prod FROM PUBLIC;
+   GRANT CONNECT ON DATABASE devws_prod TO devws_app_runtime, devws_prod_backup;
+   REVOKE ALL ON SCHEMA public FROM PUBLIC;
+   GRANT USAGE ON SCHEMA public TO devws_app_runtime, devws_prod_backup;
+   ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON ROUTINES FROM PUBLIC;
+   RESET ROLE;
+   ```
+
+5. Keep the default-branch endpoint and database name in all three URLs. Use the pooled host for `devws_app_runtime`. Use the direct host for `devws_prod_migrate` and `devws_prod_backup`. Add `sslmode=verify-full` to each URL. URL-encode password characters if necessary. Keep each URL in your password manager until you add it to its destination.
+
+   ```text
+   postgresql://<ROLE>:<URL_ENCODED_PASSWORD>@<NEON_HOST>/devws_prod?sslmode=verify-full
+   ```
+
+### 2. Create the production Vercel project (Planned, owner)
+
+1. Run `vercel project create devws-production --scope <HOBBY_TEAM_SLUG>` on your computer. Leave the project disconnected from Git. Set **Root Directory** to `apps/web` and allow the build to include files outside the root directory. Select **Next.js** and the Node.js version from `.nvmrc`. Use the install command in `apps/web/vercel.json`.
+2. Choose a stable HTTPS production domain. Use the assigned production domain or attach your own domain. In **Deployment Protection**, use **Vercel Authentication** with **Standard Protection** for generated deployment URLs. The stable production domain is public on Hobby. [Vercel Deployment Protection](https://vercel.com/docs/deployment-protection)
+3. Add these variables to the project's **Production** environment. Keep the migration and backup URLs in GitHub only. Generate `BETTER_AUTH_SECRET` with `openssl rand -hex 32`. Keep a secure copy of the value. Remove `DIRECT_URL`, `TEST_DATABASE_URL`, `ALLOW_OPEN_REGISTRATION` and Better Auth override variables if present.
+
+   | Name                    | Type   | Value                                                                                                   |
+   | ----------------------- | ------ | ------------------------------------------------------------------------------------------------------- |
+   | `DATABASE_URL`          | Secret | Pooled URL for `devws_app_runtime`.                                                                     |
+   | `BETTER_AUTH_SECRET`    | Secret | New production authentication secret.                                                                   |
+   | `SIGNUP_ALLOWED_EMAILS` | Secret | Comma-separated email addresses of the users who can register. Start with one address that you control. |
+   | `BETTER_AUTH_URL`       | Config | The stable HTTPS origin with no path or trailing slash.                                                 |
+   | `DEVWS_DEPLOYMENT`      | Config | `production`                                                                                            |
+   | `AUTH_TRUSTED_PROXY`    | Config | `vercel`                                                                                                |
+   | `TRUSTED_PROXY_HOPS`    | Config | `0` or unset.                                                                                           |
+
+4. Record the team and project IDs from Vercel. Create a Vercel access token with the narrowest available scope that includes the production project. Set an expiration date. Keep the token and IDs private.
+
+### 3. Set up GitHub environments and the backup key (Planned, owner)
+
+1. In **Settings → Environments**, create `production`. Under **Deployment branches and tags**, select **Selected branches and tags**. Add a branch rule for `main` only. If you have a separate approver, add them as a required reviewer. If you are the sole reviewer, keep self-review available. [GitHub environment protection rules](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)
+2. Add these values to the `production` environment. Set `PRODUCTION_ENABLED` last. GitHub can create an empty environment when a job first refers to it. The workflow requires this marker and the other inputs before it connects to Neon.
+
+   | Name                           | Location             | Value                                |
+   | ------------------------------ | -------------------- | ------------------------------------ |
+   | `NEON_PRODUCTION_DIRECT_URL`   | Environment secret   | Direct URL for `devws_prod_migrate`. |
+   | `VERCEL_PRODUCTION_TOKEN`      | Environment secret   | Production Vercel access token.      |
+   | `VERCEL_PRODUCTION_ORG_ID`     | Environment secret   | Production Vercel team ID.           |
+   | `VERCEL_PRODUCTION_PROJECT_ID` | Environment secret   | Production Vercel project ID.        |
+   | `PRODUCTION_ORIGIN`            | Environment variable | Same origin as `BETTER_AUTH_URL`.    |
+   | `PRODUCTION_ENABLED`           | Environment variable | `true` after setup.                  |
+
+3. On a private computer, create a native age key pair. Keep the identity file offline. Keep a second offline copy in a separate secure location. Put only the public `age1…` recipient in the repository Actions variable `PRODUCTION_BACKUP_RECIPIENT`.
+
+   ```sh
+   umask 077
+   age-keygen -o /path/to/offline/production-backup.agekey
+   age-keygen -y /path/to/offline/production-backup.agekey
+   ```
+
+4. Create `production-backup`. Set its deployment branch rule to `main` only. Keep automatic approval available for the daily schedule. Add the environment secret `NEON_PRODUCTION_BACKUP_URL` with the direct URL for `devws_prod_backup`. Set the environment variable `PRODUCTION_BACKUPS_ENABLED` to `true` after setup. Keep these production secrets out of the repository secret list.
+
+### 4. Deploy and invite the first user (Planned, owner)
+
+1. Review the PR and follow [Review before merge](#review-before-merge-implemented-v007-procedure). Wait for the push CI run of the new tip of `main`. Check that `Verify` passed.
+2. Open **Actions → Deploy production → Run workflow**. Select `main`. Approve the `production` job if GitHub requires review. The workflow checks the current tip and its push CI result. It checks Vercel configuration and migration compatibility. It applies the migrations and database grants, builds and deploys to the production project, then checks the stable alias, health, readiness, sign-in page and authentication response. The app validates its secret values at runtime.
+3. In the Vercel dashboard, confirm that the stable domain serves the expected deployment. Open `/api/v1/ready` and `/sign-in` at the production origin. Check that the generated deployment URL requires Vercel Authentication. Use a private database session with the runtime URL to confirm `SELECT current_user, current_database();` returns `devws_app_runtime` and `devws_prod`. Check that the role can read `"Workspace"` and that it cannot read `"_prisma_migrations"`.
+4. Run the backup and restore test below before you add production data.
+5. Send the production `/sign-up` URL privately to the person whose email address is on the allowlist. The app does not send an invitation email or verify mailbox access at registration. Use only addresses that you have confirmed with the recipients. The first user registers and signs in with that address. Check that the **Personal** workspace appears. To add or remove addresses, change `SIGNUP_ALLOWED_EMAILS` in Vercel and run **Deploy production** again. Removal prevents new registration with the address. It does not revoke an existing account.
+
+### 5. Check the encrypted backup and restore (Implemented in the repository, v0.8)
+
+1. In **Actions → Backup production**, choose **Run workflow** on `main`. Check that the run succeeds and that the artifact contains only `database.dump.age` and `manifest.json.age`. The workflow runs daily at 03:23 UTC and retains artifacts for seven days. The two files come from the same read-only PostgreSQL snapshot. The workflow streams the dump into age. The manifest contains table row counts and migration checksums. Anyone with read access to this public repository can download the ciphertext. Keep the age identity offline and out of GitHub. [GitHub artifact access](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
+2. Download and extract the artifact from that run on a trusted local computer. Install PostgreSQL 17 or later server and client tools, `age`, Node.js and the project dependencies. Put `initdb`, `pg_ctl`, `createdb` and `pg_restore` on `PATH`. Use a checkout with the migrations from the backup date or later. Run the script as an unprivileged user from the repository root.
+
+   ```sh
+   pnpm install --frozen-lockfile
+   .github/scripts/test-production-restore.sh /path/to/extracted-backup /path/to/offline/production-backup.agekey
+   ```
+
+3. Check for `Restore test passed. Table counts and migration checksums match.` The script starts a disposable local PostgreSQL cluster on a private Unix socket. It compares all table counts and the migration ledger to the encrypted manifest. It also checks the applied migration names and checksums against the checkout. The script removes the local cluster at exit. Keep the identity file offline after the test. The dump covers the app schema and its data. It does not contain role passwords, PostgreSQL grants, or Vercel configuration. Keep those recovery inputs separately.
+4. Check the **Backup production** run history regularly. GitHub can delay scheduled jobs. It disables schedules in an inactive public repository after 60 days. Enable the workflow again if GitHub disables it. Run a manual backup and restore test after a database upgrade or key change. Keep an offline copy of a known-good encrypted artifact for recovery after GitHub removes it. [GitHub schedule limits](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
+5. Use the Neon Free restore window as a second recovery layer. Verify in Neon that the project's restore history is set to the available maximum of six hours. Use a scratch branch to inspect a restore point before you change the default branch. [Neon Free restore window](https://neon.com/faqs)
+
+### 6. Roll back production (Planned, owner)
+
+1. Check the failed workflow step, the migration ledger and the Vercel deployment that serves the stable domain. If the migration succeeded and the previous app still works with the expanded schema, keep the schema. If the ledger has an unfinished migration, stop and inspect the failed migration in the private database session before you retry.
+2. For an application rollback, use **Instant Rollback** in the production Vercel project. Hobby permits rollback to the previous production deployment. Check the serving deployment, `/api/v1/health`, `/api/v1/ready` and sign-in after the rollback. Promote a verified deployment to resume automatic domain assignment. Then run **Deploy production** again. [Vercel Instant Rollback](https://vercel.com/docs/instant-rollback)
+3. For data loss, identify the restore point and test the data in a scratch branch or a local cluster. A database restore removes writes after the restore point. Stop production writes before you start database recovery. Use the Neon history for recent data loss. For older loss, use the database setup steps above to create a fresh database and the three roles. In the fresh database only, restore the verified dump as `devws_prod_migrate` with `pg_restore --clean --if-exists --no-owner --no-acl --single-transaction`. Verify the migration ledger. Update the three URLs and follow the deploy procedure to apply the grants and check the app. Keep the existing database until you verify the app and data on the replacement database.
 
 ## Rollback (Implemented, v0.0.7)
 

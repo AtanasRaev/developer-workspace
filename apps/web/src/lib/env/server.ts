@@ -1,5 +1,6 @@
 import "server-only";
 import { z } from "zod";
+import { productionDatabaseUrl } from "./production.ts";
 
 /**
  * Server-only environment variables.
@@ -17,6 +18,27 @@ const databaseEnvSchema = z.object({
 });
 
 export type DatabaseEnv = z.infer<typeof databaseEnvSchema>;
+const deployment = z.literal("production").optional();
+const databaseEnvSourceSchema = databaseEnvSchema
+  .extend({ DEVWS_DEPLOYMENT: deployment, DIRECT_URL: z.string().optional() })
+  .superRefine((env, ctx) => {
+    if (env.DEVWS_DEPLOYMENT !== "production") return;
+    if (!productionDatabaseUrl(env.DATABASE_URL, "runtime")) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["DATABASE_URL"],
+        message: "must use the pooled Neon production runtime role and verify-full TLS",
+      });
+    }
+    if (env.DIRECT_URL) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["DIRECT_URL"],
+        message: "must be unset in the production app",
+      });
+    }
+  })
+  .transform(({ DATABASE_URL }): DatabaseEnv => ({ DATABASE_URL }));
 
 /**
  * An http(s) URL that is an origin only: no credentials, no path other than "/",
@@ -111,7 +133,41 @@ const authBypassSchema = z.object({
 });
 
 const authEnvSourceSchema = authEnvSchema
-  .extend(authBypassSchema.shape)
+  .extend({
+    ...authBypassSchema.shape,
+    DEVWS_DEPLOYMENT: deployment,
+    ALLOW_OPEN_REGISTRATION: unset(
+      "must be unset until email verification and password recovery are required for open registration",
+    ),
+  })
+  .superRefine((env, ctx) => {
+    if (env.DEVWS_DEPLOYMENT !== "production") return;
+    const emails = (env.SIGNUP_ALLOWED_EMAILS ?? "")
+      .split(",")
+      .map((email) => email.trim())
+      .filter(Boolean);
+    if (emails.length === 0 || !emails.every((email) => z.email().safeParse(email).success)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["SIGNUP_ALLOWED_EMAILS"],
+        message: "must be a non-empty list of valid email addresses in production",
+      });
+    }
+    if (env.AUTH_TRUSTED_PROXY !== "vercel") {
+      ctx.addIssue({
+        code: "custom",
+        path: ["AUTH_TRUSTED_PROXY"],
+        message: "must be vercel in production",
+      });
+    }
+    if (!env.BETTER_AUTH_URL.startsWith("https://")) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["BETTER_AUTH_URL"],
+        message: "must use HTTPS in production",
+      });
+    }
+  })
   .refine((env) => env.AUTH_TRUSTED_PROXY !== "vercel" || env.TRUSTED_PROXY_HOPS === 0, {
     path: ["TRUSTED_PROXY_HOPS"],
     message: "must be 0 when AUTH_TRUSTED_PROXY is vercel",
@@ -147,7 +203,7 @@ function parseGroup<T extends z.ZodType>(
 }
 
 export function parseDatabaseEnv(source: Record<string, string | undefined>): DatabaseEnv {
-  return parseGroup("database", databaseEnvSchema, source);
+  return parseGroup("database", databaseEnvSourceSchema, source);
 }
 
 let databaseEnv: DatabaseEnv | undefined;

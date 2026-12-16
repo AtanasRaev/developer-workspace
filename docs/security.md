@@ -416,3 +416,10 @@ The local connector reads only the approved Herdr methods and sends only the sep
 | ---------------------------------------- | ------- |
 | Invitations                              | v0.4    |
 | Email verification and password recovery | v0.8    |
+
+## Hosted production controls (Implemented in the repository, v0.8)
+
+- The production deployment sets `DEVWS_DEPLOYMENT=production`. The app requires HTTPS, `AUTH_TRUSTED_PROXY=vercel`, and a non-empty `SIGNUP_ALLOWED_EMAILS` list of valid addresses. The app rejects `ALLOW_OPEN_REGISTRATION` until it can require email verification at registration and provide password recovery. The email allowlist does not prove that the person who registers controls the mailbox.
+- The production app requires a pooled Neon URL for `devws_app_runtime`. The app rejects `DIRECT_URL`. The GitHub `production` environment holds the direct migration URL for `devws_prod_migrate`. The migration role owns the database. The runtime role receives only the app's table, column and function grants.
+- The `production-backup` environment holds the direct URL for `devws_prod_backup`. This role has read grants and starts transactions in read-only mode. The repository holds only the public age recipient. The backup artifact contains encrypted files. The owner keeps the private age identity offline.
+- Before activation, restrict both GitHub environments to `main`. Keep write access to the repository and changes to the deployment and backup configuration with trusted owners. Review the environment, database role and domain checks during the first deploy. [Production runbook](deployment.md#production-implemented-in-the-repository-v08)

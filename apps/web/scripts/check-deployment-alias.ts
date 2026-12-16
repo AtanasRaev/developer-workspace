@@ -14,7 +14,9 @@ export async function checkDeploymentAlias(
   log: (message: string) => void = console.log,
 ): Promise<number> {
   const deployment = origin(env.DEPLOYMENT_URL);
-  const stable = origin(env.DEVELOPMENT_ORIGIN);
+  const production = env.PRODUCTION_ORIGIN !== undefined;
+  const label = production ? "production" : "development";
+  const stable = origin(production ? env.PRODUCTION_ORIGIN : env.DEVELOPMENT_ORIGIN);
   const { VERCEL_TOKEN: token, VERCEL_ORG_ID: team, VERCEL_PROJECT_ID: project } = env;
   if (
     !deployment ||
@@ -63,7 +65,7 @@ export async function checkDeploymentAlias(
       deploymentId(stable.hostname),
     ]);
     if (newId !== null && originId === newId) {
-      log("The development origin points to the new deployment.");
+      log(`The ${label} origin points to the new deployment.`);
       return 0;
     }
     if (attempt < 6) {
@@ -72,11 +74,15 @@ export async function checkDeploymentAlias(
     }
   }
   log(
-    "::error::Could not verify the development origin against the new deployment. Check the project alias, token permissions and rollback state.",
+    `::error::Could not verify the ${label} origin against the new deployment. Check the project alias, token permissions and rollback state.`,
   );
   return 1;
 }
 
 if (import.meta.main) {
-  process.exitCode = await checkDeploymentAlias(process.env);
+  process.exitCode = await checkDeploymentAlias({
+    ...process.env,
+    PRODUCTION_ORIGIN:
+      process.argv[2] === "production" ? (process.env.PRODUCTION_ORIGIN ?? "") : undefined,
+  });
 }

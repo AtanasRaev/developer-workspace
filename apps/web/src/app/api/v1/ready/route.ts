@@ -2,6 +2,7 @@ import { ReadyResponse } from "@devws/contracts";
 import { ApiError } from "@/lib/api/errors";
 import { apiHandler } from "@/lib/api/handler";
 import { getDb } from "@/lib/db";
+import { getAuthEnv } from "@/lib/env/server";
 import { getLogger, reduceLogArg } from "@/lib/logger";
 import { checkReadiness } from "@/lib/readiness";
 import { getOnlyRouteHandlers } from "@/lib/api/fallback";
@@ -14,6 +15,7 @@ export const GET = apiHandler({
   async handle() {
     let ready = false;
     try {
+      if (process.env.DEVWS_DEPLOYMENT === "production") getAuthEnv();
       ready = await checkReadiness(getDb());
     } catch (error) {
       // For example, a missing or invalid DATABASE_URL. Log the class name and safe code only.

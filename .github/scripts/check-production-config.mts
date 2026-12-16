@@ -1,0 +1,114 @@
+import { readFileSync } from "node:fs";
+import { parseEnv } from "node:util";
+import { productionDatabaseUrl } from "../../apps/web/src/lib/env/production.ts";
+
+async function check() {
+  const env = process.env;
+  if (process.argv[2] === "vercel") {
+    // Pull exposes Config values. Vercel supplies Secret values to the app at runtime.
+    const settings = parseEnv(readFileSync(".vercel/.env.production.local", "utf8"));
+    if (settings.DEVWS_DEPLOYMENT !== "production")
+      return "Set DEVWS_DEPLOYMENT=production in Vercel.";
+    if (settings.BETTER_AUTH_URL !== env.PRODUCTION_ORIGIN)
+      return "Set BETTER_AUTH_URL to PRODUCTION_ORIGIN in Vercel.";
+    if (settings.AUTH_TRUSTED_PROXY !== "vercel" || (settings.TRUSTED_PROXY_HOPS ?? "0") !== "0") {
+      return "Set AUTH_TRUSTED_PROXY=vercel and TRUSTED_PROXY_HOPS=0 in Vercel.";
+    }
+    const url = new URL(
+      `https://api.vercel.com/v10/projects/${encodeURIComponent(env.VERCEL_PROJECT_ID ?? "")}/env`,
+    );
+    url.searchParams.set("teamId", env.VERCEL_ORG_ID ?? "");
+    const response = await fetch(url, {
+      headers: { Authorization: `Bearer ${env.VERCEL_TOKEN}` },
+      redirect: "error",
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!response.ok)
+      return "Could not check the Vercel production variables. Check the project and token.";
+    const variables: {
+      key: string;
+      target: string[] | string;
+      type: string;
+      visibility?: string;
+    }[] = await response.json();
+    const production = new Map(
+      variables
+        .filter(({ target }) => [target].flat().includes("production"))
+        .map(({ key, type, visibility }) => [key, type === "sensitive" || visibility === "secret"]),
+    );
+    for (const name of ["DATABASE_URL", "BETTER_AUTH_SECRET", "SIGNUP_ALLOWED_EMAILS"]) {
+      if (!production.get(name))
+        return `Add ${name} as a Secret in the Vercel Production environment.`;
+    }
+    for (const name of [
+      "ALLOW_OPEN_REGISTRATION",
+      "DIRECT_URL",
+      "TEST_DATABASE_URL",
+      "BETTER_AUTH_TRUSTED_ORIGINS",
+      "BETTER_AUTH_SECRETS",
+    ]) {
+      if (production.has(name) || Object.hasOwn(settings, name))
+        return `Remove ${name} from the Vercel production settings.`;
+    }
+    return;
+  }
+  const inputs = {
+    PRODUCTION_ENABLED: env.PRODUCTION_ENABLED,
+    PRODUCTION_ORIGIN: env.PRODUCTION_ORIGIN,
+    NEON_PRODUCTION_DIRECT_URL: env.DIRECT_URL,
+    VERCEL_PRODUCTION_TOKEN: env.VERCEL_TOKEN,
+    VERCEL_PRODUCTION_ORG_ID: env.VERCEL_ORG_ID,
+    VERCEL_PRODUCTION_PROJECT_ID: env.VERCEL_PROJECT_ID,
+  };
+  const missing = Object.entries(inputs)
+    .filter(([, value]) => !value?.trim())
+    .map(([name]) => name);
+  if (missing.length)
+    return `Configure the production environment. Missing workflow inputs: ${missing.join(", ")}.`;
+  if (env.PRODUCTION_ENABLED !== "true")
+    return "Set PRODUCTION_ENABLED=true in the production environment after setup.";
+  const db = productionDatabaseUrl(env.DIRECT_URL, "migration");
+  if (!db)
+    return "NEON_PRODUCTION_DIRECT_URL must use the direct Neon production migration role and verify-full TLS.";
+  const origin = URL.parse(env.PRODUCTION_ORIGIN!);
+  if (origin?.protocol !== "https:" || origin.origin !== env.PRODUCTION_ORIGIN || origin.port) {
+    return "PRODUCTION_ORIGIN must be an HTTPS origin without a path or port.";
+  }
+  if (
+    !/^team_[A-Za-z0-9]+$/.test(env.VERCEL_ORG_ID!) ||
+    !/^prj_[A-Za-z0-9]+$/.test(env.VERCEL_PROJECT_ID!)
+  ) {
+    return "Configure the production Vercel team and project IDs.";
+  }
+  if (
+    env.VERCEL_PROJECT_ID === env.DEVELOPMENT_PROJECT_ID ||
+    env.PRODUCTION_ORIGIN === env.DEVELOPMENT_ORIGIN
+  ) {
+    return "Use a separate Vercel project and origin for production.";
+  }
+  for (const value of [
+    origin.host,
+    db.hostname,
+    db.username,
+    db.password,
+    decodeURIComponent(db.password),
+    db.pathname.slice(1),
+  ]) {
+    console.log(
+      `::add-mask::${value.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A")}`,
+    );
+  }
+}
+
+let error: string | undefined;
+try {
+  error = await check();
+} catch {
+  error = "Could not read the production configuration. Check the settings in docs/deployment.md.";
+}
+if (error) {
+  console.error(`::error::${error}`);
+  process.exitCode = 1;
+} else {
+  console.log("Production configuration check passed.");
+}
