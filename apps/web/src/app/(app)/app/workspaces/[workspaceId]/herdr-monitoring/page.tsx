@@ -17,10 +17,19 @@ export default async function HerdrMonitoringPage({
   const { workspaceId } = await params;
   const query = HerdrMonitoringQuery.safeParse(await searchParams).data ?? {};
   const data = await loadProjectPage(() => getHerdrMonitoring(principal, workspaceId, query));
+  const { deviceId, deviceLimit } = query;
+  const deviceFilter = {
+    ...(deviceId && { deviceId }),
+    ...(deviceLimit !== undefined && { deviceLimit }),
+  };
   return (
     <main className="grid min-w-0 gap-4">
       <h1 className="text-2xl font-semibold tracking-tight">Herdr monitoring</h1>
-      <HerdrMonitoring data={data} apiPath={`/api/v1/workspaces/${workspaceId}/herdr-monitoring`} />
+      <HerdrMonitoring
+        data={data}
+        deviceFilter={deviceFilter}
+        apiPath={`/api/v1/workspaces/${workspaceId}/herdr-monitoring`}
+      />
     </main>
   );
 }

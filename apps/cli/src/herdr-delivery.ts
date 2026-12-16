@@ -213,13 +213,13 @@ export class HerdrDelivery {
       const status = await postAcknowledgment(this.#url, this.#credential, body, signal).catch(
         () => 0,
       );
-      if (signal.aborted || !permitted()) break;
-      if (status === 204) return;
       if (status === 401 || status === 403) {
         this.#blocked = true;
         this.#onBlocked?.();
         break;
       }
+      if (signal.aborted || !permitted()) break;
+      if (status === 204) return;
       if (status >= 400 && status < 500 && status !== 429) break;
       if (attempt + 1 < attempts) await this.#clock.wait(250 * 2 ** attempt, signal);
     }

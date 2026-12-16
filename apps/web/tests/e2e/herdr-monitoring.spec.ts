@@ -14,6 +14,7 @@ import {
 import { E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
 import { SERVER_LOG_KEY } from "./support/start-server";
+import { seedHerdrAlertFixtureLinks } from "./support/test-db";
 
 test.use({ viewport: { width: 320, height: 640 } });
 
@@ -622,6 +623,89 @@ for (const [count, owner, clearNewer] of [
     }
   });
 }
+
+test("keeps the selected device and its links in scope when paging alerts", async ({
+  page,
+  request,
+}) => {
+  await signUp(page, E2E_USERS.herdrFilteredAlerts);
+  const path = (await page.getByRole("link", { name: "Herdr monitoring" }).getAttribute("href"))!;
+  const api = path.replace("/app/", "/api/v1/");
+  const origin = new URL(page.url()).origin;
+  const headers = { origin };
+
+  async function enroll() {
+    const response = await page.request.post(api.replace("/herdr-monitoring", "/herdr-devices"), {
+      headers,
+      data: { enroll: true },
+    });
+    expect(response.status()).toBe(201);
+    return (await response.json()).data as { id: string; credential: string };
+  }
+
+  async function submit(credential: string, data: unknown) {
+    const response = await request.post(`${origin}/api/v1/herdr/intake`, {
+      headers: { authorization: `Bearer ${credential}` },
+      data,
+    });
+    expect(response.status()).toBe(204);
+  }
+
+  const olderDevice = await enroll();
+  const linkedAgents = Array.from({ length: 76 }, () => randomUUID());
+  const olderBaseline = herdrBaseline(linkedAgents);
+  await submit(olderDevice.credential, olderBaseline);
+  await submit(olderDevice.credential, herdrSignal(olderBaseline, 1));
+  const project = await page.request.post(api.replace("/herdr-monitoring", "/projects"), {
+    headers,
+    data: { name: "Project linked to the older device", creationKey: randomUUID() },
+  });
+  expect(project.status()).toBe(201);
+  const { id: projectId } = (await project.json()).data as ProjectItem;
+  await seedHerdrAlertFixtureLinks(olderDevice.id, olderBaseline.streamId, projectId, linkedAgents);
+
+  const newerDevice = await enroll();
+  const newerBaseline = herdrBaseline(Array.from({ length: 21 }, () => randomUUID()));
+  for (const observation of newerBaseline.observations) observation.status = "working";
+  await submit(newerDevice.credential, newerBaseline);
+  await submit(newerDevice.credential, herdrSignal(newerBaseline, 1));
+  await submit(
+    newerDevice.credential,
+    herdrObservationBatch(newerBaseline, newerBaseline.observations, 2, "blocked"),
+  );
+
+  const olderHeading = page.getByRole("heading", { name: `Device ${olderDevice.id}` });
+  const newerHeading = page.getByRole("heading", { name: `Device ${newerDevice.id}` });
+  const links = page.getByRole("list", { name: "Saved agent links" }).getByRole("listitem");
+  const alerts = page.getByRole("list", { name: "Herdr notifications" }).getByRole("listitem");
+  await page.goto(path);
+  await expect(olderHeading).toBeVisible();
+  await expect(links).toHaveCount(76);
+
+  for (const [filter, value] of [
+    ["deviceLimit", "1"],
+    ["deviceId", newerDevice.id],
+  ] as const) {
+    await page.goto(`${path}?${filter}=${value}`);
+    await expect(alerts).toHaveCount(20);
+    await expect(olderHeading).toHaveCount(0);
+    await expect(links).toHaveCount(0);
+    for (const [label, cursor, count] of [
+      ["Older alerts", "olderAlerts", 1],
+      ["Newer alerts", "newerAlerts", 20],
+    ] as const) {
+      await page.getByRole("link", { name: label }).click();
+      await expect(alerts).toHaveCount(count);
+      await expect(newerHeading).toBeVisible();
+      await expect(olderHeading).toHaveCount(0);
+      await expect(links).toHaveCount(0);
+      const { searchParams } = new URL(page.url());
+      expect(searchParams.get(filter)).toBe(value);
+      expect(searchParams.get(cursor)).toBeTruthy();
+      expect([...searchParams.keys()].sort()).toEqual([filter, cursor].sort());
+    }
+  }
+});
 
 test("shows both limits and links an alerting agent outside the agent list", async ({
   page,

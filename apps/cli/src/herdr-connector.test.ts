@@ -1347,6 +1347,97 @@ test("a stalled hook heartbeat leaves the inventory due at 30 seconds", { skip }
   assert.equal(submissions[4]!.sequence, 1);
 });
 
+for (const denied of [401, 403]) {
+  test(
+    `an HTTP ${denied} received before the inventory deadline blocks delivery after a delay`,
+    {
+      skip,
+    },
+    async (t) => {
+      const fake = await fakeHerdr(t);
+      const directory = dirname(fake.endpoint);
+      const clock = manualClock();
+      const deviceId = randomUUID();
+      const submissions: HerdrSubmissionInput[] = [];
+      const { cert, origin } = await syntheticHttps(t, directory, async (req, res) => {
+        const chunks: Buffer[] = [];
+        for await (const chunk of req as AsyncIterable<Buffer>) chunks.push(chunk);
+        submissions.push(HerdrSubmissionInput.parse(JSON.parse(Buffer.concat(chunks).toString())));
+        res.writeHead(submissions.length === 3 ? denied : 204).end();
+      });
+      const authority = getCACertificates("default");
+      setDefaultCACertificates([...authority, await readFile(cert, "utf8")]);
+      t.after(() => setDefaultCACertificates(authority));
+
+      const request = https.request;
+      let responseAt: number | undefined;
+      t.mock.method(https, "request", (...args: Parameters<typeof request>) => {
+        const outgoing = request(...args);
+        outgoing.once("response", ({ statusCode }) => {
+          if (statusCode === denied) {
+            responseAt = clock.now();
+            // Advance time after the HTTP handler and before the awaiting code resumes.
+            clock.advance(120);
+          }
+        });
+        return outgoing;
+      });
+      syncBuiltinESMExports();
+      t.after(() => {
+        t.mock.restoreAll();
+        syncBuiltinESMExports();
+      });
+
+      const blocked = t.mock.fn();
+      const connector = new HerdrConnector(join(directory, "state"), {
+        clock,
+        shareHooks: true,
+        destination: {
+          server: origin,
+          deviceId,
+          credential: `herdr1.${deviceId}.${"A".repeat(43)}`,
+        },
+        onDeliveryBlocked: blocked,
+      });
+      t.after(() => connector.close());
+      connector.approve({ endpoint: fake.endpoint, scope: [approved.workspace_id] });
+      await connector.start();
+      await baseline(fake, 0, [approved]);
+      await until(() => clock.waits().includes(30_000));
+      const first = submissions[0]!;
+      assert.equal(first.kind, "baseline");
+      assert.equal(first.observations[0]!.status, "working");
+      const started = clock.now();
+      clock.advance(29_920);
+      const hint = {
+        kind: "agent_observed",
+        agentSessionId: first.observations[0]!.agentSessionId,
+        status: "blocked",
+      };
+      assert.equal(await connector.observeHook(hint), "unavailable");
+      assert.equal(responseAt, started + 29_920);
+      assert.equal(clock.now(), started + 30_040);
+      assert.equal(blocked.mock.callCount(), 1);
+      assert.deepEqual(
+        submissions.map(({ kind, sequence }) => [kind, sequence]),
+        [
+          ["baseline", 0],
+          ["heartbeat", 1],
+          ["heartbeat", 2],
+        ],
+      );
+
+      inventory(await call(fake, 5, "agent.list"), [{ ...approved, agent_status: "blocked" }]);
+      await until(() => clock.waits().includes(30_000));
+      clock.advance(5_000);
+      assert.equal(await connector.observeHook({ ...hint, status: "idle" }), "unavailable");
+      assert.equal(submissions.length, 3);
+      assert.equal(fake.calls.length, 6);
+      assert.equal(blocked.mock.callCount(), 1);
+    },
+  );
+}
+
 for (const cause of [
   "read gap",
   "status stream loss",
