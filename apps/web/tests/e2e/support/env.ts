@@ -166,6 +166,7 @@ export function serverEnv(databaseUrl: string = runtimeDatabaseUrl()): Record<st
       .join(","),
     // The default. All clients share one rate-limit counter for each path.
     AUTH_TRUSTED_PROXY: "none",
+    TRUSTED_PROXY_HOPS: "0",
     GITHUB_PILOT_BINDING: JSON.stringify(E2E_GITHUB_BINDING),
     // The browser test intercepts the listing API. An unparseable key prevents any real calls.
     GITHUB_PILOT_PRIVATE_KEY: "e2e-unparseable-key-for-browser-tests",

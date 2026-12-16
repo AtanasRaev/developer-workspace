@@ -23,3 +23,4 @@ process.env.SIGNUP_ALLOWED_EMAILS = "owner@example.com, Second@Example.COM ";
 // Most tests need one rate-limit counter per client IP, so the default instance trusts the
 // single-value X-Forwarded-For header as on Vercel. auth-client-ip.test.ts covers both modes.
 process.env.AUTH_TRUSTED_PROXY = "vercel";
+process.env.TRUSTED_PROXY_HOPS = "0";

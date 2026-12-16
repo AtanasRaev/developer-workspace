@@ -96,12 +96,12 @@ The operator can prepare the existing development login `devws_app_runtime` and 
 
 Before the run, confirm the prior operator backend and lock are gone and that the runtime login is passwordless. Hold deployments and concurrent database credential and Vercel setting changes. Confirm that the owner can restore the working legacy pooled URL through a private channel. Never retrieve it from a deployment bundle or retrieve the current Secret value. The tool pins the development branch, compute, database, role, Vercel team, project, and stable alias. It reads Vercel setting metadata without decrypting the value. Read access alone does not establish write authority.
 
-Use the owner's private Linux terminal and the reviewed main commit in the repository root. Do not use a recorded terminal, shell tracing, a debugger, or a terminal relay. Turn off core dumps. The command contains target identifiers only.
+Use the owner's private Linux terminal and the reviewed main commit in the repository root. Set `WEBHOOK_DEVELOPMENT_DB_HOST` from the approved direct endpoint in the private development configuration. Set `DEVELOPMENT_POOLER_DB_HOST` from the corresponding pooled endpoint for the later login check. Turn off core dumps. Use a terminal without recording, shell tracing, a debugger, or a relay.
 
 ```sh
 ulimit -c 0
 env -i PATH="$PATH" node --disable-sigusr1 apps/web/scripts/runtime-credential-operator.ts \
-  ep-holy-grass-bhq8xvrq.c-10.eu-central-1.aws.neon.tech \
+  "$WEBHOOK_DEVELOPMENT_DB_HOST" \
   team_5wbl3L8VpvgQMWGvKs3MLN33 prj_AJUBIwf8LZd5XLwUHhiX4gTAbj9F
 ```
 
@@ -178,7 +178,7 @@ else
 fi
 ```
 
-From the repository root, send the new direct URL to GitHub over a private pipe. The command checks the exact URL target, reads the migration ledger, and checks all 14 migration checksums before it invokes `gh`. It sends the URL to `gh` through standard input. GitHub CLI encrypts the value before upload. This command uses existing Neon and GitHub CLI authentication. Use a private terminal without recording or a debugger. Do not run `neon connection-string` on its own. [Neon CLI connection strings](https://neon.com/docs/cli/connection-string), [GitHub CLI secret input](https://cli.github.com/manual/gh_secret_set).
+From the repository root, send the new direct URL to GitHub over a private pipe. Export `WEBHOOK_DEVELOPMENT_DB_HOST` with the approved direct hostname from private configuration. The command checks the URL target against this value. It reads the migration ledger and checks all 14 migration checksums before it invokes `gh`. It sends the URL to `gh` through standard input. GitHub CLI encrypts the value before upload. This command uses existing Neon and GitHub CLI authentication. Use a private terminal without recording or a debugger. Do not run `neon connection-string` on its own. [Neon CLI connection strings](https://neon.com/docs/cli/connection-string), [GitHub CLI secret input](https://cli.github.com/manual/gh_secret_set).
 
 ```bash
 set +x
@@ -197,7 +197,7 @@ node --disable-sigusr1 --input-type=module -e '
       if (read.status !== 0) throw new Error();
       const url = new URL(read.stdout.trim());
       if (url.protocol !== "postgresql:" || url.username !== "neondb_owner" || !url.password ||
-          url.hostname !== "ep-holy-grass-bhq8xvrq.c-10.eu-central-1.aws.neon.tech" ||
+          url.hostname !== process.env.WEBHOOK_DEVELOPMENT_DB_HOST ||
           (url.port && url.port !== "5432") || url.pathname !== "/devws_dev" || url.hash ||
           url.searchParams.getAll("sslmode").length !== 1 ||
           url.searchParams.get("sslmode") !== "verify-full" ||
@@ -227,8 +227,8 @@ Retain the before-reset list of any positively identified legacy clients. Use `p
 In the private terminal, use `psql -X -W` to try the old password with both endpoints. Start a fresh process for each probe. Enter the old password only at the hidden prompt. Expect an explicit password authentication failure on each endpoint. A network or TLS error does not pass. If a deliberately held pre-reset direct or pooler connection remains, check it without reconnecting. Stop if it can still run a query.
 
 ```bash
-psql -X -W 'host=ep-holy-grass-bhq8xvrq.c-10.eu-central-1.aws.neon.tech dbname=devws_dev user=neondb_owner sslmode=verify-full connect_timeout=10' -c 'SELECT 1'
-psql -X -W 'host=ep-holy-grass-bhq8xvrq-pooler.c-10.eu-central-1.aws.neon.tech dbname=devws_dev user=neondb_owner sslmode=verify-full connect_timeout=10' -c 'SELECT 1'
+psql -X -W "host=$WEBHOOK_DEVELOPMENT_DB_HOST dbname=devws_dev user=neondb_owner sslmode=verify-full connect_timeout=10" -c 'SELECT 1'
+psql -X -W "host=$DEVELOPMENT_POOLER_DB_HOST dbname=devws_dev user=neondb_owner sslmode=verify-full connect_timeout=10" -c 'SELECT 1'
 ```
 
 Recheck the stable deployment's health as `devws_app_runtime`. Resume manual deploy eligibility only after the secret replacement and the session checks pass. Keep ingest and the receiver disabled.
@@ -281,7 +281,7 @@ SELECT count(*) AS records,
 FROM public._prisma_migrations;
 ```
 
-Run the reviewed commands from the repository root only after installation approval. Supply the direct operator URL in `DIRECT_URL` and the direct limited runtime URL in `DATABASE_URL` for these processes only. Use `devws_dev` at `ep-holy-grass-bhq8xvrq.c-10.eu-central-1.aws.neon.tech` with `sslmode=verify-full` for both. Do not source the old checkout configuration.
+Run the reviewed commands from the repository root only after installation approval. Supply the direct operator URL in `DIRECT_URL` and the direct limited runtime URL in `DATABASE_URL` for these processes only. Use the approved direct development host and the `devws_dev` database with `sslmode=verify-full` for both. Do not source the old checkout configuration.
 
 ```sh
 pnpm --filter @devws/web exec node scripts/webhook-db-roles.ts install --development
@@ -292,7 +292,7 @@ Run the second command only if the first succeeds. Require the exact result `web
 
 ##### Development catalog evidence for install and check (Implemented, hosted use planned)
 
-Use this explicit mode if the runtime credential exists only in Vercel. Supply only the private direct operator URL in `DIRECT_URL`. The command accepts only the documented development hostname, port 5432, database `devws_dev`, role `neondb_owner`, and `sslmode=verify-full`. Do not send the operator credential to Vercel.
+Use this mode if the runtime credential exists only in Vercel. Set `DIRECT_URL` to the private direct operator URL. Set `WEBHOOK_DEVELOPMENT_DB_HOST` to the approved direct hostname from private configuration. The command checks the URL against that hostname, port 5432, database `devws_dev`, role `neondb_owner`, and `sslmode=verify-full`. Keep the hostname and the operator credential in private configuration.
 
 Before each command, confirm the expected READY deployment on `project-hxr8y.vercel.app`. Make one signed-in GET request to `/api/v1/ready`. Require HTTP 200 and record the request time in UTC. In the SQL Editor for the development branch and `devws_dev`, read the matching backend PID and query start time. Replace the example timestamp with the lower bound of the confirmed request window. Use evidence only when one row matches that request window. Repeat the read-only readiness check if the row is gone or the match is ambiguous.
 

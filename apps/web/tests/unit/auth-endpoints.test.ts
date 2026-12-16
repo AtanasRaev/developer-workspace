@@ -15,6 +15,7 @@ const auth = createAuth(
     BETTER_AUTH_URL: "http://localhost:3000",
     SIGNUP_ALLOWED_EMAILS: "",
     AUTH_TRUSTED_PROXY: "none",
+    TRUSTED_PROXY_HOPS: 0,
   },
   {} as PrismaClient,
 );

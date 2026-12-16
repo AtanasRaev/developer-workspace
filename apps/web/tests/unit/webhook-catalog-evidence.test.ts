@@ -1,9 +1,11 @@
+import { spawnSync } from "node:child_process";
+import { resolve } from "node:path";
 import { expect, it } from "vitest";
 import { assertCatalogTarget, parseCatalogEvidence } from "../../scripts/webhook-db-roles";
 
 const queryStartedAt = "2026-12-08T17:31:36.123456Z";
 const args = ["--catalog-evidence", "123", queryStartedAt];
-const host = "ep-holy-grass-bhq8xvrq.c-10.eu-central-1.aws.neon.tech";
+const host = "direct-db.example.invalid";
 const base = `postgresql://neondb_owner:synthetic@${host}/devws_dev`;
 
 it("keeps direct authentication as the default and limits catalog evidence to development install and check", () => {
@@ -40,7 +42,7 @@ it("rejects malformed, missing, and extra evidence fields", () => {
 
 it("pins the direct operator target and requires certificate verification without URL overrides", () => {
   const valid = `${base}?sslmode=verify-full`;
-  expect(assertCatalogTarget(valid).hostname).toBe(host);
+  expect(assertCatalogTarget(valid, host).hostname).toBe(host);
   for (const invalid of [
     base,
     `${base}?sslmode=require`,
@@ -54,6 +56,28 @@ it("pins the direct operator target and requires certificate verification withou
     valid.replace("postgresql:", "https:"),
     "not-a-url-with-a-synthetic-secret",
   ]) {
-    expect(() => assertCatalogTarget(invalid)).toThrow(/^invalid_catalog_target$/);
+    expect(() => assertCatalogTarget(invalid, host)).toThrow(/^invalid_catalog_target$/);
   }
+});
+
+it.each(["https://direct-db.example.invalid", "direct-db-pooler.example.invalid", "secret value"])(
+  "rejects a malformed expected host without printing the value",
+  (invalid) => {
+    expect(() => assertCatalogTarget(`${base}?sslmode=verify-full`, invalid)).toThrow(
+      /^WEBHOOK_DEVELOPMENT_DB_HOST must be a direct database hostname$/,
+    );
+  },
+);
+
+it("reports a missing expected host before it connects", () => {
+  const script = resolve(import.meta.dirname, "../../scripts/webhook-db-roles.ts");
+  const result = spawnSync(process.execPath, [script, "check", "--development", ...args], {
+    env: { NODE_ENV: "test", DIRECT_URL: `${base}?sslmode=verify-full` },
+    encoding: "utf8",
+  });
+  expect(result.status).toBe(1);
+  expect(result.stdout).toBe("");
+  expect(result.stderr).toBe(
+    "webhook_db_roles: WEBHOOK_DEVELOPMENT_DB_HOST is required for catalog evidence\n",
+  );
 });

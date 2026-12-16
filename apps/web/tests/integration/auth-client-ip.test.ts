@@ -133,3 +133,38 @@ describe("AUTH_TRUSTED_PROXY=vercel", () => {
     expect(sessions).toEqual([{ ipAddress: "203.0.113.73" }]);
   });
 });
+
+describe("TRUSTED_PROXY_HOPS=2", () => {
+  const auth = createAuth(
+    { ...getAuthEnv(), AUTH_TRUSTED_PROXY: "none", TRUSTED_PROXY_HOPS: 2 },
+    db,
+  );
+
+  it("counts failed sign-ins for the second address from the right", async () => {
+    const statuses: number[] = [];
+    for (let i = 1; i <= 6; i++) {
+      statuses.push(
+        (await wrongSignIn(auth, spoofedHeaders(i), `198.18.0.${i}, 203.0.113.74, 192.0.2.1`))
+          .status,
+      );
+    }
+    expect(statuses).toEqual([401, 401, 401, 401, 401, 429]);
+    expect((await wrongSignIn(auth, {}, "203.0.113.75, 192.0.2.1")).status).toBe(401);
+    expect(await rateLimitKeys()).toEqual([
+      "203.0.113.74|/sign-in/email",
+      "203.0.113.75|/sign-in/email",
+    ]);
+  });
+
+  it("stores the same selected address in the session", async () => {
+    const res = await authRequest("/sign-in/email", {
+      body: { email: EMAIL, password: PASSWORD },
+      ip: "198.18.0.1, 203.0.113.76, 192.0.2.1",
+      headers: { [CLIENT_IP_HEADER]: "198.18.0.2" },
+      auth,
+    });
+    expect(res.status).toBe(200);
+    const sessions = await db.session.findMany({ select: { ipAddress: true } });
+    expect(sessions).toEqual([{ ipAddress: "203.0.113.76" }]);
+  });
+});

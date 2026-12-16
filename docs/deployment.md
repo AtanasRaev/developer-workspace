@@ -236,7 +236,9 @@ The hosted check passed on 2026-12-02 for deployment `dpl_9hPr44RG3jqiqKxjM21der
 
 The retained probe output records these results. The verifier confirmed that the stable origin still pointed to the tested deployment. This result applies only to that deployment. The GitHub Actions run records the deployment and its automated smoke checks. [Deploy development run](https://github.com/AtanasRaev/developer-workspace/actions/runs/46855809213)
 
-Set `AUTH_TRUSTED_PROXY=vercel` on Vercel. Then the rate limits use the `X-Forwarded-For` value. The Vercel documentation says that Vercel overwrites this header (https://vercel.com/docs/headers/request-headers). Do this check after the first deployment:
+Set `AUTH_TRUSTED_PROXY=vercel` on Vercel. Leave `TRUSTED_PROXY_HOPS` unset or set it to `0`. The app requires one IP address in the `X-Forwarded-For` header that Vercel sets. Vercel also supplies the forwarded host and protocol. Set `BETTER_AUTH_URL` to the stable HTTPS origin for browser authentication, cookies, and the sign-in redirect. [Vercel request headers](https://vercel.com/docs/headers/request-headers)
+
+Do this check after the first deployment:
 
 1. Find the public IP address of your computer, as the internet sees it (for example in the settings of your router, or on a page of your network provider). Better Auth writes an IPv4 address as it is (an IPv4-mapped IPv6 address `::ffff:a.b.c.d` becomes `a.b.c.d`). It writes an IPv6 address in the full form, with all 8 groups of 4 hexadecimal digits, and keeps only the first 64 bits (the /64 network). For example, `2001:db8:1:2:aaaa::1` becomes `2001:0db8:0001:0002:0000:0000:0000:0000`.
 2. In the Neon console, open the **SQL Editor** for the branch `development` and the database `devws_dev`. Run this query and keep the result ("before"):
@@ -311,6 +313,7 @@ Vercel has two types of environment variables. The current Vercel documentation 
 | `BETTER_AUTH_URL`       | Config (off)     | The same value as `DEVELOPMENT_ORIGIN`                                                                         |
 | `SIGNUP_ALLOWED_EMAILS` | Secret (on)      | Your email address (comma-separated list)                                                                      |
 | `AUTH_TRUSTED_PROXY`    | Config (off)     | `vercel` (refer to "`AUTH_TRUSTED_PROXY=vercel`")                                                              |
+| `TRUSTED_PROXY_HOPS`    | Config (off)     | Unset (default `0`)                                                                                            |
 
 Do not set `DIRECT_URL`, `TEST_DATABASE_URL`, `BETTER_AUTH_TRUSTED_ORIGINS`, `BETTER_AUTH_SECRETS` or `BETTER_AUTH_TELEMETRY_ENDPOINT` on Vercel. Do not add variables to the Preview or Development environments of the Vercel project.
 

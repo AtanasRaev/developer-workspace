@@ -1,5 +1,6 @@
 import { getSessionCookie } from "better-auth/cookies";
 import { type NextRequest, NextResponse } from "next/server";
+import { getAuthEnv } from "@/lib/env/server";
 import { buildCsp, createNonce } from "@/lib/security/csp";
 
 /**
@@ -11,7 +12,7 @@ import { buildCsp, createNonce } from "@/lib/security/csp";
  *    cookie would then cause a redirect loop.
  * 2. A Content Security Policy with a new nonce on each HTML page response.
  *
- * Do not import server-only, database or auth configuration modules here.
+ * Read the public origin from the environment. Keep database and auth initialization out of the proxy.
  */
 
 export const SIGN_IN_PATH = "/sign-in";
@@ -22,7 +23,7 @@ export function isAppPath(pathname: string): boolean {
 
 export function proxy(request: NextRequest): NextResponse {
   if (isAppPath(request.nextUrl.pathname) && !getSessionCookie(request.headers)) {
-    return NextResponse.redirect(new URL(SIGN_IN_PATH, request.url));
+    return NextResponse.redirect(new URL(SIGN_IN_PATH, getAuthEnv().BETTER_AUTH_URL));
   }
 
   const nonce = createNonce();

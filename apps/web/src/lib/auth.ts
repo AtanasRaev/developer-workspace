@@ -1,4 +1,5 @@
 import "server-only";
+import { isIP } from "node:net";
 import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import { createAuthMiddleware } from "better-auth/api";
@@ -216,25 +217,35 @@ export function rejectUnlistedAuthRequest(request: Request): Response | null {
 export const CLIENT_IP_HEADER = "x-devws-client-ip";
 
 /**
- * The header with the client IP on Vercel. Vercel overwrites this header at its edge, so a
- * client cannot set it (https://vercel.com/docs/headers/request-headers). Better Auth accepts
- * only a single valid IP. Other values give no client IP (shared counter, see below).
+ * Vercel overwrites this header at its edge. That mode requires one address.
+ * The self-hosted mode selects an address by counting from the right.
  */
-export const VERCEL_CLIENT_IP_HEADER = "x-forwarded-for";
+const FORWARDED_FOR_HEADER = "x-forwarded-for";
 
 /**
  * Returns a copy of the request in which `CLIENT_IP_HEADER` contains only a value from the trusted
- * proxy. With `none`, the header is removed. Better Auth then has no client IP. In production it
- * uses one shared counter per path ("no-trusted-ip"), in development and test "127.0.0.1".
+ * proxy. Without a trusted address, Better Auth uses one shared counter per path. The counter
+ * uses "no-trusted-ip" in production and "127.0.0.1" in development and test.
  * Do not use `disableIpTracking`: with it and no IP, Better Auth skips the rate limit.
  */
-export function withTrustedClientIp(request: Request, trustedProxy: TrustedProxy): Request {
+export function withTrustedClientIp(
+  request: Request,
+  trustedProxy: TrustedProxy,
+  trustedProxyHops: number,
+): Request {
   const headers = new Headers(request.headers);
   headers.delete(CLIENT_IP_HEADER);
-  if (trustedProxy === "vercel") {
-    const ip = request.headers.get(VERCEL_CLIENT_IP_HEADER);
-    if (ip !== null) {
-      headers.set(CLIENT_IP_HEADER, ip);
+  const hops = trustedProxy === "vercel" ? 1 : trustedProxyHops;
+  const forwardedFor = headers.get(FORWARDED_FOR_HEADER);
+  if (hops > 0 && forwardedFor !== null) {
+    const addresses = forwardedFor.split(",");
+    if (addresses.length >= hops && (trustedProxy !== "vercel" || addresses.length === 1)) {
+      // Validate the selected address and every proxy entry to its right. Keep empty entries
+      // in the chain so a malformed header cannot shift the selected position.
+      const suffix = addresses.slice(-hops).map((ip) => ip.replace(/^[ \t]+|[ \t]+$/g, ""));
+      if (suffix.every((ip) => !ip.includes("%") && isIP(ip) !== 0)) {
+        headers.set(CLIENT_IP_HEADER, suffix[0]!);
+      }
     }
   }
   // Build the copy from its parts. `new Request(request, init)` fails in `next start`: the route
@@ -340,7 +351,9 @@ export function createAuth(env: AuthEnv, db: PrismaClient) {
     }
     let response: Response;
     try {
-      response = await handler(withTrustedClientIp(request, env.AUTH_TRUSTED_PROXY));
+      response = await handler(
+        withTrustedClientIp(request, env.AUTH_TRUSTED_PROXY, env.TRUSTED_PROXY_HOPS),
+      );
     } catch (error) {
       // Unexpected errors (for example database errors). Only the class name and the code.
       writeAuthLog("error", "Unexpected error", reduceLogArg(error));

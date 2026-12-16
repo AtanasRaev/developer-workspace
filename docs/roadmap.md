@@ -177,11 +177,15 @@ Compose builds and starts the web app and PostgreSQL. A separate service applies
 
 The Compose web app uses `devws_app_runtime`. The migration service uses a separate database owner login. See [Self-hosting with Docker Compose](self-hosting.md).
 
+### Reverse proxy for self-hosting (Implemented, v0.8 slice 3)
+
+Compose supports a fixed trusted proxy path for authentication rate limits and session IPs. The default hop count is zero. The public HTTPS origin sets the cookie flags and the early sign-in redirect. See the [Caddy and nginx configurations](self-hosting.md#reverse-proxy-implemented-v08).
+
 ### Remaining work (Planned, v0.8)
 
 The owner will set up separate runtime and migration logins for hosted production and verify the serving app's database role.
 
-Public registration after email verification and password recovery. A production environment and database. Security hardening. `trustedProxies` for self-hosting. Onboarding, accessibility, performance, backups and data export.
+Public registration after email verification and password recovery. A production environment and database. Security hardening. Onboarding, accessibility, performance, backups and data export.
 
 Completion criterion: a developer who does not know the project can install or register, connect a project and start work without help.
 

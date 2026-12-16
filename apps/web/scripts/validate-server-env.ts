@@ -1,6 +1,7 @@
 import { EnvValidationError, parseAuthEnv, parseDatabaseEnv } from "../src/lib/env/server.ts";
 
 try {
+  // Apply the same origin and proxy rules that the auth handler uses.
   parseAuthEnv(process.env);
   parseDatabaseEnv(process.env);
 } catch (error) {

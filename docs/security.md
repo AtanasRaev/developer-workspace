@@ -94,7 +94,7 @@ Better Auth checks `POST` requests. It does not check `GET`, `HEAD` or `OPTIONS`
 | Request                                                                                                                               | Result                                    |
 | ------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
 | With a cookie, `Origin` is not trusted                                                                                                | `403 INVALID_ORIGIN`                      |
-| With a cookie, no `Origin` (and no `Referer`), or `Origin: null`                                                                      | `403 MISSING_OR_NULL_ORIGIN`              |
+| With a cookie, no `Origin` or `Referer`, or `Origin: null` without `Sec-Fetch-Site: same-origin`                                      | `403 MISSING_OR_NULL_ORIGIN`              |
 | Sign-in or sign-up without a cookie, `Origin` is not trusted                                                                          | `403 INVALID_ORIGIN`                      |
 | Sign-in or sign-up without a cookie, `Sec-Fetch-Site: cross-site` and `Sec-Fetch-Mode: navigate`                                      | `403 CROSS_SITE_NAVIGATION_LOGIN_BLOCKED` |
 | Sign-in or sign-up without a cookie, without `Origin` and `Referer`, with a `Sec-Fetch-*` header (for example `Sec-Fetch-Mode: cors`) | `403 MISSING_OR_NULL_ORIGIN`              |
@@ -102,6 +102,8 @@ Better Auth checks `POST` requests. It does not check `GET`, `HEAD` or `OPTIONS`
 | `callbackURL` that is not on the trusted origin                                                                                       | `403 INVALID_CALLBACK_URL`                |
 
 The integration tests cover all rows except the two `Sec-Fetch-*` rows (`apps/web/tests/integration/auth-origin.test.ts`). The independent v0.0.4 verification saw the `Sec-Fetch-Mode: cors` row against `next start`: the Node.js `fetch` function sends this header. The rule is in `validateFormCsrf` of Better Auth 1.7.25 (`api/middlewares/origin-check.mjs`).
+
+For `Origin: null` with `Sec-Fetch-Site: same-origin`, Better Auth can read the origin from the request URL. It checks that origin against the same trusted origin list.
 
 ### Project write routes (Implemented, v0.1 first slice)
 
@@ -148,26 +150,23 @@ Better Auth selects the rule for each request from the path only (not from the m
 
 **Risk:** the first request for a key inserts a row. After that, each counted request for the key uses an interactive database transaction. A large burst of requests to the enabled endpoints can use all connections in the pool. Prisma then cannot start the transaction in time and stops the request with `P2028`. The server then returns the generic `500` response (see "Logging"). Unknown paths no longer add rows or transactions. Mitigation: Vercel Deployment Protection (v0.0.7, refer to "Deployment Protection").
 
-### Client IP (Implemented, v0.0.3)
+### Client IP (Implemented, v0.8)
 
-Better Auth reads the client IP only from the internal header `x-devws-client-ip` (`advanced.ipAddress.ipAddressHeaders`). The handler removes this header from each incoming request. Then it sets the header only from a trusted proxy (`withTrustedClientIp` in `apps/web/src/lib/auth.ts`). Better Auth does not read `X-Forwarded-For`, `X-Real-IP` or other headers for the client IP.
+The authentication handler removes `x-devws-client-ip` from each incoming request. It sets this internal header only when it gets a valid address from the configured proxy. Better Auth uses only the internal header for HTTP rate limits and `Session.ipAddress`. Better Auth keeps the first 64 bits of IPv6 addresses and converts IPv4-mapped IPv6 addresses to IPv4.
 
-The variable `AUTH_TRUSTED_PROXY` sets the trusted proxy. Validation rejects all other values, and authentication does not start.
+| Settings                                                        | Address selection                                                                                                                                    |
+| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AUTH_TRUSTED_PROXY=none` and `TRUSTED_PROXY_HOPS=0` (defaults) | Ignore all client IP headers.                                                                                                                        |
+| `AUTH_TRUSTED_PROXY=none` and `TRUSTED_PROXY_HOPS=N`            | Use the Nth address from the right of `X-Forwarded-For`. Each entry from the selected address to the right end must be a plain IPv4 or IPv6 address. |
+| `AUTH_TRUSTED_PROXY=vercel` and `TRUSTED_PROXY_HOPS=0`          | Require one plain IP address in `X-Forwarded-For`. Use this setting only on Vercel.                                                                  |
 
-| `AUTH_TRUSTED_PROXY`               | Client IP for the rate limits                                                                          |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| Not set, empty or `none` (default) | None. All clients share one counter for each path.                                                     |
-| `vercel`                           | The `X-Forwarded-For` value. It must be one valid IP. Other values give no client IP (shared counter). |
-
-- With no client IP, Better Auth uses the key `no-trusted-ip` in production. In development and test it uses `127.0.0.1`. Both are one shared counter for each path. A test against `next start` confirmed the production key.
-- **Risk:** with the shared counter, one client can use the limit of all clients. For example, 5 failed sign-ins in 60 seconds stop all sign-ins for 60 seconds. This is intentional: a shared limit is safe, a limit that a client can change is not.
-- Do not use the Better Auth option `disableIpTracking`. When it is on and there is no client IP, Better Auth skips the rate limit (`better-auth/dist/api/rate-limiter/index.mjs`).
-- Vercel overwrites `X-Forwarded-For` to prevent IP spoofing. A client can set this header on other hosts. Use the `vercel` setting on Vercel only. The project does not use Vercel Trusted Proxy (Enterprise), which changes this header. [Vercel request headers](https://vercel.com/docs/headers/request-headers#x-forwarded-for)
-- The hosted check passed on 2026-12-02. The result applies only to the development deployment tested that day. [Deployment record and check procedure](deployment.md#auth_trusted_proxyvercel-implemented-v007)
-- Better Auth also writes the client IP to `Session.ipAddress`. With `none`, the value is empty in production.
-- `apps/web/tests/integration/auth-client-ip.test.ts` covers both values. With `none`, it sends 6 failed sign-ins and changes `X-Forwarded-For`, `X-Real-IP`, `X-Vercel-Forwarded-For`, `CF-Connecting-IP`, `True-Client-IP`, `Fastly-Client-IP`, `X-Client-IP`, `Forwarded` and `x-devws-client-ip` in each request. The 6th request gets `429`.
-- The other integration tests use `vercel` (`apps/web/tests/setup/integration.ts`), because they need one counter for each test IP.
-- Self-hosting behind a proxy that adds values to `X-Forwarded-For` needs `trustedProxies` (Planned, v0.8).
+- Keep all requests on the same trusted path before you set a positive hop count. The app cannot verify the proxy path from a request header. [Self-hosting reverse proxy configuration](self-hosting.md#reverse-proxy-implemented-v08)
+- A short or invalid chain gives no trusted address. Next.js can fill an absent `X-Forwarded-For` with the connection peer. With one trusted hop, this can put requests in the proxy's bucket if the proxy omits the header.
+- With no trusted address, production uses the shared `no-trusted-ip` counter for each path and stores an empty session IP. Development and tests use `127.0.0.1`. Keep IP tracking enabled so the shared counter applies.
+- Vercel sets `X-Forwarded-For` at its edge. The earlier hosted check covers the deployment tested that day. [Vercel request headers](https://vercel.com/docs/headers/request-headers#x-forwarded-for), [Deployment record and check procedure](deployment.md#auth_trusted_proxyvercel-implemented-v007)
+- `auth-client-ip.test.ts` checks the counters and session IPs for the default, Vercel, and two-hop modes.
+- The Herdr intake limits use a shared ingress counter and one counter for each authenticated device. They do not use IP addresses. Application logs do not include client IP headers.
+- `BETTER_AUTH_URL` sets the public origin for cookies, authentication, browser mutations, and the early sign-in redirect. The app does not set this origin from `Host`, `X-Forwarded-Host`, `X-Forwarded-Proto`, or `Forwarded`.
 
 ## API authorization (Implemented, v0.0.4)
 
@@ -299,7 +298,7 @@ Server components cannot set cookies. A session refresh in a server component wo
 
 ### Proxy session check (Implemented, v0.0.5)
 
-- The proxy checks only if a session cookie exists for `/app` and `/app/*` (`getSessionCookie` from `better-auth/cookies`, both cookie names). Without the cookie, it redirects to `/sign-in` (`307`). It does not read the database.
+- The proxy checks for a session cookie on `/app` and `/app/*` (`getSessionCookie` from `better-auth/cookies`, both cookie names). Without the cookie, it redirects to `/sign-in` on `BETTER_AUTH_URL` (`307`). It does not read the database.
 - The `(app)` layout does the real session check with `requirePageSession`. A cookie that is not valid (for example, the session is deleted) gets a redirect to `/sign-in` from the layout.
 - The proxy does not send `/sign-in` or `/sign-up` to `/app` when a cookie exists. A stale cookie would then cause a redirect loop. The sign-in page, the sign-up page and the landing page show a link to `/app` when the session is valid. They do not redirect.
 
@@ -417,4 +416,3 @@ The local connector reads only the approved Herdr methods and sends only the sep
 | ---------------------------------------- | ------- |
 | Invitations                              | v0.4    |
 | Email verification and password recovery | v0.8    |
-| `trustedProxies` for self-hosting        | v0.8    |

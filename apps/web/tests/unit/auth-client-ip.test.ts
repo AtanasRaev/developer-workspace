@@ -17,8 +17,10 @@ describe("withTrustedClientIp", () => {
         "x-forwarded-for": "203.0.113.2",
         "x-real-ip": "203.0.113.3",
         "x-vercel-forwarded-for": "203.0.113.4",
+        forwarded: "for=203.0.113.5",
       }),
       "none",
+      0,
     );
     expect(result.headers.get(CLIENT_IP_HEADER)).toBeNull();
   });
@@ -27,6 +29,7 @@ describe("withTrustedClientIp", () => {
     const result = withTrustedClientIp(
       request({ [CLIENT_IP_HEADER]: "203.0.113.1", "x-forwarded-for": "203.0.113.2" }),
       "vercel",
+      0,
     );
     expect(result.headers.get(CLIENT_IP_HEADER)).toBe("203.0.113.2");
   });
@@ -35,12 +38,54 @@ describe("withTrustedClientIp", () => {
     const result = withTrustedClientIp(
       request({ [CLIENT_IP_HEADER]: "203.0.113.1", "x-real-ip": "203.0.113.3" }),
       "vercel",
+      0,
     );
     expect(result.headers.get(CLIENT_IP_HEADER)).toBeNull();
   });
 
+  it.each([
+    [1, "203.0.113.1", "203.0.113.1"],
+    [1, "203.0.113.1, 203.0.113.2", "203.0.113.2"],
+    [2, "203.0.113.1, 203.0.113.2, 192.0.2.1", "203.0.113.2"],
+    [2, "untrusted-prefix, ,\t2001:db8::1\t, 2001:db8::2", "2001:db8::1"],
+    [1, "::ffff:203.0.113.2", "::ffff:203.0.113.2"],
+  ])("selects the address for %i hops from %j", (hops, chain, address) => {
+    const result = withTrustedClientIp(
+      request({ "x-forwarded-for": chain, [CLIENT_IP_HEADER]: "192.0.2.2" }),
+      "none",
+      hops,
+    );
+    expect(result.headers.get(CLIENT_IP_HEADER)).toBe(address);
+  });
+
+  it.each([
+    [1, ""],
+    [1, " \t "],
+    [1, "203.0.113.1,"],
+    [2, "203.0.113.1, ,192.0.2.1"],
+    [2, "203.0.113.1, unknown"],
+    [2, "203.0.113.1"],
+    [1, "203.0.113.1:443"],
+    [1, "203.0.113.999"],
+    [1, '"203.0.113.1"'],
+    [1, "[2001:db8::1]:443"],
+    [1, "fe80::1%eth0"],
+  ])("uses no client address for %i hops from %j", (hops, chain) => {
+    const result = withTrustedClientIp(
+      request({ "x-forwarded-for": chain, [CLIENT_IP_HEADER]: "192.0.2.2" }),
+      "none",
+      hops,
+    );
+    expect(result.headers.get(CLIENT_IP_HEADER)).toBeNull();
+  });
+
+  it("uses no client address when the self-hosted proxy header is absent", () => {
+    const result = withTrustedClientIp(request({ "x-real-ip": "203.0.113.1" }), "none", 1);
+    expect(result.headers.get(CLIENT_IP_HEADER)).toBeNull();
+  });
+
   it("keeps the method, the URL, the other headers and the body", async () => {
-    const result = withTrustedClientIp(request({ origin: "http://localhost:3000" }), "none");
+    const result = withTrustedClientIp(request({ origin: "http://localhost:3000" }), "none", 0);
     expect(result.method).toBe("POST");
     expect(result.url).toBe("http://localhost:3000/api/auth/sign-in/email");
     expect(result.headers.get("origin")).toBe("http://localhost:3000");
@@ -55,7 +100,7 @@ describe("withTrustedClientIp", () => {
         return typeof value === "function" ? value.bind(target) : value;
       },
     });
-    const result = withTrustedClientIp(wrapped, "vercel");
+    const result = withTrustedClientIp(wrapped, "vercel", 0);
     expect(result.headers.get(CLIENT_IP_HEADER)).toBe("203.0.113.2");
     expect(await result.json()).toEqual({ email: "owner@example.com" });
   });
@@ -64,6 +109,7 @@ describe("withTrustedClientIp", () => {
     const result = withTrustedClientIp(
       new Request("http://localhost:3000/api/auth/get-session", { method: "GET" }),
       "none",
+      0,
     );
     expect(result.method).toBe("GET");
     expect(result.body).toBeNull();

@@ -24,6 +24,16 @@ describe("Compose startup environment check", () => {
       "BETTER_AUTH_URL: must not contain credentials",
     ],
     [
+      { TRUSTED_PROXY_HOPS: "-1" },
+      "auth",
+      "TRUSTED_PROXY_HOPS: must be a non-negative safe integer in decimal notation",
+    ],
+    [
+      { AUTH_TRUSTED_PROXY: "vercel", TRUSTED_PROXY_HOPS: "1" },
+      "auth",
+      "TRUSTED_PROXY_HOPS: must be 0 when AUTH_TRUSTED_PROXY is vercel",
+    ],
+    [
       { DATABASE_URL: "mysql://devws:synthetic@postgres/devws" },
       "database",
       "DATABASE_URL: must be a postgres:// URL",
@@ -40,7 +50,7 @@ describe("Compose startup environment check", () => {
 
   it("accepts valid settings without a database connection", () => {
     const result = spawnSync(process.execPath, ["--conditions=react-server", script], {
-      env: validEnv,
+      env: { ...validEnv, TRUSTED_PROXY_HOPS: "2" },
       encoding: "utf8",
     });
     expect(result.status).toBe(0);
@@ -107,6 +117,7 @@ describe("parseAuthEnv", () => {
       BETTER_AUTH_URL: "https://app.example.com",
       SIGNUP_ALLOWED_EMAILS: "a@example.com,b@example.com",
       AUTH_TRUSTED_PROXY: "none",
+      TRUSTED_PROXY_HOPS: 0,
     });
   });
 
@@ -118,6 +129,21 @@ describe("parseAuthEnv", () => {
   it.each(["none", "vercel"])("accepts AUTH_TRUSTED_PROXY=%s", (value) => {
     expect(parseAuthEnv({ ...valid, AUTH_TRUSTED_PROXY: value }).AUTH_TRUSTED_PROXY).toBe(value);
   });
+
+  it.each(["0", "1", "2"])("parses TRUSTED_PROXY_HOPS=%s as a number", (value) => {
+    expect(parseAuthEnv({ ...valid, TRUSTED_PROXY_HOPS: value }).TRUSTED_PROXY_HOPS).toBe(
+      Number(value),
+    );
+  });
+
+  it.each(["", "-1", "+1", "1.5", "1e2", "01", " 1", "1\n", "9007199254740992", "invalid"])(
+    "rejects TRUSTED_PROXY_HOPS=%j",
+    (value) => {
+      expect(messageOf(() => parseAuthEnv({ ...valid, TRUSTED_PROXY_HOPS: value }))).toMatch(
+        /TRUSTED_PROXY_HOPS: must be a non-negative safe integer in decimal notation/,
+      );
+    },
+  );
 
   it.each(["Vercel", "VERCEL", " vercel", "vercel ", "true", "1", "cloudflare", "x-forwarded-for"])(
     "rejects AUTH_TRUSTED_PROXY=%j",
@@ -242,6 +268,7 @@ describe("parseAuthEnv", () => {
       BETTER_AUTH_SECRET: secret,
       BETTER_AUTH_URL: "http://localhost:3000",
       AUTH_TRUSTED_PROXY: "none",
+      TRUSTED_PROXY_HOPS: 0,
     };
     expect(parseAuthEnv(valid)).toEqual(expected);
     const parsed = parseAuthEnv({
@@ -258,6 +285,7 @@ describe("parseAuthEnv", () => {
         "BETTER_AUTH_SECRET",
         "BETTER_AUTH_URL",
         "SIGNUP_ALLOWED_EMAILS",
+        "TRUSTED_PROXY_HOPS",
       ].sort(),
     );
     expect(parseAuthEnv({ ...valid, BETTER_AUTH_TELEMETRY: "false" })).toEqual(expected);

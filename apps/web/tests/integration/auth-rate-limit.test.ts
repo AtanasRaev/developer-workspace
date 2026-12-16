@@ -102,10 +102,7 @@ describe("sign-in rate limit (5 per 60 s per IP)", () => {
     expect(Math.abs(Number(rows[0]!.lastRequest) - Date.now())).toBeLessThan(60_000);
   });
 
-  // Better Auth 1.7.25 trusts only a single-value X-Forwarded-For header (no trustedProxies).
-  // A multi-value header gives no client IP. In development and test, Better Auth then uses
-  // 127.0.0.1. In production it uses one shared "no-trusted-ip" bucket per path.
-  it("uses one shared bucket for multi-value X-Forwarded-For headers", async () => {
+  it("uses one shared bucket for multi-value X-Forwarded-For headers in Vercel mode", async () => {
     await signUpOwner();
     for (let i = 0; i < 5; i++) {
       const ip = `198.51.100.${i + 1}, 10.0.0.1`;
