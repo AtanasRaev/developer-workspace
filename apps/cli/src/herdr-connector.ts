@@ -4,13 +4,19 @@ import { parseAgentList, parsePong, type InventoryAgent } from "./herdr-discover
 import { HerdrDelivery, type HerdrDestination } from "./herdr-delivery.ts";
 import { lockHerdrEndpoint } from "./herdr-endpoint-lock.ts";
 import type { HerdrEvent } from "./herdr-event-contract.ts";
+import { parseLocalObservation, type HookResult, type LocalObservation } from "./herdr-hooks.ts";
 import { endpointIdentity, exchangeHerdr } from "./herdr-ipc.ts";
 import { HerdrLocalState, type HerdrSelection } from "./herdr-local-state.ts";
 
 type Approval = NonNullable<ReturnType<HerdrLocalState["approval"]>>;
 type Clock = { now: () => number; wait: (ms: number, signal: AbortSignal) => Promise<void> };
 type Health = "off" | "stale" | "current" | "confirmation-required" | "error";
-type Occupant = { status: AgentObservation["status"]; sessionId: string; identity: string };
+type Occupant = {
+  status: AgentObservation["status"];
+  sessionId: string;
+  identity: string;
+  hints: Set<AgentObservation["status"]>;
+};
 
 function occupantIdentity({ workspace_id, terminal_id, agent, agent_session }: InventoryAgent) {
   const reference = agent_session
@@ -29,6 +35,7 @@ function isReadFailure(error: unknown): boolean {
 const clock: Clock = { now: Date.now, wait: (ms, signal) => sleep(ms, undefined, { signal }) };
 const activeDirectories = new Set<string>();
 const refreshMs = 30_000;
+const hookTimeoutMs = 5_000;
 
 export class HerdrConnector {
   #state: HerdrLocalState;
@@ -40,6 +47,8 @@ export class HerdrConnector {
   #task?: Promise<void>;
   #closed = false;
   #delivery?: HerdrDelivery;
+  readonly #shareHooks: boolean;
+  #offerHook?: (observation: LocalObservation) => Promise<HookResult>;
   #maintenance: ReturnType<typeof setInterval>;
 
   constructor(
@@ -48,6 +57,7 @@ export class HerdrConnector {
       clock?: Clock;
       limits?: ConstructorParameters<typeof HerdrLocalState>[2];
       destination?: HerdrDestination;
+      shareHooks?: boolean;
       onDeliveryBlocked?: () => void;
     } = {},
   ) {
@@ -55,6 +65,7 @@ export class HerdrConnector {
     this.#directory = directory;
     this.#clock = options.clock ?? clock;
     this.#state = new HerdrLocalState(directory, this.#clock.now, options.limits);
+    this.#shareHooks = options.shareHooks === true;
     if (options.destination) {
       this.#delivery = new HerdrDelivery(
         options.destination,
@@ -76,6 +87,17 @@ export class HerdrConnector {
 
   get health(): Health {
     return this.#health;
+  }
+
+  async observeHook(value: unknown): Promise<HookResult> {
+    const observation = parseLocalObservation(value);
+    if (!observation) return "invalid";
+    if (!this.#shareHooks || this.#health === "off" || this.#closed) return "off";
+    try {
+      return (await this.#offerHook?.(observation)) ?? "unavailable";
+    } catch {
+      return "unavailable";
+    }
   }
 
   // Call only after explicit local confirmation of this endpoint and scope.
@@ -216,6 +238,7 @@ export class HerdrConnector {
           throw error;
       } finally {
         segment.abort();
+        this.#offerHook = undefined;
         this.#delivery?.interrupt();
       }
       if (!permitted()) break;
@@ -253,6 +276,74 @@ export class HerdrConnector {
     let retryMs = 250;
     let upload: AbortController | undefined;
     let deliveryBoundary = false;
+    let pendingHook:
+      { run: (nextInventoryAt: number) => Promise<boolean>; cancel: () => void } | undefined;
+    const hookPermitted = () =>
+      !signal.aborted &&
+      permitted() &&
+      this.#health === "current" &&
+      endpointIdentity(endpoint) === identity;
+    this.#offerHook = async ({ agentSessionId, status }) => {
+      if (!permitted()) return "off";
+      const delivery = this.#delivery;
+      if (!delivery?.canAuthorizeHint || !hookPermitted()) return "unavailable";
+      const entry = [...occupants].find(([, { sessionId }]) => sessionId === agentSessionId);
+      if (!entry) return "unavailable";
+      const [paneId, occupant] = entry;
+      if (occupant.status === status || occupant.hints.has(status)) return "duplicate";
+      if (pendingHook) return "unavailable";
+
+      return new Promise<HookResult>((resolve) => {
+        const request = new AbortController();
+        const deadline = this.#clock.now() + hookTimeoutMs;
+        const finish = (result: HookResult) => {
+          if (request.signal.aborted) return;
+          pendingHook = undefined;
+          signal.removeEventListener("abort", cancel);
+          request.abort();
+          resolve(result);
+        };
+        const cancel = () => finish(this.#controller?.signal.aborted ? "off" : "unavailable");
+        pendingHook = {
+          cancel,
+          run: async (nextInventoryAt) => {
+            try {
+              const authorizationDeadline = Math.min(deadline, nextInventoryAt);
+              const stillCurrent = () =>
+                !request.signal.aborted &&
+                this.#clock.now() < authorizationDeadline &&
+                hookPermitted() &&
+                occupants.get(paneId)?.sessionId === agentSessionId;
+              if (!stillCurrent()) return false;
+              const current = occupants.get(paneId)!;
+              if (current.status === status || current.hints.has(status)) {
+                finish("duplicate");
+                return false;
+              }
+              if (authorizationDeadline < deadline) {
+                void this.#wait(authorizationDeadline - this.#clock.now(), request.signal).then(
+                  cancel,
+                  cancel,
+                );
+              }
+              if ((await delivery.authorizeHint(request.signal, stillCurrent)) && stillCurrent()) {
+                current.hints.add(status);
+                finish("accepted");
+                return true;
+              }
+            } catch {
+              // Endpoint checks can fail if the local endpoint is replaced.
+            } finally {
+              cancel();
+            }
+            return false;
+          },
+        };
+        signal.addEventListener("abort", cancel, { once: true });
+        void this.#wait(hookTimeoutMs, request.signal).then(cancel, cancel);
+        wake?.abort();
+      });
+    };
     const stopStatus = () => {
       paneStream?.abort();
       statusPanes = [];
@@ -262,6 +353,7 @@ export class HerdrConnector {
       const accepted = panes.filter(({ workspaceId }) => inScope(workspaceId));
       if (!accepted.length) return;
       if (identityBoundary) {
+        pendingHook?.cancel();
         upload?.abort();
         deliveryBoundary = true;
         this.#health = "stale";
@@ -275,6 +367,13 @@ export class HerdrConnector {
     const failed = () => {
       this.#health = "stale";
       segment.abort();
+    };
+    const markStatusGap = () => {
+      this.#health = "stale";
+      statusGap = true;
+      pendingHook?.cancel();
+      upload?.abort();
+      wake?.abort();
     };
 
     await exchangeHerdr(connection, "lifecycle", { event, failed });
@@ -302,8 +401,7 @@ export class HerdrConnector {
         if (signal.aborted || !permitted()) return;
         // A malformed inventory ends the run. A read failure uses the live lifecycle anchor.
         if (!isReadFailure(error)) throw error;
-        this.#health = "stale";
-        statusGap = true;
+        markStatusGap();
         continue;
       }
       if (signal.aborted || !permitted()) return;
@@ -314,6 +412,7 @@ export class HerdrConnector {
       for (const [pane, occupant] of occupants) {
         const agent = current.get(pane);
         if (!agent || occupant.identity !== occupantIdentity(agent)) {
+          pendingHook?.cancel();
           occupants.delete(pane);
           deliveryBoundary = true;
         }
@@ -325,6 +424,7 @@ export class HerdrConnector {
       if (panes.length !== statusPanes.length || panes.some((pane, i) => pane !== statusPanes[i])) {
         this.#health = "stale";
         deliveryBoundary = true;
+        pendingHook?.cancel();
         stopStatus();
         // Install the new set, then read a fresh baseline with both subscriptions running.
         if (panes.length) {
@@ -332,18 +432,12 @@ export class HerdrConnector {
           statusPanes = panes;
           const statusSignal = AbortSignal.any([signal, paneStream.signal]);
           const statusConnection = { ...connection, signal: statusSignal };
-          const statusFailed = () => {
-            this.#health = "stale";
-            statusGap = true;
-            upload?.abort();
-            wake?.abort();
-          };
           try {
-            await exchangeHerdr(statusConnection, panes, { event, failed: statusFailed });
+            await exchangeHerdr(statusConnection, panes, { event, failed: markStatusGap });
           } catch (error) {
             if (statusSignal.aborted) continue;
             if (!isReadFailure(error)) throw error;
-            statusFailed();
+            markStatusGap();
           }
         }
         continue;
@@ -372,12 +466,29 @@ export class HerdrConnector {
           uploadPermitted,
         );
         upload = undefined;
+        if (!this.#delivery.canAuthorizeHint) pendingHook?.cancel();
       }
 
-      if (!dirty && !statusGap) {
+      const nextInventoryAt = this.#clock.now() + refreshMs;
+      while (
+        !dirty &&
+        !statusGap &&
+        !signal.aborted &&
+        permitted() &&
+        this.#clock.now() < nextInventoryAt
+      ) {
+        if (pendingHook) {
+          // Only a reconciled inventory can confirm a state and add an observation.
+          if (await pendingHook.run(nextInventoryAt)) break;
+          continue;
+        }
         wake = new AbortController();
-        await this.#wait(refreshMs, AbortSignal.any([signal, wake.signal]));
+        await this.#wait(
+          nextInventoryAt - this.#clock.now(),
+          AbortSignal.any([signal, wake.signal]),
+        );
         wake = undefined;
+        if (!pendingHook) break;
       }
     }
   }
@@ -401,10 +512,12 @@ export class HerdrConnector {
       const previous = occupants.get(agent.pane_id);
       const same = previous?.identity === identity;
       const sessionId = same ? previous.sessionId : crypto.randomUUID();
-      occupants.set(agent.pane_id, { sessionId, identity, status });
+      const changed = !same || previous.status !== status;
+      const hints = changed ? new Set<AgentObservation["status"]>() : previous.hints;
+      occupants.set(agent.pane_id, { sessionId, identity, status, hints });
       const sample: Sample = { provider: "herdr", agentSessionId: sessionId, agentType, status };
       inventory.push(sample);
-      if (!same || previous.status !== status) additions.push(sample);
+      if (changed) additions.push(sample);
     }
     const records = this.#state.queue(approval, additions);
     return permitted() ? { records, inventory } : undefined;

@@ -1,5 +1,5 @@
 import { Agent as HttpAgent, request as httpRequest } from "node:http";
-import type { IncomingMessage } from "node:http";
+import type { ClientRequest, IncomingMessage } from "node:http";
 import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
 import { CliError } from "./error.ts";
 
@@ -14,13 +14,52 @@ async function readJson(response: IncomingMessage, maxResponse: number): Promise
     if (size > maxResponse) throw new Error();
     parts.push(chunk);
   }
-  return JSON.parse(Buffer.concat(parts).toString("utf8")) as unknown;
+  return JSON.parse(
+    new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(parts)),
+  ) as unknown;
+}
+
+function handleRequestFailure(outgoing: ClientRequest, fail: () => void) {
+  let responded = false;
+  outgoing.once("response", () => {
+    responded = true;
+  });
+  outgoing.once("upgrade", (_response, socket) => {
+    socket.destroy();
+    fail();
+  });
+  outgoing.once("error", fail);
+  outgoing.once("close", () => {
+    if (!responded) fail();
+  });
 }
 
 export function requestJson(
   url: URL,
   token: string,
   service: "timer" | "task",
+  maxResponse: number,
+  body?: string,
+) {
+  return requestBoundedJson(url, { Authorization: `Bearer ${token}` }, service, maxResponse, body);
+}
+
+export function requestLocalMonitoring(url: URL, cookie: string) {
+  if (
+    url.protocol !== "http:" ||
+    !["127.0.0.1", "[::1]"].includes(url.hostname) ||
+    url.username ||
+    url.password
+  ) {
+    throw new CliError("Use a literal loopback HTTP origin.");
+  }
+  return requestBoundedJson(url, { Cookie: cookie }, "monitoring", 4 * 1024 * 1024);
+}
+
+function requestBoundedJson(
+  url: URL,
+  auth: { Authorization: string } | { Cookie: string },
+  service: "timer" | "task" | "monitoring",
   maxResponse: number,
   body?: string,
 ) {
@@ -33,8 +72,10 @@ export function requestJson(
       {
         agent: secure ? httpsAgent : httpAgent,
         signal: AbortSignal.timeout(10_000),
+        ...(service === "monitoring" ? { maxHeaderSize: 8192 } : {}),
         method: body === undefined ? "GET" : "PATCH",
         headers: {
+          ...auth,
           Accept: "application/json",
           ...(body === undefined
             ? {}
@@ -50,6 +91,11 @@ export function requestJson(
           );
           return;
         }
+        if (service === "monitoring" && status !== 200) {
+          response.destroy();
+          resolve({ status, body: undefined });
+          return;
+        }
 
         try {
           resolve({ status, body: await readJson(response, maxResponse) });
@@ -58,10 +104,9 @@ export function requestJson(
         }
       },
     );
-    outgoing.once("error", () =>
+    handleRequestFailure(outgoing, () =>
       reject(new CliError(`The ${service} server could not be reached safely.`)),
     );
-    outgoing.setHeader("Authorization", `Bearer ${token}`);
     outgoing.end(body);
   });
 }
@@ -104,6 +149,9 @@ export function postAcknowledgment(url: URL, token: string, body: string, signal
         }
         response.once("error", fail);
         response.once("aborted", fail);
+        response.once("close", () => {
+          if (!response.complete) fail();
+        });
         response.once("data", () => {
           response.destroy();
           fail();
@@ -112,7 +160,7 @@ export function postAcknowledgment(url: URL, token: string, body: string, signal
         response.resume();
       },
     );
-    outgoing.once("error", fail);
+    handleRequestFailure(outgoing, fail);
     outgoing.end(body);
   });
 }

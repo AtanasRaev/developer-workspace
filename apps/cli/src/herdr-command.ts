@@ -1,18 +1,105 @@
 import { isAbsolute } from "node:path";
+import { addAbortSignal, type Readable, type Writable } from "node:stream";
 import { HerdrId } from "@devws/contracts/herdr-values";
 import { createHerdrCredentialStore } from "./credential-store.ts";
-import { CliError } from "./error.ts";
+import { CliError, ProtocolOutputAbandonedError } from "./error.ts";
 import { HerdrConnector } from "./herdr-connector.ts";
 import { checkHerdrCredential } from "./herdr-delivery.ts";
+import { readHerdrHooks } from "./herdr-hooks.ts";
+import { runHerdrMcp } from "./herdr-mcp.ts";
 import { requirePrivateDiagnostics } from "./private-diagnostics.ts";
 import { promptToken } from "./prompt.ts";
 import { parseOrigin } from "./state.ts";
 
 const usage =
-  "Use workspace herdr login|logout --server <https-origin> --device <id>, or workspace herdr run --server <https-origin> --device <id> --state <directory> --endpoint <socket> --scope <session|workspace-ids>.";
+  "Use workspace herdr login|logout --server <https-origin> --device <id>, workspace herdr run --server <https-origin> --device <id> --state <directory> --endpoint <socket> --scope <session|workspace-ids> [--hooks], or workspace herdr mcp --server <loopback-origin> --workspace <id>.";
 
-export async function runHerdrCommand(args: readonly string[], output: (message: string) => void) {
-  const [command, ...rest] = args;
+type ProtocolIO = { input: Readable; stdout: Writable; stderr: Writable };
+
+async function withProtocolOutput(
+  { stdout, stderr }: ProtocolIO,
+  run: (
+    write: (message: string, stop?: AbortSignal) => Promise<void>,
+    signal: AbortSignal,
+  ) => Promise<void>,
+) {
+  const failed = new AbortController();
+  let outputAbandoned = false;
+  const fail = () => failed.abort();
+  // Keep the handlers for the lifetime of the CLI streams. A pending write can
+  // report an error after collection has already stopped.
+  stdout.once("error", fail);
+  stderr.on("error", ignoreNoticeError);
+  const write = (message: string, stop?: AbortSignal) =>
+    new Promise<void>((resolve, reject) => {
+      const signal = stop ? AbortSignal.any([failed.signal, stop]) : failed.signal;
+      let written = false;
+      let drained = false;
+      const complete = () => {
+        if (!written || !drained) return;
+        signal.removeEventListener("abort", cancel);
+        resolve();
+      };
+      const drain = () => {
+        drained = true;
+        complete();
+      };
+      const cancel = () => {
+        stdout.off("drain", drain);
+        if (stop?.aborted && !written) {
+          // Node can keep its stdout pipe open after destroy(). Let the CLI exit after cleanup.
+          if (stdout === process.stdout) outputAbandoned = true;
+          else stdout.destroy();
+        }
+        reject(signal.reason);
+      };
+      if (signal.aborted) {
+        cancel();
+        return;
+      }
+      signal.addEventListener("abort", cancel, { once: true });
+      const ready = stdout.write(message + "\n", (error) => {
+        if (error) {
+          if (!stop?.aborted) fail();
+          return;
+        }
+        written = true;
+        complete();
+      });
+      if (ready) drain();
+      else if (!signal.aborted) stdout.once("drain", drain);
+    });
+  try {
+    await run(write, failed.signal);
+  } catch (error) {
+    if (!failed.signal.aborted) {
+      if (outputAbandoned) throw new ProtocolOutputAbandonedError(undefined, { cause: error });
+      throw error;
+    }
+  } finally {
+    if (failed.signal.aborted) stderr.write("The local Herdr output ended.\n");
+  }
+  return outputAbandoned;
+}
+
+function ignoreNoticeError() {
+  // A closed notice stream cannot report its error.
+}
+
+export async function runHerdrCommand(
+  args: readonly string[],
+  output: (message: string) => void,
+  io: ProtocolIO = { input: process.stdin, stdout: process.stdout, stderr: process.stderr },
+) {
+  const [command, ...commandArgs] = args;
+  if (command === "mcp") {
+    await withProtocolOutput(io, (write, signal) =>
+      runHerdrMcp(commandArgs, write, addAbortSignal(signal, io.input)),
+    );
+    return;
+  }
+  const shareHooks = command === "run" && commandArgs.at(-1) === "--hooks";
+  const rest = shareHooks ? commandArgs.slice(0, -1) : commandArgs;
   if (command === undefined || (command === "--help" && !rest.length)) {
     output(usage);
     return;
@@ -56,35 +143,64 @@ export async function runHerdrCommand(args: readonly string[], output: (message:
   if (!isAbsolute(directory) || !isAbsolute(endpoint)) throw new CliError(usage);
 
   const credential = await store.read(target);
-  const connector = new HerdrConnector(directory, {
-    destination: { ...target, credential },
-    onDeliveryBlocked: () =>
-      output("Herdr uploads stopped for this run. Check the device enrollment and credential."),
-  });
-  let stopped = false;
-  function stop() {
-    stopped = true;
-    try {
-      connector.stop();
-    } catch {
-      process.exitCode = 1;
+  const collect = async (
+    write?: (message: string, stop?: AbortSignal) => Promise<void>,
+    outputFailed?: AbortSignal,
+  ) => {
+    const notice = shareHooks ? (message: string) => io.stderr.write(message + "\n") : output;
+    const connector = new HerdrConnector(directory, {
+      destination: { ...target, credential },
+      shareHooks,
+      onDeliveryBlocked: () =>
+        notice("Herdr uploads stopped for this run. Check the device enrollment and credential."),
+    });
+    const hookInput = new AbortController();
+    let hookTask: Promise<void> | undefined;
+    let stopped = false;
+    function stop() {
+      stopped = true;
+      hookInput.abort();
+      try {
+        connector.stop();
+      } catch {
+        process.exitCode = 1;
+      }
     }
-  }
 
-  process.on("SIGINT", stop);
-  process.on("SIGTERM", stop);
-  try {
-    connector.approve({ endpoint, scope: scope === "session" ? scope : scope.split(",") });
-    if (!stopped) await connector.start();
-    await connector.finished();
-    if (stopped) output("Herdr collection stopped.");
-    else if (connector.health === "confirmation-required") {
-      output("Herdr continuity ended. Confirm the local endpoint and scope before you run again.");
-    } else if (connector.health === "error")
-      throw new CliError("Herdr collection ended with an error.");
-  } finally {
-    process.off("SIGINT", stop);
-    process.off("SIGTERM", stop);
-    await connector.close();
-  }
+    process.on("SIGINT", stop);
+    process.on("SIGTERM", stop);
+    outputFailed?.addEventListener("abort", stop, { once: true });
+    try {
+      connector.approve({ endpoint, scope: scope === "session" ? scope : scope.split(",") });
+      if (!stopped) await connector.start();
+      if (write && !stopped) {
+        hookTask = readHerdrHooks(
+          addAbortSignal(hookInput.signal, io.input),
+          (value) => connector.observeHook(value),
+          write,
+          hookInput.signal,
+        ).catch(() => {
+          if (!hookInput.signal.aborted) notice("The local hook input ended.");
+        });
+      }
+      await connector.finished();
+      if (stopped && !outputFailed?.aborted) notice("Herdr collection stopped.");
+      else if (connector.health === "confirmation-required") {
+        notice(
+          "Herdr continuity ended. Confirm the local endpoint and scope before you run again.",
+        );
+      } else if (connector.health === "error") {
+        throw new CliError("Herdr collection ended with an error.");
+      }
+    } finally {
+      hookInput.abort();
+      await hookTask;
+      process.off("SIGINT", stop);
+      process.off("SIGTERM", stop);
+      outputFailed?.removeEventListener("abort", stop);
+      await connector.close();
+    }
+  };
+  if (shareHooks) return withProtocolOutput(io, collect);
+  else await collect();
 }

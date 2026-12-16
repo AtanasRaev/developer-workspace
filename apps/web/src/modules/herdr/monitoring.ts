@@ -1,5 +1,12 @@
 import "server-only";
-import type { HerdrMonitoring, HerdrMonitoringQuery } from "@devws/contracts/herdr-monitoring";
+import {
+  type HerdrMonitoring,
+  type HerdrMonitoringQuery,
+  type HerdrMonitoringSummary,
+  herdrMonitoringHistoryLimit as historyLimit,
+  herdrMonitoringLinkLimit,
+} from "@devws/contracts/herdr-monitoring";
+import { HERDR_MAX_BATCH as agentLimit } from "@devws/contracts/herdr-values";
 import type { Prisma } from "@/generated/prisma/client";
 import { getDb } from "@/lib/db";
 import {
@@ -11,17 +18,14 @@ import { listRecentHerdrActivity, readings } from "./activity";
 import { listAssociations } from "./associations";
 
 type Device = HerdrMonitoring["devices"][number];
-const historyLimit = 50;
-const agentLimit = 256;
 
-async function listDevices(
+async function listDeviceRows(
   db: Prisma.TransactionClient,
   { workspaceId, userId }: WorkspaceAccess,
   checkedAt: Date,
-  associations: Awaited<ReturnType<typeof listAssociations>>,
-  { olderAlerts, newerAlerts }: HerdrMonitoringQuery,
-): Promise<Device[]> {
-  const devices = await db.$queryRaw<
+  { deviceId, deviceLimit }: HerdrMonitoringQuery,
+) {
+  return db.$queryRaw<
     {
       id: string;
       streamId: string | null;
@@ -49,12 +53,31 @@ async function listDevices(
       END AS coverage
     FROM "HerdrDevice" d
     WHERE d."workspaceId" = ${workspaceId}::uuid AND d."userId" = ${userId}::uuid
+        AND (${deviceId ?? null}::uuid IS NULL OR d.id = ${deviceId ?? null}::uuid)
     ORDER BY d."createdAt" DESC, d.id
+    LIMIT ${deviceLimit === undefined ? null : deviceLimit + 1}::int
   `;
-  const cursor = olderAlerts ?? newerAlerts;
+}
 
-  return Promise.all(
-    devices.map(async (device) => {
+function deviceStatus(device: Awaited<ReturnType<typeof listDeviceRows>>[number]) {
+  return { ...device, lastHeartbeatAt: device.lastHeartbeatAt?.toISOString() ?? null };
+}
+
+async function listDevices(
+  db: Prisma.TransactionClient,
+  { workspaceId }: WorkspaceAccess,
+  checkedAt: Date,
+  associations: Awaited<ReturnType<typeof listAssociations>>,
+  query: HerdrMonitoringQuery,
+  devices: Awaited<ReturnType<typeof listDeviceRows>>,
+) {
+  const { olderAlerts, newerAlerts, deviceLimit } = query;
+  const cursor = olderAlerts ?? newerAlerts;
+  const truncated = deviceLimit !== undefined && devices.length > deviceLimit;
+  const historyFetchLimit = historyLimit + 1;
+
+  const items = await Promise.all(
+    devices.slice(0, deviceLimit).map(async (device): Promise<Device> => {
       const current =
         device.coverage !== "awaitingBaseline"
           ? await db.$queryRaw<{ value: unknown }[]>`
@@ -82,7 +105,7 @@ async function listDevices(
         WHERE b."workspaceId" = ${workspaceId}::uuid AND b."deviceId" = ${device.id}::uuid
             AND b.kind = 'baseline'
         ORDER BY b."sentAt" DESC
-        LIMIT ${historyLimit}
+        LIMIT ${historyFetchLimit}
       ), activity AS (
         SELECT s.kind, s."streamId", s.sequence, s."receivedAt", s.observations,
             s."gapBeforeBaseline", b."sentAt" AS "baselineAt"
@@ -93,10 +116,10 @@ async function listDevices(
           WHERE s."workspaceId" = ${workspaceId}::uuid AND s."deviceId" = ${device.id}::uuid
               AND s."streamId" = b."streamId" AND s.kind <> 'heartbeat'
           ORDER BY s.sequence DESC
-          LIMIT ${historyLimit}
+          LIMIT ${historyFetchLimit}
         ) s
         ORDER BY b."sentAt" DESC, s.sequence DESC
-        LIMIT ${historyLimit}
+        LIMIT ${historyFetchLimit}
       )
       SELECT a.kind, a."streamId", a."receivedAt", a.observations,
         a."gapBeforeBaseline" OR (a.kind = 'baseline' AND EXISTS (
@@ -115,7 +138,7 @@ async function listDevices(
           history.push({ kind: "observation", streamId: row.streamId, ...observation });
         }
         if (row.kind === "gap" || row.gapBeforeBaseline) history.push({ kind: "gap", ...marker });
-        if (history.length >= historyLimit) break;
+        if (history.length > historyLimit) break;
       }
       const recent = await listRecentHerdrActivity(
         db,
@@ -129,15 +152,16 @@ async function listDevices(
           : undefined,
       );
       return {
-        ...device,
+        ...deviceStatus(device),
         ...recent,
-        lastHeartbeatAt: device.lastHeartbeatAt?.toISOString() ?? null,
         readings: readings(current.slice(0, agentLimit).map(({ value }) => value)),
         readingsTruncated: current.length > agentLimit,
         history: history.slice(0, historyLimit),
+        historyTruncated: history.length > historyLimit,
       };
     }),
   );
+  return { items, truncated };
 }
 
 export async function getHerdrMonitoring(
@@ -152,11 +176,24 @@ export async function getHerdrMonitoring(
         { checkedAt: Date }[]
       >`SELECT statement_timestamp() AS "checkedAt"`;
       const checkedAt = clock!.checkedAt;
-      const associations = await listAssociations(db, access);
-      const devices = await listDevices(db, access, checkedAt, associations, query);
+      const rows = await listDeviceRows(db, access, checkedAt, query);
+      const selectedIds =
+        query.deviceId || query.deviceLimit !== undefined
+          ? rows.slice(0, query.deviceLimit).map(({ id }) => id)
+          : undefined;
+      const links = await listAssociations(
+        db,
+        access,
+        selectedIds,
+        query.deviceId ? herdrMonitoringLinkLimit + 1 : undefined,
+      );
+      const associations = query.deviceId ? links.slice(0, herdrMonitoringLinkLimit) : links;
+      const devices = await listDevices(db, access, checkedAt, associations, query, rows);
       return {
         checkedAt: checkedAt.toISOString(),
-        devices,
+        devices: devices.items,
+        ...(query.deviceLimit === undefined ? {} : { devicesTruncated: devices.truncated }),
+        associationsTruncated: links.length > associations.length,
         associations: associations.map(({ id, agent, target, label, archived }) => ({
           id,
           agent,
@@ -164,6 +201,30 @@ export async function getHerdrMonitoring(
           label,
           archived,
         })),
+      };
+    },
+    { isolationLevel: "RepeatableRead" },
+  );
+}
+
+export async function getHerdrMonitoringSummary(
+  principal: Principal,
+  requestedWorkspaceId: string,
+  deviceLimit: number,
+): Promise<HerdrMonitoringSummary> {
+  const db = getDb();
+  return db.$transaction(
+    async (tx) => {
+      const access = await requirePersonalWorkspaceOwner(principal, requestedWorkspaceId, tx);
+      const [clock] = await tx.$queryRaw<
+        { checkedAt: Date }[]
+      >`SELECT statement_timestamp() AS "checkedAt"`;
+      const checkedAt = clock!.checkedAt;
+      const rows = await listDeviceRows(tx, access, checkedAt, { deviceLimit });
+      return {
+        checkedAt: checkedAt.toISOString(),
+        devices: rows.slice(0, deviceLimit).map(deviceStatus),
+        devicesTruncated: rows.length > deviceLimit,
       };
     },
     { isolationLevel: "RepeatableRead" },

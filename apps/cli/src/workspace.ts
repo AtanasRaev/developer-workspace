@@ -12,7 +12,7 @@ import {
 } from "@devws/contracts/terminal";
 import { createSecretToolStore } from "./credential-store.ts";
 import type { CredentialPurpose, CredentialStore } from "./credential-store.ts";
-import { CliError } from "./error.ts";
+import { CliError, ProtocolOutputAbandonedError } from "./error.ts";
 import { openGitWorktree } from "./git.ts";
 import { promptToken } from "./prompt.ts";
 import { openWorkspaceState, parseTarget } from "./state.ts";
@@ -64,8 +64,7 @@ export async function runWorkspace(args: readonly string[], options: Options = {
     return;
   }
   if (command === "herdr") {
-    await runHerdrCommand(commandArgs, output);
-    return;
+    return runHerdrCommand(commandArgs, output);
   }
   const timerCommand =
     command === "start" ||
@@ -303,11 +302,15 @@ function invokedDirectly(path: string | undefined) {
 
 if (invokedDirectly(process.argv[1])) {
   try {
-    await runWorkspace(process.argv.slice(2));
-  } catch (error) {
+    const outputAbandoned = await runWorkspace(process.argv.slice(2));
+    if (outputAbandoned) process.exit();
+  } catch (failure) {
+    const outputAbandoned = failure instanceof ProtocolOutputAbandonedError;
+    const error = outputAbandoned ? failure.cause : failure;
     const message =
       error instanceof CliError ? error.message : "The workspace command could not finish safely.";
-    process.stderr.write(`${message}\n`);
     process.exitCode = 1;
+    if (outputAbandoned) process.stderr.write(`${message}\n`, () => process.exit());
+    else process.stderr.write(`${message}\n`);
   }
 }

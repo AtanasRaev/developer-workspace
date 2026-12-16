@@ -2,7 +2,6 @@ import { chmod, mkdtemp, rm } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { TestContext } from "node:test";
 
 type Request = {
   id: string;
@@ -11,7 +10,10 @@ type Request = {
 };
 type Call = { request: Request; socket: Socket };
 
-export async function fakeHerdr(t: TestContext, endpoint?: string) {
+export async function fakeHerdr(
+  t: { after: (cleanup: () => void | Promise<void>) => void },
+  endpoint?: string,
+) {
   if (!endpoint) {
     const directory = await mkdtemp(join(tmpdir(), "devws-herdr-"));
     t.after(() => rm(directory, { recursive: true, force: true }));

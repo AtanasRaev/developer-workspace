@@ -36,6 +36,7 @@ export class HerdrDelivery {
   #clock: Clock;
   #stream?: { id: string; sequence: number; startedAt: number; heartbeatAt?: number };
   #retryAt = 0;
+  #nextHintAt = 0;
   #gap = false;
   #blocked = false;
   readonly #onBlocked?: () => void;
@@ -67,6 +68,36 @@ export class HerdrDelivery {
   interrupt() {
     this.#gap ||= this.#stream !== undefined;
     this.#stream = undefined;
+  }
+
+  get canAuthorizeHint() {
+    return !this.#blocked && this.#stream?.heartbeatAt !== undefined;
+  }
+
+  async authorizeHint(signal: AbortSignal, permitted: () => boolean) {
+    const now = this.#clock.now();
+    const stream = this.#stream;
+    if (
+      this.#blocked ||
+      stream?.heartbeatAt === undefined ||
+      now < this.#nextHintAt ||
+      now < this.#retryAt ||
+      signal.aborted ||
+      !permitted()
+    )
+      return false;
+
+    this.#nextHintAt = now + 5_000;
+    try {
+      stream.sequence++;
+      await this.#submit({ ...this.#envelope(now), kind: "heartbeat" }, signal, permitted, 1);
+      stream.heartbeatAt = now;
+      return true;
+    } catch {
+      // The server might have saved this heartbeat. Start a new stream at the next inventory.
+      this.interrupt();
+      return false;
+    }
   }
 
   async deliver(
@@ -169,23 +200,28 @@ export class HerdrDelivery {
     };
   }
 
-  async #submit(input: HerdrSubmissionInput, signal: AbortSignal, permitted: () => boolean) {
+  async #submit(
+    input: HerdrSubmissionInput,
+    signal: AbortSignal,
+    permitted: () => boolean,
+    attempts = 3,
+  ) {
     const body = JSON.stringify(HerdrSubmissionInput.parse(input));
     if (Buffer.byteLength(body) > HERDR_MAX_BODY_BYTES) throw new Error("HERDR_INTAKE_LIMIT");
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < attempts; attempt++) {
       if (signal.aborted || !permitted()) break;
       const status = await postAcknowledgment(this.#url, this.#credential, body, signal).catch(
         () => 0,
       );
-      if (signal.aborted || !permitted()) break;
-      if (status === 204) return;
       if (status === 401 || status === 403) {
         this.#blocked = true;
         this.#onBlocked?.();
         break;
       }
+      if (signal.aborted || !permitted()) break;
+      if (status === 204) return;
       if (status >= 400 && status < 500 && status !== 429) break;
-      if (attempt < 2) await this.#clock.wait(250 * 2 ** attempt, signal);
+      if (attempt + 1 < attempts) await this.#clock.wait(250 * 2 ** attempt, signal);
     }
     throw new Error("HERDR_INTAKE_UNAVAILABLE");
   }

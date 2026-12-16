@@ -24,7 +24,12 @@ export const E2E_USERS = {
   projects: { email: "e2e-projects@example.com", name: "E2E Project Owner" },
   receivedReports: { email: "e2e-received-reports@example.com", name: "E2E Report Owner" },
   herdrMonitoring: { email: "e2e-herdr-monitoring@example.com", name: "E2E Herdr Monitor" },
+  herdrHistory: { email: "e2e-herdr-history@example.com", name: "E2E Herdr History" },
   herdrAlerts: { email: "e2e-herdr-alerts@example.com", name: "E2E Herdr Alerts" },
+  herdrFilteredAlerts: {
+    email: "e2e-herdr-filtered-alerts@example.com",
+    name: "E2E Herdr Filtered Alerts",
+  },
   herdrAlertsOnePage: { email: "e2e-herdr-alerts-one-page@example.com", name: "E2E Herdr Alerts" },
   herdrAlertsTwoPages: {
     email: "e2e-herdr-alerts-two-pages@example.com",

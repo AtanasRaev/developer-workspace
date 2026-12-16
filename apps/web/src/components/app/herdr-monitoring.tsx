@@ -4,6 +4,7 @@ import type {
   HerdrTargetOptions,
   HerdrLinkInput,
   HerdrMonitoring as MonitoringData,
+  HerdrMonitoringQuery,
 } from "@devws/contracts/herdr-monitoring";
 import {
   herdrTargetIdSeparator,
@@ -268,7 +269,15 @@ function ActivityTotalsList({ totals }: { totals: ActivityTotals }) {
   );
 }
 
-function DeviceAlerts({ device }: { device: MonitoringData["devices"][number] }) {
+type DeviceFilter = Pick<HerdrMonitoringQuery, "deviceId" | "deviceLimit">;
+
+function DeviceAlerts({
+  device,
+  deviceFilter,
+}: {
+  device: MonitoringData["devices"][number];
+  deviceFilter: DeviceFilter;
+}) {
   return (
     <>
       {!!device.attention.length && (
@@ -290,7 +299,7 @@ function DeviceAlerts({ device }: { device: MonitoringData["devices"][number] })
           {device.newerAlertCursor && (
             <Link
               prefetch={false}
-              href={`?newerAlerts=${encodeURIComponent(device.newerAlertCursor)}`}
+              href={{ query: { ...deviceFilter, newerAlerts: device.newerAlertCursor } }}
               className="underline"
             >
               Newer alerts
@@ -299,7 +308,7 @@ function DeviceAlerts({ device }: { device: MonitoringData["devices"][number] })
           {device.olderAlertCursor && (
             <Link
               prefetch={false}
-              href={`?olderAlerts=${encodeURIComponent(device.olderAlertCursor)}`}
+              href={{ query: { ...deviceFilter, olderAlerts: device.olderAlertCursor } }}
               className="underline"
             >
               Older alerts
@@ -311,7 +320,15 @@ function DeviceAlerts({ device }: { device: MonitoringData["devices"][number] })
   );
 }
 
-export function HerdrMonitoring({ data, apiPath }: { data: MonitoringData; apiPath: string }) {
+export function HerdrMonitoring({
+  data,
+  deviceFilter,
+  apiPath,
+}: {
+  data: MonitoringData;
+  deviceFilter: DeviceFilter;
+  apiPath: string;
+}) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
@@ -407,7 +424,7 @@ export function HerdrMonitoring({ data, apiPath }: { data: MonitoringData; apiPa
               </p>
             )}
             {device.readingsTruncated && <p>Shows the first 256 observed agents.</p>}
-            <DeviceAlerts device={device} />
+            <DeviceAlerts device={device} deviceFilter={deviceFilter} />
             <details>
               <summary className="cursor-pointer">Recent observed activity</summary>
               <div className="mt-2 grid gap-2">
@@ -468,6 +485,7 @@ export function HerdrMonitoring({ data, apiPath }: { data: MonitoringData; apiPa
           />
         )}
         <p role="status">{message}</p>
+        {data.associationsTruncated && <p>Shows the first 50 links and their project activity.</p>}
         {!data.associations.length && <p>No saved links.</p>}
         <ul className="grid gap-2" aria-label="Saved agent links">
           {data.associations.map(({ id, agent, target, label, archived }) => {

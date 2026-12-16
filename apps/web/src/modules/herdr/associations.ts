@@ -1,5 +1,5 @@
 import "server-only";
-import type { HerdrLinkInput, HerdrTargetQuery } from "@devws/contracts/herdr-monitoring";
+import { type HerdrLinkInput, type HerdrTargetQuery } from "@devws/contracts/herdr-monitoring";
 import { herdrTargetIdSeparator } from "@devws/contracts/herdr-target-values";
 import { z } from "zod";
 import { Prisma } from "@/generated/prisma/client";
@@ -45,7 +45,10 @@ function targetDetails(row: TargetRow): { target: Target; label: string } {
 export async function listAssociations(
   db: Prisma.TransactionClient,
   { workspaceId, userId }: WorkspaceAccess,
+  deviceIds?: readonly string[],
+  limit?: number,
 ) {
+  if (deviceIds?.length === 0) return [];
   const rows = await db.$queryRaw<
     (TargetRow & {
       id: string;
@@ -55,16 +58,22 @@ export async function listAssociations(
       archived: boolean;
     })[]
   >`
+    WITH links AS MATERIALIZED (
+      SELECT * FROM "HerdrAssociation"
+      WHERE "workspaceId" = ${workspaceId}::uuid AND "userId" = ${userId}::uuid
+          ${deviceIds ? Prisma.sql`AND "deviceId" IN (${Prisma.join(deviceIds.map((id) => Prisma.sql`${id}::uuid`))})` : Prisma.empty}
+      ORDER BY "deviceId", "streamId", "agentSessionId", "projectId", "taskId", "workSessionId"
+      LIMIT ${limit ?? null}::int
+    )
     SELECT a.id, a."deviceId", a."streamId", a."agentSessionId", a."projectId", a."taskId", a."workSessionId",
         p.name AS "projectName", t.title AS "taskTitle", s."stoppedAt",
         (p."archivedAt" IS NOT NULL OR t."archivedAt" IS NOT NULL) AS archived
-    FROM "HerdrAssociation" a
+    FROM links a
     JOIN "Project" p ON p."workspaceId" = a."workspaceId" AND p.id = a."projectId"
     LEFT JOIN "Task" t ON t."workspaceId" = a."workspaceId" AND t."projectId" = p.id AND t.id = a."taskId"
     LEFT JOIN "CompletedTimerSession" s ON s."workspaceId" = a."workspaceId" AND s."projectId" = p.id
         AND s.id = a."workSessionId"
-    WHERE a."workspaceId" = ${workspaceId}::uuid AND a."userId" = ${userId}::uuid
-        AND (a."taskId" IS NULL OR t.id IS NOT NULL) AND (a."workSessionId" IS NULL OR s.id IS NOT NULL)
+    WHERE (a."taskId" IS NULL OR t.id IS NOT NULL) AND (a."workSessionId" IS NULL OR s.id IS NOT NULL)
     ORDER BY a.id
   `;
   return rows.map(({ id, deviceId, streamId, agentSessionId, archived, ...target }) => ({

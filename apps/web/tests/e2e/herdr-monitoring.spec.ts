@@ -1,5 +1,8 @@
+import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import type { ProjectItem, TaskItem } from "@devws/contracts";
 import type { APIRequest, Page } from "@playwright/test";
 import {
@@ -11,8 +14,98 @@ import {
 import { E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
 import { SERVER_LOG_KEY } from "./support/start-server";
+import { seedHerdrAlertFixtureLinks } from "./support/test-db";
 
 test.use({ viewport: { width: 320, height: 640 } });
+
+test("MCP reports history truncation only when the server omits entries", async ({
+  page,
+  request,
+}) => {
+  await signUp(page, E2E_USERS.herdrHistory);
+  const path = (await page.getByRole("link", { name: "Herdr monitoring" }).getAttribute("href"))!;
+  const workspaceId = path.split("/").at(-2)!;
+  const origin = new URL(page.url()).origin;
+  const enrolled = await page.request.post(`/api/v1/workspaces/${workspaceId}/herdr-devices`, {
+    headers: { origin },
+    data: { enroll: true },
+  });
+  expect(enrolled.status()).toBe(201);
+  const { id: deviceId, credential } = (await enrolled.json()).data as {
+    id: string;
+    credential: string;
+  };
+  const session = (await page.context().cookies()).find(
+    ({ name }) => name === "better-auth.session_token",
+  );
+  if (!session) throw new Error("Missing synthetic monitoring session.");
+  const sessionCookie = `${session.name}=${session.value}`;
+  const mcpOrigin = new URL(origin);
+  mcpOrigin.hostname = "127.0.0.1";
+  const cli = fileURLToPath(new URL("../../../cli/src/workspace.ts", import.meta.url));
+
+  async function readHistory() {
+    const running = promisify(execFile)(
+      process.execPath,
+      [cli, "herdr", "mcp", "--server", mcpOrigin.origin, "--workspace", workspaceId],
+      { env: { NODE_ENV: "test", DEVWS_MCP_SESSION_COOKIE: sessionCookie }, timeout: 8_000 },
+    );
+    const frames = [
+      {
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-11-25",
+          capabilities: {},
+          clientInfo: { name: "herdr-history-test", version: "1" },
+        },
+      },
+      { method: "notifications/initialized" },
+      { id: 2, method: "tools/call", params: { name: "monitor_device", arguments: { deviceId } } },
+    ];
+    running.child.stdin!.end(
+      frames.map((frame) => JSON.stringify({ jsonrpc: "2.0", ...frame })).join("\n") + "\n",
+    );
+    const { stdout, stderr } = await running;
+    expect(stderr).toBe("");
+    const response = stdout
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line))
+      .find(({ id }) => id === 2);
+    expect(response?.result?.isError).toBe(false);
+    return response.result.structuredContent.device.history;
+  }
+
+  async function submit(data: unknown) {
+    const response = await request.post(`${origin}/api/v1/herdr/intake`, {
+      headers: { authorization: `Bearer ${credential}` },
+      data,
+    });
+    expect(response.status()).toBe(204);
+  }
+
+  const { observations, ...envelope } = herdrBaseline(
+    Array.from({ length: 49 }, () => randomUUID()),
+  );
+  const base = { ...envelope, observations: [] };
+  await submit(base);
+  await submit(herdrSignal(base, 1));
+  for (const [index, observation] of observations.entries()) {
+    await submit(herdrObservationBatch(base, [observation], index + 2, "working"));
+  }
+  const complete = await readHistory();
+  expect(complete.truncated).toBe(false);
+  expect(complete.items).toHaveLength(50);
+  expect(complete.items[49].kind).toBe("baseline");
+
+  await submit(herdrObservationBatch(base, observations.slice(0, 1), 51, "blocked"));
+  const truncated = await readHistory();
+  expect(truncated.truncated).toBe(true);
+  expect(truncated.items).toHaveLength(50);
+  expect(truncated.items[0]).toMatchObject({ kind: "observation", status: "blocked" });
+  expect(truncated.items.slice(1)).toEqual(complete.items.slice(0, 49));
+});
 
 test("monitors a private device and manages exact links with the keyboard", async ({
   page,
@@ -530,6 +623,105 @@ for (const [count, owner, clearNewer] of [
     }
   });
 }
+
+test("keeps monitoring data in scope when paging alerts or rejecting invalid queries", async ({
+  page,
+  request,
+}) => {
+  await signUp(page, E2E_USERS.herdrFilteredAlerts);
+  const path = (await page.getByRole("link", { name: "Herdr monitoring" }).getAttribute("href"))!;
+  const api = path.replace("/app/", "/api/v1/");
+  const origin = new URL(page.url()).origin;
+  const headers = { origin };
+
+  async function enroll() {
+    const response = await page.request.post(api.replace("/herdr-monitoring", "/herdr-devices"), {
+      headers,
+      data: { enroll: true },
+    });
+    expect(response.status()).toBe(201);
+    return (await response.json()).data as { id: string; credential: string };
+  }
+
+  async function submit(credential: string, data: unknown) {
+    const response = await request.post(`${origin}/api/v1/herdr/intake`, {
+      headers: { authorization: `Bearer ${credential}` },
+      data,
+    });
+    expect(response.status()).toBe(204);
+  }
+
+  const olderDevice = await enroll();
+  const linkedAgents = Array.from({ length: 76 }, () => randomUUID());
+  const olderBaseline = herdrBaseline(linkedAgents);
+  await submit(olderDevice.credential, olderBaseline);
+  await submit(olderDevice.credential, herdrSignal(olderBaseline, 1));
+  const project = await page.request.post(api.replace("/herdr-monitoring", "/projects"), {
+    headers,
+    data: { name: "Project linked to the older device", creationKey: randomUUID() },
+  });
+  expect(project.status()).toBe(201);
+  const { id: projectId } = (await project.json()).data as ProjectItem;
+  await seedHerdrAlertFixtureLinks(olderDevice.id, olderBaseline.streamId, projectId, linkedAgents);
+
+  const newerDevice = await enroll();
+  const newerBaseline = herdrBaseline(Array.from({ length: 21 }, () => randomUUID()));
+  for (const observation of newerBaseline.observations) observation.status = "working";
+  await submit(newerDevice.credential, newerBaseline);
+  await submit(newerDevice.credential, herdrSignal(newerBaseline, 1));
+  await submit(
+    newerDevice.credential,
+    herdrObservationBatch(newerBaseline, newerBaseline.observations, 2, "blocked"),
+  );
+
+  const olderHeading = page.getByRole("heading", { name: `Device ${olderDevice.id}` });
+  const newerHeading = page.getByRole("heading", { name: `Device ${newerDevice.id}` });
+  const links = page.getByRole("list", { name: "Saved agent links" }).getByRole("listitem");
+  const alerts = page.getByRole("list", { name: "Herdr notifications" }).getByRole("listitem");
+  await page.goto(path);
+  await expect(olderHeading).toBeVisible();
+  await expect(links).toHaveCount(76);
+
+  for (const [filter, value] of [
+    ["deviceLimit", "1"],
+    ["deviceId", newerDevice.id],
+  ] as const) {
+    await page.goto(`${path}?${filter}=${value}`);
+    await expect(alerts).toHaveCount(20);
+    await expect(newerHeading).toBeVisible();
+    await expect(olderHeading).toHaveCount(0);
+    await expect(links).toHaveCount(0);
+    for (const [label, cursor, count] of [
+      ["Older alerts", "olderAlerts", 1],
+      ["Newer alerts", "newerAlerts", 20],
+    ] as const) {
+      await page.getByRole("link", { name: label }).click();
+      await expect(alerts).toHaveCount(count);
+      await expect(newerHeading).toBeVisible();
+      await expect(olderHeading).toHaveCount(0);
+      await expect(links).toHaveCount(0);
+      const { searchParams } = new URL(page.url());
+      expect(searchParams.get(filter)).toBe(value);
+      expect(searchParams.get(cursor)).toBeTruthy();
+      expect([...searchParams.keys()].sort()).toEqual([filter, cursor].sort());
+    }
+
+    for (const invalid of ["olderAlerts=invalid", "utm_source=bookmark"]) {
+      await test.step(`rejects ${invalid} with ${filter}`, async () => {
+        const query = `?${filter}=${value}&${invalid}`;
+        expect((await page.request.get(`${api}${query}`)).status()).toBe(400);
+        const response = await page.goto(`${path}${query}`);
+        const html = await response!.text();
+        expect(html.includes(olderDevice.id)).toBe(false);
+        expect(html.includes(projectId)).toBe(false);
+        await expect(page.getByText("Invalid monitoring query.")).toBeVisible();
+        await expect(olderHeading).toHaveCount(0);
+        await expect(newerHeading).toHaveCount(0);
+        await expect(links).toHaveCount(0);
+      });
+    }
+  }
+});
 
 test("shows both limits and links an alerting agent outside the agent list", async ({
   page,

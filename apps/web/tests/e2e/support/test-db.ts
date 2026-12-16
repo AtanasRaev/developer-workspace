@@ -35,6 +35,28 @@ export function clearRateLimits(): Promise<void> {
   });
 }
 
+export function seedHerdrAlertFixtureLinks(
+  deviceId: string,
+  streamId: string,
+  projectId: string,
+  agentSessionIds: string[],
+): Promise<void> {
+  return withTestDatabase(async (client) => {
+    const { rowCount } = await client.query(
+      `INSERT INTO "HerdrAssociation"
+         ("workspaceId", "userId", "deviceId", "streamId", "agentSessionId", "projectId")
+       SELECT d."workspaceId", d."userId", d.id, $2::uuid, agent.id, p.id
+       FROM "HerdrDevice" d
+       JOIN "User" u ON u.id = d."userId"
+       JOIN "Project" p ON p."workspaceId" = d."workspaceId"
+       CROSS JOIN unnest($4::uuid[]) AS agent(id)
+       WHERE d.id = $1 AND p.id = $3 AND u.email = $5`,
+      [deviceId, streamId, projectId, agentSessionIds, E2E_USERS.herdrFilteredAlerts.email],
+    );
+    if (rowCount !== agentSessionIds.length) throw new Error("Missing synthetic Herdr links.");
+  });
+}
+
 /** Adds a task to the synthetic Team project for the invitation test. */
 export function seedTeamTask(projectId: string): Promise<void> {
   return withTestDatabase(async (client) => {

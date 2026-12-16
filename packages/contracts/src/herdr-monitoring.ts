@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { herdrTargetLabelMaxLength, herdrTargetSearchMaxLength } from "./herdr-target-values";
-import { HERDR_MAX_BATCH, HerdrId, herdrAgentStatuses, herdrAgentTypes } from "./herdr-values";
+import { herdrTargetLabelMaxLength, herdrTargetSearchMaxLength } from "./herdr-target-values.ts";
+import { HERDR_MAX_BATCH, HerdrId, herdrAgentStatuses, herdrAgentTypes } from "./herdr-values.ts";
 
 export const HerdrAgentIdentity = z.strictObject({
   deviceId: HerdrId,
@@ -46,7 +46,7 @@ export const HerdrTargetOptions = z.object({
 });
 export type HerdrTargetOptions = z.infer<typeof HerdrTargetOptions>;
 
-const HerdrAssociation = z.object({
+const HerdrAssociation = z.strictObject({
   id: HerdrId,
   agent: HerdrAgentIdentity,
   target: HerdrTarget,
@@ -54,13 +54,13 @@ const HerdrAssociation = z.object({
   archived: z.boolean(),
 });
 
-const marker = z.object({
+const marker = z.strictObject({
   kind: z.enum(["gap", "baseline"]),
   streamId: HerdrId,
   receivedAt: z.iso.datetime({ precision: 3 }),
 });
 
-const observedActivity = z.object({
+const observedActivity = z.strictObject({
   agentType: z.enum(herdrAgentTypes),
   sessions: z.int().nonnegative(),
   observations: z.int().nonnegative(),
@@ -70,6 +70,11 @@ const observedActivity = z.object({
     z.int().nonnegative(),
   ),
 });
+
+export const herdrDeviceListLimit = 20;
+export const herdrMonitoringLinkLimit = 50;
+export const herdrMonitoringHistoryLimit = 50;
+export const herdrMonitoringAttentionLimit = 20;
 
 const cursorInteger = (max: number) =>
   z
@@ -96,52 +101,91 @@ export const HerdrMonitoringQuery = z
   .strictObject({
     olderAlerts: AlertCursorQuery.optional(),
     newerAlerts: AlertCursorQuery.optional(),
+    deviceId: HerdrId.optional(),
+    deviceLimit: cursorInteger(herdrDeviceListLimit).optional(),
   })
-  .refine(({ olderAlerts, newerAlerts }) => !olderAlerts || !newerAlerts);
+  .refine(({ olderAlerts, newerAlerts }) => !olderAlerts || !newerAlerts)
+  .refine(({ deviceId, deviceLimit }) => !deviceId || deviceLimit === undefined);
 export type HerdrMonitoringQuery = z.infer<typeof HerdrMonitoringQuery>;
 
-export const HerdrMonitoring = z.object({
-  checkedAt: z.iso.datetime({ precision: 3 }),
-  devices: z.array(
-    z.object({
-      id: HerdrId,
-      freshness: z.enum(["online", "offline", "revoked"]),
-      coverage: z.enum(["current", "stale", "awaitingBaseline"]),
-      lastHeartbeatAt: z.iso.datetime({ precision: 3 }).nullable(),
-      streamId: HerdrId.nullable(),
-      readings: HerdrReading.array(),
-      readingsTruncated: z.boolean(),
-      activity: z.object({
-        windowStart: z.iso.datetime({ precision: 3 }),
-        limited: z.boolean(),
-        byAgentType: observedActivity.array(),
-        byProject: z.array(
-          z.object({
-            projectId: z.uuid(),
-            label: TargetLabel,
-            byAgentType: observedActivity.array(),
-          }),
-        ),
-      }),
-      attention: z.array(
-        z.object({
-          receiptId: HerdrId,
-          agentSessionId: HerdrId,
-          agentType: z.enum(herdrAgentTypes),
-          observedAt: z.iso.datetime({ precision: 3 }),
-        }),
-      ),
-      attentionTruncated: z.boolean(),
-      olderAlertCursor: z.string().nullable(),
-      newerAlertCursor: z.string().nullable(),
-      history: z.array(
-        z.union([
-          marker,
-          HerdrReading.extend({ kind: z.literal("observation"), streamId: HerdrId }),
-        ]),
-      ),
+// A failed length check prevents Zod from visiting any elements in the array.
+function boundedArray<T extends z.ZodType>(item: T, limit: number) {
+  return z
+    .custom<unknown[]>((value) => Array.isArray(value) && value.length <= limit)
+    .pipe(z.array(item));
+}
+
+const checkedAt = z.iso.datetime({ precision: 3 });
+const DeviceSummary = z.strictObject({
+  id: HerdrId,
+  freshness: z.enum(["online", "offline", "revoked"]),
+  coverage: z.enum(["current", "stale", "awaitingBaseline"]),
+  lastHeartbeatAt: checkedAt.nullable(),
+  streamId: HerdrId.nullable(),
+});
+const Activity = z.strictObject({
+  windowStart: checkedAt,
+  limited: z.boolean(),
+  byAgentType: boundedArray(observedActivity, herdrAgentTypes.length),
+});
+const ProjectActivity = z.strictObject({
+  projectId: z.uuid(),
+  label: TargetLabel,
+  byAgentType: boundedArray(observedActivity, herdrAgentTypes.length),
+});
+const Device = DeviceSummary.extend({
+  readings: boundedArray(HerdrReading.strict(), HERDR_MAX_BATCH),
+  readingsTruncated: z.boolean(),
+  activity: Activity.extend({ byProject: ProjectActivity.array() }),
+  attention: boundedArray(
+    z.strictObject({
+      receiptId: HerdrId,
+      agentSessionId: HerdrId,
+      agentType: z.enum(herdrAgentTypes),
+      observedAt: checkedAt,
     }),
+    herdrMonitoringAttentionLimit,
   ),
+  attentionTruncated: z.boolean(),
+  olderAlertCursor: z.string().max(160).nullable(),
+  newerAlertCursor: z.string().max(160).nullable(),
+  history: boundedArray(
+    z.union([
+      marker,
+      HerdrReading.strict().extend({ kind: z.literal("observation"), streamId: HerdrId }),
+    ]),
+    herdrMonitoringHistoryLimit,
+  ),
+  historyTruncated: z.boolean(),
+});
+
+export const HerdrMonitoring = z.strictObject({
+  checkedAt,
+  devicesTruncated: z.boolean().optional(),
+  devices: Device.array(),
   associations: HerdrAssociation.array(),
+  associationsTruncated: z.boolean(),
 });
 export type HerdrMonitoring = z.infer<typeof HerdrMonitoring>;
+
+export const HerdrMonitoringSummary = z.strictObject({
+  checkedAt,
+  devicesTruncated: z.boolean(),
+  devices: boundedArray(DeviceSummary, herdrDeviceListLimit),
+});
+export type HerdrMonitoringSummary = z.infer<typeof HerdrMonitoringSummary>;
+
+export const HerdrMonitoringDetail = HerdrMonitoring.omit({ devicesTruncated: true }).extend({
+  devices: boundedArray(
+    Device.extend({
+      activity: Activity.extend({
+        byProject: boundedArray(ProjectActivity, herdrMonitoringLinkLimit),
+      }),
+    }),
+    1,
+  ),
+  associations: boundedArray(HerdrAssociation, herdrMonitoringLinkLimit),
+});
+
+export const HerdrMonitoringSummaryResponse = z.strictObject({ data: HerdrMonitoringSummary });
+export const HerdrMonitoringDetailResponse = z.strictObject({ data: HerdrMonitoringDetail });
