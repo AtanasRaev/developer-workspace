@@ -6,6 +6,7 @@ import { z } from "zod";
  *
  * Each group is validated lazily, when the feature that needs it initializes.
  * Thus `next build` does not need database or authentication secrets.
+ * The Compose startup check uses the same parsers before it starts Next.js.
  * Error messages name the variables but never include their values.
  */
 

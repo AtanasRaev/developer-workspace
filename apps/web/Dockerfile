@@ -10,7 +10,8 @@ RUN pnpm --filter @devws/web... install --frozen-lockfile --ignore-scripts
 FROM dependencies AS migrate
 WORKDIR /workspace/apps/web
 COPY apps/web/prisma.config.ts ./
-COPY apps/web/prisma ./prisma
+COPY apps/web/prisma/schema.prisma apps/web/prisma/db-target-guard.ts apps/web/prisma/postgres-time-zone.ts ./prisma/
+COPY apps/web/prisma/migrations ./prisma/migrations
 # Download the Prisma schema engine during the image build.
 RUN ./node_modules/.bin/prisma --version
 USER node
@@ -23,6 +24,11 @@ COPY packages/contracts packages/contracts
 RUN pnpm --filter @devws/web db:generate
 RUN CI=true NEXT_TELEMETRY_DISABLED=1 DEVWS_STANDALONE=1 pnpm build
 RUN mkdir -p apps/web/public
+# Copy the startup check and its runtime dependencies outside Next.js file tracing.
+RUN cd apps/web \
+    && mkdir -p /startup/node_modules \
+    && cp --parents package.json scripts/validate-server-env.ts src/lib/env/server.ts /startup \
+    && cp -RL node_modules/server-only node_modules/zod /startup/node_modules/
 
 FROM node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS web
 WORKDIR /app
@@ -33,6 +39,7 @@ ENV NODE_ENV=production \
 COPY --from=build --chown=node:node /workspace/apps/web/.next/standalone ./
 COPY --from=build --chown=node:node /workspace/apps/web/.next/static ./apps/web/.next/static
 COPY --from=build --chown=node:node /workspace/apps/web/public ./apps/web/public
+COPY --from=build --chown=node:node /startup ./startup
 USER node
 EXPOSE 3000
-CMD ["node", "apps/web/server.js"]
+CMD ["sh", "-c", "node --conditions=react-server startup/scripts/validate-server-env.ts && exec node apps/web/server.js"]

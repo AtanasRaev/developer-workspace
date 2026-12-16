@@ -32,13 +32,13 @@ The web port is available on IPv4 loopback only. Reverse-proxy support is planne
    ssh -N -L 127.0.0.1:3000:127.0.0.1:3000 USER@SERVER
    ```
 
-6. Open <http://127.0.0.1:3000/sign-up>. Use an email address from the list and a password with 15 to 128 characters. Registration opens your Personal workspace. To sign in again, open <http://127.0.0.1:3000/sign-in>.
+6. Open <http://127.0.0.1:3000/sign-up>. Enter your name in the required **Name** field. Use an email address from the list and a password with 15 to 128 characters. After registration, the **Overview** page at `/app` lists your **Personal** workspace. To sign in again, open <http://127.0.0.1:3000/sign-in>.
 
 An empty list prevents registration. Sign-up uses the allowlist. It does not send an email. See [Registration restriction](security.md#registration-restriction-implemented-v003).
 
 ## Configuration (Implemented, v0.8)
 
-Set values in the root `.env` file. Compose reports a missing database password or authentication secret before it starts a service.
+Set values in the root `.env` file. Compose reports a missing database password or authentication secret before it starts a service. The web container checks its database and authentication settings before it starts the server. If a value fails a check, the container reports the variable and its rule, then exits.
 
 | Variable                                                                       | Value                                                                                                                |
 | ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |

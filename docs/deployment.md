@@ -68,7 +68,7 @@ Rules:
 
 ### Compose smoke test (Implemented, v0.8)
 
-The `Compose smoke` job builds the images and starts a separate Compose project with synthetic values. It waits for the web service to become healthy. It checks `/api/v1/health`, `/api/v1/ready` and the sign-in page. It removes the project and its volume at the end of the job.
+The `Compose smoke` job builds the images and starts a separate Compose project with synthetic values. It checks that a short authentication secret causes the web container to exit with an error. It then uses a valid secret and waits for the web service to become healthy. It queries the `Workspace` table to check that migrations ran. It checks `/api/v1/health`, `/api/v1/ready` and the sign-in page. It removes the project and its volume at the end of the job.
 
 ### Test-only values in CI (Implemented, v0.0.7)
 

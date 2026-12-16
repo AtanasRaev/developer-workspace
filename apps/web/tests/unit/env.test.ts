@@ -1,5 +1,52 @@
+import { spawnSync } from "node:child_process";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { EnvValidationError, parseAuthEnv, parseDatabaseEnv } from "@/lib/env/server";
+
+describe("Compose startup environment check", () => {
+  const validEnv = {
+    NODE_ENV: "production" as const,
+    BETTER_AUTH_SECRET: "s".repeat(32),
+    BETTER_AUTH_URL: "http://127.0.0.1:3000",
+    DATABASE_URL: "postgresql://devws:synthetic@postgres:5432/devws",
+  };
+  const script = resolve(import.meta.dirname, "../../scripts/validate-server-env.ts");
+
+  it.each([
+    [
+      { BETTER_AUTH_SECRET: "short-test-value" },
+      "auth",
+      "BETTER_AUTH_SECRET: must be at least 32 characters",
+    ],
+    [
+      { BETTER_AUTH_URL: "https://user:synthetic-password@example.invalid" },
+      "auth",
+      "BETTER_AUTH_URL: must not contain credentials",
+    ],
+    [
+      { DATABASE_URL: "mysql://devws:synthetic@postgres/devws" },
+      "database",
+      "DATABASE_URL: must be a postgres:// URL",
+    ],
+  ])("exits with a fixed diagnostic for invalid input %j", (override, group, rule) => {
+    const result = spawnSync(process.execPath, ["--conditions=react-server", script], {
+      env: { ...validEnv, ...override },
+      encoding: "utf8",
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toBe(`Invalid ${group} environment variables: ${rule}\n`);
+    expect(result.stdout).toBe("");
+  });
+
+  it("accepts valid settings without a database connection", () => {
+    const result = spawnSync(process.execPath, ["--conditions=react-server", script], {
+      env: validEnv,
+      encoding: "utf8",
+    });
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe("");
+  });
+});
 
 describe("parseDatabaseEnv", () => {
   it("accepts a postgres URL", () => {

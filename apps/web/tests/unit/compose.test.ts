@@ -1,22 +1,28 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
+
+type Service = {
+  image?: string;
+  build?: { target?: string };
+  depends_on?: Record<string, { condition: string }>;
+  environment?: Record<string, string>;
+  ports?: unknown[];
+};
 
 const root = resolve(import.meta.dirname, "../../../..");
-const compose = readFileSync(resolve(root, "compose.yaml"), "utf8");
+const compose = parse(readFileSync(resolve(root, "compose.yaml"), "utf8"), { merge: true }) as {
+  services: Record<"postgres" | "migrate" | "web", Service>;
+};
+const { services } = compose;
+const { postgres, migrate, web } = services;
 const dockerfile = readFileSync(resolve(root, "apps/web/Dockerfile"), "utf8");
 const imagePin = /^[\w./-]+:\d+\.\d+(?:\.\d+)?(?:-[\w.-]+)?@sha256:[0-9a-f]{64}$/;
 
-/** Read one service block from the Compose file. */
-function service(name: string): string {
-  const block = compose.split(/\n(?= {0,2}\S)/).find((part) => part.startsWith(`  ${name}:\n`));
-  expect(block, name).toBeDefined();
-  return block!;
-}
-
 describe("self-hosting with Compose", () => {
   it("pins all external images by exact tag and digest", () => {
-    const images = [...compose.matchAll(/^ {4}image: (\S+)$/gm)].map((match) => match[1]);
+    const images = Object.values(services).flatMap(({ image }) => (image ? [image] : []));
     expect(images).toHaveLength(1);
     for (const image of images) expect(image).toMatch(imagePin);
 
@@ -30,40 +36,57 @@ describe("self-hosting with Compose", () => {
   });
 
   it("publishes only the web port on loopback", () => {
-    expect(compose.match(/^ {4}ports:/gm)).toHaveLength(1);
-    expect(service("postgres")).not.toMatch(/^ {4}(ports|network_mode):/m);
-    expect(service("web")).toContain('"127.0.0.1:${WEB_PORT:-3000}:3000"');
+    expect(compose).not.toHaveProperty("include");
+    const publishedPorts = Object.fromEntries(
+      Object.entries(services).map(([name, service]) => [name, service.ports ?? []]),
+    );
+    expect(publishedPorts).toEqual({
+      postgres: [],
+      migrate: [],
+      web: ["127.0.0.1:${WEB_PORT:-3000}:3000"],
+    });
+    for (const service of Object.values(services)) {
+      expect(service).not.toHaveProperty("network_mode");
+      expect(service).not.toHaveProperty("extends");
+    }
   });
 
   it("uses a separate migration service that must succeed before the web app starts", () => {
-    const migrate = service("migrate");
-    const web = service("web");
-    expect(migrate).toContain("target: migrate");
-    expect(web).toContain("target: web");
+    expect(migrate.build?.target).toBe("migrate");
+    expect(web.build?.target).toBe("web");
     for (const dependent of [migrate, web]) {
-      expect(dependent).toContain(
-        "depends_on:\n      postgres:\n        condition: service_healthy",
-      );
+      expect(dependent.depends_on?.postgres?.condition).toBe("service_healthy");
+      expect(dependent).not.toHaveProperty("command");
+      expect(dependent).not.toHaveProperty("entrypoint");
     }
-    expect(web).toContain("\n      migrate:\n        condition: service_completed_successfully");
-    expect(dockerfile.match(/(?:^|\n)CMD .*"migrate", "deploy"/g)).toHaveLength(1);
-    expect(dockerfile.split(/^FROM .* AS web$/m)[1]).toMatch(
-      /^USER node\nEXPOSE 3000\nCMD \["node", "apps\/web\/server\.js"\]$/m,
+    expect(web.depends_on?.migrate?.condition).toBe("service_completed_successfully");
+
+    const [migrationBase, migrationStage] = dockerfile
+      .split(/^FROM .* AS build$/m)[0]!
+      .split(/^FROM .* AS migrate$/m);
+    expect(migrationStage?.match(/^CMD .+$/gm)).toEqual([
+      'CMD ["./node_modules/.bin/prisma", "migrate", "deploy"]',
+    ]);
+    for (const stage of [migrationBase, migrationStage]) {
+      expect(stage).not.toMatch(/^ENTRYPOINT /m);
+    }
+    expect(dockerfile.split(/^FROM .* AS web$/m)[1]).toContain(
+      'USER node\nEXPOSE 3000\nCMD ["sh", "-c", "node --conditions=react-server startup/scripts/validate-server-env.ts && exec node apps/web/server.js"]',
     );
   });
 
   it("requires secrets at runtime without default values", () => {
     const password = "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}";
     const url = `postgresql://devws:${password}@postgres:5432/devws`;
-    expect(service("postgres")).toContain(`      POSTGRES_PASSWORD: ${password}\n`);
-    expect(service("migrate")).toContain(`      DIRECT_URL: ${url}\n`);
-    expect(service("web")).toContain(`      DATABASE_URL: ${url}\n`);
-    expect(service("web")).toContain(
-      "      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET in .env}\n",
+    expect(postgres.environment?.POSTGRES_PASSWORD).toBe(password);
+    expect(migrate.environment?.DIRECT_URL).toBe(url);
+    expect(web.environment?.DATABASE_URL).toBe(url);
+    expect(web.environment?.BETTER_AUTH_SECRET).toBe(
+      "${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET in .env}",
     );
-    expect(service("web")).toContain("      AUTH_TRUSTED_PROXY: none\n");
+    expect(web.environment?.AUTH_TRUSTED_PROXY).toBe("none");
     for (const key of ["GITHUB_PILOT_PRIVATE_KEY", "RESEND_API_KEY"]) {
-      expect(service("web")).toContain(`      ${key}: ${"${"}${key}:-}\n`);
+      expect(web.environment?.[key]).toBe(`${"${"}${key}:-}`);
     }
     expect(dockerfile).not.toMatch(
       /\b(POSTGRES_PASSWORD|DATABASE_URL|DIRECT_URL|BETTER_AUTH_SECRET)\b/,
