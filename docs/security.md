@@ -378,7 +378,7 @@ The sentence "No code reads the body" in v0.0.6 was not correct. Next.js reads t
 
   `apps/web/tests/unit/env.test.ts` covers these rules.
 
-- Do not commit the secret. Only `apps/web/.env.example` with placeholder values goes into Git.
+- Do not commit the secret. Commit only example environment files with placeholder values.
 - To make a secret, run this command:
 
   ```sh

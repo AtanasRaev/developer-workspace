@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import type { NextConfig } from "next";
 
 /**
@@ -12,6 +13,10 @@ export const SECURITY_HEADERS: ReadonlyArray<{ key: string; value: string }> = [
 ];
 
 const nextConfig: NextConfig = {
+  ...(process.env.DEVWS_STANDALONE === "1" && {
+    output: "standalone",
+    outputFileTracingRoot: resolve(import.meta.dirname, "../.."),
+  }),
   reactStrictMode: true,
   poweredByHeader: false,
   // The shared contracts package is TypeScript source. Next.js compiles it.

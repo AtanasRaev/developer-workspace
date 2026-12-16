@@ -21,8 +21,8 @@ owner: Actions → Deploy development → Run workflow (branch main)
                             6. alias check, smoke tests through Vercel Deployment Protection
 ```
 
-- Only the deploy workflow deploys. Vercel does not deploy from Git (`apps/web/vercel.json`: `"git": { "deploymentEnabled": false }`).
-- The application never applies migrations at startup. Only the deploy workflow applies them, before the new version starts.
+- The deploy workflow deploys the hosted development environment. Vercel does not deploy from Git (`apps/web/vercel.json`: `"git": { "deploymentEnabled": false }`).
+- The application never applies migrations at startup. The deploy workflow applies migrations for hosted development. The Compose migration service applies migrations for self-hosting. Each applies migrations before the new web version starts.
 - There are no preview deployments and no production environment in v0.0.
 
 ## Environments (Implemented, v0.0.7)
@@ -35,6 +35,7 @@ owner: Actions → Deploy development → Run workflow (branch main)
 | Development (deployed) | Vercel project `devws-development`, production target, stable domain | Neon branch `development`, database `devws_dev`                       | Vercel Deployment Protection (All Deployments, Vercel Authentication) |
 | Preview                | None (Planned)                                                       | Refer to "Preview database policy"                                    | —                                                                     |
 | Production             | None (Planned, v0.8)                                                 | Neon default branch (empty, reserved)                                 | —                                                                     |
+| Self-hosted            | [Docker Compose](self-hosting.md) (Implemented, v0.8)                | PostgreSQL container with a named volume                              | Loopback host port                                                    |
 
 The deployed development environment and local development use the same database (`devws_dev`). A migration that the deploy workflow applies is thus also applied for local development. Pull `main` before you continue local work.
 
@@ -59,11 +60,15 @@ File: `.github/workflows/ci.yml`. Triggers: each `push` (all branches) and each 
 Rules:
 
 - **Check name:** the job name is `Verify`. The deploy guard looks for a successful job `Verify`, and the owner checks `Verify` by hand before a merge. Do not rename the job without a change to `apps/web/scripts/deploy-guard.ts` and this document.
-- All steps are in one job. Thus the integration tests and the E2E tests run one after the other, and they never use the database at the same time.
+- `Verify` runs the integration tests and E2E tests in sequence against its test database.
 - Permissions: `contents: read` only. The job uses no repository secrets. By default, workflows for pull requests from forks do not get repository secrets. Keep **Run workflows from fork pull requests**, **Send write tokens to workflows from pull requests** and **Send secrets to workflows from pull requests** off in **Settings → Actions → General → Fork pull request workflows**. [GitHub Actions settings for a repository](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository#enabling-workflows-for-forks-of-private-repositories)
 - Concurrency: on other branches and for pull requests, a new run on the same ref cancels the old run (group `ci-<ref>`). On `main`, each commit has its own group (`ci-main-<sha>`). GitHub keeps only one waiting run in a group and cancels an older waiting run. With one shared group for `main`, three quick pushes would cancel the CI run of the second push while it waits. With one group for each commit, no CI run on `main` is cancelled, and each push to `main` gets its own CI result. (Fixed after the v0.0.7 review: the first version used one group for `main`.) The owner merges with fast-forward only, so a push to `main` occurs about one time for each milestone. Thus this rule costs few minutes (refer to "Costs of GitHub Actions").
 - Checkout: `fetch-depth: 0` (full history) for all events. The migration check of a pull request needs the base commit. Do not use an expression such as `${{ github.event_name == 'pull_request' && 0 || 1 }}`: `0` is falsy in GitHub expressions, so the result is always `1`. The first v0.0.7 version had this error, and the check stopped with "The base commit is not available" on each pull request. `apps/web/tests/unit/ci-workflow.test.ts` makes sure that `ci.yml` has `fetch-depth: 0` and no `&& <falsy value> ||` expression.
 - Each third-party action has a full commit SHA and a version comment. The PostgreSQL image has an exact tag and a digest.
+
+### Compose smoke test (Implemented, v0.8)
+
+The `Compose smoke` job builds the images and starts a separate Compose project with synthetic values. It checks that a short authentication secret causes the web container to exit with an error. It then uses a valid secret and waits for the web service to become healthy. It queries the `Workspace` table to check that migrations ran. It checks `/api/v1/health`, `/api/v1/ready` and the sign-in page. It removes the project and its volume at the end of the job.
 
 ### Test-only values in CI (Implemented, v0.0.7)
 
