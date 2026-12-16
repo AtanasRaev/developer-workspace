@@ -919,6 +919,56 @@ function mockIntake(t: TestContext, status: () => number) {
   return submissions;
 }
 
+test("keeps the stream and uses device wall time after clock changes", { skip }, async (t) => {
+  const submissions = mockIntake(t, () => 204);
+  const fake = await fakeHerdr(t);
+  const clock = manualClock();
+  const deviceId = randomUUID();
+  const connector = new HerdrConnector(join(dirname(fake.endpoint), "state"), {
+    clock,
+    destination: {
+      server: "https://example.com",
+      deviceId,
+      credential: `herdr1.${deviceId}.${"A".repeat(43)}`,
+    },
+  });
+  t.after(() => connector.close());
+  connector.approve({ endpoint: fake.endpoint, scope: [approved.workspace_id] });
+  await connector.start();
+  const { status } = await baseline(fake);
+  await until(() => submissions[1]?.kind === "heartbeat");
+  const started = Date.parse(submissions[0]!.sentAt);
+
+  clock.advance(5_000);
+  update(status);
+  inventory(await call(fake, 5, "agent.list"), [
+    { ...approved, agent_status: "blocked" },
+    excluded,
+  ]);
+  await until(() => submissions.length >= 3);
+  clock.advance(-4_000);
+  update(status);
+  inventory(await call(fake, 6, "agent.list"), [{ ...approved, agent_status: "done" }, excluded]);
+  await until(() => submissions.length >= 4);
+
+  assert.deepEqual(
+    submissions.map(({ kind }) => kind),
+    ["baseline", "heartbeat", "observations", "observations"],
+  );
+  for (const [index, time, agentStatus] of [
+    [2, started + 5_000, "blocked"],
+    [3, started + 1_000, "done"],
+  ] as const) {
+    const submission = submissions[index]!;
+    assert.equal(submission.kind, "observations");
+    assert.equal(submission.streamId, submissions[0]!.streamId);
+    assert.equal(submission.sequence, index);
+    assert.equal(Date.parse(submission.sentAt), time);
+    assert.equal(Date.parse(submission.observations[0]!.observedAt), time);
+    assert.equal(submission.observations[0]!.status, agentStatus);
+  }
+});
+
 for (const restart of ["same scope", "changed scope", "changed enrollment"] as const) {
   test(`restarts delivery after a lifecycle interruption with ${restart}`, { skip }, async (t) => {
     const submissions = mockIntake(t, () => 204);

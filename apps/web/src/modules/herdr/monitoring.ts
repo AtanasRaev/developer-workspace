@@ -1,5 +1,5 @@
 import "server-only";
-import { HerdrReading, type HerdrMonitoring } from "@devws/contracts/herdr-monitoring";
+import type { HerdrMonitoring, HerdrMonitoringQuery } from "@devws/contracts/herdr-monitoring";
 import type { Prisma } from "@/generated/prisma/client";
 import { getDb } from "@/lib/db";
 import {
@@ -7,34 +7,30 @@ import {
   type Principal,
   type WorkspaceAccess,
 } from "@/modules/workspaces/authorization";
+import { listRecentHerdrActivity, readings } from "./activity";
 import { listAssociations } from "./associations";
 
 type Device = HerdrMonitoring["devices"][number];
 const historyLimit = 50;
-
-function readings(values: unknown[]) {
-  return values.flatMap((value) => {
-    const result = HerdrReading.safeParse(value);
-    return result.success ? [result.data] : [];
-  });
-}
+const agentLimit = 256;
 
 async function listDevices(
   db: Prisma.TransactionClient,
   { workspaceId, userId }: WorkspaceAccess,
   checkedAt: Date,
+  associations: Awaited<ReturnType<typeof listAssociations>>,
+  { olderAlerts, newerAlerts }: HerdrMonitoringQuery,
 ): Promise<Device[]> {
   const devices = await db.$queryRaw<
     {
       id: string;
       streamId: string | null;
-      sequence: number | null;
       lastHeartbeatAt: Date | null;
       freshness: Device["freshness"];
       coverage: Device["coverage"];
     }[]
   >`
-    SELECT d.id, d."streamId", d.sequence, d."freshAt" AS "lastHeartbeatAt",
+    SELECT d.id, d."streamId", d."freshAt" AS "lastHeartbeatAt",
       CASE
         WHEN d."revokedAt" IS NOT NULL THEN 'revoked'
         WHEN d."freshAt" > ${checkedAt}::timestamptz - interval '90 seconds' THEN 'online'
@@ -55,24 +51,20 @@ async function listDevices(
     WHERE d."workspaceId" = ${workspaceId}::uuid AND d."userId" = ${userId}::uuid
     ORDER BY d."createdAt" DESC, d.id
   `;
+  const cursor = olderAlerts ?? newerAlerts;
 
   return Promise.all(
-    devices.map(async ({ sequence, ...device }) => {
-      // Only the active baseline and newer records can supply current state. Within a stream
-      // use sequence and batch position because provider timestamps can arrive out of order.
-      const current = device.streamId
-        ? await db.$queryRaw<{ value: unknown }[]>`
-      SELECT DISTINCT ON (o.value->>'agentSessionId') o.value
-      FROM "HerdrSubmission" s
-      JOIN "HerdrSubmission" b ON b."workspaceId" = s."workspaceId" AND b."deviceId" = s."deviceId"
-          AND b."streamId" = s."streamId" AND b.sequence = 0 AND b.kind = 'baseline'
-      CROSS JOIN LATERAL jsonb_array_elements(s.observations) WITH ORDINALITY o(value, position)
-      WHERE s."workspaceId" = ${workspaceId}::uuid AND s."deviceId" = ${device.id}::uuid
-          AND s."streamId" = ${device.streamId}::uuid AND s.sequence <= ${sequence} AND s.kind IN ('baseline', 'observations')
-      ORDER BY o.value->>'agentSessionId', s.sequence DESC, o.position DESC
-      LIMIT 256
-    `
-        : [];
+    devices.map(async (device) => {
+      const current =
+        device.coverage !== "awaitingBaseline"
+          ? await db.$queryRaw<{ value: unknown }[]>`
+        SELECT "latestReading" AS value
+        FROM "HerdrAgentState"
+        WHERE "workspaceId" = ${workspaceId}::uuid AND "deviceId" = ${device.id}::uuid
+        ORDER BY "agentSessionId"
+        LIMIT ${agentLimit + 1}
+      `
+          : [];
       // A baseline's accepted send time orders streams. The server receipt clock supplies
       // freshness, and can move independently of the accepted activity order.
       const historyRows = await db.$queryRaw<
@@ -125,17 +117,34 @@ async function listDevices(
         if (row.kind === "gap" || row.gapBeforeBaseline) history.push({ kind: "gap", ...marker });
         if (history.length >= historyLimit) break;
       }
+      const recent = await listRecentHerdrActivity(
+        db,
+        workspaceId,
+        device.id,
+        device.coverage === "current" ? device.streamId : null,
+        checkedAt,
+        associations,
+        cursor && cursor[0] === device.id && cursor[1] === device.streamId
+          ? { cursor, newer: newerAlerts !== undefined }
+          : undefined,
+      );
       return {
         ...device,
+        ...recent,
         lastHeartbeatAt: device.lastHeartbeatAt?.toISOString() ?? null,
-        readings: readings(current.map(({ value }) => value)),
+        readings: readings(current.slice(0, agentLimit).map(({ value }) => value)),
+        readingsTruncated: current.length > agentLimit,
         history: history.slice(0, historyLimit),
       };
     }),
   );
 }
 
-export async function getHerdrMonitoring(principal: Principal, requestedWorkspaceId: string) {
+export async function getHerdrMonitoring(
+  principal: Principal,
+  requestedWorkspaceId: string,
+  query: HerdrMonitoringQuery = {},
+) {
   return getDb().$transaction(
     async (db): Promise<HerdrMonitoring> => {
       const access = await requirePersonalWorkspaceOwner(principal, requestedWorkspaceId, db);
@@ -143,9 +152,19 @@ export async function getHerdrMonitoring(principal: Principal, requestedWorkspac
         { checkedAt: Date }[]
       >`SELECT statement_timestamp() AS "checkedAt"`;
       const checkedAt = clock!.checkedAt;
-      const devices = await listDevices(db, access, checkedAt);
       const associations = await listAssociations(db, access);
-      return { checkedAt: checkedAt.toISOString(), devices, associations };
+      const devices = await listDevices(db, access, checkedAt, associations, query);
+      return {
+        checkedAt: checkedAt.toISOString(),
+        devices,
+        associations: associations.map(({ id, agent, target, label, archived }) => ({
+          id,
+          agent,
+          target,
+          label,
+          archived,
+        })),
+      };
     },
     { isolationLevel: "RepeatableRead" },
   );

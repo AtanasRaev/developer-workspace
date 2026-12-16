@@ -9,6 +9,7 @@ import {
   herdrTargetIdSeparator,
   herdrTargetSearchMaxLength,
 } from "@devws/contracts/herdr-target-values";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -242,19 +243,88 @@ function LinkForm({
   );
 }
 
+type ActivityTotals = MonitoringData["devices"][number]["activity"]["byAgentType"];
+
+function ActivityTotalsList({ totals }: { totals: ActivityTotals }) {
+  return (
+    <ul className="grid gap-2">
+      {totals.map(
+        ({ agentType, sessions, observations, attentionEvents, observedMilliseconds }) => (
+          <li key={agentType}>
+            <strong>{agentType}</strong> · {sessions} {sessions === 1 ? "session" : "sessions"} ·{" "}
+            {observations} {observations === 1 ? "observation" : "observations"} · {attentionEvents}{" "}
+            {attentionEvents === 1 ? "attention event" : "attention events"}
+            <ul className="ms-3 grid gap-1">
+              {Object.entries(observedMilliseconds).map(([state, ms]) => (
+                <li key={state}>
+                  {statusLabels[state as keyof typeof statusLabels]} {(ms / 1000).toFixed(3)} s
+                </li>
+              ))}
+            </ul>
+          </li>
+        ),
+      )}
+    </ul>
+  );
+}
+
+function DeviceAlerts({ device }: { device: MonitoringData["devices"][number] }) {
+  return (
+    <>
+      {!!device.attention.length && (
+        <ul aria-label="Herdr notifications" className="grid gap-2">
+          {device.attention.map(({ receiptId, agentSessionId, agentType, observedAt }) => (
+            <li key={`${receiptId}/${agentSessionId}`} className="rounded-md border p-2">
+              <strong>Needs attention</strong>
+              <p>
+                {agentType} {agentSessionId.slice(0, 8)} · Observed Blocked
+              </p>
+              <time dateTime={observedAt}>{observedAt}</time>
+            </li>
+          ))}
+        </ul>
+      )}
+      {device.attentionTruncated && <p>More attention alerts are available.</p>}
+      {(device.newerAlertCursor || device.olderAlertCursor) && (
+        <div className="flex flex-wrap gap-3">
+          {device.newerAlertCursor && (
+            <Link
+              prefetch={false}
+              href={`?newerAlerts=${encodeURIComponent(device.newerAlertCursor)}`}
+              className="underline"
+            >
+              Newer alerts
+            </Link>
+          )}
+          {device.olderAlertCursor && (
+            <Link
+              prefetch={false}
+              href={`?olderAlerts=${encodeURIComponent(device.olderAlertCursor)}`}
+              className="underline"
+            >
+              Older alerts
+            </Link>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
 export function HerdrMonitoring({ data, apiPath }: { data: MonitoringData; apiPath: string }) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
   const [refreshCount, setRefreshCount] = useState(0);
-  const agents = data.devices.flatMap(({ id, streamId, coverage, readings }) =>
-    streamId && coverage === "current"
-      ? readings.map(({ agentSessionId, agentType }) => {
-          const agent = { deviceId: id, streamId, agentSessionId };
-          return { agent, label: agentLabel(agent, agentType) };
-        })
-      : [],
-  );
+  const agents = data.devices.flatMap(({ id, streamId, coverage, readings, attention }) => {
+    if (!streamId || coverage !== "current") return [];
+    const listed = new Set(readings.map(({ agentSessionId }) => agentSessionId));
+    const alertAgents = attention.filter(({ agentSessionId }) => !listed.has(agentSessionId));
+    return [...readings, ...alertAgents].map(({ agentSessionId, agentType }) => {
+      const agent = { deviceId: id, streamId, agentSessionId };
+      return { agent, label: agentLabel(agent, agentType) };
+    });
+  });
   const labels = new Map(agents.map(({ agent, label }) => [agentKey(agent), label]));
 
   function refresh() {
@@ -336,6 +406,26 @@ export function HerdrMonitoring({ data, apiPath }: { data: MonitoringData; apiPa
                   : "Agent state unknown."}
               </p>
             )}
+            {device.readingsTruncated && <p>Shows the first 256 observed agents.</p>}
+            <DeviceAlerts device={device} />
+            <details>
+              <summary className="cursor-pointer">Recent observed activity</summary>
+              <div className="mt-2 grid gap-2">
+                <p>Last hour. Gaps and incomplete intervals can reduce coverage.</p>
+                {device.activity.limited && <p>Shows activity from the latest 256 submissions.</p>}
+                {device.activity.byAgentType.length ? (
+                  <ActivityTotalsList totals={device.activity.byAgentType} />
+                ) : (
+                  <p>No observations in this window.</p>
+                )}
+                {device.activity.byProject.map(({ projectId, label, byAgentType }) => (
+                  <div key={projectId} className="grid gap-1 border-s ps-3">
+                    <strong>{label}</strong>
+                    <ActivityTotalsList totals={byAgentType} />
+                  </div>
+                ))}
+              </div>
+            </details>
             <details>
               <summary className="cursor-pointer">Recent history</summary>
               {device.history.length ? (

@@ -417,3 +417,9 @@ Authentication runs the bootstrap after each user creation and after each sessio
 - The insert guard locks the current membership, device, and target records. It requires a fresh heartbeat, an accepted baseline, and an eligible observation in the active stream. It refuses writes after an archive, gap, revocation, or stream change. A duplicate insert cannot add a second row. The API removes one row by its scoped link ID.
 - The migration removes grants to PUBLIC and other default grantees on the new table and guard. The runtime can select and delete links. It can insert only the link scope and target columns. The guard runs with the owner's authority. The runtime gains column-level SELECT on stream state and normalized receipt data. Existing UPDATE grants stay in effect.
 - To roll back, restore the previous application build. Keep the migration and its rows.
+
+## Herdr observed activity and attention (Implemented locally, v0.7 slice 5)
+
+The additive migration `20261215200000_herdr_activity` adds a recent-receipt index, an attention column, and a trigger. The column has an empty default. Existing receipts keep their IDs and data and receive no alerts. The trigger runs after intake accepts a submission under the device lock. It stores the one-based batch position of each confirmed transition on the same receipt. Receipt uniqueness prevents a retry from adding markers.
+
+The app runtime gains column-level SELECT on `HerdrSubmission.attentionPositions`. The trigger determines the marker. The app runtime gains no INSERT or UPDATE access to the column. The migration removes PUBLIC and non-owner default EXECUTE grants from the trigger function.

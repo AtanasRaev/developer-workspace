@@ -816,6 +816,7 @@ model HerdrDevice {
   member       WorkspaceMember    @relation(fields: [workspaceId, userId], references: [workspaceId, userId], onDelete: Cascade, onUpdate: Restrict)
   submissions  HerdrSubmission[]
   associations HerdrAssociation[]
+  coverage     HerdrCoverage?
 
   @@unique([workspaceId, id])
   @@unique([workspaceId, userId, id], map: "HerdrDevice_owner_scope_key")
@@ -823,24 +824,67 @@ model HerdrDevice {
 }
 
 model HerdrSubmission {
-  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  workspaceId       String   @db.Uuid
-  deviceId          String   @db.Uuid
-  submissionId      String   @db.Uuid
-  streamId          String   @db.Uuid
-  sequence          Int
-  kind              String
-  sentAt            DateTime @db.Timestamptz(3)
-  receivedAt        DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(3)
-  digest            Bytes
-  observations      Json
-  gapBeforeBaseline Boolean
+  id                 String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId        String   @db.Uuid
+  deviceId           String   @db.Uuid
+  submissionId       String   @db.Uuid
+  streamId           String   @db.Uuid
+  sequence           Int
+  kind               String
+  sentAt             DateTime @db.Timestamptz(3)
+  receivedAt         DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(3)
+  digest             Bytes
+  observations       Json
+  gapBeforeBaseline  Boolean
+  attentionPositions Int[]    @default([])
 
   device HerdrDevice @relation(fields: [workspaceId, deviceId], references: [workspaceId, id], onDelete: Cascade, onUpdate: Restrict)
 
   @@unique([deviceId, submissionId])
   @@unique([deviceId, streamId, sequence])
   @@index([workspaceId, deviceId])
+  @@index([workspaceId, deviceId, receivedAt(sort: Desc), streamId, sequence(sort: Desc)], map: "HerdrSubmission_recent_idx")
+}
+
+model HerdrCoverage {
+  workspaceId           String    @db.Uuid
+  deviceId              String    @db.Uuid
+  streamId              String    @db.Uuid
+  baselineReceivedAt    DateTime  @db.Timestamptz(3)
+  periodSequence        Int
+  startedAt             DateTime  @db.Timestamptz(3)
+  deviceTimeHighWaterAt DateTime  @db.Timestamptz(3)
+  needsRenewal          Boolean
+  heartbeatReceivedAt   DateTime? @db.Timestamptz(3)
+  heartbeatObservedAt   DateTime? @db.Timestamptz(3)
+
+  device HerdrDevice       @relation(fields: [workspaceId, deviceId], references: [workspaceId, id], onDelete: Cascade, onUpdate: Restrict, map: "HerdrCoverage_device_fkey")
+  agents HerdrAgentState[]
+
+  @@id([workspaceId, deviceId])
+}
+
+model HerdrAgentState {
+  workspaceId         String    @db.Uuid
+  deviceId            String    @db.Uuid
+  agentSessionId      String
+  latestReading       Json
+  status              String
+  agentType           String
+  sequence            Int
+  position            Int
+  maxObservedAt       DateTime  @db.Timestamptz(3)
+  periodSequence      Int?
+  attentionReceiptId  String?   @db.Uuid
+  attentionReceivedAt DateTime? @db.Timestamptz(3)
+  attentionSequence   Int?
+  attentionPosition   Int?
+  attentionAt         DateTime? @db.Timestamptz(3)
+  workingSince        DateTime? @db.Timestamptz(3)
+
+  coverage HerdrCoverage @relation(fields: [workspaceId, deviceId], references: [workspaceId, deviceId], onDelete: Cascade, onUpdate: Restrict, map: "HerdrAgentState_coverage_fkey")
+
+  @@id([workspaceId, deviceId, agentSessionId])
 }
 
 model HerdrAssociation {

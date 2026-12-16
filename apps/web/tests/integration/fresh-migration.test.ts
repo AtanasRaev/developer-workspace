@@ -5,20 +5,23 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
-import type { HerdrSubmissionInput } from "@devws/contracts/herdr-values";
+import { HerdrSubmissionInput } from "@devws/contracts/herdr-values";
 import { PrismaPg } from "@prisma/adapter-pg";
 import pg from "pg";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { PrismaClient } from "@/generated/prisma/client";
 import { createAuth } from "@/lib/auth";
-import { getDb, poolConfig } from "@/lib/db";
+import * as database from "@/lib/db";
 import { getAuthEnv } from "@/lib/env/server";
+import { listRecentHerdrActivity } from "@/modules/herdr/activity";
+import { getHerdrMonitoring } from "@/modules/herdr/monitoring";
 import { assertConnectedToTestDatabase } from "../../prisma/db-target-guard";
-import { herdrBaseline, herdrSignal } from "../fixtures/herdr-monitoring";
+import { herdrBaseline, herdrObservation, herdrSignal } from "../fixtures/herdr-monitoring";
 import { authRequest, sessionCookie } from "../setup/auth-request";
 import { PASSWORD } from "../setup/users";
 
 const run = promisify(execFile);
+const { getDb, poolConfig } = database;
 const db = getDb();
 
 /** A new, empty schema in the test database. The test drops it at the end. */
@@ -343,7 +346,9 @@ describe("fresh migration", () => {
           "GitHubWebhookDelivery",
           "Invoice",
           "InvoiceLine",
+          "HerdrAgentState",
           "HerdrAssociation",
+          "HerdrCoverage",
           "HerdrDevice",
           "HerdrSubmission",
           "InvoicePayment",
@@ -1617,12 +1622,18 @@ it(
         { reader: false, runtime: false },
       ]);
 
+      const runtimeUrl = new URL(process.env.TEST_DATABASE_URL!);
+      const options = runtimeUrl.searchParams.get("options") ?? "";
+      runtimeUrl.searchParams.set(
+        "options",
+        `${options} -c role=devws_app_runtime -c search_path=${schema}`.trim(),
+      );
       limited = new PrismaClient({
-        adapter: new PrismaPg(
-          { ...poolConfig(process.env.TEST_DATABASE_URL!), options: "-c role=devws_app_runtime" },
-          { schema },
-        ),
+        adapter: new PrismaPg(poolConfig(runtimeUrl.toString()), { schema }),
       });
+      expect(
+        await limited.$queryRaw`SELECT current_user AS role, current_schema() AS schema`,
+      ).toEqual([{ role: "devws_app_runtime", schema }]);
       const device = await limited.herdrDevice.create({
         data: { workspaceId: workspace.id, userId: owner.id, credentialDigest: Buffer.alloc(32) },
         select: { id: true, revokedAt: true },
@@ -1673,18 +1684,191 @@ it(
           AND a.attnum > 0 AND NOT a.attisdropped
         ORDER BY c.relname, a.attname, op
       `);
+      const backfillDevice = await limited.herdrDevice.create({
+        data: { workspaceId: workspace.id, userId: owner.id, credentialDigest: Buffer.alloc(32) },
+        select: { id: true },
+      });
+      const at = (ms: number) => new Date(Date.UTC(2026, 11, 15, 12) + ms).toISOString();
+      const earlier = herdrBaseline([randomUUID()], at(-4_000));
+      const backfillBase = {
+        ...herdrBaseline([randomUUID(), randomUUID()], at(0)),
+        gapBeforeBaseline: true,
+      };
+      const source = backfillBase.observations[0]!;
+      const other = { ...source, agentSessionId: randomUUID() };
+      const reading = (
+        agent: typeof source,
+        sequence: number,
+        status: typeof source.status,
+        observed: number,
+        sent = observed,
+      ) => ({
+        ...herdrObservation(backfillBase, agent, sequence, status, at(observed)),
+        sentAt: at(sent),
+      });
+      const backfillReceipts = [
+        [earlier, at(-4_000)],
+        [
+          {
+            ...herdrObservation(earlier, earlier.observations[0]!, 1, "working", at(2_000)),
+            sentAt: at(2_000),
+          },
+          at(-2_000),
+        ],
+        [{ ...herdrSignal(earlier, 2), kind: "gap", sentAt: at(-1_000) }, at(-1_000)],
+        [backfillBase, at(500)],
+        [{ ...herdrSignal(backfillBase, 1), sentAt: at(1_000) }, at(1_500)],
+        [reading(source, 2, "blocked", 2_000), at(2_500)],
+        [reading(other, 3, "idle", 70_000), at(70_500)],
+        [{ ...herdrSignal(backfillBase, 4), sentAt: at(100_000) }, at(100_500)],
+        [reading(source, 5, "idle", 99_999, 101_000), at(101_500)],
+        [reading(other, 6, "working", 100_000, 102_000), at(102_500)],
+        [reading(other, 7, "blocked", 103_000), at(103_500)],
+      ] as const;
+      const {
+        rows: [acceptFunction],
+      } = await connection.query<{ definition: string }>(
+        "SELECT pg_get_functiondef('accept_herdr_submission()'::regprocedure) AS definition",
+      );
+      const testClock = acceptFunction!.definition.replace(
+        'NEW."receivedAt" := clock_timestamp();',
+        `NEW."receivedAt" := coalesce(nullif(current_setting('herdr_test.received_at', true), '')::timestamptz, clock_timestamp());`,
+      );
+      expect(testClock).not.toBe(acceptFunction!.definition);
+      await connection.query(testClock);
+
+      async function appendBackfill(deviceId: string) {
+        await connection.query("SET ROLE devws_app_runtime");
+        try {
+          for (const [input, receivedAt] of backfillReceipts) {
+            await connection.query("SELECT set_config('herdr_test.received_at', $1, false)", [
+              receivedAt,
+            ]);
+            const result = await connection.query(
+              `INSERT INTO "HerdrSubmission" ("workspaceId", "deviceId", "submissionId", "streamId",
+                sequence, kind, "sentAt", digest, observations, "gapBeforeBaseline")
+              VALUES ($1, $2, $3, $4, $5, $6, $7, decode(repeat('00', 32), 'hex'), $8::jsonb, $9)`,
+              [
+                workspace.id,
+                deviceId,
+                input.submissionId,
+                input.streamId,
+                input.sequence,
+                input.kind,
+                input.sentAt,
+                JSON.stringify("observations" in input ? input.observations : []),
+                input.kind === "baseline" && input.gapBeforeBaseline,
+              ],
+            );
+            expect(result.rowCount, `${input.kind} at ${input.sentAt}`).toBe(1);
+          }
+        } finally {
+          await connection.query("RESET ROLE");
+          await connection.query("RESET herdr_test.received_at");
+        }
+      }
+      await appendBackfill(backfillDevice.id);
       const preservedGrants = (await effectiveExisting()).rows;
       const preservedDevice = await ownerDb.herdrDevice.findUnique({ where: { id: device.id } });
-      const preservedReceipts = await ownerDb.herdrSubmission.findMany({ orderBy: { id: "asc" } });
+      const receiptQuery = { orderBy: { id: "asc" }, omit: { attentionPositions: true } } as const;
+      const preservedReceipts = await ownerDb.herdrSubmission.findMany(receiptQuery);
       await deployMigrations(schema);
       expect(await appliedMigrations(schema)).toEqual(MIGRATIONS);
       expect(await ownerDb.herdrDevice.findUnique({ where: { id: device.id } })).toEqual(
         preservedDevice,
       );
-      expect(await ownerDb.herdrSubmission.findMany({ orderBy: { id: "asc" } })).toEqual(
-        preservedReceipts,
-      );
+      expect(await ownerDb.herdrSubmission.findMany(receiptQuery)).toEqual(preservedReceipts);
+      expect(
+        await ownerDb.herdrSubmission.count({ where: { attentionPositions: { isEmpty: false } } }),
+      ).toBe(0);
       expect((await effectiveExisting()).rows).toEqual(preservedGrants);
+
+      const triggerDevice = await limited.herdrDevice.create({
+        data: { workspaceId: workspace.id, userId: owner.id, credentialDigest: Buffer.alloc(32) },
+        select: { id: true },
+      });
+      await appendBackfill(triggerDevice.id);
+      await connection.query(acceptFunction!.definition);
+      const coverageState = (deviceId: string) =>
+        limited!.herdrCoverage.findFirstOrThrow({ where: { deviceId }, omit: { deviceId: true } });
+      const agentState = (deviceId: string) =>
+        limited!.herdrAgentState.findMany({
+          where: { deviceId },
+          orderBy: { agentSessionId: "asc" },
+          omit: {
+            deviceId: true,
+            attentionAt: true,
+            attentionPosition: true,
+            attentionReceiptId: true,
+            attentionReceivedAt: true,
+            attentionSequence: true,
+          },
+        });
+
+      const coverage = await coverageState(backfillDevice.id);
+      expect(coverage).toEqual(await coverageState(triggerDevice.id));
+      expect(coverage).toMatchObject({
+        streamId: backfillBase.streamId,
+        periodSequence: 4,
+        startedAt: new Date(at(100_000)),
+        deviceTimeHighWaterAt: new Date(at(103_000)),
+        needsRenewal: false,
+        heartbeatReceivedAt: new Date(at(100_500)),
+        heartbeatObservedAt: new Date(at(100_000)),
+      });
+      const agents = await agentState(backfillDevice.id);
+      expect(agents).toEqual(await agentState(triggerDevice.id));
+      expect(agents.map(({ agentSessionId }) => agentSessionId).sort()).toEqual(
+        [source.agentSessionId, other.agentSessionId].sort(),
+      );
+      expect(agents).toContainEqual(
+        expect.objectContaining({
+          agentSessionId: source.agentSessionId,
+          status: "blocked",
+          sequence: 2,
+          maxObservedAt: new Date(at(2_000)),
+        }),
+      );
+      expect(
+        await limited.herdrAgentState.count({
+          where: { deviceId: backfillDevice.id, attentionAt: { not: null } },
+        }),
+      ).toBe(0);
+      expect(
+        await limited.herdrAgentState.count({
+          where: { deviceId: triggerDevice.id, attentionAt: new Date(at(103_000)) },
+        }),
+      ).toBe(1);
+      const activityGrants = await connection.query(`
+        SELECT c.relname AS "table",
+          CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END AS grantee,
+          a.privilege_type AS privilege
+        FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a
+        WHERE c.oid IN ('"HerdrCoverage"'::regclass, '"HerdrAgentState"'::regclass)
+            AND a.grantee <> c.relowner
+        ORDER BY c.relname, a.grantee, a.privilege_type
+      `);
+      expect(activityGrants.rows).toEqual([
+        { table: "HerdrAgentState", grantee: "devws_app_runtime", privilege: "SELECT" },
+        { table: "HerdrCoverage", grantee: "devws_app_runtime", privilege: "SELECT" },
+      ]);
+      const activityFunctions = await connection.query(
+        `
+        SELECT proname AS routine, prosecdef AS definer, proconfig AS config,
+          has_function_privilege($1, oid, 'EXECUTE') AS reader,
+          has_function_privilege('devws_app_runtime', oid, 'EXECUTE') AS runtime
+        FROM pg_proc
+        WHERE oid IN ('mark_herdr_attention()'::regprocedure,
+            'apply_herdr_activity("HerdrSubmission", boolean)'::regprocedure)
+        ORDER BY proname
+      `,
+        [reader],
+      );
+      const config = [`search_path=pg_catalog, ${schema}, pg_temp`];
+      expect(activityFunctions.rows).toEqual([
+        { routine: "apply_herdr_activity", definer: false, config, reader: false, runtime: false },
+        { routine: "mark_herdr_attention", definer: true, config, reader: false, runtime: false },
+      ]);
 
       const acl = await connection.query(`
         SELECT CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END AS grantee
@@ -1719,11 +1903,15 @@ it(
       const guardAccess = await connection.query(
         `
         SELECT has_function_privilege($1, 'guard_herdr_association()', 'EXECUTE') AS "reader",
-            has_function_privilege('devws_app_runtime', 'guard_herdr_association()', 'EXECUTE') AS "runtime"
+            has_function_privilege('devws_app_runtime', 'guard_herdr_association()', 'EXECUTE') AS "runtime",
+            has_function_privilege($1, 'mark_herdr_attention()', 'EXECUTE') AS "readerAttention",
+            has_function_privilege('devws_app_runtime', 'mark_herdr_attention()', 'EXECUTE') AS "runtimeAttention"
       `,
         [reader],
       );
-      expect(guardAccess.rows).toEqual([{ reader: false, runtime: false }]);
+      expect(guardAccess.rows).toEqual([
+        { reader: false, runtime: false, readerAttention: false, runtimeAttention: false },
+      ]);
       const stateGrants = await connection.query(`
         SELECT c.relname, a.attname, op
         FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid
@@ -1749,6 +1937,7 @@ it(
           ...(attname === "revokedAt" ? [{ relname: "HerdrDevice", attname, op: "UPDATE" }] : []),
         ]),
         ...[
+          "attentionPositions",
           "deviceId",
           "digest",
           "gapBeforeBaseline",
@@ -1771,8 +1960,15 @@ it(
       const baseline = herdrBaseline();
       await connection.query("SET ROLE devws_app_runtime");
       const save = (
-        { kind, sequence, submissionId, streamId, sentAt }: HerdrSubmissionInput,
+        {
+          kind,
+          sequence,
+          submissionId,
+          streamId,
+          sentAt,
+        }: Pick<HerdrSubmissionInput, "kind" | "sequence" | "submissionId" | "streamId" | "sentAt">,
         observations: unknown = [],
+        deviceId = live.id,
       ) =>
         connection.query(
           `
@@ -1783,7 +1979,7 @@ it(
         `,
           [
             workspace.id,
-            live.id,
+            deviceId,
             submissionId,
             streamId,
             sequence,
@@ -1794,6 +1990,203 @@ it(
         );
       expect((await save(baseline, baseline.observations)).rowCount).toBe(1);
       expect((await save(herdrSignal(baseline, 1))).rowCount).toBe(1);
+
+      const next = herdrObservation(
+        baseline,
+        baseline.observations[0]!,
+        2,
+        "blocked",
+        new Date().toISOString(),
+      );
+      const accepted = await save(next, next.observations);
+      expect(accepted.rowCount).toBe(1);
+      expect(
+        (
+          await connection.query(
+            'SELECT "attentionPositions" FROM "HerdrSubmission" WHERE id = $1',
+            [accepted.rows[0].id],
+          )
+        ).rows,
+      ).toEqual([{ attentionPositions: [1] }]);
+      const markGrants = await connection.query(
+        `
+        SELECT has_column_privilege($1, '"HerdrSubmission"', 'attentionPositions', 'SELECT') AS reader,
+            has_column_privilege('devws_app_runtime', '"HerdrSubmission"', 'attentionPositions', 'INSERT') AS insert,
+            has_column_privilege('devws_app_runtime', '"HerdrSubmission"', 'attentionPositions', 'UPDATE') AS update
+      `,
+        [reader],
+      );
+      expect(markGrants.rows).toEqual([{ reader: false, insert: false, update: false }]);
+
+      const startAttentionStream = async () => {
+        const device = await limited!.herdrDevice.create({
+          data: { workspaceId: workspace.id, userId: owner.id, credentialDigest: Buffer.alloc(32) },
+          select: { id: true },
+        });
+        const base = herdrBaseline([randomUUID()]);
+        const submit = async (input: unknown) => {
+          const parsed = HerdrSubmissionInput.parse(input);
+          const result = await save(
+            parsed,
+            "observations" in parsed ? parsed.observations : [],
+            device.id,
+          );
+          expect(result.rowCount).toBe(1);
+          const { rows } = await connection.query<{ count: number }>(
+            'SELECT cardinality("attentionPositions") AS count FROM "HerdrSubmission" WHERE id = $1',
+            [result.rows[0].id],
+          );
+          return rows[0]!.count;
+        };
+        await submit(base);
+        await submit(herdrSignal(base, 1));
+        const observation = (
+          status: (typeof base.observations)[number]["status"],
+          offset: number,
+        ) =>
+          herdrObservation(
+            base,
+            base.observations[0]!,
+            2,
+            status,
+            new Date(Date.parse(base.sentAt) + offset).toISOString(),
+          ).observations[0];
+        const batch = (sequence: number, observations: (typeof base.observations)[number][]) =>
+          submit({
+            ...herdrSignal(base, sequence),
+            kind: "observations",
+            observations: observations.map((reading, index) => ({ ...reading, order: index + 1 })),
+          });
+        const activity = () =>
+          listRecentHerdrActivity(limited!, workspace.id, device.id, base.streamId, new Date(), []);
+        const monitor = async () => {
+          const connection = vi.spyOn(database, "getDb").mockReturnValueOnce(limited!);
+          try {
+            const result = await getHerdrMonitoring(
+              { authMethod: "session", userId: owner.id, sessionId: randomUUID() },
+              workspace.id,
+            );
+            return result.devices.find(({ id }) => id === device.id)!;
+          } finally {
+            connection.mockRestore();
+          }
+        };
+        return { batch, observation, activity, monitor };
+      };
+
+      const repeated = await startAttentionStream();
+      const firstBlocked = repeated.observation("blocked", 100);
+      expect
+        .soft(
+          await repeated.batch(2, [firstBlocked, repeated.observation("blocked", 200)]),
+          "Two Blocked readings in one batch mark one transition",
+        )
+        .toBe(1);
+      expect((await repeated.activity()).attention.map(({ observedAt }) => observedAt)).toEqual([
+        firstBlocked.observedAt,
+      ]);
+
+      const separate = await startAttentionStream();
+      expect([
+        await separate.batch(2, [separate.observation("blocked", 100)]),
+        await separate.batch(3, [separate.observation("blocked", 200)]),
+      ]).toEqual([1, 0]);
+
+      const twoTransitions = await startAttentionStream();
+      const lastBlocked = twoTransitions.observation("blocked", 300);
+      expect
+        .soft(
+          await twoTransitions.batch(2, [
+            twoTransitions.observation("blocked", 100),
+            twoTransitions.observation("idle", 200),
+            lastBlocked,
+          ]),
+          "Blocked, Idle, Blocked in one batch mark two transitions",
+        )
+        .toBe(2);
+      const current = await twoTransitions.activity();
+      expect(current.activity.byAgentType[0]?.attentionEvents).toBe(2);
+      expect(current.attention.map(({ observedAt }) => observedAt)).toEqual([
+        lastBlocked.observedAt,
+      ]);
+      expect(
+        await twoTransitions.batch(3, [
+          twoTransitions.observation("idle", 400),
+          twoTransitions.observation("blocked", 500),
+          twoTransitions.observation("idle", 600),
+        ]),
+      ).toBe(1);
+      const recovered = await twoTransitions.activity();
+      expect(recovered.activity.byAgentType[0]?.attentionEvents).toBe(3);
+      expect(recovered.attention).toEqual([]);
+
+      for (const status of ["working", "blocked", "idle"] as const) {
+        const stream = await startAttentionStream();
+        const older = stream.observation(status, 100);
+        const firstBlocked = stream.observation("blocked", 200);
+        const firstReceipt = status === "idle" ? 2 : 3;
+        if (status !== "idle") {
+          expect(await stream.batch(2, [older])).toBe(status === "blocked" ? 1 : 0);
+        }
+        expect(await stream.batch(firstReceipt, [firstBlocked])).toBe(status === "blocked" ? 0 : 1);
+        const original = (await stream.monitor()).attention;
+        expect(original).toMatchObject([
+          {
+            agentSessionId: firstBlocked.agentSessionId,
+            observedAt: status === "blocked" ? older.observedAt : firstBlocked.observedAt,
+          },
+        ]);
+        expect(await stream.batch(firstReceipt + 1, [older])).toBe(0);
+        expect.soft((await stream.monitor()).attention, `${status} replay`).toEqual(original);
+        expect(await stream.batch(firstReceipt + 2, [stream.observation("blocked", 300)])).toBe(0);
+        const current = await stream.monitor();
+        expect(current).toMatchObject({
+          freshness: "online",
+          coverage: "current",
+          readings: [{ status: "blocked" }],
+          activity: { byAgentType: [{ attentionEvents: 1 }] },
+        });
+        expect.soft(current.attention, `${status} replay followed by Blocked`).toEqual(original);
+
+        expect(await stream.batch(firstReceipt + 3, [stream.observation("working", 400)])).toBe(0);
+        expect((await stream.monitor()).attention).toEqual([]);
+        const newBlocked = stream.observation("blocked", 500);
+        expect(await stream.batch(firstReceipt + 4, [newBlocked])).toBe(1);
+        expect((await stream.monitor()).attention).toMatchObject([
+          { observedAt: newBlocked.observedAt },
+        ]);
+      }
+
+      const replay = await startAttentionStream();
+      const blocked = replay.observation("blocked", 100);
+      expect([
+        await replay.batch(2, [blocked]),
+        await replay.batch(3, [replay.observation("idle", 200)]),
+        await replay.batch(4, [blocked]),
+        await replay.batch(5, [replay.observation("blocked", 300)]),
+      ]).toEqual([1, 0, 0, 1]);
+
+      for (const variant of ["batch", "separate", "later"] as const) {
+        const stream = await startAttentionStream();
+        const working = stream.observation("working", 100);
+        const unknown = stream.observation("unknown", variant === "later" ? 200 : 100);
+        const blocked = stream.observation("blocked", 300);
+        const counts =
+          variant === "batch"
+            ? [await stream.batch(2, [working, unknown, blocked])]
+            : [
+                await stream.batch(2, [working]),
+                await stream.batch(3, [unknown]),
+                await stream.batch(4, [blocked]),
+              ];
+        expect
+          .soft(counts, `Unknown in ${variant} receipts`)
+          .toEqual(variant === "batch" ? [0] : [0, 0, 0]);
+        const current = await stream.monitor();
+        expect(current.readings).toMatchObject([{ status: "blocked" }]);
+        expect.soft(current.activity.byAgentType[0]?.attentionEvents, variant).toBe(0);
+        expect.soft(current.attention, variant).toEqual([]);
+      }
 
       const association = [
         workspace.id,
@@ -1862,7 +2255,7 @@ it(
         );
         await writer.query(`SET search_path TO "${schema}"; SET ROLE devws_app_runtime`);
         await connection.query("BEGIN");
-        expect((await save(herdrSignal(baseline, 2, "gap"))).rowCount).toBe(1);
+        expect((await save(herdrSignal(baseline, 3, "gap"))).rowCount).toBe(1);
         const pid = Number((await connection.query("SELECT pg_backend_pid() AS pid")).rows[0].pid);
         const staleWrite = writer.query(insert, [
           ...association.slice(0, 4),

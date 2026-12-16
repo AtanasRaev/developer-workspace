@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { herdrTargetLabelMaxLength, herdrTargetSearchMaxLength } from "./herdr-target-values";
-import { HerdrId, herdrAgentStatuses, herdrAgentTypes } from "./herdr-values";
+import { HERDR_MAX_BATCH, HerdrId, herdrAgentStatuses, herdrAgentTypes } from "./herdr-values";
 
 export const HerdrAgentIdentity = z.strictObject({
   deviceId: HerdrId,
@@ -60,6 +60,46 @@ const marker = z.object({
   receivedAt: z.iso.datetime({ precision: 3 }),
 });
 
+const observedActivity = z.object({
+  agentType: z.enum(herdrAgentTypes),
+  sessions: z.int().nonnegative(),
+  observations: z.int().nonnegative(),
+  attentionEvents: z.int().nonnegative(),
+  observedMilliseconds: z.record(
+    z.enum(["idle", "working", "blocked", "done"]),
+    z.int().nonnegative(),
+  ),
+});
+
+const cursorInteger = (max: number) =>
+  z
+    .string()
+    .regex(/^[1-9][0-9]*$/)
+    .pipe(z.coerce.number<string>().int().max(max));
+const AlertCursor = z.tuple([
+  HerdrId, // device
+  HerdrId, // stream
+  z.iso.datetime({ precision: 3 }).refine((value) => !value.startsWith("0000")),
+  cursorInteger(2_147_483_647),
+  cursorInteger(HERDR_MAX_BATCH),
+  HerdrId, // agent session
+]);
+const AlertCursorQuery = z
+  .string()
+  .max(160)
+  .transform((value) => value.split("~"))
+  .pipe(AlertCursor);
+
+export type HerdrAlertCursor = z.output<typeof AlertCursorQuery>;
+
+export const HerdrMonitoringQuery = z
+  .strictObject({
+    olderAlerts: AlertCursorQuery.optional(),
+    newerAlerts: AlertCursorQuery.optional(),
+  })
+  .refine(({ olderAlerts, newerAlerts }) => !olderAlerts || !newerAlerts);
+export type HerdrMonitoringQuery = z.infer<typeof HerdrMonitoringQuery>;
+
 export const HerdrMonitoring = z.object({
   checkedAt: z.iso.datetime({ precision: 3 }),
   devices: z.array(
@@ -70,6 +110,30 @@ export const HerdrMonitoring = z.object({
       lastHeartbeatAt: z.iso.datetime({ precision: 3 }).nullable(),
       streamId: HerdrId.nullable(),
       readings: HerdrReading.array(),
+      readingsTruncated: z.boolean(),
+      activity: z.object({
+        windowStart: z.iso.datetime({ precision: 3 }),
+        limited: z.boolean(),
+        byAgentType: observedActivity.array(),
+        byProject: z.array(
+          z.object({
+            projectId: z.uuid(),
+            label: TargetLabel,
+            byAgentType: observedActivity.array(),
+          }),
+        ),
+      }),
+      attention: z.array(
+        z.object({
+          receiptId: HerdrId,
+          agentSessionId: HerdrId,
+          agentType: z.enum(herdrAgentTypes),
+          observedAt: z.iso.datetime({ precision: 3 }),
+        }),
+      ),
+      attentionTruncated: z.boolean(),
+      olderAlertCursor: z.string().nullable(),
+      newerAlertCursor: z.string().nullable(),
       history: z.array(
         z.union([
           marker,
