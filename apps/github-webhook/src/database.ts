@@ -9,7 +9,27 @@ const databaseTimeouts = {
   statement_timeout: 1_750,
   query_timeout: 2_500,
 };
-type ReceiverDatabaseConfig = PoolConfig & typeof databaseTimeouts;
+type ReceiverDatabaseConfig = PoolConfig & typeof databaseTimeouts & { max: number };
+
+class ReceiverClient extends pg.Client {
+  override connect(): Promise<pg.Client>;
+  override connect(callback: Parameters<pg.Client["connect"]>[0]): void;
+  override connect(callback?: Parameters<pg.Client["connect"]>[0]) {
+    if (!callback) {
+      return super.connect().catch((error: unknown) => {
+        this.connection.stream.destroy();
+        throw error;
+      });
+    }
+
+    const done = callback as (error: Error | null, client?: pg.Client) => void;
+    super.connect((error: Error | null, client?: pg.Client) => {
+      // pg clears its startup timers on error. Close the stream even if the peer keeps it open.
+      if (error) this.connection.stream.destroy();
+      done(error, client);
+    });
+  }
+}
 
 export function receiverDatabaseConfig(raw: string | undefined): ReceiverDatabaseConfig {
   try {
@@ -104,47 +124,57 @@ export function createReceiverDatabase(config: ReceiverDatabaseConfig, schema: s
   if (!/^[a-z][a-z0-9_]{0,62}$/.test(schema) || schema.startsWith("pg_")) {
     throw new Error("invalid_receiver_database_schema");
   }
-  const pool = new pg.Pool(config);
+  const pool = new pg.Pool({ ...config, Client: ReceiverClient });
   pool.on("error", () => {
     // The pool removes failed idle connections and opens a new connection when needed.
   });
-  async function connect(deadline: number) {
+  const checkoutBudgetMs = config.connectionTimeoutMillis + config.query_timeout;
+  let activeIngests = 0;
+
+  function checkout(onClientError: (error: Error) => void) {
+    return new Promise<PoolClient>((resolve, reject) => {
+      pool.connect((error, client) => {
+        if (error || !client) {
+          reject(error ?? new Error("receiver_checkout_failed"));
+          return;
+        }
+        // The driver can emit an error while parsing the rest of this socket read.
+        client.on("error", onClientError);
+        resolve(client);
+      });
+    });
+  }
+
+  async function connect(deadline: number, onClientError: (error: Error) => void) {
+    // The request deadline already reserves the headroom under the function limit.
+    if (deadline - performance.now() < checkoutBudgetMs)
+      throw new Error("receiver_deadline_exceeded");
     try {
-      return await pool.connect();
+      return await checkout(onClientError);
     } catch (error) {
-      const retryBudgetMs = config.connectionTimeoutMillis + config.query_timeout;
-      if (deadline - performance.now() < retryDelayMs + retryBudgetMs) throw error;
+      if (deadline - performance.now() < retryDelayMs + checkoutBudgetMs) throw error;
       await delay(retryDelayMs);
-      if (deadline - performance.now() < retryBudgetMs) throw error;
-      return await pool.connect();
+      if (deadline - performance.now() < checkoutBudgetMs) throw error;
+      return await checkout(onClientError);
     }
   }
 
   const ingest: Ingest = async (delivery: MergeDelivery, deadline: number) => {
-    const remaining = deadline - performance.now();
-    if (remaining <= 0) throw new Error("receiver_deadline_exceeded");
+    // Hold a slot through release so the pool never waits for a client to become free.
+    if (activeIngests >= config.max) throw new Error("receiver_pool_busy");
+    activeIngests += 1;
     let client: PoolClient | undefined;
-    let finished = false;
+    let clientError: Error | undefined;
     let destroyClient = true;
-    let onError!: (error: Error) => void;
-    const failure = new Promise<never>((_, reject) => {
-      onError = reject;
-    });
-    const timer = setTimeout(
-      () => onError(new Error("receiver_deadline_exceeded")),
-      Math.ceil(remaining),
-    );
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let rejectQuery: ((error: Error) => void) | undefined;
+    function onClientError(error: Error) {
+      clientError = error;
+      rejectQuery?.(error);
+    }
 
-    async function run() {
-      const connection = await connect(deadline);
-      if (finished || performance.now() >= deadline) {
-        // The pool can finish a checkout after the request deadline.
-        connection.release();
-        throw new Error("receiver_deadline_exceeded");
-      }
-      client = connection;
-      client.once("error", onError);
-      const result = await client.query<{ outcome: IngestResult }>(
+    async function runQuery(connection: PoolClient) {
+      return connection.query<{ outcome: IngestResult }>(
         `SELECT "${schema}".github_webhook_ingest($1::uuid, $2::text, $3::text, $4::text, $5::text, $6::bigint, $7::timestamptz) AS outcome`,
         [
           delivery.deliveryId,
@@ -156,20 +186,35 @@ export function createReceiverDatabase(config: ReceiverDatabaseConfig, schema: s
           delivery.mergedAt,
         ],
       );
+    }
+
+    try {
+      client = await connect(deadline, onClientError);
+      if (clientError) throw clientError;
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) throw new Error("receiver_deadline_exceeded");
+      const failure = new Promise<never>((_, reject) => {
+        rejectQuery = reject;
+        timer = setTimeout(
+          () => reject(new Error("receiver_deadline_exceeded")),
+          Math.ceil(remaining),
+        );
+      });
+      const result = await Promise.race([failure, runQuery(client)]);
+      if (clientError) throw clientError;
       if (result.rows.length !== 1 || !result.rows[0]) throw new Error("invalid_ingest_result");
       if (performance.now() >= deadline) throw new Error("receiver_deadline_exceeded");
       destroyClient = false;
       return result.rows[0].outcome;
-    }
-
-    try {
-      return await Promise.race([failure, run()]);
     } finally {
-      finished = true;
       clearTimeout(timer);
-      if (client) {
-        client.removeListener("error", onError);
-        client.release(destroyClient);
+      try {
+        if (client) {
+          client.removeListener("error", onClientError);
+          client.release(destroyClient);
+        }
+      } finally {
+        activeIngests -= 1;
       }
     }
   };
