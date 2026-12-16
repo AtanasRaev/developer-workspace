@@ -2,8 +2,14 @@ import { EnvValidationError, parseAuthEnv, parseDatabaseEnv } from "../src/lib/e
 
 try {
   // Apply the same origin and proxy rules that the auth handler uses.
-  parseAuthEnv(process.env);
+  const auth = parseAuthEnv(process.env);
   parseDatabaseEnv(process.env);
+  if (auth.AUTH_TRUSTED_PROXY !== "vercel" && auth.TRUSTED_PROXY_HOPS === 0) {
+    process.stderr.write(
+      "Warning: TRUSTED_PROXY_HOPS=0 is for private single-user access only. " +
+        "For shared access, use a fixed trusted proxy path and set the matching hop count.\n",
+    );
+  }
 } catch (error) {
   // The schema reports variable names and rules only. Send the startup error to stderr.
   const message =

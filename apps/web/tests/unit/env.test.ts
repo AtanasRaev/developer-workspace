@@ -48,14 +48,26 @@ describe("Compose startup environment check", () => {
     expect(result.stdout).toBe("");
   });
 
-  it("accepts valid settings without a database connection", () => {
+  it("warns that zero hops is for private single-user access", () => {
     const result = spawnSync(process.execPath, ["--conditions=react-server", script], {
-      env: { ...validEnv, TRUSTED_PROXY_HOPS: "2" },
+      env: validEnv,
       encoding: "utf8",
     });
     expect(result.status).toBe(0);
-    expect(result.stderr).toBe("");
+    expect(result.stderr).toContain("TRUSTED_PROXY_HOPS=0 is for private single-user access only");
   });
+
+  it.each([{ TRUSTED_PROXY_HOPS: "2" }, { AUTH_TRUSTED_PROXY: "vercel" }])(
+    "accepts valid proxy settings without a database connection or warning",
+    (proxy) => {
+      const result = spawnSync(process.execPath, ["--conditions=react-server", script], {
+        env: { ...validEnv, ...proxy },
+        encoding: "utf8",
+      });
+      expect(result.status).toBe(0);
+      expect(result.stderr).toBe("");
+    },
+  );
 });
 
 describe("parseDatabaseEnv", () => {

@@ -89,7 +89,7 @@ To keep the browsers in a different directory, set `PLAYWRIGHT_BROWSERS_PATH` fo
 | `BETTER_AUTH_SECRET`      | A synthetic value. It is not a secret.                              |
 | `BETTER_AUTH_URL`         | `http://localhost:3100`                                             |
 | `SIGNUP_ALLOWED_EMAILS`   | The three E2E emails (`e2e-*@example.com` in `env.ts`)              |
-| `AUTH_TRUSTED_PROXY`      | `none` (all clients share one rate-limit counter for each path)     |
+| `AUTH_TRUSTED_PROXY`      | `none` (credential limits use the path and normalized email)        |
 | `TRUSTED_PROXY_HOPS`      | `0`                                                                 |
 | `NEXT_TELEMETRY_DISABLED` | `1`                                                                 |
 | `__NEXT_PROCESSED_ENV`    | `true`. Next.js then does not load `apps/web/.env` into the server. |

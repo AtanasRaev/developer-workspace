@@ -109,7 +109,7 @@ jobs:
             let parsed;
             try { parsed = new URL(origin); } catch { parsed = undefined; }
             if (!parsed || parsed.protocol !== "https:" || parsed.origin !== origin) {
-              console.log("::error::DEVELOPMENT_ORIGIN must be an https origin without a path, for example https://devws-development.vercel.app.");
+              console.log("::error::DEVELOPMENT_ORIGIN must be an https origin without a path, for example https://example-development.vercel.app.");
               process.exit(1);
             }
             // The logs of a public repository are public. Do not show the origin.

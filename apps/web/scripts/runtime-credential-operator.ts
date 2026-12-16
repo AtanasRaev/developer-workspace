@@ -10,9 +10,7 @@ import { UTC_POSTGRES_OPTIONS } from "../prisma/postgres-time-zone.ts";
 const runtime = "devws_app_runtime";
 const receiver = "devws_webhook_receiver";
 type CredentialRole = typeof runtime | typeof receiver;
-const receiverProjectId = "prj_PFye0ouMFGqxmAXt92xNMMLiztcF";
 const receiverProject = "devws-webhook-development";
-const receiverDomain = `${receiverProject}.vercel.app`;
 const webhookIngest =
   "devws_webhook.github_webhook_ingest(uuid,text,text,text,text,bigint,timestamptz)";
 const receiverDatabaseUrl = "GITHUB_WEBHOOK_DATABASE_URL";
@@ -20,13 +18,8 @@ const receiverDatabaseHost = "GITHUB_WEBHOOK_DATABASE_HOST";
 const operator = "neondb_owner";
 const projectName = "devws-development";
 const teamSlug = "nasko5";
-const domain = "project-hxr8y.vercel.app";
 const neonProject = "mute-firefly-76322409";
 const neonBranch = "br-solitary-credit-bhzv9v4p";
-const neonEndpoint = "ep-holy-grass-bhq8xvrq";
-const directHost = `${neonEndpoint}.c-10.eu-central-1.aws.neon.tech`;
-const developmentTeamId = "team_5wbl3L8VpvgQMWGvKs3MLN33";
-const developmentProjectId = "prj_AJUBIwf8LZd5XLwUHhiX4gTAbj9F";
 export const receiverCredentialConfirmation =
   "accept temporary receiver password exposure on devws_dev";
 export const credentialConfirmation = "accept temporary password exposure on devws_dev";
@@ -40,14 +33,11 @@ type Targets = {
   role: CredentialRole;
 };
 
-function developmentTargets(
-  host: string,
-  teamId: string,
-  projectId: string,
-  role: CredentialRole,
-): Targets {
-  const expectedProjectId = role === receiver ? receiverProjectId : developmentProjectId;
-  if (host !== directHost || teamId !== developmentTeamId || projectId !== expectedProjectId) {
+function developmentTargets(host: string, role: CredentialRole): Targets {
+  if (
+    !/^ep-[a-z0-9-]+(?:\.[a-z0-9-]+)+\.neon\.tech$/.test(host) ||
+    host.split(".")[0]!.endsWith("-pooler")
+  ) {
     throw new Error("invalid_target");
   }
   return {
@@ -328,11 +318,13 @@ function object(value: unknown): Record<string, unknown> {
 
 export function credentialNeonApi(
   token: string,
+  directHost: string,
   send: typeof fetch = fetch,
   timeout = 8_000,
   roleName: CredentialRole = runtime,
 ) {
   if (!/^[A-Za-z0-9._-]{20,512}$/.test(token)) throw new Error("invalid_neon_key");
+  const neonEndpoint = directHost.split(".")[0]!;
   const projectPath = `https://console.neon.tech/api/v2/projects/${neonProject}`;
 
   async function request(path: string, method: "GET" | "POST", deadline: AbortSignal) {
@@ -417,7 +409,31 @@ export function credentialNeonApi(
   };
 }
 
-type VercelInput = { projectId: string; teamId: string; token: string };
+type VercelTarget = { projectId: string; teamId: string; hostname: string };
+type VercelInput = VercelTarget & { token: string };
+
+export function developmentVercelTarget(role: CredentialRole): VercelTarget {
+  const teamId = process.env.WEBHOOK_VERCEL_TEAM_ID;
+  const projectId =
+    role === receiver
+      ? process.env.WEBHOOK_RECEIVER_VERCEL_PROJECT_ID
+      : process.env.WEBHOOK_APP_VERCEL_PROJECT_ID;
+  const hostname =
+    role === receiver
+      ? process.env.WEBHOOK_RECEIVER_VERCEL_HOST
+      : process.env.WEBHOOK_APP_VERCEL_HOST;
+  if (
+    !teamId ||
+    !/^team_[a-z0-9]+$/i.test(teamId) ||
+    !projectId ||
+    !/^prj_[a-z0-9]+$/i.test(projectId) ||
+    !hostname ||
+    !/^[a-z0-9]+(?:[.-][a-z0-9]+)+$/.test(hostname)
+  ) {
+    throw new Error("invalid_target");
+  }
+  return { teamId, projectId, hostname };
+}
 
 function vercelRequest(
   { projectId, teamId, token }: VercelInput,
@@ -502,7 +518,7 @@ export function credentialVercelApi(
 
   return {
     async preflight() {
-      await assertVercelProject(request, input, projectName, domain);
+      await assertVercelProject(request, input, projectName, input.hostname);
       return setting();
     },
     setting,
@@ -530,10 +546,9 @@ export function credentialVercelApi(
 }
 
 // Never upsert a receiver setting or decrypt its value.
-function receiverVercelSettings(token: string, send: typeof fetch = fetch, timeout = 8_000) {
-  const input = { projectId: receiverProjectId, teamId: developmentTeamId, token };
+function receiverVercelSettings(input: VercelInput, send: typeof fetch, timeout = 8_000) {
   const request = vercelRequest(input, send, timeout);
-  const path = `/v10/projects/${receiverProjectId}/env`;
+  const path = `/v10/projects/${input.projectId}/env`;
 
   async function list() {
     return completeSettings(await request(path, { decrypt: "false" }));
@@ -555,7 +570,7 @@ function receiverVercelSettings(token: string, send: typeof fetch = fetch, timeo
   }
 
   async function preflightProject() {
-    const project = await assertVercelProject(request, input, receiverProject, receiverDomain);
+    const project = await assertVercelProject(request, input, receiverProject, input.hostname);
     if (
       project.rootDirectory !== "apps/github-webhook" ||
       project.nodeVersion !== "24.x" ||
@@ -587,12 +602,13 @@ function receiverVercelSettings(token: string, send: typeof fetch = fetch, timeo
 }
 
 export function receiverCredentialVercelApi(
-  token: string,
+  input: VercelInput,
+  directHost: string,
   send: typeof fetch = fetch,
   timeout = 8_000,
 ) {
   const { preflightProject, list, assertSetting, create } = receiverVercelSettings(
-    token,
+    input,
     send,
     timeout,
   );
@@ -623,8 +639,12 @@ export function receiverCredentialVercelApi(
   };
 }
 
-export function receiverSigningSecretVercelApi(token: string, send: typeof fetch = fetch) {
-  const { preflightProject, list, assertSetting, create } = receiverVercelSettings(token, send);
+export function receiverSigningSecretVercelApi(input: VercelInput, send: typeof fetch = fetch) {
+  const { preflightProject, list, assertSetting, create } = receiverVercelSettings(
+    input,
+    send,
+    8_000,
+  );
   const key = "GITHUB_WEBHOOK_SECRET";
   return {
     async preflight() {
@@ -829,15 +849,8 @@ const receiverMode = process.argv[2] === "--receiver";
 const diagnosticPrefix = receiverMode ? "receiver_credential" : "runtime_credential";
 
 async function main() {
-  const args = process.argv.slice(receiverMode ? 3 : 2);
-  const [host, teamId, projectId, ...extra] = receiverMode
-    ? [directHost, developmentTeamId, receiverProjectId, ...args]
-    : args;
   if (
-    !host ||
-    !teamId ||
-    !projectId ||
-    extra.length ||
+    process.argv.length !== (receiverMode ? 3 : 2) ||
     process.execArgv.join(" ") !== "--disable-sigusr1" ||
     [
       "NODE_OPTIONS",
@@ -855,7 +868,9 @@ async function main() {
   ) {
     throw new Error("unsafe_invocation");
   }
-  const target = developmentTargets(host, teamId, projectId, receiverMode ? receiver : runtime);
+  const role = receiverMode ? receiver : runtime;
+  const target = developmentTargets(process.env.WEBHOOK_DEVELOPMENT_DB_HOST ?? "", role);
+  const vercel = developmentVercelTarget(role);
   const muted = new Writable({
     write(_chunk, _encoding, callback) {
       callback();
@@ -880,7 +895,7 @@ async function main() {
     const directUrl = await ask("Enter the approved direct database URL in this hidden prompt.");
     const neonToken = await ask("Enter the project-scoped Neon API key in this hidden prompt.");
     const token = await ask("Enter the authorized Vercel API token in this hidden prompt.");
-    const neon = credentialNeonApi(neonToken, fetch, 8_000, target.role);
+    const neon = credentialNeonApi(neonToken, target.directHost, fetch, 8_000, target.role);
     const confirm = () =>
       ask(
         "The temporary password can appear in Neon telemetry and remain usable if reset fails. " +
@@ -895,7 +910,7 @@ async function main() {
       ? await provision(
           target,
           directUrl,
-          receiverCredentialVercelApi(token),
+          receiverCredentialVercelApi({ ...vercel, token }, target.directHost),
           neon,
           confirm,
           cancelled.signal,
@@ -904,7 +919,7 @@ async function main() {
       : await provision(
           target,
           directUrl,
-          credentialVercelApi({ teamId, projectId, token }),
+          credentialVercelApi({ ...vercel, token }),
           neon,
           confirm,
           cancelled.signal,

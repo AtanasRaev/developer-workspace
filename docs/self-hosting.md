@@ -42,23 +42,25 @@ An empty list prevents registration. Sign-up uses the allowlist. It does not sen
 
 Set values in the root `.env` file. Compose reports a missing database password or authentication secret before it starts a service. The web container checks its database and authentication settings before it starts the server. If a value fails a check, the container reports the variable and its rule, then exits.
 
-| Variable                                                                       | Value                                                                                                                                                    |
-| ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POSTGRES_PASSWORD`                                                            | Required. Use the hex output of `openssl rand -hex 32`. PostgreSQL and the migration service use it for the database owner.                              |
-| `RUNTIME_DATABASE_PASSWORD`                                                    | Required. Use a separate hex output of `openssl rand -hex 32`. The web app uses it for `devws_app_runtime`.                                              |
-| `BETTER_AUTH_SECRET`                                                           | Required. Use a different secret with at least 32 characters. Keep the same value between starts and upgrades.                                           |
-| `SIGNUP_ALLOWED_EMAILS`                                                        | Comma-separated list of email addresses that can register. An empty value prevents registration.                                                         |
-| `WEB_PORT`                                                                     | Host port. The default is `3000`. Use the selected port in your browser.                                                                                 |
-| `BETTER_AUTH_URL`                                                              | Browser origin with no path. The default is `http://127.0.0.1` with the selected host port. Use this origin exactly.                                     |
-| `TRUSTED_PROXY_HOPS`                                                           | Number of trusted reverse proxies in every request path. The default is `0`. Then all clients share one authentication rate-limit counter for each path. |
-| `GITHUB_PILOT_BINDING` and `GITHUB_PILOT_PRIVATE_KEY`                          | Optional. Enable the [GitHub App repository connection](github-repository-pilot.md).                                                                     |
-| `EMAIL_VERIFICATION_TRANSPORT`, `EMAIL_VERIFICATION_FROM` and `RESEND_API_KEY` | Optional. Set the transport to `resend`. Set the sender address and API key to enable verification mail.                                                 |
+| Variable                                                                       | Value                                                                                                                       |
+| ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| `POSTGRES_PASSWORD`                                                            | Required. Use the hex output of `openssl rand -hex 32`. PostgreSQL and the migration service use it for the database owner. |
+| `RUNTIME_DATABASE_PASSWORD`                                                    | Required. Use a separate hex output of `openssl rand -hex 32`. The web app uses it for `devws_app_runtime`.                 |
+| `BETTER_AUTH_SECRET`                                                           | Required. Use a different secret with at least 32 characters. Keep the same value between starts and upgrades.              |
+| `SIGNUP_ALLOWED_EMAILS`                                                        | Comma-separated list of email addresses that can register. An empty value prevents registration.                            |
+| `WEB_PORT`                                                                     | Host port. The default is `3000`. Use the selected port in your browser.                                                    |
+| `BETTER_AUTH_URL`                                                              | Browser origin with no path. The default is `http://127.0.0.1` with the selected host port. Use this origin exactly.        |
+| `TRUSTED_PROXY_HOPS`                                                           | Number of trusted reverse proxies in every request path. Use the default of `0` for private single-user access only.        |
+| `GITHUB_PILOT_BINDING` and `GITHUB_PILOT_PRIVATE_KEY`                          | Optional. Enable the [GitHub App repository connection](github-repository-pilot.md).                                        |
+| `EMAIL_VERIFICATION_TRANSPORT`, `EMAIL_VERIFICATION_FROM` and `RESEND_API_KEY` | Optional. Set the transport to `resend`. Set the sender address and API key to enable verification mail.                    |
 
 With the optional values empty, the app starts. GitHub App repository selection and metadata refresh are unavailable. Manual repository and pull-request links are available. Email verification and Team invitations are unavailable until you configure the mail transport and verify the applicable account addresses. This Compose project has no GitHub webhook receiver. Automatic merge ingestion is unavailable.
 
 The migration service connects as the database owner through `DIRECT_URL`. The web app connects as `devws_app_runtime` through `DATABASE_URL`. This role has the table and column permissions that the app needs. It cannot change table definitions or read the migration ledger. PostgreSQL uses a named volume. It has no published host port.
 
 ## Reverse proxy (Implemented, v0.8)
+
+Shared access requires a fixed path through trusted reverse proxies. Set `TRUSTED_PROXY_HOPS` to the number of proxies on that path. Use zero hops only when one user has private access.
 
 Run the reverse proxy on the Compose host. Keep the web port bound to `127.0.0.1`. Restrict access to the web port to trusted local processes. Allow public traffic to reach only the reverse proxy.
 
@@ -111,7 +113,7 @@ Run `docker compose up --wait` after you set the variables. Open `/app` on the p
 
 ### More than one proxy (Implemented, v0.8)
 
-Use a positive hop count only when every request goes through the same number of trusted proxies. Prevent routes that bypass any of these proxies. At the public edge, replace the incoming `X-Forwarded-For` with the IP address of the connection. Each subsequent proxy must add its peer address to the right of that header. For two proxies, the header has the client address followed by the edge proxy address. Set `TRUSTED_PROXY_HOPS=2` for that layout. Keep the value at `0` if you cannot enforce this path.
+Use a positive hop count only when every request goes through the same number of trusted proxies. Prevent routes that bypass any of these proxies. At the public edge, replace the incoming `X-Forwarded-For` with the IP address of the connection. Each subsequent proxy must add its peer address to the right of that header. For two proxies, the header has the client address followed by the edge proxy address. Set `TRUSTED_PROXY_HOPS=2` for that layout. Authentication requests with a missing, short, or malformed chain receive HTTP 400 before the rate-limit counters change.
 
 ## Upgrade (Implemented, v0.8)
 

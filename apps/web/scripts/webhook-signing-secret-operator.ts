@@ -3,7 +3,10 @@ import { closeSync, openSync, writeSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
 import { pathToFileURL } from "node:url";
-import { receiverSigningSecretVercelApi } from "./runtime-credential-operator.ts";
+import {
+  developmentVercelTarget,
+  receiverSigningSecretVercelApi,
+} from "./runtime-credential-operator.ts";
 
 export const stagingConfirmation = "stage and display the receiver signing secret";
 export const handoffConfirmation = "secret received privately";
@@ -72,6 +75,8 @@ async function main() {
     throw new Error("unsafe_invocation");
   }
 
+  const vercel = developmentVercelTarget("devws_webhook_receiver");
+
   // Open the controlling terminal before the write. Never send the value to stdout or stderr.
   const tty = openSync("/dev/tty", "w");
   const muted = new Writable({
@@ -100,7 +105,8 @@ async function main() {
 
   try {
     const token = await ask("Enter the authorized nasko5 Vercel API token in this hidden prompt.");
-    const status = await stageWebhookSigningSecret(receiverSigningSecretVercelApi(token), {
+    const api = receiverSigningSecretVercelApi({ ...vercel, token });
+    const status = await stageWebhookSigningSecret(api, {
       confirm: () =>
         ask(
           "Use only an unrecorded private owner terminal without screen sharing. " +

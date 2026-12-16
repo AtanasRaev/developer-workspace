@@ -101,21 +101,6 @@ describe("sign-in rate limit (5 per 60 s per IP)", () => {
     expect(rows[0]!.id).toMatch(UUIDV7);
     expect(Math.abs(Number(rows[0]!.lastRequest) - Date.now())).toBeLessThan(60_000);
   });
-
-  it("uses one shared bucket for multi-value X-Forwarded-For headers in Vercel mode", async () => {
-    await signUpOwner();
-    for (let i = 0; i < 5; i++) {
-      const ip = `198.51.100.${i + 1}, 10.0.0.1`;
-      expect((await wrongSignIn(ip)).status).toBe(401);
-    }
-    expect((await wrongSignIn("198.51.100.99, 10.0.0.2")).status).toBe(429);
-    // A request without the header uses the same fallback bucket.
-    expect((await wrongSignIn(null)).status).toBe(429);
-    const row = await db.rateLimit.findUniqueOrThrow({
-      where: { key: "127.0.0.1|/sign-in/email" },
-    });
-    expect(row.count).toBe(5);
-  });
 });
 
 describe("sign-up rate limit (3 per 60 s per IP)", () => {

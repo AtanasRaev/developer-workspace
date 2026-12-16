@@ -60,7 +60,7 @@ The [second slice](cli-timer-lifecycle-slice.md) adds terminal pause, resume, an
 
 ## Hosted development access (Implemented)
 
-Use `https://project-hxr8y.vercel.app` as the server origin. The owner approved [Vercel Standard Protection](https://vercel.com/docs/deployment-protection#standard-protection) for this development app. Vercel Authentication protects Preview deployments and generated deployment URLs. The app checks scoped bearer tokens on the stable URL. The CLI uses no Vercel credentials.
+Use `https://<vercel-app-hostname>` as the server origin. The owner approved [Vercel Standard Protection](https://vercel.com/docs/deployment-protection#standard-protection) for this development app. Vercel Authentication protects Preview deployments and generated deployment URLs. The app checks scoped bearer tokens on the stable URL. The CLI uses no Vercel credentials.
 
 For the hosted check, open **Terminal tokens** on the active project you intend to map. Select **Create terminal token** to issue a **Read and start** token. Run `workspace setup` with the stable origin and the workspace and project IDs from that page. Then run `workspace status` in the same worktree. Enter the token only at the hidden prompt in your own terminal. Verify the target before each entry. These commands do not change a timer. The local Linux acceptance already covered timer mutations.
 

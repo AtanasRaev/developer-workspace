@@ -22,7 +22,7 @@ describe("withTrustedClientIp", () => {
       "none",
       0,
     );
-    expect(result.headers.get(CLIENT_IP_HEADER)).toBeNull();
+    expect(result!.headers.get(CLIENT_IP_HEADER)).toBeNull();
   });
 
   it("with vercel, uses X-Forwarded-For and replaces a client value of the client IP header", () => {
@@ -31,23 +31,23 @@ describe("withTrustedClientIp", () => {
       "vercel",
       0,
     );
-    expect(result.headers.get(CLIENT_IP_HEADER)).toBe("203.0.113.2");
+    expect(result!.headers.get(CLIENT_IP_HEADER)).toBe("203.0.113.2");
   });
 
-  it("with vercel and no X-Forwarded-For, removes the client IP header", () => {
+  it("with vercel and no X-Forwarded-For, rejects the request", () => {
     const result = withTrustedClientIp(
       request({ [CLIENT_IP_HEADER]: "203.0.113.1", "x-real-ip": "203.0.113.3" }),
       "vercel",
       0,
     );
-    expect(result.headers.get(CLIENT_IP_HEADER)).toBeNull();
+    expect(result).toBeNull();
   });
 
   it.each([
     [1, "203.0.113.1", "203.0.113.1"],
     [1, "203.0.113.1, 203.0.113.2", "203.0.113.2"],
     [2, "203.0.113.1, 203.0.113.2, 192.0.2.1", "203.0.113.2"],
-    [2, "untrusted-prefix, ,\t2001:db8::1\t, 2001:db8::2", "2001:db8::1"],
+    [2, "192.0.2.1,\t2001:db8::1\t, 2001:db8::2", "2001:db8::1"],
     [1, "::ffff:203.0.113.2", "::ffff:203.0.113.2"],
   ])("selects the address for %i hops from %j", (hops, chain, address) => {
     const result = withTrustedClientIp(
@@ -55,7 +55,7 @@ describe("withTrustedClientIp", () => {
       "none",
       hops,
     );
-    expect(result.headers.get(CLIENT_IP_HEADER)).toBe(address);
+    expect(result!.headers.get(CLIENT_IP_HEADER)).toBe(address);
   });
 
   it.each([
@@ -64,32 +64,33 @@ describe("withTrustedClientIp", () => {
     [1, "203.0.113.1,"],
     [2, "203.0.113.1, ,192.0.2.1"],
     [2, "203.0.113.1, unknown"],
+    [2, "unknown, 203.0.113.1, 192.0.2.1"],
     [2, "203.0.113.1"],
     [1, "203.0.113.1:443"],
     [1, "203.0.113.999"],
     [1, '"203.0.113.1"'],
     [1, "[2001:db8::1]:443"],
     [1, "fe80::1%eth0"],
-  ])("uses no client address for %i hops from %j", (hops, chain) => {
+  ])("rejects the request for %i hops from %j", (hops, chain) => {
     const result = withTrustedClientIp(
       request({ "x-forwarded-for": chain, [CLIENT_IP_HEADER]: "192.0.2.2" }),
       "none",
       hops,
     );
-    expect(result.headers.get(CLIENT_IP_HEADER)).toBeNull();
+    expect(result).toBeNull();
   });
 
-  it("uses no client address when the self-hosted proxy header is absent", () => {
+  it("rejects the request when the self-hosted proxy header is absent", () => {
     const result = withTrustedClientIp(request({ "x-real-ip": "203.0.113.1" }), "none", 1);
-    expect(result.headers.get(CLIENT_IP_HEADER)).toBeNull();
+    expect(result).toBeNull();
   });
 
   it("keeps the method, the URL, the other headers and the body", async () => {
     const result = withTrustedClientIp(request({ origin: "http://localhost:3000" }), "none", 0);
-    expect(result.method).toBe("POST");
-    expect(result.url).toBe("http://localhost:3000/api/auth/sign-in/email");
-    expect(result.headers.get("origin")).toBe("http://localhost:3000");
-    expect(await result.json()).toEqual({ email: "owner@example.com" });
+    expect(result!.method).toBe("POST");
+    expect(result!.url).toBe("http://localhost:3000/api/auth/sign-in/email");
+    expect(result!.headers.get("origin")).toBe("http://localhost:3000");
+    expect(await result!.json()).toEqual({ email: "owner@example.com" });
   });
 
   it("accepts a wrapped request, as Next.js gives it to the route", async () => {
@@ -101,8 +102,8 @@ describe("withTrustedClientIp", () => {
       },
     });
     const result = withTrustedClientIp(wrapped, "vercel", 0);
-    expect(result.headers.get(CLIENT_IP_HEADER)).toBe("203.0.113.2");
-    expect(await result.json()).toEqual({ email: "owner@example.com" });
+    expect(result!.headers.get(CLIENT_IP_HEADER)).toBe("203.0.113.2");
+    expect(await result!.json()).toEqual({ email: "owner@example.com" });
   });
 
   it("keeps a GET request without a body", () => {
@@ -111,7 +112,7 @@ describe("withTrustedClientIp", () => {
       "none",
       0,
     );
-    expect(result.method).toBe("GET");
-    expect(result.body).toBeNull();
+    expect(result!.method).toBe("GET");
+    expect(result!.body).toBeNull();
   });
 });

@@ -2,9 +2,7 @@
 
 This document describes the CI pipeline, the deployment of the development environment, the migration policy, the rollback and the steps that the owner does outside the repository.
 
-Status of v0.0.7: the workflows, the migration check, the deploy guard and `vercel.json` are in the repository. The GitHub repository, the Vercel project and the secrets do not exist yet. Thus no workflow has run on GitHub and no deployment exists. Refer to "External actions for the owner".
-
-Owner decision (v0.0.7): the repository is **private** on a personal **GitHub Free** account. On this plan, GitHub environments, environment secrets, deployment branch rules and branch protection (also rulesets) are not available for private repositories. Thus the deploy workflow uses repository secrets and checks its own rules, the deployment is manual, and review before merge is a procedure (refer to "Review before merge").
+The repository is public. The owner starts each development deployment. The existing workflow checks the branch, commit, and CI result. Follow the [review procedure](#review-before-merge-implemented-v007-procedure) before merging.
 
 ## Overview (Implemented, v0.0.7)
 
@@ -92,7 +90,7 @@ File: `.github/workflows/deploy-dev.yml`.
 
 - Trigger: `workflow_dispatch` only. The owner starts each deployment by hand: **Actions → Deploy development → Run workflow**, branch `main`. There is no automatic deployment after CI.
 - Reason: without GitHub environments, an automatic `workflow_run` deployment gives no other control point than the workflow file. A manual start keeps the owner in control of each migration on the shared database `devws_dev`. It also makes the first deployment and a redeployment the same procedure.
-- The workflow checks these rules itself, because GitHub Free has no environment rules for private repositories:
+- The workflow checks these rules:
 
   | Rule                                                                                                                                                                                    | Where                                                                                                                                                                                                    | When                                                                                                   |
   | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
@@ -106,7 +104,7 @@ File: `.github/workflows/deploy-dev.yml`.
 
 ### Residual risk (Implemented, v0.0.7)
 
-On GitHub Free with a private repository, the protection of the secrets depends on **who has write access**:
+Keep repository write access restricted to protect secrets:
 
 - Repository secrets are available to each workflow run of the repository, also to a run on another branch. A person with write access can push a branch with a changed workflow file (for example a deploy workflow without the checks, or a new workflow that reads the secrets), and start it on that branch.
 - Thus the checks in the workflow protect against **mistakes** (a wrong branch, an old commit, a commit without green CI). They do **not** protect against a person with write access who wants to misuse the secrets.
@@ -114,7 +112,7 @@ On GitHub Free with a private repository, the protection of the secrets depends 
 - By default, workflows for pull requests from forks do not get repository secrets. Keep the fork workflow settings off. Refer to "CI workflow".
 - Dependabot uses its own secrets (Dependabot secrets), not the Actions secrets. The project has no Dependabot configuration.
 - The deploy workflow does not run untrusted code from pull requests. It checks out only the tip of `main`.
-- GitHub Pro (private repositories) or a public repository would make environments with a deployment branch rule `main` possible. Then the secrets would be available only to jobs on `main`. This is a decision for the owner.
+- The current workflow uses repository secrets. It does not use a GitHub environment.
 
 ### Concurrency
 
@@ -195,10 +193,10 @@ The procedure below records the original v0.0.7 setup. The owner later approved 
 ### Decision
 
 - Make one Vercel project only for the development environment: `devws-development`.
-- Deploy to the **production target** of this project (`vercel deploy --prebuilt --prod`). Vercel then assigns the stable domain `https://devws-development.vercel.app` to each new deployment. (When this name is not available, Vercel adds a suffix. Use the domain that Vercel shows.)
+- Deploy to the **production target** of this project (`vercel deploy --prebuilt --prod`). Vercel then assigns the stable domain `https://<vercel-app-hostname>` to each new deployment. (When this name is not available, Vercel adds a suffix. Use the domain that Vercel shows.)
 - `BETTER_AUTH_URL` and the GitHub repository variable `DEVELOPMENT_ORIGIN` are this domain.
 - The production target of this Vercel project is the **development** environment of the application. It is not the production of the application. The production of the application will be a different Vercel project and a different database (Planned, v0.8).
-- Deployment Protection: **All Deployments** with **Vercel Authentication**. Do not use Standard Protection: Standard Protection does not protect production domains, and `devws-development.vercel.app` is a production domain of the project.
+- Deployment Protection: **All Deployments** with **Vercel Authentication**. Do not use Standard Protection: Standard Protection does not protect production domains, and `<vercel-app-hostname>` is a production domain of the project.
 
 ### Facts from the Vercel documentation (checked 2026-12-01)
 
@@ -232,9 +230,9 @@ If a step fails on the first run, report its log lines. The challenge check logs
 
 ## `AUTH_TRUSTED_PROXY=vercel` (Implemented, v0.0.7)
 
-The hosted check passed on 2026-12-02 for deployment `dpl_9hPr44RG3jqiqKxjM21derXYUTzR` at commit `e5d569ee5920a510166509a97ea0b4fd5c332f31`. Two synthetic sign-ins with different forged `X-Forwarded-For` values both returned `401`. Both requests increased the rate-limit counter for the actual client. Its count increased from 0 to 2. The counters for the forged values and the shared fallback counter did not change.
+The hosted check passed on 2026-12-02 for deployment `<vercel-deployment-id>` at commit `e5d569ee5920a510166509a97ea0b4fd5c332f31`. Two synthetic sign-ins with different forged `X-Forwarded-For` values both returned `401`. Both requests increased the rate-limit counter for the actual client. Its count increased from 0 to 2. The counters for the forged values and the shared fallback counter did not change.
 
-The retained probe output records these results. The verifier confirmed that the stable origin still pointed to the tested deployment. This result applies only to that deployment. The GitHub Actions run records the deployment and its automated smoke checks. [Deploy development run](https://github.com/AtanasRaev/developer-workspace/actions/runs/46855809213)
+The retained probe output records these results. The verifier confirmed that the stable origin still pointed to the tested deployment. This result applies only to that deployment. The GitHub Actions run records the deployment and its automated smoke checks. Deploy development run `<github-actions-run-id>`
 
 Set `AUTH_TRUSTED_PROXY=vercel` on Vercel. Leave `TRUSTED_PROXY_HOPS` unset or set it to `0`. The app requires one IP address in the `X-Forwarded-For` header that Vercel sets. Vercel also supplies the forwarded host and protocol. Set `BETTER_AUTH_URL` to the stable HTTPS origin for browser authentication, cookies, and the sign-in redirect. [Vercel request headers](https://vercel.com/docs/headers/request-headers)
 
@@ -289,7 +287,7 @@ Names only. Never put values in the repository, in an issue or in a chat.
 
 ### GitHub repository secrets and variable
 
-Add them in **Settings → Secrets and variables → Actions**: the secrets on the tab **Secrets** (section **Repository secrets**), the variable on the tab **Variables** (section **Repository variables**). GitHub Free has no environment secrets for private repositories.
+Add them in **Settings → Secrets and variables → Actions**: the secrets on the tab **Secrets** (section **Repository secrets**), the variable on the tab **Variables** (section **Repository variables**).
 
 | Name                              | Type     | Value (description)                                                                                                                     |
 | --------------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------- |
@@ -298,9 +296,9 @@ Add them in **Settings → Secrets and variables → Actions**: the secrets on t
 | `VERCEL_ORG_ID`                   | Secret   | The ID of the Vercel team that owns the project (`team_...`).                                                                           |
 | `VERCEL_PROJECT_ID`               | Secret   | The ID of the Vercel project `devws-development` (`prj_...`).                                                                           |
 | `VERCEL_AUTOMATION_BYPASS_SECRET` | Secret   | A Protection Bypass for Automation secret of the Vercel project.                                                                        |
-| `DEVELOPMENT_ORIGIN`              | Variable | The stable origin, for example `https://devws-development.vercel.app`. No path, no `/` at the end.                                      |
+| `DEVELOPMENT_ORIGIN`              | Variable | The stable origin, for example `https://<vercel-app-hostname>`. No path, no `/` at the end.                                             |
 
-`VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` are not credentials. Nobody can use them without a token. They are secrets because GitHub then masks them in the logs. (The logs of this private repository are visible to people with access only. They are public if the repository becomes public.) GitHub masks only the exact values. The team slug and the user name are different values. The Vercel CLI can print them in URLs and messages, thus the workflow hides the CLI output (refer to "Logs").
+Store `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` as secrets so GitHub masks the exact values in public logs. The Vercel CLI can print team slugs and user names in URLs and messages. The workflow hides the CLI output. Refer to "Logs".
 
 ### Vercel project `devws-development`, environment Production
 
@@ -458,7 +456,7 @@ The items are changed for the owner decision (private repository on GitHub Free)
 
 ## Review before merge (Implemented, v0.0.7, procedure)
 
-GitHub Free does not give branch protection or rulesets to private repositories (https://docs.github.com/en/get-started/learning-about-github/githubs-plans). Thus GitHub does not enforce these rules. The owner and each agent follow them:
+The owner and each agent follow this procedure:
 
 1. Do the work of a milestone on its own branch (`v0.0.N-<name>`). Do not commit directly to `main`.
 2. Push the branch. CI runs on the branch head.
@@ -504,7 +502,7 @@ Do these steps in this order. They create external resources. The agent did not 
 5. In **Settings → Deployment Protection**: Vercel Authentication **on**, scope **All Deployments**. Do not select Standard Protection.
 6. In the same page, **Protection Bypass for Automation**: create one secret (name: `github-actions-deploy`). Copy it for step 4.
 7. In **Settings → Environment Variables**, add the variables of "Vercel project `devws-development`, environment Production", for the **Production** environment only.
-8. Copy the stable production domain of the project (for example `devws-development.vercel.app`). This is `DEVELOPMENT_ORIGIN`, with `https://`.
+8. Copy the stable production domain of the project (for example `<vercel-app-hostname>`). This is `DEVELOPMENT_ORIGIN`, with `https://`.
 9. In **Account Settings → Tokens**, create a token for the deploy workflow. Scope: select your Hobby team, then the development project (not All Projects). Expiration: for example 30 days. Write the expiration date in your calendar.
 10. Copy the Team ID (**Team Settings → General**) and the Project ID (**Project Settings → General**).
 

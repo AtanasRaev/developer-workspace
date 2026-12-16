@@ -1,3 +1,4 @@
+import { MISSING_FORWARDED_FOR } from "@/lib/forwarded-for";
 import { describe, expect, it } from "vitest";
 import nextConfig, { SECURITY_HEADERS } from "../../next.config";
 
@@ -10,5 +11,19 @@ describe("next.config headers", () => {
       "Referrer-Policy": "strict-origin-when-cross-origin",
       "X-Frame-Options": "DENY",
     });
+  });
+});
+
+it("marks missing forwarding before Next.js can fill the header", async () => {
+  expect(await nextConfig.rewrites?.()).toEqual({
+    beforeFiles: [
+      {
+        source: "/api/auth/:path*",
+        missing: [{ type: "header", key: "x-forwarded-for" }],
+        destination: `/api/auth/${MISSING_FORWARDED_FOR}/:path*`,
+      },
+    ],
+    afterFiles: [],
+    fallback: [],
   });
 });

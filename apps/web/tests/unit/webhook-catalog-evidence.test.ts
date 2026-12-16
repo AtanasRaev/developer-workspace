@@ -69,6 +69,27 @@ it.each(["https://direct-db.example.invalid", "direct-db-pooler.example.invalid"
   },
 );
 
+it("accepts a DNS name with 253 characters and 63-character labels", () => {
+  const maxHost = [63, 63, 63, 61].map((length) => "a".repeat(length)).join(".");
+  const url = `${base.replace(host, maxHost)}?sslmode=verify-full`;
+  expect(assertCatalogTarget(url, maxHost).hostname).toBe(maxHost);
+});
+
+it.each([
+  "-bad.example.invalid",
+  "bad-.example.invalid",
+  "bad..example.invalid",
+  "bad_name.example.invalid",
+  `${"a".repeat(64)}.example.invalid`,
+  [63, 63, 63, 62].map((length) => "a".repeat(length)).join("."),
+])("rejects invalid DNS names in both the expected host and URL", (invalid) => {
+  const url = `${base.replace(host, invalid)}?sslmode=verify-full`;
+  expect(() => assertCatalogTarget(url, invalid)).toThrow(
+    /^WEBHOOK_DEVELOPMENT_DB_HOST must be a direct database hostname$/,
+  );
+  expect(() => assertCatalogTarget(url, host)).toThrow(/^invalid_catalog_target$/);
+});
+
 it("reports a missing expected host before it connects", () => {
   const script = resolve(import.meta.dirname, "../../scripts/webhook-db-roles.ts");
   const result = spawnSync(process.execPath, [script, "check", "--development", ...args], {

@@ -130,7 +130,7 @@ Two concurrent sign-up requests for the same listed email: one request creates t
 
 ## Rate limits (Implemented, v0.0.3)
 
-Better Auth selects the rule for each request from the path only (not from the method). The order is: the default rule (`window: 60`, `max: 30`), then the built-in special rules of Better Auth, then `customRules` (exact path). The last rule that matches is used.
+Better Auth selects a limit from the request path. It checks the default rule, then its built-in rules, then the exact path in `customRules`. The last rule that matches applies. The table shows the limits in proxy modes. See [Client IP](#client-ip-implemented-v08) for the private-access limits.
 
 | Path (after `/api/auth`)                                     | Rule source                           | Limit                     |
 | ------------------------------------------------------------ | ------------------------------------- | ------------------------- |
@@ -140,11 +140,11 @@ Better Auth selects the rule for each request from the path only (not from the m
 | All other paths, and wrong methods (see "Enabled endpoints") | None. `404` or `405` before the limit | Not counted               |
 
 - The counters are in the database (`RateLimit` table, `storage: "database"`). All server instances use the same counters.
-- Each counter is for one client IP and one path. The key is `<ip>|<path>`. When the server has no trusted client IP, the key is `no-trusted-ip|<path>` (see "Client IP").
-- Each request counts. Successful requests and rejected requests (for example `403 SIGNUP_NOT_ALLOWED`) count too.
+- In proxy modes, the counter key is `<ip>|<path>`. In private mode, Better Auth uses `no-trusted-ip|<path>` in production. The account counter key contains the path and an HMAC of the normalized email address.
+- Requests that reach the rate limiter count even if authentication later rejects them. The account limit in private mode applies after Better Auth parses the email address.
 - When a client is over the limit, the server returns `429` with the header `X-Retry-After` (seconds).
 - The window starts again 60 seconds after the last permitted request. Requests that get `429` do not move the window.
-- The limits apply only to HTTP requests to `/api/auth`. They do not apply to server-side calls to `auth.api.*`.
+- The Better Auth IP limits apply to HTTP requests to `/api/auth`.
 
 **Concurrency:** one guarded `UPDATE` decides if a request is permitted. The integration test sends 20 concurrent sign-in requests from one IP, five times. Each time, exactly 5 requests are permitted.
 
@@ -154,15 +154,15 @@ Better Auth selects the rule for each request from the path only (not from the m
 
 The authentication handler removes `x-devws-client-ip` from each incoming request. It sets this internal header only when it gets a valid address from the configured proxy. Better Auth uses only the internal header for HTTP rate limits and `Session.ipAddress`. Better Auth keeps the first 64 bits of IPv6 addresses and converts IPv4-mapped IPv6 addresses to IPv4.
 
-| Settings                                                        | Address selection                                                                                                                                    |
-| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `AUTH_TRUSTED_PROXY=none` and `TRUSTED_PROXY_HOPS=0` (defaults) | Ignore all client IP headers.                                                                                                                        |
-| `AUTH_TRUSTED_PROXY=none` and `TRUSTED_PROXY_HOPS=N`            | Use the Nth address from the right of `X-Forwarded-For`. Each entry from the selected address to the right end must be a plain IPv4 or IPv6 address. |
-| `AUTH_TRUSTED_PROXY=vercel` and `TRUSTED_PROXY_HOPS=0`          | Require one plain IP address in `X-Forwarded-For`. Use this setting only on Vercel.                                                                  |
+| Settings                                                        | Address selection                                                                                         |
+| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `AUTH_TRUSTED_PROXY=none` and `TRUSTED_PROXY_HOPS=0` (defaults) | Ignore all client IP headers.                                                                             |
+| `AUTH_TRUSTED_PROXY=none` and `TRUSTED_PROXY_HOPS=N`            | Use the Nth address from the right of `X-Forwarded-For`. Each entry must be a plain IPv4 or IPv6 address. |
+| `AUTH_TRUSTED_PROXY=vercel` and `TRUSTED_PROXY_HOPS=0`          | Require one plain IP address in `X-Forwarded-For`. Use this setting only on Vercel.                       |
 
 - Keep all requests on the same trusted path before you set a positive hop count. The app cannot verify the proxy path from a request header. [Self-hosting reverse proxy configuration](self-hosting.md#reverse-proxy-implemented-v08)
-- A short or invalid chain gives no trusted address. Next.js can fill an absent `X-Forwarded-For` with the connection peer. With one trusted hop, this can put requests in the proxy's bucket if the proxy omits the header.
-- With no trusted address, production uses the shared `no-trusted-ip` counter for each path and stores an empty session IP. Development and tests use `127.0.0.1`. Keep IP tracking enabled so the shared counter applies.
+- In proxy modes, an authentication request with a missing, short, or malformed chain receives HTTP 400 before it changes a rate-limit counter.
+- Use zero hops without Vercel for private single-user access only. Sign-in and sign-up use a counter for each path and normalized email. Each credential path also has a shared cap of 1,000 requests per 60 seconds. Production stores an empty session IP. Development and tests use `127.0.0.1`.
 - Vercel sets `X-Forwarded-For` at its edge. The earlier hosted check covers the deployment tested that day. [Vercel request headers](https://vercel.com/docs/headers/request-headers#x-forwarded-for), [Deployment record and check procedure](deployment.md#auth_trusted_proxyvercel-implemented-v007)
 - `auth-client-ip.test.ts` checks the counters and session IPs for the default, Vercel, and two-hop modes.
 - The Herdr intake limits use a shared ingress counter and one counter for each authenticated device. They do not use IP addresses. Application logs do not include client IP headers.

@@ -20,8 +20,8 @@ const database = "devws_credential_operator_test";
 const runtime = "devws_app_runtime";
 const operator = "neondb_owner";
 const receiver = "devws_webhook_receiver";
-const receiverProjectId = "prj_PFye0ouMFGqxmAXt92xNMMLiztcF";
-const receiverTeamId = "team_5wbl3L8VpvgQMWGvKs3MLN33";
+const receiverProjectId = "prj_SyntheticReceiver";
+const receiverTeamId = "team_SyntheticReceiver";
 
 if (
   !/^\/tmp\/devws-runtime-credential\.[A-Za-z0-9]+$/.test(socket) ||
@@ -39,11 +39,13 @@ const neonKey = randomBytes(32).toString("base64url");
 const replacement = randomBytes(32).toString("base64url");
 const neonProject = "mute-firefly-76322409";
 const neonBranch = "br-solitary-credit-bhzv9v4p";
-const neonEndpoint = "ep-holy-grass-bhq8xvrq";
+const neonEndpoint = "ep-synthetic";
 const receiverHost = `${neonEndpoint}.c-10.eu-central-1.aws.neon.tech`;
 const operationId = "1b26c9fe-bf52-4221-a21b-c5804b959423";
 const teamId = "team_SyntheticOperator";
 const projectId = "prj_SyntheticOperator";
+const appHostname = "app.example.invalid";
+const receiverHostname = "receiver.example.invalid";
 const settings = {
   key: "DATABASE_URL",
   target: ["production"],
@@ -126,10 +128,10 @@ function fake(options: Fake = {}) {
       return Response.json({ id: projectId, name: "devws-development", accountId: teamId });
     }
     assert.equal(input.searchParams.get("teamId"), teamId);
-    if (input.pathname === `/v9/projects/${projectId}/domains/project-hxr8y.vercel.app`) {
+    if (input.pathname === `/v9/projects/${projectId}/domains/${appHostname}`) {
       return Response.json({
         projectId,
-        name: "project-hxr8y.vercel.app",
+        name: appHostname,
         verified: !options.wrongDomain,
       });
     }
@@ -148,7 +150,11 @@ function fake(options: Fake = {}) {
     return Response.json(stored);
   };
   return {
-    api: credentialVercelApi({ projectId, teamId, token }, send, options.timeout),
+    api: credentialVercelApi(
+      { projectId, teamId, token, hostname: appHostname },
+      send,
+      options.timeout,
+    ),
     patches: () => patchCount,
   };
 }
@@ -206,7 +212,7 @@ function fakeNeon(
     });
   };
   return {
-    api: credentialNeonApi(neonKey, send, options.timeout, role),
+    api: credentialNeonApi(neonKey, receiverHost, send, options.timeout, role),
     resets: () => resets,
     polls: () => polls,
   };
@@ -757,7 +763,7 @@ test("preflight rejects oversized responses and a timeout without writing either
   const oversized = fake({ beforeList: () => new Response(" ".repeat(256 * 1024 + 1)) });
   assert.equal(await run(oversized), "vercel_preflight_failed");
   const preflightTimeout = credentialVercelApi(
-    { projectId, teamId, token },
+    { projectId, teamId, token, hostname: appHostname },
     async (_input, init) =>
       new Promise<Response>((_resolve, reject) => {
         init?.signal?.addEventListener("abort", () => reject(new Error(operatorSecret)), {
@@ -876,7 +882,13 @@ function fakeReceiver(
     ? [{ key: receiverKeys[1], type: "sensitive", target: ["preview"] }]
     : [];
   const writes: string[] = [];
-  const api = receiverCredentialVercelApi(token, async (input, init) => {
+  const target = {
+    token,
+    projectId: receiverProjectId,
+    teamId: receiverTeamId,
+    hostname: receiverHostname,
+  };
+  const api = receiverCredentialVercelApi(target, receiverHost, async (input, init) => {
     assert(input instanceof URL);
     assert.equal(input.origin, "https://api.vercel.com");
     assert.equal(init?.redirect, "error");
@@ -894,14 +906,11 @@ function fakeReceiver(
       });
     }
     assert.equal(input.searchParams.get("teamId"), receiverTeamId);
-    if (input.pathname.endsWith("/domains/devws-webhook-development.vercel.app")) {
-      assert.equal(
-        input.pathname,
-        `/v9/projects/${receiverProjectId}/domains/devws-webhook-development.vercel.app`,
-      );
+    if (input.pathname.endsWith(`/domains/${receiverHostname}`)) {
+      assert.equal(input.pathname, `/v9/projects/${receiverProjectId}/domains/${receiverHostname}`);
       return Response.json({
         projectId: receiverProjectId,
-        name: "devws-webhook-development.vercel.app",
+        name: receiverHostname,
         verified: true,
       });
     }

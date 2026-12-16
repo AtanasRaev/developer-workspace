@@ -164,7 +164,7 @@ export function serverEnv(databaseUrl: string = runtimeDatabaseUrl()): Record<st
     SIGNUP_ALLOWED_EMAILS: Object.values(E2E_USERS)
       .map((user) => user.email)
       .join(","),
-    // The default. All clients share one rate-limit counter for each path.
+    // Private mode uses per-email limits for sign-in and sign-up.
     AUTH_TRUSTED_PROXY: "none",
     TRUSTED_PROXY_HOPS: "0",
     GITHUB_PILOT_BINDING: JSON.stringify(E2E_GITHUB_BINDING),
