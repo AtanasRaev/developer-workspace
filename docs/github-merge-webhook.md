@@ -362,7 +362,13 @@ Use a separate receiver-only Vercel project. Set its root directory to `apps/git
 
 Set `GITHUB_WEBHOOK_DATABASE_HOST` to the independently verified direct Neon endpoint hostname. Use the receiver login for `GITHUB_WEBHOOK_DATABASE_URL`. Its target must match that hostname on port 5432, use database `devws_dev`, and specify only `sslmode=verify-full`. The adapter verifies the database certificate and hostname. It rejects a pooler hostname, an alternate role, and URL parameters that change the connection. Set `GITHUB_WEBHOOK_SECRET` as a separate sensitive secret. Set these values only in the receiver project's Production environment. The adapter does not use a browser credential, an App private key, or a Vercel automation bypass credential. The loopback receiver still accepts only its guarded test database configuration.
 
-The function streams and verifies the raw body before JSON parsing. Its body deadline is 2.5 seconds and its function limit is 8 seconds. The direct database pool is small and uses fixed connection, lock, statement, and query timeouts. Confirm hosted runtime support, endpoint reachability, certificate verification, and the cold and warm response times before you activate GitHub delivery. Hosted latency is unverified.
+The function allows up to 2.5 seconds to read the body. It verifies the signature before it parses JSON or gets a database connection. The request deadline is 6.25 seconds from handler entry. This leaves 1.75 seconds under the 8-second Vercel function limit.
+
+The hosted pool allows two database operations at a time in each receiver process. Each operation holds a slot until it releases the client or fails to get a connection. If all slots are busy, the receiver returns HTTP 503 immediately. It makes no checkout request while all slots are busy.
+
+Before each checkout, the receiver checks that the full 3.25-second connection timeout and 2.5-second query timeout fit before the 6.25-second request deadline. If the time is insufficient, it returns HTTP 503 immediately. If startup fails, the receiver closes the socket. It can wait 100 ms and make one more attempt. The delay must also fit before the same deadline. The session defaults are 750 ms for a lock and 1.75 seconds for a statement.
+
+The receiver starts to monitor client errors in the checkout callback. It sends the ingest statement at most once. It releases each client once and discards it after a client error, query failure, or timeout. When it discards a client, it closes the local socket immediately, even if the database keeps its socket open. If the receiver cannot complete ingest, it returns HTTP 503 with `{"outcome":"temporarily_unavailable"}`. Use manual redelivery after a temporary failure. Confirm cold and warm response times after an approved receiver deployment. The revised timeout budget has local verification only.
 
 ##### Receiver project handoff (Planned)
 

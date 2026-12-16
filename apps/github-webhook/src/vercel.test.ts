@@ -1,9 +1,19 @@
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
-import { test } from "node:test";
+import { EventEmitter } from "node:events";
+import { readFileSync } from "node:fs";
+import { createServer, type Socket } from "node:net";
+import { test, type TestContext } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { createServer as createTlsServer } from "node:tls";
+import pg, { type PoolClient } from "pg";
 import deployedRoute from "../api/github/webhook.ts";
-import { hostedReceiverDatabaseConfig, receiverDatabaseConfig } from "./database.ts";
-import { maxBodyBytes, type Ingest } from "./receiver.ts";
+import {
+  createReceiverDatabase,
+  hostedReceiverDatabaseConfig,
+  receiverDatabaseConfig,
+} from "./database.ts";
+import { maxBodyBytes, requestTimeoutMs, type Ingest } from "./receiver.ts";
 import { createHostedConfiguration, createVercelWebhookHandler } from "./vercel.ts";
 
 const endpoint = "https://receiver.example/api/github/webhook";
@@ -59,6 +69,370 @@ async function check(response: Response, status: number, outcome: string) {
     outcome === "accepted" ? { outcome, marker: "pending" } : { outcome },
   );
 }
+
+function postgresMessage(type: string, payload: Buffer) {
+  const header = Buffer.alloc(5);
+  header.write(type);
+  header.writeUInt32BE(payload.length + 4, 1);
+  return Buffer.concat([header, payload]);
+}
+
+const ready = Buffer.concat([
+  postgresMessage("R", Buffer.alloc(4)),
+  postgresMessage("Z", Buffer.from("I")),
+]);
+
+async function loopbackDatabase(
+  t: TestContext,
+  start: (socket: Socket, index: number) => void,
+  tlsFixture?: Buffer,
+) {
+  const connections: { closedAt?: number }[] = [];
+  const openSockets = new Set<Socket>();
+  function onConnection(socket: Socket) {
+    const index = connections.length;
+    const connection: (typeof connections)[number] = {};
+    connections.push(connection);
+    openSockets.add(socket);
+    socket.on("error", () => {});
+    socket.once("close", () => {
+      connection.closedAt = performance.now();
+      openSockets.delete(socket);
+    });
+    let startup = Buffer.alloc(0);
+    function receiveStartup(data: Buffer) {
+      startup = Buffer.concat([startup, data]);
+      if (startup.length < 4 || startup.length < startup.readUInt32BE(0)) return;
+      socket.off("data", receiveStartup);
+      start(socket, index);
+    }
+    socket.on("data", receiveStartup);
+  }
+  const server = tlsFixture
+    ? createTlsServer(
+        { key: tlsFixture, cert: tlsFixture, allowHalfOpen: true, ALPNProtocols: ["postgresql"] },
+        onConnection,
+      )
+    : createServer(onConnection);
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const config = receiverDatabaseConfig(
+    `postgresql://test:${credential}@127.0.0.1:${address.port}/webhook_test`,
+  );
+  if (tlsFixture) {
+    config.ssl = { ca: tlsFixture };
+    config.sslnegotiation = "direct";
+  }
+  const database = createReceiverDatabase({ ...config, max: 2 }, "devws_webhook");
+  t.after(async () => {
+    for (const socket of openSockets) socket.destroy();
+    await Promise.all([
+      database.end(),
+      new Promise<void>((resolve) => server.close(() => resolve())),
+    ]);
+  });
+  return { fetch: handler(database.ingest), connections };
+}
+
+test("handles a fatal client error in the same write as startup completion", async (t) => {
+  const fatal = postgresMessage("E", Buffer.from("SFATAL\0C57P01\0Msynthetic shutdown\0\0"));
+  const connect = t.mock.method(pg.Pool.prototype, "connect");
+  const poolEvents = t.mock.method(pg.Pool.prototype, "emit");
+  const query = t.mock.method(pg.Client.prototype, "query");
+  const db = await loopbackDatabase(t, (socket) => socket.end(Buffer.concat([ready, fatal])));
+
+  await check(await db.fetch(post(body)), 503, "temporarily_unavailable");
+  assert.equal(connect.mock.callCount(), 1);
+  assert.equal(db.connections.length, 1);
+  assert.equal(query.mock.callCount(), 0);
+  assert.deepEqual(
+    poolEvents.mock.calls
+      .filter(({ arguments: args }) => args[0] === "release")
+      .map(({ arguments: args }) => args[1]),
+    [true],
+  );
+});
+
+test("closes failed startup sockets even when the server keeps them open", async (t) => {
+  const unavailable = postgresMessage(
+    "E",
+    Buffer.from("SFATAL\0C57P03\0Msynthetic startup failure\0\0"),
+  );
+  const query = t.mock.method(pg.Client.prototype, "query");
+  const db = await loopbackDatabase(t, (socket) => {
+    socket.write(unavailable);
+  });
+
+  const enteredAt = performance.now();
+  await check(await db.fetch(post(body)), 503, "temporarily_unavailable");
+  assert.equal(db.connections.length, 2);
+  assert.equal(query.mock.callCount(), 0);
+  const deadline = enteredAt + requestTimeoutMs;
+  while (db.connections.some(({ closedAt }) => !closedAt) && performance.now() < deadline) {
+    await delay(10);
+  }
+  for (const connection of db.connections) {
+    assert.ok(
+      connection.closedAt && connection.closedAt <= deadline,
+      "startup socket outlived deadline",
+    );
+  }
+});
+
+for (const halfOpen of [false, true]) {
+  test(`destroys the local stream after a statement error with a ${halfOpen ? "half-open TLS" : "silent TCP"} peer`, async (t) => {
+    const failure = Buffer.concat([
+      postgresMessage("E", Buffer.from("SERROR\0C57014\0Msynthetic statement cancellation\0\0")),
+      postgresMessage("Z", Buffer.from("I")),
+    ]);
+    const connect = t.mock.method(pg.Pool.prototype, "connect");
+    const poolEvents = t.mock.method(pg.Pool.prototype, "emit");
+    const query = t.mock.method(pg.Client.prototype, "query");
+    // This certificate and key are only for the loopback test server.
+    const tlsFixture = halfOpen
+      ? readFileSync(new URL("../test/fixtures/loopback-tls.pem", import.meta.url))
+      : undefined;
+    let syncs = 0;
+    const db = await loopbackDatabase(
+      t,
+      (socket) => {
+        socket.write(ready);
+        let pending = Buffer.alloc(0);
+        socket.on("data", (data: Buffer) => {
+          pending = Buffer.concat([pending, data]);
+          while (pending.length >= 5) {
+            const length = pending.readUInt32BE(1) + 1;
+            if (pending.length < length) break;
+            if (pending[0] === "S".charCodeAt(0)) {
+              syncs += 1;
+              if (syncs === 1) {
+                socket.write(failure);
+                if (!halfOpen) socket.pause();
+              }
+            }
+            pending = pending.subarray(length);
+          }
+        });
+      },
+      tlsFixture,
+    );
+
+    const request = post(body);
+    const deadline = performance.now() + requestTimeoutMs;
+    await check(await db.fetch(request), 503, "temporarily_unavailable");
+    assert.equal(connect.mock.callCount(), 1);
+    assert.equal(db.connections.length, 1);
+    assert.equal(query.mock.callCount(), 1);
+    assert.equal(syncs, 1);
+    const releases = poolEvents.mock.calls.filter(({ arguments: args }) => args[0] === "release");
+    assert.equal(releases.length, 1);
+    const [, discard, client] = releases[0]!.arguments as [string, boolean, PoolClient];
+    assert.equal(discard, true);
+    assert.ok(client.connection.stream.destroyed, "discard must destroy the local stream");
+    assert.ok(performance.now() < deadline, "local stream outlived the request deadline");
+  });
+}
+
+test("rejects a third request with a slow body and closes all stalled sockets by its deadline", async (t) => {
+  const connect = t.mock.method(pg.Pool.prototype, "connect");
+  const query = t.mock.method(pg.Client.prototype, "query");
+  const db = await loopbackDatabase(t, (socket, index) => {
+    if (index >= 2) return; // A replacement connection would stall at startup.
+    const startupTimer = setTimeout(() => socket.write(ready), 3_000);
+    socket.once("close", () => clearTimeout(startupTimer));
+    // Leave the queries unanswered so the query timeouts release the two pool slots.
+  });
+
+  const first = db.fetch(post(body));
+  const second = db.fetch(post(body));
+  await delay(100);
+  let bodyReadAt = 0;
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      await delay(2_400);
+      bodyReadAt = performance.now();
+      controller.enqueue(Buffer.from(body));
+      controller.close();
+    },
+  });
+  const enteredAt = performance.now();
+  const third = await db.fetch(postStream(stream, signed(body)));
+  const respondedAt = performance.now();
+  await check(third, 503, "temporarily_unavailable");
+  await check(await first, 503, "temporarily_unavailable");
+  await check(await second, 503, "temporarily_unavailable");
+
+  const deadline = enteredAt + requestTimeoutMs;
+  await delay(Math.max(0, Math.ceil(deadline - performance.now())));
+  assert.ok(bodyReadAt >= enteredAt + 2_350, "third request must finish reading the slow body");
+  assert.ok(
+    respondedAt >= bodyReadAt && respondedAt - enteredAt < 3_000,
+    "third request must return without waiting for a slot",
+  );
+  assert.equal(connect.mock.callCount(), 2);
+  assert.equal(query.mock.callCount(), 2);
+  assert.equal(db.connections.length, 2);
+  for (const connection of db.connections) {
+    assert.ok(connection.closedAt && connection.closedAt <= deadline, "socket outlived deadline");
+  }
+});
+
+function fakeDatabase(
+  t: TestContext,
+  attempts: ((timeoutMs: number) => void | Promise<void>)[],
+  runQuery = async () => ({ rows: [{ outcome: "accepted" }] }),
+) {
+  let now = 100;
+  t.mock.method(performance, "now", () => now);
+  const query = t.mock.fn(runQuery);
+  const release = t.mock.fn<(destroy?: boolean) => void>();
+  const destroyStream = t.mock.fn();
+  let nextAttempt = 0;
+  const connect = t.mock.method(
+    pg.Pool.prototype,
+    "connect",
+    function (this: pg.Pool, callback: Parameters<pg.Pool["connect"]>[0]) {
+      const attempt = attempts[nextAttempt++];
+      assert.ok(attempt, "unexpected connection attempt");
+      void (async () => attempt(this.options.connectionTimeoutMillis!))().then(
+        () => {
+          const client = Object.assign(new EventEmitter(), {
+            query,
+            release,
+            connection: { stream: { destroy: destroyStream } },
+          });
+          callback(undefined, client as unknown as PoolClient, release);
+        },
+        (error: Error) => callback(error, undefined, release),
+      );
+    },
+  );
+  const config = hostedReceiverDatabaseConfig(
+    `postgresql://devws_webhook_receiver:${credential}@${host}/devws_dev?sslmode=verify-full`,
+    host,
+  );
+  const database = createReceiverDatabase(config, "devws_webhook");
+  t.after(() => database.end());
+  return {
+    fetch: handler(database.ingest),
+    connect,
+    query,
+    release,
+    destroyStream,
+    advance(ms: number) {
+      now += ms;
+    },
+  };
+}
+
+test("accepts a first connection that needs two seconds to start", async (t) => {
+  const db = fakeDatabase(t, [
+    (timeoutMs) => {
+      assert.ok(timeoutMs > 2_000);
+      db.advance(2_000);
+    },
+  ]);
+  await check(await db.fetch(post(body)), 200, "accepted");
+  assert.equal(db.connect.mock.callCount(), 1);
+  assert.equal(db.query.mock.callCount(), 1);
+  assert.deepEqual(db.release.mock.calls[0]?.arguments, [false]);
+  assert.equal(db.destroyStream.mock.callCount(), 0);
+});
+
+test("retries a connection failure before sending the statement once", async (t) => {
+  const db = fakeDatabase(t, [
+    () => {
+      throw new Error("synthetic connection failure");
+    },
+    () => {},
+  ]);
+  await check(await db.fetch(post(body)), 200, "accepted");
+  assert.equal(db.connect.mock.callCount(), 2);
+  assert.equal(db.query.mock.callCount(), 1);
+});
+
+test("returns 503 without starting a retry that would exceed the request deadline", async (t) => {
+  const db = fakeDatabase(t, [
+    () => {
+      db.advance(500);
+      throw new Error("synthetic connection failure");
+    },
+  ]);
+  await check(await db.fetch(post(body)), 503, "temporarily_unavailable");
+  assert.equal(db.connect.mock.callCount(), 1);
+  assert.equal(db.query.mock.callCount(), 0);
+});
+
+test("returns 503 without touching the pool when the first checkout would exceed the deadline", async (t) => {
+  const db = fakeDatabase(t, []);
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      db.advance(501);
+      controller.enqueue(Buffer.from(body));
+      controller.close();
+    },
+  });
+  await check(await db.fetch(postStream(stream, signed(body))), 503, "temporarily_unavailable");
+  assert.equal(db.connect.mock.callCount(), 0);
+  assert.equal(db.query.mock.callCount(), 0);
+});
+
+test("returns 503 without touching a full pool and recovers when a slot is free", async (t) => {
+  let freeCheckouts!: () => void;
+  const holdCheckouts = new Promise<void>((resolve) => {
+    freeCheckouts = resolve;
+  });
+  const db = fakeDatabase(t, [() => holdCheckouts, () => holdCheckouts, () => {}]);
+  const first = db.fetch(post(body));
+  const second = db.fetch(post(body));
+  try {
+    await check(await db.fetch(post(body)), 503, "temporarily_unavailable");
+    assert.equal(db.connect.mock.callCount(), 2);
+  } finally {
+    freeCheckouts();
+    await Promise.all([first, second]);
+  }
+  await check(await first, 200, "accepted");
+  await check(await second, 200, "accepted");
+  await check(await db.fetch(post(body)), 200, "accepted");
+  assert.equal(db.connect.mock.callCount(), 3);
+});
+
+test("returns 503 and discards the connection after a query failure without retrying", async (t) => {
+  const db = fakeDatabase(t, [() => {}], async () => {
+    throw new Error("synthetic query failure");
+  });
+  await check(await db.fetch(post(body)), 503, "temporarily_unavailable");
+  assert.equal(db.connect.mock.callCount(), 1);
+  assert.equal(db.query.mock.callCount(), 1);
+  assert.deepEqual(db.release.mock.calls[0]?.arguments, [true]);
+  assert.equal(db.destroyStream.mock.callCount(), 1);
+});
+
+test("returns 503 at the request deadline and discards a connection with a stalled query", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let startQuery!: () => void;
+  const queryStarted = new Promise<void>((resolve) => {
+    startQuery = resolve;
+  });
+  const db = fakeDatabase(t, [() => {}], () => {
+    startQuery();
+    return new Promise(() => {});
+  });
+  const response = db.fetch(post(body));
+  await queryStarted;
+  db.advance(6_250);
+  t.mock.timers.tick(6_250);
+  await check(await response, 503, "temporarily_unavailable");
+  assert.equal(db.connect.mock.callCount(), 1);
+  assert.equal(db.query.mock.callCount(), 1);
+  assert.deepEqual(db.release.mock.calls[0]?.arguments, [true]);
+  assert.equal(db.destroyStream.mock.callCount(), 1);
+});
 
 test("Vercel route exports the Fetch entry point and rejects other paths and methods", async () => {
   const request = new Request(endpoint);
