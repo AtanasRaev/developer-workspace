@@ -2,6 +2,7 @@ import { createReceiverDatabase, hostedReceiverDatabaseConfig } from "./database
 import {
   defaultBodyTimeoutMs,
   maxBodyBytes,
+  requestTimeoutMs,
   verifyWebhook,
   webhookStatuses,
   webhookResponse,
@@ -68,6 +69,7 @@ export function createVercelWebhookHandler(
   bodyTimeoutMs = defaultBodyTimeoutMs,
 ) {
   return async (request: Request): Promise<Response> => {
+    const deadline = performance.now() + requestTimeoutMs;
     const url = new URL(request.url);
     if (url.pathname !== path || url.href.includes("?")) return respond("unknown_path");
     if (request.method !== "POST") return respond("invalid_method");
@@ -78,6 +80,7 @@ export function createVercelWebhookHandler(
         ingest,
         (name) => request.headers.get(name) ?? undefined,
         () => readBody(request.body, bodyTimeoutMs),
+        deadline,
       );
       return respond(outcome);
     } catch {

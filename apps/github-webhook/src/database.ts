@@ -1,7 +1,17 @@
-import pg, { type PoolConfig } from "pg";
-import type { IngestResult, MergeDelivery } from "./receiver.ts";
+import { setTimeout as delay } from "node:timers/promises";
+import pg, { type PoolClient, type PoolConfig } from "pg";
+import type { Ingest, IngestResult, MergeDelivery } from "./receiver.ts";
 
-export function receiverDatabaseConfig(raw: string | undefined): PoolConfig {
+const retryDelayMs = 100;
+const databaseTimeouts = {
+  connectionTimeoutMillis: 3_250,
+  lock_timeout: 750,
+  statement_timeout: 1_750,
+  query_timeout: 2_500,
+};
+type ReceiverDatabaseConfig = PoolConfig & typeof databaseTimeouts;
+
+export function receiverDatabaseConfig(raw: string | undefined): ReceiverDatabaseConfig {
   try {
     if (!raw || raw.length > 4096) throw new Error();
     const url = new URL(raw);
@@ -29,10 +39,7 @@ export function receiverDatabaseConfig(raw: string | undefined): PoolConfig {
       application_name: "devws_github_webhook",
       ssl: false,
       options: "-c search_path=pg_catalog -c timezone=UTC",
-      connectionTimeoutMillis: 1_000,
-      lock_timeout: 750,
-      statement_timeout: 1_750,
-      query_timeout: 2_500,
+      ...databaseTimeouts,
       max: 4,
     };
   } catch {
@@ -44,7 +51,7 @@ export function receiverDatabaseConfig(raw: string | undefined): PoolConfig {
 export function hostedReceiverDatabaseConfig(
   raw: string | undefined,
   expectedHost: string | undefined,
-): PoolConfig {
+): ReceiverDatabaseConfig {
   try {
     // Use the independently verified direct Neon endpoint, with no URL overrides.
     if (
@@ -84,10 +91,7 @@ export function hostedReceiverDatabaseConfig(
       ssl: { rejectUnauthorized: true, servername: expectedHost },
       sslnegotiation: "postgres",
       options: "-c search_path=pg_catalog -c timezone=UTC",
-      connectionTimeoutMillis: 1_500,
-      lock_timeout: 750,
-      statement_timeout: 1_750,
-      query_timeout: 2_500,
+      ...databaseTimeouts,
       idleTimeoutMillis: 5_000,
       max: 2,
     };
@@ -96,7 +100,7 @@ export function hostedReceiverDatabaseConfig(
   }
 }
 
-export function createReceiverDatabase(config: PoolConfig, schema: string) {
+export function createReceiverDatabase(config: ReceiverDatabaseConfig, schema: string) {
   if (!/^[a-z][a-z0-9_]{0,62}$/.test(schema) || schema.startsWith("pg_")) {
     throw new Error("invalid_receiver_database_schema");
   }
@@ -104,9 +108,43 @@ export function createReceiverDatabase(config: PoolConfig, schema: string) {
   pool.on("error", () => {
     // The pool removes failed idle connections and opens a new connection when needed.
   });
-  return {
-    async ingest(delivery: MergeDelivery) {
-      const result = await pool.query<{ outcome: IngestResult }>(
+  async function connect(deadline: number) {
+    try {
+      return await pool.connect();
+    } catch (error) {
+      const retryBudgetMs = config.connectionTimeoutMillis + config.query_timeout;
+      if (deadline - performance.now() < retryDelayMs + retryBudgetMs) throw error;
+      await delay(retryDelayMs);
+      if (deadline - performance.now() < retryBudgetMs) throw error;
+      return await pool.connect();
+    }
+  }
+
+  const ingest: Ingest = async (delivery: MergeDelivery, deadline: number) => {
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) throw new Error("receiver_deadline_exceeded");
+    let client: PoolClient | undefined;
+    let finished = false;
+    let destroyClient = true;
+    let onError!: (error: Error) => void;
+    const failure = new Promise<never>((_, reject) => {
+      onError = reject;
+    });
+    const timer = setTimeout(
+      () => onError(new Error("receiver_deadline_exceeded")),
+      Math.ceil(remaining),
+    );
+
+    async function run() {
+      const connection = await connect(deadline);
+      if (finished || performance.now() >= deadline) {
+        // The pool can finish a checkout after the request deadline.
+        connection.release();
+        throw new Error("receiver_deadline_exceeded");
+      }
+      client = connection;
+      client.once("error", onError);
+      const result = await client.query<{ outcome: IngestResult }>(
         `SELECT "${schema}".github_webhook_ingest($1::uuid, $2::text, $3::text, $4::text, $5::text, $6::bigint, $7::timestamptz) AS outcome`,
         [
           delivery.deliveryId,
@@ -119,8 +157,21 @@ export function createReceiverDatabase(config: PoolConfig, schema: string) {
         ],
       );
       if (result.rows.length !== 1 || !result.rows[0]) throw new Error("invalid_ingest_result");
+      if (performance.now() >= deadline) throw new Error("receiver_deadline_exceeded");
+      destroyClient = false;
       return result.rows[0].outcome;
-    },
-    end: () => pool.end(),
+    }
+
+    try {
+      return await Promise.race([failure, run()]);
+    } finally {
+      finished = true;
+      clearTimeout(timer);
+      if (client) {
+        client.removeListener("error", onError);
+        client.release(destroyClient);
+      }
+    }
   };
+  return { ingest, end: () => pool.end() };
 }

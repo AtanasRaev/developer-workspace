@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 export const webhookPath = "/github/webhook";
 export const maxBodyBytes = 1024 * 1024;
 export const defaultBodyTimeoutMs = 2_500;
+export const requestTimeoutMs = 6_250;
 const maxHeaderBytes = 8 * 1024;
 
 export type MergeDelivery = {
@@ -36,7 +37,7 @@ export const webhookStatuses = {
 
 export type Diagnostic = keyof typeof webhookStatuses;
 export type BodyResult = Buffer | "invalid_payload" | "body_timeout" | "body_too_large";
-export type Ingest = (delivery: MergeDelivery) => Promise<IngestResult>;
+export type Ingest = (delivery: MergeDelivery, deadline: number) => Promise<IngestResult>;
 
 export function webhookResponse(outcome: Diagnostic) {
   return outcome === "accepted" ? { outcome, marker: "pending" } : { outcome };
@@ -159,6 +160,7 @@ export async function verifyWebhook(
   ingest: Ingest,
   getHeader: (name: string) => string | undefined,
   read: () => Promise<BodyResult>,
+  deadline: number,
 ): Promise<Diagnostic> {
   const contentType = getHeader("content-type");
   if (
@@ -194,7 +196,7 @@ export async function verifyWebhook(
   }
   const merge = readMerge(body, event, deliveryId.toLowerCase());
   if (typeof merge === "string") return merge;
-  const outcome = await ingest(merge);
+  const outcome = await ingest(merge, deadline);
   if (
     outcome === "accepted" ||
     outcome === "duplicate" ||
@@ -216,6 +218,7 @@ export function createWebhookServer({
   bodyTimeoutMs?: number;
 }) {
   async function handle(request: IncomingMessage, response: ServerResponse) {
+    const deadline = performance.now() + requestTimeoutMs;
     if (request.url !== webhookPath) return send(response, "unknown_path");
     if (request.method !== "POST") return send(response, "invalid_method");
     const outcome = await verifyWebhook(
@@ -226,6 +229,7 @@ export function createWebhookServer({
         return values !== undefined && values.length !== 1 ? "" : values?.[0];
       },
       () => readBody(request, bodyTimeoutMs),
+      deadline,
     );
     send(response, outcome);
   }

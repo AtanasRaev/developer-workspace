@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
-import { test } from "node:test";
+import { EventEmitter } from "node:events";
+import { test, type TestContext } from "node:test";
+import pg, { type PoolClient } from "pg";
 import deployedRoute from "../api/github/webhook.ts";
-import { hostedReceiverDatabaseConfig, receiverDatabaseConfig } from "./database.ts";
+import {
+  createReceiverDatabase,
+  hostedReceiverDatabaseConfig,
+  receiverDatabaseConfig,
+} from "./database.ts";
 import { maxBodyBytes, type Ingest } from "./receiver.ts";
 import { createHostedConfiguration, createVercelWebhookHandler } from "./vercel.ts";
 
@@ -59,6 +65,113 @@ async function check(response: Response, status: number, outcome: string) {
     outcome === "accepted" ? { outcome, marker: "pending" } : { outcome },
   );
 }
+
+function fakeDatabase(
+  t: TestContext,
+  attempts: ((timeoutMs: number) => void | Promise<void>)[],
+  runQuery = async () => ({ rows: [{ outcome: "accepted" }] }),
+) {
+  let now = 100;
+  t.mock.method(performance, "now", () => now);
+  const query = t.mock.fn(runQuery);
+  const release = t.mock.fn<(destroy?: boolean) => void>();
+  const client = Object.assign(new EventEmitter(), { query, release });
+  let nextAttempt = 0;
+  const connect = t.mock.method(pg.Pool.prototype, "connect", async function (this: pg.Pool) {
+    const attempt = attempts[nextAttempt++];
+    assert.ok(attempt, "unexpected connection attempt");
+    await attempt(this.options.connectionTimeoutMillis!);
+    return client as unknown as PoolClient;
+  });
+  const config = hostedReceiverDatabaseConfig(
+    `postgresql://devws_webhook_receiver:${credential}@${host}/devws_dev?sslmode=verify-full`,
+    host,
+  );
+  const database = createReceiverDatabase(config, "devws_webhook");
+  t.after(() => database.end());
+  return {
+    fetch: handler(database.ingest),
+    connect,
+    query,
+    release,
+    advance(ms: number) {
+      now += ms;
+    },
+  };
+}
+
+test("accepts a first connection that needs two seconds to start", async (t) => {
+  const db = fakeDatabase(t, [
+    (timeoutMs) => {
+      assert.ok(timeoutMs > 2_000);
+      db.advance(2_000);
+    },
+  ]);
+  await check(await db.fetch(post(body)), 200, "accepted");
+  assert.equal(db.connect.mock.callCount(), 1);
+  assert.equal(db.query.mock.callCount(), 1);
+  assert.deepEqual(db.release.mock.calls[0]?.arguments, [false]);
+});
+
+test("retries a connection failure before sending the statement once", async (t) => {
+  const db = fakeDatabase(t, [
+    () => {
+      throw new Error("synthetic connection failure");
+    },
+    () => {},
+  ]);
+  await check(await db.fetch(post(body)), 200, "accepted");
+  assert.equal(db.connect.mock.callCount(), 2);
+  assert.equal(db.query.mock.callCount(), 1);
+});
+
+test("returns 503 without starting a retry that would exceed the request deadline", async (t) => {
+  const db = fakeDatabase(t, [
+    () => {
+      throw new Error("synthetic connection failure");
+    },
+  ]);
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      db.advance(500);
+      controller.enqueue(Buffer.from(body));
+      controller.close();
+    },
+  });
+  await check(await db.fetch(postStream(stream, signed(body))), 503, "temporarily_unavailable");
+  assert.equal(db.connect.mock.callCount(), 1);
+  assert.equal(db.query.mock.callCount(), 0);
+});
+
+test("returns 503 and discards the connection after a query failure without retrying", async (t) => {
+  const db = fakeDatabase(t, [() => {}], async () => {
+    throw new Error("synthetic query failure");
+  });
+  await check(await db.fetch(post(body)), 503, "temporarily_unavailable");
+  assert.equal(db.connect.mock.callCount(), 1);
+  assert.equal(db.query.mock.callCount(), 1);
+  assert.deepEqual(db.release.mock.calls[0]?.arguments, [true]);
+});
+
+test("returns 503 at the request deadline and discards a connection with a stalled query", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let startQuery!: () => void;
+  const queryStarted = new Promise<void>((resolve) => {
+    startQuery = resolve;
+  });
+  const db = fakeDatabase(t, [() => {}], () => {
+    startQuery();
+    return new Promise(() => {});
+  });
+  const response = db.fetch(post(body));
+  await queryStarted;
+  db.advance(6_250);
+  t.mock.timers.tick(6_250);
+  await check(await response, 503, "temporarily_unavailable");
+  assert.equal(db.connect.mock.callCount(), 1);
+  assert.equal(db.query.mock.callCount(), 1);
+  assert.deepEqual(db.release.mock.calls[0]?.arguments, [true]);
+});
 
 test("Vercel route exports the Fetch entry point and rejects other paths and methods", async () => {
   const request = new Request(endpoint);
