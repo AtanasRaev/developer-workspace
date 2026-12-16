@@ -35,7 +35,7 @@ Run these commands in the repository root.
    pnpm test
    ```
 
-2. For the complete integration suite, use a disposable loopback PostgreSQL 17 or later cluster. Apply the migrations to its guarded test database. Use an operator login that owns the test database and can create roles. The GitHub webhook tests provision synthetic roles. Refer to [Database roles](github-merge-webhook.md#database-roles-implemented-locally).
+2. For the complete integration suite, use a disposable loopback cluster with PostgreSQL 17 or later. Set `TEST_DATABASE_URL` to a superuser login that owns the test database. Use SCRAM password authentication (`scram-sha-256`) for loopback connections. Trust authentication accepts stale passwords, so the role tests cannot verify password rotation. Apply the migrations to the guarded test database. The GitHub webhook tests provision synthetic roles. Refer to [Database roles](github-merge-webhook.md#database-roles-implemented-locally).
 
 3. Run the integration tests:
 

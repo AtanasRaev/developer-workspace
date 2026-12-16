@@ -163,16 +163,22 @@ jobs:
       - name: Build the Compose images
         run: docker compose build
 
-      - name: Reject a sensitive file in the public directory
+      - name: Reject sensitive files in the public directory
         run: |
           mkdir -p apps/web/public
-          touch apps/web/public/compose-smoke.DUMP.GZ
-          trap 'rm -f apps/web/public/compose-smoke.DUMP.GZ' EXIT
-          if BUILDKIT_PROGRESS=plain docker compose build web > "${RUNNER_TEMP}/compose-asset-check.log" 2>&1; then
-            echo "The web build accepted a sensitive file"
-            exit 1
-          fi
-          grep -Eq '^#[0-9]+ [0-9.]+ Remove sensitive files and links from apps/web/public before building\.$' "${RUNNER_TEMP}/compose-asset-check.log"
+          assets="$(mktemp -d apps/web/public/compose-asset-check.XXXXXX)"
+          trap 'rm -r "${assets}"' EXIT
+          mkdir -p "${assets}/nested"
+          for name in backup.DUMP.GZ ID_RSA ID_ED25519 .ENV.local; do
+            fixture="${assets}/nested/${name}"
+            touch "${fixture}"
+            if BUILDKIT_PROGRESS=plain docker compose build web > "${RUNNER_TEMP}/compose-asset-check.log" 2>&1; then
+              echo "The web build accepted ${name}"
+              exit 1
+            fi
+            grep -Eq '^#[0-9]+ [0-9.]+ Remove unsupported files, hidden entries and links from apps/web/public before building\.$' "${RUNNER_TEMP}/compose-asset-check.log"
+            rm "${fixture}"
+          done
         shell: bash
 
       - name: Check the migration image command

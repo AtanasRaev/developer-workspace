@@ -22,14 +22,16 @@ FROM dependencies AS build
 COPY tsconfig.base.json ./
 COPY apps/web apps/web
 COPY packages/contracts packages/contracts
-# Prevent accidental publication of credentials, backups and linked files.
+# Allow only public assets in the directory that the web image serves.
 RUN mkdir -p apps/web/public \
-    && blocked="$(find apps/web/public ! -type d \
-      \( ! -type f -o -iname '*.pem' -o -iname '*.key' -o -iname '*.sql*' \
-        -o -iname '*.dump*' -o -iname '*.gz' -o -iname '*.p12' -o -iname '*.pfx' \
-        -o -iname '*.bak' -o -iname '*.backup' \) -print -quit)" \
+    && blocked="$(find apps/web/public \( -name '.*' -o ! -type d \
+      \( ! -type f -o ! \( -iname '*.avif' -o -iname '*.gif' -o -iname '*.ico' \
+        -o -iname '*.jpeg' -o -iname '*.jpg' -o -iname '*.png' -o -iname '*.svg' \
+        -o -iname '*.webp' -o -iname '*.otf' -o -iname '*.ttf' -o -iname '*.woff' \
+        -o -iname '*.woff2' -o -iname '*.webmanifest' -o -iname '*.txt' \) \) \) \
+      -print -quit)" \
     && test -z "$blocked" \
-    || { echo "Remove sensitive files and links from apps/web/public before building." >&2; exit 1; }
+    || { echo "Remove unsupported files, hidden entries and links from apps/web/public before building." >&2; exit 1; }
 RUN pnpm --filter @devws/web db:generate
 RUN CI=true NEXT_TELEMETRY_DISABLED=1 DEVWS_STANDALONE=1 pnpm build
 # Copy the startup check and its runtime dependencies outside Next.js file tracing.

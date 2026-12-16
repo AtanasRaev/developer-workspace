@@ -1,6 +1,8 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
 type Service = {
@@ -104,5 +106,51 @@ describe("self-hosting with Compose", () => {
     expect(dockerfile).not.toMatch(
       /\b(POSTGRES_PASSWORD|RUNTIME_DATABASE_PASSWORD|DATABASE_URL|DIRECT_URL|BETTER_AUTH_SECRET)\b/,
     );
+  });
+});
+
+describe("public assets in the web image", () => {
+  const check = dockerfile.match(/^RUN (mkdir -p apps\/web\/public[\s\S]+?)\nRUN /m)![1]!;
+  let directory: string;
+  let nested: string;
+
+  beforeEach(() => {
+    directory = mkdtempSync(join(tmpdir(), "devws-public-"));
+    nested = join(directory, "apps/web/public/one/two");
+    mkdirSync(nested, { recursive: true });
+  });
+
+  afterEach(() => {
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  function runCheck() {
+    return spawnSync("sh", ["-c", check], { cwd: directory, encoding: "utf8" });
+  }
+
+  it("accepts public assets with mixed-case extensions in nested directories", () => {
+    for (const name of ["Logo.PNG", "font.woff2", "site.webmanifest", "robots.txt"]) {
+      writeFileSync(join(nested, name), "");
+    }
+    expect(runCheck().status).toBe(0);
+  });
+
+  it.each(["backup.DUMP.GZ", "ID_RSA", "ID_ED25519", ".ENV.local", ".hidden.txt"])(
+    "rejects the nested file %s",
+    (name) => {
+      writeFileSync(join(nested, name), "");
+      const result = runCheck();
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("apps/web/public");
+    },
+  );
+
+  it("rejects links and hidden directories", () => {
+    const link = join(nested, "logo.png");
+    symlinkSync("target.png", link);
+    expect(runCheck().status).toBe(1);
+    rmSync(link);
+    mkdirSync(join(nested, ".hidden"));
+    expect(runCheck().status).toBe(1);
   });
 });

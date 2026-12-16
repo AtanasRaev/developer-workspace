@@ -37,6 +37,8 @@ The Docker Compose migration service and the hosted development role setup use t
 
 The runtime has no access to Better Auth's `Verification` table. Account email verification uses `AccountEmailVerification`. The grant migration removes the unused privileges if `devws_app_runtime` exists.
 
+On each Compose startup, the migration service removes routine and sequence grants in the `public` schema from `PUBLIC` and the runtime role. It gives the runtime permission to call the two timer overlap functions. It also removes default grants on routines and sequences for objects that the migration operator creates. Direct grants to the worker and webhook roles stay in effect. Setup stops if it finds an unexpected routine, sequence, or default grant.
+
 ## Environments (Implemented, v0.0.2)
 
 | Environment                                    | Database                                       | Database name |

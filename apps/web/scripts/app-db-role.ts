@@ -6,10 +6,13 @@ export const runtime = "devws_app_runtime";
 
 const teamTimerOverlap =
   "public.time_entry_overlaps_team_project_timer(uuid,uuid,timestamptz,timestamptz)";
-export const appRoutines = [
-  "public.guard_project_archive_with_timer()",
+export const appCallableRoutines = [
   "public.time_entry_overlaps_project_timer(uuid,timestamptz,timestamptz)",
   teamTimerOverlap,
+];
+export const appRoutines = [
+  "public.guard_project_archive_with_timer()",
+  ...appCallableRoutines,
   "public.guard_time_entry_with_timer()",
   "public.guard_time_entry_price_coverage()",
 ];

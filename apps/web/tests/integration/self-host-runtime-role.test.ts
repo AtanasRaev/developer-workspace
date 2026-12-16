@@ -16,7 +16,7 @@ import { getDb, poolConfig } from "@/lib/db";
 import { assertConnectedToTestDatabase, databaseIdentity } from "../../prisma/db-target-guard";
 import { provisionSelfHostRuntime } from "../../scripts/self-host-runtime-role";
 import { apiRequest } from "../setup/api-request";
-import { authRequest, BASE_URL } from "../setup/auth-request";
+import { authRequest, BASE_URL, SESSION_COOKIE } from "../setup/auth-request";
 import { resetTestDatabase } from "../setup/reset-db";
 import { createSignedInUser } from "../setup/users";
 
@@ -25,7 +25,10 @@ const operator = new Client(poolConfig(operatorUrl));
 let fixtureDb: PrismaClient;
 let runtimeDb: PrismaClient | undefined;
 let runtimeUrl: string;
+let runtimeProvisioned = false;
 let createdRole = false;
+let restorePublicExecute = false;
+let publicRoutines: string[] = [];
 
 beforeAll(async () => {
   const identity = databaseIdentity(operatorUrl);
@@ -33,12 +36,30 @@ beforeAll(async () => {
     throw new Error("Runtime role tests require an isolated loopback test database.");
   }
   await operator.connect();
-  const { rows } = await operator.query<{ name: string; missing: boolean }>(
-    "SELECT current_database() AS name, to_regrole('devws_app_runtime') IS NULL AS missing",
-  );
+  const { rows } = await operator.query<{
+    name: string;
+    missing: boolean;
+    publicExecute: boolean;
+    publicRoutines: string[];
+  }>(`
+    SELECT current_database() AS name, to_regrole('devws_app_runtime') IS NULL AS missing,
+      EXISTS (SELECT FROM aclexplode(coalesce(d.defaclacl, acldefault('f', r.oid)))
+        WHERE grantee = 0 AND privilege_type = 'EXECUTE') AS "publicExecute",
+      ARRAY(SELECT p.oid::regprocedure::text FROM pg_proc p
+        WHERE p.pronamespace = 'public'::regnamespace AND EXISTS (
+          SELECT FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner)))
+          WHERE grantee = 0 AND privilege_type = 'EXECUTE'
+        )) AS "publicRoutines"
+    FROM pg_roles r LEFT JOIN pg_default_acl d
+      ON d.defaclrole = r.oid AND d.defaclnamespace = 0 AND d.defaclobjtype = 'f'
+    WHERE r.rolname = current_user
+  `);
   assertConnectedToTestDatabase(rows[0]!.name);
+  restorePublicExecute = rows[0]!.publicExecute;
+  publicRoutines = rows[0]!.publicRoutines;
   const oldPassword = randomBytes(32).toString("hex");
   await provisionSelfHostRuntime(operator, identity.database, oldPassword);
+  runtimeProvisioned = true;
   createdRole = rows[0]!.missing;
 
   const url = new URL(operatorUrl);
@@ -47,6 +68,16 @@ beforeAll(async () => {
   const oldLogin = new Client(poolConfig(url.toString()));
   await oldLogin.connect();
   await oldLogin.end();
+
+  await operator.query(`
+    ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON ROUTINES TO PUBLIC;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON ROUTINES TO devws_app_runtime;
+    CREATE FUNCTION public.runtime_role_test_default() RETURNS integer LANGUAGE sql AS 'SELECT 1';
+    GRANT EXECUTE ON FUNCTION public.merge_outbox_unhealthy(uuid[]) TO devws_app_runtime;
+    CREATE SEQUENCE public.runtime_role_test_sequence;
+    GRANT USAGE, SELECT, UPDATE ON SEQUENCE public.runtime_role_test_sequence TO PUBLIC;
+    GRANT USAGE, SELECT, UPDATE ON SEQUENCE public.runtime_role_test_sequence TO devws_app_runtime;
+  `);
 
   const newPassword = randomBytes(32).toString("hex");
   await provisionSelfHostRuntime(operator, identity.database, newPassword);
@@ -58,6 +89,9 @@ beforeAll(async () => {
   }
   url.password = newPassword;
   runtimeUrl = url.toString();
+  await operator.query(
+    "CREATE FUNCTION public.runtime_role_test_new() RETURNS integer LANGUAGE sql AS 'SELECT 1'",
+  );
   fixtureDb = new PrismaClient({ adapter: new PrismaPg(poolConfig(operatorUrl)) });
   await resetTestDatabase(fixtureDb);
   vi.stubEnv("DATABASE_URL", runtimeUrl);
@@ -69,8 +103,21 @@ afterAll(async () => {
   await fixtureDb?.$disconnect();
   vi.unstubAllEnvs();
   try {
-    if (createdRole)
+    if (runtimeProvisioned) {
+      await operator.query(`
+        DROP FUNCTION IF EXISTS public.runtime_role_test_default(), public.runtime_role_test_new();
+        DROP SEQUENCE IF EXISTS public.runtime_role_test_sequence;
+        REVOKE EXECUTE ON FUNCTION public.merge_outbox_unhealthy(uuid[]) FROM devws_app_runtime;
+        ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE EXECUTE ON ROUTINES FROM devws_app_runtime;
+        ALTER DEFAULT PRIVILEGES ${restorePublicExecute ? "GRANT EXECUTE ON ROUTINES TO" : "REVOKE EXECUTE ON ROUTINES FROM"} PUBLIC;
+      `);
+      if (publicRoutines.length) {
+        await operator.query(`GRANT EXECUTE ON ROUTINE ${publicRoutines.join(", ")} TO PUBLIC`);
+      }
+    }
+    if (createdRole) {
       await operator.query("DROP OWNED BY devws_app_runtime; DROP ROLE devws_app_runtime");
+    }
   } finally {
     await operator.end();
   }
@@ -211,8 +258,61 @@ it("uses the restricted login for registration, project work, time tracking and 
     201,
     { projectId, invoiceId },
   );
+});
+
+it("refreshes and deletes a session with the restricted login", async () => {
+  const { userId, cookie } = await createSignedInUser(runtimeDb!, "runtime-session@example.com");
+  const token = decodeURIComponent(cookie.slice(SESSION_COOKIE.length + 1)).split(".")[0]!;
+  const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
+  await fixtureDb.session.update({ where: { token }, data: { expiresAt } });
+
+  const refreshed = await authRequest("/get-session", { method: "GET", cookie });
+  expect(refreshed.status).toBe(200);
+  expect(await refreshed.json()).toMatchObject({ user: { id: userId } });
+  const session = await fixtureDb.session.findUniqueOrThrow({ where: { token } });
+  expect(session.expiresAt.getTime()).toBeGreaterThan(expiresAt.getTime());
 
   expect((await authRequest("/sign-out", { cookie, origin: BASE_URL })).status).toBe(200);
+  const after = await authRequest("/get-session", { method: "GET", cookie });
+  expect(after.status).toBe(200);
+  expect(await after.json()).toBeNull();
+});
+
+it("removes extra routine and sequence privileges on the second startup", async () => {
+  const client = new Client(poolConfig(runtimeUrl));
+  try {
+    await client.connect();
+    for (const statement of [
+      "SELECT public.merge_outbox_unhealthy(ARRAY[]::uuid[])",
+      "SELECT public.runtime_role_test_default()",
+      "SELECT public.runtime_role_test_new()",
+      "SELECT last_value FROM public.runtime_role_test_sequence",
+      "SELECT nextval('public.runtime_role_test_sequence')",
+      "SELECT setval('public.runtime_role_test_sequence', 1)",
+    ]) {
+      await expect(client.query(statement), statement).rejects.toMatchObject({ code: "42501" });
+    }
+  } finally {
+    await client.end();
+  }
+});
+
+it("rejects extra system routine privileges before changing the password", async () => {
+  const { database } = databaseIdentity(operatorUrl);
+  await operator.query("GRANT EXECUTE ON FUNCTION pg_catalog.pg_stat_reset() TO PUBLIC");
+  try {
+    await expect(
+      provisionSelfHostRuntime(operator, database, randomBytes(32).toString("hex")),
+    ).rejects.toThrow("The runtime has unexpected routine grants.");
+  } finally {
+    await operator.query("REVOKE EXECUTE ON FUNCTION pg_catalog.pg_stat_reset() FROM PUBLIC");
+  }
+  const client = new Client(poolConfig(runtimeUrl));
+  try {
+    await client.connect();
+  } finally {
+    await client.end();
+  }
 });
 
 it("denies schema changes and access to tables outside the app grants", async () => {
@@ -225,6 +325,7 @@ it("denies schema changes and access to tables outside the app grants", async ()
       'SELECT * FROM public."GitHubWebhookDelivery"',
       'SELECT * FROM public."Verification"',
       "UPDATE public.\"UserPreferences\" SET timezone = 'UTC' WHERE false",
+      'UPDATE public."Account" SET "updatedAt" = now() WHERE false',
       'DELETE FROM public."Account" WHERE false',
     ]) {
       try {
