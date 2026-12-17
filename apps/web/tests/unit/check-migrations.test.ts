@@ -1,8 +1,9 @@
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import pg from "pg";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type AppliedMigration,
   checkAgainstBase,
@@ -419,4 +420,156 @@ describe("checkAgainstBase with a Git repository", () => {
     await expect(main([], {}, migrations)).rejects.toThrow(/Usage/);
     await expect(main(["--database"], {}, migrations)).rejects.toThrow(/DIRECT_URL/);
   });
+});
+
+describe("migration database identity", () => {
+  const localUrl = "postgresql://dev:synthetic@direct.example.test/devws_dev?sslmode=verify-full";
+  const endpoint = "ep-production.region.aws.neon.tech";
+  const productionUrl = `postgresql://devws_prod_migrate:synthetic@${endpoint}/devws_prod?sslmode=verify-full`;
+  const identity = vi.fn();
+
+  beforeEach(() => {
+    identity.mockClear();
+    vi.spyOn(pg.Client.prototype, "connect").mockImplementation(function (this: pg.Client) {
+      identity({ host: this.host, user: this.user, database: this.database });
+      // Inspect the installed client without opening a connection.
+      throw new Error("Synthetic connection stopped.");
+    });
+    vi.spyOn(pg.Client.prototype, "end").mockImplementation(() => Promise.resolve());
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  it.each([
+    {
+      target: localUrl,
+      host: "direct.example.test",
+      user: "dev",
+      database: "devws_dev",
+      endpoint: undefined,
+    },
+    {
+      target: productionUrl,
+      host: endpoint,
+      user: "devws_prod_migrate",
+      database: "devws_prod",
+      endpoint,
+    },
+  ])(
+    "passes the checked identity $user@$host/$database to the installed client",
+    async (fixture) => {
+      await expect(
+        main(
+          ["--database"],
+          {
+            DIRECT_URL: fixture.target,
+            PRODUCTION_DB_ENDPOINT: fixture.endpoint,
+          },
+          MIGRATIONS_DIR,
+        ),
+      ).rejects.toThrow("Synthetic connection stopped.");
+      expect(identity).toHaveBeenCalledExactlyOnceWith({
+        host: fixture.host,
+        user: fixture.user,
+        database: fixture.database,
+      });
+    },
+  );
+
+  it("rejects PG environment overrides even when the URL has a complete identity", async () => {
+    vi.stubEnv("PGHOST", "override.example.test");
+    await expect(
+      main(
+        ["--database"],
+        {
+          DIRECT_URL: productionUrl,
+          PRODUCTION_DB_ENDPOINT: endpoint,
+          PGHOST: process.env.PGHOST,
+        },
+        MIGRATIONS_DIR,
+      ),
+    ).rejects.toThrow("Unset PG environment variables");
+    expect(identity).not.toHaveBeenCalled();
+  });
+
+  it("blocks target fallback and overrides that would give pg a production identity", async () => {
+    vi.stubEnv("PGDATABASE", "devws_prod");
+    const target = "postgresql://dev:synthetic@clone.example.test/?user=devws_prod_migrate";
+    const client = new pg.Client({ connectionString: target });
+    expect({ host: client.host, user: client.user, database: client.database }).toEqual({
+      host: "clone.example.test",
+      user: "devws_prod_migrate",
+      database: "devws_prod",
+    });
+    await expect(
+      main(
+        ["--database"],
+        {
+          DIRECT_URL: target,
+          PGDATABASE: process.env.PGDATABASE,
+        },
+        MIGRATIONS_DIR,
+      ),
+    ).rejects.toThrow("Unset PG environment variables");
+    expect(identity).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    `${localUrl}&user=devws_prod_migrate`,
+    `${localUrl}&dbname=devws_prod`,
+    `${localUrl}&host=clone.example.test`,
+    `${localUrl}&%68ost=clone.example.test`,
+    `${localUrl}&options=-c+endpoint=ep-clone`,
+    "postgresql://dev:synthetic@direct.example.test/",
+    "postgresql://direct.example.test/devws_dev",
+    "postgresql:///devws_dev",
+    productionUrl.replace("devws_prod?", "devws%5Fprod?"),
+    productionUrl.replace("devws_prod_migrate", "devws%5Fprod_migrate"),
+  ])(
+    "rejects ambiguous targets or production identities without an endpoint (%#)",
+    async (target) => {
+      await expect(main(["--database"], { DIRECT_URL: target }, MIGRATIONS_DIR)).rejects.toThrow(
+        "Use an explicit migration URL",
+      );
+      expect(identity).not.toHaveBeenCalled();
+    },
+  );
+});
+
+it("prints the documented fixed message for an unexpected migration check error", () => {
+  const web = join(import.meta.dirname, "../..");
+  const pgEntry = import.meta.resolve("pg");
+  const preload = `
+    import pg from ${JSON.stringify(pgEntry)};
+    pg.Client.prototype.connect = async () => {
+      throw new Error("SYNTHETIC_DATABASE_ERROR_DETAIL");
+    };
+  `;
+  const child = spawnSync(
+    process.execPath,
+    [
+      "--import",
+      `data:text/javascript,${encodeURIComponent(preload)}`,
+      "scripts/check-migrations.ts",
+      "--database",
+    ],
+    {
+      cwd: web,
+      env: {
+        NODE_ENV: "test",
+        DIRECT_URL: "postgresql://dev:synthetic@direct.example.test/devws_dev",
+      },
+      encoding: "utf8",
+    },
+  );
+  const diagnostic = "Migration compatibility check stopped.";
+  expect(child.status).toBe(2);
+  expect(child.stdout).toBe("");
+  expect(child.stderr).toBe(`${diagnostic}\n`);
+  expect(readFileSync(join(web, "../../docs/deployment.md"), "utf8")).toContain(
+    `For an unexpected error, it shows the fixed message \`${diagnostic}\``,
+  );
 });

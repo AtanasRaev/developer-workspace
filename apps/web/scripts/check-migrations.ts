@@ -436,8 +436,13 @@ export async function main(
   if (mode === "--database" && value === undefined) {
     const url = env.DIRECT_URL;
     if (!url) throw new UsageError("DIRECT_URL is not set.");
+    if (Object.entries(env).some(([key, value]) => key.startsWith("PG") && value !== undefined)) {
+      throw new UsageError("Unset PG environment variables before checking the migration ledger.");
+    }
     if (!matchesProductionMigrationEndpoint(url, env.PRODUCTION_DB_ENDPOINT)) {
-      throw new UsageError("The migration URL must match PRODUCTION_DB_ENDPOINT.");
+      throw new UsageError(
+        "Use an explicit migration URL without target overrides. Production requires PRODUCTION_DB_ENDPOINT.",
+      );
     }
     const applied = await readAppliedMigrations(url);
     if (applied.length === 0) console.log("The database has no applied migrations (first deploy).");

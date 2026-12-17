@@ -48,13 +48,38 @@ export function productionDatabaseUrl(
 
 export function matchesProductionMigrationEndpoint(value: string, endpoint: string | undefined) {
   const url = URL.parse(value);
-  // A manual command with a production login or database needs the same endpoint check.
   if (
-    endpoint === undefined &&
-    decodeURIComponent(url?.username ?? "") !== productionRoles.migration &&
-    decodeURIComponent(url?.pathname ?? "") !== `/${productionDatabase}`
+    !url ||
+    !["postgresql:", "postgres:"].includes(url.protocol) ||
+    !url.hostname ||
+    !url.username ||
+    !/^\/[^/]+$/.test(url.pathname) ||
+    url.hash ||
+    [...url.searchParams.keys()].some(
+      // Prisma uses schema for isolated development and test schemas. pg ignores it.
+      (key) =>
+        !["sslmode", "channel_binding", "schema"].includes(key) ||
+        url.searchParams.getAll(key).length !== 1,
+    )
   ) {
-    return true;
+    return false;
+  }
+  try {
+    const user = decodeURIComponent(url.username);
+    const database = decodeURIComponent(url.pathname.slice(1));
+    if (database.includes("/") || /^endpoint=/i.test(decodeURIComponent(url.password)))
+      return false;
+    // Development URLs must have an explicit identity before they can skip the endpoint check.
+    if (
+      endpoint === undefined &&
+      user !== productionRoles.migration &&
+      user !== productionRoles.backup &&
+      database !== productionDatabase
+    ) {
+      return true;
+    }
+  } catch {
+    return false;
   }
   return productionDatabaseUrl(value, "migration", endpoint) !== null;
 }

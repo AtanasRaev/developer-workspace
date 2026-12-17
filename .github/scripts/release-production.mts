@@ -10,7 +10,6 @@ class ReleaseError extends Error {}
 
 type ReleaseCommands = {
   stage(): Promise<string>;
-  smoke(): Promise<void>;
 };
 
 function httpsOrigin(value: string | undefined) {
@@ -49,6 +48,7 @@ export async function releaseProduction(
       },
       body: method === "POST" ? "{}" : undefined,
       redirect: "error",
+      cache: "no-store",
       signal: AbortSignal.timeout(15_000),
     });
   }
@@ -82,41 +82,128 @@ export async function releaseProduction(
     return data.id as string;
   }
 
-  async function waitForAssignment(expected: string | null) {
-    for (let attempt = 0; attempt < 6; attempt++) {
-      if ((await deployment(stableHost)) === expected) return;
-      if (attempt < 5) await pause();
+  const projectPath = `/v9/projects/${VERCEL_PROJECT_ID}`;
+  async function promotionStatus() {
+    // Match the project lookup used by the pinned Vercel CLI.
+    const response = await api(`${projectPath}?rollbackInfo=true`);
+    if (response.status !== 200) {
+      await response.body?.cancel();
+      throw new Error("Could not check the production promotion.");
     }
-    throw new Error("The stable domain has an unexpected deployment assignment.");
+    const project = await response.json();
+    if (project?.id !== VERCEL_PROJECT_ID) throw new Error("Unexpected production project.");
+    return project.lastAliasRequest;
   }
 
-  const previous = await deployment(stableHost);
-  async function restoreAssignment() {
-    if (previous !== null) {
-      await changeAssignment(`/v9/projects/${VERCEL_PROJECT_ID}/rollback/${previous}`, "POST");
-    } else {
-      const current = await deployment(stableHost);
-      if (current !== null) {
-        const response = await api(`/now/aliases/${encodeURIComponent(stableHost)}`);
-        if (!response.ok) {
-          await response.body?.cancel();
-          throw new Error("Could not read the initial production alias.");
+  async function waitForPromotion(id: string, previousRequestTime: unknown) {
+    for (let attempt = 0; attempt < 19; attempt++) {
+      const job = await promotionStatus().catch(() => undefined);
+      if (
+        job?.type === "promote" &&
+        job.toDeploymentId === id &&
+        typeof job.requestedAt === "number" &&
+        job.requestedAt > 0 &&
+        (typeof previousRequestTime !== "number" || job.requestedAt > previousRequestTime)
+      ) {
+        const { jobStatus, requestedAt } = job;
+        if (jobStatus === "succeeded" || jobStatus === "failed" || jobStatus === "skipped") {
+          return { jobStatus, requestedAt };
         }
-        const alias = await response.json();
-        if (
-          alias?.alias !== stableHost ||
-          (alias.projectId !== undefined && alias.projectId !== VERCEL_PROJECT_ID) ||
-          (alias.deploymentId ?? alias.deployment?.id) !== current ||
-          typeof alias.uid !== "string" ||
-          !/^[A-Za-z0-9_-]+$/.test(alias.uid)
-        ) {
-          throw new Error("Could not verify the initial production alias.");
-        }
-        await changeAssignment(`/now/aliases/${alias.uid}`, "DELETE");
       }
+      if (attempt < 18) await pause();
     }
-    await waitForAssignment(previous);
+    throw new ReleaseError("The production promotion result is uncertain. Owner action required.");
   }
+
+  async function stableAssignment() {
+    try {
+      return await deployment(stableHost);
+    } catch {
+      throw new ReleaseError("The stable domain assignment is unknown. Owner action required.");
+    }
+  }
+
+  function unexpectedAssignment() {
+    return new ReleaseError("The stable domain assignment has changed. Owner action required.");
+  }
+
+  async function waitForAssignment(expected: string | null, whilePending: string | null) {
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const current = await stableAssignment();
+      if (current === expected) return;
+      if (current !== whilePending) throw unexpectedAssignment();
+      if (attempt < 5) await pause();
+    }
+    throw new ReleaseError(
+      "The expected stable domain assignment is unconfirmed. Owner action required.",
+    );
+  }
+
+  async function smoke(origin: URL, bypass?: string) {
+    const headers = bypass ? { "x-vercel-protection-bypass": bypass } : undefined;
+    const checks: [string, number, (response: Response) => Promise<boolean>][] = [
+      ["/api/v1/health", 200, async (response) => (await response.json())?.data?.status === "ok"],
+      ["/api/v1/ready", 200, async (response) => (await response.json())?.data?.status === "ready"],
+      [
+        "/sign-in",
+        200,
+        async (response) => (await response.text()).includes("Sign in · Developer Workspace"),
+      ],
+      [
+        "/api/v1/workspaces",
+        401,
+        async (response) => {
+          const body = await response.json();
+          return body?.error?.code === "UNAUTHENTICATED" && !Object.hasOwn(body, "data");
+        },
+      ],
+    ];
+    for (const [path, status, validate] of checks) {
+      let passed = false;
+      for (let attempt = 0; attempt < 6; attempt++) {
+        const response = await request(new URL(path, origin), {
+          headers,
+          redirect: "error",
+          signal: AbortSignal.timeout(30_000),
+        }).catch(() => null);
+        if (response?.status === status) {
+          passed = await validate(response).catch(() => false);
+          break;
+        }
+        await response?.body?.cancel();
+        if (attempt < 5) await pause();
+      }
+      if (!passed) throw new Error("Production smoke check failed.");
+    }
+  }
+
+  const previous = await stableAssignment();
+  async function restoreAssignment(id: string) {
+    if ((await stableAssignment()) !== id) throw unexpectedAssignment();
+    if (previous !== null) {
+      await changeAssignment(`${projectPath}/rollback/${previous}`, "POST");
+    } else {
+      const response = await api(`/now/aliases/${encodeURIComponent(stableHost)}`);
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new Error("Could not read the initial production alias.");
+      }
+      const alias = await response.json();
+      if (
+        alias?.alias !== stableHost ||
+        (alias.projectId !== undefined && alias.projectId !== VERCEL_PROJECT_ID) ||
+        (alias.deploymentId ?? alias.deployment?.id) !== id ||
+        typeof alias.uid !== "string" ||
+        !/^[A-Za-z0-9_-]+$/.test(alias.uid) ||
+        (await stableAssignment()) !== id
+      ) {
+        throw unexpectedAssignment();
+      }
+      await changeAssignment(`/now/aliases/${alias.uid}`, "DELETE");
+    }
+    await waitForAssignment(previous, id);
+  }
+
   let id: string;
   try {
     const candidate = httpsOrigin(await commands.stage());
@@ -132,11 +219,8 @@ export async function releaseProduction(
       throw new Error("Could not identify the new production deployment.");
     }
     id = candidateId;
-    if ((await deployment(stableHost)) !== previous) {
-      throw new Error("Staging changed the stable domain assignment.");
-    }
-    const readiness = new URL("/api/v1/ready", candidate);
-    const protectedResponse = await request(readiness, {
+    if ((await stableAssignment()) !== previous) throw unexpectedAssignment();
+    const protectedResponse = await request(new URL("/api/v1/ready", candidate), {
       headers: { Accept: "text/html, application/json" },
       redirect: "manual",
       signal: AbortSignal.timeout(15_000),
@@ -144,43 +228,57 @@ export async function releaseProduction(
     const protectedByVercel = await isVercelAuthChallenge(protectedResponse, candidate.origin);
     await protectedResponse.body?.cancel().catch(() => undefined);
     if (!protectedByVercel) throw new Error("The candidate must require Vercel Authentication.");
-    const response = await request(readiness, {
-      headers: { "x-vercel-protection-bypass": VERCEL_AUTOMATION_BYPASS_SECRET },
-      redirect: "error",
-      signal: AbortSignal.timeout(30_000),
-    });
-    if (!response.ok) {
-      await response.body?.cancel();
-      throw new Error("The protected production candidate failed readiness.");
-    }
-    if ((await response.json())?.data?.status !== "ready") {
-      throw new Error("The protected production candidate failed readiness.");
-    }
+    await smoke(candidate, VERCEL_AUTOMATION_BYPASS_SECRET);
   } catch {
-    // Restore the assignment if staging changed it unexpectedly.
-    try {
-      if ((await deployment(stableHost)) !== previous) await restoreAssignment();
-    } catch {
-      throw new ReleaseError(
-        "Candidate verification failed and the previous assignment could not be verified.",
-      );
-    }
+    if ((await stableAssignment()) !== previous) throw unexpectedAssignment();
     throw new ReleaseError("Production candidate verification failed before promotion.");
   }
 
+  const baseline = await promotionStatus().catch(() => {
+    throw new ReleaseError("The production promotion state is unknown. Owner action required.");
+  });
+  if (baseline?.jobStatus === "pending" || baseline?.jobStatus === "in-progress") {
+    throw new ReleaseError(
+      "A production assignment request is in progress. Owner action required.",
+    );
+  }
+  if ((await stableAssignment()) !== previous) throw unexpectedAssignment();
+
   try {
     await changeAssignment(`/v10/projects/${VERCEL_PROJECT_ID}/promote/${id}`, "POST");
-    await waitForAssignment(id);
-    await commands.smoke();
-    await waitForAssignment(id);
   } catch {
+    // The provider can accept a request even when its response is lost.
+  }
+  const promotion = await waitForPromotion(id, baseline?.requestedAt);
+  if (promotion.jobStatus === "succeeded") {
+    await waitForAssignment(id, previous);
     try {
-      // Promotion can change the assignment even if the command reports failure.
-      await restoreAssignment();
+      await smoke(stable);
     } catch {
-      throw new ReleaseError(
-        "Production release failed and the previous assignment could not be verified.",
-      );
+      await recover();
+    }
+    if ((await stableAssignment()) !== id) throw unexpectedAssignment();
+  } else {
+    if ((await stableAssignment()) === previous) {
+      throw new ReleaseError("Production promotion failed. The previous assignment was verified.");
+    }
+    await recover();
+  }
+
+  async function recover() {
+    try {
+      const job = await promotionStatus();
+      if (
+        job?.type !== "promote" ||
+        job.toDeploymentId !== id ||
+        job.requestedAt !== promotion.requestedAt ||
+        job.jobStatus !== promotion.jobStatus
+      ) {
+        throw unexpectedAssignment();
+      }
+      await restoreAssignment(id);
+    } catch {
+      throw new ReleaseError("Production release recovery is unconfirmed. Owner action required.");
     }
     throw new ReleaseError("Production release failed. The previous assignment was verified.");
   }
@@ -213,9 +311,6 @@ async function main() {
           `PRODUCTION_DB_ENDPOINT=${process.env.PRODUCTION_DB_ENDPOINT}`,
         );
         return (await readFile(stdout, "utf8")).trim();
-      },
-      async smoke() {
-        await exec(".github/scripts/smoke-production.sh", { env: childEnv });
       },
     });
     console.log("The production domain serves the verified deployment. Smoke checks passed.");

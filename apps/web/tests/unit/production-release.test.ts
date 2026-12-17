@@ -1,8 +1,8 @@
 import { spawnSync } from "node:child_process";
-import { describe, expect, it, vi } from "vitest";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
 import { checkProductionConfig } from "../../../../.github/scripts/check-production-config.mts";
 import { releaseProduction } from "../../../../.github/scripts/release-production.mts";
-import { parseAuthEnv } from "@/lib/env/server";
 import {
   matchesProductionMigrationEndpoint,
   productionDatabaseUrl,
@@ -43,6 +43,35 @@ describe("Vercel v10 production settings", () => {
     ).resolves.toBeUndefined();
   });
 
+  it.each([200, 206])("rejects a partial response with status %s", async (status) => {
+    await expect(
+      checkProductionConfig(
+        env,
+        "vercel",
+        async () =>
+          Response.json(
+            { envs: secrets, hiddenProductionEnvCount: 0 },
+            {
+              status,
+              headers: { "Content-Range": "items 0-2/4" },
+            },
+          ),
+        settings,
+      ),
+    ).resolves.toContain("Could not check the Vercel production variables");
+  });
+
+  it("requires HTTP 200 for a complete response", async () => {
+    await expect(
+      checkProductionConfig(
+        env,
+        "vercel",
+        async () => Response.json({ envs: secrets, hiddenProductionEnvCount: 0 }, { status: 201 }),
+        settings,
+      ),
+    ).resolves.toContain("Could not check the Vercel production variables");
+  });
+
   it.each([
     secrets,
     { envs: secrets },
@@ -73,6 +102,31 @@ describe("Vercel v10 production settings", () => {
   });
 });
 
+it("keeps the encoded and decoded migration password out of local output", () => {
+  const password = "synthetic-mask@value";
+  const encoded = encodeURIComponent(password);
+  const script = fileURLToPath(
+    new URL("../../../../.github/scripts/check-production-config.mts", import.meta.url),
+  );
+  const child = spawnSync(process.execPath, [script], {
+    env: {
+      ...env,
+      NODE_ENV: "test",
+      PRODUCTION_ENABLED: "true",
+      GITHUB_ACTIONS: "false",
+      DIRECT_URL: env.DIRECT_URL.replace(":synthetic@", `:${encoded}@`),
+    },
+    encoding: "utf8",
+  });
+  expect(child.status).toBe(0);
+  expect(child.stdout).toBe("Production configuration check passed.\n");
+  for (const stream of [child.stdout, child.stderr]) {
+    expect(stream).not.toContain(encoded);
+    expect(stream).not.toContain(password);
+  }
+  expect(child.stderr).toBe("");
+});
+
 it.each(["runtime", "migration", "backup"] as const)(
   "rejects a cloned branch for the %s URL",
   (role) => {
@@ -94,34 +148,67 @@ it("requires the endpoint for a manual production migration", () => {
   ).toBe(true);
 });
 
-function releaseFixture(allowlist: string, initial: string | null = "dpl_Previous") {
+it("permits an explicit Prisma test schema without relaxing production URL checks", () => {
+  expect(
+    matchesProductionMigrationEndpoint(
+      "postgresql://dev:synthetic@127.0.0.1/devws_test?schema=fixture",
+      undefined,
+    ),
+  ).toBe(true);
+  expect(matchesProductionMigrationEndpoint(`${env.DIRECT_URL}&schema=fixture`, endpoint)).toBe(
+    false,
+  );
+});
+
+type AliasRequest = {
+  type: string;
+  toDeploymentId: string;
+  requestedAt: number;
+  jobStatus: string;
+};
+
+function releaseFixture(initial: string | null = "dpl_Previous") {
   let assignment = initial;
+  let job: AliasRequest | undefined;
   const calls: string[] = [];
-  const commands = {
-    stage: vi.fn(async () => {
-      calls.push("stage");
-      return candidate;
-    }),
-    smoke: vi.fn(async () => {
-      calls.push("smoke");
-      expect(assignment).toBe("dpl_New");
-    }),
+  const controls = {
+    stage() {},
+    promote: () => {
+      controls.finishPromotion();
+    },
+    finishPromotion: () => {
+      job = { type: "promote", toDeploymentId: "dpl_New", requestedAt: 1, jobStatus: "succeeded" };
+      assignment = "dpl_New";
+    },
+    setJob: (value: AliasRequest) => {
+      job = value;
+    },
+    assign: (id: string | null) => {
+      assignment = id;
+    },
+    pause: async () => {},
+    appResponse: (() => undefined) as (origin: string, path: string) => Response | undefined,
   };
   const request: typeof fetch = async (input, init) => {
     const url = new URL(String(input));
+    const headers = new Headers(init?.headers);
     if (url.hostname === "api.vercel.com") {
       expect(url.searchParams.get("teamId")).toBe(env.VERCEL_ORG_ID);
-      expect(new Headers(init?.headers).get("Authorization")).toBe(`Bearer ${env.VERCEL_TOKEN}`);
+      expect(headers.get("Authorization")).toBe(`Bearer ${env.VERCEL_TOKEN}`);
       if (init?.method === "POST") {
         if (url.pathname === "/v10/projects/prj_Example/promote/dpl_New") {
           calls.push("promote");
-          assignment = "dpl_New";
+          controls.promote();
         } else {
           expect(url.pathname).toBe(`/v9/projects/prj_Example/rollback/${initial}`);
           calls.push("restore");
           assignment = initial;
         }
         return new Response(null, { status: 202 });
+      }
+      if (url.pathname === "/v9/projects/prj_Example") {
+        expect(url.searchParams.get("rollbackInfo")).toBe("true");
+        return Response.json({ id: env.VERCEL_PROJECT_ID, lastAliasRequest: job });
       }
       if (url.pathname === "/now/aliases/stable.example.com") {
         return Response.json({
@@ -148,9 +235,13 @@ function releaseFixture(allowlist: string, initial: string | null = "dpl_Previou
           })
         : new Response(null, { status: 404 });
     }
-    expect(url.href).toBe(`${candidate}/api/v1/ready`);
-    const bypass = new Headers(init?.headers).get("x-vercel-protection-bypass");
-    if (!bypass) {
+
+    expect([candidate, stable]).toContain(url.origin);
+    expect(headers.get("Authorization")).toBeNull();
+    const bypass = headers.get("x-vercel-protection-bypass");
+    if (init?.redirect === "manual") {
+      expect(url.href).toBe(`${candidate}/api/v1/ready`);
+      expect(bypass).toBeNull();
       calls.push("challenge");
       return Response.json(
         {
@@ -162,54 +253,193 @@ function releaseFixture(allowlist: string, initial: string | null = "dpl_Previou
         { status: 401 },
       );
     }
-    expect(bypass).toBe(env.VERCEL_AUTOMATION_BYPASS_SECRET);
-    expect(assignment).toBe(initial);
-    calls.push("ready");
-    try {
-      parseAuthEnv({
-        DEVWS_DEPLOYMENT: "production",
-        BETTER_AUTH_URL: stable,
-        AUTH_TRUSTED_PROXY: "vercel",
-        BETTER_AUTH_SECRET: "s".repeat(32),
-        SIGNUP_ALLOWED_EMAILS: allowlist,
-      });
-      return Response.json({ data: { status: "ready" } });
-    } catch {
-      return new Response(null, { status: 503 });
+    const staged = url.origin === candidate;
+    expect(bypass).toBe(staged ? env.VERCEL_AUTOMATION_BYPASS_SECRET : null);
+    if (!staged) expect(assignment).toBe("dpl_New");
+    calls.push(`${staged ? "candidate" : "stable"}${url.pathname}`);
+    const override = controls.appResponse(url.origin, url.pathname);
+    if (override) return override;
+    switch (url.pathname) {
+      case "/api/v1/health":
+        return Response.json({ data: { status: "ok" } });
+      case "/api/v1/ready":
+        return Response.json({ data: { status: "ready" } });
+      case "/sign-in":
+        return new Response("<title>Sign in · Developer Workspace</title>");
+      case "/api/v1/workspaces":
+        return Response.json({ error: { code: "UNAUTHENTICATED" } }, { status: 401 });
+      default:
+        throw new Error("Unexpected request");
     }
   };
   return {
+    controls,
+    setJob: controls.setJob,
+    assign: controls.assign,
     calls,
-    commands,
     assignment: () => assignment,
-    run: () => releaseProduction(env, commands, request, async () => {}),
+    run: () =>
+      releaseProduction(
+        env,
+        {
+          async stage() {
+            calls.push("stage");
+            controls.stage();
+            return candidate;
+          },
+        },
+        request,
+        () => controls.pause(),
+      ),
   };
 }
 
-it("leaves the previous release live when an invalid runtime secret fails readiness", async () => {
-  const release = releaseFixture("invalid-secret");
+const smokePaths = ["/api/v1/health", "/api/v1/ready", "/sign-in", "/api/v1/workspaces"];
+const candidateChecks = ["stage", "challenge", ...smokePaths.map((path) => `candidate${path}`)];
+const publicChecks = smokePaths.map((path) => `stable${path}`);
+const pendingPromotion = {
+  type: "promote",
+  toDeploymentId: "dpl_New",
+  requestedAt: 1,
+  jobStatus: "pending",
+};
+
+it("checks the protected candidate before promotion and the public deployment afterward", async () => {
+  const release = releaseFixture();
+  await release.run();
+  expect(release.calls).toEqual([...candidateChecks, "promote", ...publicChecks]);
+  expect(release.assignment()).toBe("dpl_New");
+});
+
+it("sends no promotion request when candidate readiness fails", async () => {
+  const release = releaseFixture();
+  release.controls.appResponse = (_, path) =>
+    path === "/api/v1/ready" ? Response.json({ data: { status: "invalid" } }) : undefined;
   await expect(release.run()).rejects.toThrow("candidate verification failed");
-  expect(release.calls).toEqual(["stage", "challenge", "ready"]);
+  expect(release.calls).toEqual(candidateChecks.slice(0, 4));
   expect(release.assignment()).toBe("dpl_Previous");
 });
 
-it("checks candidate readiness before promotion and checks the stable deployment afterward", async () => {
-  const release = releaseFixture("owner@example.com");
-  await release.run();
-  expect(release.calls).toEqual(["stage", "challenge", "ready", "promote", "smoke"]);
+it("sends no promotion request when a ready candidate fails the sign-in check", async () => {
+  const release = releaseFixture();
+  release.controls.appResponse = (_, path) =>
+    path === "/sign-in" ? new Response("Unexpected sign-in page") : undefined;
+  await expect(release.run()).rejects.toThrow("candidate verification failed");
+  expect(release.calls).toEqual(candidateChecks.slice(0, 5));
+  expect(release.assignment()).toBe("dpl_Previous");
+});
+
+it.each([false, true])(
+  "waits for the first promotion and assignment, with a lost POST response: %s",
+  async (lost) => {
+    const release = releaseFixture(null);
+    release.controls.promote = () => {
+      release.setJob(pendingPromotion);
+      if (lost) throw new Error("Connection reset after provider accepted the request");
+    };
+    let pauses = 0;
+    release.controls.pause = async () => {
+      pauses++;
+      expect(release.calls).toEqual([...candidateChecks, "promote"]);
+      if (pauses === 9) release.setJob({ ...pendingPromotion, jobStatus: "succeeded" });
+      if (pauses === 10) release.assign("dpl_New");
+    };
+    await release.run();
+    expect(pauses).toBe(10);
+    expect(release.calls).toEqual([...candidateChecks, "promote", ...publicChecks]);
+  },
+);
+
+it.each(["dpl_New", "dpl_Other"])(
+  "requires owner action for an unconfirmed promotion when the provider reports %s",
+  async (id) => {
+    const release = releaseFixture(null);
+    release.controls.promote = () => {
+      release.setJob({
+        ...pendingPromotion,
+        toDeploymentId: id,
+        jobStatus: id === "dpl_New" ? "pending" : "succeeded",
+      });
+      throw new Error("Lost POST response");
+    };
+    await expect(release.run()).rejects.toThrow("Owner action required");
+    expect(release.calls).toEqual([...candidateChecks, "promote"]);
+    expect(release.assignment()).toBeNull();
+  },
+);
+
+it("verifies the previous assignment after the candidate's promotion fails", async () => {
+  const release = releaseFixture(null);
+  release.controls.promote = () => {
+    release.setJob({ ...pendingPromotion, jobStatus: "failed" });
+  };
+  await expect(release.run()).rejects.toThrow("previous assignment was verified");
+  expect(release.calls).toEqual([...candidateChecks, "promote"]);
+  expect(release.assignment()).toBeNull();
+});
+
+it("leaves a concurrent first assignment in place when staging completes", async () => {
+  const release = releaseFixture(null);
+  release.controls.stage = () => release.assign("dpl_Other");
+  await expect(release.run()).rejects.toThrow("Owner action required");
+  expect(release.calls).toEqual(["stage"]);
+  expect(release.assignment()).toBe("dpl_Other");
+});
+
+it("checks the stable assignment again after the protected smoke checks", async () => {
+  const release = releaseFixture(null);
+  release.controls.appResponse = (_, path) => {
+    if (path === "/api/v1/workspaces") release.assign("dpl_Other");
+    return undefined;
+  };
+  await expect(release.run()).rejects.toThrow("Owner action required");
+  expect(release.calls).toEqual(candidateChecks);
+  expect(release.assignment()).toBe("dpl_Other");
+});
+
+it.each(["dpl_Other", "unverified"])(
+  "makes no recovery request if the public check sees assignment %s",
+  async (assignment) => {
+    const release = releaseFixture();
+    release.controls.appResponse = (origin, path) => {
+      if (origin === stable && path === "/sign-in") {
+        release.assign(assignment);
+        return new Response("Unexpected sign-in page");
+      }
+    };
+    await expect(release.run()).rejects.toThrow("Owner action required");
+    expect(release.calls).toEqual([...candidateChecks, "promote", ...publicChecks.slice(0, 3)]);
+    expect(release.assignment()).toBe(assignment);
+  },
+);
+
+it("does not recover over a new provider assignment request while the candidate still serves", async () => {
+  const release = releaseFixture();
+  release.controls.appResponse = (origin, path) => {
+    if (origin === stable && path === "/sign-in") {
+      release.setJob({ ...pendingPromotion, toDeploymentId: "dpl_Other", requestedAt: 2 });
+      return new Response("Unexpected sign-in page");
+    }
+  };
+  await expect(release.run()).rejects.toThrow("Owner action required");
+  expect(release.calls).toEqual([...candidateChecks, "promote", ...publicChecks.slice(0, 3)]);
   expect(release.assignment()).toBe("dpl_New");
 });
 
 it.each(["dpl_Previous", null])(
-  "restores the original assignment %s when stable checks fail",
+  "restores the original assignment %s when stable checks fail and the candidate owns the domain",
   async (initial) => {
-    const release = releaseFixture("owner@example.com", initial);
-    release.commands.smoke.mockImplementationOnce(async () => {
-      release.calls.push("smoke");
-      throw new Error("synthetic smoke failure");
-    });
+    const release = releaseFixture(initial);
+    release.controls.appResponse = (origin, path) => {
+      if (origin === stable && path === "/sign-in") return new Response("Unexpected sign-in page");
+    };
     await expect(release.run()).rejects.toThrow("previous assignment was verified");
-    expect(release.calls).toEqual(["stage", "challenge", "ready", "promote", "smoke", "restore"]);
+    expect(release.calls).toEqual([
+      ...candidateChecks,
+      "promote",
+      ...publicChecks.slice(0, 3),
+      "restore",
+    ]);
     expect(release.assignment()).toBe(initial);
   },
 );

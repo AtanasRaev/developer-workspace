@@ -37,8 +37,10 @@ export async function checkProductionConfig(
       redirect: "error",
       signal: AbortSignal.timeout(30_000),
     });
-    if (!response.ok)
+    if (response.status !== 200 || response.headers.has("content-range")) {
+      await response.body?.cancel();
       return "Could not check the Vercel production variables. Check the project and token.";
+    }
     const variables = completeSettings(await response.json()).map((value) => {
       if (
         typeof value !== "object" ||
@@ -109,6 +111,7 @@ export async function checkProductionConfig(
   ) {
     return "Use a separate Vercel project and origin for production.";
   }
+  if (env.GITHUB_ACTIONS !== "true") return;
   for (const value of [
     origin.host,
     db.hostname,
