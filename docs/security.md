@@ -255,25 +255,25 @@ The line has the fixed message, two stack frames of the compiled framework code 
 
 ## Content Security Policy (Implemented, v0.8)
 
-- Next.js sets a restrictive `Content-Security-Policy` on its response paths. This policy denies resource loads, forms and framing. It applies to API responses, downloads, static files and redirects.
-- The proxy replaces that policy for rendered pages. It puts a new random nonce in the request and response policies. Next.js uses the request policy to add the nonce to its scripts and styles. The root layout calls `connection()` to render each page on request.
+- Next.js sets a restrictive `Content-Security-Policy` by default. This policy denies resource loads, forms and framing. It applies to API responses and proxy redirects. An unmatched API path returns a JSON 404.
+- The proxy replaces that policy for paths outside the API because a missing page or asset can return an HTML 404. It puts a new random nonce in the request and response policies. Next.js uses the request policy to add the nonce to its scripts and styles. The root layout calls `connection()` to render each page on request.
 - The production policy blocks inline scripts that have no matching nonce. Scripts and fonts can load from the application origin. Development permits `unsafe-eval` for React and inline styles for development tools.
 - Requests with prefetch headers also get the policy and the optimistic session check. Client headers cannot supply the nonce or disable the policy.
 - The proxy adds the policy to trailing-slash redirects. Next.js normalizes repeated slashes before it calls the proxy. Those early redirects and host-generated errors are outside the application header rules.
 
 ## Security headers (Implemented, v0.8)
 
-| Header                       | Value                                         |
-| ---------------------------- | --------------------------------------------- |
-| `Content-Security-Policy`    | Enforced policy with `frame-ancestors 'none'` |
-| `Strict-Transport-Security`  | `max-age=31536000` in production mode         |
-| `Referrer-Policy`            | `strict-origin-when-cross-origin`             |
-| `Permissions-Policy`         | `camera=(), microphone=(), geolocation=()`    |
-| `X-Content-Type-Options`     | `nosniff`                                     |
-| `Cross-Origin-Opener-Policy` | `same-origin`                                 |
-| `X-Frame-Options`            | `DENY`                                        |
+| Header                       | Value                                                 |
+| ---------------------------- | ----------------------------------------------------- |
+| `Content-Security-Policy`    | Enforced policy with `frame-ancestors 'none'`         |
+| `Strict-Transport-Security`  | `max-age=31536000` on public HTTPS in production mode |
+| `Referrer-Policy`            | `strict-origin-when-cross-origin`                     |
+| `Permissions-Policy`         | `camera=(), microphone=(), geolocation=()`            |
+| `X-Content-Type-Options`     | `nosniff`                                             |
+| `Cross-Origin-Opener-Policy` | `same-origin`                                         |
+| `X-Frame-Options`            | `DENY`                                                |
 
-The separate GitHub receiver uses the restrictive policy and the same browser security headers. Browser tests check these headers on pages, API responses and the invoice print view. The browser fixture checks for CSP violations during the test.
+The separate GitHub receiver uses the restrictive policy and the same browser security headers. On Vercel, the web app uses the scheme from the Vercel forwarding header and the receiver uses the Vercel request URL. For self-hosting, the configured proxy supplies the public scheme. Browser tests check these headers on pages, API responses and the invoice print view. The browser fixture checks for CSP violations during the test.
 
 ## Request limits and error bodies (Implemented, v0.8)
 

@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { getRedirectUrl, unstable_doesMiddlewareMatch } from "next/experimental/testing/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { config, isAppPath, proxy } from "@/proxy";
 
 const BASE = "http://localhost:3000";
@@ -105,12 +105,16 @@ describe("proxy: matcher", () => {
   it.each([
     "/api",
     "/api/v1/me",
-    "/api/auth/get-session",
     "/_next/static/chunks/app.js",
     "/_next/image?url=x",
     "/favicon.ico",
-  ])("does not run for %s", (url) => {
-    expect(unstable_doesMiddlewareMatch({ config, url })).toBe(false);
+  ])("runs for %s", (url) => {
+    expect(unstable_doesMiddlewareMatch({ config, url })).toBe(true);
+  });
+
+  it("leaves auth handlers to the forwarding header rewrite", () => {
+    expect(unstable_doesMiddlewareMatch({ config, url: "/api/auth/get-session" })).toBe(false);
+    expect(unstable_doesMiddlewareMatch({ config, url: "/api/auth/get-session/" })).toBe(true);
   });
 
   it.each(["/app", "/sign-in"])(
@@ -142,4 +146,32 @@ it("redirects a trailing slash before route handling and keeps the query", () =>
   expect(response.status).toBe(308);
   expect(getRedirectUrl(response)).toBe(`${BASE}/api/v1/health?format=json`);
   expect(response.headers.get("content-security-policy")).toContain("default-src 'none'");
+});
+
+describe("proxy: HSTS", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each([
+    { vercel: "1", hops: "0", scheme: "https", enabled: true },
+    { vercel: "1", hops: "0", scheme: "http", enabled: false },
+    { vercel: "0", hops: "1", scheme: "https", enabled: true },
+    { vercel: "0", hops: "1", scheme: "http", enabled: false },
+    { vercel: "0", hops: "1", scheme: "https, http", enabled: false },
+    { vercel: "0", hops: "0", scheme: "https", enabled: false },
+  ])(
+    "uses the trusted public scheme ($vercel, $hops, $scheme)",
+    ({ vercel, hops, scheme, enabled }) => {
+      vi.stubEnv("NODE_ENV", "production");
+      vi.stubEnv("VERCEL", vercel);
+      vi.stubEnv("TRUSTED_PROXY_HOPS", hops);
+      for (const path of ["/", "/api/v1/health", "/app", "/api/unknown/"]) {
+        const response = proxy(
+          new NextRequest(`${BASE}${path}`, { headers: { "x-forwarded-proto": scheme } }),
+        );
+        expect(response.headers.get("strict-transport-security")).toBe(
+          enabled ? "max-age=31536000" : null,
+        );
+      }
+    },
+  );
 });

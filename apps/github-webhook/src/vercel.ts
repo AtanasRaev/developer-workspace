@@ -55,10 +55,10 @@ async function readBody(body: ReadableStream<Uint8Array> | null, timeoutMs: numb
   }
 }
 
-function respond(outcome: Diagnostic) {
+function respond(outcome: Diagnostic, publicHttps: boolean) {
   return Response.json(webhookResponse(outcome), {
     status: webhookStatuses[outcome],
-    headers: webhookHeaders(outcome, process.env.VERCEL_ENV === "production"),
+    headers: webhookHeaders(outcome, publicHttps),
   });
 }
 
@@ -69,8 +69,11 @@ export function createVercelWebhookHandler(
   return async (request: Request): Promise<Response> => {
     const deadline = performance.now() + requestTimeoutMs;
     const url = new URL(request.url);
-    if (url.pathname !== path || url.href.includes("?")) return respond("unknown_path");
-    if (request.method !== "POST") return respond("invalid_method");
+    // Vercel supplies the public URL on the Fetch Request.
+    const publicHttps = process.env.VERCEL_ENV === "production" && url.protocol === "https:";
+    const send = (outcome: Diagnostic) => respond(outcome, publicHttps);
+    if (url.pathname !== path || url.href.includes("?")) return send("unknown_path");
+    if (request.method !== "POST") return send("invalid_method");
     try {
       const { secret, ingest } = configuration();
       const outcome = await verifyWebhook(
@@ -80,10 +83,10 @@ export function createVercelWebhookHandler(
         () => readBody(request.body, bodyTimeoutMs),
         deadline,
       );
-      return respond(outcome);
+      return send(outcome);
     } catch {
       // Only a fixed response leaves the receiver, including for configuration and database errors.
-      return respond("temporarily_unavailable");
+      return send("temporarily_unavailable");
     }
   };
 }

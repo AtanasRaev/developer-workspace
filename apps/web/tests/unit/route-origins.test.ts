@@ -10,6 +10,164 @@ const inventory = readFileSync(join(app, "../../../../docs/threat-model.md"), "u
 const methods = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const isWrite = (method: string) => methods.has(method);
 
+const fallbackModule = "@/lib/api/fallback";
+const fallbackFactories = new Set([
+  "getOnlyRouteHandlers",
+  "getRouteFallbackHandlers",
+  "getExplicitRouteFallbackHandlers",
+]);
+
+// Accept only a direct call to a named import. A wrapper or alias needs an inventory review.
+function importedCall(
+  source: ts.SourceFile,
+  expression: ts.Expression | undefined,
+  module: string,
+  names: ReadonlySet<string>,
+): ts.CallExpression | undefined {
+  if (
+    !expression ||
+    !ts.isCallExpression(expression) ||
+    !ts.isIdentifier(expression.expression) ||
+    !names.has(expression.expression.text)
+  ) {
+    return;
+  }
+  const callee = expression.expression.text;
+  const imported = source.statements.some((statement) => {
+    if (
+      !ts.isImportDeclaration(statement) ||
+      !ts.isStringLiteral(statement.moduleSpecifier) ||
+      statement.moduleSpecifier.text !== module
+    ) {
+      return false;
+    }
+    const bindings = statement.importClause?.namedBindings;
+    return (
+      bindings &&
+      ts.isNamedImports(bindings) &&
+      bindings.elements.some(({ name, propertyName }) => name.text === callee && !propertyName)
+    );
+  });
+  return imported ? expression : undefined;
+}
+
+function originControl(config: ts.Expression | undefined, key: string): string {
+  const unsupported = () => new Error(`Unsupported handler configuration for ${key}`);
+  if (!config || !ts.isObjectLiteralExpression(config)) throw unsupported();
+  const properties = new Map<string, ts.ObjectLiteralElementLike>();
+  for (const property of config.properties) {
+    if (
+      !(
+        ts.isPropertyAssignment(property) ||
+        ts.isShorthandPropertyAssignment(property) ||
+        ts.isMethodDeclaration(property)
+      ) ||
+      !(ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) ||
+      property.name.text === "__proto__" ||
+      properties.has(property.name.text)
+    ) {
+      throw unsupported();
+    }
+    properties.set(property.name.text, property);
+  }
+  const exempt = properties.get("originExempt");
+  if (exempt) {
+    if (!ts.isPropertyAssignment(exempt) || exempt.initializer.kind !== ts.SyntaxKind.TrueKeyword)
+      throw unsupported();
+    return "Exempt";
+  }
+  const bearer = properties.get("authenticateBearer");
+  if (bearer) {
+    const auth = properties.get("auth");
+    if (
+      !ts.isPropertyAssignment(bearer) ||
+      !ts.isIdentifier(bearer.initializer) ||
+      !auth ||
+      !ts.isPropertyAssignment(auth) ||
+      auth.initializer.kind !== ts.SyntaxKind.TrueKeyword
+    )
+      throw unsupported();
+    return "Exact Origin or bearer exemption";
+  }
+  return "Exact Origin";
+}
+
+function readRouteWrites(source: ts.SourceFile, route: string): Map<string, string> {
+  const writes = new Map<string, string>();
+  const unsupported = () => new Error(`Unsupported route export in ${route}`);
+  for (const node of source.statements) {
+    if (ts.isExportDeclaration(node) || ts.isExportAssignment(node)) throw unsupported();
+    if (
+      !ts.canHaveModifiers(node) ||
+      !ts.getModifiers(node)?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword)
+    ) {
+      continue;
+    }
+    if (ts.isFunctionDeclaration(node) && node.name) {
+      if (!isWrite(node.name.text)) continue;
+      if (`${node.name.text} ${route}` !== "POST /api/auth/[...all]") throw unsupported();
+      for (const [path, allowed] of Object.entries(ENABLED_AUTH_ROUTES)) {
+        for (const method of allowed.filter(isWrite)) {
+          writes.set(
+            `${method} /api/auth${path}`,
+            path === "/verify-email" ? "Better Auth and Exact Origin" : "Better Auth",
+          );
+        }
+      }
+      continue;
+    }
+    if (!ts.isVariableStatement(node) || (node.declarationList.flags & ts.NodeFlags.Const) === 0)
+      throw unsupported();
+    for (const { name, initializer } of node.declarationList.declarations) {
+      if (!ts.isIdentifier(name)) {
+        if (
+          !ts.isObjectBindingPattern(name) ||
+          !name.elements.every(
+            (element) =>
+              ts.isIdentifier(element.name) &&
+              !element.propertyName &&
+              !element.initializer &&
+              !element.dotDotDotToken,
+          ) ||
+          !importedCall(source, initializer, fallbackModule, fallbackFactories)
+        ) {
+          throw unsupported();
+        }
+        continue;
+      }
+      if (!isWrite(name.text)) continue;
+      if (
+        ["/api/[[...path]]", "/api/v1/[[...path]]"].includes(route) &&
+        initializer &&
+        ts.isIdentifier(initializer) &&
+        source.statements.some(
+          (statement) =>
+            ts.isVariableStatement(statement) &&
+            (statement.declarationList.flags & ts.NodeFlags.Const) !== 0 &&
+            statement.declarationList.declarations.some(
+              (declaration) =>
+                ts.isIdentifier(declaration.name) &&
+                declaration.name.text === initializer.text &&
+                importedCall(
+                  source,
+                  declaration.initializer,
+                  fallbackModule,
+                  new Set(["notFoundHandler"]),
+                ),
+            ),
+        )
+      ) {
+        continue;
+      }
+      const key = `${name.text} ${route}`;
+      const call = importedCall(source, initializer, "@/lib/api/handler", new Set(["apiHandler"]));
+      if (!call) throw unsupported();
+      writes.set(key, originControl(call.arguments[0], key));
+    }
+  }
+  return writes;
+}
+
 function discoverWrites(): Map<string, string> {
   const writes = new Map<string, string>();
   for (const entry of readdirSync(app, { recursive: true, withFileTypes: true })) {
@@ -22,64 +180,53 @@ function discoverWrites(): Map<string, string> {
       ts.ScriptTarget.Latest,
       true,
     );
-    for (const node of source.statements) {
-      if (ts.isExportDeclaration(node)) {
-        expect(
-          node.exportClause &&
-            ts.isNamedExports(node.exportClause) &&
-            node.exportClause.elements.every(({ name }) => !isWrite(name.text)),
-          `Review the re-exported methods in ${route}.`,
-        ).toBe(true);
-      }
-      if (!ts.canHaveModifiers(node)) continue;
-      if (!ts.getModifiers(node)?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword))
-        continue;
-      if (ts.isFunctionDeclaration(node) && node.name && isWrite(node.name.text)) {
-        expect(`${node.name.text} ${route}`).toBe("POST /api/auth/[...all]");
-        for (const [path, allowed] of Object.entries(ENABLED_AUTH_ROUTES)) {
-          for (const method of allowed.filter(isWrite)) {
-            writes.set(`${method} /api/auth${path}`, "Better Auth");
-          }
-        }
-      }
-      if (!ts.isVariableStatement(node)) continue;
-      for (const { name, initializer } of node.declarationList.declarations) {
-        const call = initializer && ts.isCallExpression(initializer) ? initializer : undefined;
-        if (ts.isObjectBindingPattern(name)) {
-          if (name.elements.some(({ name }) => ts.isIdentifier(name) && isWrite(name.text))) {
-            expect(call?.expression.getText(), route).toMatch(
-              /^(?:getOnlyRouteHandlers|getRouteFallbackHandlers|getExplicitRouteFallbackHandlers)$/,
-            );
-          }
-          continue;
-        }
-        if (!ts.isIdentifier(name) || !isWrite(name.text)) continue;
-        if (route === "/api/v1/[[...path]]") {
-          expect(initializer?.getText()).toBe("handler");
-          continue;
-        }
-        const key = `${name.text} ${route}`;
-        expect(call?.expression.getText(), key).toBe("apiHandler");
-        const config = call!.arguments[0];
-        expect(config && ts.isObjectLiteralExpression(config), key).toBe(true);
-        const properties = (config as ts.ObjectLiteralExpression).properties;
-        const exempt = properties.some(
-          (property) =>
-            ts.isPropertyAssignment(property) && property.name.getText() === "originExempt",
-        );
-        const bearer = properties.some(
-          (property) =>
-            ts.isPropertyAssignment(property) && property.name.getText() === "authenticateBearer",
-        );
-        writes.set(
-          key,
-          exempt ? "Exempt" : bearer ? "Exact Origin or bearer exemption" : "Exact Origin",
-        );
-      }
-    }
+    for (const [key, control] of readRouteWrites(source, route)) writes.set(key, control);
   }
   return writes;
 }
+
+it.each([
+  ["array binding", "export const [POST] = [write];", "Unsupported route export"],
+  [
+    "nested object binding",
+    "export const { nested: { POST } } = { nested: { POST: write } };",
+    "Unsupported route export",
+  ],
+  ["renamed export", "export { write as POST };", "Unsupported route export"],
+  [
+    "mutable handler",
+    "export let POST = apiHandler({}); POST = write;",
+    "Unsupported route export",
+  ],
+  [
+    "prototype assignment",
+    "export const POST = apiHandler({ __proto__: config });",
+    "Unsupported handler configuration",
+  ],
+  ["spread", "export const POST = apiHandler({ ...config });", "Unsupported handler configuration"],
+  [
+    "bearer setup without authentication",
+    "export const POST = apiHandler({ auth: false, authenticateBearer: write });",
+    "Unsupported handler configuration",
+  ],
+  [
+    "shorthand",
+    "export const POST = apiHandler({ originExempt });",
+    "Unsupported handler configuration",
+  ],
+])("rejects an unsupported %s in a route", (_form, code, error) => {
+  const source = ts.createSourceFile(
+    "route.ts",
+    `import { apiHandler } from "@/lib/api/handler";
+     const originExempt = true;
+     const config = { originExempt };
+     const write = apiHandler(config);
+     ${code}`,
+    ts.ScriptTarget.Latest,
+    true,
+  );
+  expect(() => readRouteWrites(source, "/api/v1/fixture")).toThrow(error);
+});
 
 it("lists every write handler with its origin control or documented exemption", () => {
   const documented = new Map(

@@ -83,7 +83,7 @@ export function getExplicitRouteFallbackHandlers(route: string, allow: string) {
 }
 
 /**
- * Handler for each method of an unknown `/api/v1` path. It returns 404 NOT_FOUND. It does not
+ * Handler for each method of an unknown `/api` path. It returns 404 NOT_FOUND. It does not
  * check the session or use the database.
  */
 export function notFoundHandler(route: string): FallbackHandler {

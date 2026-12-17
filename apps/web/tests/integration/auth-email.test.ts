@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import * as passwordCrypto from "better-auth/crypto";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -90,6 +90,22 @@ async function tokenFor(kind: "verify" | "reset") {
   expect(link.search).toBe("");
   return new URLSearchParams(link.hash.slice(1)).get("token")!;
 }
+
+it("requires the exact Origin to activate an account without cookies or Fetch Metadata", async () => {
+  const body = {
+    token: randomBytes(32).toString("base64url"),
+    newPassword,
+    name: "Owner",
+  };
+  for (const origin of [undefined, "https://other.example.invalid"]) {
+    const response = await authRequest("/verify-email", { origin, body });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ code: "INVALID_ORIGIN" });
+  }
+  const response = await authRequest("/verify-email", { origin: BASE_URL, body });
+  expect(response.status).toBe(400);
+  expect(await response.json()).toMatchObject({ code: "INVALID_TOKEN" });
+});
 
 async function issueCredentials(user: TestUser) {
   const principal = await requireAuth(cookieHeaders(user.cookie));

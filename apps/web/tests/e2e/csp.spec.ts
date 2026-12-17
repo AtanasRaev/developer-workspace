@@ -1,11 +1,31 @@
 import { expect, expectPageCsp, expectSecurityHeaders, test } from "./support/fixtures";
 
 // /app is checked signed in by auth-flow.spec.ts. The fixture fails a test on each violation.
-for (const path of ["/", "/sign-in", "/sign-up", "/not-a-page"]) {
+for (const [path, status] of [
+  ["/", 200],
+  ["/sign-in", 200],
+  ["/sign-up", 200],
+  ["/not-a-page", 404],
+  ["/favicon.ico", 404],
+  ["/_next/static/missing.js", 404],
+] as const) {
   test(`${path} has the Content Security Policy and no violations`, async ({ page }) => {
     const response = await page.goto(path);
-    expect(response?.status()).toBe(path === "/not-a-page" ? 404 : 200);
+    expect(response?.status()).toBe(status);
     await expectPageCsp(page, response);
+    await page.waitForLoadState("networkidle");
+  });
+}
+
+for (const path of ["/api", "/api/unknown", "/api/v1/unknown"]) {
+  test(`${path} returns a JSON 404 with no CSP violations`, async ({ page }) => {
+    const response = await page.goto(path);
+    expect(response?.status()).toBe(404);
+    const headers = response!.headers();
+    expectSecurityHeaders(headers);
+    expect(headers["content-type"]).toContain("application/json");
+    expect(headers["content-security-policy"]).toContain("default-src 'none'");
+    expect(await response!.json()).toMatchObject({ error: { code: "NOT_FOUND" } });
     await page.waitForLoadState("networkidle");
   });
 }

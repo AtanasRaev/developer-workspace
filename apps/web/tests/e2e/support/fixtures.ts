@@ -42,7 +42,7 @@ export const test = base.extend<{ cspViolations: string[] }>({
 export function expectSecurityHeaders(headers: Record<string, string>): void {
   expect(headers["content-security-policy"]).toContain("frame-ancestors 'none'");
   expect(headers["content-security-policy"]).not.toMatch(/script-src[^;]*'unsafe-inline'/);
-  expect(headers["strict-transport-security"]).toBe("max-age=31536000");
+  expect(headers["strict-transport-security"]).toBeUndefined();
   expect(headers["referrer-policy"]).toBe("strict-origin-when-cross-origin");
   expect(headers["permissions-policy"]).toBe("camera=(), microphone=(), geolocation=()");
   expect(headers["x-content-type-options"]).toBe("nosniff");

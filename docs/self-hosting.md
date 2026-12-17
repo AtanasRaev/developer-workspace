@@ -84,6 +84,8 @@ Use the public HTTPS origin in your browser. The app uses this origin for authen
 
 This Caddyfile uses Caddy's automatic HTTPS. For a single public proxy, use the default Caddy forwarding rules. Caddy sets `X-Forwarded-For` from the client connection and ignores the value from the client. [Caddy reverse proxy headers](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#defaults)
 
+The web app uses `X-Forwarded-Proto` to send HSTS for HTTPS. If you use a different proxy, make sure that it replaces this header with the public request scheme.
+
 ```caddyfile
 app.example.com {
     reverse_proxy 127.0.0.1:3000 {

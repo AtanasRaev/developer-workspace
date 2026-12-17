@@ -15,13 +15,29 @@ const rules = [
   ["openai-key", /\bsk-(?:[A-Za-z0-9]+-)*[A-Za-z0-9_-]{32,}\b/g],
   ["slack-token", /\bxox[baprs]-[A-Za-z0-9-]{15,}\b/g],
   [
+    "timer-token",
+    /\bdwst_[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}_[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g,
+  ],
+  [
+    "task-read-token",
+    /\bdwsq_[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}_[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g,
+  ],
+  [
+    "herdr-credential",
+    /\bherdr1\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g,
+  ],
+  [
     "unquoted-env-secret",
-    /^\s*(?:export[ \t]+)?[A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|API_KEY)[A-Z0-9_]*=([A-Za-z0-9_+/=-]{20,})(?:[ \t]+#.*)?[ \t]*$/g,
+    /^\s*(?:export[ \t]+)?[A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|API_?KEY)[A-Z0-9_]*=([A-Za-z0-9_+/=-]{20,})(?:[ \t]+#.*)?[ \t]*$/g,
   ],
   ["database-password", /\b(?:postgres(?:ql)?|mysql|redis(?:s)?):\/\/[^\s:/@]+:[^\s/@]+@/g],
   [
     "assigned-secret",
-    /\b(?:[A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|API_KEY)[A-Z0-9_]*)\s*[:=]\s*["']([A-Za-z0-9_+/=-]{20,})["']/g,
+    /\b[A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|API_?KEY)[A-Z0-9_]*["']?\s*[:=]\s*["']([A-Za-z0-9_+/=-]{20,})["']/gi,
+  ],
+  [
+    "unquoted-yaml-secret",
+    /(?:^|[{,])\s*(?:-\s+)?["']?[A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|API_?KEY)[A-Z0-9_]*["']?:[ \t]+([A-Za-z0-9_+/=-]{20,})(?=[ \t]*(?:$|[#,}]))/gi,
   ],
 ];
 

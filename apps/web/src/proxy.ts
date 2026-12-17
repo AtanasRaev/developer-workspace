@@ -1,6 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { getAuthEnv } from "@/lib/env/server";
 import { buildCsp, createNonce, RESTRICTIVE_CSP } from "@/lib/security/csp";
+import { applyHsts } from "@/lib/security/hsts";
 import { sessionCookieName } from "@/lib/security/session-cookie";
 
 /**
@@ -12,6 +13,7 @@ import { sessionCookieName } from "@/lib/security/session-cookie";
  *    cookie would then cause a redirect loop.
  * 2. A Content Security Policy with a new nonce on each HTML page response.
  * 3. Trailing-slash redirects with the security headers.
+ * 4. HSTS when the trusted proxy reports a public HTTPS connection.
  *
  * Read the public origin from the environment. Keep database and auth initialization out of the proxy.
  */
@@ -23,6 +25,12 @@ export function isAppPath(pathname: string): boolean {
 }
 
 export function proxy(request: NextRequest): NextResponse {
+  const response = routeRequest(request);
+  applyHsts(request.headers, response.headers);
+  return response;
+}
+
+function routeRequest(request: NextRequest): NextResponse {
   const { pathname } = request.nextUrl;
   if (pathname !== "/" && pathname.endsWith("/")) {
     const target = new URL(request.url);
@@ -42,6 +50,11 @@ export function proxy(request: NextRequest): NextResponse {
     }
   }
 
+  if (pathname === "/api" || pathname.startsWith("/api/")) {
+    return NextResponse.next();
+  }
+
+  // A missing asset can render the same HTML 404 page as any other missing page.
   const nonce = createNonce();
   const csp = buildCsp(nonce, { dev: process.env.NODE_ENV === "development" });
 
@@ -55,18 +68,7 @@ export function proxy(request: NextRequest): NextResponse {
 }
 
 export const config = {
-  matcher: [
-    /*
-     * All paths except:
-     * - /api and /api/... (API routes; they return JSON, not HTML). A page such as /api-docs is
-     *   not excluded.
-     * - _next/static, _next/image (static files and image optimization)
-     * - favicon.ico
-     * The matcher has no header conditions. Thus a header from the client (for example
-     * `next-router-prefetch` or `purpose: prefetch`) cannot remove the CSP from a response.
-     * next/link prefetch requests also get the policy and the optimistic /app check.
-     */
-    "/:path+/",
-    "/((?!api(?:/|$)|_next/static|_next/image|favicon.ico).*)",
-  ],
+  // Skip auth handlers so the rewrite can check the original forwarding header.
+  // Trailing-slash redirects still run before routing.
+  matcher: ["/:path+/", "/((?!api/auth/).*)"],
 };

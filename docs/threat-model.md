@@ -28,17 +28,17 @@ Each route row gives the operation, authentication, browser Origin control, appl
 
 ### Authentication
 
-**Better Auth** checks the Origin or Referer for cookie requests. It uses Fetch Metadata checks for browser form CSRF. The Origin requirement has an exemption for clients that send neither a cookie nor browser Fetch Metadata. Those clients still need the applicable credential. Limits are per minute. See [Authentication rate limits](security.md#rate-limits-implemented-v003) for the private Compose mode and address limits.
+**Better Auth** checks the Origin or Referer for cookie requests. It uses Fetch Metadata checks for browser form CSRF. The Origin requirement has an exemption for clients that send neither a cookie nor browser Fetch Metadata. Those clients still need the applicable credential. Email activation also requires the exact configured Origin on every request. Limits are per minute. See [Authentication rate limits](security.md#rate-limits-implemented-v003) for the private Compose mode and address limits.
 
-| Route                                    | Authentication                                       | Origin control | Rate limit                                            | Audit status                            |
-| ---------------------------------------- | ---------------------------------------------------- | -------------- | ----------------------------------------------------- | --------------------------------------- |
-| `POST /api/auth/sign-up/email`           | Allowlisted address, activation proof before sign-in | Better Auth    | 3 per IP in proxy mode, plus activation address limit | Auth error log, registration record     |
-| `POST /api/auth/sign-in/email`           | Verified account and password                        | Better Auth    | 5 per IP in proxy mode                                | Auth error log, session record          |
-| `POST /api/auth/sign-out`                | Session cookie for revocation                        | Better Auth    | 30 per IP                                             | Auth error log                          |
-| `POST /api/auth/send-verification-email` | Address lookup with a fixed result                   | Better Auth    | 3 per IP in proxy mode and 3 per address              | Auth error log, activation token digest |
-| `POST /api/auth/verify-email`            | One-time activation token                            | Better Auth    | 30 per IP                                             | Auth error log, verified account state  |
-| `POST /api/auth/request-password-reset`  | Address lookup with a fixed result                   | Better Auth    | 3 per IP in proxy mode and 3 per address              | Auth error log, reset token digest      |
-| `POST /api/auth/reset-password`          | One-time reset token                                 | Better Auth    | 5 per IP                                              | Auth error log                          |
+| Route                                    | Authentication                                       | Origin control               | Rate limit                                            | Audit status                            |
+| ---------------------------------------- | ---------------------------------------------------- | ---------------------------- | ----------------------------------------------------- | --------------------------------------- |
+| `POST /api/auth/sign-up/email`           | Allowlisted address, activation proof before sign-in | Better Auth                  | 3 per IP in proxy mode, plus activation address limit | Auth error log, registration record     |
+| `POST /api/auth/sign-in/email`           | Verified account and password                        | Better Auth                  | 5 per IP in proxy mode                                | Auth error log, session record          |
+| `POST /api/auth/sign-out`                | Session cookie for revocation                        | Better Auth                  | 30 per IP                                             | Auth error log                          |
+| `POST /api/auth/send-verification-email` | Address lookup with a fixed result                   | Better Auth                  | 3 per IP in proxy mode and 3 per address              | Auth error log, activation token digest |
+| `POST /api/auth/verify-email`            | One-time activation token                            | Better Auth and Exact Origin | 30 per IP                                             | Auth error log, verified account state  |
+| `POST /api/auth/request-password-reset`  | Address lookup with a fixed result                   | Better Auth                  | 3 per IP in proxy mode and 3 per address              | Auth error log, reset token digest      |
+| `POST /api/auth/reset-password`          | One-time reset token                                 | Better Auth                  | 5 per IP                                              | Auth error log                          |
 
 ### Web API
 

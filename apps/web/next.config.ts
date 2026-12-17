@@ -5,7 +5,7 @@ import { validateMailEnv } from "./src/lib/env/mail";
 
 import { RESTRICTIVE_CSP } from "./src/lib/security/csp";
 
-export function securityHeaders(production: boolean) {
+export function securityHeaders() {
   return [
     { key: "Content-Security-Policy", value: RESTRICTIVE_CSP },
     { key: "X-Content-Type-Options", value: "nosniff" },
@@ -13,7 +13,6 @@ export function securityHeaders(production: boolean) {
     { key: "X-Frame-Options", value: "DENY" },
     { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
     { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
-    ...(production ? [{ key: "Strict-Transport-Security", value: "max-age=31536000" }] : []),
   ];
 }
 
@@ -48,7 +47,7 @@ export const nextConfig: NextConfig = {
     };
   },
   async headers() {
-    return [{ source: "/:path*", headers: securityHeaders(process.env.NODE_ENV === "production") }];
+    return [{ source: "/:path*", headers: securityHeaders() }];
   },
 };
 

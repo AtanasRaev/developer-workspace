@@ -21,6 +21,7 @@ for (const [name, mode, hops] of [
       env: {
         ...serverEnv(),
         NODE_ENV: "production",
+        VERCEL: mode === "vercel" ? "1" : "",
         AUTH_TRUSTED_PROXY: mode,
         TRUSTED_PROXY_HOPS: hops,
         // These requests only read sessions. The proxy servers require Resend configuration.
@@ -51,6 +52,15 @@ for (const [name, mode, hops] of [
       });
       expect(accepted.status()).toBe(200);
       expect(await countRateLimits()).toBe(1);
+      expect(accepted.headers()["strict-transport-security"]).toBeUndefined();
+
+      for (const path of [authPath, "/api/v1/health"]) {
+        const https = await request.get(origin + path, {
+          headers: { "X-Forwarded-Proto": "https", "X-Forwarded-For": "203.0.113.1" },
+        });
+        expect(https.status()).toBe(200);
+        expect(https.headers()["strict-transport-security"]).toBe("max-age=31536000");
+      }
     } finally {
       output.close();
       server.kill("SIGTERM");

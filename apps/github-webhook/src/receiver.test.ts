@@ -7,7 +7,6 @@ import {
   createWebhookServer,
   maxBodyBytes,
   webhookPath,
-  webhookHeaders,
   type IngestResult,
   type MergeDelivery,
 } from "./receiver.ts";
@@ -43,8 +42,9 @@ async function start(
   t: TestContext,
   ingest: (delivery: MergeDelivery) => Promise<IngestResult>,
   bodyTimeoutMs?: number,
+  trustProxy?: boolean,
 ) {
-  const server = createWebhookServer({ secret, ingest, bodyTimeoutMs });
+  const server = createWebhookServer({ secret, ingest, bodyTimeoutMs, trustProxy });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
   const address = server.address();
@@ -255,6 +255,27 @@ test("returns the web security headers on receiver responses", async (t) => {
   );
   assert.equal(response.headers.get("x-content-type-options"), "nosniff");
   assert.equal(response.headers.get("cross-origin-opener-policy"), "same-origin");
-  assert.equal(webhookHeaders("accepted", false)["Strict-Transport-Security"], undefined);
-  assert.equal(webhookHeaders("accepted", true)["Strict-Transport-Security"], "max-age=31536000");
+});
+
+test("sends HSTS only when the configured proxy reports HTTPS", async (t) => {
+  const saved = process.env.NODE_ENV;
+  process.env.NODE_ENV = "production";
+  t.after(() => {
+    if (saved === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = saved;
+  });
+  const ingest = async () => "accepted" as const;
+  const direct = await start(t, ingest);
+  const proxied = await start(t, ingest, undefined, true);
+  for (const [url, scheme, hsts] of [
+    [direct, "https", null],
+    [proxied, "http", null],
+    [proxied, "https, http", null],
+    [proxied, "https", "max-age=31536000"],
+  ] as const) {
+    const response = await fetch(url, { headers: { "x-forwarded-proto": scheme } });
+    assert.equal(response.status, 405);
+    assert.equal(response.headers.get("strict-transport-security"), hsts);
+    await response.body?.cancel();
+  }
 });

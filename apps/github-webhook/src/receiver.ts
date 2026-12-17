@@ -43,7 +43,7 @@ export function webhookResponse(outcome: Diagnostic) {
   return outcome === "accepted" ? { outcome, marker: "pending" } : { outcome };
 }
 
-export function webhookHeaders(outcome: Diagnostic, production: boolean): Record<string, string> {
+export function webhookHeaders(outcome: Diagnostic, publicHttps: boolean): Record<string, string> {
   return {
     "Cache-Control": "no-store",
     "Content-Type": "application/json; charset=utf-8",
@@ -54,14 +54,14 @@ export function webhookHeaders(outcome: Diagnostic, production: boolean): Record
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
     "Cross-Origin-Opener-Policy": "same-origin",
-    ...(production ? { "Strict-Transport-Security": "max-age=31536000" } : {}),
+    ...(publicHttps ? { "Strict-Transport-Security": "max-age=31536000" } : {}),
     ...(outcome === "invalid_method" ? { Allow: "POST" } : {}),
   };
 }
 
-function send(response: ServerResponse, outcome: Diagnostic) {
+function send(response: ServerResponse, outcome: Diagnostic, publicHttps: boolean) {
   response.writeHead(webhookStatuses[outcome], {
-    ...webhookHeaders(outcome, process.env.NODE_ENV === "production"),
+    ...webhookHeaders(outcome, publicHttps),
     Connection: "close",
   });
   response.end(JSON.stringify(webhookResponse(outcome)));
@@ -226,15 +226,17 @@ export function createWebhookServer({
   secret,
   ingest,
   bodyTimeoutMs = defaultBodyTimeoutMs,
+  trustProxy = false,
 }: {
   secret: Buffer;
   ingest: Ingest;
   bodyTimeoutMs?: number;
+  trustProxy?: boolean;
 }) {
-  async function handle(request: IncomingMessage, response: ServerResponse) {
+  async function handle(request: IncomingMessage, respond: (outcome: Diagnostic) => void) {
     const deadline = performance.now() + requestTimeoutMs;
-    if (request.url !== webhookPath) return send(response, "unknown_path");
-    if (request.method !== "POST") return send(response, "invalid_method");
+    if (request.url !== webhookPath) return respond("unknown_path");
+    if (request.method !== "POST") return respond("invalid_method");
     const outcome = await verifyWebhook(
       secret,
       ingest,
@@ -245,7 +247,7 @@ export function createWebhookServer({
       () => readBody(request, bodyTimeoutMs),
       deadline,
     );
-    send(response, outcome);
+    respond(outcome);
   }
 
   return createServer(
@@ -260,8 +262,15 @@ export function createWebhookServer({
       request.on("error", () => {
         // Socket failures are connection failures. They have no safe request diagnostic.
       });
-      void handle(request, response).catch(() => {
-        if (!response.headersSent && !response.destroyed) send(response, "temporarily_unavailable");
+      const scheme = request.headersDistinct["x-forwarded-proto"];
+      const publicHttps =
+        process.env.NODE_ENV === "production" &&
+        trustProxy &&
+        scheme?.length === 1 &&
+        scheme[0] === "https";
+      const respond = (outcome: Diagnostic) => send(response, outcome, publicHttps);
+      void handle(request, respond).catch(() => {
+        if (!response.headersSent && !response.destroyed) respond("temporarily_unavailable");
       });
     },
   );

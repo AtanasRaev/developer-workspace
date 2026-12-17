@@ -3,6 +3,7 @@ import { getAuth, internalServerError } from "@/lib/auth";
 import { MISSING_FORWARDED_FOR } from "@/lib/forwarded-for";
 import { getLogger, reduceLogArg } from "@/lib/logger";
 import { withRequestContext } from "@/lib/request-context";
+import { applyHsts } from "@/lib/security/hsts";
 
 // The handler is resolved per request, so the build does not need authentication variables.
 // Each request runs in a request context: the response gets `x-request-id`, and the
@@ -27,10 +28,16 @@ async function handle(request: Request, context?: AuthRouteContext): Promise<Res
   }
 }
 
+async function dispatch(request: Request, context?: AuthRouteContext): Promise<Response> {
+  const response = await withRequestContext(request, () => handle(request, context));
+  applyHsts(request.headers, response.headers);
+  return response;
+}
+
 export function GET(request: Request, context?: AuthRouteContext): Promise<Response> {
-  return withRequestContext(request, () => handle(request, context));
+  return dispatch(request, context);
 }
 
 export function POST(request: Request, context?: AuthRouteContext): Promise<Response> {
-  return withRequestContext(request, () => handle(request, context));
+  return dispatch(request, context);
 }

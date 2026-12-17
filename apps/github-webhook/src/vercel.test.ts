@@ -697,3 +697,23 @@ test("hosted configuration pins the approved direct endpoint, database, role and
     message: "invalid_receiver_database_configuration",
   });
 });
+
+test("sends HSTS on the Vercel HTTPS URL only", async (t) => {
+  const saved = process.env.VERCEL_ENV;
+  process.env.VERCEL_ENV = "production";
+  t.after(() => {
+    if (saved === undefined) delete process.env.VERCEL_ENV;
+    else process.env.VERCEL_ENV = saved;
+  });
+  const receive = handler(async () => "accepted");
+  const headers = signed(body);
+  headers.set("x-forwarded-proto", "https");
+  for (const [url, hsts] of [
+    [endpoint, "max-age=31536000"],
+    [endpoint.replace("https:", "http:"), null],
+  ] as const) {
+    const response = await receive(new Request(url, { method: "POST", headers, body }));
+    await check(response, 200, "accepted");
+    assert.equal(response.headers.get("strict-transport-security"), hsts);
+  }
+});

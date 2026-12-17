@@ -543,7 +543,7 @@ function manualLinkPaths(linkType: "RepositoryLink" | "PullRequestLink") {
 }
 
 /** Builds the OpenAPI 3.1 document of `/api/v1` from the shared contracts. */
-export function buildOpenApiDocument() {
+export function buildOpenApiDocument(sessionCookieName: string) {
   return {
     openapi: "3.1.0",
     info: {
@@ -1908,9 +1908,8 @@ export function buildOpenApiDocument() {
         [SESSION_COOKIE_SCHEME]: {
           type: "apiKey",
           in: "cookie",
-          name: "better-auth.session_token",
-          description:
-            "The Better Auth session cookie from `/api/auth/sign-in/email`. When `BETTER_AUTH_URL` uses HTTPS, the cookie name has the `__Host-` prefix.",
+          name: sessionCookieName,
+          description: "The Better Auth session cookie from `/api/auth/sign-in/email`.",
         },
       },
     },

@@ -54,6 +54,8 @@ The login roles can create objects in their own temporary schemas when the datab
 7. Run `enable --test` with the same operator and runtime configuration. This command checks the disabled state and grants only ingest execution to the receiver. Run `check --test` again to verify the enabled state. Run `disable --test` to remove receiver execution. The disable command does not need runtime credentials.
 8. Set `GITHUB_WEBHOOK_DATABASE_URL` to the receiver login URL on literal loopback. The database name must end in `_test`. Set `GITHUB_WEBHOOK_SECRET` to a synthetic high-entropy secret of 43 to 128 base64url characters. The function schema is `devws_webhook`. Run `pnpm --filter @devws/github-webhook start`. Send a synthetic signed request to `http://127.0.0.1:3097/github/webhook`. The process binds only to loopback.
 
+Set `GITHUB_WEBHOOK_TRUSTED_PROXY=1` on a production-mode local receiver only if all traffic comes from a trusted reverse proxy. Configure the proxy to replace `X-Forwarded-Proto` with the public request scheme. The receiver uses that header to send HSTS for HTTPS.
+
 Integration role tests require a disposable loopback cluster and an operator that can create roles. The tests assign synthetic passwords and use separate connections for the app and receiver. Never use a shared or hosted database for these role tests. For browser tests, `DEVWS_TEST_RUNTIME_DATABASE_URL` runs the web server as the test app login. The fixture connection still uses `TEST_DATABASE_URL`.
 
 ## Existing installation transition (Planned)
