@@ -43,12 +43,26 @@ export function webhookResponse(outcome: Diagnostic) {
   return outcome === "accepted" ? { outcome, marker: "pending" } : { outcome };
 }
 
-function send(response: ServerResponse, outcome: Diagnostic) {
-  response.writeHead(webhookStatuses[outcome], {
+export function webhookHeaders(outcome: Diagnostic, production: boolean): Record<string, string> {
+  return {
     "Cache-Control": "no-store",
     "Content-Type": "application/json; charset=utf-8",
-    Connection: "close",
+    "Content-Security-Policy":
+      "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    ...(production ? { "Strict-Transport-Security": "max-age=31536000" } : {}),
     ...(outcome === "invalid_method" ? { Allow: "POST" } : {}),
+  };
+}
+
+function send(response: ServerResponse, outcome: Diagnostic) {
+  response.writeHead(webhookStatuses[outcome], {
+    ...webhookHeaders(outcome, process.env.NODE_ENV === "production"),
+    Connection: "close",
   });
   response.end(JSON.stringify(webhookResponse(outcome)));
 }

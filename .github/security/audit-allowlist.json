@@ -1,0 +1,11 @@
+[
+  {
+    "id": "GHSA-7589-6fvf-x4pw",
+    "package": "effect",
+    "severity": "high",
+    "version": "3.20.0",
+    "path": "apps__web>prisma>@prisma/config>effect",
+    "reviewBy": "2027-01-31",
+    "reason": "Prisma CLI dependency. The CLI reads trusted migration and configuration files. The deployed request handlers do not use this dependency. Remove this entry when the lockfile resolves Effect 3.22.1 or later."
+  }
+]

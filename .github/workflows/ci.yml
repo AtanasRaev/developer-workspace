@@ -9,11 +9,9 @@ on:
 permissions:
   contents: read
 
-# Other branches and pull requests: one group for each ref. A new run cancels the old run.
-# main: one group for each commit. GitHub keeps only one waiting run in a group and cancels an
-# older waiting run, so a shared group for main would cancel CI runs of pushes to main. With one
-# group for each commit, no CI run on main is cancelled, and each push to main gets its own CI
-# result (the deploy workflow then selects the tip of main).
+# Other branches and pull requests use one group per ref. A new run can cancel an older run.
+# On main, different commits use different groups. GitHub can replace a pending run in the
+# same group. The deploy workflow selects the tip of main.
 concurrency:
   group: ${{ github.ref == 'refs/heads/main' && format('ci-main-{0}', github.sha) || format('ci-{0}', github.ref) }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
@@ -72,8 +70,35 @@ jobs:
           echo "pnpm ${actual}"
           test "${actual}" = "${expected}"
 
+      - name: Scan the changed lines for secrets
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          sha256sum --check .github/security/secret-scanner.sha256
+          head="$(git rev-parse HEAD)"
+          if [ "${EVENT_NAME}" = "pull_request" ]; then
+            head="${PR_HEAD_SHA}"
+            base="$(git merge-base "${PR_BASE_SHA}" "${head}")"
+          elif [ "${REF}" = "refs/heads/main" ]; then
+            base="${BEFORE_SHA}"
+            if [ "${base}" = "0000000000000000000000000000000000000000" ]; then
+              base="$(git hash-object -t tree -w --stdin < /dev/null)"
+            fi
+          else
+            base="$(git merge-base HEAD origin/main)"
+          fi
+          node .github/scripts/scan-secrets.mjs "${base}" "${head}"
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Check high and critical dependency advisories
+        run: node .github/scripts/check-audit.mjs
 
       - name: Lint
         run: pnpm lint

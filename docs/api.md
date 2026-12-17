@@ -394,6 +394,7 @@ Error:
 | `NOT_FOUND`              | 404         | Unknown route or project outside the authorized workspace                                                                          |
 | `METHOD_NOT_ALLOWED`     | 405         | The route does not support the method                                                                                              |
 | `CONFLICT`               | 409         | Reused creation key, stale revision, or edit to an archived project                                                                |
+| `PAYLOAD_TOO_LARGE`      | 413         | The request body exceeds the byte limit.                                                                                           |
 | `RATE_LIMITED`           | 429         | Request quota exceeded. See [Data export](#data-export-implemented-v08) and [Herdr limits](security.md#client-ip-implemented-v08). |
 | `INTERNAL_ERROR`         | 500         | Unknown error                                                                                                                      |
 | `SERVICE_UNAVAILABLE`    | 503         | Readiness check failed                                                                                                             |
@@ -407,7 +408,7 @@ The handler does these steps in this order:
 1. It makes the request context with the request ID.
 2. On routes with authentication, it checks the session (`401`).
 3. It validates the path parameters and the query (`400`).
-4. On write routes, it checks the origin (`403`) and validates the body (`400`).
+4. On write routes, it checks the origin (`403`) and validates the body (`400` or `413`).
 5. It runs the route function. The route function checks the workspace access (`404`, `403`).
 
 Thus a caller without a session gets `401` also when the parameters are not valid. A caller without a session cannot find out which inputs are valid.
@@ -487,7 +488,7 @@ Each response from the `/api/v1` handler has `Cache-Control: no-store`. The `/ap
 
 `GET /api/v1/openapi.json` returns an OpenAPI 3.1 document. `buildOpenApiDocument()` in `@devws/contracts` makes it from the same Zod schemas that the handler uses. It uses the native Zod 4 function `z.toJSONSchema` (target `draft-2020-12`). The paths map is written in `packages/contracts/src/openapi.ts`. The project has no other OpenAPI dependency.
 
-- The security scheme `sessionCookie` is the Better Auth session cookie `better-auth.session_token` (with the `__Secure-` prefix when `BETTER_AUTH_URL` uses HTTPS). The user, workspace, project, and rate routes use it.
+- The security scheme `sessionCookie` is the Better Auth session cookie `better-auth.session_token` (with the `__Host-` prefix when `BETTER_AUTH_URL` uses HTTPS). The user, workspace, project, and rate routes use it.
 - Each response has the header `x-request-id`. Each operation has a `500` response.
 - The response schemas do not forbid unknown keys (no `additionalProperties: false`). A later version can add fields to a response. A client must ignore fields that it does not know.
 
@@ -516,7 +517,7 @@ Each route exports handlers for `OPTIONS` and for unsupported methods. The handl
 - The `Allow` header contains `GET, HEAD, OPTIONS` and the write method if the route supports one.
 - Each route needs an explicit `OPTIONS` handler. The automatic `OPTIONS` answer of Next.js lists each exported method in `Allow`, also `POST`, `PUT`, `PATCH` and `DELETE`.
 
-Next.js still answers a path with a slash at the end (for example `/api/v1/me/` or `/api/v1/`) itself, before a route runs. The answer is `308 Permanent Redirect` to the path without the slash. It has no `x-request-id`. The client then sends the request to the path without the slash.
+The proxy returns `308 Permanent Redirect` for a path with a slash at the end (for example `/api/v1/me/`). It sends the security headers and a destination without the slash. The response has no `x-request-id`.
 
 Next.js also answers a method that is not a standard HTTP method (for example `PROPFIND`) itself, before a route runs. The answer is `400 Bad Request` with an empty body. It has no error envelope and no `x-request-id`. This is also true for `/api/auth`.
 
@@ -528,7 +529,7 @@ The `/api/auth` endpoints keep the Better Auth body format: `{ "code": "...", "m
 
 The write routes check the session and path parameters first. A missing or invalid session gives `401 UNAUTHENTICATED`. The request must have an `Origin` header that equals the configured `BETTER_AUTH_URL`. A missing or different origin gives `403 FORBIDDEN`.
 
-Send UTF-8 JSON with `Content-Type: application/json`. The body limit is 4,096 bytes for project, rate, and time entry writes. The limit for task writes is 65,536 bytes. The task limit fits all valid field values when each character uses a JSON escape. Extra fields, an invalid body, a different media type, and a body above the limit give `400 VALIDATION_ERROR`. The response and logs contain no body text.
+Send UTF-8 JSON with `Content-Type: application/json`. The body limit is 4,096 bytes for project, rate, and time entry writes. The limit for task writes is 65,536 bytes. The task limit fits all valid field values when each character uses a JSON escape. Extra fields, an invalid body and a different media type give `400 VALIDATION_ERROR`. A body above the byte limit gives `413 PAYLOAD_TOO_LARGE`. The response and logs contain no body text.
 
 ## Deviations from the plan
 

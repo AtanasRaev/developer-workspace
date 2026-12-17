@@ -195,7 +195,6 @@ describe("timer requests", () => {
       JSON.stringify({ ...payload, action: "pause" }),
       JSON.stringify({ ...payload, revision: -1 }),
       JSON.stringify({ ...payload, recordedSeconds: 60 }),
-      JSON.stringify(payload).padStart(4097),
     ]) {
       await expectError(
         await timerRequest(owner, { method: "PATCH", body }),
@@ -203,6 +202,11 @@ describe("timer requests", () => {
         "VALIDATION_ERROR",
       );
     }
+    await expectError(
+      await timerRequest(owner, { method: "PATCH", body: JSON.stringify(payload).padStart(4097) }),
+      413,
+      "PAYLOAD_TOO_LARGE",
+    );
     expect(await db.projectTimer.count()).toBe(0);
     expect(await db.projectTimerRequest.count()).toBe(0);
   });

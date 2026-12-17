@@ -389,7 +389,6 @@ describe("Personal projects and hourly rates", () => {
     for (const [mediaType, body] of [
       ["text/plain", validBody],
       ["application/json", "{"],
-      ["application/json", " ".repeat(8192) + validBody],
       ["application/json", JSON.stringify({ name: " ", creationKey: randomUUID() })],
     ] as const) {
       await expectError(
@@ -404,6 +403,17 @@ describe("Personal projects and hourly rates", () => {
         "VALIDATION_ERROR",
       );
     }
+    await expectError(
+      await apiRequest(createProject, path, {
+        method: "POST",
+        params,
+        cookie: owner.cookie,
+        headers: { origin: BASE_URL, "content-type": "application/json" },
+        body: " ".repeat(8192) + validBody,
+      }),
+      413,
+      "PAYLOAD_TOO_LARGE",
+    );
     expect(await db.project.count()).toBe(0);
 
     const project = await expectProject(await create(owner), 201);

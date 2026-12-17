@@ -65,7 +65,7 @@ Next.js answers some requests before the route handler runs:
 | `OPTIONS` on an auth path                                                                                             | `204 No Content` with `Allow: GET, HEAD, OPTIONS, POST`. The handler does not run. |
 
 - The path must be exactly the same as in the table. A query string is permitted. Upper case, percent-encoded characters and other spellings give `404` from the handler.
-- Next.js sends the `308` redirect before the handler runs. The client then sends the request to the redirect path. The handler checks this request as usual. When the path is enabled, the request goes to Better Auth and the rate limiter counts it.
+- The proxy removes a trailing slash with a `308` response and applies the security headers. Next.js handles repeated slashes before the proxy. The auth handler checks the new request as usual. If the path is enabled, Better Auth counts it.
 - The `OPTIONS` response from Next.js and the `405` response for `HEAD /get-session` do not write a `RateLimit` row.
 - A request that gets `404` or `405` from this check does not go to Better Auth. Thus it does not go through the rate limiter, and it does not write a `RateLimit` row. The server does not log these requests.
 - The other endpoints of Better Auth 1.7.25 are in `DISABLED_AUTH_PATHS`. The static paths are also in the Better Auth option `disabledPaths`. This is a second check.
@@ -75,14 +75,16 @@ Next.js answers some requests before the route handler runs:
 
 ## Sessions (Implemented, v0.0.3)
 
-| Item         | Value                                                                                                                                |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
-| Storage      | Database (`Session` table). The cookie contains the session token and a signature.                                                   |
-| Expiry       | 7 days (`expiresIn`)                                                                                                                 |
-| Refresh      | Better Auth sets a new 7-day expiry when 1 day or more passed since it last set the expiry (`updateAge`). Refer to the list below.   |
-| Cookie cache | Off. Each session check reads the database, also in `requireAuth`. Thus sign-out and expiry have an effect immediately.              |
-| Cookie name  | `better-auth.session_token`                                                                                                          |
-| Cookie flags | `HttpOnly`, `SameSite=Lax`. When `BETTER_AUTH_URL` starts with `https://`, the cookie also gets `Secure` and the `__Secure-` prefix. |
+| Item         | Value                                                                                                                              |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Storage      | Database (`Session` table). The cookie contains the session token and a signature.                                                 |
+| Expiry       | 7 days (`expiresIn`)                                                                                                               |
+| Refresh      | Better Auth sets a new 7-day expiry when 1 day or more passed since it last set the expiry (`updateAge`). Refer to the list below. |
+| Cookie cache | Off. Each session check reads the database, also in `requireAuth`. Thus sign-out and expiry have an effect immediately.            |
+| Cookie name  | `__Host-better-auth.session_token` on HTTPS. `better-auth.session_token` on loopback HTTP.                                         |
+| Cookie flags | `HttpOnly`, `SameSite=Lax`, and `Path=/`, with no `Domain` attribute. HTTPS also sets `Secure`.                                    |
+
+After an HTTPS upgrade from the previous cookie name, users must sign in again.
 
 The refresh occurs only on requests that can send the new cookie (from v0.0.5):
 
@@ -251,50 +253,41 @@ The line has the fixed message, two stack frames of the compiled framework code 
 
 **Limit:** the router of Next.js can log text from a request target that is not valid, before the route handler runs. An example is `TypeError: Invalid URL` with `input: 'http://[ANYTEXT]/...'`. This can occur on all paths, not only on auth paths. The text comes from the request of the attacker. Thus it does not contain secrets of users. But an attacker can add text to the log. v0.0.4 examined this again: no change. Next.js writes this text through the console before application code runs, so the pino logger cannot filter it.
 
-## Content Security Policy (Implemented, v0.0.5)
+## Content Security Policy (Implemented, v0.8)
 
-`apps/web/src/proxy.ts` sends a Content Security Policy (CSP) on each response of the paths in the proxy matcher. These are all page paths, also the 404 page of an unknown page path. `buildCsp` in `apps/web/src/lib/security/csp.ts` makes the policy.
+- Next.js sets a restrictive `Content-Security-Policy` on its response paths. This policy denies resource loads, forms and framing. It applies to API responses, downloads, static files and redirects.
+- The proxy replaces that policy for rendered pages. It puts a new random nonce in the request and response policies. Next.js uses the request policy to add the nonce to its scripts and styles. The root layout calls `connection()` to render each page on request.
+- The production policy blocks inline scripts that have no matching nonce. Scripts and fonts can load from the application origin. Development permits `unsafe-eval` for React and inline styles for development tools.
+- Requests with prefetch headers also get the policy and the optimistic session check. Client headers cannot supply the nonce or disable the policy.
+- The proxy adds the policy to trailing-slash redirects. Next.js normalizes repeated slashes before it calls the proxy. Those early redirects and host-generated errors are outside the application header rules.
 
-- Each request gets a new nonce: 16 random bytes from the Web Crypto API, base64 encoded (`createNonce`).
-- The proxy sends the nonce to Next.js in the request headers `x-nonce` and `Content-Security-Policy`. Next.js adds the nonce to its own scripts and styles.
-- The proxy sets the same policy in the `Content-Security-Policy` response header.
+## Security headers (Implemented, v0.8)
 
-Policy in production (`<nonce>` is the nonce of the request):
+| Header                       | Value                                         |
+| ---------------------------- | --------------------------------------------- |
+| `Content-Security-Policy`    | Enforced policy with `frame-ancestors 'none'` |
+| `Strict-Transport-Security`  | `max-age=31536000` in production mode         |
+| `Referrer-Policy`            | `strict-origin-when-cross-origin`             |
+| `Permissions-Policy`         | `camera=(), microphone=(), geolocation=()`    |
+| `X-Content-Type-Options`     | `nosniff`                                     |
+| `Cross-Origin-Opener-Policy` | `same-origin`                                 |
+| `X-Frame-Options`            | `DENY`                                        |
 
-```
-default-src 'self'; script-src 'self' 'nonce-<nonce>'; style-src 'self' 'nonce-<nonce>'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests
-```
+The separate GitHub receiver uses the restrictive policy and the same browser security headers. Browser tests check these headers on pages, API responses and the invoice print view. The browser fixture checks for CSP violations during the test.
 
-| Mode                                 | Difference                                                                                                                                          |
-| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Development (`NODE_ENV=development`) | `script-src` also has `'unsafe-eval'` (React needs it). `style-src` is `'self' 'unsafe-inline'`, without the nonce. No `upgrade-insecure-requests`. |
-| Production                           | No `'unsafe-eval'` and no `'unsafe-inline'`. `style-src` has the nonce. `upgrade-insecure-requests` is added.                                       |
+## Request limits and error bodies (Implemented, v0.8)
 
-- Development only: the development server adds `<style>` elements without the nonce (developer tools, `@font-face` of the font). The development policy thus permits inline styles. A nonce in a directive makes the browser ignore `'unsafe-inline'`, so the development `style-src` has no nonce. Production does not change. Any value of `NODE_ENV` other than `development` gives the production policy.
+The API checks both the declared length and the bytes it reads. The default JSON limit is 4,096 bytes. Individual routes can set a different limit. The bounded reader also stops after 2.5 seconds. Valid requests above the byte limit receive `413 PAYLOAD_TOO_LARGE`. A malformed body or a read timeout receives `400`. A failed authentication or Origin check can stop a request before the body check.
 
-- `script-src` does not have `'strict-dynamic'`. With `'strict-dynamic'`, a script element that page code adds at run time runs without a nonce. Without it, the browser runs only scripts with the nonce and scripts from the app origin (`'self'`). Next.js loads its chunks from `/_next/static`, which `'self'` allows. The v0.0.5 browser check made sure that a script element that is added at run time (inline text or a `data:` URL) does not run.
-- The proxy matcher does not include these paths: `/api`, `/api/*`, `/_next/static/*`, `/_next/image/*` and `/favicon.ico`. Responses on these paths get no CSP. API responses are JSON. A page path that only starts with `api`, for example `/api-docs`, gets the CSP.
-- **Limit:** the app has no favicon. Thus `/favicon.ico` and the exact path `/api` return the 404 HTML page of Next.js without a CSP. This page contains no user data.
-- The matcher has no header conditions. Thus a header from the client cannot remove the CSP from a response. A `next/link` prefetch request (header `next-router-prefetch`) and a request with the header `purpose: prefetch` also get the CSP. A prefetch also gets the optimistic `/app` check. For a prefetch, the proxy reads the cookie and makes a nonce. It does not read the database.
-- Next.js can add the nonce only when it renders the page on request. Thus the root layout calls `connection()`, and all pages render on request. A static page would have scripts without the nonce, and the browser would block them.
-- The fonts come from `next/font/google`. Next.js downloads the font files at build time and serves them from the app origin. Thus `font-src 'self'` is sufficient.
-- Output encoding: the pages show data only through React, which escapes text. The code does not use `dangerouslySetInnerHTML`.
-- `apps/web/src/app/not-found.tsx` is the 404 page. It uses Tailwind classes only. The default Next.js 404 page has inline styles, which the policy blocks. The project has no `global-error.tsx`: the root layout only calls `connection()` and renders the document, so it does not throw in normal use. If it throws, Next.js shows its default global error page, which has inline styles and shows without styles.
-- The v0.0.5 browser check found no CSP violation on the landing, sign-in, sign-up, overview and 404 pages.
-- `apps/web/tests/unit/csp.test.ts` and `apps/web/tests/unit/proxy.test.ts` cover the policy, the nonce and the matcher.
+The authentication handler also limits POST bodies to 4,096 bytes. The GitHub receiver keeps its separate 1 MiB limit. Unexpected server errors use fixed response messages. Error bodies contain no stack trace or internal error message.
 
-## Security headers (Implemented, v0.0.5)
+## Dependency and secret controls (Implemented, v0.8)
 
-`headers()` in `apps/web/next.config.ts` adds these headers to all responses: pages, `/api/v1/*`, `/api/auth/*` (also the error, `404` and `405` responses) and static files.
+CI checks all workspace dependencies for high and critical audit findings. The reviewed entry for `GHSA-7589-6fvf-x4pw` covers Effect 3.20.0 through the Prisma CLI. The finding concerns a schema regular expression. The deployed request handlers do not use that CLI dependency. Remove the entry when the lockfile resolves Effect 3.22.1 or later. Review the entry by its recorded date.
 
-| Header                   | Value                             |
-| ------------------------ | --------------------------------- |
-| `X-Content-Type-Options` | `nosniff`                         |
-| `Referrer-Policy`        | `strict-origin-when-cross-origin` |
-| `X-Frame-Options`        | `DENY`                            |
+CI verifies the checksum of its secret scanner and checks changed lines before tests. The scanner uses fixed patterns and a path-specific allow-list of synthetic values. It cannot detect every possible credential. See [CI checks](deployment.md#dependency-and-secret-checks-implemented-v08).
 
-- The pages also have `frame-ancestors 'none'` in the CSP. `X-Frame-Options: DENY` also applies to the API responses and to old browsers.
-- `apps/web/tests/unit/next-config.test.ts` covers the configuration. The v0.0.5 browser check confirmed the headers on pages and on API responses.
+The [threat model](threat-model.md) lists the write routes, their controls and the remaining production checks. Use the [private reporting procedure](../SECURITY.md) for suspected vulnerabilities.
 
 ## Page sessions (Implemented, v0.0.5)
 
@@ -310,7 +303,7 @@ Server components cannot set cookies. A session refresh in a server component wo
 
 ### Proxy session check (Implemented, v0.0.5)
 
-- The proxy checks for a session cookie on `/app` and `/app/*` (`getSessionCookie` from `better-auth/cookies`, both cookie names). Without the cookie, it redirects to `/sign-in` on `BETTER_AUTH_URL` (`307`). It does not read the database.
+- The proxy checks for the session cookie name that matches the configured origin on `/app` and `/app/*`. Without the cookie, it redirects to `/sign-in` on `BETTER_AUTH_URL` (`307`). It does not read the database.
 - The `(app)` layout does the real session check with `requirePageSession`. A cookie that is not valid (for example, the session is deleted) gets a redirect to `/sign-in` from the layout.
 - The proxy does not send `/sign-in` or `/sign-up` to `/app` when a cookie exists. A stale cookie would then cause a redirect loop. The sign-in page, the sign-up page and the landing page show a link to `/app` when the session is valid. They do not redirect.
 

@@ -39,6 +39,11 @@ it.each([
     expect(reset).toBeDefined();
     expect(transfer).toBeDefined();
 
+    expect(
+      git(repo, "rev-parse", "--is-shallow-repository"),
+      "The webhook ledger test needs historical migrations. Run git fetch --unshallow and retry.",
+    ).toBe("false");
+
     const sandbox = mkdtempSync(join(tmpdir(), "webhook-ledger-"));
     try {
       const checkout = join(sandbox, "checkout");

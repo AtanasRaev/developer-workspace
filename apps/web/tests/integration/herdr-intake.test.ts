@@ -404,7 +404,7 @@ it("orders intake behind an in-flight revocation and rejects further writes or r
 it("bounds bytes, batches, body read time, encoding, and request rates", async () => {
   const { id, credential } = await device();
   expect((await intake(request(credential, " ".repeat(HERDR_MAX_BODY_BYTES + 1)))).status).toBe(
-    400,
+    413,
   );
   expect(
     (
@@ -412,7 +412,7 @@ it("bounds bytes, batches, body read time, encoding, and request rates", async (
         request(credential, baseline(), { "content-length": String(HERDR_MAX_BODY_BYTES + 1) }),
       )
     ).status,
-  ).toBe(400);
+  ).toBe(413);
   expect(
     (await intake(request(credential, baseline(), { "content-encoding": "gzip" }))).status,
   ).toBe(400);

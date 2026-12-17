@@ -61,9 +61,15 @@ Rules:
 - **Check name:** the job name is `Verify`. The deploy guard looks for a successful job `Verify`, and the owner checks `Verify` by hand before a merge. Do not rename the job without a change to `apps/web/scripts/deploy-guard.ts` and this document.
 - `Verify` runs the integration tests and E2E tests in sequence against its test database.
 - The job uses only `contents: read`. It uses no repository secrets. For CI workflows on pull requests from forks, GitHub gives the workflow a read-only `GITHUB_TOKEN` and withholds repository secrets. [GitHub Actions events for forks](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflows-in-forked-repositories)
-- Concurrency: on other branches and for pull requests, a new run on the same ref cancels the old run (group `ci-<ref>`). On `main`, each commit has its own group (`ci-main-<sha>`). GitHub keeps only one waiting run in a group and cancels an older waiting run. With one shared group for `main`, three quick pushes would cancel the CI run of the second push while it waits. With one group for each commit, no CI run on `main` is cancelled, and each push to `main` gets its own CI result. (Fixed after the v0.0.7 review: the first version used one group for `main`.) The owner merges with fast-forward only, so a push to `main` occurs about one time for each milestone. Thus this rule costs few minutes (refer to "Costs of GitHub Actions").
+- Concurrency uses one group per branch ref or pull request ref. A new run can cancel an older run in that group. On `main`, CI uses `ci-main-<sha>` and disables cancellation of in-progress runs. Different commits thus have separate groups. GitHub keeps only one pending run in each group and can replace a pending run for the same SHA.
 - Checkout: `fetch-depth: 0` (full history) for all events. The migration check of a pull request needs the base commit. Do not use an expression such as `${{ github.event_name == 'pull_request' && 0 || 1 }}`: `0` is falsy in GitHub expressions, so the result is always `1`. The first v0.0.7 version had this error, and the check stopped with "The base commit is not available" on each pull request. `apps/web/tests/unit/ci-workflow.test.ts` makes sure that `ci.yml` has `fetch-depth: 0` and no `&& <falsy value> ||` expression.
 - Each third-party action has a full commit SHA and a version comment. The PostgreSQL service uses `public.ecr.aws/docker/library/postgres` with an exact tag and digest.
+
+### Dependency and secret checks (Implemented, v0.8)
+
+The `Verify` job runs `pnpm audit` through `.github/scripts/check-audit.mjs`. A high or critical finding must match the advisory ID, severity, package, version and dependency path in `.github/security/audit-allowlist.json`. The check fails for findings after the review date and for an invalid audit report.
+
+The job verifies the SHA-256 checksum of the repository secret scanner before it runs. The scanner checks added lines between the PR merge base and PR head. For a push, it uses the previous tip of `main` or the merge base with `origin/main`. It reports the path, line and rule. It keeps the matching value out of the log. The allow-list in `.github/security/secret-allowlist.json` permits exact synthetic values by path, rule and SHA-256 digest. Check each exception in review. Regenerate the scanner checksum with `sha256sum .github/scripts/scan-secrets.mjs > .github/security/secret-scanner.sha256` after a reviewed scanner change.
 
 ### Compose smoke test (Implemented, v0.8)
 
@@ -111,7 +117,7 @@ Keep repository write access restricted to protect secrets:
 - Thus the checks in the workflow protect against **mistakes** (a wrong branch, an old commit, a commit without green CI). They do **not** protect against a person with write access who wants to misuse the secrets.
 - Do not add collaborators with write access to the repository. Give other people read access only, or no access.
 - CI workflows on pull requests from forks do not get repository secrets. Refer to "CI workflow".
-- Dependabot uses its own secrets (Dependabot secrets), not the Actions secrets. The project has no Dependabot configuration.
+- Dependabot uses Dependabot secrets. The configuration groups npm updates and GitHub Actions updates in separate weekly groups.
 - The deploy workflow does not run untrusted code from pull requests. It checks out only the tip of `main`.
 - The current workflow uses repository secrets. It does not use a GitHub environment.
 
@@ -684,7 +690,7 @@ These estimates use the original 2-core runner without caches. Actual run times 
 | Alias check and smoke tests                                         | 0.5 to 1.5              |
 | **Total for one deploy run**                                        | **about 6 to 9, use 8** |
 
-- Each branch push starts a CI run. A new push to the same branch cancels a running branch check.
+- Each branch push starts a CI run. A new push to the same branch other than `main` can cancel a running branch check.
 - An open pull request also starts a CI run for each push to its branch.
 - The workflow keeps the `playwright-results` artifact for seven days after a failed run.
 

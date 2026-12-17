@@ -8,6 +8,7 @@ const route = "/api/v1/reports";
 export const POST = apiHandler({
   route,
   auth: false,
+  originExempt: true,
   logRequest: false,
   async handle({ request }) {
     const { target, report } = await readReportRequest(request);

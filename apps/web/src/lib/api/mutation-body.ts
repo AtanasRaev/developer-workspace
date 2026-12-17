@@ -2,7 +2,8 @@ import "server-only";
 import { ApiError } from "@/lib/api/errors";
 import { getAuthEnv } from "@/lib/env/server";
 
-const MAX_BODY_BYTES = 4096;
+export const DEFAULT_MAX_BODY_BYTES = 4096;
+const BODY_TIMEOUT_MS = 2500;
 
 export function assertMutationOrigin(request: Request): void {
   if (request.headers.get("origin") !== getAuthEnv().BETTER_AUTH_URL) {
@@ -13,7 +14,7 @@ export function assertMutationOrigin(request: Request): void {
 /** Reads a bounded UTF-8 JSON body. Check authentication and origin before calling it. */
 export async function readMutationBody(
   request: Request,
-  maxBodyBytes = MAX_BODY_BYTES,
+  maxBodyBytes = DEFAULT_MAX_BODY_BYTES,
 ): Promise<unknown> {
   const mediaType = request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
   if (mediaType !== "application/json") {
@@ -30,21 +31,24 @@ export async function readMutationBody(
 export async function readBodyBytes(
   request: Request,
   maxBodyBytes: number,
-  timeoutMs?: number,
+  timeoutMs = BODY_TIMEOUT_MS,
 ): Promise<Uint8Array> {
-  if (!request.body) {
-    throw invalidBody("invalid_json");
+  const lengthHeader = request.headers.get("content-length");
+  if (lengthHeader !== null) {
+    if (!/^\d+$/.test(lengthHeader)) throw invalidBody("invalid_content_length");
+    if (Number(lengthHeader) > maxBodyBytes) {
+      void request.body?.cancel().catch(() => undefined);
+      throw new ApiError("PAYLOAD_TOO_LARGE");
+    }
   }
+  if (!request.body) return new Uint8Array();
 
   const reader = request.body.getReader();
   let timedOut = false;
-  const timeout =
-    timeoutMs === undefined
-      ? undefined
-      : setTimeout(() => {
-          timedOut = true;
-          void reader.cancel().catch(() => undefined);
-        }, timeoutMs);
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    void reader.cancel().catch(() => undefined);
+  }, timeoutMs);
   const bytes = new Uint8Array(maxBodyBytes);
   let length = 0;
   try {
@@ -53,7 +57,7 @@ export async function readBodyBytes(
       if (done) break;
       if (value.byteLength > maxBodyBytes - length) {
         void reader.cancel().catch(() => undefined);
-        throw invalidBody("body_too_large");
+        throw new ApiError("PAYLOAD_TOO_LARGE");
       }
       bytes.set(value, length);
       length += value.byteLength;

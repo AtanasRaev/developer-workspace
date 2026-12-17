@@ -319,6 +319,7 @@ const successResponse = (description: string, name: ComponentName) =>
   response(description, jsonContent(name));
 
 const errorResponse = (description: string) => response(description, jsonContent("ErrorResponse"));
+const payloadTooLarge = errorResponse("The request body is too large.");
 
 const INTERNAL_ERROR = {
   "500": errorResponse("Internal error. The body has no details."),
@@ -498,6 +499,7 @@ function manualLinkPaths(linkType: "RepositoryLink" | "PullRequestLink") {
         parameters: [...parentParameters, originParameter],
         requestBody: writeBody(`Create${linkType}Input`),
         responses: {
+          "413": payloadTooLarge,
           "201": successResponse(
             "The new link or the current link on replay.",
             "ManualLinkEnvelope",
@@ -517,6 +519,7 @@ function manualLinkPaths(linkType: "RepositoryLink" | "PullRequestLink") {
         parameters: itemWriteParameters,
         requestBody: writeBody(`Update${linkType}Input`),
         responses: {
+          "413": payloadTooLarge,
           "200": successResponse("The updated link.", "ManualLinkEnvelope"),
           "409": errorResponse("The URL or revision conflicts, or the project is archived."),
           ...errors,
@@ -529,6 +532,7 @@ function manualLinkPaths(linkType: "RepositoryLink" | "PullRequestLink") {
         parameters: itemWriteParameters,
         requestBody: writeBody("RemoveManualLinkInput"),
         responses: {
+          "413": payloadTooLarge,
           "200": successResponse("The removed link ID and revision.", "RemovedManualLinkEnvelope"),
           "409": itemConflict,
           ...errors,
@@ -600,6 +604,7 @@ export function buildOpenApiDocument() {
           parameters: [originParameter],
           requestBody: writeBody("CreateTeamWorkspaceInput"),
           responses: {
+            "413": payloadTooLarge,
             "201": successResponse("The new Team workspace.", "WorkspaceDetailEnvelope"),
             "400": errorResponse("The request is not valid."),
             "403": errorResponse("The origin is not allowed."),
@@ -643,6 +648,7 @@ export function buildOpenApiDocument() {
           parameters: [originParameter, workspaceIdParameter],
           requestBody: writeBody("RemoveTeamMemberInput"),
           responses: {
+            "413": payloadTooLarge,
             "200": successResponse("The removed member user ID.", "RemoveTeamMemberEnvelope"),
             "400": errorResponse("The workspace ID or body is not valid."),
             "403": errorResponse("The caller is not allowed to remove a Team Member."),
@@ -658,6 +664,7 @@ export function buildOpenApiDocument() {
           parameters: [originParameter, workspaceIdParameter],
           requestBody: writeBody("TransferTeamOwnershipInput"),
           responses: {
+            "413": payloadTooLarge,
             "200": successResponse("The new Team Owner.", "TransferTeamOwnershipEnvelope"),
             "400": errorResponse("The workspace ID or body is not valid."),
             "403": errorResponse("The caller cannot transfer this Team."),
@@ -675,6 +682,7 @@ export function buildOpenApiDocument() {
           parameters: [originParameter, workspaceIdParameter],
           requestBody: writeBody("LeaveTeamInput"),
           responses: {
+            "413": payloadTooLarge,
             "200": successResponse("The departing member user ID.", "RemoveTeamMemberEnvelope"),
             "400": errorResponse("The workspace ID or body is not valid."),
             "403": errorResponse("The origin is not allowed."),
@@ -707,6 +715,7 @@ export function buildOpenApiDocument() {
           parameters: [originParameter, workspaceIdParameter],
           requestBody: writeBody("WorkStatusPreference"),
           responses: {
+            "413": payloadTooLarge,
             "200": successResponse("Your Team sharing preference.", "WorkStatusSharingEnvelope"),
             "400": errorResponse("The workspace ID or body is not valid."),
             "403": errorResponse("The origin is not allowed."),
@@ -753,6 +762,7 @@ export function buildOpenApiDocument() {
           parameters: [originParameter, workspaceIdParameter],
           requestBody: writeBody("PresencePreference"),
           responses: {
+            "413": payloadTooLarge,
             "200": successResponse("Your Team sharing preference.", "PresenceSharingEnvelope"),
             "400": errorResponse("The workspace ID or body is not valid."),
             "403": errorResponse("The origin is not allowed."),
@@ -768,6 +778,7 @@ export function buildOpenApiDocument() {
           parameters: [originParameter, workspaceIdParameter],
           requestBody: writeBody("PresenceActivity"),
           responses: {
+            "413": payloadTooLarge,
             "204": { description: "Activity request accepted.", headers: RESPONSE_HEADERS },
             "400": errorResponse("The workspace ID or body is not valid."),
             "403": errorResponse("The origin is not allowed."),
@@ -799,6 +810,7 @@ export function buildOpenApiDocument() {
           parameters: [originParameter],
           requestBody: writeBody("SetOnboardingPreferenceInput"),
           responses: {
+            "413": payloadTooLarge,
             "200": successResponse("Saved preference.", "OnboardingPreferenceEnvelope"),
             "400": errorResponse("The request is not valid."),
             "403": errorResponse("The origin is not allowed."),
@@ -814,6 +826,7 @@ export function buildOpenApiDocument() {
           parameters: [originParameter],
           requestBody: writeBody("AccountEmailVerificationInput"),
           responses: {
+            "413": payloadTooLarge,
             "200": successResponse(
               "Code sent or email verified.",
               "AccountEmailVerificationEnvelope",
@@ -843,6 +856,7 @@ export function buildOpenApiDocument() {
           parameters: [originParameter],
           requestBody: writeBody("TeamInvitationAction"),
           responses: {
+            "413": payloadTooLarge,
             "200": successResponse("Invitation accepted.", "TeamInvitationResultEnvelope"),
             "400": errorResponse("The request is not valid."),
             "403": errorResponse("The origin is not allowed."),
@@ -873,6 +887,7 @@ export function buildOpenApiDocument() {
           parameters: [workspaceIdParameter, originParameter],
           requestBody: writeBody("IssueTeamInvitation"),
           responses: {
+            "413": payloadTooLarge,
             "201": successResponse("Invitation created.", "TeamInvitationResultEnvelope"),
             "400": errorResponse("The request is not valid."),
             "403": errorResponse("The origin is not allowed or the caller is not the Team Owner."),
@@ -888,6 +903,7 @@ export function buildOpenApiDocument() {
           parameters: [workspaceIdParameter, originParameter],
           requestBody: writeBody("TeamInvitationAction"),
           responses: {
+            "413": payloadTooLarge,
             "200": successResponse("Invitation revoked.", "TeamInvitationResultEnvelope"),
             "400": errorResponse("The request is not valid."),
             "403": errorResponse("The origin is not allowed or the caller is not the Team Owner."),
@@ -923,6 +939,7 @@ export function buildOpenApiDocument() {
           parameters: [workspaceIdParameter, originParameter],
           requestBody: writeBody("SaveClientInput"),
           responses: {
+            "413": payloadTooLarge,
             "201": successResponse("The new client.", "ClientEnvelope"),
             ...PROJECT_ERRORS,
           },
@@ -945,6 +962,7 @@ export function buildOpenApiDocument() {
           ],
           requestBody: writeBody("SaveClientInput"),
           responses: {
+            "413": payloadTooLarge,
             ...PROJECT_ERRORS,
             "200": successResponse("The renamed client.", "ClientEnvelope"),
             "404": errorResponse("The workspace or client was not found."),
@@ -979,6 +997,7 @@ export function buildOpenApiDocument() {
           parameters: [workspaceIdParameter, originParameter],
           requestBody: writeBody("CreateProjectInput"),
           responses: {
+            "413": payloadTooLarge,
             "201": successResponse("The new project.", "ProjectEnvelope"),
             "409": errorResponse("This workspace already has a project with the creation key."),
             ...PROJECT_ERRORS,
@@ -1004,6 +1023,7 @@ export function buildOpenApiDocument() {
           parameters: [workspaceIdParameter, projectIdParameter, originParameter],
           requestBody: writeBody("UpdateProjectInput"),
           responses: {
+            "413": payloadTooLarge,
             "200": successResponse("The project.", "ProjectEnvelope"),
             "409": errorResponse(
               "The revision is stale, the project is archived, or it has an unfinished timer.",
@@ -1031,6 +1051,7 @@ export function buildOpenApiDocument() {
           parameters: [workspaceIdParameter, projectIdParameter, originParameter],
           requestBody: writeBody("CreateInvoiceInput", INVOICE_CREATE_MAX_BODY_BYTES),
           responses: {
+            "413": payloadTooLarge,
             "201": successResponse("The saved draft.", "InvoiceEnvelope"),
             "409": errorResponse("The client changed or at least one entry is ineligible."),
             ...PROJECT_ERRORS,
@@ -1078,6 +1099,7 @@ export function buildOpenApiDocument() {
           ],
           requestBody: writeBody("FinalizeInvoiceInput"),
           responses: {
+            "413": payloadTooLarge,
             "200": successResponse("The finalized invoice.", "InvoiceEnvelope"),
             ...PROJECT_ERRORS,
           },
@@ -1094,6 +1116,7 @@ export function buildOpenApiDocument() {
           ],
           requestBody: writeBody("DiscardInvoiceInput"),
           responses: {
+            "413": payloadTooLarge,
             "200": successResponse("The ID of the discarded draft.", "InvoiceIdEnvelope"),
             "409": errorResponse("The invoice is finalized."),
             ...PROJECT_ERRORS,
@@ -1113,6 +1136,7 @@ export function buildOpenApiDocument() {
           ],
           requestBody: writeBody("RecordInvoicePaymentInput"),
           responses: {
+            "413": payloadTooLarge,
             "201": successResponse(
               "The saved payment, including on retry.",
               "InvoicePaymentEnvelope",
@@ -1144,6 +1168,7 @@ export function buildOpenApiDocument() {
             ],
             requestBody: writeBody("ReverseInvoicePaymentInput"),
             responses: {
+              "413": payloadTooLarge,
               "200": successResponse(
                 "The saved reversal, including on retry.",
                 "InvoicePaymentReversalEnvelope",
@@ -1172,6 +1197,7 @@ export function buildOpenApiDocument() {
           parameters: [workspaceIdParameter, projectIdParameter, originParameter],
           requestBody: writeBody("SetProjectRateInput"),
           responses: {
+            "413": payloadTooLarge,
             "200": successResponse("The project.", "ProjectEnvelope"),
             "409": errorResponse("The revision is stale or the project is archived."),
             ...PROJECT_ERRORS,
@@ -1196,6 +1222,7 @@ export function buildOpenApiDocument() {
           parameters: [workspaceIdParameter, projectIdParameter, originParameter],
           requestBody: writeBody("CreateTaskInput", TASK_WRITE_MAX_BODY_BYTES),
           responses: {
+            "413": payloadTooLarge,
             "201": successResponse("The new task.", "TaskEnvelope"),
             "409": errorResponse("The creation key is already in use or the project is archived."),
             ...TASK_ERRORS,
@@ -1221,6 +1248,7 @@ export function buildOpenApiDocument() {
           parameters: [workspaceIdParameter, projectIdParameter, taskIdParameter, originParameter],
           requestBody: writeBody("UpdateTaskInput", TASK_WRITE_MAX_BODY_BYTES),
           responses: {
+            "413": payloadTooLarge,
             "200": successResponse("The task.", "TaskEnvelope"),
             "409": errorResponse("The revision is stale or the project is archived."),
             ...TASK_ERRORS,
@@ -1235,6 +1263,7 @@ export function buildOpenApiDocument() {
           parameters: [workspaceIdParameter, projectIdParameter, taskIdParameter, originParameter],
           requestBody: writeBody("SetTeamTaskAssigneeInput", 128),
           responses: {
+            "413": payloadTooLarge,
             "200": successResponse("The saved assignee.", "TeamTaskAssignmentEnvelope"),
             "409": errorResponse("The project is archived or the assignee is not a Team member."),
             ...TASK_ERRORS,
@@ -1249,6 +1278,7 @@ export function buildOpenApiDocument() {
           parameters: [workspaceIdParameter, projectIdParameter, taskIdParameter, originParameter],
           requestBody: writeBody("UpdateTeamTaskStatusInput", 128),
           responses: {
+            "413": payloadTooLarge,
             "200": successResponse("The task.", "TaskEnvelope"),
             "409": errorResponse("The revision is stale or the project is archived."),
             ...TASK_ERRORS,
@@ -1273,6 +1303,7 @@ export function buildOpenApiDocument() {
           parameters: [workspaceIdParameter, projectIdParameter, originParameter],
           requestBody: writeBody("GitHubRepositoryWrite", 512),
           responses: {
+            "413": payloadTooLarge,
             "200": successResponse(
               "The connection state and optional preview.",
               "GitHubRepositoryResultEnvelope",
@@ -1455,6 +1486,7 @@ export function buildOpenApiDocument() {
             ],
             requestBody: writeBody("CreateConnectedPullRequestLinkInput"),
             responses: {
+              "413": payloadTooLarge,
               "201": successResponse(
                 "The new link or the current link on replay.",
                 "ManualLinkEnvelope",
@@ -1501,6 +1533,7 @@ export function buildOpenApiDocument() {
             ],
             requestBody: writeBody("CreateConnectedPullRequestLinkInput"),
             responses: {
+              "413": payloadTooLarge,
               "201": successResponse(
                 "The association creation receipt.",
                 "CompletedSessionAssociationEnvelope",
@@ -1527,6 +1560,7 @@ export function buildOpenApiDocument() {
             ],
             requestBody: writeBody("RemoveCompletedSessionAssociation"),
             responses: {
+              "413": payloadTooLarge,
               "200": successResponse(
                 "The removed association receipt.",
                 "CompletedSessionAssociationEnvelope",
@@ -1591,6 +1625,7 @@ export function buildOpenApiDocument() {
           parameters: [workspaceIdParameter, projectIdParameter, originParameter],
           requestBody: writeBody("CreateTimeEntryInput"),
           responses: {
+            "413": payloadTooLarge,
             "201": successResponse("The new time entry.", "TimeEntryEnvelope"),
             "409": errorResponse(
               `The creation key is in use, the project is archived, or the interval overlaps. ${timeOverlapDescription}`,
@@ -1617,6 +1652,7 @@ export function buildOpenApiDocument() {
           parameters: [workspaceIdParameter, projectIdParameter, entryIdParameter, originParameter],
           requestBody: writeBody("UpdateTimeEntryInput"),
           responses: {
+            "413": payloadTooLarge,
             "200": successResponse("The corrected time entry.", "TimeEntryEnvelope"),
             "409": errorResponse(
               `The revision is stale, the project is archived, or the interval overlaps. ${timeOverlapDescription}`,
@@ -1643,6 +1679,7 @@ export function buildOpenApiDocument() {
           parameters: [workspaceIdParameter, projectIdParameter, originParameter],
           requestBody: writeBody("TerminalTokenIssueInput"),
           responses: {
+            "413": payloadTooLarge,
             "201": successResponse(
               "Token metadata and one-time secret.",
               "IssuedTerminalTokenEnvelope",
@@ -1670,6 +1707,7 @@ export function buildOpenApiDocument() {
           ],
           requestBody: writeBody("TerminalTokenWriteInput"),
           responses: {
+            "413": payloadTooLarge,
             "200": successResponse("Revoked token metadata.", "TerminalTokenEnvelope"),
             ...PROJECT_ERRORS,
             "404": errorResponse("The workspace, project, or token was not found."),
@@ -1714,6 +1752,7 @@ export function buildOpenApiDocument() {
           ],
           requestBody: writeBody("UpdateTimerInput"),
           responses: {
+            "413": payloadTooLarge,
             "200": timerResponse("TerminalStartEnvelope"),
             "409": errorResponse(
               "The request conflicts with the current timer, a prior request, or saved time.",
@@ -1871,7 +1910,7 @@ export function buildOpenApiDocument() {
           in: "cookie",
           name: "better-auth.session_token",
           description:
-            "The Better Auth session cookie from `/api/auth/sign-in/email`. When `BETTER_AUTH_URL` uses HTTPS, the cookie name has the `__Secure-` prefix.",
+            "The Better Auth session cookie from `/api/auth/sign-in/email`. When `BETTER_AUTH_URL` uses HTTPS, the cookie name has the `__Host-` prefix.",
         },
       },
     },

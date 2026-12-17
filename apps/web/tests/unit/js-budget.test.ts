@@ -109,7 +109,7 @@ describe("JavaScript measurement", () => {
   });
 
   it("rejects an empty JavaScript list even if another entry has chunks", async () => {
-    await writePageManifest({ "[project]/layout": [root], "[project]/page": [] });
+    await writePageManifest({ "[project]/layout": [page], "[project]/page": [] });
     await expect(measureJavaScript(build)).rejects.toThrow("Missing page JavaScript for /.");
   });
 

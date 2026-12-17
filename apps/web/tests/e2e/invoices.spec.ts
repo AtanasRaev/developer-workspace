@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { BrowserContext } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { extractText } from "unpdf";
-import { expect, expectNoHorizontalScroll, signUp, test } from "./support/fixtures";
+import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
 import { E2E_USERS } from "./support/env";
 import { seedInvoiceEntries, seedInvoiceProject } from "./support/test-db";
 
@@ -370,7 +370,8 @@ test("the owner prepares billing from saved time and reconciles the report", asy
     });
     expect(largeDraft.status()).toBe(201);
     const { id } = (await largeDraft.json()).data;
-    await page.goto(`${project.path}/invoices/${id}/print`);
+    const printResponse = await page.goto(`${project.path}/invoices/${id}/print`);
+    await expectPageCsp(page, printResponse);
     await page.emulateMedia({ media: "print" });
     const header = page.getByRole("table", { name: "Invoice lines" }).locator("thead");
     await expect(header).toHaveCSS("display", "table-header-group");

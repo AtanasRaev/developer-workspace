@@ -9,6 +9,9 @@ import { type SessionPrincipal, requireAuth } from "@/modules/workspaces/authori
 import { apiRequest } from "../setup/api-request";
 import { type CapturedLogs, captureLogs } from "../setup/logs";
 
+vi.mock("@/lib/env/server", () => ({
+  getAuthEnv: () => ({ BETTER_AUTH_URL: "http://localhost:3000" }),
+}));
 vi.mock("@/modules/workspaces/authorization", () => ({ requireAuth: vi.fn() }));
 const requireAuthMock = vi.mocked(requireAuth);
 
@@ -27,6 +30,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
 
 const requestLines = () => logs.lines().filter((line) => line.event === "api.request");
@@ -108,7 +112,8 @@ describe("apiHandler: errors", () => {
     expect(res.headers.get("cache-control")).toBe("no-store");
   });
 
-  it("gives a generic 500 for an unknown error and logs only the class name", async () => {
+  it("gives a generic 500 in production and logs only the class name", async () => {
+    vi.stubEnv("NODE_ENV", "production");
     const handler = apiHandler({
       route: "/r",
       auth: false,
@@ -121,10 +126,12 @@ describe("apiHandler: errors", () => {
     const res = await apiRequest(handler, "/r");
     expect(res.status).toBe(500);
     const body = await res.json();
-    expect(body.error).toEqual({
-      code: "INTERNAL_ERROR",
-      message: ERROR_MESSAGES.INTERNAL_ERROR,
-      requestId: res.headers.get("x-request-id"),
+    expect(body).toEqual({
+      error: {
+        code: "INTERNAL_ERROR",
+        message: ERROR_MESSAGES.INTERNAL_ERROR,
+        requestId: res.headers.get("x-request-id"),
+      },
     });
     const text = logs.text();
     expect(text).not.toContain("owner@example.com");
@@ -327,4 +334,20 @@ describe("apiHandler: request log", () => {
       if (line.event === "inner") expect(line.seen).toBe(line.userId);
     }
   });
+});
+
+it("checks browser Origin on writes without a body schema", async () => {
+  const handle = vi.fn(async () => ({ data: true }));
+  const handler = apiHandler({ route: "/r", auth: true, handle });
+  requireAuthMock.mockResolvedValue(principal());
+  const rejected = await apiRequest(handler, "/r", { method: "DELETE" });
+  expect(rejected.status).toBe(403);
+  expect(handle).not.toHaveBeenCalled();
+
+  const accepted = await apiRequest(handler, "/r", {
+    method: "DELETE",
+    headers: { origin: "http://localhost:3000" },
+  });
+  expect(accepted.status).toBe(200);
+  expect(handle).toHaveBeenCalledOnce();
 });

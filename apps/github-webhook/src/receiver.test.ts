@@ -7,6 +7,7 @@ import {
   createWebhookServer,
   maxBodyBytes,
   webhookPath,
+  webhookHeaders,
   type IngestResult,
   type MergeDelivery,
 } from "./receiver.ts";
@@ -240,4 +241,20 @@ test("database config rejects remote or non-test targets and masks bad config in
   assert.equal(config.port, 5532);
   assert.equal(config.ssl, false);
   assert.ok(config.statement_timeout && config.statement_timeout < config.query_timeout!);
+});
+
+test("returns the web security headers on receiver responses", async (t) => {
+  const url = await start(t, async () => "accepted");
+  const response = await fetch(url);
+  assert.equal(response.status, 405);
+  assert.match(response.headers.get("content-security-policy") ?? "", /frame-ancestors 'none'/);
+  assert.equal(response.headers.get("referrer-policy"), "strict-origin-when-cross-origin");
+  assert.equal(
+    response.headers.get("permissions-policy"),
+    "camera=(), microphone=(), geolocation=()",
+  );
+  assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(response.headers.get("cross-origin-opener-policy"), "same-origin");
+  assert.equal(webhookHeaders("accepted", false)["Strict-Transport-Security"], undefined);
+  assert.equal(webhookHeaders("accepted", true)["Strict-Transport-Security"], "max-age=31536000");
 });

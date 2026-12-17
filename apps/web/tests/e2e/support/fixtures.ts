@@ -18,14 +18,14 @@ export const SESSION_COOKIE = "better-auth.session_token";
  */
 export const test = base.extend<{ cspViolations: string[] }>({
   cspViolations: [
-    async ({ page }, use) => {
+    async ({ context }, use) => {
       await clearRateLimits();
       const violations: string[] = [];
-      page.on("console", (message) => {
+      context.on("console", (message) => {
         if (/content security policy/i.test(message.text())) violations.push(message.text());
       });
       // Playwright adds this script through the browser protocol. The page CSP does not apply to it.
-      await page.addInitScript(() => {
+      await context.addInitScript(() => {
         document.addEventListener("securitypolicyviolation", (event) => {
           console.error(
             `Content Security Policy violation: ${event.violatedDirective} ${event.blockedURI}`,
@@ -39,9 +39,20 @@ export const test = base.extend<{ cspViolations: string[] }>({
   ],
 });
 
+export function expectSecurityHeaders(headers: Record<string, string>): void {
+  expect(headers["content-security-policy"]).toContain("frame-ancestors 'none'");
+  expect(headers["content-security-policy"]).not.toMatch(/script-src[^;]*'unsafe-inline'/);
+  expect(headers["strict-transport-security"]).toBe("max-age=31536000");
+  expect(headers["referrer-policy"]).toBe("strict-origin-when-cross-origin");
+  expect(headers["permissions-policy"]).toBe("camera=(), microphone=(), geolocation=()");
+  expect(headers["x-content-type-options"]).toBe("nosniff");
+  expect(headers["cross-origin-opener-policy"]).toBe("same-origin");
+}
+
 /** Checks the production Content Security Policy of an HTML page response. */
 export async function expectPageCsp(page: Page, response: Response | null): Promise<void> {
   expect(response, "page response").not.toBeNull();
+  expectSecurityHeaders(response!.headers());
   const csp = response!.headers()["content-security-policy"];
   expect(csp, "Content-Security-Policy header").toBeDefined();
   const nonce = /script-src 'self' 'nonce-([A-Za-z0-9+/=]+)'/.exec(csp!)?.[1];

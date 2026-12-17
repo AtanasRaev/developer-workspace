@@ -21,7 +21,7 @@ function nonceOf(policy: string | null): string | undefined {
 }
 
 describe("proxy: optimistic session check", () => {
-  it.each(["/app", "/app/", "/app/settings"])("redirects %s without a session cookie", (path) => {
+  it.each(["/app", "/app/settings"])("redirects %s without a session cookie", (path) => {
     const response = proxy(request(path));
     expect(response.status).toBe(307);
     expect(getRedirectUrl(response)).toBe(`${PUBLIC_ORIGIN}/sign-in`);
@@ -42,9 +42,8 @@ describe("proxy: optimistic session check", () => {
   });
 
   it.each([
-    "better-auth.session_token=abc.def",
-    "__Secure-better-auth.session_token=abc.def",
-    "other=1; better-auth.session_token=abc.def",
+    "__Host-better-auth.session_token=abc.def",
+    "other=1; __Host-better-auth.session_token=abc.def",
   ])("lets /app through with the cookie %s", (cookie) => {
     const response = proxy(request("/app", cookie));
     expect(getRedirectUrl(response)).toBeNull();
@@ -52,7 +51,7 @@ describe("proxy: optimistic session check", () => {
   });
 
   it("does not accept another cookie as a session", () => {
-    const response = proxy(request("/app", "better-auth.session_data=abc"));
+    const response = proxy(request("/app", "__Secure-better-auth.session_token=abc"));
     expect(getRedirectUrl(response)).toBe(`${PUBLIC_ORIGIN}/sign-in`);
   });
 
@@ -136,4 +135,11 @@ describe("proxy: matcher", () => {
       unstable_doesMiddlewareMatch({ config, url: "/sign-in", headers: { purpose: "prefetch" } }),
     ).toBe(true);
   });
+});
+
+it("redirects a trailing slash before route handling and keeps the query", () => {
+  const response = proxy(request("/api/v1/health/?format=json"));
+  expect(response.status).toBe(308);
+  expect(getRedirectUrl(response)).toBe(`${BASE}/api/v1/health?format=json`);
+  expect(response.headers.get("content-security-policy")).toContain("default-src 'none'");
 });

@@ -167,7 +167,7 @@ The Personal owner can review recent observed activity by agent type and linked 
 
 The local MCP process reads private monitoring data through the existing monitor. An opted-in connector accepts typed hints and confirms agent states through its inventory. [Local setup and planned live checks](v0.7-herdr.md#local-mcp-and-observation-hooks-implemented-locally-v07-slice-6)
 
-## v0.8 — Distribution and production hardening (In progress)
+## v0.8 — Distribution and production hardening (Code complete, owner production setup pending)
 
 ### Self-hosting with Docker Compose (Implemented, v0.8 slice 1)
 
@@ -201,9 +201,13 @@ The overview shows **Get started** for verified accounts. It uses Personal works
 
 CI scans the primary pages with axe and checks the production-build JavaScript budget. Browser tests check keyboard navigation, light and dark contrast, and reduced motion. The client directory loads one page at a time. See the [accessibility coverage](accessibility.md) and [performance checks](testing.md#accessibility-and-performance-checks-implemented-v08).
 
-### Remaining work (Planned, v0.8)
+### Security hardening (Implemented in the repository, v0.8)
 
-The owner must decide when to enable public registration. Further security hardening remains open.
+The web app enforces a nonce CSP on pages and a restrictive CSP on other responses. HTTPS sessions use host-prefixed cookies. The API checks write origins and limits request bodies. CI checks the route inventory, dependency advisories and changed lines for secrets. See [Security](security.md), the [threat model](threat-model.md) and the [private reporting procedure](../SECURITY.md).
+
+### Owner production setup (Planned, v0.8)
+
+Follow the [production setup procedure](deployment.md#production-implemented-in-the-repository-v08). Check private vulnerability reporting. Decide when to enable public registration.
 
 Completion criterion: a developer who does not know the project can install or register, connect a project and start work without help.
 

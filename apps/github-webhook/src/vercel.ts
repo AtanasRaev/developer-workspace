@@ -5,6 +5,7 @@ import {
   requestTimeoutMs,
   verifyWebhook,
   webhookStatuses,
+  webhookHeaders,
   webhookResponse,
   type BodyResult,
   type Diagnostic,
@@ -57,10 +58,7 @@ async function readBody(body: ReadableStream<Uint8Array> | null, timeoutMs: numb
 function respond(outcome: Diagnostic) {
   return Response.json(webhookResponse(outcome), {
     status: webhookStatuses[outcome],
-    headers: {
-      "Cache-Control": "no-store",
-      ...(outcome === "invalid_method" ? { Allow: "POST" } : {}),
-    },
+    headers: webhookHeaders(outcome, process.env.VERCEL_ENV === "production"),
   });
 }
 

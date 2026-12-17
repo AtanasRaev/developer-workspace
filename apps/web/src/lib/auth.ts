@@ -3,11 +3,15 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHmac } from "node:crypto";
 import { isIP } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
+import { ERROR_STATUS } from "@devws/contracts";
 import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import { verifyPassword } from "better-auth/crypto";
 import type { PrismaClient } from "@/generated/prisma/client";
+import { ApiError } from "@/lib/api/errors";
+import { DEFAULT_MAX_BODY_BYTES, readBodyBytes } from "@/lib/api/mutation-body";
+import { sessionCookieName } from "@/lib/security/session-cookie";
 import { getDb } from "@/lib/db";
 import { type AuthEnv, getAuthEnv, type TrustedProxy } from "@/lib/env/server";
 import { getLogger, isRecord, reduceLogArg, safeErrorCode } from "@/lib/logger";
@@ -368,6 +372,7 @@ export function createAuth(env: AuthEnv, db: PrismaClient) {
     else return task();
   }
 
+  const secure = env.BETTER_AUTH_URL.startsWith("https://");
   const auth = betterAuth({
     secret: env.BETTER_AUTH_SECRET,
     baseURL: env.BETTER_AUTH_URL,
@@ -466,6 +471,10 @@ export function createAuth(env: AuthEnv, db: PrismaClient) {
       },
     },
     advanced: {
+      // Supply the host prefix directly. Better Auth otherwise adds its secure prefix.
+      useSecureCookies: false,
+      defaultCookieAttributes: { secure, httpOnly: true, sameSite: "lax", path: "/" },
+      cookies: { session_token: { name: sessionCookieName(env.BETTER_AUTH_URL) } },
       database: { generateId: "uuid" },
       // Set explicitly: in the test environment Better Auth turns these checks off by default.
       disableOriginCheck: false,
@@ -554,7 +563,15 @@ export function createAuth(env: AuthEnv, db: PrismaClient) {
         // Keep the cookie-based Origin check without passing the session cookie.
         trusted.headers.set("cookie", "devws-anonymous=1");
       }
-      response = await requestState.run(state, () => handler(trusted));
+      const bounded =
+        request.method === "POST" && (trusted.body || trusted.headers.has("content-length"))
+          ? new Request(trusted.url, {
+              method: trusted.method,
+              headers: trusted.headers,
+              body: Buffer.from(await readBodyBytes(trusted, DEFAULT_MAX_BODY_BYTES)),
+            })
+          : trusted;
+      response = await requestState.run(state, () => handler(bounded));
       if ((mailRequest || path === "/sign-up/email") && response.ok) {
         let remaining = deadline - performance.now();
         while (remaining > 0) {
@@ -563,6 +580,17 @@ export function createAuth(env: AuthEnv, db: PrismaClient) {
         }
       }
     } catch (error) {
+      if (
+        error instanceof ApiError &&
+        (error.code === "PAYLOAD_TOO_LARGE" || error.code === "VALIDATION_ERROR")
+      ) {
+        response = Response.json(
+          { code: error.code, message: error.message },
+          { status: ERROR_STATUS[error.code] },
+        );
+        await logAuthErrorResponse(response);
+        return response;
+      }
       // Unexpected errors (for example database errors). Only the class name and the code.
       writeAuthLog("error", "Unexpected error", reduceLogArg(error));
       return internalServerError();

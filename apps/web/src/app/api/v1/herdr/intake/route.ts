@@ -6,6 +6,7 @@ import { receiveHerdrSubmission } from "@/modules/herdr/intake";
 export const POST = apiHandler({
   route: HERDR_INTAKE_PATH,
   auth: false,
+  originExempt: true,
   logRequest: false,
   async handle({ request }) {
     await receiveHerdrSubmission(request);
