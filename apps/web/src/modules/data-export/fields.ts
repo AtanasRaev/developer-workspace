@@ -17,6 +17,17 @@ export const exportSelect = {
     createdAt: true,
     updatedAt: true,
   },
+  Feedback: {
+    id: true,
+    userId: true,
+    category: true,
+    message: true,
+    pagePath: true,
+    appVersion: true,
+    status: true,
+    createdAt: true,
+    updatedAt: true,
+  },
   Session: {
     id: true,
     createdAt: true,

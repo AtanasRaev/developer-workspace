@@ -444,3 +444,11 @@ Each admin page and API request reads the current platform role from the databas
 The runtime database role can read the platform role. It cannot add it to a new account or update it. Use the [database operator procedure](deployment.md#platform-admin-bootstrap-implemented-v09-slice-1) to change a role. Admin API writes use the app Origin and the standard JSON body limit. Admin pages use the same nonce policy as other pages.
 
 The audit event records user IDs, action, timestamp, and the grant ID or role change. A null actor ID identifies the database operator. Keep personal information out of grant reasons. Request logs omit the query, body, and reason.
+
+## Feedback access and retention (Implemented, v0.9 slice 2)
+
+The submitting user can read their submissions and status in **My feedback** and the personal export. Platform admins can read all submissions, see submitter account details, and save internal notes. The app sends no email for feedback.
+
+The database keeps submissions until the submitter's account record is deleted. This applies to all feedback statuses. Account deletion removes the feedback rows and admin notes. The application has no scheduled feedback purge. The append-only status audit events stay in the database with IDs, status values, and timestamps.
+
+The form sends the page path only when the user selects the checkbox. The API removes the query string and fragment before storage. Application logs contain no feedback messages, admin notes, submitted paths, or email addresses.

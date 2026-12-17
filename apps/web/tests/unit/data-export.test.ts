@@ -8,6 +8,7 @@ import { ExportZip, MAX_ZIP_BYTES } from "@/modules/data-export/zip";
 
 const excluded = {
   User: ["addressVersion", "platformRole"],
+  Feedback: ["adminNote"],
   UserPreferences: [],
   Session: ["token", "userId"],
   Workspace: [],

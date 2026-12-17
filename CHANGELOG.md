@@ -6,6 +6,8 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Added
 
+- The app header shows a Beta notice and opens a feedback form. Users can see their submissions and status in Account settings and the personal export. Platform admins can review submissions, add notes, and change status with an audit record.
+
 - Platform admins can search users, grant Free or Pro, and revoke grants. Account settings show the effective plan and its end time. Both plans permit the existing features and limits.
 
 - Implemented v0.1 slice 8, manual repository and pull-request links. It is deployed to development. The owner accepted v0.1 for daily use. Release is pending.

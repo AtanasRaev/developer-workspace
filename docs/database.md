@@ -446,3 +446,14 @@ The migration adds `UserPreferences.onboardingHidden` with a default of `false`.
 - Admin grant and revoke transactions take the same advisory lock for the target user. A different active grant blocks creation. The writer reads PostgreSQL time after it gets the lock. Use the same lock for future grant writers.
 - `PlatformAuditEvent` records role, grant, and revoke changes in the same transaction as the change. It stores IDs and action-specific fields. The table trigger rejects updates and deletes. The application role can insert events. It cannot change a platform role or delete or truncate the event table.
 - `ADMIN_GRANT` is the current source. A later migration can add `STRIPE` to the source enum and keep existing grant rows.
+
+## Feedback (Implemented, v0.9 slice 2)
+
+`Feedback` stores account submissions. Its foreign key removes feedback when the account record is deleted. Its indexes sort by creation time and ID. Separate indexes support reads by user, status, and category. The runtime can select records and insert submissions. It can update only status, admin note, and the update time.
+
+The feedback table and its indexes start empty. Each migration uses a two-second local lock timeout.
+
+1. `20261217163000_feedback_audit_action` adds `FEEDBACK_STATUS_CHANGED`. The migration commits before any statement uses the new value. The existing actions stay valid.
+2. `20261217164000_feedback_audit_metadata` adds nullable columns and a replacement metadata check with `NOT VALID`. The replacement check applies to new writes. The old check also applies.
+3. `20261217165000_validate_feedback_audit` validates the replacement check in a separate transaction. The database can continue normal writes during validation.
+4. `20261217166000_finish_feedback_audit_check` removes the old check after validation. The replacement preserves the rules for role and plan events. The append-only trigger and table privileges still apply.

@@ -520,6 +520,9 @@ it("reads across page boundaries and rejects a ZIP that exceeds the byte limit",
 it("exports exactly the approved files and fields in both scopes", async () => {
   const owner = await createSignedInUser(db, "export-fields@example.test");
   const { personalId, workspaceId } = await populateExport(db, owner.userId);
+  await db.feedback.create({
+    data: { userId: owner.userId, category: "IDEA", message: "Export fixture" },
+  });
   expectExportFields("personal", [await exportFiles(await accountExport(owner.cookie))]);
   expectExportFields("workspace", [
     await exportFiles(await workspaceExport(workspaceId, owner.cookie)),

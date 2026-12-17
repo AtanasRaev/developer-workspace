@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { GetStartedLink } from "@/components/app/onboarding-preference";
 import { OverviewLink } from "@/components/app/overview-link";
+import { SendFeedback } from "@/components/app/send-feedback";
 import { SessionKeepAlive } from "@/components/app/session-keep-alive";
 import { SignOutButton } from "@/components/app/sign-out-button";
 import { withPageErrors } from "@/lib/page-errors";
@@ -18,7 +19,15 @@ export default async function AppLayout({ children }: Readonly<{ children: React
     <div className="flex min-h-dvh flex-col">
       <header className="border-b border-border print:hidden">
         <div className="mx-auto flex w-full max-w-3xl flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <OverviewLink className="font-semibold">Developer Workspace</OverviewLink>
+          <div className="flex flex-wrap items-center gap-2">
+            <OverviewLink className="font-semibold">Developer Workspace</OverviewLink>
+            <a
+              href="/beta"
+              className="rounded border px-1.5 py-0.5 text-xs underline underline-offset-2"
+            >
+              Beta
+            </a>
+          </div>
           <div className="flex min-w-0 flex-wrap items-center gap-3">
             <span className="max-w-full truncate text-sm text-muted-foreground">
               {me.user.name}
@@ -27,6 +36,7 @@ export default async function AppLayout({ children }: Readonly<{ children: React
               Account settings
             </a>
             <GetStartedLink />
+            <SendFeedback />
             <noscript>
               <p className="text-sm">Enable JavaScript to use Developer Workspace.</p>
             </noscript>

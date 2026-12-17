@@ -182,6 +182,25 @@ export async function writePersonalRows(
       select: fields.HerdrDevice,
     }),
   );
+  await rows.json(
+    "feedback",
+    (page) =>
+      db.feedback.findMany({
+        ...page,
+        where: account,
+        orderBy: { id: "asc" },
+        select: fields.Feedback,
+      }),
+    undefined,
+    measureRows(
+      db,
+      Prisma.sql`
+      SELECT octet_length(message) + coalesce(octet_length("pagePath"), 0)
+        + coalesce(octet_length("appVersion"), 0) AS bytes
+      FROM "Feedback" WHERE "userId" = ${userId}::uuid ORDER BY id
+    `,
+    ),
+  );
   await rows.csv(
     "timeEntries",
     TIME_CSV_HEADER,

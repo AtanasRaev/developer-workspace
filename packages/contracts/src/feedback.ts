@@ -1,0 +1,94 @@
+import { z } from "zod";
+import {
+  FEEDBACK_CATEGORIES,
+  FEEDBACK_STATUSES,
+  MAX_FEEDBACK_MESSAGE_LENGTH,
+  MAX_FEEDBACK_NOTE_LENGTH,
+  MAX_FEEDBACK_PATH_LENGTH,
+} from "./feedback-values";
+import { ListWorkspacesQuery } from "./v1";
+
+export const FEEDBACK_SUBMIT_MAX_BYTES = 32768;
+export const FEEDBACK_UPDATE_MAX_BYTES = 8192;
+
+export const FeedbackCategory = z.enum(FEEDBACK_CATEGORIES);
+export const FeedbackStatus = z.enum(FEEDBACK_STATUSES);
+
+const PagePath = z
+  .string()
+  .regex(/^\/(?!\/)/)
+  .refine((value) => {
+    const [pathname = ""] = value.split(/[?#]/, 1);
+    return (
+      pathname.length <= MAX_FEEDBACK_PATH_LENGTH &&
+      !/[^!-~]/.test(pathname) &&
+      !pathname.includes("\\")
+    );
+  })
+  .describe(
+    "Local URL pathname up to 2048 characters. The server discards the query and fragment.",
+  );
+
+export const CreateFeedbackInput = z.strictObject({
+  category: FeedbackCategory,
+  message: z
+    .string()
+    .trim()
+    .min(1)
+    .max(MAX_FEEDBACK_MESSAGE_LENGTH)
+    .refine((value) => !value.includes("\u0000")),
+  pagePath: PagePath.optional(),
+});
+export type CreateFeedbackInput = z.infer<typeof CreateFeedbackInput>;
+
+export const UpdateFeedbackInput = z
+  .strictObject({
+    status: FeedbackStatus.optional(),
+    adminNote: z
+      .string()
+      .trim()
+      .min(1)
+      .max(MAX_FEEDBACK_NOTE_LENGTH)
+      .refine((value) => !value.includes("\u0000"))
+      .nullable()
+      .optional(),
+  })
+  .refine(({ status, adminNote }) => status !== undefined || adminNote !== undefined);
+export type UpdateFeedbackInput = z.infer<typeof UpdateFeedbackInput>;
+
+export const FeedbackPageQuery = ListWorkspacesQuery.extend({
+  cursor: z.base64url().max(96).optional(),
+});
+export type FeedbackPageQuery = z.infer<typeof FeedbackPageQuery>;
+
+export const ListAdminFeedbackQuery = FeedbackPageQuery.extend({
+  status: FeedbackStatus.optional(),
+  category: FeedbackCategory.optional(),
+});
+export type ListAdminFeedbackQuery = z.infer<typeof ListAdminFeedbackQuery>;
+
+export const FeedbackParams = z.object({ feedbackId: z.uuid() });
+
+export const FeedbackItem = z.object({
+  id: z.uuid(),
+  category: FeedbackCategory,
+  message: z.string(),
+  status: FeedbackStatus,
+  createdAt: z.iso.datetime(),
+});
+
+export const AdminFeedbackListItem = FeedbackItem.pick({
+  id: true,
+  category: true,
+  status: true,
+  createdAt: true,
+}).extend({ preview: z.string() });
+
+export const AdminFeedbackDetail = FeedbackItem.extend({
+  pagePath: z.string().nullable(),
+  appVersion: z.string().nullable(),
+  adminNote: z.string().nullable(),
+  updatedAt: z.iso.datetime(),
+  user: z.object({ id: z.uuid(), name: z.string(), email: z.string() }),
+});
+export type AdminFeedbackDetail = z.infer<typeof AdminFeedbackDetail>;

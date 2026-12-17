@@ -13,6 +13,7 @@ import { type PlanGrant, Prisma, type User } from "@/generated/prisma/client";
 import { decodeCursor, encodeCursor } from "@/lib/api/cursor";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
+import { lockPlatformAdmin } from "./authorization";
 import {
   currentGrantForUser,
   effectivePlanOf,
@@ -137,10 +138,7 @@ export async function getAdminUserGrants(userId: string, query: ListPlanGrantsQu
 
 /** Hold the actor's current role through the write. Serialize all grant changes for the target. */
 async function lockGrantWrite(tx: Prisma.TransactionClient, actorId: string, userId: string) {
-  const [actor] = await tx.$queryRaw<{ id: string }[]>`
-    SELECT id FROM "User" WHERE id = ${actorId}::uuid AND "platformRole" = 'ADMIN' FOR SHARE
-  `;
-  if (!actor) throw new ApiError("NOT_FOUND");
+  await lockPlatformAdmin(tx, actorId);
   await tx.$executeRaw`
     SELECT pg_advisory_xact_lock(hashtextextended('plan-grant:' || (${userId}::uuid)::text, 0))
   `;

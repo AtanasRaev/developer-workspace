@@ -5,10 +5,13 @@
     "/_global-error": 571156,
     "/_not-found": 608306,
     "/admin": 608339,
+    "/admin/feedback": 608339,
+    "/admin/feedback/[feedbackId]": 645896,
     "/admin/users/[userId]": 638996,
     "/app": 754525,
     "/app/invitations": 649634,
     "/app/settings": 641537,
+    "/app/settings/feedback": 645489,
     "/app/workspaces/[workspaceId]/clients": 760659,
     "/app/workspaces/[workspaceId]/development-cost-report": 642500,
     "/app/workspaces/[workspaceId]/herdr-devices": 645585,
@@ -29,6 +32,7 @@
     "/app/workspaces/[workspaceId]/settings": 642500,
     "/app/workspaces/[workspaceId]/time": 652774,
     "/app/workspaces/[workspaceId]/work-status": 646665,
+    "/beta": 608339,
     "/check-your-email": 649469,
     "/forgot-password": 649469,
     "/getting-started/guide": 608306,
@@ -37,5 +41,5 @@
     "/sign-up": 649364,
     "/verify-email": 650033
   },
-  "total": 1301643
+  "total": 1341084
 }
