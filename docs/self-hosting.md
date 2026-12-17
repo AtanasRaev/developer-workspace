@@ -124,6 +124,8 @@ Use a positive hop count only when every request goes through the same number of
 
 ## Upgrade (Implemented, v0.8)
 
+The migration `20261217150000_onboarding_timer_evidence` backfills `CompletedTimerSession`. It locks `CompletedTimerSession` and `ProjectTimerRequest` until the transaction ends. For large installations, run the upgrade when database activity is low.
+
 1. Make a database backup.
 2. If `RUNTIME_DATABASE_PASSWORD` is missing from `.env`, make it as described in the configuration table.
 3. Pull the new source and rebuild the images.

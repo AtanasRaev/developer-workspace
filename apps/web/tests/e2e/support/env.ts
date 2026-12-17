@@ -16,6 +16,7 @@ export const BASE_URL = `http://localhost:${E2E_PORT}`;
 /** The E2E users. Only these emails are in the allowlist of the E2E server. */
 export const E2E_USERS = {
   onboarding: { name: "First Run", email: "e2e-onboarding@example.test" },
+  onboardingNoScript: { name: "First Run", email: "e2e-onboarding-no-script@example.test" },
   dataExport: { name: "Export User", email: "e2e-data-export@example.test" },
   recovery: { email: "e2e-recovery@example.com", name: "E2E Recovery User" },
   flow: { email: "e2e-flow@example.com", name: "E2E Flow User" },

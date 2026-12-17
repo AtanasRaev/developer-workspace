@@ -27,6 +27,9 @@ export default async function AppLayout({ children }: Readonly<{ children: React
               Account settings
             </a>
             <GetStartedLink />
+            <noscript>
+              <p className="text-sm">Enable JavaScript to use Developer Workspace.</p>
+            </noscript>
             <SignOutButton />
           </div>
         </div>

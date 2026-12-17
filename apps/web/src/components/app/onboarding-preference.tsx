@@ -123,7 +123,6 @@ export function DismissOnboarding() {
       >
         Hide checklist
       </Button>
-      <noscript>Enable JavaScript to hide the checklist.</noscript>
       {error && <p role="alert">Could not hide Get started. Try again.</p>}
     </div>
   );

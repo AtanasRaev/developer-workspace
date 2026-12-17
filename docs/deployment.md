@@ -328,6 +328,10 @@ The deploy workflow applies the migrations first. Then it deploys the new app ve
 - Example: to rename a column, (1) add the new column and write to both, (2) copy the data and read the new column, (3) in a later release, drop the old column.
 - Migrations are forward-only. Do not change a migration after it is applied. Make a new migration.
 
+### Onboarding upgrade (Implemented, v0.8)
+
+The migration `20261217150000_onboarding_timer_evidence` backfills `CompletedTimerSession`. It locks `CompletedTimerSession` and `ProjectTimerRequest` until the transaction ends. For large installations, run the upgrade when database activity is low.
+
 ### Migration compatibility check
 
 Script: `apps/web/scripts/check-migrations.ts`. Command: `pnpm --filter @devws/web db:check-migrations <mode>`. Tests: `apps/web/tests/unit/check-migrations.test.ts`.

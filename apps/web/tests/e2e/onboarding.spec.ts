@@ -16,6 +16,32 @@ test("the getting started guide gives full repository links", async ({ request }
   }
 });
 
+test("the signed-in app shows the JavaScript notice with scripts off", async ({
+  baseURL,
+  browser,
+  page,
+}) => {
+  await signUp(page, E2E_USERS.onboardingNoScript);
+
+  const context = await browser.newContext({
+    baseURL,
+    javaScriptEnabled: false,
+    storageState: await page.context().storageState(),
+  });
+  try {
+    const app = await context.newPage();
+    for (const path of ["/app", "/app?help=get-started#get-started"]) {
+      await app.goto(path);
+      await expect(app).toHaveURL(path);
+      await expect(
+        app.getByText("Enable JavaScript to use Developer Workspace.", { exact: true }),
+      ).toBeVisible();
+    }
+  } finally {
+    await context.close();
+  }
+});
+
 test("a new verified user completes the core checklist and can hide and show it", async ({
   page,
 }) => {
@@ -88,11 +114,8 @@ test("a new verified user completes the core checklist and can hide and show it"
   });
   const hide = page.getByRole("button", { name: "Hide checklist" });
   try {
-    const response = await page.goto("/app?help=get-started#get-started", { waitUntil: "commit" });
+    await page.goto("/app?help=get-started#get-started", { waitUntil: "commit" });
     await expect(hide).toBeDisabled();
-    expect(await response?.text()).toContain(
-      "<noscript>Enable JavaScript to hide the checklist.</noscript>",
-    );
     await checklist.getByRole("link", { name: "Open device enrollment" }).focus();
     await page.keyboard.press("Tab");
     await expect(hide).not.toBeFocused();
