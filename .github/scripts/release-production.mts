@@ -259,9 +259,11 @@ export async function releaseProduction(
     }
     if ((await stableAssignment()) !== id) throw unexpectedAssignment();
   } else {
-    if ((await stableAssignment()) === previous) {
+    const current = await stableAssignment();
+    if (current === previous) {
       throw new ReleaseError("Production promotion failed. The previous assignment was verified.");
     }
+    if (current !== id) throw unexpectedAssignment();
     await recover();
   }
 

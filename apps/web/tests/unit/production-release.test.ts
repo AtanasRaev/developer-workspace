@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
+import { Console } from "node:console";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { checkProductionConfig } from "../../../../.github/scripts/check-production-config.mts";
 import { releaseProduction } from "../../../../.github/scripts/release-production.mts";
 import {
@@ -186,6 +187,8 @@ function releaseFixture(initial: string | null = "dpl_Previous") {
     assign: (id: string | null) => {
       assignment = id;
     },
+    stableDeployment: () => assignment,
+    aliasDeployment: () => assignment,
     pause: async () => {},
     appResponse: (() => undefined) as (origin: string, path: string) => Response | undefined,
   };
@@ -200,8 +203,8 @@ function releaseFixture(initial: string | null = "dpl_Previous") {
           calls.push("promote");
           controls.promote();
         } else {
-          expect(url.pathname).toBe(`/v9/projects/prj_Example/rollback/${initial}`);
           calls.push("restore");
+          expect(url.pathname).toBe(`/v9/projects/prj_Example/rollback/${initial}`);
           assignment = initial;
         }
         return new Response(null, { status: 202 });
@@ -210,22 +213,24 @@ function releaseFixture(initial: string | null = "dpl_Previous") {
         expect(url.searchParams.get("rollbackInfo")).toBe("true");
         return Response.json({ id: env.VERCEL_PROJECT_ID, lastAliasRequest: job });
       }
+      if (init?.method === "DELETE") {
+        calls.push("restore");
+        expect(url.pathname).toBe("/now/aliases/alias_Stable");
+        assignment = null;
+        return new Response(null, { status: 204 });
+      }
       if (url.pathname === "/now/aliases/stable.example.com") {
         return Response.json({
           alias: "stable.example.com",
-          deploymentId: assignment,
+          deploymentId: controls.aliasDeployment(),
           projectId: env.VERCEL_PROJECT_ID,
           uid: "alias_Stable",
         });
       }
-      if (init?.method === "DELETE") {
-        expect(url.pathname).toBe("/now/aliases/alias_Stable");
-        calls.push("restore");
-        assignment = null;
-        return new Response(null, { status: 204 });
-      }
       expect(url.pathname).toMatch(/^\/v13\/deployments\//);
-      const id = url.pathname.endsWith("candidate.vercel.app") ? "dpl_New" : assignment;
+      const id = url.pathname.endsWith("candidate.vercel.app")
+        ? "dpl_New"
+        : controls.stableDeployment();
       return id
         ? Response.json({
             id,
@@ -254,9 +259,9 @@ function releaseFixture(initial: string | null = "dpl_Previous") {
       );
     }
     const staged = url.origin === candidate;
+    calls.push(`${staged ? "candidate" : "stable"}${url.pathname}`);
     expect(bypass).toBe(staged ? env.VERCEL_AUTOMATION_BYPASS_SECRET : null);
     if (!staged) expect(assignment).toBe("dpl_New");
-    calls.push(`${staged ? "candidate" : "stable"}${url.pathname}`);
     const override = controls.appResponse(url.origin, url.pathname);
     if (override) return override;
     switch (url.pathname) {
@@ -310,6 +315,43 @@ it("checks the protected candidate before promotion and the public deployment af
   expect(release.calls).toEqual([...candidateChecks, "promote", ...publicChecks]);
   expect(release.assignment()).toBe("dpl_New");
 });
+
+it.each([false, true])(
+  "keeps the bypass secret out of both streams, with a failed request: %s",
+  async (fails) => {
+    const release = releaseFixture();
+    const bypass = env.VERCEL_AUTOMATION_BYPASS_SECRET;
+    let healthRequests = 0;
+    release.controls.appResponse = (origin, path) => {
+      if (origin !== candidate || path !== "/api/v1/health") return;
+      healthRequests++;
+      if (fails && healthRequests === 1) throw new Error(`Candidate request failed: ${bypass}`);
+      return Response.json(
+        { data: { status: "ok" }, message: bypass },
+        { status: fails ? 500 : 200 },
+      );
+    };
+
+    const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    vi.stubGlobal("console", new Console(process.stdout, process.stderr));
+    try {
+      if (fails) {
+        await expect(release.run()).rejects.toThrow("candidate verification failed");
+        expect(healthRequests).toBe(6);
+      } else {
+        await expect(release.run()).resolves.toBeUndefined();
+        expect(healthRequests).toBe(1);
+      }
+      expect(stdout.mock.calls.map(([chunk]) => String(chunk)).join("")).not.toContain(bypass);
+      expect(stderr.mock.calls.map(([chunk]) => String(chunk)).join("")).not.toContain(bypass);
+    } finally {
+      vi.unstubAllGlobals();
+      stdout.mockRestore();
+      stderr.mockRestore();
+    }
+  },
+);
 
 it("sends no promotion request when candidate readiness fails", async () => {
   const release = releaseFixture();
@@ -368,6 +410,29 @@ it.each(["dpl_New", "dpl_Other"])(
   },
 );
 
+it("requires owner action when a lost POST assigns the candidate but reports success for another deployment", async () => {
+  const release = releaseFixture(null);
+  release.controls.promote = () => {
+    release.assign("dpl_New");
+    release.setJob({ ...pendingPromotion, toDeploymentId: "dpl_Other", jobStatus: "succeeded" });
+    throw new Error("Lost POST response");
+  };
+  await expect(release.run()).rejects.toThrow("Owner action required");
+  expect(release.calls).toEqual([...candidateChecks, "promote"]);
+  expect(release.assignment()).toBe("dpl_New");
+});
+
+it("requires owner action when a lost POST leaves the same failed candidate request in place", async () => {
+  const release = releaseFixture();
+  release.setJob({ ...pendingPromotion, jobStatus: "failed" });
+  release.controls.promote = () => {
+    throw new Error("Lost POST response");
+  };
+  await expect(release.run()).rejects.toThrow("Owner action required");
+  expect(release.calls).toEqual([...candidateChecks, "promote"]);
+  expect(release.assignment()).toBe("dpl_Previous");
+});
+
 it("verifies the previous assignment after the candidate's promotion fails", async () => {
   const release = releaseFixture(null);
   release.controls.promote = () => {
@@ -377,6 +442,31 @@ it("verifies the previous assignment after the candidate's promotion fails", asy
   expect(release.calls).toEqual([...candidateChecks, "promote"]);
   expect(release.assignment()).toBeNull();
 });
+
+it.each([
+  ["dpl_Previous", "failed"],
+  ["dpl_Previous", "skipped"],
+  [null, "failed"],
+  [null, "skipped"],
+])(
+  "stops at the first recovery conflict with previous deployment %s and promotion result %s",
+  async (initial, jobStatus) => {
+    const release = releaseFixture(initial);
+    const recoveryLookup = vi
+      .fn(() => release.assignment())
+      .mockImplementationOnce(() => {
+        release.assign("dpl_New");
+        return "dpl_Other";
+      });
+    release.controls.promote = () => {
+      release.setJob({ ...pendingPromotion, jobStatus });
+      release.controls.stableDeployment = recoveryLookup;
+    };
+    await expect(release.run()).rejects.toThrow("Owner action required");
+    expect(release.calls).toEqual([...candidateChecks, "promote"]);
+    expect(recoveryLookup).toHaveBeenCalledTimes(1);
+  },
+);
 
 it("leaves a concurrent first assignment in place when staging completes", async () => {
   const release = releaseFixture(null);
@@ -424,6 +514,34 @@ it("does not recover over a new provider assignment request while the candidate 
   await expect(release.run()).rejects.toThrow("Owner action required");
   expect(release.calls).toEqual([...candidateChecks, "promote", ...publicChecks.slice(0, 3)]);
   expect(release.assignment()).toBe("dpl_New");
+});
+
+it("keeps the first release alias when it points to another deployment", async () => {
+  const release = releaseFixture(null);
+  release.controls.appResponse = (origin, path) => {
+    if (origin === stable && path === "/sign-in") return new Response("Unexpected sign-in page");
+  };
+  release.controls.aliasDeployment = () => "dpl_Other";
+
+  await expect(release.run()).rejects.toThrow("Owner action required");
+  expect(release.calls).toEqual([...candidateChecks, "promote", ...publicChecks.slice(0, 3)]);
+  expect(release.assignment()).toBe("dpl_New");
+});
+
+it("keeps the first release alias when the stable assignment changes after the alias lookup", async () => {
+  const release = releaseFixture(null);
+  release.controls.appResponse = (origin, path) => {
+    if (origin === stable && path === "/sign-in") return new Response("Unexpected sign-in page");
+  };
+  release.controls.aliasDeployment = () => {
+    const id = release.assignment();
+    release.assign("dpl_Other");
+    return id;
+  };
+
+  await expect(release.run()).rejects.toThrow("Owner action required");
+  expect(release.calls).toEqual([...candidateChecks, "promote", ...publicChecks.slice(0, 3)]);
+  expect(release.assignment()).toBe("dpl_Other");
 });
 
 it.each(["dpl_Previous", null])(
