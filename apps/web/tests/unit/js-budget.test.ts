@@ -70,6 +70,22 @@ describe("JavaScript measurement", () => {
     await expect(measureJavaScript(build)).resolves.toEqual({ routes: { "/": 8 }, total: 8 });
   });
 
+  it("rejects entry lists that contain only root JavaScript", async () => {
+    await writePageManifest({ "[project]/layout": [root], "[project]/page": [root] });
+    await expect(measureJavaScript(build)).rejects.toThrow("Missing page JavaScript for /.");
+  });
+
+  it("rejects entry lists that contain only root JavaScript and polyfills", async () => {
+    const polyfill = "static/chunks/polyfill.js";
+    await writeFile(join(build, polyfill), "polyfill");
+    await writeFile(
+      join(build, "build-manifest.json"),
+      JSON.stringify({ rootMainFiles: [root], polyfillFiles: [polyfill] }),
+    );
+    await writePageManifest({ "[project]/layout": [root], "[project]/page": [polyfill] });
+    await expect(measureJavaScript(build)).rejects.toThrow("Missing page JavaScript for /.");
+  });
+
   it("fails the budget command when the checked-in JSON has a string margin", async () => {
     await writePageManifest({ "[project]/page": [page] });
     const script = join(build, "check-js-budget.ts");

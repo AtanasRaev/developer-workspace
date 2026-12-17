@@ -56,7 +56,7 @@ export async function measureJavaScript(build: string) {
   ) {
     throw new Error("Invalid shared JavaScript in the Next.js build manifest.");
   }
-  const { rootMainFiles, polyfillFiles } = shared;
+  const sharedChunks = new Set([...shared.rootMainFiles, ...shared.polyfillFiles]);
 
   const routePaths = await readJson("app-path-routes-manifest.json");
   if (!isRecord(routePaths)) throw new Error("Invalid Next.js app route manifest.");
@@ -89,12 +89,16 @@ export async function measureJavaScript(build: string) {
     }
     const lists = Object.values(manifest.entryJSFiles);
     if (!lists.every(isChunkList)) throw new Error(`Invalid JavaScript file list for ${route}.`);
-    if (!lists.length || lists.some((list) => list.length === 0)) {
+    const entryChunks = lists.flat();
+    if (
+      lists.some((list) => list.length === 0) ||
+      !entryChunks.some((chunk) => !sharedChunks.has(chunk))
+    ) {
       throw new Error(`Missing page JavaScript for ${route}.`);
     }
 
     let bytes = 0;
-    for (const chunk of new Set([...rootMainFiles, ...polyfillFiles, ...lists.flat()])) {
+    for (const chunk of new Set([...sharedChunks, ...entryChunks])) {
       let size = allChunks.get(chunk);
       if (size === undefined) {
         const file = await stat(join(build, chunk));
