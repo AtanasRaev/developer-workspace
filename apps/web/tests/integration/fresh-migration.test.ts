@@ -1,3 +1,4 @@
+import { ensurePersonalWorkspace } from "@/modules/identity/bootstrap";
 import { execFile } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readdirSync } from "node:fs";
@@ -534,6 +535,7 @@ describe("v0.0.7 migration upgrade", () => {
         });
         expect(signUp.status).toBe(200);
         const user = await client.user.findUniqueOrThrow({ where: { email } });
+        await ensurePersonalWorkspace(user.id, client);
         await client.userPreferences.update({
           where: { userId: user.id },
           data: { currency: "GBP", timezone: "Europe/Sofia" },
@@ -556,7 +558,8 @@ describe("v0.0.7 migration upgrade", () => {
 
         await deployMigrations(UPGRADE_SCHEMA);
         expect(await appliedMigrations(UPGRADE_SCHEMA)).toEqual(MIGRATIONS);
-        expect(await snapshot()).toEqual(before);
+        expect(before.emailVerified).toBe(false);
+        expect(await snapshot()).toEqual({ ...before, emailVerified: true });
         expect(await client.project.count()).toBe(0);
         expect(await client.projectRate.count()).toBe(0);
 
@@ -566,7 +569,7 @@ describe("v0.0.7 migration upgrade", () => {
         });
         expect(signIn.status).toBe(200);
         expect(sessionCookie(signIn)).toBeDefined();
-        expect(await snapshot()).toEqual(before);
+        expect(await snapshot()).toEqual({ ...before, emailVerified: true });
       } finally {
         try {
           await client.$disconnect();
@@ -615,6 +618,8 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
         body: { ...credentials, name: "Projects Migration Owner" },
       });
       expect(signUp.status).toBe(200);
+      const account = await client.user.findUniqueOrThrow({ where: { email } });
+      await ensurePersonalWorkspace(account.id, client);
       const user = await client.user.findUniqueOrThrow({
         where: { email },
         include: { ownedWorkspaces: true },
@@ -1032,6 +1037,21 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
         `,
         ).toEqual([{ name: "name" }, { name: "updatedAt" }]);
       }
+      if (projectClientsUpgrade) {
+        const verificationTable = `"${schema}"."Verification"`;
+        expect(
+          await client.$queryRaw`
+          SELECT op, has_table_privilege('devws_app_runtime', ${verificationTable}, op) AS allowed
+          FROM unnest(ARRAY['SELECT', 'INSERT', 'DELETE', 'UPDATE', 'TRUNCATE']) AS op
+        `,
+        ).toEqual([
+          { op: "SELECT", allowed: true },
+          { op: "INSERT", allowed: true },
+          { op: "DELETE", allowed: true },
+          { op: "UPDATE", allowed: false },
+          { op: "TRUNCATE", allowed: false },
+        ]);
+      }
       if (preserveMergeFact) {
         const access = await client.$queryRaw<
           { functions: bigint; tables: bigint; allowedFunctions: bigint; allowedTables: bigint }[]
@@ -1054,7 +1074,7 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
           { functions: 6n, tables: 3n, allowedFunctions: 0n, allowedTables: 0n },
         ]);
       }
-      expect(await snapshot()).toEqual(before);
+      expect(await snapshot()).toEqual({ ...before, emailVerified: true });
       expect(
         await client.project.findMany({
           where: { workspaceId },
@@ -1343,7 +1363,7 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
       const signIn = await authRequest("/sign-in/email", { auth, body: credentials });
       expect(signIn.status).toBe(200);
       expect(sessionCookie(signIn)).toBeDefined();
-      expect(await snapshot()).toEqual(before);
+      expect(await snapshot()).toEqual({ ...before, emailVerified: true });
       expect(await readTasks()).toEqual(tasksBefore);
       if ((!preserveTimers || preservePrices) && !preserveLinks)
         expect(await readTimeEntries()).toEqual(timeEntriesBefore);

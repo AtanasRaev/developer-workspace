@@ -1,5 +1,8 @@
+import { dirname, join } from "node:path";
+import { readFile, rm } from "node:fs/promises";
+import { captureFile, type MailKind } from "../../../src/modules/identity/mail-capture";
 import { expect, type Page, type Response, test as base } from "@playwright/test";
-import { E2E_PASSWORD } from "./env";
+import { E2E_PASSWORD, serverLogFile } from "./env";
 import { clearRateLimits } from "./test-db";
 
 export { expect };
@@ -55,12 +58,49 @@ export async function expectPageCsp(page: Page, response: Response | null): Prom
 }
 
 /** Fills the sign-up form and submits it. */
-export async function signUp(page: Page, user: { name: string; email: string }): Promise<void> {
+export async function submitRegistration(
+  page: Page,
+  user: { name: string; email: string },
+): Promise<void> {
+  await rm(captureFile(join(dirname(serverLogFile()), "mail"), "verify", user.email), {
+    force: true,
+  });
   await page.goto("/sign-up");
   await page.getByLabel("Name").fill(user.name);
   await page.getByLabel("Email").fill(user.email);
   await page.getByLabel("Password", { exact: true }).fill(E2E_PASSWORD);
   await page.getByRole("button", { name: "Create account" }).click();
+}
+
+export async function capturedMail(kind: MailKind, email: string): Promise<string> {
+  const path = captureFile(join(dirname(serverLogFile()), "mail"), kind, email);
+  let value = "";
+  await expect
+    .poll(async () => {
+      try {
+        value = await readFile(path, "utf8");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+      return value !== "";
+    })
+    .toBe(true);
+  return value;
+}
+
+export async function verifyEmail(page: Page, email: string): Promise<void> {
+  await page.goto(await capturedMail("verify", email));
+  await page.getByRole("button", { name: "Verify email" }).click();
+  await expect(page.getByRole("heading", { name: "Email verified" })).toBeVisible();
+}
+
+export async function signUp(page: Page, user: { name: string; email: string }): Promise<void> {
+  await submitRegistration(page, user);
+  await expect(page).toHaveURL("/check-your-email");
+  await verifyEmail(page, user.email);
+  await page.getByRole("link", { name: "Sign in" }).click();
+  await signIn(page, user.email);
+  await expect(page).toHaveURL("/app");
 }
 
 /** Fills the sign-in form and submits it. */

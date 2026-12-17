@@ -1,3 +1,6 @@
+import { readFile } from "node:fs/promises";
+import { expect } from "vitest";
+import { captureFile, type MailKind } from "@/modules/identity/mail-capture";
 import { type Auth, getAuth } from "@/lib/auth";
 
 export const BASE_URL = "http://localhost:3000";
@@ -40,4 +43,18 @@ export function sessionCookie(res: Response): string | undefined {
     }
   }
   return undefined;
+}
+
+export async function readCapturedMail(kind: MailKind, email: string): Promise<URL> {
+  return new URL(await readFile(captureFile(process.env.EMAIL_CAPTURE_DIR!, kind, email), "utf8"));
+}
+
+export async function verifyCapturedEmail(
+  email: string,
+  options: Pick<AuthRequestOptions, "auth" | "ip"> = {},
+) {
+  const link = await readCapturedMail("verify", email);
+  const token = new URLSearchParams(link.hash.slice(1)).get("token");
+  const res = await authRequest("/verify-email", { ...options, origin: BASE_URL, body: { token } });
+  expect(res.status).toBe(200);
 }

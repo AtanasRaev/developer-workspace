@@ -17,6 +17,7 @@ export function SignUpForm() {
     <AuthForm
       pagePath="/sign-up"
       path="/api/auth/sign-up/email"
+      success={{ href: "/check-your-email" }}
       fields={["name", "email", "password"]}
       submitLabel="Create account"
       pendingLabel="Creating account…"

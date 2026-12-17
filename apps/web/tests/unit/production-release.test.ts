@@ -26,9 +26,16 @@ const settings = () => `
 DEVWS_DEPLOYMENT=production
 BETTER_AUTH_URL=${stable}
 AUTH_TRUSTED_PROXY=vercel
+EMAIL_VERIFICATION_TRANSPORT=resend
+EMAIL_VERIFICATION_FROM=sender@example.invalid
 PRODUCTION_DB_ENDPOINT=${endpoint}
 `;
-const secrets = ["DATABASE_URL", "BETTER_AUTH_SECRET", "SIGNUP_ALLOWED_EMAILS"].map((key) => ({
+const secrets = [
+  "DATABASE_URL",
+  "BETTER_AUTH_SECRET",
+  "SIGNUP_ALLOWED_EMAILS",
+  "RESEND_API_KEY",
+].map((key) => ({
   key,
   target: ["production"],
   type: "sensitive",
@@ -42,6 +49,21 @@ describe("Vercel v10 production settings", () => {
     await expect(
       checkSettings({ envs: secrets, hiddenProductionEnvCount: 0 }),
     ).resolves.toBeUndefined();
+  });
+
+  it("requires the Resend key and rejects capture in production", async () => {
+    await expect(
+      checkSettings({
+        envs: secrets.filter(({ key }) => key !== "RESEND_API_KEY"),
+        hiddenProductionEnvCount: 0,
+      }),
+    ).resolves.toContain("RESEND_API_KEY Secret");
+    await expect(
+      checkSettings({
+        envs: [...secrets, { key: "EMAIL_CAPTURE_DIR", target: ["production"] }],
+        hiddenProductionEnvCount: 0,
+      }),
+    ).resolves.toContain("Remove EMAIL_CAPTURE_DIR");
   });
 
   it.each([200, 206])("rejects a partial response with status %s", async (status) => {

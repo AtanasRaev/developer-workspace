@@ -185,9 +185,13 @@ Compose supports a fixed trusted proxy path for authentication rate limits and s
 
 The manual workflow checks CI for the tip of `main`, migrates the production database and deploys to a separate Vercel project. The app requires an email allowlist for registration. A separate workflow encrypts backups with age. The owner must create the free-tier resources, run the first deploy and verify a local restore. [Production setup and recovery](deployment.md#production-implemented-in-the-repository-v08)
 
+### Registration email verification and password recovery (Implemented in the repository, v0.8 slice 5)
+
+New accounts need email verification before sign-in. Existing accounts keep access after the migration. Users can reset a password by email. Both flows use the shared mail transport. See [Authentication](security.md#registration-email-and-password-recovery-implemented-v08).
+
 ### Remaining work (Planned, v0.8)
 
-Public registration requires email verification at registration and password recovery. Security hardening, onboarding, accessibility, performance and data export remain open.
+The owner must decide when to enable public registration. Security hardening, onboarding, accessibility, performance and data export remain open.
 
 Completion criterion: a developer who does not know the project can install or register, connect a project and start work without help.
 

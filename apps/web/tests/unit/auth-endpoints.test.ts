@@ -45,12 +45,16 @@ describe("Better Auth endpoints", () => {
     expect(new Set(DISABLED_AUTH_PATHS).size).toBe(DISABLED_AUTH_PATHS.length);
   });
 
-  it("enable only the four endpoints of v0.0.3", () => {
+  it("enable only the account and session endpoints", () => {
     expect([...ENABLED_AUTH_PATHS].sort()).toEqual([
       "/get-session",
+      "/request-password-reset",
+      "/reset-password",
+      "/send-verification-email",
       "/sign-in/email",
       "/sign-out",
       "/sign-up/email",
+      "/verify-email",
     ]);
   });
 
@@ -70,7 +74,7 @@ describe("ENABLED_AUTH_ROUTES", () => {
         expect({ path, enabled, allowed }).toEqual({
           path,
           enabled,
-          allowed: expect.arrayContaining([enabled]),
+          allowed: expect.arrayContaining([path === "/verify-email" ? "GET" : enabled]),
         });
       }
     }
@@ -82,6 +86,10 @@ describe("ENABLED_AUTH_ROUTES", () => {
       "/sign-in/email": ["POST"],
       "/sign-out": ["POST"],
       "/get-session": ["GET"],
+      "/send-verification-email": ["POST"],
+      "/verify-email": ["POST"],
+      "/request-password-reset": ["POST"],
+      "/reset-password": ["POST"],
     });
   });
 });

@@ -18,7 +18,10 @@ import { createSignedInUser, createTeamWorkspace } from "../setup/users";
 const mail = vi.hoisted(() => ({
   send: vi.fn<(message: { to: string; code: string }) => Promise<void>>(),
 }));
-vi.mock("@/modules/identity/verification-mail", () => ({ getVerificationMailer: () => mail.send }));
+vi.mock(import("@/modules/identity/verification-mail"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  getVerificationMailer: () => mail.send,
+}));
 
 function emailRequest(body: object, cookie?: string, headers: Record<string, string> = {}) {
   return apiRequest(verifyEmail, "/account/email-verification", {

@@ -1,5 +1,7 @@
 import { resolve } from "node:path";
 import type { NextConfig } from "next";
+import { PHASE_DEVELOPMENT_SERVER, PHASE_PRODUCTION_SERVER } from "next/constants";
+import { validateMailEnv } from "./src/lib/env/mail";
 
 /**
  * Security headers on every response: pages, `/api/*` (JSON, error envelopes, 404 and 405) and
@@ -12,7 +14,7 @@ export const SECURITY_HEADERS: ReadonlyArray<{ key: string; value: string }> = [
   { key: "X-Frame-Options", value: "DENY" },
 ];
 
-const nextConfig: NextConfig = {
+export const nextConfig: NextConfig = {
   ...(process.env.DEVWS_STANDALONE === "1" && {
     output: "standalone",
     outputFileTracingRoot: resolve(import.meta.dirname, "../.."),
@@ -39,4 +41,9 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default nextConfig;
+export default function configure(phase: string): NextConfig {
+  if (phase === PHASE_DEVELOPMENT_SERVER || phase === PHASE_PRODUCTION_SERVER) {
+    validateMailEnv(process.env);
+  }
+  return nextConfig;
+}

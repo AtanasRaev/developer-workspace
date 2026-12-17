@@ -1,5 +1,6 @@
 import "server-only";
 import { z } from "zod";
+import { validateMailEnv } from "./mail.ts";
 import { productionDatabaseUrl } from "./production.ts";
 
 /**
@@ -152,8 +153,7 @@ const authEnvSourceSchema = authEnvSchema
       ctx.addIssue({
         code: "custom",
         path: ["ALLOW_OPEN_REGISTRATION"],
-        message:
-          "must be unset until email verification and password recovery are required for open registration",
+        message: "must be unset while registration uses an allowlist",
       });
     }
     if (!production) return;
@@ -229,7 +229,9 @@ export function getDatabaseEnv(): DatabaseEnv {
 }
 
 export function parseAuthEnv(source: Record<string, string | undefined>): AuthEnv {
-  return parseGroup("auth", authEnvSourceSchema, source);
+  const env = parseGroup("auth", authEnvSourceSchema, source);
+  validateMailEnv(source);
+  return env;
 }
 
 let authEnv: AuthEnv | undefined;

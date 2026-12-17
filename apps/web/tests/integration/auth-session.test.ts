@@ -1,6 +1,12 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/lib/db";
-import { authRequest, BASE_URL, SESSION_COOKIE, sessionCookie } from "../setup/auth-request";
+import {
+  authRequest,
+  BASE_URL,
+  SESSION_COOKIE,
+  sessionCookie,
+  verifyCapturedEmail,
+} from "../setup/auth-request";
 import { resetTestDatabase } from "../setup/reset-db";
 
 const db = getDb();
@@ -20,6 +26,8 @@ async function signUpOwner(): Promise<string> {
     ip: nextIp(),
   });
   expect(res.status).toBe(200);
+  await verifyCapturedEmail(EMAIL, { ip: nextIp() });
+  expect((await signIn()).status).toBe(200);
   const user = await db.user.findUniqueOrThrow({ where: { email: EMAIL } });
   return user.id;
 }
@@ -146,7 +154,7 @@ describe("sign-out", () => {
     const res = await authRequest("/sign-out", { cookie, origin: BASE_URL, ip: nextIp() });
     expect(res.status).toBe(200);
     expect(await db.session.count({ where: { token } })).toBe(0);
-    // The sign-up session of the same user is not affected.
+    // The other sign-in session of this user stays active.
     expect(await db.session.count()).toBe(1);
 
     const after = await getSession(cookie);

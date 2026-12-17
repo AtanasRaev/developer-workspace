@@ -312,6 +312,9 @@ describe("hosted production environment", () => {
     BETTER_AUTH_URL: "https://production.example.com",
     AUTH_TRUSTED_PROXY: "vercel",
     SIGNUP_ALLOWED_EMAILS: " First@Example.com , second@example.com ",
+    EMAIL_VERIFICATION_TRANSPORT: "resend",
+    EMAIL_VERIFICATION_FROM: "sender@example.invalid",
+    RESEND_API_KEY: "re_synthetic",
   };
   const runtimeUrl =
     "postgresql://devws_app_runtime:synthetic@ep-test-pooler.region.aws.neon.tech/devws_prod?sslmode=verify-full";

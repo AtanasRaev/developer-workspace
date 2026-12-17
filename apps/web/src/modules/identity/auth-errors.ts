@@ -11,10 +11,9 @@ export const NETWORK_AUTH_ERROR =
 
 const MESSAGES: Readonly<Record<string, string>> = {
   SIGNUP_NOT_ALLOWED: "Registration is not available for this email address.",
-  // The API already tells an allowed email that an account exists. The text stays neutral.
-  USER_ALREADY_EXISTS: "Could not create the account. If you have an account, sign in.",
-  USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL:
-    "Could not create the account. If you have an account, sign in.",
+  EMAIL_NOT_VERIFIED: "Verify your email before you sign in.",
+  TOKEN_EXPIRED: "This link has expired. Request a new link.",
+  INVALID_TOKEN: "This link is invalid, expired or already used. Request a new link.",
   PASSWORD_TOO_SHORT: "Use a password with 15 to 128 characters.",
   PASSWORD_TOO_LONG: "Use a password with 15 to 128 characters.",
   INVALID_EMAIL: "Enter a valid email address.",
@@ -32,8 +31,6 @@ const MESSAGES: Readonly<Record<string, string>> = {
  */
 const FIELD_ERROR_CODES: ReadonlySet<string> = new Set([
   "SIGNUP_NOT_ALLOWED",
-  "USER_ALREADY_EXISTS",
-  "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL",
   "PASSWORD_TOO_SHORT",
   "PASSWORD_TOO_LONG",
   "INVALID_EMAIL",

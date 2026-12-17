@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { parseEnv } from "node:util";
 import { assertTestDatabaseUrl, databaseIdentity } from "../../../prisma/db-target-guard";
 import { SERVER_LOG_KEY } from "./start-server";
@@ -10,11 +10,12 @@ import { SERVER_LOG_KEY } from "./start-server";
  */
 
 export const E2E_PORT = 3100;
-export const E2E_MAIL_PORT = 3101;
+
 export const BASE_URL = `http://localhost:${E2E_PORT}`;
 
 /** The E2E users. Only these emails are in the allowlist of the E2E server. */
 export const E2E_USERS = {
+  recovery: { email: "e2e-recovery@example.com", name: "E2E Recovery User" },
   flow: { email: "e2e-flow@example.com", name: "E2E Flow User" },
   longName: { email: "e2e-long-name@example.com", name: "W".repeat(200) },
   teamWorkspace: { email: "e2e-team-workspace@example.com", name: "E2E Team Owner" },
@@ -160,7 +161,7 @@ export function serverEnv(databaseUrl: string = runtimeDatabaseUrl()): Record<st
     DIRECT_URL: databaseUrl,
     BETTER_AUTH_SECRET: E2E_AUTH_SECRET,
     BETTER_AUTH_URL: BASE_URL,
-    EMAIL_VERIFICATION_MAILPIT_URL: `http://127.0.0.1:${E2E_MAIL_PORT}`,
+    EMAIL_CAPTURE_DIR: join(dirname(serverLogFile()), "mail"),
     SIGNUP_ALLOWED_EMAILS: Object.values(E2E_USERS)
       .map((user) => user.email)
       .join(","),

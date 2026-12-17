@@ -14,8 +14,16 @@ export const NO_SCRIPT_MESSAGE =
 
 interface AuthFormProps {
   /** The path of the page that shows the form. It is the target of a native form submission. */
-  pagePath: "/sign-in" | "/sign-up";
-  path: Extract<AuthPostPath, "/api/auth/sign-up/email" | "/api/auth/sign-in/email">;
+  pagePath:
+    | "/sign-in"
+    | "/sign-up"
+    | "/check-your-email"
+    | "/forgot-password"
+    | "/reset-password"
+    | "/verify-email";
+  path: Exclude<AuthPostPath, "/api/auth/sign-out">;
+  success: { href: string } | { message: string };
+  token?: string;
   fields: readonly string[];
   submitLabel: string;
   pendingLabel: string;
@@ -23,9 +31,7 @@ interface AuthFormProps {
 }
 
 /**
- * The shared sign-in and sign-up form logic: one request at a time, a pending state, fixed error
- * messages in an alert that gets the focus, and a navigation to `/app` after success. `/app` is
- * rendered on request, so the server layout reads the new session cookie.
+ * Sends one request at a time. An alert receives focus when the request fails.
  *
  * Without JavaScript (scripts off, or a submission before hydration), the browser submits the
  * form natively. `method="post"` keeps the values out of the URL. The target is the page itself,
@@ -37,12 +43,15 @@ export function AuthForm({
   pagePath,
   path,
   fields,
+  success,
+  token,
   submitLabel,
   pendingLabel,
   children,
 }: AuthFormProps) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
+  const [notice, setNotice] = useState("");
   const [error, setError] = useState<{
     message: string;
     fieldError: boolean;
@@ -60,24 +69,30 @@ export function AuthForm({
     if (busy.current) return;
     busy.current = true;
     setPending(true);
+    setNotice("");
     const data = new FormData(event.currentTarget);
     const body: Record<string, string> = {};
     for (const field of fields) {
       const value = data.get(field);
       body[field] = typeof value === "string" ? value : "";
     }
+    if (token) body.token = token;
     const result = await postAuth(path, body);
     if (result.ok) {
-      // Keep the pending state until the navigation replaces the page.
-      router.replace("/app");
-      router.refresh();
-      return;
+      setError(null);
+      if ("href" in success) {
+        router.replace(success.href);
+        router.refresh();
+        return;
+      }
+      setNotice(success.message);
+    } else {
+      setError((previous) => ({
+        message: result.message,
+        fieldError: result.fieldError,
+        attempt: (previous?.attempt ?? 0) + 1,
+      }));
     }
-    setError((previous) => ({
-      message: result.message,
-      fieldError: result.fieldError,
-      attempt: (previous?.attempt ?? 0) + 1,
-    }));
     setPending(false);
     busy.current = false;
   }
@@ -105,6 +120,11 @@ export function AuthForm({
         >
           {error.message}
         </Alert>
+      ) : null}
+      {notice ? (
+        <p role="status" className="text-sm">
+          {notice}
+        </p>
       ) : null}
       <fieldset disabled={pending} className="grid gap-4">
         {/* Only errors about the field values mark the fields invalid. The alert is always linked. */}

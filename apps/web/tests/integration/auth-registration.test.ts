@@ -2,7 +2,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { createAuth } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { getAuthEnv } from "@/lib/env/server";
-import { authRequest, sessionCookie } from "../setup/auth-request";
+import { authRequest, sessionCookie, verifyCapturedEmail } from "../setup/auth-request";
 import { resetTestDatabase } from "../setup/reset-db";
 
 const db = getDb();
@@ -50,18 +50,13 @@ afterAll(async () => {
 });
 
 describe("sign-up with an allowed email", () => {
-  it("creates the user, a session cookie and the personal workspace", async () => {
+  it("creates an unverified user without a session or workspace", async () => {
     const res = await signUp("owner@example.com");
     expect(res.status).toBe(200);
-    expect(sessionCookie(res)).toBeDefined();
-
-    const users = await db.user.findMany();
-    expect(users).toHaveLength(1);
-    const user = users[0]!;
-    expect(user.email).toBe("owner@example.com");
-    expect(await db.workspace.count({ where: { ownerId: user.id, type: "PERSONAL" } })).toBe(1);
-    expect(await db.workspaceMember.count({ where: { userId: user.id, role: "OWNER" } })).toBe(1);
-    expect(await db.userPreferences.count({ where: { userId: user.id } })).toBe(1);
+    expect(sessionCookie(res)).toBeUndefined();
+    const user = await db.user.findUniqueOrThrow({ where: { email: "owner@example.com" } });
+    expect(user.emailVerified).toBe(false);
+    expect(await countRows()).toEqual({ ...NO_ROWS, users: 1, accounts: 1 });
   });
 
   it("stores the email in lowercase", async () => {
@@ -81,6 +76,11 @@ describe("sign-up with an allowed email", () => {
   it("uses UUIDv7 ids for the user, the session and the account", async () => {
     expect((await signUp("owner@example.com")).status).toBe(200);
     const user = await db.user.findFirstOrThrow();
+    await verifyCapturedEmail(user.email);
+    expect(
+      (await authRequest("/sign-in/email", { body: { email: user.email, password: PASSWORD } }))
+        .status,
+    ).toBe(200);
     const session = await db.session.findFirstOrThrow();
     const account = await db.account.findFirstOrThrow();
     expect(user.id).toMatch(UUIDV7);
@@ -161,11 +161,11 @@ describe("sign-up with an email that is not allowed", () => {
 });
 
 describe("sign-up with an allowed email that already exists", () => {
-  it("returns 422 USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL (Better Auth default)", async () => {
+  it("returns a generic success response", async () => {
     expect((await signUp("owner@example.com")).status).toBe(200);
     const res = await signUp("OWNER@example.com");
-    expect(res.status).toBe(422);
-    expect(await res.json()).toMatchObject({ code: "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL" });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ token: null });
     expect(await db.user.count()).toBe(1);
   });
 });

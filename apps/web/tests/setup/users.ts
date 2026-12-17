@@ -3,7 +3,7 @@ import type { PrismaClient } from "@/generated/prisma/client";
 import { createAuth } from "@/lib/auth";
 import { getAuthEnv } from "@/lib/env/server";
 import { uuidv7 } from "@/lib/uuidv7";
-import { authRequest, sessionCookie } from "./auth-request";
+import { authRequest, sessionCookie, verifyCapturedEmail } from "./auth-request";
 
 export const PASSWORD = "correct-horse-battery-staple";
 
@@ -37,6 +37,7 @@ export async function createSignedInUser(
     auth,
   });
   expect(signUp.status).toBe(200);
+  await verifyCapturedEmail(email, { auth, ip: nextIp() });
   const signIn = await authRequest("/sign-in/email", {
     body: { email, password: PASSWORD },
     ip: nextIp(),

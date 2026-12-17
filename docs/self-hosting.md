@@ -22,7 +22,7 @@ Compose publishes the web port on `127.0.0.1`. A reverse proxy on the same host 
 
 2. Run `openssl rand -hex 32` three times. Put the three values in `POSTGRES_PASSWORD`, `RUNTIME_DATABASE_PASSWORD`, and `BETTER_AUTH_SECRET` in `.env`. Use a different value for each variable.
 3. Add the email address of the first user to `SIGNUP_ALLOWED_EMAILS`. Keep `.env` private.
-4. Build and start the services.
+4. Configure the mail transport as described below. Build and start the services.
 
    ```sh
    docker compose up --wait
@@ -34,9 +34,9 @@ Compose publishes the web port on `127.0.0.1`. A reverse proxy on the same host 
    ssh -N -L 127.0.0.1:3000:127.0.0.1:3000 USER@SERVER
    ```
 
-6. Open <http://127.0.0.1:3000/sign-up>. Enter your name in the required **Name** field. Use an email address from the list and a password with 15 to 128 characters. After registration, the **Overview** page at `/app` lists your **Personal** workspace. To sign in again, open <http://127.0.0.1:3000/sign-in>.
+6. Open <http://127.0.0.1:3000/sign-up>. Enter your name in the required **Name** field. Use an email address from the list and a password with 15 to 128 characters. Open the verification link. Select **Verify email** and sign in. The **Overview** page at `/app` lists your **Personal** workspace.
 
-An empty list prevents registration. Sign-up uses the allowlist. It does not send an email. See [Registration restriction](security.md#registration-restriction-implemented-v003).
+An empty list prevents registration. Sign-up sends a verification link to an allowed address. See [Registration restriction](security.md#registration-restriction-implemented-v003).
 
 ## Configuration (Implemented, v0.8)
 
@@ -52,11 +52,18 @@ Set values in the root `.env` file. Compose reports a missing database password 
 | `BETTER_AUTH_URL`                                                              | Browser origin with no path. The default is `http://127.0.0.1` with the selected host port. Use this origin exactly.        |
 | `TRUSTED_PROXY_HOPS`                                                           | Number of trusted reverse proxies in every request path. Use the default of `0` for private single-user access only.        |
 | `GITHUB_PILOT_BINDING` and `GITHUB_PILOT_PRIVATE_KEY`                          | Optional. Enable the [GitHub App repository connection](github-repository-pilot.md).                                        |
-| `EMAIL_VERIFICATION_TRANSPORT`, `EMAIL_VERIFICATION_FROM` and `RESEND_API_KEY` | Optional. Set the transport to `resend`. Set the sender address and API key to enable verification mail.                    |
+| `EMAIL_VERIFICATION_TRANSPORT`, `EMAIL_VERIFICATION_FROM` and `RESEND_API_KEY` | Set the transport to `resend`. Set the approved sender address and API key.                                                 |
+| `EMAIL_CAPTURE_DIR`                                                            | For local use and testing. Specify a private absolute path in the web container. Leave the Resend transport setting empty.  |
 
 With the optional values empty, the app starts. GitHub App repository selection and metadata refresh are unavailable. Manual repository and pull-request links are available. Email verification and Team invitations are unavailable until you configure the mail transport and verify the applicable account addresses. This Compose project has no GitHub webhook receiver. Automatic merge ingestion is unavailable.
 
 The migration service connects as the database owner through `DIRECT_URL`. The web app connects as `devws_app_runtime` through `DATABASE_URL`. This role has the table and column permissions that the app needs. It cannot change table definitions or read the migration ledger. PostgreSQL uses a named volume. It has no published host port.
+
+### Capture mail without network access (Implemented, v0.8)
+
+For local Compose tests, set `EMAIL_CAPTURE_DIR` to `/tmp/devws-mail` and leave `EMAIL_VERIFICATION_TRANSPORT` empty. Use synthetic addresses. The directory is inside the web container. In local development without Compose, set `EMAIL_CAPTURE_DIR` to a private absolute directory on your computer.
+
+The directory contains the latest message per address and purpose. The file name has the prefix `verify-`, `reset-`, or `invitation-` and the SHA-256 hash of the lower-case address. Each file contains a link or code. Read it inside the container with `docker compose exec -T web cat <CAPTURE_FILE>`. Use the link in a browser at the configured origin. Delete capture files after the test. Production rejects the capture setting at startup.
 
 ## Reverse proxy (Implemented, v0.8)
 

@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/lib/db";
-import { authRequest } from "../setup/auth-request";
+import { authRequest, verifyCapturedEmail } from "../setup/auth-request";
 import { resetTestDatabase } from "../setup/reset-db";
 
 const db = getDb();
@@ -14,6 +14,7 @@ async function signUpOwner(): Promise<void> {
     ip: "192.0.2.250",
   });
   expect(res.status).toBe(200);
+  await verifyCapturedEmail(EMAIL);
 }
 
 function wrongSignIn(ip: string | null, headers?: Record<string, string>) {

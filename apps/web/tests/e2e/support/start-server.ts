@@ -33,6 +33,7 @@ export const PASSTHROUGH_KEYS = [
   "https_proxy",
   "no_proxy",
   "NODE_EXTRA_CA_CERTS",
+  "NEXT_FONT_GOOGLE_MOCKED_RESPONSES",
 ] as const;
 
 export const SERVER_ENV_KEY = "DEVWS_E2E_SERVER_ENV";

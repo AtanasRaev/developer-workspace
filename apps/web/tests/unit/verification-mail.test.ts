@@ -1,5 +1,10 @@
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getVerificationMailer } from "@/modules/identity/verification-mail";
+import { validateMailEnv } from "@/lib/env/mail";
+import { captureFile } from "@/modules/identity/mail-capture";
+import { getVerificationMailer, sendAuthLink } from "@/modules/identity/verification-mail";
 
 vi.mock("@/lib/env/server", () => ({
   getAuthEnv: () => ({ BETTER_AUTH_URL: "http://localhost:3000" }),
@@ -121,5 +126,49 @@ describe("email verification transport", () => {
     });
     await expect(delivery).rejects.not.toHaveProperty("cause");
     expect(fetchMock).toHaveBeenCalledOnce();
+  });
+});
+
+it("captures the last link for an address without opening a network connection", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "devws-capture-test-"));
+  try {
+    vi.stubEnv("VERCEL", undefined);
+    vi.stubEnv("EMAIL_VERIFICATION_TRANSPORT", "");
+    vi.stubEnv("EMAIL_CAPTURE_DIR", directory);
+    const first = "http://localhost:3000/reset-password#token=first";
+    const last = "http://localhost:3000/reset-password#token=last";
+    await sendAuthLink(message.to, "reset", first);
+    await sendAuthLink(message.to, "reset", last);
+    const filename = captureFile(directory, "reset", message.to);
+    expect(await readFile(filename, "utf8")).toBe(last);
+    expect((await stat(filename)).mode & 0o777).toBe(0o600);
+    expect(fetchMock).not.toHaveBeenCalled();
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it.each(["DEVWS_DEPLOYMENT", "VERCEL_ENV"])(
+  "rejects capture at production startup for %s",
+  (name) => {
+    expect(() =>
+      validateMailEnv({ [name]: "production", EMAIL_CAPTURE_DIR: "/tmp/synthetic-capture" }),
+    ).toThrow(/EMAIL_CAPTURE_DIR/);
+    expect(() => validateMailEnv({ [name]: "production" })).toThrow(/EMAIL_VERIFICATION_TRANSPORT/);
+  },
+);
+
+it("sends authentication links through Resend and redacts delivery errors", async () => {
+  const link = "http://localhost:3000/verify-email#token=synthetic-link";
+  fetchMock.mockRejectedValue(new Error(`${key} ${sender} ${message.to} ${link}`));
+  await expect(sendAuthLink(message.to, "verify", link)).rejects.toMatchObject({
+    message: "The service is not available.",
+  });
+  const [url, options] = fetchMock.mock.calls[0]!;
+  expect(url).toBe(endpoint);
+  expect(JSON.parse(String(options?.body))).toMatchObject({
+    from: sender,
+    to: [message.to],
+    text: expect.stringContaining(link),
   });
 });

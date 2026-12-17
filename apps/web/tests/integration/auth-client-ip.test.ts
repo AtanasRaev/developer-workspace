@@ -6,7 +6,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { type Auth, CLIENT_IP_HEADER, createAuth } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { getAuthEnv } from "@/lib/env/server";
-import { authRequest, sessionCookie } from "../setup/auth-request";
+import { authRequest, sessionCookie, verifyCapturedEmail } from "../setup/auth-request";
 import { resetTestDatabase } from "../setup/reset-db";
 
 const db = getDb();
@@ -121,12 +121,13 @@ beforeEach(async () => {
   for (const [email, name] of [
     [EMAIL, "Owner"],
     [SECOND_EMAIL, "Second"],
-  ]) {
+  ] as const) {
     const res = await authRequest("/sign-up/email", {
       body: { email, password: PASSWORD, name },
       ip: "192.0.2.250",
     });
     expect(res.status).toBe(200);
+    await verifyCapturedEmail(email);
   }
   await db.rateLimit.deleteMany();
   await db.session.deleteMany();

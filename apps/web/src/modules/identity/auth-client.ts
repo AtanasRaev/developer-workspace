@@ -8,7 +8,13 @@
 import { NETWORK_AUTH_ERROR, readAuthError } from "@/modules/identity/auth-errors";
 
 export type AuthPostPath =
-  "/api/auth/sign-up/email" | "/api/auth/sign-in/email" | "/api/auth/sign-out";
+  | "/api/auth/sign-up/email"
+  | "/api/auth/sign-in/email"
+  | "/api/auth/sign-out"
+  | "/api/auth/send-verification-email"
+  | "/api/auth/request-password-reset"
+  | "/api/auth/reset-password"
+  | "/api/auth/verify-email";
 
 export type AuthResult = { ok: true } | { ok: false; message: string; fieldError: boolean };
 
