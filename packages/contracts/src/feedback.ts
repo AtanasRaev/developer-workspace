@@ -13,6 +13,7 @@ export const FEEDBACK_UPDATE_MAX_BYTES = 8192;
 
 export const FeedbackCategory = z.enum(FEEDBACK_CATEGORIES);
 export const FeedbackStatus = z.enum(FEEDBACK_STATUSES);
+export const FeedbackUpdatedAt = z.iso.datetime({ precision: 3 });
 
 const PagePath = z
   .string()
@@ -53,7 +54,8 @@ export const UpdateFeedbackInput = z
       .nullable()
       .optional(),
   })
-  .refine(({ status, adminNote }) => status !== undefined || adminNote !== undefined);
+  .refine(({ status, adminNote }) => status !== undefined || adminNote !== undefined)
+  .meta({ minProperties: 1 });
 export type UpdateFeedbackInput = z.infer<typeof UpdateFeedbackInput>;
 
 export const FeedbackPageQuery = ListWorkspacesQuery.extend({
@@ -88,7 +90,7 @@ export const AdminFeedbackDetail = FeedbackItem.extend({
   pagePath: z.string().nullable(),
   appVersion: z.string().nullable(),
   adminNote: z.string().nullable(),
-  updatedAt: z.iso.datetime(),
+  updatedAt: FeedbackUpdatedAt,
   user: z.object({ id: z.uuid(), name: z.string(), email: z.string() }),
 });
 export type AdminFeedbackDetail = z.infer<typeof AdminFeedbackDetail>;

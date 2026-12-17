@@ -613,4 +613,6 @@ Submission requires a browser session and the exact Origin. Send `category` as `
 
 The admin routes use the platform administration access check and unknown-route response. Supply `status` and `category` to filter the list. The order is descending by creation time, then descending by ID. The list takes `limit` (1 to 100, default 20). To get the next page, send `pagination.nextCursor` as `cursor` with the same filters.
 
-An admin write requires the exact Origin and a JSON body of up to 8,192 bytes. Set `status` to `NEW`, `TRIAGED`, or `CLOSED`. Set `adminNote` to 1 to 1,000 characters or to `null` to clear it. Supply at least one of these fields. A status change adds one audit event in the same transaction. A request that saves the current status adds no event.
+An admin write requires the exact Origin and a JSON body of up to 8,192 bytes. Set `status` to `NEW`, `TRIAGED`, or `CLOSED`. Set `adminNote` to 1 to 1,000 characters or to `null` to clear it. Supply at least one of these fields.
+
+If you send `status`, set the `X-Feedback-Updated-At` header to the saved record's `updatedAt` value. If the record changed, the server returns `409 CONFLICT`. Read the record again before you retry. A status change adds one audit event in the same transaction. A request that saves the current status adds no event.

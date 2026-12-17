@@ -40,6 +40,17 @@ export function countRateLimits(): Promise<number> {
   });
 }
 
+export function countFeedbackStatusEvents(feedbackId: string): Promise<number> {
+  return withTestDatabase(async (client) => {
+    const { rows } = await client.query<{ count: number }>(
+      `SELECT count(*)::int FROM "PlatformAuditEvent"
+       WHERE "feedbackId" = $1 AND action = 'FEEDBACK_STATUS_CHANGED'`,
+      [feedbackId],
+    );
+    return rows[0]!.count;
+  });
+}
+
 export function seedWorkspacePageTeams(
   owner: keyof typeof E2E_USERS,
   prefix: string,

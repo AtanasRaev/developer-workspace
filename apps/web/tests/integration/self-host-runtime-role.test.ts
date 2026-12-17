@@ -1,9 +1,13 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { EXPECTED_FEEDBACK_UPDATED_AT_HEADER } from "@devws/contracts/feedback-values";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Client } from "pg";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { PATCH as setOnboardingPreference } from "@/app/api/v1/account/onboarding/route";
-import { PATCH as triageFeedback } from "@/app/api/v1/admin/feedback/[feedbackId]/route";
+import {
+  GET as getFeedback,
+  PATCH as triageFeedback,
+} from "@/app/api/v1/admin/feedback/[feedbackId]/route";
 import { POST as submitFeedback } from "@/app/api/v1/feedback/route";
 import { GET as personalExport } from "@/app/api/v1/account/export.zip/route";
 import { GET as workspaceExport } from "@/app/api/v1/workspaces/[id]/export.zip/route";
@@ -410,11 +414,20 @@ it("submits and triages feedback with the restricted runtime login", async () =>
   const {
     data: { id },
   } = await submission.json();
-  const result = await apiRequest(triageFeedback, `/admin/feedback/${id}`, {
+  const path = `/admin/feedback/${id}`;
+  const detail = await apiRequest(getFeedback, path, {
+    params: { feedbackId: id },
+    cookie: admin.cookie,
+  });
+  expect(detail.status).toBe(200);
+  const {
+    data: { updatedAt },
+  } = await detail.json();
+  const result = await apiRequest(triageFeedback, path, {
     method: "PATCH",
     params: { feedbackId: id },
     cookie: admin.cookie,
-    headers,
+    headers: { ...headers, [EXPECTED_FEEDBACK_UPDATED_AT_HEADER]: updatedAt },
     body: JSON.stringify({ status: "TRIAGED", adminNote: "Synthetic note" }),
   });
   expect(result.status).toBe(200);

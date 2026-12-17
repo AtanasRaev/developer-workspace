@@ -2,9 +2,11 @@ import {
   AdminFeedbackDetail,
   FEEDBACK_UPDATE_MAX_BYTES,
   FeedbackParams,
+  FeedbackUpdatedAt,
   UpdateFeedbackInput,
 } from "@devws/contracts";
-import { ApiError } from "@/lib/api/errors";
+import { EXPECTED_FEEDBACK_UPDATED_AT_HEADER } from "@devws/contracts/feedback-values";
+import { ApiError, validationError } from "@/lib/api/errors";
 import { getRouteFallbackHandlers } from "@/lib/api/fallback";
 import { apiHandler } from "@/lib/api/handler";
 import { updateFeedback } from "@/modules/feedback/admin";
@@ -34,9 +36,19 @@ export const PATCH = apiHandler({
   body: UpdateFeedbackInput,
   maxBodyBytes: FEEDBACK_UPDATE_MAX_BYTES,
   response: AdminFeedbackDetail,
-  handle: async ({ principal, params, body }) => ({
-    data: await updateFeedback(principal.userId, params.feedbackId, body),
-  }),
+  handle: async ({ principal, params, body, request }) => {
+    let expectedUpdatedAt: string | undefined;
+    if (body.status !== undefined) {
+      const expected = FeedbackUpdatedAt.safeParse(
+        request.headers.get(EXPECTED_FEEDBACK_UPDATED_AT_HEADER),
+      );
+      if (!expected.success) throw validationError(expected.error.issues);
+      expectedUpdatedAt = expected.data;
+    }
+    return {
+      data: await updateFeedback(principal.userId, params.feedbackId, body, expectedUpdatedAt),
+    };
+  },
 });
 
 export const { POST, PUT, DELETE, OPTIONS } = getRouteFallbackHandlers(

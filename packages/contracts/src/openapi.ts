@@ -6,9 +6,11 @@ import {
   FEEDBACK_UPDATE_MAX_BYTES,
   FeedbackItem,
   FeedbackParams,
+  FeedbackUpdatedAt,
   ListAdminFeedbackQuery,
   UpdateFeedbackInput,
 } from "./feedback";
+import { EXPECTED_FEEDBACK_UPDATED_AT_HEADER } from "./feedback-values";
 import {
   AdminUserGrants,
   AdminUserItem,
@@ -919,10 +921,21 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           operationId: "updateAdminFeedback",
           summary: "Update the status or admin note. Requires a platform admin session.",
           security: SESSION_SECURITY,
-          parameters: [feedbackIdParameter, originParameter],
+          parameters: [
+            feedbackIdParameter,
+            originParameter,
+            {
+              name: EXPECTED_FEEDBACK_UPDATED_AT_HEADER,
+              in: "header",
+              required: false,
+              description: "When you send status, include the record's updatedAt value.",
+              schema: parameterSchema(FeedbackUpdatedAt),
+            },
+          ],
           requestBody: writeBody("UpdateFeedbackInput", FEEDBACK_UPDATE_MAX_BYTES),
           responses: {
             "200": successResponse("The updated feedback.", "AdminFeedbackDetailEnvelope"),
+            "409": errorResponse("The feedback changed after you read it."),
             "413": payloadTooLarge,
             ...ADMIN_WRITE_ERRORS,
           },

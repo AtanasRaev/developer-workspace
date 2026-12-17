@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { EXPECTED_FEEDBACK_UPDATED_AT_HEADER } from "@devws/contracts/feedback-values";
 import { afterAll, beforeEach, expect, it, vi } from "vitest";
 import { GET as unknown } from "@/app/api/v1/[[...path]]/route";
 import { GET as personalExport } from "@/app/api/v1/account/export.zip/route";
@@ -50,7 +51,7 @@ function update(
   feedbackId: string,
   cookie: string | undefined,
   value: unknown,
-  requestHeaders = headers,
+  requestHeaders: Record<string, string> = headers,
 ) {
   return apiRequest(patch, `${route}/${feedbackId}`, {
     method: "PATCH",
@@ -59,6 +60,10 @@ function update(
     params: { feedbackId },
     body: JSON.stringify(value),
   });
+}
+
+function statusHeaders(updatedAt: string) {
+  return { ...headers, [EXPECTED_FEEDBACK_UPDATED_AT_HEADER]: updatedAt };
 }
 
 it("requires a session, exact Origin, bounded JSON and valid input to submit", async () => {
@@ -129,10 +134,12 @@ it("stores only the pathname and exports the user's own feedback without interna
     ).toBe(201);
     expect(
       (
-        await update(saved.id, admin.cookie, {
-          status: "TRIAGED",
-          adminNote: "Internal fixture note",
-        })
+        await update(
+          saved.id,
+          admin.cookie,
+          { status: "TRIAGED", adminNote: "Internal fixture note" },
+          statusHeaders(saved.updatedAt.toISOString()),
+        )
       ).status,
     ).toBe(200);
     expect((await listOwnFeedback(user.userId, {})).data).toEqual([{ ...data, status: "TRIAGED" }]);
@@ -228,7 +235,21 @@ it("filters and paginates newest first across tied timestamps and changed rows",
   expect((await request("status=NEW&status=CLOSED")).status).toBe(400);
 });
 
-it("records exactly one status event for concurrent repeats and no event for note-only updates", async () => {
+it("truncates previews at 120 complete graphemes", async () => {
+  const { admin, user } = await setupUsers();
+  const prefix = "a".repeat(119);
+  const messages = [`${prefix}😀 more text`, `${prefix}👩🏽‍💻 more text`, `${prefix}👩🏽‍💻`];
+  for (const message of messages) {
+    expect((await post(user.cookie, { ...input, message })).status).toBe(201);
+  }
+  const response = await apiRequest(list, route, { cookie: admin.cookie });
+  const { data } = await response.json();
+  const previews = data.map(({ preview }: { preview: string }) => preview);
+  expect(previews).toHaveLength(messages.length);
+  expect(previews).toEqual(expect.arrayContaining([`${prefix}👩🏽‍💻`, `${prefix}👩🏽‍💻…`, `${prefix}😀…`]));
+});
+
+it("rejects stale status writes and records events only for saved status changes", async () => {
   const { admin, user } = await setupUsers();
   const {
     data: { id },
@@ -237,7 +258,8 @@ it("records exactly one status event for concurrent repeats and no event for not
     cookie: admin.cookie,
     params: { feedbackId: id },
   });
-  expect((await response.json()).data.user).toEqual({
+  const { data: initial } = await response.json();
+  expect(initial.user).toEqual({
     id: user.userId,
     name: "Feedback tester",
     email: user.email,
@@ -245,16 +267,53 @@ it("records exactly one status event for concurrent repeats and no event for not
   expect(
     (await update(id, admin.cookie, {}, { ...headers, origin: "https://example.test" })).status,
   ).toBe(403);
+  expect((await update(id, admin.cookie, {})).status).toBe(400);
   expect((await update(id, admin.cookie, { adminNote: "a".repeat(1001) })).status).toBe(400);
   expect((await update(id, admin.cookie, { adminNote: "a".repeat(8500) })).status).toBe(413);
-  expect((await update(randomUUID(), admin.cookie, { status: "CLOSED" })).status).toBe(404);
+  expect((await update(id, admin.cookie, { status: "CLOSED" })).status).toBe(400);
+  expect(
+    (await update(id, admin.cookie, { status: "CLOSED" }, statusHeaders("invalid"))).status,
+  ).toBe(400);
+  const originalHeaders = statusHeaders(initial.updatedAt);
+  expect(
+    (await update(randomUUID(), admin.cookie, { status: "CLOSED" }, originalHeaders)).status,
+  ).toBe(404);
   const responses = await Promise.all([
-    update(id, admin.cookie, { status: "TRIAGED" }),
-    update(id, admin.cookie, { status: "TRIAGED" }),
+    update(id, admin.cookie, { status: "TRIAGED" }, originalHeaders),
+    update(id, admin.cookie, { status: "TRIAGED" }, originalHeaders),
   ]);
-  expect(responses.map(({ status }) => status)).toEqual([200, 200]);
-  expect((await update(id, admin.cookie, { adminNote: "Note only" })).status).toBe(200);
-  expect((await update(id, admin.cookie, { status: "CLOSED", adminNote: null })).status).toBe(200);
+  expect(responses.map(({ status }) => status).sort()).toEqual([200, 409]);
+  const { data: triaged } = await responses.find((response) => response.ok)!.json();
+  const note = await update(id, admin.cookie, { adminNote: "Note only" });
+  expect(note.status).toBe(200);
+  const { data: withNote } = await note.json();
+  expect(withNote).toMatchObject({ status: "TRIAGED", adminNote: "Note only" });
+  expect(withNote.updatedAt).not.toBe(triaged.updatedAt);
+  const stale = await update(
+    id,
+    admin.cookie,
+    { status: "CLOSED", adminNote: null },
+    statusHeaders(triaged.updatedAt),
+  );
+  expect(stale.status).toBe(409);
+  expect((await stale.json()).error.code).toBe("CONFLICT");
+  expect(await db.feedback.findUnique({ where: { id } })).toMatchObject({
+    status: "TRIAGED",
+    adminNote: "Note only",
+  });
+  expect((await update(id, admin.cookie, { adminNote: null })).status).toBe(200);
+  const cleared = await db.feedback.findUniqueOrThrow({ where: { id } });
+  expect(cleared.adminNote).toBeNull();
+  expect(
+    (
+      await update(
+        id,
+        admin.cookie,
+        { status: "CLOSED" },
+        statusHeaders(cleared.updatedAt.toISOString()),
+      )
+    ).status,
+  ).toBe(200);
   const events = await db.platformAuditEvent.findMany({ orderBy: { id: "asc" } });
   expect(events).toHaveLength(2);
   expect(events[0]).toMatchObject({

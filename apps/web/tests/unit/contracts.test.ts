@@ -9,6 +9,7 @@ import {
   buildOpenApiDocument,
 } from "@devws/contracts";
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 
 describe("error codes", () => {
   it("defines an HTTP status for each API error code", () => {
@@ -230,6 +231,19 @@ describe("buildOpenApiDocument", () => {
       expect(doc.components.schemas).toHaveProperty(name);
     }
     expect(JSON.stringify(doc)).not.toContain("#/$defs");
+  });
+
+  it("publishes a strict feedback update body with at least one field", () => {
+    const operation = doc.paths["/api/v1/admin/feedback/{feedbackId}"].patch;
+    expect(operation.requestBody.content["application/json"].schema).toEqual({
+      $ref: "#/components/schemas/UpdateFeedbackInput",
+    });
+    const schema = doc.components.schemas.UpdateFeedbackInput!;
+    expect(schema).toMatchObject({ minProperties: 1, additionalProperties: false });
+    const validator = z.fromJSONSchema(schema);
+    expect(validator.safeParse({}).success).toBe(false);
+    expect(validator.safeParse({ status: "CLOSED" }).success).toBe(true);
+    expect(validator.safeParse({ adminNote: null }).success).toBe(true);
   });
 
   it("has no $schema or $id keys inside components", () => {

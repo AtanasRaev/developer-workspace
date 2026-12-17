@@ -59,7 +59,15 @@ export default async function FeedbackDetailPage({
           <dd className="whitespace-pre-wrap">{item.message}</dd>
         </div>
       </dl>
-      <TriageForm feedbackId={item.id} status={item.status} adminNote={item.adminNote} />
+      <TriageForm
+        key={item.id}
+        item={{
+          id: item.id,
+          status: item.status,
+          adminNote: item.adminNote,
+          updatedAt: item.updatedAt,
+        }}
+      />
     </main>
   );
 }

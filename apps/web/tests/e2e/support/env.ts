@@ -18,6 +18,7 @@ export const BASE_URL = `http://localhost:${E2E_PORT}`;
 export const E2E_USERS = {
   feedbackAdmin: { name: "Feedback Admin", email: "e2e-feedback-admin@example.test" },
   feedbackUser: { name: "Feedback User", email: "e2e-feedback-user@example.test" },
+  feedbackPending: { name: "Feedback Pending", email: "e2e-feedback-pending@example.test" },
   platformAdmin: { name: "Platform Admin", email: "e2e-platform-admin@example.test" },
   planRecipient: { name: "Plan Recipient", email: "e2e-plan-recipient@example.test" },
   accessibility: { name: "Accessibility Tester", email: "e2e-a11y@example.test" },

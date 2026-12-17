@@ -11,6 +11,18 @@ import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
 
 const cursorShape = z.tuple([z.iso.datetime({ precision: 3 }), z.uuid()]);
+const previewSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const previewLimit = 120;
+
+function feedbackPreview(message: string) {
+  if (message.length <= previewLimit) return message;
+  let count = 0;
+  for (const { index } of previewSegmenter.segment(message)) {
+    if (count === previewLimit) return `${message.slice(0, index)}…`;
+    count++;
+  }
+  return message;
+}
 
 function pageFilter(cursor: string | undefined): Prisma.FeedbackWhereInput {
   if (!cursor) return {};
@@ -75,7 +87,7 @@ export async function listAdminFeedback({ status, category, ...query }: ListAdmi
     ...result,
     data: result.data.map(({ message, ...item }) => ({
       ...item,
-      preview: message.length > 120 ? `${message.slice(0, 120)}…` : message,
+      preview: feedbackPreview(message),
     })),
   };
 }

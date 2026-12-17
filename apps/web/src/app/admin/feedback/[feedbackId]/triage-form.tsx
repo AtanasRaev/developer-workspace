@@ -1,19 +1,22 @@
 "use client";
 
 import type { AdminFeedbackDetail } from "@devws/contracts";
-import { FEEDBACK_STATUSES, MAX_FEEDBACK_NOTE_LENGTH } from "@devws/contracts/feedback-values";
-import { useRouter } from "next/navigation";
+import {
+  EXPECTED_FEEDBACK_UPDATED_AT_HEADER,
+  FEEDBACK_STATUSES,
+  MAX_FEEDBACK_NOTE_LENGTH,
+} from "@devws/contracts/feedback-values";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 
-export function TriageForm({
-  feedbackId,
-  status,
-  adminNote,
-}: Pick<AdminFeedbackDetail, "status" | "adminNote"> & { feedbackId: string }) {
-  const router = useRouter();
+type TriageValues = Pick<AdminFeedbackDetail, "status" | "adminNote" | "updatedAt">;
+
+export function TriageForm({ item }: { item: TriageValues & { id: string } }) {
   const notice = useRef<HTMLParagraphElement>(null);
+  const [saved, setSaved] = useState<TriageValues>(item);
+  const [status, setStatus] = useState(item.status);
+  const [adminNote, setAdminNote] = useState(item.adminNote ?? "");
   const [pending, setPending] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; message: string }>();
 
@@ -24,28 +27,32 @@ export function TriageForm({
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending) return;
-    const data = new FormData(event.currentTarget);
-    const nextStatus = data.get("status");
-    const nextNote = String(data.get("adminNote") ?? "").trim() || null;
-    if (nextStatus === status && nextNote === adminNote) {
+    const nextStatus = status === saved.status ? undefined : status;
+    const note = adminNote.trim() || null;
+    const nextNote = note === saved.adminNote ? undefined : note;
+    if (nextStatus === undefined && nextNote === undefined) {
       setResult({ ok: true, message: "There are no changes to save." });
       return;
     }
     setPending(true);
     setResult(undefined);
     try {
-      const response = await fetch(`/api/v1/admin/feedback/${feedbackId}`, {
+      const headers = new Headers({ "Content-Type": "application/json" });
+      if (nextStatus !== undefined)
+        headers.set(EXPECTED_FEEDBACK_UPDATED_AT_HEADER, saved.updatedAt);
+      const response = await fetch(`/api/v1/admin/feedback/${item.id}`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          status: nextStatus === status ? undefined : nextStatus,
-          adminNote: nextNote === adminNote ? undefined : nextNote,
-        }),
+        headers,
+        body: JSON.stringify({ status: nextStatus, adminNote: nextNote }),
       });
-      await response.text();
       if (response.ok) {
+        const { data }: { data: AdminFeedbackDetail } = await response.json();
+        setSaved(data);
+        setStatus(data.status);
+        setAdminNote(data.adminNote ?? "");
         setResult({ ok: true, message: "Feedback updated." });
-        router.refresh();
+      } else if (response.status === 409) {
+        setResult({ ok: false, message: "This feedback was changed elsewhere. Reload the page." });
       } else {
         setResult({ ok: false, message: "The request failed. Refresh the page and try again." });
       }
@@ -59,7 +66,7 @@ export function TriageForm({
   return (
     <form
       method="post"
-      action={`/admin/feedback/${feedbackId}`}
+      action={`/admin/feedback/${item.id}`}
       onSubmit={submit}
       className="grid justify-items-start gap-2"
     >
@@ -67,7 +74,12 @@ export function TriageForm({
       <select
         id="triage-status"
         name="status"
-        defaultValue={status}
+        value={status}
+        onChange={(event) => {
+          const value = FEEDBACK_STATUSES.find((status) => status === event.target.value);
+          if (value) setStatus(value);
+        }}
+        disabled={pending}
         className="min-h-8 rounded-md border border-input bg-background px-2"
       >
         {FEEDBACK_STATUSES.map((value) => (
@@ -78,7 +90,9 @@ export function TriageForm({
       <textarea
         id="admin-note"
         name="adminNote"
-        defaultValue={adminNote ?? ""}
+        value={adminNote}
+        onChange={(event) => setAdminNote(event.target.value)}
+        readOnly={pending}
         maxLength={MAX_FEEDBACK_NOTE_LENGTH}
         rows={4}
         className="w-full rounded-md border border-input bg-background p-2"

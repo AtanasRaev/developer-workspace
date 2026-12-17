@@ -44,6 +44,7 @@ describe("feedback contracts", () => {
   });
 
   it("checks the update and filter fields", () => {
+    expect(UpdateFeedbackInput.parse({ status: "CLOSED" })).toEqual({ status: "CLOSED" });
     expect(UpdateFeedbackInput.parse({ adminNote: "  Fixed in test. " })).toEqual({
       adminNote: "Fixed in test.",
     });
