@@ -103,6 +103,10 @@ export function deleteE2eUsers(
         'DELETE FROM "Workspace" WHERE "ownerId" IN (SELECT id FROM "User" WHERE email = ANY($1))',
         [emails],
       );
+      await client.query(
+        'DELETE FROM "Verification" WHERE value IN (SELECT id::text FROM "User" WHERE email = ANY($1))',
+        [emails],
+      );
       await client.query('DELETE FROM "User" WHERE email = ANY($1)', [emails]);
       await client.query("COMMIT");
     } catch (error) {

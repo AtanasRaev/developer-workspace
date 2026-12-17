@@ -91,6 +91,7 @@ describe("self-hosting with Compose", () => {
       "scripts/validate-server-env.ts",
       "src/lib/env/server.ts",
       "src/lib/env/production.ts",
+      "src/lib/env/mail.ts",
     ]);
     expect(dockerfile).toContain("COPY apps/web/src/lib/env/production.ts ./src/lib/env/");
     expect(dockerfile).toContain(

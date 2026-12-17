@@ -9,6 +9,9 @@ describe("Compose startup environment check", () => {
     BETTER_AUTH_SECRET: "s".repeat(32),
     BETTER_AUTH_URL: "http://127.0.0.1:3000",
     DATABASE_URL: "postgresql://devws:synthetic@postgres:5432/devws",
+    EMAIL_VERIFICATION_TRANSPORT: "resend",
+    EMAIL_VERIFICATION_FROM: "sender@example.invalid",
+    RESEND_API_KEY: "re_synthetic",
   };
   const script = resolve(import.meta.dirname, "../../scripts/validate-server-env.ts");
 
@@ -46,6 +49,24 @@ describe("Compose startup environment check", () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toBe(`Invalid ${group} environment variables: ${rule}\n`);
     expect(result.stdout).toBe("");
+  });
+
+  it("refuses capture with the documented public Compose reverse proxy settings", () => {
+    const result = spawnSync(process.execPath, ["--conditions=react-server", script], {
+      env: {
+        ...validEnv,
+        BETTER_AUTH_URL: "https://workspace.example.com",
+        TRUSTED_PROXY_HOPS: "1",
+        AUTH_TRUSTED_PROXY: "none",
+        MAIL_TRANSPORT: "capture",
+        EMAIL_VERIFICATION_TRANSPORT: "",
+      },
+      encoding: "utf8",
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(
+      /MAIL_TRANSPORT=capture requires a loopback origin, zero trusted proxy hops/,
+    );
   });
 
   it("warns that zero hops is for private single-user access", () => {
@@ -312,6 +333,9 @@ describe("hosted production environment", () => {
     BETTER_AUTH_URL: "https://production.example.com",
     AUTH_TRUSTED_PROXY: "vercel",
     SIGNUP_ALLOWED_EMAILS: " First@Example.com , second@example.com ",
+    EMAIL_VERIFICATION_TRANSPORT: "resend",
+    EMAIL_VERIFICATION_FROM: "sender@example.invalid",
+    RESEND_API_KEY: "re_synthetic",
   };
   const runtimeUrl =
     "postgresql://devws_app_runtime:synthetic@ep-test-pooler.region.aws.neon.tech/devws_prod?sslmode=verify-full";

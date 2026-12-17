@@ -18,7 +18,13 @@ import { identifier } from "../../scripts/app-db-role";
 import { grantProductionRoles } from "../../scripts/grant-production-roles";
 import { provisionSelfHostRuntime } from "../../scripts/self-host-runtime-role";
 import { apiRequest } from "../setup/api-request";
-import { authRequest, BASE_URL, SESSION_COOKIE } from "../setup/auth-request";
+import {
+  authRequest,
+  BASE_URL,
+  readCapturedMail,
+  SESSION_COOKIE,
+  sessionCookie,
+} from "../setup/auth-request";
 import { resetTestDatabase } from "../setup/reset-db";
 import { createSignedInUser } from "../setup/users";
 
@@ -317,6 +323,31 @@ it("rejects extra system routine privileges before changing the password", async
   }
 });
 
+it("resets a password through the restricted login", async () => {
+  const email = "runtime-reset@example.invalid";
+  await createSignedInUser(runtimeDb!, email);
+  expect((await authRequest("/request-password-reset", { body: { email } })).status).toBe(200);
+  const link = await readCapturedMail("reset", email);
+  const token = new URLSearchParams(link.hash.slice(1)).get("token");
+  const newPassword = "synthetic-restricted-runtime-password";
+  expect((await authRequest("/reset-password", { body: { token, newPassword } })).status).toBe(200);
+  const signedIn = await authRequest("/sign-in/email", { body: { email, password: newPassword } });
+  expect(sessionCookie(signedIn)).toBeDefined();
+});
+
+it("revokes the restricted runtime user's session and reset link after changing the address", async () => {
+  const email = "runtime-change@example.invalid";
+  const user = await createSignedInUser(runtimeDb!, email);
+  expect((await authRequest("/request-password-reset", { body: { email } })).status).toBe(200);
+  const updated = await runtimeDb!.user.update({
+    where: { id: user.userId },
+    data: { email: "runtime-changed@example.invalid" },
+  });
+  expect(updated).toMatchObject({ emailVerified: false, addressVersion: 1 });
+  expect(await runtimeDb!.session.count({ where: { userId: user.userId } })).toBe(0);
+  expect(await runtimeDb!.authEmailToken.count({ where: { userId: user.userId } })).toBe(0);
+});
+
 it("denies schema changes and access to tables outside the app grants", async () => {
   const client = new Client(poolConfig(runtimeUrl));
   try {
@@ -325,9 +356,10 @@ it("denies schema changes and access to tables outside the app grants", async ()
       'DROP TABLE public."_prisma_migrations"',
       'ALTER TABLE public."Project" ADD COLUMN runtime_test integer',
       'SELECT * FROM public."GitHubWebhookDelivery"',
-      'SELECT * FROM public."Verification"',
+      'UPDATE public."Verification" SET value = value WHERE false',
+      'TRUNCATE public."Verification"',
       "UPDATE public.\"UserPreferences\" SET timezone = 'UTC' WHERE false",
-      'UPDATE public."Account" SET "updatedAt" = now() WHERE false',
+      'UPDATE public."Account" SET "providerId" = "providerId" WHERE false',
       'DELETE FROM public."Account" WHERE false',
     ]) {
       try {
@@ -412,7 +444,13 @@ it("enforces the production grants for existing runtime and backup roles", async
       ]) {
         await expect(reader.query(statement), statement).rejects.toMatchObject({ code: "42501" });
       }
+      await app.query('SELECT * FROM public."Verification" LIMIT 0');
+      await app.query('DELETE FROM public."Verification" WHERE false');
+      await app.query(
+        'UPDATE public."Account" SET password = password, "updatedAt" = "updatedAt" WHERE false',
+      );
       for (const statement of [
+        'UPDATE public."Verification" SET value = value WHERE false',
         "SELECT public.merge_outbox_unhealthy(ARRAY[]::uuid[])",
         "SELECT nextval('public.runtime_role_test_sequence')",
       ]) {

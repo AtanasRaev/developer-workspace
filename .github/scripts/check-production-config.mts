@@ -13,6 +13,7 @@ export async function checkProductionConfig(
   readSettings = () => readFileSync(".vercel/.env.production.local", "utf8"),
 ) {
   if (mode === "vercel") {
+    const { mailSender } = await import("../../apps/web/src/lib/env/mail.ts");
     // Pull exposes Config values. Vercel supplies Secret values to the app at runtime.
     const settings = parseEnv(readSettings());
     if (settings.DEVWS_DEPLOYMENT !== "production")
@@ -27,6 +28,10 @@ export async function checkProductionConfig(
     if (settings.AUTH_TRUSTED_PROXY !== "vercel" || (settings.TRUSTED_PROXY_HOPS ?? "0") !== "0") {
       return "Set AUTH_TRUSTED_PROXY=vercel and TRUSTED_PROXY_HOPS=0 in Vercel.";
     }
+    if (settings.EMAIL_VERIFICATION_TRANSPORT !== "resend")
+      return "Set EMAIL_VERIFICATION_TRANSPORT to resend in Vercel.";
+    if (!mailSender.safeParse(settings.EMAIL_VERIFICATION_FROM).success)
+      return "Set EMAIL_VERIFICATION_FROM to a valid sender address in Vercel.";
     const url = new URL(
       `https://api.vercel.com/v10/projects/${encodeURIComponent(env.VERCEL_PROJECT_ID ?? "")}/env`,
     );
@@ -52,7 +57,12 @@ export async function checkProductionConfig(
       }
       return value as Record<string, unknown>;
     });
-    for (const name of ["DATABASE_URL", "BETTER_AUTH_SECRET", "SIGNUP_ALLOWED_EMAILS"]) {
+    for (const name of [
+      "DATABASE_URL",
+      "BETTER_AUTH_SECRET",
+      "SIGNUP_ALLOWED_EMAILS",
+      "RESEND_API_KEY",
+    ]) {
       const rows = variables.filter(({ key }) => key === name);
       if (rows.length !== 1 || !sensitiveProduction(rows[0], false, name)) {
         return `Set exactly one ${name} Secret for Production only in Vercel.`;
@@ -60,6 +70,8 @@ export async function checkProductionConfig(
     }
     for (const name of [
       "ALLOW_OPEN_REGISTRATION",
+      "EMAIL_CAPTURE_DIR",
+      "MAIL_TRANSPORT",
       "DIRECT_URL",
       "TEST_DATABASE_URL",
       "BETTER_AUTH_TRUSTED_ORIGINS",

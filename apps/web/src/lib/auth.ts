@@ -1,19 +1,25 @@
 import "server-only";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHmac } from "node:crypto";
 import { isIP } from "node:net";
+import { setTimeout as delay } from "node:timers/promises";
 import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import { APIError, createAuthMiddleware } from "better-auth/api";
+import { verifyPassword } from "better-auth/crypto";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { getDb } from "@/lib/db";
 import { type AuthEnv, getAuthEnv, type TrustedProxy } from "@/lib/env/server";
 import { getLogger, isRecord, reduceLogArg, safeErrorCode } from "@/lib/logger";
+import { findAddressAccounts, lockAccount } from "@/modules/identity/account-lock";
+import { authEmailPlugin, passwordLength } from "@/modules/identity/auth-email";
 import { bootstrapInAuthHook, ensurePersonalWorkspace } from "@/modules/identity/bootstrap";
 import {
   isSignupAllowed,
   parseSignupAllowlist,
   signupNotAllowedError,
 } from "@/modules/identity/signup-allowlist";
+import { sendAuthLink } from "@/modules/identity/verification-mail";
 
 type AuthLogLevel = "debug" | "info" | "warn" | "error";
 
@@ -118,8 +124,7 @@ export function internalServerError(): Response {
 const AUTH_BASE_PATH = "/api/auth";
 
 /**
- * The Better Auth HTTP endpoints that v0.0.3 uses, with their HTTP methods. The handler sends
- * only these requests to Better Auth. Each method is one of the `method` option of the endpoint.
+ * The public methods of the enabled authentication routes.
  * `/get-session` also accepts POST in Better Auth, but Better Auth 1.7.25 rejects it with
  * 405 METHOD_NOT_ALLOWED_DEFER_SESSION_REQUIRED when `session.deferSessionRefresh` is off
  * (better-auth/dist/api/routes/session.mjs). Thus only GET is enabled.
@@ -129,6 +134,10 @@ export const ENABLED_AUTH_ROUTES: Readonly<Record<string, readonly string[]>> = 
   "/sign-in/email": ["POST"],
   "/sign-out": ["POST"],
   "/get-session": ["GET"],
+  "/send-verification-email": ["POST"],
+  "/verify-email": ["POST"],
+  "/request-password-reset": ["POST"],
+  "/reset-password": ["POST"],
 };
 
 export const ENABLED_AUTH_PATHS: readonly string[] = Object.keys(ENABLED_AUTH_ROUTES);
@@ -136,8 +145,7 @@ export const ENABLED_AUTH_PATHS: readonly string[] = Object.keys(ENABLED_AUTH_RO
 /**
  * All other HTTP endpoints of Better Auth 1.7.25 with this configuration (the router endpoint
  * map in `better-auth/dist/api/index.mjs`, `getEndpoints`). They return 404.
- * `/ok` (health check) and `/error` (error page of the OAuth and password reset redirects)
- * are not needed: v0.0.3 has no OAuth and no password reset.
+ * The reset link goes directly to the reset form. The token callback and error routes stay disabled.
  * tests/unit/auth-endpoints.test.ts fails when a Better Auth upgrade adds an endpoint that is
  * in neither list.
  */
@@ -155,18 +163,14 @@ export const DISABLED_AUTH_PATHS: readonly string[] = [
   "/list-sessions",
   "/ok",
   "/refresh-token",
-  "/request-password-reset",
-  "/reset-password",
   "/reset-password/:token",
   "/revoke-other-sessions",
   "/revoke-session",
   "/revoke-sessions",
-  "/send-verification-email",
   "/sign-in/social",
   "/unlink-account",
   "/update-session",
   "/update-user",
-  "/verify-email",
   "/verify-password",
 ];
 
@@ -264,17 +268,23 @@ const CREDENTIAL_LIMITS = new Map([
   ["/sign-in/email", 5],
   ["/sign-up/email", 3],
 ]);
+const MAIL_REQUEST_LIMITS = new Map([
+  ["/send-verification-email", 3],
+  ["/request-password-reset", 3],
+]);
+const ACTIVATION_ADDRESS_LIMIT = 3;
+const MAIL_RESPONSE_FLOOR_MS = 500;
 const PRIVATE_CREDENTIAL_CAP = 1_000;
 
-async function limitPrivateCredential(
+async function countAddressRequest(
   db: PrismaClient,
   secret: string,
-  path: string,
+  scope: string,
   email: string,
   max: number,
-): Promise<void> {
+) {
   const digest = createHmac("sha256", secret).update(email.trim().toLowerCase()).digest("hex");
-  const key = `private-credential|${path}|${digest}`;
+  const key = `private-credential|${scope}|${digest}`;
   const [counter] = await db.$queryRaw<{ count: number; retryAfter: number }[]>`
     INSERT INTO "RateLimit" (id, key, count, "lastRequest")
     VALUES (gen_random_uuid(), ${key}, 1, (extract(epoch FROM statement_timestamp()) * 1000)::bigint)
@@ -292,6 +302,17 @@ async function limitPrivateCredential(
       ("lastRequest" + 60000 - extract(epoch FROM statement_timestamp()) * 1000) / 1000
     ))::integer AS "retryAfter"
   `;
+  return counter;
+}
+
+async function limitCredentialAddress(
+  db: PrismaClient,
+  secret: string,
+  path: string,
+  email: string,
+  max: number,
+): Promise<void> {
+  const counter = await countAddressRequest(db, secret, path, email, max);
   if (!counter || counter.count > max) {
     throw new APIError(
       "TOO_MANY_REQUESTS",
@@ -301,6 +322,12 @@ async function limitPrivateCredential(
   }
 }
 
+type ScheduleMail = (task: () => Promise<void>) => void;
+interface AuthRequestState {
+  scheduleMail?: ScheduleMail;
+  verifiedPassword?: string;
+}
+
 /** Creates a Better Auth instance. Call `getAuth()` in application code. */
 export function createAuth(env: AuthEnv, db: PrismaClient) {
   const privateAccess = env.AUTH_TRUSTED_PROXY === "none" && env.TRUSTED_PROXY_HOPS === 0;
@@ -308,15 +335,110 @@ export function createAuth(env: AuthEnv, db: PrismaClient) {
   const bootstrap = (userId: string) =>
     bootstrapInAuthHook(userId, (id) => ensurePersonalWorkspace(id, db));
 
+  const requestState = new AsyncLocalStorage<AuthRequestState>();
+  const prisma = prismaAdapter(db, { provider: "postgresql", transaction: true });
+
+  async function allowActivationMail(email: string) {
+    const counter = await countAddressRequest(
+      db,
+      env.BETTER_AUTH_SECRET,
+      "activation",
+      email,
+      ACTIVATION_ADDRESS_LIMIT,
+    );
+    return counter !== undefined && counter.count <= ACTIVATION_ADDRESS_LIMIT;
+  }
+
+  function deliver(kind: "verify" | "reset", email: string, token: string) {
+    const link = new URL(
+      kind === "verify" ? "/verify-email" : "/reset-password",
+      env.BETTER_AUTH_URL,
+    );
+    link.hash = new URLSearchParams({ token }).toString();
+
+    const task = async () => {
+      try {
+        await sendAuthLink(email, kind, link.href);
+      } catch (error) {
+        writeAuthLog("warn", "Authentication email delivery failed", reduceLogArg(error));
+      }
+    };
+    const schedule = requestState.getStore()?.scheduleMail;
+    if (schedule) schedule(task);
+    else return task();
+  }
+
   const auth = betterAuth({
     secret: env.BETTER_AUTH_SECRET,
     baseURL: env.BETTER_AUTH_URL,
     trustedOrigins: [env.BETTER_AUTH_URL],
-    database: prismaAdapter(db, { provider: "postgresql", transaction: true }),
+    database: (options: Parameters<typeof prisma>[0]): ReturnType<typeof prisma> => {
+      const adapter = prisma(options);
+      return {
+        ...adapter,
+        async findOne<T>(input: Parameters<typeof adapter.findOne>[0]) {
+          const result = await adapter.findOne<T>(input);
+          if (
+            input.model === "session" &&
+            input.join?.user &&
+            (!isRecord(result) || !isRecord(result.user) || result.user.emailVerified !== true)
+          ) {
+            return null;
+          }
+          if (!result && input.model === "user" && input.join?.account) {
+            const match = input.where.find((condition) => condition.field === "email");
+            if (typeof match?.value === "string") {
+              const accounts = await findAddressAccounts(db, match.value);
+              if (accounts.length === 1) {
+                return adapter.findOne<T>({
+                  ...input,
+                  where: input.where.map((condition) =>
+                    condition === match ? { field: "id", value: accounts[0]!.id } : condition,
+                  ),
+                });
+              }
+            }
+          }
+          return result;
+        },
+        create(input) {
+          if (input.model !== "session") return adapter.create(input);
+          const { data } = input;
+          if (!isRecord(data) || typeof data.userId !== "string")
+            throw new APIError("UNAUTHORIZED");
+          const userId = data.userId;
+          const password = requestState.getStore()?.verifiedPassword;
+          // Serialize session creation with address changes and password recovery.
+          return db.$transaction(async (tx) => {
+            const user = await lockAccount(tx, userId);
+            const credential =
+              password &&
+              (await tx.account.findFirst({
+                where: { userId, accountId: userId, providerId: "credential", password },
+                select: { id: true },
+              }));
+            if (!user?.emailVerified || !credential) {
+              throw new APIError("UNAUTHORIZED", { code: "INVALID_EMAIL_OR_PASSWORD" });
+            }
+            return prismaAdapter(tx, { provider: "postgresql" })(options).create(input);
+          });
+        },
+      };
+    },
+    plugins: [authEmailPlugin(db, deliver, env.BETTER_AUTH_URL, allowActivationMail)],
     emailAndPassword: {
       enabled: true,
-      minPasswordLength: 15,
-      maxPasswordLength: 128,
+      requireEmailVerification: true,
+      minPasswordLength: passwordLength.min,
+      maxPasswordLength: passwordLength.max,
+      password: {
+        async verify(input) {
+          const valid = await verifyPassword(input);
+          const state = requestState.getStore();
+          if (valid && state) state.verifiedPassword = input.hash;
+          return valid;
+        },
+      },
     },
     session: {
       expiresIn: 60 * 60 * 24 * 7,
@@ -327,12 +449,21 @@ export function createAuth(env: AuthEnv, db: PrismaClient) {
       storage: "database",
       window: 60,
       max: 30,
-      customRules: Object.fromEntries(
-        Array.from(CREDENTIAL_LIMITS, ([path, max]) => [
-          path,
-          { window: 60, max: privateAccess ? PRIVATE_CREDENTIAL_CAP : max },
-        ]),
-      ),
+      customRules: {
+        ...Object.fromEntries(
+          Array.from(CREDENTIAL_LIMITS, ([path, max]) => [
+            path,
+            { window: 60, max: privateAccess ? PRIVATE_CREDENTIAL_CAP : max },
+          ]),
+        ),
+        ...Object.fromEntries(
+          Array.from(MAIL_REQUEST_LIMITS, ([path, max]) => [
+            path,
+            { window: 60, max: privateAccess ? 30 : max },
+          ]),
+        ),
+        "/reset-password": { window: 60, max: 5 },
+      },
     },
     advanced: {
       database: { generateId: "uuid" },
@@ -355,14 +486,20 @@ export function createAuth(env: AuthEnv, db: PrismaClient) {
       // gets the same response whether it exists or not (no account enumeration).
       before: createAuthMiddleware(async (ctx) => {
         const email: unknown = ctx.body?.email;
-        if (typeof email !== "string") {
+        if (typeof email !== "string" || ctx.path === "/send-verification-email") {
           return;
         }
-        const max = CREDENTIAL_LIMITS.get(ctx.path);
-        if (privateAccess && max !== undefined) {
-          await limitPrivateCredential(db, env.BETTER_AUTH_SECRET, ctx.path, email, max);
+        const registration = ctx.path === "/sign-up/email";
+        if (registration && isSignupAllowed(email, allowlist)) {
+          return;
         }
-        if (ctx.path === "/sign-up/email" && !isSignupAllowed(email, allowlist)) {
+        const max =
+          MAIL_REQUEST_LIMITS.get(ctx.path) ??
+          (privateAccess ? CREDENTIAL_LIMITS.get(ctx.path) : undefined);
+        if (max !== undefined) {
+          await limitCredentialAddress(db, env.BETTER_AUTH_SECRET, ctx.path, email, max);
+        }
+        if (registration) {
           throw signupNotAllowedError();
         }
       }),
@@ -370,14 +507,11 @@ export function createAuth(env: AuthEnv, db: PrismaClient) {
     databaseHooks: {
       user: {
         create: {
-          // The enforcement point for all user creation paths.
+          // Apply the allowlist to Better Auth user creation paths.
           before: async (user) => {
             if (!isSignupAllowed(user.email, allowlist)) {
               throw signupNotAllowedError();
             }
-          },
-          after: async (user) => {
-            await bootstrap(user.id);
           },
         },
       },
@@ -396,19 +530,38 @@ export function createAuth(env: AuthEnv, db: PrismaClient) {
   const guardedHandler = async (
     request: Request,
     missingForwardedFor = false,
+    scheduleMail?: ScheduleMail,
   ): Promise<Response> => {
     // Only enabled endpoints go to Better Auth (and thus to its database rate limiter).
     const rejected = rejectUnlistedAuthRequest(request);
     if (rejected) {
       return rejected;
     }
+    const url = new URL(request.url);
+    const path = url.pathname.slice(AUTH_BASE_PATH.length);
+    const mailRequest = MAIL_REQUEST_LIMITS.has(path);
+    const deadline = performance.now() + MAIL_RESPONSE_FLOOR_MS;
+    const state: AuthRequestState = { scheduleMail };
     let response: Response;
     try {
       const trusted = withTrustedClientIp(request, env.AUTH_TRUSTED_PROXY, env.TRUSTED_PROXY_HOPS);
-      response =
-        trusted === null || (!privateAccess && missingForwardedFor)
-          ? Response.json({ message: "Bad request." }, { status: 400 })
-          : await handler(trusted);
+      if (trusted === null || (!privateAccess && missingForwardedFor)) {
+        const badRequest = Response.json({ message: "Bad request." }, { status: 400 });
+        await logAuthErrorResponse(badRequest);
+        return badRequest;
+      }
+      if (mailRequest && trusted.headers.has("cookie")) {
+        // Keep the cookie-based Origin check without passing the session cookie.
+        trusted.headers.set("cookie", "devws-anonymous=1");
+      }
+      response = await requestState.run(state, () => handler(trusted));
+      if ((mailRequest || path === "/sign-up/email") && response.ok) {
+        let remaining = deadline - performance.now();
+        while (remaining > 0) {
+          await delay(Math.ceil(remaining));
+          remaining = deadline - performance.now();
+        }
+      }
     } catch (error) {
       // Unexpected errors (for example database errors). Only the class name and the code.
       writeAuthLog("error", "Unexpected error", reduceLogArg(error));

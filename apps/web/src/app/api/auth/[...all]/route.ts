@@ -1,3 +1,4 @@
+import { after } from "next/server";
 import { getAuth, internalServerError } from "@/lib/auth";
 import { MISSING_FORWARDED_FOR } from "@/lib/forwarded-for";
 import { getLogger, reduceLogArg } from "@/lib/logger";
@@ -16,7 +17,7 @@ async function handle(request: Request, context?: AuthRouteContext): Promise<Res
   try {
     const params = await context?.params;
     const missingForwardedFor = params?.all[0] === MISSING_FORWARDED_FOR;
-    return await getAuth().handler(request, missingForwardedFor);
+    return await getAuth().handler(request, missingForwardedFor, after);
   } catch (error) {
     getLogger().error(
       { event: "auth.unhandled_error", error: reduceLogArg(error) },

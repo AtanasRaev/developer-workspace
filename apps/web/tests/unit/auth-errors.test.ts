@@ -9,12 +9,6 @@ import {
 describe("authErrorMessage", () => {
   it.each([
     [403, "SIGNUP_NOT_ALLOWED", "Registration is not available for this email address."],
-    [
-      422,
-      "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL",
-      "Could not create the account. If you have an account, sign in.",
-    ],
-    [422, "USER_ALREADY_EXISTS", "Could not create the account. If you have an account, sign in."],
     [400, "PASSWORD_TOO_SHORT", "Use a password with 15 to 128 characters."],
     [400, "PASSWORD_TOO_LONG", "Use a password with 15 to 128 characters."],
     [400, "INVALID_EMAIL", "Enter a valid email address."],
@@ -64,8 +58,6 @@ describe("authErrorMessage", () => {
 describe("isFieldError", () => {
   it.each([
     [403, "SIGNUP_NOT_ALLOWED"],
-    [422, "USER_ALREADY_EXISTS"],
-    [422, "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL"],
     [400, "PASSWORD_TOO_SHORT"],
     [400, "PASSWORD_TOO_LONG"],
     [400, "INVALID_EMAIL"],

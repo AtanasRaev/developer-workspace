@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getDb } from "@/lib/db";
 import { DISABLED_AUTH_PATHS, getAuth } from "@/lib/auth";
-import { authRequest, BASE_URL, sessionCookie } from "../setup/auth-request";
+import { authRequest, BASE_URL, sessionCookie, verifyCapturedEmail } from "../setup/auth-request";
 import { resetTestDatabase } from "../setup/reset-db";
 
 const db = getDb();
@@ -22,7 +22,13 @@ beforeAll(async () => {
     ip: "192.0.2.90",
   });
   expect(res.status).toBe(200);
-  cookie = sessionCookie(res)!;
+  await verifyCapturedEmail(EMAIL);
+  const signIn = await authRequest("/sign-in/email", {
+    body: { email: EMAIL, password: PASSWORD },
+    ip: "192.0.2.90",
+  });
+  expect(signIn.status).toBe(200);
+  cookie = sessionCookie(signIn)!;
 });
 
 afterAll(async () => {

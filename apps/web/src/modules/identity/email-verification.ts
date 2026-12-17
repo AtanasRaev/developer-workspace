@@ -4,6 +4,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
 import type { Principal } from "@/modules/workspaces/authorization";
+import { lockAccount } from "./account-lock";
 import { getVerificationMailer } from "./verification-mail";
 
 const MINUTE = 60_000;
@@ -11,14 +12,6 @@ const MINUTE = 60_000;
 function sessionUser(principal: Principal): string {
   if (principal.authMethod !== "session") throw new ApiError("UNAUTHENTICATED");
   return principal.userId;
-}
-
-async function lockAccount(db: Prisma.TransactionClient, userId: string) {
-  const [user] = await db.$queryRaw<{ email: string; emailVerified: boolean }[]>`
-    SELECT email, "emailVerified" FROM "User" WHERE id = ${userId}::uuid FOR NO KEY UPDATE
-  `;
-  if (!user) throw new ApiError("UNAUTHENTICATED");
-  return user;
 }
 
 async function databaseTime(db: Prisma.TransactionClient) {
@@ -37,11 +30,14 @@ export async function hasAccountEmailProof(
   userId: string,
   email: string,
 ) {
-  const row = await db.accountEmailVerification.findUnique({
-    where: { userId },
-    select: { email: true, verifiedAt: true },
-  });
-  return row?.email === email && row.verifiedAt !== null;
+  const [row] = await db.$queryRaw<{ ok: boolean }[]>`
+    SELECT EXISTS (
+      SELECT FROM "AccountEmailVerification" v JOIN "User" u ON u.id = v."userId"
+      WHERE u.id = ${userId}::uuid AND u."emailVerified" AND v."addressVersion" = u."addressVersion"
+        AND v.email COLLATE "C" = ${email} COLLATE "C" AND v."verifiedAt" IS NOT NULL
+    ) AS ok
+  `;
+  return row?.ok === true;
 }
 
 export async function readAccountEmailStatus(principal: Principal) {
@@ -50,9 +46,9 @@ export async function readAccountEmailStatus(principal: Principal) {
     SELECT u.email, (u."emailVerified" AND EXISTS (
       SELECT FROM "AccountEmailVerification" v
       WHERE v."userId" = u.id AND v.email COLLATE "C" = u.email COLLATE "C"
-        AND v."verifiedAt" IS NOT NULL
+        AND v."addressVersion" = u."addressVersion" AND v."verifiedAt" IS NOT NULL
     )) AS verified
-    FROM "User" u WHERE u.id = ${userId}::uuid
+    FROM "User" u WHERE u.id = ${userId}::uuid AND u."emailVerified"
   `;
   if (!account) throw new ApiError("UNAUTHENTICATED");
   return account;
@@ -64,6 +60,7 @@ export async function requestEmailVerification(principal: Principal) {
   const code = randomBytes(16).toString("hex");
   const email = await getDb().$transaction(async (db) => {
     const user = await lockAccount(db, userId);
+    if (!user?.emailVerified) throw new ApiError("UNAUTHENTICATED");
     const previous = await db.accountEmailVerification.findUnique({ where: { userId } });
     const issuedAt = await databaseTime(db);
     if (
@@ -74,6 +71,7 @@ export async function requestEmailVerification(principal: Principal) {
     }
     const challenge = {
       email: user.email,
+      addressVersion: user.addressVersion,
       digest: digest(code),
       issuedAt,
       expiresAt: new Date(issuedAt.getTime() + 15 * MINUTE),
@@ -95,11 +93,13 @@ export async function confirmEmailVerification(principal: Principal, code: strin
   const userId = sessionUser(principal);
   await getDb().$transaction(async (db) => {
     const user = await lockAccount(db, userId);
+    if (!user?.emailVerified) throw new ApiError("UNAUTHENTICATED");
     const verifiedAt = await databaseTime(db);
     const update = await db.accountEmailVerification.updateMany({
       where: {
         userId,
         email: user.email,
+        addressVersion: user.addressVersion,
         digest: digest(code),
         expiresAt: { gt: verifiedAt },
         verifiedAt: null,
@@ -107,6 +107,5 @@ export async function confirmEmailVerification(principal: Principal, code: strin
       data: { verifiedAt },
     });
     if (!update.count) throw new ApiError("CONFLICT");
-    await db.user.update({ where: { id: userId }, data: { emailVerified: true } });
   });
 }

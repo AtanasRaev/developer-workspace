@@ -1,13 +1,13 @@
 import "server-only";
-import { z } from "zod";
+import { validateMailEnv } from "@/lib/env/mail";
 import { ApiError } from "@/lib/api/errors";
-import { getAuthEnv, getDatabaseEnv } from "@/lib/env/server";
+import { captureDirectory, captureMail, type MailKind } from "./mail-capture";
 
 export type VerificationMailer = (message: { to: string; code: string }) => Promise<void>;
 
-const loopback = new Set(["127.0.0.1", "[::1]", "localhost"]);
 const resendEndpoint = "https://api.resend.com/emails";
-const senderAddress = z.email();
+type Mail = { to: string; kind: MailKind; subject: string; text: string; value: string };
+type Mailer = (message: Mail) => Promise<void>;
 const subject = "Verify your Developer Workspace email";
 
 function messageText(code: string): string {
@@ -42,59 +42,51 @@ async function sendMail(
   throw new ApiError("SERVICE_UNAVAILABLE");
 }
 
-function getResendMailer(): VerificationMailer {
+function getResendMailer(): Mailer {
   const apiKey = process.env.RESEND_API_KEY;
   const from = process.env.EMAIL_VERIFICATION_FROM;
-  if (
-    !apiKey?.startsWith("re_") ||
-    apiKey.length <= 3 ||
-    /[^A-Za-z0-9_-]/.test(apiKey) ||
-    !from ||
-    from.trim() !== from ||
-    !senderAddress.safeParse(from).success
-  ) {
-    throw transportUnavailable();
-  }
-  return ({ to, code }) =>
+  return ({ to, subject, text }) =>
     sendMail(
       resendEndpoint,
-      { from, to: [to], subject, text: messageText(code) },
+      { from, to: [to], subject, text },
       { authorization: "Bearer " + apiKey, "user-agent": "Developer-Workspace" },
     );
 }
 
-/** Mailpit stores the development message in its local inbox. The app does not log the code. */
-function getMailpitMailer(): VerificationMailer {
-  let inbox: URL;
+function getMailer(): Mailer {
   try {
-    inbox = new URL(process.env.EMAIL_VERIFICATION_MAILPIT_URL ?? "");
-    if (
-      process.env.VERCEL ||
-      !loopback.has(new URL(getAuthEnv().BETTER_AUTH_URL).hostname) ||
-      !loopback.has(new URL(getDatabaseEnv().DATABASE_URL).hostname) ||
-      inbox.protocol !== "http:" ||
-      inbox.hostname !== "127.0.0.1" ||
-      !inbox.port ||
-      inbox.href !== inbox.origin + "/"
-    ) {
-      throw new Error();
-    }
+    validateMailEnv(process.env);
   } catch {
     throw transportUnavailable();
   }
-
-  return ({ to, code }) =>
-    sendMail(new URL("/api/v1/send", inbox), {
-      From: { Email: "verification@example.invalid" },
-      To: [{ Email: to }],
-      Subject: subject,
-      Text: messageText(code),
-    });
+  if (process.env.MAIL_TRANSPORT === "capture") {
+    return async ({ to, kind, value }) => {
+      try {
+        await captureMail(captureDirectory(), kind, to, value);
+      } catch {
+        throw transportUnavailable();
+      }
+    };
+  }
+  return getResendMailer();
 }
 
 export function getVerificationMailer(): VerificationMailer {
-  const transport = process.env.EMAIL_VERIFICATION_TRANSPORT;
-  if (transport === "resend") return getResendMailer();
-  if (transport === undefined) return getMailpitMailer();
-  throw transportUnavailable();
+  const send = getMailer();
+  return ({ to, code }) =>
+    send({ to, kind: "invitation", subject, text: messageText(code), value: code });
+}
+
+export function sendAuthLink(to: string, kind: "verify" | "reset", link: string): Promise<void> {
+  const reset = kind === "reset";
+  const instruction = reset
+    ? "Use this link to reset your Developer Workspace password. It expires in 30 minutes."
+    : "Use this link to verify your Developer Workspace email and set your password. It expires in 24 hours.";
+  return getMailer()({
+    to,
+    kind,
+    subject: reset ? "Reset your Developer Workspace password" : subject,
+    text: `${instruction}\n\n${link}`,
+    value: link,
+  });
 }

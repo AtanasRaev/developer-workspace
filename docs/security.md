@@ -20,20 +20,33 @@ A wrong password and an unknown email get the same response: `401 INVALID_EMAIL_
 
 ### Verify an account email (Implemented, v0.4)
 
-The Team invitations page requests a 128-bit random code for the signed-in account's current address. The code goes in the email body and the confirmation request body. It does not go in URLs, log messages or API responses. The database keeps one SHA-256 digest per account. The code expires after 15 minutes. A request can replace it after one minute. A delivery failure also keeps the cooldown.
+The Team invitations page requests a 128-bit random code for the signed-in account's current address. The code goes in the email body and the confirmation request body. It does not go in URLs, log messages or API responses. The database keeps one SHA-256 digest and the address version for each account. The code expires after 15 minutes. A request can replace it after one minute. A delivery failure also keeps the cooldown.
 
-Confirmation locks the account before it checks the exact address and consumes the code. An address change clears the verification flag and the challenge, even if the account later returns to its former address. Invitations require both the verification flag and the completed proof for the current address. Sign-up and password sign-in stay the same.
+Confirmation locks the account before it checks the exact address and consumes the code. An address change clears the verification flag and the challenge, even if the account later returns to its former address. Invitations require both the verification flag and the completed proof for the current address.
 
-## Enabled endpoints (Implemented, v0.0.3)
+### Registration email and password recovery (Implemented, v0.8)
 
-Only these four Better Auth endpoints are enabled (`ENABLED_AUTH_ROUTES` in `apps/web/src/lib/auth.ts`):
+- Registration collects the name and email address. It saves the address and sends a link. The user sets the saved name and password after opening the link. The first sign-in creates the Personal workspace. Team invitations require the separate address proof described above.
+- Activation links expire after 24 hours. Reset links expire after 30 minutes. The database stores the token digest, account ID, and address version. A new link replaces the prior link of the same type. One transaction consumes a valid token and sets the password. Activation also verifies the address in this transaction.
+- An address change increases the address version, clears verification, invalidates the tokens, removes all sessions, and revokes terminal tokens and Herdr devices. A password reset also removes all sessions and revokes terminal tokens and Herdr devices for that account.
+- The email links store tokens in URL fragments. Browsers omit fragments from HTTP requests. The browser sends the token in a POST body. Treat links and captured mail as credentials.
+- Registration, resend and reset requests use a fixed success body. The application schedules mail after the response. Successful registration, resend and reset requests take at least 500 ms.
+- The Resend transport uses a configured sender, a fixed endpoint and a three-second timeout. Delivery errors omit the address, link, code, sender, and API key. Startup requires Resend unless the app uses explicit capture with a loopback origin and zero trusted proxy hops outside Vercel.
 
-| Endpoint              | Purpose                  |
-| --------------------- | ------------------------ |
-| `POST /sign-up/email` | Registration             |
-| `POST /sign-in/email` | Sign-in                  |
-| `POST /sign-out`      | Sign-out                 |
-| `GET /get-session`    | Read the current session |
+## Enabled endpoints (Implemented, v0.0.3 and v0.8)
+
+The auth handler accepts these endpoints (`ENABLED_AUTH_ROUTES` in `apps/web/src/lib/auth.ts`):
+
+| Endpoint                        | Purpose                     |
+| ------------------------------- | --------------------------- |
+| `POST /sign-up/email`           | Registration                |
+| `POST /sign-in/email`           | Sign-in                     |
+| `POST /sign-out`                | Sign-out                    |
+| `GET /get-session`              | Read the current session    |
+| `POST /send-verification-email` | Request a verification link |
+| `POST /verify-email`            | Verify a registration email |
+| `POST /request-password-reset`  | Request a reset link        |
+| `POST /reset-password`          | Set a new password          |
 
 The handler checks each request before Better Auth runs (`rejectUnlistedAuthRequest`):
 
@@ -55,7 +68,7 @@ Next.js answers some requests before the route handler runs:
 - Next.js sends the `308` redirect before the handler runs. The client then sends the request to the redirect path. The handler checks this request as usual. When the path is enabled, the request goes to Better Auth and the rate limiter counts it.
 - The `OPTIONS` response from Next.js and the `405` response for `HEAD /get-session` do not write a `RateLimit` row.
 - A request that gets `404` or `405` from this check does not go to Better Auth. Thus it does not go through the rate limiter, and it does not write a `RateLimit` row. The server does not log these requests.
-- All 26 other endpoints of Better Auth 1.7.25 are in `DISABLED_AUTH_PATHS`. The static paths are also in the Better Auth option `disabledPaths`. This is a second check.
+- The other endpoints of Better Auth 1.7.25 are in `DISABLED_AUTH_PATHS`. The static paths are also in the Better Auth option `disabledPaths`. This is a second check.
 - `/get-session` accepts `GET` and `POST` in Better Auth. But Better Auth 1.7.25 rejects `POST` with `405 METHOD_NOT_ALLOWED_DEFER_SESSION_REQUIRED` when `session.deferSessionRefresh` is off. Thus only `GET` is enabled. `GET /get-session` does not change user data. But it can write to the `Session` table: it extends the expiry of a session (see "Sessions") and it deletes an expired session.
 - `apps/web/tests/unit/auth-endpoints.test.ts` compares the Better Auth router with the two lists. The test fails when a Better Auth upgrade adds an endpoint that is in neither list. It also makes sure that each enabled method is a method of the Better Auth endpoint.
 - `apps/web/tests/integration/auth-endpoints.test.ts` makes sure that disabled endpoints and 40 different unknown paths return `404`, that wrong methods return `405`, and that these requests write no `RateLimit` row.
@@ -81,7 +94,7 @@ Server components read the session with `refresh: false`. They never extend the 
 
 Sign-out deletes the `Session` row. After sign-out, the old cookie does not give a session. A changed (tampered) cookie or an expired session also gives no session.
 
-Sign-up, sign-in and `/get-session` also return the session token in the JSON response body (`token`, `session.token`). This is the design of Better Auth. The token is the same as the token in the cookie. Clients must keep the token secret.
+Sign-in and `/get-session` also return the session token in the JSON response body (`token`, `session.token`). This is the design of Better Auth. The token is the same as the token in the cookie. Clients must keep the token secret.
 
 **Risk:** `HttpOnly` does not protect the token from a script on the same origin. A script that an attacker puts into the page (XSS) can read the token from `/get-session`. Content Security Policy and output encoding are thus important. Both are implemented from v0.0.5 (refer to "Content Security Policy").
 
@@ -119,14 +132,10 @@ Only the email addresses in `SIGNUP_ALLOWED_EMAILS` can register.
 
 The server checks the list at two points:
 
-1. A request hook (`hooks.before`) on `/sign-up/email`. It runs before the duplicate-email check and before the password length check. Thus an email that is not on the list gets the same response when an account for it exists and when no account exists. An attacker cannot use sign-up to find which emails have accounts.
-2. A user-creation hook (`databaseHooks.user.create.before`). It runs for each path that creates a user, also for server-side calls.
+1. A request hook (`hooks.before`) on `/sign-up/email`. It runs before the account lookup. Thus an email that is not on the list gets the same response when an account for it exists and when no account exists. An attacker cannot use sign-up to find which emails have accounts.
+2. A user-creation hook (`databaseHooks.user.create.before`). It checks user creation through the Better Auth adapter.
 
-An email that is on the list and has an account gets `422 USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL` (Better Auth default). Thus a person can find out if a listed email has an account.
-
-Two concurrent sign-up requests for the same listed email: one request creates the user. The other request fails at the unique `email` index and gets `422 FAILED_TO_CREATE_USER` (Better Auth `sign-up` route). No HTTP test covers this case.
-
-**Limit:** the list does not prove that the person owns the email address. There is no email verification in v0.0. Mitigation in v0.0: the deployed development environment is behind Vercel Deployment Protection (v0.0.7, refer to "Deployment Protection"). Public registration stays off until email verification and password recovery exist (Planned, v0.8).
+Registration returns the same success response for a new or existing allowed address. A new account requires activation by email.
 
 ## Rate limits (Implemented, v0.0.3)
 
@@ -136,13 +145,16 @@ Better Auth selects a limit from the request path. It checks the default rule, t
 | ------------------------------------------------------------ | ------------------------------------- | ------------------------- |
 | `/sign-in/email`                                             | `customRules`                         | 5 requests in 60 seconds  |
 | `/sign-up/email`                                             | `customRules`                         | 3 requests in 60 seconds  |
-| `/sign-out`, `/get-session`                                  | Default rule                          | 30 requests in 60 seconds |
+| `/send-verification-email`, `/request-password-reset`        | `customRules`                         | 3 requests in 60 seconds  |
+| `/reset-password`                                            | `customRules`                         | 5 requests in 60 seconds  |
+| `/sign-out`, `/get-session`, `/verify-email`                 | Default rule                          | 30 requests in 60 seconds |
 | All other paths, and wrong methods (see "Enabled endpoints") | None. `404` or `405` before the limit | Not counted               |
 
 - The counters are in the database (`RateLimit` table, `storage: "database"`). All server instances use the same counters.
-- In proxy modes, the counter key is `<ip>|<path>`. In private mode, Better Auth uses `no-trusted-ip|<path>` in production. The account counter key contains the path and an HMAC of the normalized email address.
-- Requests that reach the rate limiter count even if authentication later rejects them. The account limit in private mode applies after Better Auth parses the email address.
-- When a client is over the limit, the server returns `429` with the header `X-Retry-After` (seconds).
+- In proxy modes, the counter key is `<ip>|<path>`. In private mode, Better Auth uses `no-trusted-ip|<path>` in production. Address counters use an HMAC of the normalized email address. The key also contains the request path or the shared activation scope.
+- Requests that reach the rate limiter count even if authentication later rejects them. Password reset requests also have a limit of 3 requests per email address per 60 seconds. In private mode, the resend and reset paths each have a shared limit of 30 requests per 60 seconds.
+- Registration and resend share a limit of 3 activation requests per email address per 60 seconds. The server applies this limit before it looks up the account. When a request exceeds this limit, the server gives the usual success response, sends no mail, and keeps any current activation link valid.
+- When a client exceeds an HTTP request limit, the server returns `429` with the header `X-Retry-After` (seconds).
 - The window starts again 60 seconds after the last permitted request. Requests that get `429` do not move the window.
 - The Better Auth IP limits apply to HTTP requests to `/api/auth`.
 
@@ -162,7 +174,7 @@ The authentication handler removes `x-devws-client-ip` from each incoming reques
 
 - Keep all requests on the same trusted path before you set a positive hop count. The app cannot verify the proxy path from a request header. [Self-hosting reverse proxy configuration](self-hosting.md#reverse-proxy-implemented-v08)
 - In proxy modes, an authentication request with a missing, short, or malformed chain receives HTTP 400 before it changes a rate-limit counter.
-- Use zero hops without Vercel for private single-user access only. Sign-in and sign-up use a counter for each path and normalized email. Each credential path also has a shared cap of 1,000 requests per 60 seconds. Production stores an empty session IP. Development and tests use `127.0.0.1`.
+- Use zero hops without Vercel for private single-user access only. Sign-in and registration for addresses outside the allowlist use a counter for each path and normalized email. Each credential path also has a shared cap of 1,000 requests per 60 seconds. Production stores an empty session IP. Development and tests use `127.0.0.1`.
 - Vercel sets `X-Forwarded-For` at its edge. The earlier hosted check covers the deployment tested that day. [Vercel request headers](https://vercel.com/docs/headers/request-headers#x-forwarded-for), [Deployment record and check procedure](deployment.md#auth_trusted_proxyvercel-implemented-v007)
 - `auth-client-ip.test.ts` checks the counters and session IPs for the default, Vercel, and two-hop modes.
 - The Herdr intake limits use a shared ingress counter and one counter for each authenticated device. They do not use IP addresses. Application logs do not include client IP headers.
@@ -304,17 +316,17 @@ Server components cannot set cookies. A session refresh in a server component wo
 
 ## Browser authentication client (Implemented, v0.0.5)
 
-- The forms call the enabled Better Auth endpoints with plain `fetch` (`postAuth` in `apps/web/src/modules/identity/auth-client.ts`): `POST /api/auth/sign-up/email`, `POST /api/auth/sign-in/email` and `POST /api/auth/sign-out`.
+- The browser uses `postAuth` in `apps/web/src/modules/identity/auth-client.ts` to send JSON to the auth handler.
 - The project does not use the Better Auth client (`better-auth/react`). That client can call disabled endpoints, and it reads `/get-session` each time the window gets the focus. That puts the session token into page scripts more frequently. It also writes to `localStorage`.
 - The browser sends `Origin` and `Sec-Fetch-Site: same-origin` with these requests. Thus the Origin and CSRF checks pass.
 - The forms do not send `callbackURL` or `rememberMe`.
-- After sign-in and sign-up, the browser always goes to `/app`. There is no return URL parameter. Thus an open redirect is not possible.
+- After sign-up, the browser goes to `/check-your-email`. After sign-in, it goes to `/app`. The forms use fixed destinations.
 - `readAuthError` in `apps/web/src/modules/identity/auth-errors.ts` changes each failed response to a fixed message. The forms never show a message from the server.
 
   | Response                                                                              | Message                                                            |
   | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
   | `403 SIGNUP_NOT_ALLOWED`                                                              | Registration is not available for this email address.              |
-  | `422 USER_ALREADY_EXISTS`, `422 USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL`                | Could not create the account. If you have an account, sign in.     |
+  | `403 EMAIL_NOT_VERIFIED`                                                              | Verify your email before you sign in.                              |
   | `400 PASSWORD_TOO_SHORT`, `400 PASSWORD_TOO_LONG`                                     | Use a password with 15 to 128 characters.                          |
   | `400 INVALID_EMAIL`                                                                   | Enter a valid email address.                                       |
   | `401 INVALID_EMAIL_OR_PASSWORD`                                                       | The email or password is not correct.                              |
@@ -324,7 +336,6 @@ Server components cannot set cookies. A session refresh in a server component wo
   | Network error                                                                         | Cannot connect to the server. Check your connection and try again. |
 
 - `VALIDATION_ERROR` means that any part of the request body is not correct. Thus it gets the generic message, not the email message.
-- The duplicate-account message is neutral. The API already tells a listed email that an account exists (refer to "Registration restriction"). The user interface does not add more information.
 - The browser code does not write to `localStorage` or `sessionStorage`. The v0.0.5 browser check confirmed that both stay empty.
 - Client components import only client-safe modules. The v0.0.5 build check found no `DATABASE_URL`, `BETTER_AUTH_SECRET`, Prisma or pino text in `.next/static`.
 
@@ -412,14 +423,13 @@ The local connector reads only the approved Herdr methods and sends only the sep
 
 ## Planned
 
-| Item                                     | Version |
-| ---------------------------------------- | ------- |
-| Invitations                              | v0.4    |
-| Email verification and password recovery | v0.8    |
+| Item        | Version |
+| ----------- | ------- |
+| Invitations | v0.4    |
 
 ## Hosted production controls (Implemented in the repository, v0.8)
 
-- The production deployment sets `DEVWS_DEPLOYMENT=production`. The app requires HTTPS, `AUTH_TRUSTED_PROXY=vercel`, and a non-empty `SIGNUP_ALLOWED_EMAILS` list of valid addresses. The app rejects `ALLOW_OPEN_REGISTRATION` until it can require email verification at registration and provide password recovery. The email allowlist does not prove that the person who registers controls the mailbox.
+- The production deployment sets `DEVWS_DEPLOYMENT=production`. The app requires HTTPS, `AUTH_TRUSTED_PROXY=vercel`, and a non-empty `SIGNUP_ALLOWED_EMAILS` list of valid addresses. The app rejects `ALLOW_OPEN_REGISTRATION`. New users verify mailbox access before sign-in.
 - The production app requires a pooled Neon URL for `devws_app_runtime`. The app rejects `DIRECT_URL`. The GitHub `production` environment holds the direct migration URL for `devws_prod_migrate`. The migration role owns the database. The runtime role receives only the app's table, column and function grants.
 - The `production-backup` environment holds the direct URL for `devws_prod_backup`. This role has read grants and starts transactions in read-only mode. The repository holds only the public age recipient. The backup artifact contains encrypted files. The owner keeps the private age identity offline.
 - Before activation, restrict both GitHub environments to `main`. Keep write access to the repository and changes to the deployment and backup configuration with trusted owners. Review the environment, database role and domain checks during the first deploy. [Production runbook](deployment.md#production-implemented-in-the-repository-v08)

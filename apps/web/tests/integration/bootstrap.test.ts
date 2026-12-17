@@ -34,7 +34,7 @@ function countingDb(): { client: PrismaClient; calls: () => number } {
 }
 
 async function createUser(email = "owner@example.com") {
-  return db.user.create({ data: { name: "Owner", email } });
+  return db.user.create({ data: { name: "Owner", email, emailVerified: true } });
 }
 
 /** Checks that the user has exactly one complete personal setup and returns the workspace ID. */
@@ -220,13 +220,12 @@ describe("ensurePersonalWorkspace with the database", () => {
     });
   });
 
-  it("rejects an unknown user with P2003, does not try again and creates no rows", async () => {
+  it("rejects an unknown user, does not try again and creates no rows", async () => {
     const { client, calls } = countingDb();
 
     const error = await ensurePersonalWorkspace(uuidv7(), client).catch((e: unknown) => e);
 
-    expect(error).toBeInstanceOf(Prisma.PrismaClientKnownRequestError);
-    expect((error as Prisma.PrismaClientKnownRequestError).code).toBe("P2003");
+    expect(error).toMatchObject({ code: "UNAUTHENTICATED" });
     expect(calls()).toBe(1);
     expect(await db.workspace.count()).toBe(0);
     expect(await db.workspaceMember.count()).toBe(0);

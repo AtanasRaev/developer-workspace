@@ -152,8 +152,7 @@ const authEnvSourceSchema = authEnvSchema
       ctx.addIssue({
         code: "custom",
         path: ["ALLOW_OPEN_REGISTRATION"],
-        message:
-          "must be unset until email verification and password recovery are required for open registration",
+        message: "must be unset while registration uses an allowlist",
       });
     }
     if (!production) return;

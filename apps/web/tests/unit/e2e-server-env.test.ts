@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { serverEnv } from "../e2e/support/env";
 import {
   childEnv,
   PASSTHROUGH_KEYS,
   SERVER_ENV_KEY,
+  SERVER_LOG_KEY,
   startFailureMessage,
 } from "../e2e/support/start-server";
 
@@ -28,6 +29,8 @@ const SHELL = {
 };
 
 describe("E2E server environment", () => {
+  beforeEach(() => vi.stubEnv(SERVER_LOG_KEY, "/tmp/synthetic-e2e/server.log"));
+  afterEach(() => vi.unstubAllEnvs());
   it("gives the server the guarded test URL as DATABASE_URL and DIRECT_URL", () => {
     const env = serverEnv(TEST_URL);
     expect(env.DATABASE_URL).toBe(TEST_URL);
@@ -35,6 +38,7 @@ describe("E2E server environment", () => {
     expect(env.__NEXT_PROCESSED_ENV).toBe("true");
     expect(env.AUTH_TRUSTED_PROXY).toBe("none");
     expect(env.TRUSTED_PROXY_HOPS).toBe("0");
+    expect(env.MAIL_TRANSPORT).toBe("capture");
   });
 
   it("does not pass other variables of the shell to the server", () => {

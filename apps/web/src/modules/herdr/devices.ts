@@ -2,6 +2,7 @@ import "server-only";
 import { createHash, randomBytes } from "node:crypto";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
+import { lockCredentialIssuer } from "@/modules/identity/account-lock";
 import { requirePersonalWorkspaceOwner, type Principal } from "@/modules/workspaces/authorization";
 
 const summary = { id: true, createdAt: true, revokedAt: true } as const;
@@ -30,6 +31,7 @@ export async function listHerdrDevices(principal: Principal, requestedWorkspace:
 export async function enrollHerdrDevice(principal: Principal, requestedWorkspace: string) {
   const db = getDb();
   return db.$transaction(async (tx) => {
+    await lockCredentialIssuer(tx, principal);
     const { workspaceId, userId } = await requirePersonalWorkspaceOwner(
       principal,
       requestedWorkspace,

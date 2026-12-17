@@ -19,6 +19,7 @@ export const appRoutines = [
 export const appSearchPath = "pg_catalog, public, pg_temp";
 const appTables = {
   Account: "SELECT, INSERT",
+  AuthEmailToken: "SELECT, INSERT, UPDATE, DELETE",
   AccountEmailVerification: "SELECT, INSERT, UPDATE, DELETE",
   CompletedTimerSession: "SELECT, INSERT",
   CompletedTimerSessionPullRequest: "SELECT, INSERT, UPDATE",
@@ -53,6 +54,7 @@ const appTables = {
   TimeEntry: "SELECT, INSERT, UPDATE",
   TimeEntryPriceSegment: "SELECT, INSERT, DELETE",
   User: "SELECT, INSERT, UPDATE",
+  Verification: "SELECT, INSERT, DELETE",
   UserPreferences: "SELECT, INSERT",
   Workspace: "SELECT, INSERT",
   WorkspaceMember: "SELECT, INSERT, UPDATE, DELETE",
@@ -135,6 +137,7 @@ export const runtimeGrants: Grant[] = [
       "workSessionId",
     ],
   },
+  { table: "Account", privilege: "UPDATE", columns: ["password", "updatedAt"] },
   { table: "Workspace", privilege: "UPDATE", columns: ["name", "ownerId"] },
   { table: "Client", privilege: "UPDATE", columns: ["name", "updatedAt"] },
   { table: "Invoice", privilege: "UPDATE", columns: ["number", "finalizedAt"] },

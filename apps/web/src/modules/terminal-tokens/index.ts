@@ -11,6 +11,7 @@ import {
 import type { Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
+import { lockCredentialIssuer } from "@/modules/identity/account-lock";
 import {
   lockTimeProject,
   lockWorkspaceForTimeWrite,
@@ -67,7 +68,7 @@ async function authenticateProjectToken(
 
   const id = credential.slice(prefix.length, prefix.length + 36);
   const token = await getDb().projectTerminalToken.findUnique({
-    where: { id },
+    where: { id, user: { emailVerified: true } },
     select: {
       digest: true,
       purpose: true,
@@ -165,6 +166,7 @@ export async function issueProjectTerminalToken(
 ): Promise<IssuedTerminalToken> {
   const scope = await tokenScope(principal, requestedWorkspaceId, projectId);
   return getDb().$transaction(async (transaction) => {
+    await lockCredentialIssuer(transaction, principal);
     await lockWorkspaceForTimeWrite(transaction, scope.workspaceId);
     const project = await lockTimeProject(transaction, scope.workspaceId, scope.projectId);
     if (project.archivedAt !== null) {

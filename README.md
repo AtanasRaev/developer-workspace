@@ -115,15 +115,17 @@ To make a value for `BETTER_AUTH_SECRET`, run this command:
 node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
 ```
 
-To register, add your email address to `SIGNUP_ALLOWED_EMAILS`. Then restart the development server.
+To register, add your email address to `SIGNUP_ALLOWED_EMAILS`. Configure [email delivery or local capture](docs/self-hosting.md#capture-mail-without-network-access-implemented-v08). Restart the development server. Open the verification link before you sign in.
 
-### Sign up locally (Implemented, v0.0.5)
+### Sign up locally (Implemented, v0.8)
 
 1. Make sure that your email address is in `SIGNUP_ALLOWED_EMAILS` in `apps/web/.env`.
 2. Start the development server (`pnpm dev`).
 3. Open http://localhost:3000/sign-up.
-4. Enter your name, your email address and a password with 15 to 128 characters.
-5. After the registration, the browser goes to http://localhost:3000/app. This page shows your name and your personal workspace.
+4. Enter your name and email address. Select **Create account**. The browser opens **Check your email**.
+5. Open the link in your email. Enter your name and a password with 15 to 128 characters.
+6. Select **Set password**. This verifies your email.
+7. Select **Sign in**. Sign in with your email address and password. The browser opens your workspace overview.
 
 Use http://localhost:3000/sign-in to sign in again. The pages are described in [docs/frontend.md](docs/frontend.md).
 
@@ -224,7 +226,7 @@ Other packages (for example `apps/cli`) are added when a version needs them.
 | Advisory GHSA-g3hv-75wg-m249 (moderate) | `pnpm audit` reports `minimatch@10.2.6` through `shadcn → ts-morph → @ts-morph/common`. This path is in development tooling only. The application does not use it at runtime.                                                                                                           | Update `shadcn` when a release uses a fixed `minimatch` (11.0.1 or later). Do not force an override.                         |
 | Advisory GHSA-7589-6fvf-x4pw (high)     | `pnpm audit` reports `effect@3.20.0` through `prisma → @prisma/config`. `@prisma/config` pins this exact version. Only the Prisma CLI uses it, to read the project's own `prisma.config.ts`. The runtime client (`@prisma/client`) does not use it.                                     | Update `prisma` when a release uses `effect` 3.22.1 or later. Do not force an override.                                      |
 | Young transitive dependencies           | `better-auth@1.7.25` uses `jose@6.2.18` (published 2026-11-18) and, through `better-call`, `set-cookie-parser@3.2.3` (published 2026-11-16). These versions are younger than the 14-day preference. The project does not override them.                                                 | Do not force an override. Update `better-auth` when a new release is available.                                              |
-| Authentication limits                   | Registration uses an allowlist without email verification. Without a trusted proxy (`AUTH_TRUSTED_PROXY=none`), all clients share one rate-limit counter for each path. The hosted `vercel` check passed for the development deployment tested on 2026-12-02.                           | See [docs/security.md](docs/security.md).                                                                                    |
+| Authentication limits                   | Registration requires an allowed address and an email verification link. Without a trusted proxy (`AUTH_TRUSTED_PROXY=none`), all clients share one rate-limit counter for each path. The hosted `vercel` check passed for the development deployment tested on 2026-12-02.             | See [docs/security.md](docs/security.md).                                                                                    |
 | API responses from Next.js              | A path under `/api/v1` with a slash at the end gets a `308` redirect from Next.js, without `x-request-id`. Unknown paths and wrong methods get the error envelope (`404 NOT_FOUND`, `405 METHOD_NOT_ALLOWED`).                                                                          | See [docs/api.md](docs/api.md).                                                                                              |
 | E2E browser and server setup            | `pnpm install` does not install the Chromium browser. Some Linux hosts do not have the system libraries for Chromium. The E2E server stops Next.js from loading `apps/web/.env` with the internal value `__NEXT_PROCESSED_ENV` of `@next/env` 16.4.6. A Next.js update can change this. | See [docs/testing.md](docs/testing.md). After a Next.js update, make sure that the E2E server does not load `apps/web/.env`. |
 | Turbopack in restricted sandboxes       | `next build` uses Turbopack. In some sandboxes, Turbopack cannot open its worker ports ("Operation not permitted").                                                                                                                                                                     | Use `pnpm --filter @devws/web exec next build --webpack` only to diagnose. The default build is the reference.               |

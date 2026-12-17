@@ -94,6 +94,10 @@ To keep the browsers in a different directory, set `PLAYWRIGHT_BROWSERS_PATH` fo
 | `NEXT_TELEMETRY_DISABLED` | `1`                                                                 |
 | `__NEXT_PROCESSED_ENV`    | `true`. Next.js then does not load `apps/web/.env` into the server. |
 
+### Captured authentication mail (Implemented, v0.8)
+
+Playwright sets `MAIL_TRANSPORT=capture`. The web server writes mail to `/tmp/devws-mail-<uid>`. The browser tests read the synthetic messages from this directory. Teardown removes the test messages. Integration tests replace mail delivery with capture in a separate temporary directory for each test file.
+
 ### Server environment (Implemented, v0.0.6)
 
 - Playwright 1.65.1 merges `webServer.env` into a copy of its own process environment (`{ ...process.env, ...webServer.env }`). Thus all variables of your shell would go to the server. For example, a development `DATABASE_URL`, `BETTER_AUTH_SECRET` or `BETTER_AUTH_TRUSTED_ORIGINS`.

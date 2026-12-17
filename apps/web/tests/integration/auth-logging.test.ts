@@ -12,7 +12,13 @@ import type { PrismaClient } from "@/generated/prisma/client";
 import { createAuth } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { getAuthEnv } from "@/lib/env/server";
-import { authRequest, BASE_URL, SESSION_COOKIE, sessionCookie } from "../setup/auth-request";
+import {
+  authRequest,
+  BASE_URL,
+  SESSION_COOKIE,
+  sessionCookie,
+  verifyCapturedEmail,
+} from "../setup/auth-request";
 import { withoutTime } from "../setup/logs";
 import { resetTestDatabase } from "../setup/reset-db";
 
@@ -132,7 +138,8 @@ describe("authentication logs", () => {
         ip: nextIp(),
       });
     expect((await remember(await signUp())).status).toBe(200);
-    expect((await remember(await signUp())).status).toBe(422);
+    expect((await remember(await signUp())).status).toBe(200);
+    await verifyCapturedEmail(EMAIL);
     const notAllowed = await authRequest("/sign-up/email", {
       body: { email: "stranger@example.com", password: PASSWORD, name: "Stranger" },
       ip: nextIp(),
@@ -261,7 +268,14 @@ describe("authentication logs", () => {
         auth,
       }),
     );
-    // The bootstrap runs after the commit and never fails the sign-up.
+    await verifyCapturedEmail(EMAIL, { auth, ip: nextIp() });
+    const signIn = await authRequest("/sign-in/email", {
+      auth,
+      ip: nextIp(),
+      body: { email: EMAIL, password: PASSWORD },
+    });
+    expect(signIn.status).toBe(200);
+    // Bootstrap failure leaves sign-in available for later repair.
     expect(res.status).toBe(200);
     expect(await db.user.count()).toBe(1);
     expect(await db.workspace.count()).toBe(0);

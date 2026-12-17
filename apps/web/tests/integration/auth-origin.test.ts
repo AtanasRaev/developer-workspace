@@ -2,7 +2,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { createAuth } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { getAuthEnv } from "@/lib/env/server";
-import { authRequest, BASE_URL, sessionCookie } from "../setup/auth-request";
+import { authRequest, BASE_URL, sessionCookie, verifyCapturedEmail } from "../setup/auth-request";
 import { resetTestDatabase } from "../setup/reset-db";
 
 const db = getDb();
@@ -15,7 +15,13 @@ async function signUpAndCookie(): Promise<string> {
     ip: "198.51.100.10",
   });
   expect(res.status).toBe(200);
-  return sessionCookie(res)!;
+  await verifyCapturedEmail(EMAIL);
+  const signIn = await authRequest("/sign-in/email", {
+    body: { email: EMAIL, password: PASSWORD },
+    ip: "198.51.100.10",
+  });
+  expect(signIn.status).toBe(200);
+  return sessionCookie(signIn)!;
 }
 
 beforeEach(async () => {

@@ -43,6 +43,7 @@ function foreignKeyViolation() {
 /** A fake transaction client. The calls are recorded. */
 function fakeTx(existingWorkspaceId?: string) {
   return {
+    $queryRaw: vi.fn(async () => [{ emailVerified: true }]),
     workspace: {
       findFirst: vi.fn(async () => (existingWorkspaceId ? { id: existingWorkspaceId } : null)),
       create: vi.fn(async () => ({})),

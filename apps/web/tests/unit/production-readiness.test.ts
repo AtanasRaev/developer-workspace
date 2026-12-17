@@ -35,6 +35,10 @@ it.each([
     vi.stubEnv("TRUSTED_PROXY_HOPS", "0");
     vi.stubEnv("SIGNUP_ALLOWED_EMAILS", allowlist);
     vi.stubEnv("ALLOW_OPEN_REGISTRATION", undefined);
+    vi.stubEnv("EMAIL_CAPTURE_DIR", undefined);
+    vi.stubEnv("EMAIL_VERIFICATION_TRANSPORT", "resend");
+    vi.stubEnv("EMAIL_VERIFICATION_FROM", "sender@example.invalid");
+    vi.stubEnv("RESEND_API_KEY", "re_synthetic");
     vi.stubEnv("BETTER_AUTH_TRUSTED_ORIGINS", undefined);
     vi.stubEnv("BETTER_AUTH_SECRETS", undefined);
     vi.stubEnv("BETTER_AUTH_TELEMETRY", undefined);

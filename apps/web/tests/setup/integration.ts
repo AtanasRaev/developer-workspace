@@ -1,4 +1,7 @@
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, vi } from "vitest";
 import { assertTestDatabaseUrl } from "../../prisma/db-target-guard";
 
 // Load apps/web/.env for local runs. Values that are already set (CI) are not overwritten.
@@ -24,3 +27,19 @@ process.env.SIGNUP_ALLOWED_EMAILS = "owner@example.com, Second@Example.COM ";
 // single-value X-Forwarded-For header as on Vercel. auth-client-ip.test.ts covers both modes.
 process.env.AUTH_TRUSTED_PROXY = "vercel";
 process.env.TRUSTED_PROXY_HOPS = "0";
+
+const capture = mkdtempSync(join(tmpdir(), "devws-integration-mail-"));
+process.env.DEVWS_TEST_MAIL_DIR = capture;
+// Keep real mail settings and delivery out of the database suites.
+vi.mock("@/modules/identity/verification-mail", async () => {
+  const { captureMail } = await import("@/modules/identity/mail-capture");
+  return {
+    sendAuthLink: (email: string, kind: "verify" | "reset", link: string) =>
+      captureMail(process.env.DEVWS_TEST_MAIL_DIR!, kind, email, link),
+    getVerificationMailer:
+      () =>
+      ({ to, code }: { to: string; code: string }) =>
+        captureMail(process.env.DEVWS_TEST_MAIL_DIR!, "invitation", to, code),
+  };
+});
+afterAll(() => rmSync(capture, { recursive: true, force: true }));

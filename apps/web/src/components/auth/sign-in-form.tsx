@@ -8,6 +8,7 @@ export function SignInForm() {
     <AuthForm
       pagePath="/sign-in"
       path="/api/auth/sign-in/email"
+      success={{ href: "/app" }}
       fields={["email", "password"]}
       submitLabel="Sign in"
       pendingLabel="Signing in…"

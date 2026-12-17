@@ -1,6 +1,6 @@
 import { MISSING_FORWARDED_FOR } from "@/lib/forwarded-for";
 import { describe, expect, it } from "vitest";
-import nextConfig, { SECURITY_HEADERS } from "../../next.config";
+import { nextConfig, SECURITY_HEADERS } from "../../next.config";
 
 describe("next.config headers", () => {
   it("sends the security headers on every path", async () => {
