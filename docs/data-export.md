@@ -1,0 +1,23 @@
+# Download your data
+
+## Personal export (Implemented, v0.8)
+
+1. Sign in with an account that has a verified email address.
+2. Select **Account settings**.
+3. In **Export**, select **Download personal export**.
+
+The ZIP file contains your profile, preferences, session list, workspace memberships, time entries, timers, currently assigned tasks, CLI token details, and Herdr device details. The time entries include records from your Personal workspace and Team timer entries tied to your account. The CSV uses the project ID for Team entries from workspaces you have left. Team financial data is available in the workspace export.
+
+## Workspace export (Implemented, v0.8)
+
+1. Sign in as an Owner or Admin with a verified email address.
+2. Select **Workspace settings** for the workspace on the overview page. In **Account settings**, you can also select the workspace under **Workspace export**. Select **Next workspace page** to see more workspaces.
+3. In **Export**, select **Download workspace export**.
+
+The ZIP file contains projects and their budgets, tasks and assignments, time entries and saved rates, clients, invoices and invoice lines, payments and reversals, member names and roles, repository and pull request links, and your Herdr links in the workspace. Invoice lines use `invoiceId` to identify their invoice. The archive includes time entry and invoice CSV files.
+
+## File format and limits (Implemented, v0.8)
+
+Open `manifest.json` for the file format version, export time in UTC, app version, and record counts. Each entity has its own JSON file. The archive can contain private information. Keep the file in a location that you trust.
+
+Each ZIP file has a limit of 4 MB and 20,000 records. The app also limits the size of large fields in each record. If the export exceeds a limit, the app returns an error. For saved time entries, Owners can use the separate timesheet CSV download and choose a date range. If you reach the request limit, try again in the next minute.

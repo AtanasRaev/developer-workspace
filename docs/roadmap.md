@@ -75,7 +75,7 @@ Team Owners can create, edit, archive, and restore [shared projects](api.md#team
 
 Team Owners can create, edit, archive, restore, and [assign tasks](api.md#team-task-assignment-implemented-v04). Current Team members can [list and read tasks](api.md#team-task-reads-implemented-v04) in active and archived Team projects. Members can [change the status](api.md#team-task-status-implemented-v04) of an active task assigned to them in an active project.
 
-Only Team Owners can read and change Team financial data. They can use the existing rate, time entry, and earnings summary routes.
+Team Owners use the rate, time entry, and earnings summary routes for Team finances. Team Admins can read Team financial data in a [workspace export](data-export.md#workspace-export-implemented-v08).
 
 Current Team members can see [task counts by status](frontend.md#team-project-status-overview-implemented-v04) for each active Team project.
 
@@ -85,7 +85,7 @@ Each Team member can [set their own sharing preference](frontend.md#work-status-
 
 ### Team project timers (Implemented)
 
-Each Team member can [run one timer in the Team](frontend.md#team-project-timers-implemented-v04). Team members can work at the same time. The app saves time entries when a member stops a timer. Only the Team Owner can read Team time and financial data. Current Team members can see **Working** or **Paused** for a member who enabled sharing and has an unfinished Team timer.
+Each Team member can [run one timer in the Team](frontend.md#team-project-timers-implemented-v04). Team members can work at the same time. The app saves time entries when a member stops a timer. The Team Owner can read Team time and financial data in the Team reports. Owners and Admins can download these records in a [workspace export](data-export.md#workspace-export-implemented-v08). Users can download their own Team timer entries in a [personal export](data-export.md#personal-export-implemented-v08). Current Team members can see **Working** or **Paused** for a member who enabled sharing and has an unfinished Team timer.
 
 When a member leaves a Team or the Team Owner removes the member, the app closes the member's running Team timer. The app saves the worked intervals as non-billable time.
 
@@ -189,9 +189,13 @@ The manual workflow checks CI for the tip of `main`, migrates the production dat
 
 New accounts need email verification before sign-in. Existing accounts keep access after the migration. Users can reset a password by email. Both flows use the shared mail transport. See [Authentication](security.md#registration-email-and-password-recovery-implemented-v08).
 
+### Data export (Implemented in the repository, v0.8 slice 6)
+
+Verified users can download their account data. Owners and Admins can download workspace data. Each ZIP file contains a manifest and JSON files. It also contains CSV files for time entries and, in workspace exports, invoices. See [Download your data](data-export.md).
+
 ### Remaining work (Planned, v0.8)
 
-The owner must decide when to enable public registration. Security hardening, onboarding, accessibility, performance and data export remain open.
+The owner must decide when to enable public registration. Security hardening, onboarding, accessibility and performance remain open.
 
 Completion criterion: a developer who does not know the project can install or register, connect a project and start work without help.
 

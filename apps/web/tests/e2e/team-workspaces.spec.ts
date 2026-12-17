@@ -1,5 +1,6 @@
 import { E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, signUp, test } from "./support/fixtures";
+import { seedWorkspacePageTeams } from "./support/test-db";
 
 test.use({ viewport: { width: 320, height: 640 } });
 
@@ -69,4 +70,52 @@ test("creates a Team from the keyboard, recovers a lost response, and lists it o
   await page.getByRole("button", { name: "Turn off sharing" }).press("Enter");
   await expect(page.getByRole("status").filter({ hasText: "Sharing is off." })).toBeVisible();
   await expectNoHorizontalScroll(page);
+});
+
+test("returns to the first workspace page after Team creation and recovery", async ({ page }) => {
+  await signUp(page, E2E_USERS.teamWorkspacePagination);
+  await seedWorkspacePageTeams("teamWorkspacePagination", "Seed Team");
+  await page.reload();
+
+  const next = page.getByRole("link", { name: "Next workspace page" });
+  const field = page.getByLabel("Team workspace name");
+  const create = page.getByRole("button", { name: "Create team workspace" });
+  const cards = page.getByRole("list", { name: "Workspaces", exact: true }).getByRole("listitem");
+
+  await next.click();
+  await expect(page).toHaveURL(/\/app\?cursor=/);
+  await page.route(
+    "**/api/v1/workspaces",
+    async (route) => {
+      const saved = await route.fetch();
+      expect(saved.status()).toBe(201);
+      await route.abort();
+    },
+    { times: 1 },
+  );
+  const recoveryName = "Recovered Team";
+  const recovered = cards.filter({ has: page.getByText(recoveryName, { exact: true }) });
+  await field.fill(recoveryName);
+  await create.click();
+  await page.getByRole("button", { name: "Retry creation" }).click();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "This request was already saved." }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Reload workspaces" }).click();
+  await expect(recovered).toHaveCount(1);
+  await expect(page).toHaveURL("/app");
+  await expect(field).toHaveValue("");
+  await page.reload();
+  await expect(recovered).toHaveCount(1);
+
+  await next.click();
+  await expect(page).toHaveURL(/\/app\?cursor=/);
+  const successName = "New Team";
+  await field.fill(successName);
+  await create.click();
+  await expect(page).toHaveURL("/app");
+  await expect(cards.filter({ has: page.getByText(successName, { exact: true }) })).toHaveCount(1);
+  await expect(
+    page.getByRole("status").filter({ hasText: "Team workspace created." }),
+  ).toBeVisible();
 });

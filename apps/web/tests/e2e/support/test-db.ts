@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import pg from "pg";
+import { uuidv7 } from "../../../src/lib/uuidv7";
 import { withUtcDatabaseUrl } from "../../../prisma/postgres-time-zone";
 import { assertConnectedToTestDatabase } from "../../../prisma/db-target-guard";
 import { E2E_GITHUB_BINDING, E2E_USERS, testDatabaseUrl } from "./env";
@@ -36,6 +37,30 @@ export function countRateLimits(): Promise<number> {
   return withTestDatabase(async (client) => {
     const { rows } = await client.query<{ count: number }>('SELECT count(*)::int FROM "RateLimit"');
     return rows[0]!.count;
+  });
+}
+
+export function seedWorkspacePageTeams(
+  owner: keyof typeof E2E_USERS,
+  prefix: string,
+): Promise<void> {
+  const start = Date.UTC(2025, 0, 2);
+  const ids = Array.from({ length: 21 }, (_, index) => uuidv7(start + index));
+  return withTestDatabase(async (client) => {
+    const { rowCount } = await client.query(
+      `WITH teams AS (
+         INSERT INTO "Workspace" (id, name, slug, type, "ownerId", "createdAt", "updatedAt")
+         SELECT team.id, $4::text || ' ' || team.number, 't-' || team.id, 'TEAM', u.id,
+           $3::timestamptz + team.number * interval '1 millisecond', now()
+         FROM "User" u CROSS JOIN unnest($1::uuid[]) WITH ORDINALITY AS team(id, number)
+         WHERE u.email = $2
+         RETURNING id, "ownerId"
+       )
+       INSERT INTO "WorkspaceMember" ("workspaceId", "userId", role, "updatedAt")
+       SELECT id, "ownerId", 'OWNER', now() FROM teams`,
+      [ids, E2E_USERS[owner].email, new Date(start), prefix],
+    );
+    if (rowCount !== 21) throw new Error("Missing synthetic Team workspaces.");
   });
 }
 

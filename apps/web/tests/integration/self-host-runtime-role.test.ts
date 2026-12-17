@@ -2,6 +2,8 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Client } from "pg";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { GET as personalExport } from "@/app/api/v1/account/export.zip/route";
+import { GET as workspaceExport } from "@/app/api/v1/workspaces/[id]/export.zip/route";
 import { POST as createClient } from "@/app/api/v1/workspaces/[id]/clients/route";
 import { PATCH as finalizeInvoice } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/invoices/[invoiceId]/route";
 import { POST as recordPayment } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/invoices/[invoiceId]/payments/route";
@@ -25,6 +27,7 @@ import {
   SESSION_COOKIE,
   sessionCookie,
 } from "../setup/auth-request";
+import { exportFiles } from "../setup/export-zip";
 import { resetTestDatabase } from "../setup/reset-db";
 import { createSignedInUser } from "../setup/users";
 
@@ -266,6 +269,25 @@ it("uses the restricted login for registration, project work, time tracking and 
     201,
     { projectId, invoiceId },
   );
+
+  const account = await exportFiles(
+    await apiRequest(personalExport, "/account/export.zip", { cookie }),
+  );
+  expect(JSON.parse(account["timeEntries.json"]!)).toEqual(
+    expect.arrayContaining([expect.objectContaining({ id: entry.id })]),
+  );
+  const archive = await exportFiles(
+    await apiRequest(workspaceExport, `/workspaces/${id}/export.zip`, {
+      cookie,
+      params: { id },
+    }),
+  );
+  expect(JSON.parse(archive["invoices.json"]!)).toMatchObject([{ id: invoiceId, total: "12" }]);
+  expect(JSON.parse(archive["invoiceLines.json"]!)).toMatchObject([
+    { invoiceId, durationSeconds: "3600" },
+  ]);
+  expect(JSON.parse(archive["payments.json"]!)).toMatchObject([{ invoiceId, amount: "1" }]);
+  expect(archive["invoices.csv"]).toContain('"Synthetic project","Synthetic client",EUR,12.00');
 });
 
 it("refreshes and deletes a session with the restricted login", async () => {

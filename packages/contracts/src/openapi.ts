@@ -424,6 +424,23 @@ const PROJECT_ERRORS = {
   ...AUTH_ERRORS,
 };
 
+const dataExportResponses = {
+  "200": {
+    ...response("A ZIP attachment with a manifest and exported data.", {
+      "application/zip": { schema: { type: "string", format: "binary" } },
+    }),
+    headers: {
+      ...RESPONSE_HEADERS,
+      "Content-Disposition": { schema: { type: "string" } },
+      "Cache-Control": { schema: { type: "string", const: "no-store" } },
+    },
+  },
+  "400": errorResponse("The request is invalid or the export exceeds a limit."),
+  "401": errorResponse("A verified session is required."),
+  "429": errorResponse("Too many export requests."),
+  "500": errorResponse("An internal error occurred."),
+};
+
 const TASK_ERRORS = {
   ...PROJECT_ERRORS,
   "404": errorResponse("The workspace, project, or task was not found."),
@@ -1715,6 +1732,27 @@ export function buildOpenApiDocument() {
               "TimeSummaryEnvelope",
             ),
             ...PROJECT_ERRORS,
+            "404": errorResponse("The workspace was not found."),
+          },
+        },
+      },
+      "/api/v1/account/export.zip": {
+        get: {
+          operationId: "exportPersonalData",
+          summary: "Download the current account's data as a ZIP file.",
+          security: SESSION_SECURITY,
+          responses: dataExportResponses,
+        },
+      },
+      "/api/v1/workspaces/{id}/export.zip": {
+        get: {
+          operationId: "exportWorkspaceData",
+          summary: "Download workspace data as an Owner or Admin.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter],
+          responses: {
+            ...dataExportResponses,
+            "403": errorResponse("The member does not have the Owner or Admin role."),
             "404": errorResponse("The workspace was not found."),
           },
         },

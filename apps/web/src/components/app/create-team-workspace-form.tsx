@@ -16,6 +16,7 @@ export function CreateTeamWorkspaceForm() {
     return WorkspaceId.parse(data.id);
   });
   const attempt = useRef<CreateTeamWorkspaceInput | null>(null);
+  const formRef = useRef<HTMLFormElement>(null);
   const [created, setCreated] = useState(false);
 
   async function createWorkspace(event: FormEvent<HTMLFormElement>) {
@@ -41,7 +42,7 @@ export function CreateTeamWorkspaceForm() {
         attempt.current = null;
         form.reset();
         setCreated(true);
-        refresh();
+        refresh("/app");
       },
     );
     if (result === "invalid" || result === "rejected") attempt.current = null;
@@ -49,6 +50,7 @@ export function CreateTeamWorkspaceForm() {
 
   return (
     <form
+      ref={formRef}
       method="post"
       action="/app"
       onSubmit={createWorkspace}
@@ -63,7 +65,8 @@ export function CreateTeamWorkspaceForm() {
         reloadLabel="Reload workspaces"
         onReload={() => {
           attempt.current = null;
-          refresh();
+          formRef.current?.reset();
+          refresh("/app");
         }}
         pending={pending}
       />

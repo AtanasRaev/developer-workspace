@@ -20,6 +20,9 @@ export default async function AppLayout({ children }: Readonly<{ children: React
           <OverviewLink className="font-semibold">Developer Workspace</OverviewLink>
           <div className="flex min-w-0 items-center gap-3">
             <span className="truncate text-sm text-muted-foreground">{me.user.name}</span>
+            <a href="/app/settings" className="shrink-0 text-sm underline underline-offset-4">
+              Account settings
+            </a>
             <SignOutButton />
           </div>
         </div>
