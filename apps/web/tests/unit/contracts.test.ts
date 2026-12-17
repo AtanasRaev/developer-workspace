@@ -486,6 +486,17 @@ describe("buildOpenApiDocument", () => {
     expect(doc.components.schemas.UpdateTaskInput).toMatchObject({ minProperties: 2 });
   });
 
+  it("requires a strict onboarding write body", () => {
+    const { patch } = doc.paths["/api/v1/account/onboarding"];
+    const [ref] = collectRefs(patch.requestBody);
+    const name = ref!.split("/").at(-1)!;
+    expect(doc.components.schemas[name]).toMatchObject({
+      additionalProperties: false,
+      properties: { hidden: { type: "boolean" } },
+      required: ["hidden"],
+    });
+  });
+
   it("does not forbid unknown keys in response schemas", () => {
     const names = new Set(
       operations().flatMap(([, operation]) =>
@@ -493,9 +504,10 @@ describe("buildOpenApiDocument", () => {
       ),
     );
     for (const name of names) {
-      expect(JSON.stringify(doc.components.schemas[name])).not.toContain(
-        '"additionalProperties":false',
-      );
+      const schema = doc.components.schemas[name];
+      expect(schema, name).toBeDefined();
+      expect(JSON.stringify(schema), name).not.toContain('"additionalProperties":false');
+      for (const ref of collectRefs(schema)) names.add(ref.split("/").at(-1)!);
     }
   });
 

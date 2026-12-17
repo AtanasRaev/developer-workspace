@@ -228,7 +228,7 @@ const writeSchemas = {
   WorkStatusPreference,
   PresencePreference,
   PresenceActivity,
-  OnboardingPreference,
+  SetOnboardingPreferenceInput: OnboardingPreference,
   AccountEmailVerificationInput,
   IssueTeamInvitation,
   TeamInvitationAction,
@@ -797,7 +797,7 @@ export function buildOpenApiDocument() {
           summary: "Show or hide Get started for the signed-in user.",
           security: SESSION_SECURITY,
           parameters: [originParameter],
-          requestBody: writeBody("OnboardingPreference"),
+          requestBody: writeBody("SetOnboardingPreferenceInput"),
           responses: {
             "200": successResponse("Saved preference.", "OnboardingPreferenceEnvelope"),
             "400": errorResponse("The request is not valid."),

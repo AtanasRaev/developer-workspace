@@ -18,7 +18,7 @@ chmod 600 .env
 
 1. Run `openssl rand -hex 32` three times. Put a different value in each of these variables in `.env`: `POSTGRES_PASSWORD`, `RUNTIME_DATABASE_PASSWORD`, and `BETTER_AUTH_SECRET`.
 2. Set `SIGNUP_ALLOWED_EMAILS` to your registration address.
-3. Set `EMAIL_VERIFICATION_TRANSPORT=resend`, `EMAIL_VERIFICATION_FROM` to a sender on your verified domain, and `RESEND_API_KEY` to your sending key. For local mail capture or a reverse proxy, see [Self-hosting with Docker Compose](self-hosting.md).
+3. Set `EMAIL_VERIFICATION_TRANSPORT=resend`, `EMAIL_VERIFICATION_FROM` to a sender on your verified domain, and `RESEND_API_KEY` to your sending key. For local mail capture or a reverse proxy, see [Self-hosting with Docker Compose](https://github.com/AtanasRaev/developer-workspace/blob/main/docs/self-hosting.md).
 4. Start the services.
 
    ```sh
@@ -45,7 +45,7 @@ export DEVWS_CHECKOUT="$PWD"
 workspace() { node "$DEVWS_CHECKOUT/apps/cli/src/workspace.ts" "$@"; }
 ```
 
-For saved sign-in, unlock your Linux keyring. Make sure that `/usr/bin/secret-tool` is available. Use a configured HTTPS origin for CLI access. For self-hosted HTTPS, see the [reverse proxy guide](self-hosting.md#reverse-proxy-implemented-v08).
+For saved sign-in, unlock your Linux keyring. Make sure that `/usr/bin/secret-tool` is available. Use a configured HTTPS origin for CLI access. For self-hosted HTTPS, see the [reverse proxy guide](https://github.com/AtanasRaev/developer-workspace/blob/main/docs/self-hosting.md#reverse-proxy-implemented-v08).
 
 1. Open your active Personal project. In **Terminal tokens**, select **Create terminal token**.
 2. In the Git worktree for that project, run the commands below. Replace each placeholder with the matching value. The workspace and project IDs are in the project page URL.
@@ -62,4 +62,4 @@ The start records CLI use for **Get started**. Stop this timer in the browser.
 ## Connect a repository or device (Implemented, optional)
 
 - To save a GitHub repository link, open **Repository links** on the project page. Enter the repository URL in **GitHub URL**. Select **Add link**.
-- To enroll a device, open **Herdr devices** in your Personal workspace. Select **Enroll device**. Copy the credential into the hidden prompt during [Herdr connector setup](v0.7-herdr.md).
+- To enroll a device, open **Herdr devices** in your Personal workspace. Select **Enroll device**. Copy the credential into the hidden prompt during [Herdr connector setup](https://github.com/AtanasRaev/developer-workspace/blob/main/docs/v0.7-herdr.md).

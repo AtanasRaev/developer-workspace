@@ -767,6 +767,7 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
           client.projectTimer.findMany({ where: { workspaceId }, include: { segments: true } }),
           client.projectTimerRequest.findMany({
             where: { workspaceId },
+            orderBy: [{ inputRevision: "asc" }, { requestKey: "asc" }],
             select: {
               workspaceId: true,
               requestKey: true,
@@ -938,6 +939,33 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
               },
             })
           : null;
+      const legacyWebStart = randomUUID();
+      const legacyMixedStart = randomUUID();
+      if (sessionLink) {
+        // A terminal start followed by a web stop, then a web start followed by a terminal
+        // stop, then a timer with two web transitions. Only the last session qualifies.
+        await client.$executeRawUnsafe(
+          `INSERT INTO "${schema}"."ProjectTimerRequest"
+            ("workspaceId", "requestKey", "inputRevision", action, "projectId", "terminalProjectId", billable)
+           VALUES ($1::uuid, gen_random_uuid(), 1, 'stop', NULL, NULL, false),
+                  ($1::uuid, $3::uuid, 2, 'start', $2::uuid, NULL, NULL),
+                  ($1::uuid, gen_random_uuid(), 3, 'stop', NULL, $2::uuid, false),
+                  ($1::uuid, $4::uuid, 4, 'start', $2::uuid, NULL, NULL),
+                  ($1::uuid, gen_random_uuid(), 5, 'stop', NULL, NULL, false)`,
+          workspaceId,
+          active.id,
+          legacyMixedStart,
+          legacyWebStart,
+        );
+        await client.completedTimerSession.createMany({
+          data: [legacyMixedStart, legacyWebStart].map((startRequestKey) => ({
+            workspaceId,
+            projectId: active.id,
+            startRequestKey,
+            stoppedAt: new Date("2026-12-01T12:01:00Z"),
+          })),
+        });
+      }
       const timersBefore = preserveTimers ? await readTimers() : null;
       const linksBefore = preserveLinks ? await readLinks() : [];
       const snapshot = () =>
@@ -1130,7 +1158,13 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
       if (timersBefore) expect(await readTimers()).toEqual(timersBefore);
       if (connection) {
         expect(await client.projectGitHubRepository.findMany()).toEqual([connection]);
-        expect(await client.completedTimerSession.count()).toBe(sessionLink ? 1 : 0);
+        expect(await client.completedTimerSession.count()).toBe(sessionLink ? 3 : 0);
+        expect(
+          await client.$queryRawUnsafe(
+            `SELECT "startRequestKey" FROM "${schema}"."CompletedTimerSession"
+             WHERE "webStartedAndStopped"`,
+          ),
+        ).toEqual(sessionLink ? [{ startRequestKey: legacyWebStart }] : []);
         expect(await client.completedTimerSessionPullRequest.findMany()).toEqual(
           sessionLink ? [sessionLink] : [],
         );
@@ -1838,7 +1872,18 @@ it(
       expect(
         await ownerDb.herdrSubmission.count({ where: { attentionPositions: { isEmpty: false } } }),
       ).toBe(0);
-      expect((await effectiveExisting()).rows).toEqual(preservedGrants);
+      const upgradedGrants = (await effectiveExisting()).rows;
+      expect(upgradedGrants.filter(({ attname }) => attname !== "webStartedAndStopped")).toEqual(
+        preservedGrants,
+      );
+      expect(upgradedGrants.filter(({ attname }) => attname === "webStartedAndStopped")).toEqual(
+        ["INSERT", "REFERENCES", "SELECT", "UPDATE"].map((op) => ({
+          relname: "CompletedTimerSession",
+          attname: "webStartedAndStopped",
+          op,
+          allowed: op === "SELECT" || op === "INSERT",
+        })),
+      );
 
       const triggerDevice = await limited.herdrDevice.create({
         data: { workspaceId: workspace.id, userId: owner.id, credentialDigest: Buffer.alloc(32) },

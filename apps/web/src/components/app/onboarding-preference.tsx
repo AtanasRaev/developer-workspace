@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
 
 async function setHidden(hidden: boolean) {
@@ -77,8 +77,17 @@ export function GetStartedHeading({ focus }: { focus: boolean }) {
   );
 }
 
+function subscribeToHydration() {
+  return () => {};
+}
+
 export function DismissOnboarding() {
   const router = useRouter();
+  const ready = useSyncExternalStore(
+    subscribeToHydration,
+    () => true,
+    () => false,
+  );
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(false);
 
@@ -106,6 +115,7 @@ export function DismissOnboarding() {
         type="button"
         className="w-fit"
         variant="outline"
+        disabled={!ready}
         aria-disabled={pending}
         onClick={() => {
           if (!pending) void dismiss();
@@ -113,6 +123,7 @@ export function DismissOnboarding() {
       >
         Hide checklist
       </Button>
+      <noscript>Enable JavaScript to hide the checklist.</noscript>
       {error && <p role="alert">Could not hide Get started. Try again.</p>}
     </div>
   );

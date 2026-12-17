@@ -1,6 +1,21 @@
 import { E2E_USERS } from "./support/env";
 import { expect, signUp, test } from "./support/fixtures";
 
+test("the getting started guide gives full repository links", async ({ request }) => {
+  const guide = await request.get("/getting-started");
+  expect(guide.ok()).toBe(true);
+  const guideText = await guide.text();
+  expect(guideText).toContain("workspace login --kind timer");
+  const repositoryDocs = "https://github.com/AtanasRaev/developer-workspace/blob/main/docs/";
+  for (const [label, target] of [
+    ["Self-hosting with Docker Compose", "self-hosting.md"],
+    ["reverse proxy guide", "self-hosting.md#reverse-proxy-implemented-v08"],
+    ["Herdr connector setup", "v0.7-herdr.md"],
+  ]) {
+    expect(guideText).toContain(`[${label}](${repositoryDocs}${target})`);
+  }
+});
+
 test("a new verified user completes the core checklist and can hide and show it", async ({
   page,
 }) => {
@@ -12,9 +27,6 @@ test("a new verified user completes the core checklist and can hide and show it"
   const help = page.getByRole("link", { name: "Help / Get started" });
   await expect(done).toHaveCount(1);
 
-  const guide = await page.request.get("/getting-started");
-  expect(guide.ok()).toBe(true);
-  expect(await guide.text()).toContain("workspace login --kind timer");
   await expect(page.getByText("No Team workspaces.", { exact: false })).toBeVisible();
 
   await checklist.getByRole("link", { name: "Enter a project name" }).press("Enter");
@@ -36,6 +48,10 @@ test("a new verified user completes the core checklist and can hide and show it"
   await overview.press("Enter");
   await expect(done).toHaveCount(3);
   const timerLink = checklist.getByRole("link", { name: "Open project timer" });
+  const timerStep = checklist.getByRole("listitem").filter({
+    has: page.getByRole("heading", { name: "Start and stop a web timer" }),
+  });
+  await expect(timerStep.getByText("To do", { exact: true })).toBeVisible();
   await timerLink.press("Enter");
   await expect(page.getByText("No time entries.", { exact: false })).toBeVisible();
   const timer = page.getByRole("region", { name: "Project timer" });
@@ -44,14 +60,50 @@ test("a new verified user completes the core checklist and can hide and show it"
   await overview.press("Enter");
   await expect(done).toHaveCount(3);
   await timerLink.press("Enter");
+  await expect(timer.getByText(/^Elapsed work [1-9]/)).toBeVisible();
   await timer.getByRole("button", { name: "Stop timer" }).press("Enter");
   await expect(page.getByRole("list", { name: "Time entries" }).getByRole("listitem")).toHaveCount(
     1,
   );
   await overview.press("Enter");
-  await expect(done).toHaveCount(4);
+  await expect(timerStep.getByText("Done", { exact: true })).toBeVisible();
 
-  await page.getByRole("button", { name: "Hide checklist" }).press("Enter");
+  const scripts = "**/_next/static/**/*.js";
+  let releaseScripts!: () => void;
+  const scriptsReady = new Promise<void>((resolve) => {
+    releaseScripts = resolve;
+  });
+  let hideRequests = 0;
+  page.on("request", (request) => {
+    if (
+      request.method() === "PATCH" &&
+      new URL(request.url()).pathname === "/api/v1/account/onboarding"
+    ) {
+      hideRequests += 1;
+    }
+  });
+  await page.route(scripts, async (route) => {
+    await scriptsReady;
+    await route.continue();
+  });
+  const hide = page.getByRole("button", { name: "Hide checklist" });
+  try {
+    const response = await page.goto("/app?help=get-started#get-started", { waitUntil: "commit" });
+    await expect(hide).toBeDisabled();
+    expect(await response?.text()).toContain(
+      "<noscript>Enable JavaScript to hide the checklist.</noscript>",
+    );
+    await checklist.getByRole("link", { name: "Open device enrollment" }).focus();
+    await page.keyboard.press("Tab");
+    await expect(hide).not.toBeFocused();
+    await expect(heading).toBeVisible();
+    expect(hideRequests).toBe(0);
+  } finally {
+    releaseScripts();
+  }
+  await expect(hide).toBeEnabled();
+  await hide.press("Enter");
+  await expect.poll(() => hideRequests).toBe(1);
   await expect(heading).toHaveCount(0);
   await expect(help).toBeFocused();
   await page.reload();

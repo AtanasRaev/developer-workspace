@@ -680,11 +680,12 @@ model ProjectTimerRequest {
 
 /// A timer stop that saved positive work. The original start receipt holds the branch snapshot.
 model CompletedTimerSession {
-  id              String   @id @default(uuid(7)) @db.Uuid
-  workspaceId     String   @db.Uuid
-  projectId       String   @db.Uuid
-  startRequestKey String   @db.Uuid
-  stoppedAt       DateTime @db.Timestamptz(3)
+  id                   String   @id @default(uuid(7)) @db.Uuid
+  workspaceId          String   @db.Uuid
+  projectId            String   @db.Uuid
+  startRequestKey      String   @db.Uuid
+  stoppedAt            DateTime @db.Timestamptz(3)
+  webStartedAndStopped Boolean  @default(false) @ignore
 
   project           Project                            @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade, map: "CompletedTimerSession_project_fkey")
   startRequest      ProjectTimerRequest                @relation(fields: [workspaceId, startRequestKey], references: [workspaceId, requestKey], onDelete: NoAction, map: "CompletedTimerSession_start_fkey")

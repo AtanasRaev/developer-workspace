@@ -16,6 +16,7 @@ import { POST as createProject } from "@/app/api/v1/workspaces/[id]/projects/rou
 import { PATCH as updateTimer } from "@/app/api/v1/workspaces/[id]/timer/route";
 import { PrismaClient } from "@/generated/prisma/client";
 import { getDb, poolConfig } from "@/lib/db";
+import { readOnboardingSteps } from "@/modules/onboarding";
 import { assertConnectedToTestDatabase, databaseIdentity } from "../../prisma/db-target-guard";
 import { identifier } from "../../scripts/app-db-role";
 import { grantProductionRoles } from "../../scripts/grant-production-roles";
@@ -203,6 +204,12 @@ it("uses the restricted login for registration, project work, time tracking and 
     {},
     "PATCH",
   );
+  await fixtureDb.$executeRaw`
+    UPDATE "ProjectTimer"
+    SET "runningSince" = "runningSince" - interval '1 second',
+        "lastTransitionAt" = "lastTransitionAt" - interval '1 second'
+    WHERE "workspaceId" = ${id}::uuid
+  `;
   await write(
     updateTimer,
     "/timer",
@@ -215,6 +222,18 @@ it("uses the restricted login for registration, project work, time tracking and 
     {},
     "PATCH",
   );
+
+  const steps = await readOnboardingSteps(
+    { authMethod: "session", userId, sessionId: randomUUID() },
+    id,
+  );
+  expect(steps.find((step) => step.id === "timer")).toMatchObject({ done: true });
+  expect(
+    await db.$queryRaw`
+    SELECT has_column_privilege('public."CompletedTimerSession"', 'webStartedAndStopped', 'UPDATE') AS update,
+           has_function_privilege('public.mark_completed_web_timer_session()', 'EXECUTE') AS execute
+  `,
+  ).toEqual([{ update: false, execute: false }]);
 
   // Give the historical entry a rate in effect on its start date.
   await fixtureDb.projectRate.create({

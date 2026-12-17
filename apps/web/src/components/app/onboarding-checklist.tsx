@@ -28,9 +28,6 @@ export function OnboardingChecklist({
             <a href={step.href} className="w-fit text-sm underline underline-offset-4">
               {step.action}
             </a>
-            {!step.done && step.detail && (
-              <p className="text-sm text-muted-foreground">{step.detail}</p>
-            )}
           </li>
         ))}
       </ol>

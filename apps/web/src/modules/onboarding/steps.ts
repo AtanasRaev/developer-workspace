@@ -54,12 +54,11 @@ export function deriveOnboardingSteps(evidence: OnboardingEvidence) {
     },
     {
       id: "cli",
-      label: "Install the CLI and sign in",
+      label: "Start a timer with the CLI",
       action: project ? "Open terminal tokens" : "Create a project first",
       href: project ? `${project}#terminal-tokens` : createProject,
       done: evidence.cliStart,
       optional: true,
-      detail: "Start a timer with the CLI to mark this step Done.",
     },
     {
       id: "github",
