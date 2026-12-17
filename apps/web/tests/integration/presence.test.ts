@@ -142,7 +142,7 @@ describe("Team online presence", () => {
     const databaseTime = async () =>
       (
         await db.$queryRaw<{ now: Date }[]>`
-      SELECT date_trunc('milliseconds', clock_timestamp()) AS now
+      SELECT clock_timestamp()::timestamptz(3) AS now
     `
       )[0]!.now.getTime();
     const before = await databaseTime();

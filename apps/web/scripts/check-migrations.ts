@@ -18,6 +18,8 @@
  * The output contains migration names and rule names only. It never contains a URL, a host, a user
  * name or SQL.
  */
+import { withGuardedClient } from "./guarded-pg-client.ts";
+import { matchesProductionMigrationEndpoint } from "../src/lib/env/production.ts";
 import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -368,8 +370,7 @@ export async function readAppliedMigrations(databaseUrl: string): Promise<Applie
     connectionTimeoutMillis: 10_000,
     query_timeout: 30_000,
   });
-  await client.connect();
-  try {
+  return withGuardedClient(client, async () => {
     // Each statement of this session is read-only.
     await client.query("SET default_transaction_read_only = on");
     const table = await client.query<{ exists: boolean }>(
@@ -392,9 +393,7 @@ export async function readAppliedMigrations(databaseUrl: string): Promise<Applie
       finished: row.finished,
       rolledBack: row.rolled_back,
     }));
-  } finally {
-    await client.end();
-  }
+  });
 }
 
 export class UsageError extends Error {
@@ -437,6 +436,14 @@ export async function main(
   if (mode === "--database" && value === undefined) {
     const url = env.DIRECT_URL;
     if (!url) throw new UsageError("DIRECT_URL is not set.");
+    if (Object.entries(env).some(([key, value]) => key.startsWith("PG") && value !== undefined)) {
+      throw new UsageError("Unset PG environment variables before checking the migration ledger.");
+    }
+    if (!matchesProductionMigrationEndpoint(url, env.PRODUCTION_DB_ENDPOINT)) {
+      throw new UsageError(
+        "Use an explicit migration URL without target overrides. Production requires PRODUCTION_DB_ENDPOINT.",
+      );
+    }
     const applied = await readAppliedMigrations(url);
     if (applied.length === 0) console.log("The database has no applied migrations (first deploy).");
     return report(compareWithApplied(readMigrations(directory), applied), "not applied");
@@ -452,12 +459,7 @@ if (import.meta.main) {
       if (error instanceof UsageError) {
         console.error(error.message);
       } else {
-        // Only the class name and a safe code: a message can contain a host or a URL.
-        const code = (error as { code?: unknown })?.code;
-        const safeCode = typeof code === "string" && /^[A-Z0-9_]{1,32}$/.test(code) ? code : "";
-        console.error(
-          `Migration compatibility check stopped (${(error as Error)?.name ?? "Error"}${safeCode ? ` ${safeCode}` : ""}).`,
-        );
+        console.error("Migration compatibility check stopped.");
       }
       process.exit(2);
     });

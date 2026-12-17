@@ -85,6 +85,19 @@ describe("self-hosting with Compose", () => {
     );
   });
 
+  it("copies the local imports of both startup commands", () => {
+    expect(dockerfile.match(/cp --parents (.+) \/startup/)?.[1]?.split(" ")).toEqual([
+      "package.json",
+      "scripts/validate-server-env.ts",
+      "src/lib/env/server.ts",
+      "src/lib/env/production.ts",
+    ]);
+    expect(dockerfile).toContain("COPY apps/web/src/lib/env/production.ts ./src/lib/env/");
+    expect(dockerfile).toContain(
+      "COPY apps/web/scripts/app-db-role.ts apps/web/scripts/self-host-runtime-role.ts ./scripts/",
+    );
+  });
+
   it("requires secrets at runtime without default values", () => {
     const password = "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}";
     const url = `postgresql://devws:${password}@postgres:5432/devws`;

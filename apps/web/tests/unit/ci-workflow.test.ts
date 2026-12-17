@@ -220,3 +220,44 @@ describe("deploy-dev.yml", () => {
     expect(code).toContain('error?.code === "UNAUTHENTICATED" && data === undefined');
   });
 });
+
+describe("production workflows", () => {
+  const deploy = readFileSync(join(WORKFLOWS, "deploy-production.yml"), "utf8");
+  const backup = readFileSync(join(WORKFLOWS, "backup-production.yml"), "utf8");
+
+  it("guards the production migration and deploy with the main CI and tip checks", () => {
+    expect(deploy).toMatch(/^on:\n {2}workflow_dispatch:\n\npermissions:/m);
+    expect(values(deploy, "environment")).toEqual(["production"]);
+    expect(values(deploy, "VERCEL_CLI")).toEqual(
+      values(readFileSync(join(WORKFLOWS, "deploy-dev.yml"), "utf8"), "VERCEL_CLI"),
+    );
+    expect(values(deploy, "cancel-in-progress")).toEqual(["false"]);
+    expect(deploy).toMatch(
+      /deploy-guard\.ts all[\s\S]*check-production-config\.mts[\s\S]*db:check-migrations --database[\s\S]*deploy-guard\.ts tip[\s\S]*db:deploy[\s\S]*deploy-guard\.ts tip[\s\S]*release-production\.mts/,
+    );
+  });
+
+  it("stages a production deployment without assigning the domain", () => {
+    const release = readFileSync(join(WORKFLOWS, "../scripts/release-production.mts"), "utf8");
+    expect(release).toMatch(/"deploy",\s*"--prebuilt",\s*"--prod",\s*"--skip-domain"/);
+  });
+
+  it("permits scheduled and manual backups on main and uploads only encrypted files", () => {
+    expect(backup).toMatch(
+      /^on:\n {2}schedule:\n {4}- cron: .+\n {2}workflow_dispatch:\n\npermissions:/m,
+    );
+    expect(values(backup, "environment")).toEqual(["production-backup"]);
+    expect(backup).toContain("if: github.ref == 'refs/heads/main' && github.ref_type == 'branch'");
+    expect(values(backup, "retention-days")).toEqual(["7"]);
+    expect(
+      backup
+        .match(/^ {10}path: \|\n((?: {12}[^\n]+\n)+)/m)?.[1]
+        ?.trim()
+        .split(/\s*\n\s*/),
+    ).toEqual([
+      "${{ runner.temp }}/production-backup/database.dump.age",
+      "${{ runner.temp }}/production-backup/manifest.json.age",
+    ]);
+    expect(backup).not.toContain("NEON_PRODUCTION_DIRECT_URL");
+  });
+});

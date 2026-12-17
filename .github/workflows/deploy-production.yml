@@ -1,0 +1,147 @@
+# Manual deploy of main to the separate production project. See docs/deployment.md.
+name: Deploy production
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deployment and one migration at a time. A run waits for the running one. It is never
+# cancelled while it runs. (Prisma's migration advisory lock is a second protection.)
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  # The Vercel CLI, pinned to an exact version. It is not a project dependency.
+  VERCEL_CLI: vercel@65.16.0
+  VERCEL_PRIVATE_LOGS: "1"
+  VERCEL_TELEMETRY_DISABLED: "1"
+  NEXT_TELEMETRY_DISABLED: "1"
+
+jobs:
+  deploy:
+    name: Deploy production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: production
+    # contents: read for the checkout and the tip of main. actions: read for the CI runs.
+    permissions:
+      contents: read
+      actions: read
+    env:
+      PRODUCTION_ORIGIN: ${{ vars.PRODUCTION_ORIGIN }}
+      PRODUCTION_DB_ENDPOINT: ${{ secrets.PRODUCTION_DB_ENDPOINT }}
+      DEPLOY_SHA: ${{ github.sha }}
+    steps:
+      - name: Refuse a run that is not on the branch main
+        # Before the checkout and before any secret: the run must be on refs/heads/main.
+        env:
+          REF: ${{ github.ref }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          if [ "${REF}" != "refs/heads/main" ] || [ "${REF_TYPE}" != "branch" ]; then
+            echo "::error::The deploy workflow runs only on the branch main. This run is on ${REF_TYPE} ${REF}."
+            exit 1
+          fi
+          echo "The run is on the branch main."
+
+      - name: Check out the commit of the run
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Node.js (version from .nvmrc)
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: Deploy guard (tip of main, successful CI Verify for this commit)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node apps/web/scripts/deploy-guard.ts all
+
+      - name: Check the production environment and mask derived values
+        env:
+          PRODUCTION_ENABLED: ${{ vars.PRODUCTION_ENABLED }}
+          DIRECT_URL: ${{ secrets.NEON_PRODUCTION_DIRECT_URL }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_PRODUCTION_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_PRODUCTION_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PRODUCTION_PROJECT_ID }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_PRODUCTION_BYPASS_SECRET }}
+          DEVELOPMENT_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          DEVELOPMENT_ORIGIN: ${{ vars.DEVELOPMENT_ORIGIN }}
+        run: node .github/scripts/check-production-config.mts
+
+      - name: Enable pnpm through Corepack (version from packageManager)
+        run: |
+          corepack enable pnpm
+          COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Pull and check the production Vercel settings
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_PRODUCTION_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_PRODUCTION_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PRODUCTION_PROJECT_ID }}
+        run: |
+          umask 077
+          .github/scripts/vercel-cli.sh "vercel pull" pull --yes --environment=production
+          node .github/scripts/check-production-config.mts vercel
+
+      - name: Check new migrations against the production database
+        env:
+          DIRECT_URL: ${{ secrets.NEON_PRODUCTION_DIRECT_URL }}
+        run: |
+          if ! pnpm --filter @devws/web db:check-migrations --database > /dev/null 2>&1; then
+            echo "::error::Production migration compatibility check failed."
+            exit 1
+          fi
+
+      - name: Check again that the commit is the tip of main (before the migration)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node apps/web/scripts/deploy-guard.ts tip
+
+      - name: Apply migrations and database grants on Neon production
+        env:
+          DIRECT_URL: ${{ secrets.NEON_PRODUCTION_DIRECT_URL }}
+        run: |
+          if ! pnpm --filter @devws/web db:deploy > /dev/null 2>&1; then
+            echo "::error::Production migration failed. Inspect the migration ledger through the private Neon connection."
+            exit 1
+          fi
+          if ! node apps/web/scripts/grant-production-roles.ts > /dev/null 2>&1; then
+            echo "::error::Production grant check failed. Check the roles and grants in a private session."
+            exit 1
+          fi
+
+      - name: Build with the Vercel CLI
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_PRODUCTION_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_PRODUCTION_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PRODUCTION_PROJECT_ID }}
+        run: .github/scripts/vercel-cli.sh "vercel build" build --prod
+
+      - name: Check again that the commit is the tip of main (before the deployment)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node apps/web/scripts/deploy-guard.ts tip
+
+      - name: Verify the protected candidate and promote it
+        env:
+          DIRECT_URL: ${{ secrets.NEON_PRODUCTION_DIRECT_URL }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_PRODUCTION_BYPASS_SECRET }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_PRODUCTION_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_PRODUCTION_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PRODUCTION_PROJECT_ID }}
+        run: node .github/scripts/release-production.mts
+
+      - name: Remove Vercel settings and temporary files
+        if: always()
+        run: rm -rf .vercel apps/web/.vercel

@@ -74,7 +74,8 @@ it.each([
         join(pg, "index.js"),
         `
       const { readFileSync } = require("node:fs");
-      module.exports.Client = class {
+      const { EventEmitter } = require("node:events");
+      module.exports.Client = class extends EventEmitter {
         async connect() {}
         async query(sql) {
           if (sql.startsWith("SET ")) return {};

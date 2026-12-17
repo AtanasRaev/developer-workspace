@@ -304,3 +304,69 @@ describe("parseAuthEnv", () => {
     expect(parseAuthEnv({ ...valid, BETTER_AUTH_TELEMETRY: "0" })).toEqual(expected);
   });
 });
+
+describe("hosted production environment", () => {
+  const auth = {
+    DEVWS_DEPLOYMENT: "production",
+    BETTER_AUTH_SECRET: "s".repeat(32),
+    BETTER_AUTH_URL: "https://production.example.com",
+    AUTH_TRUSTED_PROXY: "vercel",
+    SIGNUP_ALLOWED_EMAILS: " First@Example.com , second@example.com ",
+  };
+  const runtimeUrl =
+    "postgresql://devws_app_runtime:synthetic@ep-test-pooler.region.aws.neon.tech/devws_prod?sslmode=verify-full";
+  const database = {
+    DEVWS_DEPLOYMENT: "production",
+    DATABASE_URL: runtimeUrl,
+    PRODUCTION_DB_ENDPOINT: "ep-test.region.aws.neon.tech",
+  };
+
+  it("accepts invite-only authentication through Vercel and the pooled runtime login", () => {
+    expect(parseAuthEnv(auth)).toMatchObject({
+      AUTH_TRUSTED_PROXY: "vercel",
+      TRUSTED_PROXY_HOPS: 0,
+      SIGNUP_ALLOWED_EMAILS: auth.SIGNUP_ALLOWED_EMAILS,
+    });
+    expect(parseDatabaseEnv(database)).toEqual({ DATABASE_URL: runtimeUrl });
+  });
+
+  it.each([undefined, "", "  ,  ", "missing-domain", "a@example.com, invalid"])(
+    "rejects an empty or invalid allowlist (%s)",
+    (SIGNUP_ALLOWED_EMAILS) => {
+      expect(() => parseAuthEnv({ ...auth, SIGNUP_ALLOWED_EMAILS })).toThrow(
+        /SIGNUP_ALLOWED_EMAILS/,
+      );
+    },
+  );
+  it.each([undefined, "none"])("requires Vercel proxy mode (%s)", (AUTH_TRUSTED_PROXY) => {
+    expect(() => parseAuthEnv({ ...auth, AUTH_TRUSTED_PROXY })).toThrow(/AUTH_TRUSTED_PROXY/);
+  });
+  it("rejects insecure origins", () => {
+    expect(() =>
+      parseAuthEnv({ ...auth, BETTER_AUTH_URL: "http://production.example.com" }),
+    ).toThrow(/must use HTTPS/);
+  });
+  it.each(["", "false", "true"])(
+    "rejects a present open-registration flag (%j)",
+    (ALLOW_OPEN_REGISTRATION) => {
+      expect(() => parseAuthEnv({ ...auth, ALLOW_OPEN_REGISTRATION })).toThrow(
+        /ALLOW_OPEN_REGISTRATION/,
+      );
+    },
+  );
+  it.each([
+    runtimeUrl.replace("devws_app_runtime", "devws_prod_migrate"),
+    runtimeUrl.replace("-pooler", ""),
+    runtimeUrl.replace("ep-test", "ep-clone"),
+    runtimeUrl.replace("/devws_prod", "/devws_dev"),
+    runtimeUrl.replace("verify-full", "require"),
+    `${runtimeUrl}&user=devws_prod_migrate`,
+  ])("rejects a wrong database target or connection option", (DATABASE_URL) => {
+    expect(() => parseDatabaseEnv({ ...database, DATABASE_URL })).toThrow(
+      /production runtime role/,
+    );
+  });
+  it("rejects a migration URL in the app environment", () => {
+    expect(() => parseDatabaseEnv({ ...database, DIRECT_URL: "synthetic" })).toThrow(/DIRECT_URL/);
+  });
+});

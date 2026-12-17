@@ -28,6 +28,10 @@ if [ "${status}" -eq 0 ]; then
   echo "${label}: done."
   exit 0
 fi
+if [ "${VERCEL_PRIVATE_LOGS:-0}" = 1 ]; then
+  echo "::error::${label} failed (exit code ${status}). Check the production project configuration and token."
+  exit "${status}"
+fi
 echo "::error::${label} failed (exit code ${status}). The output below has Vercel URLs and IDs removed."
 redact < "${log}"
 exit "${status}"
