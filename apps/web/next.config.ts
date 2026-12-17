@@ -3,6 +3,7 @@ import type { NextConfig } from "next";
 import { PHASE_DEVELOPMENT_SERVER, PHASE_PRODUCTION_SERVER } from "next/constants";
 import { validateMailEnv } from "./src/lib/env/mail";
 
+import { ADMIN_DENIAL_HEADER, UNKNOWN_PAGE } from "./src/lib/security/admin-routing";
 import { RESTRICTIVE_CSP } from "./src/lib/security/csp";
 
 export function securityHeaders() {
@@ -16,11 +17,14 @@ export function securityHeaders() {
   ];
 }
 
+const flightRequest = { type: "header", key: "rsc", value: "1" } as const;
+
 export const nextConfig: NextConfig = {
   ...(process.env.DEVWS_STANDALONE === "1" && {
     output: "standalone",
   }),
   outputFileTracingRoot: resolve(import.meta.dirname, "../.."),
+  outputFileTracingExcludes: { "**": ["./scripts/admin-role*.ts"] },
   outputFileTracingIncludes: { "/getting-started": ["../../docs/getting-started.md"] },
   reactStrictMode: true,
   poweredByHeader: false,
@@ -30,6 +34,11 @@ export const nextConfig: NextConfig = {
   async rewrites() {
     return {
       beforeFiles: [
+        {
+          source: "/admin{/(.*)}?",
+          has: [{ type: "header", key: ADMIN_DENIAL_HEADER, value: "1" }],
+          destination: UNKNOWN_PAGE,
+        },
         {
           source: "/getting-started",
           has: [{ type: "header", key: "accept", value: ".*text/html.*" }],
@@ -43,11 +52,22 @@ export const nextConfig: NextConfig = {
         },
       ],
       afterFiles: [],
-      fallback: [],
+      fallback: [
+        // Next sends its rewrite destination on flight responses. Use the same
+        // destination for ordinary missing pages and for denied admin pages.
+        { source: "/(.*)", has: [flightRequest], destination: UNKNOWN_PAGE },
+      ],
     };
   },
   async headers() {
-    return [{ source: "/:path*", headers: securityHeaders() }];
+    return [
+      { source: "/:path*", headers: securityHeaders() },
+      {
+        source: UNKNOWN_PAGE,
+        has: [flightRequest],
+        headers: [{ key: "x-nextjs-rewritten-path", value: UNKNOWN_PAGE }],
+      },
+    ];
   },
 };
 

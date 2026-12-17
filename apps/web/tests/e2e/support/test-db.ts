@@ -141,6 +141,16 @@ export function deleteE2eUsers(
   });
 }
 
+export function setE2ePlatformRole(role: "ADMIN" | "USER"): Promise<void> {
+  return withTestDatabase(async (client) => {
+    const { rowCount } = await client.query(
+      `UPDATE "User" SET "platformRole" = $1 WHERE email = $2`,
+      [role, E2E_USERS.platformAdmin.email],
+    );
+    if (rowCount !== 1) throw new Error("Missing synthetic platform admin.");
+  });
+}
+
 /** The number of `User` rows with this email (case-insensitive). */
 export function countUsers(email: string): Promise<number> {
   return withTestDatabase(async (client) => {

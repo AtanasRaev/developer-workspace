@@ -24,6 +24,7 @@ COPY tsconfig.base.json ./
 COPY docs/getting-started.md docs/
 COPY apps/web apps/web
 COPY packages/contracts packages/contracts
+RUN rm apps/web/scripts/admin-role.ts apps/web/scripts/admin-role-operation.ts
 # Allow only public assets in the directory that the web image serves.
 RUN mkdir -p apps/web/public \
     && blocked="$(find apps/web/public \( -name '.*' -o ! -type d \
@@ -35,7 +36,13 @@ RUN mkdir -p apps/web/public \
     && test -z "$blocked" \
     || { echo "Remove unsupported files, hidden entries and links from apps/web/public before building." >&2; exit 1; }
 RUN pnpm --filter @devws/web db:generate
-RUN CI=true NEXT_TELEMETRY_DISABLED=1 DEVWS_STANDALONE=1 pnpm build
+ARG DEVWS_LOCAL_FONT_FIXTURE
+RUN export CI=true NEXT_TELEMETRY_DISABLED=1 DEVWS_STANDALONE=1 \
+    && if [ "$DEVWS_LOCAL_FONT_FIXTURE" = 1 ]; then \
+      node apps/web/scripts/with-font-fixture.ts pnpm build; \
+    else \
+      pnpm build; \
+    fi
 # Copy the startup check and its runtime dependencies outside Next.js file tracing.
 RUN cd apps/web \
     && mkdir -p /startup/node_modules \
@@ -45,6 +52,7 @@ RUN cd apps/web \
 FROM public.ecr.aws/docker/library/node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS web
 WORKDIR /app
 ENV NODE_ENV=production \
+    DEVWS_RUNTIME=1 \
     NEXT_TELEMETRY_DISABLED=1 \
     HOSTNAME=0.0.0.0 \
     PORT=3000

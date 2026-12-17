@@ -4,6 +4,8 @@
     "/": 608306,
     "/_global-error": 571156,
     "/_not-found": 608306,
+    "/admin": 608339,
+    "/admin/users/[userId]": 638996,
     "/app": 754525,
     "/app/invitations": 649634,
     "/app/settings": 641537,
@@ -35,5 +37,5 @@
     "/sign-up": 649364,
     "/verify-email": 650033
   },
-  "total": 1270986
+  "total": 1301643
 }

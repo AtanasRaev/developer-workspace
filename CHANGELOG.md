@@ -6,6 +6,8 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Added
 
+- Platform admins can search users, grant Free or Pro, and revoke grants. Account settings show the effective plan and its end time. Both plans permit the existing features and limits.
+
 - Implemented v0.1 slice 8, manual repository and pull-request links. It is deployed to development. The owner accepted v0.1 for daily use. Release is pending.
 - Team Owners can manage Team projects and tasks and access Team financial data. Team Members can read projects and tasks and change only the status of their assigned active tasks.
 

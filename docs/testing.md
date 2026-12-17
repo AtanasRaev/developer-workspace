@@ -49,7 +49,7 @@ Run these commands in the repository root.
 4. Make a production build. Check the JavaScript budget:
 
    ```sh
-   pnpm build
+   node apps/web/scripts/with-font-fixture.ts pnpm build
    pnpm --filter @devws/web exec node scripts/check-js-budget.ts
    ```
 
@@ -62,12 +62,12 @@ Run these commands in the repository root.
 6. Run the E2E tests. Wait until the integration tests are complete first:
 
    ```sh
-   pnpm test:e2e
+   node apps/web/scripts/with-font-fixture.ts pnpm test:e2e
    ```
 
-`pnpm test:e2e` makes a production build first. Thus it needs network access for the font download (see "Known limitations" in `README.md`).
+The CI verification and Compose smoke builds use this fixture. It reads Geist from the installed Next.js package.
 
-**Caution:** `pnpm test:e2e` runs `next build` in `apps/web`. The build replaces the production build in `apps/web/.next`. After an E2E run, `pnpm start` uses the build of the E2E run. Run `pnpm build` again before you use `pnpm start` for other work.
+**Caution:** `pnpm test:e2e` runs `next build` in `apps/web`. The build replaces the production build in `apps/web/.next`. After an E2E run, `pnpm start` uses the build of the E2E run. Run the command in step 4 again before you use `pnpm start` for other work.
 
 ### Linux libraries for Chromium
 
@@ -83,7 +83,7 @@ Chromium needs system libraries (for example `libnss3`, `libgbm1` and `libasound
 
   ```sh
   export LD_LIBRARY_PATH="<directory>/lib/x86_64-linux-gnu:<directory>/usr/lib/x86_64-linux-gnu"
-  pnpm test:e2e
+  node apps/web/scripts/with-font-fixture.ts pnpm test:e2e
   ```
 
 To keep the browsers in a different directory, set `PLAYWRIGHT_BROWSERS_PATH` for the install command and for the test command.
@@ -191,7 +191,7 @@ Do these steps:
 1. Read the server output in the file of this line. The file contains output of `next start` with synthetic values only. Do not copy it into an issue or a chat without a check.
 2. When the output shows `EADDRINUSE`, identify the process on port 3100. Do steps 1 to 3 of "Port 3100 is in use".
 3. Stop the process only when it is the `next start` server of this repository (step 4 of "Port 3100 is in use"). Do not stop a process that you cannot identify. The tests never stop a process automatically.
-4. Run `pnpm test:e2e` again.
+4. Run step 6 in "Run the tests" again.
 5. When the run stops before the global teardown, the directory `devws-e2e-<random>` stays in the temporary directory. Delete it after you read the file.
 
 ## Database cleanup (Implemented, v0.0.6)
@@ -325,9 +325,9 @@ pnpm --filter @devws/web db:check-migrations --base main
 pnpm --filter @devws/web db:test:deploy
 pnpm test
 pnpm test:integration
-env -i PATH="$PATH" HOME="$HOME" CI=true NEXT_TELEMETRY_DISABLED=1 pnpm build
+env -i PATH="$PATH" HOME="$HOME" CI=true NEXT_TELEMETRY_DISABLED=1 node apps/web/scripts/with-font-fixture.ts pnpm build
 pnpm --filter @devws/web exec node scripts/check-js-budget.ts
-pnpm test:e2e
+node apps/web/scripts/with-font-fixture.ts pnpm test:e2e
 ```
 
 ## Planned
@@ -339,13 +339,13 @@ pnpm test:e2e
 Run the accessibility suite against the same production server and synthetic database as the other browser tests.
 
 ```sh
-pnpm test:e2e accessibility.spec.ts
+node apps/web/scripts/with-font-fixture.ts pnpm test:e2e accessibility.spec.ts
 ```
 
 To save the response measurements, run the suite with the JSON reporter.
 
 ```sh
-PLAYWRIGHT_JSON_OUTPUT_FILE=/tmp/devws-a11y.json pnpm test:e2e accessibility.spec.ts --reporter=list,json
+PLAYWRIGHT_JSON_OUTPUT_FILE=/tmp/devws-a11y.json node apps/web/scripts/with-font-fixture.ts pnpm test:e2e accessibility.spec.ts --reporter=list,json
 ```
 
 The report attachments include time to first byte and time to the end of the response. Both measurements start when the browser sends the request. Compare builds on the same machine.

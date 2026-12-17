@@ -436,3 +436,11 @@ The export queries select approved fields. Workspace member records contain name
 The server writes the bounded archive to a private temporary file. It removes the file name before it writes export data. The operating system releases the file when its descriptor closes. The response sets `Cache-Control: no-store`.
 
 The application log records `data_export.prepared` after the archive is ready. This event includes the caller ID, scope, UTC time, request ID, and workspace ID if applicable. It contains no archive contents, filenames derived from user input, or credentials. The event records that the server prepared the download.
+
+## Platform administration (Implemented, v0.9 slice 1)
+
+Each admin page and API request reads the current platform role from the database. Session data identifies the caller. A demotion applies to the next admin request, including requests from existing sessions. Grant and revoke transactions also check and lock the actor role through the write. The API returns the unknown-route error to a caller without the platform role.
+
+The runtime database role can read the platform role. It cannot add it to a new account or update it. Use the [database operator procedure](deployment.md#platform-admin-bootstrap-implemented-v09-slice-1) to change a role. Admin API writes use the app Origin and the standard JSON body limit. Admin pages use the same nonce policy as other pages.
+
+The audit event records user IDs, action, timestamp, and the grant ID or role change. A null actor ID identifies the database operator. Keep personal information out of grant reasons. Request logs omit the query, body, and reason.

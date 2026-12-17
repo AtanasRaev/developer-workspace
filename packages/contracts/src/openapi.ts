@@ -1,3 +1,13 @@
+import {
+  AdminUserGrants,
+  AdminUserItem,
+  AdminUserParams,
+  CreatePlanGrantInput,
+  ListAdminUsersQuery,
+  ListPlanGrantsQuery,
+  PlanGrantItem,
+  PlanGrantParams,
+} from "./plans";
 import { DevelopmentCostReport } from "./development-cost-report";
 import { OnboardingPreference } from "./onboarding";
 import { z } from "zod";
@@ -137,6 +147,9 @@ const COMPONENT_PREFIX = "#/components/schemas/";
 
 /** Schemas that the document shows as named components. */
 const components = {
+  AdminUserListEnvelope: listEnvelope(AdminUserItem),
+  AdminUserGrantsEnvelope: dataEnvelope(AdminUserGrants).extend({ pagination: Pagination }),
+  PlanGrantEnvelope: dataEnvelope(PlanGrantItem),
   CompletedTimerSessionListEnvelope: listEnvelope(CompletedTimerSessionItem),
   CompletedSessionAssociationEnvelope: dataEnvelope(CompletedSessionAssociationResult),
   ErrorCode,
@@ -219,6 +232,7 @@ const components = {
 } as const;
 
 const writeSchemas = {
+  CreatePlanGrantInput,
   CreateInvoiceInput,
   DiscardInvoiceInput,
   RecordInvoicePaymentInput,
@@ -465,6 +479,28 @@ const writeBody = (schema: keyof typeof writeSchemas, maxBodyBytes = 4096) => ({
   content: jsonContent(schema),
 });
 
+const adminUserIdParameter = {
+  name: "userId",
+  in: "path",
+  required: true,
+  schema: parameterSchema(AdminUserParams.shape.userId),
+};
+const adminGrantIdParameter = {
+  name: "grantId",
+  in: "path",
+  required: true,
+  schema: parameterSchema(PlanGrantParams.shape.grantId),
+};
+const ADMIN_ERRORS = {
+  "400": errorResponse("The request is not valid."),
+  "404": errorResponse("The resource is unavailable."),
+  ...INTERNAL_ERROR,
+};
+const ADMIN_WRITE_ERRORS = {
+  ...ADMIN_ERRORS,
+  "403": errorResponse("The origin is not allowed."),
+};
+
 function manualLinkPaths(linkType: "RepositoryLink" | "PullRequestLink") {
   const isRepository = linkType === "RepositoryLink";
   const path = isRepository
@@ -550,7 +586,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
       title: "Developer Workspace API",
       version: "v1",
       description:
-        "Each path supports only the operations in this document, and also `HEAD` and `OPTIONS`. Another method gives `405` with `error.code` `METHOD_NOT_ALLOWED` and the `Allow` header. A path that is not in this document gives `404` with `error.code` `NOT_FOUND`. Both responses use `ErrorResponse` and have the `x-request-id` header.",
+        "Each path supports the operations in this document and `OPTIONS`. A path with `GET` also supports `HEAD`. Another method gives `405` with `error.code` `METHOD_NOT_ALLOWED` and the `Allow` header. A path that is not in this document gives `404` with `error.code` `NOT_FOUND`. Both responses use `ErrorResponse` and have the `x-request-id` header. Admin paths return `404 NOT_FOUND` to callers without a current platform admin session.",
     },
     paths: {
       "/api/v1/health": {
@@ -799,6 +835,73 @@ export function buildOpenApiDocument(sessionCookieName: string) {
             "400": errorResponse("The workspace ID is not valid."),
             "404": errorResponse("The Team workspace is not available."),
             ...AUTH_ERRORS,
+          },
+        },
+      },
+      "/api/v1/admin/users": {
+        get: {
+          operationId: "listAdminUsers",
+          summary: "List users and their current plans. Requires a platform admin session.",
+          security: SESSION_SECURITY,
+          parameters: [
+            ...listParameters,
+            {
+              name: "emailPrefix",
+              in: "query",
+              required: false,
+              description: "Case-insensitive literal email prefix.",
+              schema: parameterSchema(ListAdminUsersQuery.shape.emailPrefix),
+            },
+          ],
+          responses: {
+            "200": successResponse("A page of users.", "AdminUserListEnvelope"),
+            ...ADMIN_ERRORS,
+          },
+        },
+      },
+      "/api/v1/admin/users/{userId}/grants": {
+        get: {
+          operationId: "listPlanGrants",
+          summary: "Read a user and a page of grant history. Requires a platform admin session.",
+          security: SESSION_SECURITY,
+          parameters: [
+            adminUserIdParameter,
+            limitParameter,
+            { ...cursorParameter, schema: parameterSchema(ListPlanGrantsQuery.shape.cursor) },
+          ],
+          responses: {
+            "200": successResponse("The user and a page of grants.", "AdminUserGrantsEnvelope"),
+            ...ADMIN_ERRORS,
+          },
+        },
+        post: {
+          operationId: "createPlanGrant",
+          summary: "Grant a plan now. Requires a platform admin session.",
+          security: SESSION_SECURITY,
+          parameters: [adminUserIdParameter, originParameter],
+          requestBody: writeBody("CreatePlanGrantInput"),
+          responses: {
+            "200": successResponse(
+              "The saved grant or the identical active grant.",
+              "PlanGrantEnvelope",
+            ),
+            "409": errorResponse("A different grant is active."),
+            "413": payloadTooLarge,
+            ...ADMIN_WRITE_ERRORS,
+          },
+        },
+      },
+      "/api/v1/admin/users/{userId}/grants/{grantId}": {
+        delete: {
+          operationId: "revokePlanGrant",
+          summary: "Revoke a plan grant. Requires a platform admin session.",
+          security: SESSION_SECURITY,
+          parameters: [adminUserIdParameter, adminGrantIdParameter, originParameter],
+          responses: {
+            "200": successResponse("The revoked grant.", "PlanGrantEnvelope"),
+            "409": errorResponse("This grant source does not support admin revocation."),
+            "413": payloadTooLarge,
+            ...ADMIN_WRITE_ERRORS,
           },
         },
       },

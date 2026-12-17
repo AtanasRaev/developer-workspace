@@ -34,8 +34,11 @@ function importedCall(
   ) {
     return;
   }
-  const callee = expression.expression.text;
-  const imported = source.statements.some((statement) => {
+  return isNamedImport(source, expression.expression.text, module) ? expression : undefined;
+}
+
+function isNamedImport(source: ts.SourceFile, name: string, module: string) {
+  return source.statements.some((statement) => {
     if (
       !ts.isImportDeclaration(statement) ||
       !ts.isStringLiteral(statement.moduleSpecifier) ||
@@ -47,10 +50,25 @@ function importedCall(
     return (
       bindings &&
       ts.isNamedImports(bindings) &&
-      bindings.elements.some(({ name, propertyName }) => name.text === callee && !propertyName)
+      bindings.elements.some((entry) => entry.name.text === name && !entry.propertyName)
     );
   });
-  return imported ? expression : undefined;
+}
+
+function isNotFoundHandler(
+  source: ts.SourceFile,
+  expression: ts.Expression | undefined,
+  route: string,
+) {
+  const call = importedCall(source, expression, fallbackModule, new Set(["notFoundHandler"]));
+  if (call?.arguments.length === 1) return true;
+  if (route !== "/api/v1/[[...path]]" || call?.arguments.length !== 2) return false;
+  const guard = call.arguments[1]!;
+  return (
+    ts.isIdentifier(guard) &&
+    guard.text === "checkUnknownPlatformRoute" &&
+    isNamedImport(source, guard.text, "@/modules/plans/authorization")
+  );
 }
 
 function originControl(config: ts.Expression | undefined, key: string): string {
@@ -164,12 +182,7 @@ function readRouteWrites(source: ts.SourceFile, route: string): Map<string, stri
               (declaration) =>
                 ts.isIdentifier(declaration.name) &&
                 declaration.name.text === initializer.text &&
-                importedCall(
-                  source,
-                  declaration.initializer,
-                  fallbackModule,
-                  new Set(["notFoundHandler"]),
-                ),
+                isNotFoundHandler(source, declaration.initializer, route),
             ),
         )
       ) {

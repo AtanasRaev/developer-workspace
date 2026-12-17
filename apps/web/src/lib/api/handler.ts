@@ -2,7 +2,8 @@ import "server-only";
 import type { Pagination } from "@devws/contracts";
 import { z } from "zod";
 import { ApiError, errorResponse, validationError } from "@/lib/api/errors";
-import { assertMutationOrigin, readMutationBody } from "@/lib/api/mutation-body";
+import { unknownV1Route } from "@/lib/api/fallback";
+import { assertMutationOrigin, readBodyBytes, readMutationBody } from "@/lib/api/mutation-body";
 import { getLogger, reduceLogArg } from "@/lib/logger";
 import {
   REQUEST_ID_HEADER,
@@ -12,6 +13,7 @@ import {
 } from "@/lib/request-context";
 import {
   type Principal,
+  type SessionPrincipal,
   type TerminalPrincipal,
   requireAuth,
 } from "@/modules/workspaces/authorization";
@@ -45,11 +47,13 @@ export interface ApiRouteConfig<P, Q, A extends boolean, B> {
   /** Machine endpoint that authenticates a credential the browser cannot send automatically. */
   originExempt?: true;
   /** Explicit opt-in for project terminal credentials. The normal mode requires a session. */
+  /** Optionally require a current server-side role before validating any inputs. */
+  authenticateSession?: (request: Request) => Promise<SessionPrincipal | null>;
   authenticateBearer?: (authorization: string) => Promise<TerminalPrincipal>;
   params?: z.ZodType<P>;
   query?: z.ZodType<Q>;
   body?: z.ZodType<B>;
-  /** Override the default limit for a route with a JSON body. */
+  /** Override the JSON body limit, or cap an opaque body when no schema is set. */
   maxBodyBytes?: number;
   /** Schema of `data`. Unknown keys are removed. A mismatch gives 500. */
   response?: z.ZodType;
@@ -122,7 +126,11 @@ export function apiHandler<P = undefined, Q = undefined, A extends boolean = fal
         let principal: Principal | undefined;
         if (config.auth) {
           const authorization = request.headers.get("authorization");
-          if (authorization === null) {
+          if (config.authenticateSession) {
+            const session = await config.authenticateSession(request);
+            if (!session) return unknownV1Route(request);
+            principal = session;
+          } else if (authorization === null) {
             principal = await requireAuth(request.headers, {
               responseHeaders,
               refresh: config.refreshSession,
@@ -148,6 +156,9 @@ export function apiHandler<P = undefined, Q = undefined, A extends boolean = fal
           } else if (principal?.authMethod !== "token") {
             assertMutationOrigin(request);
           }
+        }
+        if (!config.body && config.maxBodyBytes !== undefined) {
+          await readBodyBytes(request, config.maxBodyBytes);
         }
         const body = config.body
           ? parseOrThrow(config.body, await readMutationBody(request, config.maxBodyBytes))

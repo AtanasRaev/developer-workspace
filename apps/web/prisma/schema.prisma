@@ -65,16 +65,38 @@ enum TaskStatus {
   DONE
 }
 
+enum PlatformRole {
+  USER
+  ADMIN
+}
+
+enum Plan {
+  FREE
+  PRO
+}
+
+enum PlanGrantSource {
+  ADMIN_GRANT
+}
+
+enum PlatformAuditAction {
+  ROLE_CHANGED
+  PLAN_GRANTED
+  PLAN_REVOKED
+}
+
 /// Identity record. Better Auth (v0.0.3) owns the core fields.
 model User {
-  id             String   @id @default(uuid(7)) @db.Uuid
+  id             String       @id @default(uuid(7)) @db.Uuid
   name           String
-  email          String   @unique
-  emailVerified  Boolean  @default(false)
-  addressVersion Int      @default(0)
+  email          String       @unique
+  emailVerified  Boolean      @default(false)
+  addressVersion Int          @default(0)
+  // The database sets the default. The runtime cannot insert this column.
+  platformRole   PlatformRole @default(dbgenerated("'USER'::\"PlatformRole\""))
   image          String?
-  createdAt      DateTime @default(now()) @db.Timestamptz(3)
-  updatedAt      DateTime @updatedAt @db.Timestamptz(3)
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
 
   emailVerification       AccountEmailVerification?
   authEmailTokens         AuthEmailToken[]
@@ -87,6 +109,40 @@ model User {
   receivedTeamInvitations TeamInvitation[]          @relation("TeamInvitationRecipient")
   issuedTeamInvitations   TeamInvitation[]          @relation("TeamInvitationIssuer")
   reportNotifications     ReportNotification[]
+  planGrants              PlanGrant[]               @relation("PlanGrantTarget")
+}
+
+model PlanGrant {
+  id        String          @id @default(uuid(7)) @db.Uuid
+  userId    String          @db.Uuid
+  plan      Plan
+  source    PlanGrantSource
+  startsAt  DateTime        @db.Timestamptz(3)
+  endsAt    DateTime?       @db.Timestamptz(3)
+  revokedAt DateTime?       @db.Timestamptz(3)
+  revokedBy String?         @db.Uuid
+  grantedBy String          @db.Uuid
+  reason    String          @db.VarChar(240)
+  createdAt DateTime        @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime        @updatedAt @db.Timestamptz(3)
+  user      User            @relation("PlanGrantTarget", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, startsAt(sort: Desc), id(sort: Desc)])
+}
+
+/// Audit IDs are retained independently of user and grant records.
+/// A null actor ID identifies a database operator.
+model PlatformAuditEvent {
+  id           String              @id @default(uuid(7)) @db.Uuid
+  actorId      String?             @db.Uuid
+  targetUserId String              @db.Uuid
+  action       PlatformAuditAction
+  grantId      String?             @db.Uuid
+  previousRole PlatformRole?
+  newRole      PlatformRole?
+  createdAt    DateTime            @default(now()) @db.Timestamptz(3)
+
+  @@index([targetUserId, createdAt])
 }
 
 /// One challenge or completed email verification for an account.
