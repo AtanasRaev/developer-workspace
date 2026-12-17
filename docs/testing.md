@@ -35,7 +35,7 @@ Run these commands in the repository root.
    pnpm test
    ```
 
-2. For the complete integration suite, use a disposable loopback cluster with PostgreSQL 17 or later. Set `TEST_DATABASE_URL` to a superuser login that owns the test database. Use SCRAM password authentication (`scram-sha-256`) for loopback connections. Trust authentication accepts stale passwords, so the role tests cannot verify password rotation. Apply the migrations to the guarded test database. The GitHub webhook tests provision synthetic roles. Refer to [Database roles](github-merge-webhook.md#database-roles-implemented-locally).
+2. For each complete integration run, start a fresh disposable loopback cluster with PostgreSQL 17 or later. The webhook tests leave a schema and roles in the cluster. Set `TEST_DATABASE_URL` to a superuser login that owns the test database. Use SCRAM password authentication (`scram-sha-256`) for loopback connections. Trust authentication accepts stale passwords, so the role tests cannot verify password rotation. Apply the migrations to the guarded test database. The GitHub webhook tests provision synthetic roles. Refer to [Database roles](github-merge-webhook.md#database-roles-implemented-locally).
 
 3. Run the integration tests:
 
@@ -186,19 +186,28 @@ Do these steps:
 
 ## Database cleanup (Implemented, v0.0.6)
 
-The integration tests delete data before a test, not after it. Thus rows of the last test stay in the test database after a run. This is expected. The next run deletes them.
+Most integration tests delete data before each test. The next reset deletes any rows that stay in the test database.
 
-| File                                                          | Cleanup                                                                                      |
-| ------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| All files in `tests/integration/` except the four files below | `resetTestDatabase` in `beforeEach`: before each test                                        |
-| `auth-endpoints.test.ts`                                      | `resetTestDatabase` in `beforeAll`: one time, before the first test of the file              |
-| `page-session.test.ts`                                        | `resetTestDatabase` in `beforeEach` and also in `afterAll` (after the last test of the file) |
-| `fresh-migration.test.ts`                                     | No `resetTestDatabase`. In `afterAll`, it drops the four temporary schemas that it creates.  |
-| `ready-unreachable.test.ts`                                   | No `resetTestDatabase`. It connects only to an address that refuses the connection           |
+| File                                                     | Cleanup                                                                                      |
+| -------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| All files in `tests/integration/` except the files below | `resetTestDatabase` in `beforeEach`: before each test                                        |
+| `auth-endpoints.test.ts`                                 | `resetTestDatabase` in `beforeAll`: one time, before the first test of the file              |
+| `page-session.test.ts`                                   | `resetTestDatabase` in `beforeEach` and also in `afterAll` (after the last test of the file) |
+| `fresh-migration.test.ts`                                | No `resetTestDatabase`. In `afterAll`, it drops the four temporary schemas that it creates.  |
+| `ready-unreachable.test.ts`                              | No `resetTestDatabase`. It connects only to an address that refuses the connection           |
+| `onboarding-timer-evidence.test.ts`                      | PostgreSQL drops the temporary tables when the test closes its connection in `finally`.      |
 
 `resetTestDatabase` (`apps/web/tests/setup/reset-db.ts`) truncates all application tables (`TRUNCATE ... CASCADE`).
 
 The E2E tests do not truncate tables. They delete only the E2E users (with their workspaces) and the `RateLimit` rows. Refer to "Run rules".
+
+### Large integration fixtures (Implemented)
+
+Vitest runs integration files in sequence against one database (`fileParallelism: false`). Keep this setting. The next file can start while PostgreSQL still runs a query after a client-side timeout. That query can hold locks that block `resetTestDatabase`.
+
+- Use set-based SQL, such as `INSERT ... SELECT` with `generate_series`. Check for row triggers on the target tables. A set-based insert still runs each row trigger for each applicable row.
+- For query-plan tests, use temporary tables on a dedicated connection. Copy the migrated indexes. Run `ANALYZE` only on the tables in the plan. Close the connection in `finally`.
+- Tests that call the application API need rows in the shared tables. The development-cost report and timesheet CSV tests already use set-based inserts for their 10,000-row fixtures. Their writes can still hold shared locks. If a heavy query needs its own timeout, set a server-side `statement_timeout` on its test connection. Set it below the client timeout so PostgreSQL cancels the query first.
 
 ### Guard checks (Implemented, v0.0.6)
 
@@ -209,6 +218,7 @@ The E2E tests do not truncate tables. They delete only the E2E users (with their
 | Prisma CLI with `DB_TARGET=test` (`prisma.config.ts`)                                           | The same checks 1 to 6, before the CLI connects                                                                                            |
 | `resetTestDatabase`, before the `TRUNCATE`                                                      | `current_database()` must end with `_test`                                                                                                 |
 | `fresh-migration.test.ts`, before `CREATE SCHEMA` and before `DROP SCHEMA`                      | `current_database()` must end with `_test`                                                                                                 |
+| `onboarding-timer-evidence.test.ts`, before it creates temporary tables                         | `current_database()` must end with `_test`                                                                                                 |
 | E2E helpers (`tests/e2e/support/test-db.ts`), on each connection, before each `DELETE` or query | `current_database()` must end with `_test`                                                                                                 |
 
 Some integration tests also delete single rows during a test (for example `userPreferences.deleteMany`). They use the same database client as `resetTestDatabase`, after its check in the same file.
