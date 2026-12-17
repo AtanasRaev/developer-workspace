@@ -114,6 +114,19 @@ function collectRefs(value: unknown, refs: string[] = []): string[] {
 
 describe("buildOpenApiDocument", () => {
   const doc = buildOpenApiDocument();
+
+  it("documents when the client directory uses pagination", () => {
+    const operation = doc.paths["/api/v1/workspaces/{id}/clients"].get;
+    expect(operation.description).toBe(
+      "Omit both limit and cursor to return all clients without pagination.",
+    );
+    expect(operation.parameters).toContainEqual(
+      expect.objectContaining({
+        name: "limit",
+        description: "Page size from 1 to 100. With a cursor and no limit, the page size is 20.",
+      }),
+    );
+  });
   const teamAssignmentPath = "/api/v1/workspaces/{id}/projects/{projectId}/tasks/{taskId}/assignee";
   const teamStatusPath = "/api/v1/workspaces/{id}/projects/{projectId}/tasks/{taskId}/status";
 

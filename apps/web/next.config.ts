@@ -28,6 +28,12 @@ export const nextConfig: NextConfig = {
     return {
       beforeFiles: [
         {
+          source: "/getting-started",
+          has: [{ type: "header", key: "accept", value: ".*text/html.*" }],
+          missing: [{ type: "query", key: "format", value: "text" }],
+          destination: "/getting-started/guide",
+        },
+        {
           source: "/api/auth/:path*",
           missing: [{ type: "header", key: "x-forwarded-for" }],
           destination: "/api/auth/_missing-forwarded-for/:path*",

@@ -171,7 +171,9 @@ const components = {
   OnboardingPreference,
   TeamInvitationResultEnvelope: dataEnvelope(TeamInvitationResult),
   ClientEnvelope: dataEnvelope(ClientItem),
-  ClientListEnvelope: dataEnvelope(ClientItem.array()),
+  ClientListEnvelope: dataEnvelope(ClientItem.array()).extend({
+    pagination: Pagination.optional(),
+  }),
   ProjectItem,
   ProjectRateItem,
   ProjectEnvelope: dataEnvelope(ProjectItem),
@@ -351,16 +353,14 @@ const limitParameter = {
   description: "Page size from 1 to 100. The default is 20.",
   schema: parameterSchema(listQuery.limit),
 };
-const listParameters = [
-  limitParameter,
-  {
-    name: "cursor",
-    in: "query",
-    required: false,
-    description: "Opaque cursor from `pagination.nextCursor`.",
-    schema: parameterSchema(listQuery.cursor),
-  },
-];
+const cursorParameter = {
+  name: "cursor",
+  in: "query",
+  required: false,
+  description: "Opaque cursor from `pagination.nextCursor`.",
+  schema: parameterSchema(listQuery.cursor),
+};
+const listParameters = [limitParameter, cursorParameter];
 
 const workspaceIdParameter = {
   name: "id",
@@ -900,8 +900,17 @@ export function buildOpenApiDocument() {
         get: {
           operationId: "listClients",
           summary: "List clients as the workspace Owner.",
+          description: "Omit both limit and cursor to return all clients without pagination.",
           security: SESSION_SECURITY,
-          parameters: [workspaceIdParameter],
+          parameters: [
+            workspaceIdParameter,
+            {
+              ...limitParameter,
+              description:
+                "Page size from 1 to 100. With a cursor and no limit, the page size is 20.",
+            },
+            cursorParameter,
+          ],
           responses: {
             "200": successResponse("The client directory.", "ClientListEnvelope"),
             ...PROJECT_ERRORS,

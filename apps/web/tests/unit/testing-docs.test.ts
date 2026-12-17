@@ -1,0 +1,32 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+
+const docs = readFileSync(new URL("../../../../docs/testing.md", import.meta.url), "utf8");
+const check = "pnpm --filter @devws/web exec node scripts/check-js-budget.ts";
+
+describe("local JavaScript budget instructions", () => {
+  it.each(["Run the tests", "Run the CI sequence locally"])(
+    "places the budget check between the build and E2E in %s",
+    (heading) => {
+      const section = docs.split(` ${heading} (Implemented`)[1]?.split(/^## /m)[0] ?? "";
+      const commands = section.split("\n").map((line) => line.trim());
+      const build = commands.findIndex((line) => line.endsWith("pnpm build"));
+      const budgetCheck = commands.indexOf(check);
+      expect(build).toBeGreaterThanOrEqual(0);
+      expect(budgetCheck).toBe(build + 1);
+      expect(commands.indexOf("pnpm test:e2e")).toBeGreaterThan(budgetCheck);
+    },
+  );
+
+  it("documents measurement, baseline values, deleted routes, and the final check", () => {
+    const procedure = docs
+      .split("To update the baseline")[1]
+      ?.split("To check the list-query plans")[0];
+    expect(procedure).toContain(`${check} --measure`);
+    expect(procedure).toMatch(/Compare the measured route sizes and the measured total/);
+    expect(procedure).toMatch(/Update the affected route values.*Remove deleted routes/);
+    expect(procedure).toContain("Set `total` to the measured unique total.");
+    expect(procedure).toContain("Keep `marginBytes` at 8192");
+    expect(procedure).toContain("Run the check again without `--measure`.");
+  });
+});

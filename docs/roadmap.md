@@ -197,9 +197,13 @@ Verified users can download their account data. Owners and Admins can download w
 
 The overview shows **Get started** for verified accounts. It uses Personal workspace records to show project, task, timer, and connection status. The account can hide the checklist and show it again from **Help / Get started**. Empty lists name the next available action. The [getting started guide](getting-started.md) covers hosted registration, Compose setup, and CLI sign-in.
 
+### Accessibility and performance (Implemented in the repository, v0.8)
+
+CI scans the primary pages with axe and checks the production-build JavaScript budget. Browser tests check keyboard navigation, light and dark contrast, and reduced motion. The client directory loads one page at a time. See the [accessibility coverage](accessibility.md) and [performance checks](testing.md#accessibility-and-performance-checks-implemented-v08).
+
 ### Remaining work (Planned, v0.8)
 
-The owner must decide when to enable public registration. Security hardening, accessibility outside the onboarding flow, and performance remain open.
+The owner must decide when to enable public registration. Further security hardening remains open.
 
 Completion criterion: a developer who does not know the project can install or register, connect a project and start work without help.
 

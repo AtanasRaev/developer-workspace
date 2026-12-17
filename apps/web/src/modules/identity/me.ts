@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import type { MeResponse } from "@devws/contracts";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { getDb } from "@/lib/db";
@@ -34,3 +35,6 @@ export async function getMe(principal: Principal, db: PrismaClient = getDb()): P
     preferences: { timezone: user.preferences.timezone, currency: user.preferences.currency },
   };
 }
+
+/** Server components share the profile read within one render. */
+export const getPageMe = cache(getMe);

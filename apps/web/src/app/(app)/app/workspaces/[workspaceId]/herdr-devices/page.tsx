@@ -14,7 +14,7 @@ export default async function HerdrDevicesPage({
   const { workspaceId } = await params;
   const devices = await loadProjectPage(() => listHerdrDevices(principal, workspaceId));
   return (
-    <main className="grid gap-4">
+    <main id="main-content" tabIndex={-1} className="grid gap-4">
       <h1 className="text-2xl font-semibold tracking-tight">Herdr devices</h1>
       <HerdrDevices devices={devices} apiPath={`/api/v1/workspaces/${workspaceId}/herdr-devices`} />
     </main>

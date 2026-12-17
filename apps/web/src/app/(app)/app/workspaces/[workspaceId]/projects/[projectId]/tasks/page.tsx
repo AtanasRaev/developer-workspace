@@ -34,7 +34,7 @@ export default async function TaskListPage({ params, searchParams }: TaskListPag
   const apiPath = `/api/v1/workspaces/${workspaceId}/projects/${projectId}/tasks`;
 
   return (
-    <main className="grid gap-6">
+    <main id="main-content" tabIndex={-1} className="grid gap-6">
       <Link href={projectPath} className="w-fit text-sm underline underline-offset-4">
         Back to project
       </Link>
@@ -66,29 +66,29 @@ export default async function TaskListPage({ params, searchParams }: TaskListPag
       {items.length > 0 ? (
         <ul aria-label="Tasks" className="divide-y divide-border rounded-lg border border-border">
           {items.map((task) => (
-            <li key={task.id}>
+            <li
+              key={task.id}
+              className="relative grid gap-1 rounded-lg px-4 py-3 text-sm hover:bg-muted"
+            >
               <Link
                 href={`${pagePath}/${task.id}`}
-                aria-labelledby={`task-title-${task.id}`}
                 aria-describedby={`task-summary-${task.id}`}
-                className="grid gap-1 rounded-lg px-4 py-3 text-sm hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring"
+                className="font-medium wrap-anywhere before:absolute before:inset-0"
               >
-                <span id={`task-title-${task.id}`} className="font-medium wrap-anywhere">
-                  {task.title}
-                </span>
-                <span
-                  id={`task-summary-${task.id}`}
-                  className="flex flex-wrap gap-x-3 gap-y-1 text-muted-foreground"
-                >
-                  <span>{TASK_TYPE_LABELS[task.type]}</span>
-                  <span>{TASK_PRIORITY_LABELS[task.priority]}</span>
-                  <span>{TASK_STATUS_LABELS[task.status]}</span>
-                  {task.archivedAt ? <span>Archived</span> : null}
-                  {workspace.type === "TEAM" ? (
-                    <span className="wrap-anywhere">{task.assignee?.name ?? "Unassigned"}</span>
-                  ) : null}
-                </span>
+                {task.title}
               </Link>
+              <span
+                id={`task-summary-${task.id}`}
+                className="flex flex-wrap gap-x-3 gap-y-1 text-muted-foreground"
+              >
+                <span>{TASK_TYPE_LABELS[task.type]}</span>
+                <span>{TASK_PRIORITY_LABELS[task.priority]}</span>
+                <span>{TASK_STATUS_LABELS[task.status]}</span>
+                {task.archivedAt ? <span>Archived</span> : null}
+                {workspace.type === "TEAM" ? (
+                  <span className="wrap-anywhere">{task.assignee?.name ?? "Unassigned"}</span>
+                ) : null}
+              </span>
             </li>
           ))}
         </ul>

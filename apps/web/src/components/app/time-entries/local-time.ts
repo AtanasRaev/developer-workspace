@@ -1,4 +1,3 @@
-import type { TimerSnapshot } from "@devws/contracts";
 import { TimeEntryInstant } from "@devws/contracts/time-entry-values";
 import { Temporal } from "@js-temporal/polyfill";
 
@@ -73,29 +72,4 @@ export function selectTimeInstant(result: LocalTimeResult, selectedInstant: stri
       ? result.choices[0]
       : result.choices.find(({ instant }) => instant === selectedInstant);
   return TimeEntryInstant.safeParse(choice?.instant).data;
-}
-
-export function formatDuration(seconds: number): string {
-  const units = [
-    [Math.floor(seconds / 3600), "h"],
-    [Math.floor((seconds % 3600) / 60), "min"],
-    [seconds % 60, "s"],
-  ] as const;
-  return units
-    .filter(([amount]) => amount > 0)
-    .map(([amount, unit]) => `${amount} ${unit}`)
-    .join(" ");
-}
-
-export function timerElapsedSeconds(
-  {
-    runningSince,
-    recordedSeconds,
-    serverNow,
-  }: Pick<TimerSnapshot, "runningSince" | "recordedSeconds" | "serverNow">,
-  elapsedMs: number,
-): number {
-  if (runningSince === null) return recordedSeconds;
-  const runningMs = Math.max(0, Date.parse(serverNow) - Date.parse(runningSince) + elapsedMs);
-  return recordedSeconds + Math.floor(runningMs / 1000);
 }

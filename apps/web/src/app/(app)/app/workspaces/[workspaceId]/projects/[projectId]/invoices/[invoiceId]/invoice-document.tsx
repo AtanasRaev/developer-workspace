@@ -1,5 +1,5 @@
 import type { InvoiceItem } from "@devws/contracts";
-import { formatDuration } from "@/components/app/time-entries/local-time";
+import { formatDuration } from "@/components/app/time-entries/duration";
 
 function WorkTime({ value }: { value: string }) {
   return (
@@ -11,7 +11,7 @@ function WorkTime({ value }: { value: string }) {
 
 export function InvoiceDocument({ invoice }: { invoice: InvoiceItem }) {
   return (
-    <article className="grid gap-5 print:block print:space-y-5 print:text-black">
+    <article className="grid gap-5 print:block print:space-y-5 print:bg-white print:text-black">
       <h1 className="text-2xl font-semibold">
         {invoice.number ? `Invoice #${invoice.number}` : "Draft invoice"}
       </h1>
@@ -39,7 +39,7 @@ export function InvoiceDocument({ invoice }: { invoice: InvoiceItem }) {
           <thead className="text-left">
             {!invoice.number ? (
               <tr className="hidden print:table-row">
-                <th colSpan={4} className="p-2">
+                <th colSpan={4} className="bg-white p-2 text-black">
                   Draft invoice
                 </th>
               </tr>

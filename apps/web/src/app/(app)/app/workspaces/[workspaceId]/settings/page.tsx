@@ -30,7 +30,7 @@ export default async function WorkspaceSettingsPage({
       }),
   );
   return (
-    <main className="grid gap-6">
+    <main id="main-content" tabIndex={-1} className="grid gap-6">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Workspace settings</h1>
         <p className="wrap-anywhere text-muted-foreground">{name}</p>

@@ -18,6 +18,12 @@ it("marks missing forwarding before Next.js can fill the header", async () => {
   expect(await nextConfig.rewrites?.()).toEqual({
     beforeFiles: [
       {
+        source: "/getting-started",
+        has: [{ type: "header", key: "accept", value: ".*text/html.*" }],
+        missing: [{ type: "query", key: "format", value: "text" }],
+        destination: "/getting-started/guide",
+      },
+      {
         source: "/api/auth/:path*",
         missing: [{ type: "header", key: "x-forwarded-for" }],
         destination: `/api/auth/${MISSING_FORWARDED_FOR}/:path*`,

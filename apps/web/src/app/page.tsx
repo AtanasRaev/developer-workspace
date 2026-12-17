@@ -5,7 +5,11 @@ import { getPageSession } from "@/lib/page-session";
 export default async function HomePage() {
   const principal = await getPageSession();
   return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-2xl flex-col justify-center gap-6 px-4 py-10">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="mx-auto flex min-h-dvh w-full max-w-2xl flex-col justify-center gap-6 px-4 py-10"
+    >
       <div className="grid gap-3">
         <h1 className="text-3xl font-semibold tracking-tight">Developer Workspace</h1>
         <p className="text-muted-foreground">

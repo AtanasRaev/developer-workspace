@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { MutationFeedback, readIssueCode, SAVE_NO_SCRIPT } from "../resource-mutation";
 import { BillableCheckbox } from "./billable-checkbox";
-import { formatDuration, timerElapsedSeconds } from "./local-time";
+import { formatDuration, timerElapsedSeconds } from "./duration";
 
 const conflictMessages = new Map([
   ["timer_stale", "The timer changed in another request. Check its current state."],

@@ -16,7 +16,6 @@ import * as database from "@/lib/db";
 import { getAuthEnv } from "@/lib/env/server";
 import { uuidv7 } from "@/lib/uuidv7";
 import { ensurePersonalWorkspace } from "@/modules/identity/bootstrap";
-import { listRecentHerdrActivity } from "@/modules/herdr/activity";
 import { getHerdrMonitoring } from "@/modules/herdr/monitoring";
 import { assertConnectedToTestDatabase } from "../../prisma/db-target-guard";
 import { herdrBaseline, herdrObservation, herdrSignal } from "../fixtures/herdr-monitoring";
@@ -2159,8 +2158,6 @@ it(
             kind: "observations",
             observations: observations.map((reading, index) => ({ ...reading, order: index + 1 })),
           });
-        const activity = () =>
-          listRecentHerdrActivity(limited!, workspace.id, device.id, base.streamId, new Date(), []);
         const monitor = async () => {
           const connection = vi.spyOn(database, "getDb").mockReturnValueOnce(limited!);
           try {
@@ -2173,7 +2170,7 @@ it(
             connection.mockRestore();
           }
         };
-        return { batch, observation, activity, monitor };
+        return { batch, observation, monitor };
       };
 
       const repeated = await startAttentionStream();
@@ -2184,7 +2181,7 @@ it(
           "Two Blocked readings in one batch mark one transition",
         )
         .toBe(1);
-      expect((await repeated.activity()).attention.map(({ observedAt }) => observedAt)).toEqual([
+      expect((await repeated.monitor()).attention.map(({ observedAt }) => observedAt)).toEqual([
         firstBlocked.observedAt,
       ]);
 
@@ -2206,7 +2203,7 @@ it(
           "Blocked, Idle, Blocked in one batch mark two transitions",
         )
         .toBe(2);
-      const current = await twoTransitions.activity();
+      const current = await twoTransitions.monitor();
       expect(current.activity.byAgentType[0]?.attentionEvents).toBe(2);
       expect(current.attention.map(({ observedAt }) => observedAt)).toEqual([
         lastBlocked.observedAt,
@@ -2218,7 +2215,7 @@ it(
           twoTransitions.observation("idle", 600),
         ]),
       ).toBe(1);
-      const recovered = await twoTransitions.activity();
+      const recovered = await twoTransitions.monitor();
       expect(recovered.activity.byAgentType[0]?.attentionEvents).toBe(3);
       expect(recovered.attention).toEqual([]);
 

@@ -8,7 +8,7 @@ import {
 import { TimeEntryDetails, TimeEntryZone } from "@/components/app/time-entries/time-entry-details";
 import { TimeEntryForm } from "@/components/app/time-entries/time-entry-form";
 import { requirePageSession } from "@/lib/page-session";
-import { getMe } from "@/modules/identity/me";
+import { getPageMe } from "@/modules/identity/me";
 import { getProjectDetail } from "@/modules/projects";
 import { getTimeEntry } from "@/modules/time-tracking";
 import { loadProjectPage } from "../../../page-data";
@@ -31,7 +31,7 @@ export default async function TimeEntryPage({ params, searchParams }: TimeEntryP
     Promise.all([
       getProjectDetail(principal, workspaceId, projectId),
       getTimeEntry(principal, workspaceId, projectId, entryId),
-      getMe(principal),
+      getPageMe(principal),
     ]),
   );
   const listPath = `/app/workspaces/${workspaceId}/projects/${projectId}/time-entries`;
@@ -41,7 +41,7 @@ export default async function TimeEntryPage({ params, searchParams }: TimeEntryP
   const timeZone = supported ? me.preferences.timezone : "UTC";
 
   return (
-    <main className="grid gap-6">
+    <main id="main-content" tabIndex={-1} className="grid gap-6">
       <nav aria-label="Time navigation" className="flex flex-wrap gap-3 text-sm">
         <Link href={listPath} className="underline underline-offset-4">
           Back to time entries

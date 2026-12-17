@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { formatDuration, timerElapsedSeconds } from "@/components/app/time-entries/duration";
 import {
-  formatDuration,
   isSupportedTimeZone,
   resolveLocalTime,
   selectTimeInstant,
   timeFieldFromInstant,
-  timerElapsedSeconds,
   toLocalTime,
 } from "@/components/app/time-entries/local-time";
 

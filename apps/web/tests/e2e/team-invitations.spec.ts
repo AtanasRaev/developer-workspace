@@ -214,8 +214,8 @@ test("an owner invites, revokes and removes, and only the verified recipient can
     await expectNoHorizontalScroll(page);
 
     await guest.reload();
-    await expect(guest.getByRole("link", { name: "Shared task" })).toContainText(
-      E2E_USERS.invitationGuest.name,
+    await expect(guest.getByRole("link", { name: "Shared task" })).toHaveAccessibleDescription(
+      new RegExp(E2E_USERS.invitationGuest.name),
     );
     await guest.getByRole("link", { name: "Shared task" }).press("Enter");
     await expect(guest.getByRole("heading", { name: "Shared task" })).toBeVisible();

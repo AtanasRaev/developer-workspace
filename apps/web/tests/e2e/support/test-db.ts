@@ -295,22 +295,28 @@ export function addE2eUnreviewedEntry(): Promise<void> {
 }
 
 /** Sets the ID of the synthetic owner's empty Personal workspace to the E2E binding. */
-export async function bindE2eGitHubPullRequestWorkspace(): Promise<void> {
+export async function bindE2eGitHubPullRequestWorkspace(
+  owner: "githubPullRequests" | "accessibility" = "githubPullRequests",
+): Promise<void> {
   await withTestDatabase(async (client) => {
     const { rowCount } = await client.query(
       `UPDATE "Workspace" AS w SET id = $1::uuid
        FROM "User" AS u
        WHERE w."ownerId" = u.id AND u.email = $2 AND w.type = 'PERSONAL'
          AND NOT EXISTS (SELECT 1 FROM "Project" p WHERE p."workspaceId" = w.id)`,
-      [E2E_GITHUB_BINDING.workspaceId, E2E_USERS.githubPullRequests.email],
+      [E2E_GITHUB_BINDING.workspaceId, E2E_USERS[owner].email],
     );
     if (rowCount !== 1) throw new Error("Missing empty synthetic GitHub workspace");
   });
 }
 
 /** Adds a synthetic saved connection to a GitHub pilot browser fixture. */
-export async function seedGitHubRepository(projectId: string, configured = false): Promise<void> {
-  const email = configured ? E2E_USERS.githubPullRequests.email : E2E_USERS.githubRepository.email;
+export async function seedGitHubRepository(
+  projectId: string,
+  configured = false,
+  owner: "githubPullRequests" | "accessibility" = "githubPullRequests",
+): Promise<void> {
+  const email = configured ? E2E_USERS[owner].email : E2E_USERS.githubRepository.email;
   const binding = configured
     ? createHash("sha256").update(JSON.stringify(E2E_GITHUB_BINDING)).digest("hex")
     : "a".repeat(64);
@@ -346,7 +352,10 @@ export function expireTeamPresence(workspaceId: string): Promise<void> {
 }
 
 /** Adds two reports to the synthetic Personal project and processes one. */
-export function seedReceivedReports(projectId: string): Promise<void> {
+export function seedReceivedReports(
+  projectId: string,
+  owner: "receivedReports" | "accessibility" = "receivedReports",
+): Promise<void> {
   return withTestDatabase(async (client) => {
     const processed = randomUUID();
     const pending = randomUUID();
@@ -360,7 +369,7 @@ export function seedReceivedReports(projectId: string): Promise<void> {
        CROSS JOIN (VALUES ($2::uuid, 'case:42', 'Report with a task'), ($3::uuid, 'case:43', 'Pending report'))
          AS report(id, external_id, title)
        WHERE project."id" = $1 AND workspace."type" = 'PERSONAL' AND owner."email" = $4`,
-      [projectId, processed, pending, E2E_USERS.receivedReports.email],
+      [projectId, processed, pending, E2E_USERS[owner].email],
     );
     if (result.rowCount !== 2) throw new Error("E2E: expected two synthetic reports.");
     await client.query(
@@ -375,7 +384,11 @@ export function seedReceivedReports(projectId: string): Promise<void> {
   });
 }
 
-export function seedInvoiceProject(projectId: string, workDate: string): Promise<void> {
+export function seedInvoiceProject(
+  projectId: string,
+  workDate: string,
+  owner: "invoiceOwner" | "accessibility" = "invoiceOwner",
+): Promise<void> {
   return withTestDatabase(async (client) => {
     const { rows } = await client.query<{ workspaceId: string }>(
       `INSERT INTO "ProjectRate" ("id", "workspaceId", "projectId", "revision", "amount", "currency", "effectiveAt")
@@ -386,11 +399,12 @@ export function seedInvoiceProject(projectId: string, workDate: string): Promise
          (1, 9.0001, $3::timestamptz),
          (2, 18.1234, $3::timestamptz + interval '2 seconds')
        ) AS rate(revision, amount, "effectiveAt")
-       WHERE project.id = $1 AND workspace.type = 'TEAM' AND owner.email = $2
+       WHERE project.id = $1 AND owner.email = $2
        RETURNING "workspaceId"`,
-      [projectId, E2E_USERS.invoiceOwner.email, `${workDate}T00:00:00Z`],
+      [projectId, E2E_USERS[owner].email, `${workDate}T00:00:00Z`],
     );
     if (!rows[0]) throw new Error("Missing synthetic invoice project.");
+    if (owner === "accessibility") return;
     const { rowCount } = await client.query(
       `INSERT INTO "WorkspaceMember" ("workspaceId", "userId", "role", "updatedAt")
        SELECT $1, id, 'MEMBER', now() FROM "User" WHERE email = $2`,

@@ -1,5 +1,6 @@
 import type { TimeEntryItem } from "@devws/contracts";
-import { formatDuration, toLocalTime } from "./local-time";
+import { formatDuration } from "./duration";
+import { toLocalTime } from "./local-time";
 
 function LocalDateTime({ instant, timeZone }: { instant: string; timeZone: string }) {
   const { value, offset } = toLocalTime(instant, timeZone);

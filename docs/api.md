@@ -144,6 +144,10 @@ Send `{ revision, clientId }` to the project PATCH route. Use an ID from the sam
 
 The project detail GET response includes `clientId` for the owner. Its value is `null` for an unassigned project. Member responses omit this field. Project responses omit client names. Project lists omit client data. The timesheet export uses its existing columns.
 
+### Client directory pagination (Implemented, v0.8)
+
+Send `limit` to read one page of clients. The limit range is 1 to 100. Use the returned `pagination.nextCursor` as `cursor` to read the next page. A cursor without a limit uses a page size of 20. A request without either parameter returns the full list.
+
 ## Project budgets (Implemented, v0.6 third slice)
 
 - On `GET /api/v1/workspaces/{id}/projects/{projectId}`, the current Personal or Team workspace owner receives `budget`. Its value is `null` or an object with `amount` and `currency`. Team member responses and all project lists omit `budget`.

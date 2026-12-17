@@ -21,7 +21,7 @@ export default async function InvoicePage({
   const listPath = `/app${resource}`;
   const pagePath = `${listPath}/${invoiceId}`;
   return (
-    <main className="grid gap-5">
+    <main id="main-content" tabIndex={-1} className="grid gap-5">
       <div className="flex flex-wrap gap-4 text-sm print:hidden">
         <Link href={listPath} className="underline">
           Back to invoices

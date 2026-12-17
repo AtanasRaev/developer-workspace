@@ -126,6 +126,9 @@ jobs:
           env -i PATH="${PATH}" HOME="${HOME}" CI=true NEXT_TELEMETRY_DISABLED=1
           COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm build
 
+      - name: Check first-load JavaScript budget
+        run: pnpm --filter @devws/web exec node scripts/check-js-budget.ts
+
       - name: Install the Chromium browser for Playwright
         run: pnpm --filter @devws/web exec playwright install --with-deps chromium
 

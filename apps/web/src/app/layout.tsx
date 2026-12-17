@@ -4,6 +4,7 @@ import "./globals.css";
 import { Geist } from "next/font/google";
 import { connection } from "next/server";
 import { cn } from "@/lib/utils";
+import { PageFocus, SkipToMain } from "@/components/page-focus";
 
 const geist = Geist({ subsets: ["latin"], variable: "--font-sans" });
 
@@ -21,7 +22,11 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   await connection();
   return (
     <html lang="en" className={cn("font-sans", geist.variable)}>
-      <body className="min-h-dvh antialiased">{children}</body>
+      <body className="min-h-dvh antialiased">
+        <SkipToMain />
+        <PageFocus />
+        {children}
+      </body>
     </html>
   );
 }

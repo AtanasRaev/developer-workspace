@@ -2,7 +2,7 @@ import { type EarningsTotal, TimeSummaryQuery, TimeSummaryQueryDate } from "@dev
 import type { Metadata } from "next";
 import Link from "next/link";
 import { OverviewLink } from "@/components/app/overview-link";
-import { formatDuration } from "@/components/app/time-entries/local-time";
+import { formatDuration } from "@/components/app/time-entries/duration";
 import { TimeEntryDetails, TimeEntryZone } from "@/components/app/time-entries/time-entry-details";
 import { TimesheetCsvForm } from "@/components/app/time-entries/timesheet-csv-form";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -148,7 +148,7 @@ export default async function TimeOverviewPage({ params, searchParams }: TimeOve
   const { entries } = selectedDay;
 
   return (
-    <main className="grid min-w-0 gap-6">
+    <main id="main-content" tabIndex={-1} className="grid min-w-0 gap-6">
       <OverviewLink className="w-fit text-sm underline underline-offset-4">
         Back to overview
       </OverviewLink>

@@ -30,11 +30,17 @@ export function GitHubRepository({
   const [error, setError] = useState("");
   const alert = useRef<HTMLParagraphElement>(null);
   const confirm = useRef<HTMLButtonElement>(null);
+  const review = useRef<HTMLButtonElement>(null);
+  const restoringFocus = useRef(false);
   const busy = pending || refreshing;
 
   useEffect(() => {
     if (error) alert.current?.focus();
     else if (preview && !busy) confirm.current?.focus();
+    else if (restoringFocus.current) {
+      restoringFocus.current = false;
+      review.current?.focus();
+    }
   }, [busy, error, preview]);
 
   async function change(input: GitHubRepositoryWrite) {
@@ -158,13 +164,17 @@ export function GitHubRepository({
                 type="button"
                 variant="outline"
                 disabled={busy}
-                onClick={() => setPreview(null)}
+                onClick={() => {
+                  restoringFocus.current = true;
+                  setPreview(null);
+                }}
               >
                 Cancel
               </Button>
             </>
           ) : (
             <Button
+              ref={review}
               type="button"
               variant="outline"
               disabled={busy}

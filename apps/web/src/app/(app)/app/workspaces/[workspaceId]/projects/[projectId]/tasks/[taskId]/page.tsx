@@ -53,7 +53,7 @@ export default async function TaskPage({ params }: TaskPageProps) {
   const apiPath = `/api/v1/workspaces/${workspaceId}/projects/${projectId}/tasks/${taskId}`;
 
   return (
-    <main className="grid gap-6">
+    <main id="main-content" tabIndex={-1} className="grid gap-6">
       <Link href={listPath} className="w-fit text-sm underline underline-offset-4">
         Back to tasks
       </Link>
