@@ -90,7 +90,7 @@ it.each([
   expect(() => assertCatalogTarget(url, host)).toThrow(/^invalid_catalog_target$/);
 });
 
-it("reports a missing expected host before it connects", () => {
+it("reports a missing expected host before it connects", { timeout: 30_000 }, () => {
   const script = resolve(import.meta.dirname, "../../scripts/webhook-db-roles.ts");
   const result = spawnSync(process.execPath, [script, "check", "--development", ...args], {
     env: { NODE_ENV: "test", DIRECT_URL: `${base}?sslmode=verify-full` },

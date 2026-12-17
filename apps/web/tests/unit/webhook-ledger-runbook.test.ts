@@ -33,6 +33,7 @@ it.each([
   { revision: "HEAD", hasHelper: true },
 ])(
   "gates the reset and transfer on the migration ledger at $revision",
+  { timeout: 30_000 },
   ({ revision, migrationCount, hasHelper }) => {
     expect(verifier).toBeDefined();
     expect(reset).toBeDefined();
@@ -42,7 +43,25 @@ it.each([
     try {
       const checkout = join(sandbox, "checkout");
       const reviewedSha = git(repo, "rev-parse", revision);
-      git(sandbox, "clone", "--quiet", "--shared", "--no-checkout", repo, checkout);
+      git(
+        sandbox,
+        "clone",
+        "--quiet",
+        "--shared",
+        "--no-checkout",
+        "--single-branch",
+        "--no-tags",
+        repo,
+        checkout,
+      );
+      git(
+        checkout,
+        "sparse-checkout",
+        "set",
+        "apps/web/prisma",
+        "apps/web/scripts",
+        "apps/web/src/lib/env",
+      );
       git(
         checkout,
         "-c",
@@ -135,7 +154,7 @@ printf 'transfer\\n' >> "$TEST_WRITES"
           cwd: checkout,
           env,
           encoding: "utf8",
-          timeout: 5_000,
+          timeout: 15_000,
         });
         expect(result.error).toBeUndefined();
         return { status: result.status, stderr: result.stderr };

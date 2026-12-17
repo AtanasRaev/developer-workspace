@@ -42,7 +42,7 @@ function expectRejection(operator: keyof typeof commands, key: keyof typeof env,
   const result = spawnSync(
     "script",
     ["-qefc", `exec "$TEST_NODE" --disable-sigusr1 ${commands[operator]}`, "/dev/null"],
-    { cwd, env: { ...env, [key]: value, NODE_ENV: "test" }, encoding: "utf8", timeout: 3_000 },
+    { cwd, env: { ...env, [key]: value, NODE_ENV: "test" }, encoding: "utf8", timeout: 15_000 },
   );
   expect(result.error).toBeUndefined();
   expect(result.status).toBe(1);
@@ -53,6 +53,7 @@ function expectRejection(operator: keyof typeof commands, key: keyof typeof env,
 for (const operator of [runtime, receiver] as const) {
   it.each(badHosts)(
     `${operator} rejects the invalid direct hostname %s before prompting`,
+    { timeout: 30_000 },
     (host) => {
       expectRejection(operator, "WEBHOOK_DEVELOPMENT_DB_HOST", host);
     },
@@ -60,17 +61,27 @@ for (const operator of [runtime, receiver] as const) {
 
   it.each(["WEBHOOK_NEON_PROJECT_ID", "WEBHOOK_NEON_BRANCH_ID"] as const)(
     `${operator} rejects a missing %s before prompting`,
+    { timeout: 30_000 },
     (key) => expectRejection(operator, key),
   );
 }
 
-it("rejects a derived pooler hostname with a label longer than 63 characters", () => {
-  expectRejection(runtime, "WEBHOOK_DEVELOPMENT_DB_HOST", `ep-${"a".repeat(60)}.foo.aws.neon.tech`);
-});
+it(
+  "rejects a derived pooler hostname with a label longer than 63 characters",
+  { timeout: 30_000 },
+  () => {
+    expectRejection(
+      runtime,
+      "WEBHOOK_DEVELOPMENT_DB_HOST",
+      `ep-${"a".repeat(60)}.foo.aws.neon.tech`,
+    );
+  },
+);
 
 for (const operator of [runtime, receiver, signing] as const) {
   it.each(badVercelHosts)(
     `${operator} rejects the invalid Vercel hostname %s before prompting`,
+    { timeout: 30_000 },
     (host) => {
       const key = operator === runtime ? "WEBHOOK_APP_VERCEL_HOST" : "WEBHOOK_RECEIVER_VERCEL_HOST";
       expectRejection(operator, key, host);

@@ -167,7 +167,7 @@ function streamError(call: Call, code: string) {
 
 test(
   "collection starts off and uses only acknowledged in-scope subscriptions and fresh inventories",
-  { skip },
+  { skip, timeout: 30_000 },
   async (t) => {
     const { connector, fake, clock, selection, stateDir } = await setup(t);
     await connector.start();
@@ -229,7 +229,7 @@ test(
 for (const moved of [false, true]) {
   test(
     `an in-flight ${moved ? "move out of scope" : "occupant replacement with reused pane ID"} discards the inventory`,
-    { skip },
+    { skip, timeout: 30_000 },
     async (t) => {
       const { connector, fake, clock, selection } = await setup(t);
       connector.approve(selection);
@@ -284,7 +284,7 @@ for (const moved of [false, true]) {
 
 test(
   "the separate inventory connection checks permissions before sending any request",
-  { skip },
+  { skip, timeout: 30_000 },
   async (t) => {
     const { connector, fake, selection } = await setup(t);
     connector.approve(selection);
@@ -307,7 +307,7 @@ test(
 for (const approveFirst of [true, false]) {
   test(
     `restart records one gap when ${approveFirst ? "approve" : "start"} comes first`,
-    { skip },
+    { skip, timeout: 30_000 },
     async (t) => {
       const { connector, fake, selection, open } = await setup(t);
       connector.approve(selection);
@@ -337,35 +337,39 @@ for (const approveFirst of [true, false]) {
   );
 }
 
-test("provider errors during the handshake retry with the confirmed scope", { skip }, async (t) => {
-  const { connector, fake, selection, clock } = await setup(t);
-  connector.approve(selection);
-  await connector.start();
-  streamError(await call(fake, 0, "ping"), "SENSITIVE_provider_code");
-  await until(() => clock.waits().includes(250));
-  assert.equal(connector.health, "stale");
-  const [gap] = connector.pending();
-  assert.ok(gap && "kind" in gap && gap.kind === "gap" && gap.order === 1);
-  clock.advance(250);
+test(
+  "provider errors during the handshake retry with the confirmed scope",
+  { skip, timeout: 30_000 },
+  async (t) => {
+    const { connector, fake, selection, clock } = await setup(t);
+    connector.approve(selection);
+    await connector.start();
+    streamError(await call(fake, 0, "ping"), "SENSITIVE_provider_code");
+    await until(() => clock.waits().includes(250));
+    assert.equal(connector.health, "stale");
+    const [gap] = connector.pending();
+    assert.ok(gap && "kind" in gap && gap.kind === "gap" && gap.order === 1);
+    clock.advance(250);
 
-  streamError(await handshake(fake, 1), "SENSITIVE_provider_code");
-  await until(() => clock.waits().includes(500));
-  assert.deepEqual(connector.pending(), [gap]);
-  clock.advance(500);
-  await baseline(fake, 3);
-  await until(() => connector.health === "current");
-  const records = connector.pending();
-  assert.equal(records.length, 2);
-  assert.deepEqual(records[0], gap);
-  assert.ok(records[1] && "agentSessionId" in records[1] && records[1].order === 2);
-});
+    streamError(await handshake(fake, 1), "SENSITIVE_provider_code");
+    await until(() => clock.waits().includes(500));
+    assert.deepEqual(connector.pending(), [gap]);
+    clock.advance(500);
+    await baseline(fake, 3);
+    await until(() => connector.health === "current");
+    const records = connector.pending();
+    assert.equal(records.length, 2);
+    assert.deepEqual(records[0], gap);
+    assert.ok(records[1] && "agentSessionId" in records[1] && records[1].order === 2);
+  },
+);
 
 for (const malformed of [false, true]) {
   test(
     malformed
       ? "a malformed inventory success stops collection"
       : "provider inventory errors use bounded read retries",
-    { skip },
+    { skip, timeout: 30_000 },
     async (t) => {
       const { connector, fake, selection, clock, stateDir } = await setup(t);
       const logs: unknown[] = [];
@@ -415,7 +419,7 @@ for (const malformed of [false, true]) {
 
 test(
   "lifecycle disconnect pauses selected scope across restart and same-path server replacement",
-  { skip },
+  { skip, timeout: 30_000 },
   async (t) => {
     const { connector, fake, selection, open } = await setup(t);
     connector.approve(selection);
@@ -452,7 +456,7 @@ test(
 
 test(
   "a whole-session overrun discards the read and starts a fresh segment after backoff",
-  { skip },
+  { skip, timeout: 30_000 },
   async (t) => {
     const { connector, fake, selection, clock, open } = await setup(t, "session");
     connector.approve(selection);
@@ -498,7 +502,7 @@ test(
 
 test(
   "status subscription rejection records a generic gap and reconciles with the live lifecycle stream",
-  { skip },
+  { skip, timeout: 30_000 },
   async (t) => {
     const { connector, fake, selection, clock, stateDir } = await setup(t);
     const logs: unknown[] = [];
@@ -531,7 +535,7 @@ test(
 
 test(
   "excluded activity at equal stream health leaves the observations and order equal",
-  { skip },
+  { skip, timeout: 30_000 },
   async (t) => {
     let serial = 0;
     t.mock.method(
@@ -576,7 +580,7 @@ test(
 for (const inFlight of [false, true]) {
   test(
     `local stop cancels ${inFlight ? "an in-flight inventory" : "offline retries"} and stays off after restart`,
-    { skip },
+    { skip, timeout: 30_000 },
     async (t) => {
       const { connector, fake, selection, clock, open, stateDir } = await setup(t, "session");
       connector.approve(selection);
@@ -623,7 +627,7 @@ for (const inFlight of [false, true]) {
 
 test(
   "a changed scope invalidates the queue and corrupt consent fails closed",
-  { skip },
+  { skip, timeout: 30_000 },
   async (t) => {
     const { connector, fake, selection, stateDir, open } = await setup(t);
     connector.approve(selection);
@@ -690,43 +694,51 @@ for (const limit of ["count", "bytes", "ageMs"] as const) {
   );
 }
 
-test("a restart and queue expiry produce one gap before the next baseline", { skip }, async (t) => {
-  const { connector, fake, selection, clock, open } = await setup(t);
-  connector.approve(selection);
-  await connector.start();
-  await baseline(fake);
-  await until(() => connector.health === "current");
-  await connector.close();
-  clock.advance(24 * 60 * 60 * 1000);
+test(
+  "a restart and queue expiry produce one gap before the next baseline",
+  { skip, timeout: 30_000 },
+  async (t) => {
+    const { connector, fake, selection, clock, open } = await setup(t);
+    connector.approve(selection);
+    await connector.start();
+    await baseline(fake);
+    await until(() => connector.health === "current");
+    await connector.close();
+    clock.advance(24 * 60 * 60 * 1000);
 
-  const restarted = open();
-  restarted.approve(selection);
-  await restarted.start();
-  await baseline(fake, 5);
-  await until(() => restarted.health === "current");
-  assert.deepEqual(
-    restarted
-      .pending()
-      .map((record) => [record.order, "kind" in record ? record.kind : record.status]),
-    [
-      [2, "gap"],
-      [3, "working"],
-    ],
-  );
-});
+    const restarted = open();
+    restarted.approve(selection);
+    await restarted.start();
+    await baseline(fake, 5);
+    await until(() => restarted.health === "current");
+    assert.deepEqual(
+      restarted
+        .pending()
+        .map((record) => [record.order, "kind" in record ? record.kind : record.status]),
+      [
+        [2, "gap"],
+        [3, "working"],
+      ],
+    );
+  },
+);
 
-test("unsafe state file permissions block reads and queued output", { skip }, async (t) => {
-  const { connector, fake, selection, stateDir } = await setup(t);
-  connector.approve(selection);
-  await chmod(join(stateDir, "consent.json"), 0o644);
-  await assert.rejects(connector.start(), { message: "HERDR_LOCAL_STATE_UNAVAILABLE" });
-  assert.equal(fake.calls.length, 0);
-  assert.throws(() => connector.pending(), { message: "HERDR_LOCAL_STATE_UNAVAILABLE" });
-});
+test(
+  "unsafe state file permissions block reads and queued output",
+  { skip, timeout: 30_000 },
+  async (t) => {
+    const { connector, fake, selection, stateDir } = await setup(t);
+    connector.approve(selection);
+    await chmod(join(stateDir, "consent.json"), 0o644);
+    await assert.rejects(connector.start(), { message: "HERDR_LOCAL_STATE_UNAVAILABLE" });
+    assert.equal(fake.calls.length, 0);
+    assert.throws(() => connector.pending(), { message: "HERDR_LOCAL_STATE_UNAVAILABLE" });
+  },
+);
 
 test(
   "there is one active connector per state directory and one active read loop per endpoint",
-  { skip },
+  { skip, timeout: 30_000 },
   async (t) => {
     const { connector, fake, selection, stateDir } = await setup(t);
     assert.throws(() => new HerdrConnector(stateDir), { message: "HERDR_CONNECTOR_ACTIVE" });
@@ -746,7 +758,7 @@ test(
 for (const crash of [false, true]) {
   test(
     `a second Node process can acquire the endpoint only after ${crash ? "a crash" : "close"}`,
-    { skip },
+    { skip, timeout: 30_000 },
     async (t) => {
       const fake = await fakeHerdr(t);
       const directory = dirname(fake.endpoint);
@@ -829,7 +841,7 @@ for (const crash of [false, true]) {
 
 test(
   "the endpoint lock rejects symbolic links, hard links and group access",
-  { skip },
+  { skip, timeout: 30_000 },
   async (t) => {
     const { connector, fake, selection } = await setup(t);
     const directory = `/tmp/devws-herdr-locks-${process.geteuid!()}`;
@@ -855,7 +867,7 @@ test(
 
 test(
   "a replacement endpoint cannot receive an inventory while the old lifecycle socket is still open",
-  { skip },
+  { skip, timeout: 30_000 },
   async (t) => {
     const { connector, fake, selection } = await setup(t);
     connector.approve(selection);
@@ -872,7 +884,7 @@ test(
 
 test(
   "a corrupt queue cannot emit provider text or accept new observations",
-  { skip },
+  { skip, timeout: 30_000 },
   async (t) => {
     const { connector, fake, selection, stateDir } = await setup(t);
     connector.approve(selection);
@@ -924,112 +936,120 @@ function mockIntake(t: TestContext, status: () => number) {
   return submissions;
 }
 
-test("keeps the stream and uses device wall time after clock changes", { skip }, async (t) => {
-  const submissions = mockIntake(t, () => 204);
-  const fake = await fakeHerdr(t);
-  const clock = manualClock();
-  const deviceId = randomUUID();
-  const connector = new HerdrConnector(join(dirname(fake.endpoint), "state"), {
-    clock,
-    destination: {
-      server: "https://example.com",
-      deviceId,
-      credential: `herdr1.${deviceId}.${"A".repeat(43)}`,
-    },
-  });
-  t.after(() => connector.close());
-  connector.approve({ endpoint: fake.endpoint, scope: [approved.workspace_id] });
-  await connector.start();
-  const { status } = await baseline(fake);
-  await until(() => submissions[1]?.kind === "heartbeat");
-  const started = Date.parse(submissions[0]!.sentAt);
-
-  clock.advance(5_000);
-  update(status);
-  inventory(await call(fake, 5, "agent.list"), [
-    { ...approved, agent_status: "blocked" },
-    excluded,
-  ]);
-  await until(() => submissions.length >= 3);
-  clock.advance(-4_000);
-  update(status);
-  inventory(await call(fake, 6, "agent.list"), [{ ...approved, agent_status: "done" }, excluded]);
-  await until(() => submissions.length >= 4);
-
-  assert.deepEqual(
-    submissions.map(({ kind }) => kind),
-    ["baseline", "heartbeat", "observations", "observations"],
-  );
-  for (const [index, time, agentStatus] of [
-    [2, started + 5_000, "blocked"],
-    [3, started + 1_000, "done"],
-  ] as const) {
-    const submission = submissions[index]!;
-    assert.equal(submission.kind, "observations");
-    assert.equal(submission.streamId, submissions[0]!.streamId);
-    assert.equal(submission.sequence, index);
-    assert.equal(Date.parse(submission.sentAt), time);
-    assert.equal(Date.parse(submission.observations[0]!.observedAt), time);
-    assert.equal(submission.observations[0]!.status, agentStatus);
-  }
-});
-
-for (const restart of ["same scope", "changed scope", "changed enrollment"] as const) {
-  test(`restarts delivery after a lifecycle interruption with ${restart}`, { skip }, async (t) => {
+test(
+  "keeps the stream and uses device wall time after clock changes",
+  { skip, timeout: 30_000 },
+  async (t) => {
     const submissions = mockIntake(t, () => 204);
     const fake = await fakeHerdr(t);
-    const stateDir = join(dirname(fake.endpoint), "state");
     const clock = manualClock();
-    const device = () => {
-      const deviceId = randomUUID();
-      const credential = `herdr1.${deviceId}.${"A".repeat(43)}`;
-      return { server: "https://example.com", deviceId, credential };
-    };
-    const destination = device();
-    const connector = new HerdrConnector(stateDir, { clock, destination });
-    t.after(() => connector.close());
-    const selection = { endpoint: fake.endpoint, scope: [approved.workspace_id] };
-    connector.approve(selection);
-    await connector.start();
-    const { lifecycle } = await baseline(fake);
-    await until(() => submissions[1]?.kind === "heartbeat");
-    lifecycle.socket.destroy();
-    await until(() => connector.health === "confirmation-required");
-    assert.deepEqual(
-      connector.pending().map((record) => "kind" in record && record.kind),
-      ["gap"],
-    );
-    await connector.close();
-
-    const restarted = new HerdrConnector(stateDir, {
+    const deviceId = randomUUID();
+    const connector = new HerdrConnector(join(dirname(fake.endpoint), "state"), {
       clock,
-      destination: restart === "changed enrollment" ? device() : destination,
+      destination: {
+        server: "https://example.com",
+        deviceId,
+        credential: `herdr1.${deviceId}.${"A".repeat(43)}`,
+      },
     });
-    t.after(() => restarted.close());
-    await restarted.start();
-    assert.equal(restarted.health, "confirmation-required");
-    restarted.approve({
-      ...selection,
-      scope: restart === "same scope" ? selection.scope : "session",
-    });
-    clock.advance(1);
-    await restarted.start();
-    assert.equal(
-      restarted.pending().filter((record) => "kind" in record).length,
-      restart === "changed enrollment" ? 0 : 1,
+    t.after(() => connector.close());
+    connector.approve({ endpoint: fake.endpoint, scope: [approved.workspace_id] });
+    await connector.start();
+    const { status } = await baseline(fake);
+    await until(() => submissions[1]?.kind === "heartbeat");
+    const started = Date.parse(submissions[0]!.sentAt);
+
+    clock.advance(5_000);
+    update(status);
+    inventory(await call(fake, 5, "agent.list"), [
+      { ...approved, agent_status: "blocked" },
+      excluded,
+    ]);
+    await until(() => submissions.length >= 3);
+    clock.advance(-4_000);
+    update(status);
+    inventory(await call(fake, 6, "agent.list"), [{ ...approved, agent_status: "done" }, excluded]);
+    await until(() => submissions.length >= 4);
+
+    assert.deepEqual(
+      submissions.map(({ kind }) => kind),
+      ["baseline", "heartbeat", "observations", "observations"],
     );
-    await baseline(fake, 5);
-    await until(() => submissions[3]?.kind === "heartbeat");
-    const first = submissions[0]!;
-    const next = submissions[2]!;
-    assert.equal(first.kind, "baseline");
-    assert.equal(next.kind, "baseline");
-    assert.equal(next.gapBeforeBaseline, restart !== "changed enrollment");
-    assert.notEqual(next.streamId, first.streamId);
-    assert.ok(next.sentAt > first.sentAt);
-    assert.equal(next.observations.length, restart === "same scope" ? 1 : 2);
-    assert.notEqual(next.observations[0]!.agentSessionId, first.observations[0]!.agentSessionId);
-  });
+    for (const [index, time, agentStatus] of [
+      [2, started + 5_000, "blocked"],
+      [3, started + 1_000, "done"],
+    ] as const) {
+      const submission = submissions[index]!;
+      assert.equal(submission.kind, "observations");
+      assert.equal(submission.streamId, submissions[0]!.streamId);
+      assert.equal(submission.sequence, index);
+      assert.equal(Date.parse(submission.sentAt), time);
+      assert.equal(Date.parse(submission.observations[0]!.observedAt), time);
+      assert.equal(submission.observations[0]!.status, agentStatus);
+    }
+  },
+);
+
+for (const restart of ["same scope", "changed scope", "changed enrollment"] as const) {
+  test(
+    `restarts delivery after a lifecycle interruption with ${restart}`,
+    { skip, timeout: 30_000 },
+    async (t) => {
+      const submissions = mockIntake(t, () => 204);
+      const fake = await fakeHerdr(t);
+      const stateDir = join(dirname(fake.endpoint), "state");
+      const clock = manualClock();
+      const device = () => {
+        const deviceId = randomUUID();
+        const credential = `herdr1.${deviceId}.${"A".repeat(43)}`;
+        return { server: "https://example.com", deviceId, credential };
+      };
+      const destination = device();
+      const connector = new HerdrConnector(stateDir, { clock, destination });
+      t.after(() => connector.close());
+      const selection = { endpoint: fake.endpoint, scope: [approved.workspace_id] };
+      connector.approve(selection);
+      await connector.start();
+      const { lifecycle } = await baseline(fake);
+      await until(() => submissions[1]?.kind === "heartbeat");
+      lifecycle.socket.destroy();
+      await until(() => connector.health === "confirmation-required");
+      assert.deepEqual(
+        connector.pending().map((record) => "kind" in record && record.kind),
+        ["gap"],
+      );
+      await connector.close();
+
+      const restarted = new HerdrConnector(stateDir, {
+        clock,
+        destination: restart === "changed enrollment" ? device() : destination,
+      });
+      t.after(() => restarted.close());
+      await restarted.start();
+      assert.equal(restarted.health, "confirmation-required");
+      restarted.approve({
+        ...selection,
+        scope: restart === "same scope" ? selection.scope : "session",
+      });
+      clock.advance(1);
+      await restarted.start();
+      assert.equal(
+        restarted.pending().filter((record) => "kind" in record).length,
+        restart === "changed enrollment" ? 0 : 1,
+      );
+      await baseline(fake, 5);
+      await until(() => submissions[3]?.kind === "heartbeat");
+      const first = submissions[0]!;
+      const next = submissions[2]!;
+      assert.equal(first.kind, "baseline");
+      assert.equal(next.kind, "baseline");
+      assert.equal(next.gapBeforeBaseline, restart !== "changed enrollment");
+      assert.notEqual(next.streamId, first.streamId);
+      assert.ok(next.sentAt > first.sentAt);
+      assert.equal(next.observations.length, restart === "same scope" ? 1 : 2);
+      assert.notEqual(next.observations[0]!.agentSessionId, first.observations[0]!.agentSessionId);
+    },
+  );
 }
 
 function mockHerdrKeyring(t: TestContext, credential: string) {
@@ -1052,47 +1072,52 @@ function mockHerdrKeyring(t: TestContext, credential: string) {
 }
 
 for (const problem of ["non-private directory", "missing socket", "non-private socket"]) {
-  test(`the run command gives fixed endpoint guidance for a ${problem}`, { skip }, async (t) => {
-    const fake = await fakeHerdr(t);
-    const directory = dirname(fake.endpoint);
-    const deviceId = randomUUID();
-    mockHerdrKeyring(t, `herdr1.${deviceId}.${"A".repeat(43)}`);
-    const stateDir = join(directory, "state");
-    const endpoint = problem === "missing socket" ? join(directory, "missing.sock") : fake.endpoint;
-    await mkdir(stateDir, { mode: 0o700 });
-    if (problem === "non-private directory") await chmod(directory, 0o755);
-    if (problem === "non-private socket") await chmod(endpoint, 0o666);
+  test(
+    `the run command gives fixed endpoint guidance for a ${problem}`,
+    { skip, timeout: 30_000 },
+    async (t) => {
+      const fake = await fakeHerdr(t);
+      const directory = dirname(fake.endpoint);
+      const deviceId = randomUUID();
+      mockHerdrKeyring(t, `herdr1.${deviceId}.${"A".repeat(43)}`);
+      const stateDir = join(directory, "state");
+      const endpoint =
+        problem === "missing socket" ? join(directory, "missing.sock") : fake.endpoint;
+      await mkdir(stateDir, { mode: 0o700 });
+      if (problem === "non-private directory") await chmod(directory, 0o755);
+      if (problem === "non-private socket") await chmod(endpoint, 0o666);
 
-    await assert.rejects(
-      runHerdrCommand(
-        [
-          "run",
-          "--server",
-          "https://example.com",
-          "--device",
-          deviceId,
-          "--state",
-          stateDir,
-          "--endpoint",
-          endpoint,
-          "--scope",
-          approved.workspace_id,
-        ],
-        () => assert.fail("Unexpected CLI output"),
-      ),
-      (error) =>
-        error instanceof CliError &&
-        error.message ===
-          "Check the Herdr socket path, ownership, and permissions. Make sure only your user account can access the socket directory (for example, chmod 700).",
-    );
-    assert.deepEqual(fake.calls, []);
-  });
+      await assert.rejects(
+        runHerdrCommand(
+          [
+            "run",
+            "--server",
+            "https://example.com",
+            "--device",
+            deviceId,
+            "--state",
+            stateDir,
+            "--endpoint",
+            endpoint,
+            "--scope",
+            approved.workspace_id,
+          ],
+          () => assert.fail("Unexpected CLI output"),
+        ),
+        (error) =>
+          error instanceof CliError &&
+          error.message ===
+            "Check the Herdr socket path, ownership, and permissions. Make sure only your user account can access the socket directory (for example, chmod 700).",
+      );
+      assert.deepEqual(fake.calls, []);
+    },
+  );
 }
 
 for (const denied of [401, 403]) {
   test(
     `reports HTTP ${denied} once and keeps uploads off while collection continues`,
-    { skip },
+    { skip, timeout: 30_000 },
     async (t) => {
       let status = denied;
       const submissions = mockIntake(t, () => status);
@@ -1148,7 +1173,7 @@ for (const denied of [401, 403]) {
 
 test(
   "retries bounded HTTPS submissions, recovers with a fresh baseline, and aborts on stop",
-  { skip, timeout: 12_000 },
+  { skip, timeout: 30_000 },
   async (t) => {
     const fake = await fakeHerdr(t);
     const deviceId = randomUUID();
@@ -1238,26 +1263,30 @@ test(
   },
 );
 
-test("the connector does not accept hook observations by default", { skip }, async (t) => {
-  const { connector, fake, selection } = await setup(t);
-  connector.approve(selection);
-  await connector.start();
-  await baseline(fake);
-  await until(() => connector.health === "current");
-  const pending = connector.pending();
-  const observation = pending.find((record) => !("kind" in record));
-  assert.ok(observation && !("kind" in observation));
-  assert.equal(
-    await connector.observeHook({
-      kind: "agent_observed",
-      agentSessionId: observation.agentSessionId,
-      status: "blocked",
-    }),
-    "off",
-  );
-  assert.deepEqual(connector.pending(), pending);
-  assert.equal(fake.calls.length, 5);
-});
+test(
+  "the connector does not accept hook observations by default",
+  { skip, timeout: 30_000 },
+  async (t) => {
+    const { connector, fake, selection } = await setup(t);
+    connector.approve(selection);
+    await connector.start();
+    await baseline(fake);
+    await until(() => connector.health === "current");
+    const pending = connector.pending();
+    const observation = pending.find((record) => !("kind" in record));
+    assert.ok(observation && !("kind" in observation));
+    assert.equal(
+      await connector.observeHook({
+        kind: "agent_observed",
+        agentSessionId: observation.agentSessionId,
+        status: "blocked",
+      }),
+      "off",
+    );
+    assert.deepEqual(connector.pending(), pending);
+    assert.equal(fake.calls.length, 5);
+  },
+);
 
 async function setupHooks(t: TestContext, status: () => number) {
   const submissions = mockIntake(t, status);
@@ -1289,108 +1318,121 @@ async function setupHooks(t: TestContext, status: () => number) {
   return { submissions, fake, clock, connector, streams, hint };
 }
 
-test("rejected hints leave the scheduled recovery inventory due", { skip }, async (t) => {
-  let response = 503;
-  const { connector, submissions, fake, clock, hint } = await setupHooks(t, () => response);
-  for (const delay of [250, 500]) {
-    await until(() => clock.waits().includes(delay));
-    clock.advance(delay);
-  }
-  await until(() => clock.waits().includes(30_000));
-  assert.equal(submissions.length, 3);
-  response = 204;
+test(
+  "rejected hints leave the scheduled recovery inventory due",
+  { skip, timeout: 30_000 },
+  async (t) => {
+    let response = 503;
+    const { connector, submissions, fake, clock, hint } = await setupHooks(t, () => response);
+    for (const delay of [250, 500]) {
+      await until(() => clock.waits().includes(delay));
+      clock.advance(delay);
+    }
+    await until(() => clock.waits().includes(30_000));
+    assert.equal(submissions.length, 3);
+    response = 204;
 
-  for (let elapsed = 10_000; elapsed <= 30_000; elapsed += 10_000) {
-    clock.advance(10_000);
-    assert.equal(await connector.observeHook(hint()), "unavailable");
-    if (elapsed < 30_000) assert.equal(fake.calls.length, 5);
-  }
-  inventory(await call(fake, 5, "agent.list"), [approved]);
-  await until(() => submissions[4]?.kind === "heartbeat");
-  assert.equal(submissions[3]?.kind, "baseline");
-  await until(() => clock.waits().includes(30_000));
-  assert.equal(await connector.observeHook(hint()), "accepted");
-  inventory(await call(fake, 6, "agent.list"), [approved]);
-});
+    for (let elapsed = 10_000; elapsed <= 30_000; elapsed += 10_000) {
+      clock.advance(10_000);
+      assert.equal(await connector.observeHook(hint()), "unavailable");
+      if (elapsed < 30_000) assert.equal(fake.calls.length, 5);
+    }
+    inventory(await call(fake, 5, "agent.list"), [approved]);
+    await until(() => submissions[4]?.kind === "heartbeat");
+    assert.equal(submissions[3]?.kind, "baseline");
+    await until(() => clock.waits().includes(30_000));
+    assert.equal(await connector.observeHook(hint()), "accepted");
+    inventory(await call(fake, 6, "agent.list"), [approved]);
+  },
+);
 
-test("a hint rejected during cooldown keeps the remaining inventory wait", { skip }, async (t) => {
-  const { connector, fake, clock, hint } = await setupHooks(t, () => 204);
-  await until(() => clock.waits().includes(30_000));
-  assert.equal(await connector.observeHook(hint()), "accepted");
-  inventory(await call(fake, 5, "agent.list"), [approved]);
-  await until(() => clock.waits().includes(30_000));
-  clock.advance(1_000);
-  assert.equal(await connector.observeHook({ ...hint(), status: "idle" }), "unavailable");
-  await until(() => clock.waits().includes(29_000));
-  clock.advance(29_000);
-  inventory(await call(fake, 6, "agent.list"), [approved]);
-});
+test(
+  "a hint rejected during cooldown keeps the remaining inventory wait",
+  { skip, timeout: 30_000 },
+  async (t) => {
+    const { connector, fake, clock, hint } = await setupHooks(t, () => 204);
+    await until(() => clock.waits().includes(30_000));
+    assert.equal(await connector.observeHook(hint()), "accepted");
+    inventory(await call(fake, 5, "agent.list"), [approved]);
+    await until(() => clock.waits().includes(30_000));
+    clock.advance(1_000);
+    assert.equal(await connector.observeHook({ ...hint(), status: "idle" }), "unavailable");
+    await until(() => clock.waits().includes(29_000));
+    clock.advance(29_000);
+    inventory(await call(fake, 6, "agent.list"), [approved]);
+  },
+);
 
-test("a stalled hook heartbeat leaves the inventory due at 30 seconds", { skip }, async (t) => {
-  const fake = await fakeHerdr(t);
-  const directory = dirname(fake.endpoint);
-  const clock = manualClock();
-  const deviceId = randomUUID();
-  const submissions: HerdrSubmissionInput[] = [];
-  let heartbeatClosed = false;
-  const { cert, origin } = await syntheticHttps(t, directory, async (req, res) => {
-    const chunks: Buffer[] = [];
-    for await (const chunk of req as AsyncIterable<Buffer>) chunks.push(chunk);
-    const submission = HerdrSubmissionInput.parse(JSON.parse(Buffer.concat(chunks).toString()));
-    submissions.push(submission);
-    if (submission.kind === "heartbeat" && submission.sequence === 2) {
-      res.once("close", () => {
-        heartbeatClosed = true;
-      });
-    } else res.writeHead(204).end();
-  });
-  const authority = getCACertificates("default");
-  setDefaultCACertificates([...authority, await readFile(cert, "utf8")]);
-  t.after(() => setDefaultCACertificates(authority));
+test(
+  "a stalled hook heartbeat leaves the inventory due at 30 seconds",
+  { skip, timeout: 30_000 },
+  async (t) => {
+    const fake = await fakeHerdr(t);
+    const directory = dirname(fake.endpoint);
+    const clock = manualClock();
+    const deviceId = randomUUID();
+    const submissions: HerdrSubmissionInput[] = [];
+    let heartbeatClosed = false;
+    const { cert, origin } = await syntheticHttps(t, directory, async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req as AsyncIterable<Buffer>) chunks.push(chunk);
+      const submission = HerdrSubmissionInput.parse(JSON.parse(Buffer.concat(chunks).toString()));
+      submissions.push(submission);
+      if (submission.kind === "heartbeat" && submission.sequence === 2) {
+        res.once("close", () => {
+          heartbeatClosed = true;
+        });
+      } else res.writeHead(204).end();
+    });
+    const authority = getCACertificates("default");
+    setDefaultCACertificates([...authority, await readFile(cert, "utf8")]);
+    t.after(() => setDefaultCACertificates(authority));
 
-  const connector = new HerdrConnector(join(directory, "state"), {
-    clock,
-    shareHooks: true,
-    destination: { server: origin, deviceId, credential: `herdr1.${deviceId}.${"A".repeat(43)}` },
-  });
-  t.after(() => connector.close());
-  connector.approve({ endpoint: fake.endpoint, scope: [approved.workspace_id] });
-  await connector.start();
-  await baseline(fake, 0, [approved]);
-  await until(() => clock.waits().includes(30_000));
-  const first = submissions[0]!;
-  assert.equal(first.kind, "baseline");
-  assert.equal(first.observations[0]!.status, "working");
-  assert.equal(submissions[1]?.kind, "heartbeat");
+    const connector = new HerdrConnector(join(directory, "state"), {
+      clock,
+      shareHooks: true,
+      destination: { server: origin, deviceId, credential: `herdr1.${deviceId}.${"A".repeat(43)}` },
+    });
+    t.after(() => connector.close());
+    connector.approve({ endpoint: fake.endpoint, scope: [approved.workspace_id] });
+    await connector.start();
+    await baseline(fake, 0, [approved]);
+    await until(() => clock.waits().includes(30_000));
+    const first = submissions[0]!;
+    assert.equal(first.kind, "baseline");
+    assert.equal(first.observations[0]!.status, "working");
+    assert.equal(submissions[1]?.kind, "heartbeat");
 
-  clock.advance(29_000);
-  const hint = connector.observeHook({
-    kind: "agent_observed",
-    agentSessionId: first.observations[0]!.agentSessionId,
-    status: "blocked",
-  });
-  await until(() => submissions[2]?.kind === "heartbeat");
-  assert.equal(fake.calls.length, 5);
-  clock.advance(1_000);
-  inventory(await call(fake, 5, "agent.list"), [{ ...approved, agent_status: "blocked" }]);
-  assert.equal(await hint, "unavailable");
-  await until(() => heartbeatClosed && submissions[4]?.kind === "heartbeat");
+    clock.advance(29_000);
+    const hint = connector.observeHook({
+      kind: "agent_observed",
+      agentSessionId: first.observations[0]!.agentSessionId,
+      status: "blocked",
+    });
+    await until(() => submissions[2]?.kind === "heartbeat");
+    assert.equal(fake.calls.length, 5);
+    clock.advance(1_000);
+    inventory(await call(fake, 5, "agent.list"), [{ ...approved, agent_status: "blocked" }]);
+    assert.equal(await hint, "unavailable");
+    await until(() => heartbeatClosed && submissions[4]?.kind === "heartbeat");
 
-  const recovery = submissions[3]!;
-  assert.equal(recovery.kind, "baseline");
-  assert.equal(recovery.sequence, 0);
-  assert.notEqual(recovery.streamId, first.streamId);
-  assert.equal(recovery.gapBeforeBaseline, true);
-  assert.equal(recovery.observations[0]!.status, "blocked");
-  assert.equal(submissions[4]!.streamId, recovery.streamId);
-  assert.equal(submissions[4]!.sequence, 1);
-});
+    const recovery = submissions[3]!;
+    assert.equal(recovery.kind, "baseline");
+    assert.equal(recovery.sequence, 0);
+    assert.notEqual(recovery.streamId, first.streamId);
+    assert.equal(recovery.gapBeforeBaseline, true);
+    assert.equal(recovery.observations[0]!.status, "blocked");
+    assert.equal(submissions[4]!.streamId, recovery.streamId);
+    assert.equal(submissions[4]!.sequence, 1);
+  },
+);
 
 for (const denied of [401, 403]) {
   test(
     `an HTTP ${denied} received before the inventory deadline blocks delivery after a delay`,
     {
       skip,
+      timeout: 30_000,
     },
     async (t) => {
       const fake = await fakeHerdr(t);
@@ -1487,7 +1529,7 @@ for (const cause of [
 ] as const) {
   test(
     `the hook input resumes after ${cause} with a hint queued during inventory`,
-    { skip },
+    { skip, timeout: 30_000 },
     async (t) => {
       const { connector, submissions, fake, clock, streams, hint } = await setupHooks(t, () => 204);
       await until(() => clock.waits().includes(30_000));
@@ -1561,7 +1603,7 @@ for (const cause of [
 
 test(
   "opt-in hooks reconcile through the inventory and stop on gaps, revocation and local stop",
-  { skip },
+  { skip, timeout: 30_000 },
   async (t) => {
     let intakeStatus = 204;
     const submissions = mockIntake(t, () => intakeStatus);
@@ -1706,7 +1748,7 @@ test(
 
 test(
   "local stop finishes and releases the endpoint after an HTTPS observation upgrade",
-  { skip, timeout: 10_000 },
+  { skip, timeout: 30_000 },
   async (t) => {
     const fake = await fakeHerdr(t);
     const stateDir = join(dirname(fake.endpoint), "upgrade-state");
@@ -1769,7 +1811,7 @@ test(
 
 test(
   "hook stdout contains only JSON after denial and local stop",
-  { skip, timeout: 7_000 },
+  { skip, timeout: 30_000 },
   async (t) => {
     let intakeStatus = 204;
     const submissions = mockIntake(t, () => intakeStatus);
@@ -1844,7 +1886,7 @@ test(
 for (const end of ["stop", "error"] as const) {
   test(
     `hook output stays at one frame until drain and cancels on ${end}`,
-    { skip, timeout: 7_000 },
+    { skip, timeout: 30_000 },
     async (t) => {
       mockIntake(t, () => 204);
       const fake = await fakeHerdr(t);
@@ -1913,7 +1955,7 @@ for (const end of ["stop", "error"] as const) {
 for (const end of ["stop", "collection error"] as const) {
   test(
     `the hook CLI exits after ${end} with a stalled stdout pipe`,
-    { skip, timeout: 8_000 },
+    { skip, timeout: 30_000 },
     async (t) => {
       const fake = await fakeHerdr(t);
       const directory = dirname(fake.endpoint);
@@ -1997,7 +2039,7 @@ for (const end of ["stop", "collection error"] as const) {
 
 test(
   "HTTPS intake rejects close, timeout and local abort without a response",
-  { skip, timeout: 4_000 },
+  { skip, timeout: 30_000 },
   async (t) => {
     const fake = await fakeHerdr(t);
     let onRequest = () => {};

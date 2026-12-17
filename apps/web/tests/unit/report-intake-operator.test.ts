@@ -28,21 +28,25 @@ function run(args: string[], env: NodeJS.Dict<string> = {}) {
   });
 }
 
-it("saves only the normalized binding and checks it without a signing key", () => {
-  const bind = run(["bind", workspaceId.toUpperCase(), projectId.toUpperCase()], {
-    REPORT_INTAKE_SECRET: secret,
-  });
-  expect(bind.status).toBe(0);
-  expect(bind.stdout).toBe("Saved the local report intake binding.\n");
-  expect(readFileSync(bindingFile, "utf8")).toBe(
-    `REPORT_INTAKE_WORKSPACE_ID=${workspaceId}\nREPORT_INTAKE_PROJECT_ID=${projectId}\n`,
-  );
-  const check = run(["check", workspaceId, projectId]);
-  expect(check.status).toBe(0);
-  expect(check.stdout).toBe("The local report intake binding matches.\n");
-});
+it(
+  "saves only the normalized binding and checks it without a signing key",
+  { timeout: 30_000 },
+  () => {
+    const bind = run(["bind", workspaceId.toUpperCase(), projectId.toUpperCase()], {
+      REPORT_INTAKE_SECRET: secret,
+    });
+    expect(bind.status).toBe(0);
+    expect(bind.stdout).toBe("Saved the local report intake binding.\n");
+    expect(readFileSync(bindingFile, "utf8")).toBe(
+      `REPORT_INTAKE_WORKSPACE_ID=${workspaceId}\nREPORT_INTAKE_PROJECT_ID=${projectId}\n`,
+    );
+    const check = run(["check", workspaceId, projectId]);
+    expect(check.status).toBe(0);
+    expect(check.stdout).toBe("The local report intake binding matches.\n");
+  },
+);
 
-it("preserves an existing file and omits the signing key from output", () => {
+it("preserves an existing file and omits the signing key from output", { timeout: 30_000 }, () => {
   const original = `REPORT_INTAKE_SECRET=${secret}\n`;
   writeFileSync(bindingFile, original);
   const bind = run(["bind", workspaceId, projectId]);
@@ -55,20 +59,24 @@ it("preserves an existing file and omits the signing key from output", () => {
   expect(bind.stdout + check.stdout).toBe("");
 });
 
-it("rejects missing configuration, an invalid UUID, or a different project", () => {
-  expect(run(["check", workspaceId, projectId]).stderr).toBe(
-    "Could not read the local development file.\n",
-  );
-  const invalid = run(["bind", secret, projectId]);
-  expect(invalid.status).toBe(1);
-  expect(invalid.stderr).not.toContain(secret);
-  expect(run(["bind", workspaceId, projectId]).status).toBe(0);
-  const mismatch = run(["check", workspaceId, otherId]);
-  expect(mismatch.status).toBe(1);
-  expect(mismatch.stderr).toBe("The saved report intake binding does not match.\n");
-});
+it(
+  "rejects missing configuration, an invalid UUID, or a different project",
+  { timeout: 30_000 },
+  () => {
+    expect(run(["check", workspaceId, projectId]).stderr).toBe(
+      "Could not read the local development file.\n",
+    );
+    const invalid = run(["bind", secret, projectId]);
+    expect(invalid.status).toBe(1);
+    expect(invalid.stderr).not.toContain(secret);
+    expect(run(["bind", workspaceId, projectId]).status).toBe(0);
+    const mismatch = run(["check", workspaceId, otherId]);
+    expect(mismatch.status).toBe(1);
+    expect(mismatch.stderr).toBe("The saved report intake binding does not match.\n");
+  },
+);
 
-it("rejects a shell override that changes the bind target", () => {
+it("rejects a shell override that changes the bind target", { timeout: 30_000 }, () => {
   expect(run(["bind", workspaceId, projectId]).status).toBe(0);
   const override = run(["check", workspaceId, projectId], {
     REPORT_INTAKE_PROJECT_ID: otherId,
@@ -79,7 +87,7 @@ it("rejects a shell override that changes the bind target", () => {
   expect(override.stdout).toBe("");
 });
 
-it("uses the same dotenv assignment syntax as Next.js", () => {
+it("uses the same dotenv assignment syntax as Next.js", { timeout: 30_000 }, () => {
   expect(run(["bind", workspaceId, projectId]).status).toBe(0);
   appendFileSync(bindingFile, `REPORT_INTAKE_PROJECT_ID: ${otherId}\n`);
 

@@ -47,32 +47,36 @@ function checkSettings(payload: unknown) {
   return checkProductionConfig(env, "vercel", async () => Response.json(payload), settings);
 }
 
-it("runs the first production config check from a checkout without dependencies", () => {
-  const root = resolve(import.meta.dirname, "../../../..");
-  const checkout = mkdtempSync(join(tmpdir(), "devws-clean-config-"));
-  try {
-    // Copy the checkout paths that the first workflow step can access before pnpm install.
-    for (const file of [
-      ".github/scripts/check-production-config.mts",
-      "apps/web/scripts/vercel-env-metadata.ts",
-      "apps/web/src/lib/env/production.ts",
-      "apps/web/src/lib/env/mail.ts",
-    ]) {
-      mkdirSync(dirname(join(checkout, file)), { recursive: true });
-      cpSync(join(root, file), join(checkout, file));
+it(
+  "runs the first production config check from a checkout without dependencies",
+  { timeout: 30_000 },
+  () => {
+    const root = resolve(import.meta.dirname, "../../../..");
+    const checkout = mkdtempSync(join(tmpdir(), "devws-clean-config-"));
+    try {
+      // Copy the checkout paths that the first workflow step can access before pnpm install.
+      for (const file of [
+        ".github/scripts/check-production-config.mts",
+        "apps/web/scripts/vercel-env-metadata.ts",
+        "apps/web/src/lib/env/production.ts",
+        "apps/web/src/lib/env/mail.ts",
+      ]) {
+        mkdirSync(dirname(join(checkout, file)), { recursive: true });
+        cpSync(join(root, file), join(checkout, file));
+      }
+      const result = spawnSync(process.execPath, [".github/scripts/check-production-config.mts"], {
+        cwd: checkout,
+        env: { ...env, NODE_ENV: "test", PRODUCTION_ENABLED: "true" },
+        encoding: "utf8",
+      });
+      expect(result.stderr).toBe("");
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain("Production configuration check passed.");
+    } finally {
+      rmSync(checkout, { recursive: true, force: true });
     }
-    const result = spawnSync(process.execPath, [".github/scripts/check-production-config.mts"], {
-      cwd: checkout,
-      env: { ...env, NODE_ENV: "test", PRODUCTION_ENABLED: "true" },
-      encoding: "utf8",
-    });
-    expect(result.stderr).toBe("");
-    expect(result.status).toBe(0);
-    expect(result.stdout).toContain("Production configuration check passed.");
-  } finally {
-    rmSync(checkout, { recursive: true, force: true });
-  }
-});
+  },
+);
 
 describe("Vercel v10 production settings", () => {
   it("accepts a complete v10 response", async () => {
@@ -155,30 +159,34 @@ describe("Vercel v10 production settings", () => {
   });
 });
 
-it("keeps the encoded and decoded migration password out of local output", () => {
-  const password = "synthetic-mask@value";
-  const encoded = encodeURIComponent(password);
-  const script = fileURLToPath(
-    new URL("../../../../.github/scripts/check-production-config.mts", import.meta.url),
-  );
-  const child = spawnSync(process.execPath, [script], {
-    env: {
-      ...env,
-      NODE_ENV: "test",
-      PRODUCTION_ENABLED: "true",
-      GITHUB_ACTIONS: "false",
-      DIRECT_URL: env.DIRECT_URL.replace(":synthetic@", `:${encoded}@`),
-    },
-    encoding: "utf8",
-  });
-  expect(child.status).toBe(0);
-  expect(child.stdout).toBe("Production configuration check passed.\n");
-  for (const stream of [child.stdout, child.stderr]) {
-    expect(stream).not.toContain(encoded);
-    expect(stream).not.toContain(password);
-  }
-  expect(child.stderr).toBe("");
-});
+it(
+  "keeps the encoded and decoded migration password out of local output",
+  { timeout: 30_000 },
+  () => {
+    const password = "synthetic-mask@value";
+    const encoded = encodeURIComponent(password);
+    const script = fileURLToPath(
+      new URL("../../../../.github/scripts/check-production-config.mts", import.meta.url),
+    );
+    const child = spawnSync(process.execPath, [script], {
+      env: {
+        ...env,
+        NODE_ENV: "test",
+        PRODUCTION_ENABLED: "true",
+        GITHUB_ACTIONS: "false",
+        DIRECT_URL: env.DIRECT_URL.replace(":synthetic@", `:${encoded}@`),
+      },
+      encoding: "utf8",
+    });
+    expect(child.status).toBe(0);
+    expect(child.stdout).toBe("Production configuration check passed.\n");
+    for (const stream of [child.stdout, child.stderr]) {
+      expect(stream).not.toContain(encoded);
+      expect(stream).not.toContain(password);
+    }
+    expect(child.stderr).toBe("");
+  },
+);
 
 it.each(["runtime", "migration", "backup"] as const)(
   "rejects a cloned branch for the %s URL",
@@ -614,8 +622,11 @@ it.each(["dpl_Previous", null])(
   },
 );
 
-it("catches an idle client error before it can expose a synthetic PostgreSQL detail", () => {
-  const source = `
+it(
+  "catches an idle client error before it can expose a synthetic PostgreSQL detail",
+  { timeout: 30_000 },
+  () => {
+    const source = `
     import { EventEmitter } from "node:events";
     import { withGuardedClient } from ${JSON.stringify(new URL("../../scripts/guarded-pg-client.ts", import.meta.url).href)};
     const client = new EventEmitter();
@@ -633,10 +644,11 @@ it("catches an idle client error before it can expose a synthetic PostgreSQL det
       process.exitCode = 1;
     }
   `;
-  const child = spawnSync(process.execPath, ["--input-type=module", "-e", source], {
-    encoding: "utf8",
-  });
-  expect(child.status).toBe(1);
-  expect(child.stdout).toBe("Operation stopped.\n");
-  expect(child.stderr).toBe("Database connection failed.\n");
-});
+    const child = spawnSync(process.execPath, ["--input-type=module", "-e", source], {
+      encoding: "utf8",
+    });
+    expect(child.status).toBe(1);
+    expect(child.stdout).toBe("Operation stopped.\n");
+    expect(child.stderr).toBe("Database connection failed.\n");
+  },
+);

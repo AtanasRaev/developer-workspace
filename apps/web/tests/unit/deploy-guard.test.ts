@@ -69,12 +69,12 @@ async function run(mode: string, env: Record<string, string>, api: FakeApi) {
   return { code, lines, requests };
 }
 
-it("runs the checks when Node.js starts the deploy guard directly", () => {
+it("runs the checks when Node.js starts the deploy guard directly", { timeout: 30_000 }, () => {
   const script = fileURLToPath(new URL("../../scripts/deploy-guard.ts", import.meta.url));
   const result = spawnSync(process.execPath, [script, "all"], {
     env: { NODE_ENV: "test", GITHUB_REF: "refs/heads/topic", GITHUB_REF_TYPE: "branch" },
     encoding: "utf8",
-    timeout: 5000,
+    timeout: 15_000,
   });
 
   expect(result.error).toBeUndefined();

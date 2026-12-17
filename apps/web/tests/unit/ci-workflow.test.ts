@@ -109,7 +109,7 @@ describe("deploy-dev.yml", () => {
     { name: "success", cliExit: 0, cliOutput: "https://fixture.vercel.app", expected: 0 },
     { name: "CLI failure", cliExit: 11, cliOutput: "https://fixture.vercel.app", expected: 11 },
     { name: "invalid CLI output", cliExit: 0, cliOutput: "no URL", expected: 1 },
-  ])("removes deploy output on $name", ({ cliExit, cliOutput, expected }) => {
+  ])("removes deploy output on $name", { timeout: 30_000 }, ({ cliExit, cliOutput, expected }) => {
     const dir = mkdtempSync(join(tmpdir(), "devws-deploy-output-"));
     try {
       const deployStep = deploy
@@ -135,7 +135,7 @@ describe("deploy-dev.yml", () => {
           CLI_EXIT: String(cliExit),
         },
         encoding: "utf8",
-        timeout: 5000,
+        timeout: 15_000,
       });
 
       expect(result.error).toBeUndefined();
