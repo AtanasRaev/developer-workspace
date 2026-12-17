@@ -1,18 +1,26 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
+
+const subscribeToHydration = () => () => {};
+const clientIsHydrated = () => true;
+const serverIsHydrated = () => false;
 
 export function SkipToMain() {
+  const pathname = usePathname();
+  const hydrated = useSyncExternalStore(subscribeToHydration, clientIsHydrated, serverIsHydrated);
+  const readsMailToken = pathname === "/verify-email" || pathname === "/reset-password";
+
   return (
     <a
-      href="#main-content"
+      href={readsMailToken && !hydrated ? undefined : "#main-content"}
       className="sr-only z-50 rounded-md bg-background px-4 py-2 text-foreground underline focus-visible:not-sr-only focus-visible:fixed focus-visible:top-3 focus-visible:left-3 print:hidden"
       onClick={(event) => {
+        // Keep the current fragment, which can contain a mail token.
+        event.preventDefault();
         const main = document.getElementById("main-content");
         if (!main) return;
-        // The verification and reset pages read their token from the URL fragment.
-        event.preventDefault();
         main.scrollIntoView({ block: "start" });
         main.focus({ preventScroll: true });
       }}

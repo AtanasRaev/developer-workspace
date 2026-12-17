@@ -1,16 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { Locator, Page, TestInfo } from "@playwright/test";
-import { herdrBaseline } from "../fixtures/herdr-monitoring";
+import { herdrBaseline, herdrSignal } from "../fixtures/herdr-monitoring";
 import { BASE_URL, E2E_GITHUB_BINDING, E2E_PASSWORD, E2E_USERS } from "./support/env";
-import {
-  capturedMail,
-  expect,
-  signIn,
-  signUp,
-  submitRegistration,
-  test,
-  verifyEmail,
-} from "./support/fixtures";
+import { capturedMail, expect, signIn, signUp, submitRegistration, test } from "./support/fixtures";
 import {
   bindE2eGitHubPullRequestWorkspace,
   deleteE2eUsers,
@@ -24,6 +16,7 @@ const testUser = E2E_USERS.accessibility;
 const authUser = E2E_USERS.accessibilityAuth;
 const workStart = "2024-12-30T09:00:00Z";
 const workEnd = "2024-12-30T10:00:00Z";
+const colorSchemes = ["light", "dark"] as const;
 
 async function expectFocusIndicator(control: Locator, timeout?: number) {
   await expect(control).toBeFocused({ timeout });
@@ -31,16 +24,60 @@ async function expectFocusIndicator(control: Locator, timeout?: number) {
   await expect(control).toHaveCSS("outline-width", "2px");
 }
 
-async function expectTabOrder(page: Page, controls: Locator[]) {
-  const [first, ...following] = controls;
-  await expect(async () => {
-    await first!.focus();
-    await expectFocusIndicator(first!, 200);
-  }).toPass({ timeout: 5_000 });
-  for (const control of following) {
+async function expectTabOrder(
+  page: Page,
+  controls: [Locator, ...Locator[]],
+  preceding: Locator,
+  timeout?: number,
+) {
+  await preceding.focus();
+  await expect(preceding).toBeFocused();
+  for (const control of controls) {
     await page.keyboard.press("Tab");
-    await expectFocusIndicator(control);
+    await expectFocusIndicator(control, timeout);
   }
+}
+
+test("the keyboard check detects a first field outside the tab order", async ({ page }) => {
+  await page.goto("/sign-in");
+  const home = page.getByRole("main").getByRole("link", { name: "Developer Workspace" });
+  const email = page.getByLabel("Email", { exact: true });
+  const password = page.getByLabel("Password", { exact: true });
+  await email.evaluate((element) => element.setAttribute("tabindex", "-1"));
+
+  await expect(expectTabOrder(page, [email, password], home, 250)).rejects.toThrow("toBeFocused");
+  await expect(password).toBeFocused();
+});
+
+async function openMailWithDelayedScripts(page: Page, url: string) {
+  // Start a new document so any earlier mail visit cannot reuse loaded scripts.
+  await page.goto("about:blank");
+  const scripts = "**/_next/static/**/*.js";
+  let releaseScripts!: () => void;
+  const scriptsReady = new Promise<void>((resolve) => {
+    releaseScripts = resolve;
+  });
+  await page.route(scripts, async (route) => {
+    await scriptsReady;
+    await route.continue();
+  });
+  try {
+    await Promise.all([page.waitForRequest(scripts), page.goto(url, { waitUntil: "commit" })]);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(page.getByRole("main").locator("form")).toHaveCount(0);
+    await page.keyboard.press("Tab");
+    const skip = page.getByRole("link", { name: "Skip to main content" });
+    if (await skip.evaluateAll((links) => links.some((link) => link === document.activeElement))) {
+      await page.keyboard.press("Enter");
+    }
+    expect(new URL(page.url()).hash === new URL(url).hash, "Mail token fragment is preserved").toBe(
+      true,
+    );
+  } finally {
+    releaseScripts();
+    await page.unrouteAll({ behavior: "wait" });
+  }
+  await expect(page.getByRole("main").locator("form")).toBeVisible();
 }
 
 async function visit(page: Page, path: string, heading: string | RegExp, info: TestInfo) {
@@ -81,7 +118,7 @@ async function visit(page: Page, path: string, heading: string | RegExp, info: T
 }
 
 async function scan(page: Page, label: string) {
-  await test.step(label, async () => {
+  return test.step(label, async () => {
     const violations = await scanAccessibility(page);
     expect
       .soft(
@@ -92,6 +129,9 @@ async function scan(page: Page, label: string) {
         label,
       )
       .toEqual([]);
+    return page.evaluate(() =>
+      matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
+    );
   });
 }
 
@@ -115,8 +155,12 @@ test("authentication states have accessible controls and keyboard order", async 
   async function check(path: string, heading: string, fields: string[]) {
     await visit(page, path, heading, info);
     const controls = fields.map((name) => page.getByLabel(name, { exact: true }));
+    const [first, ...following] = controls;
     const submit = page.locator("form button[type=submit]");
-    if (controls.length > 0) await expectTabOrder(page, [...controls, submit]);
+    if (first) {
+      const home = page.getByRole("main").getByRole("link", { name: "Developer Workspace" });
+      await expectTabOrder(page, [first, ...following, submit], home);
+    }
     await scan(page, heading + " blank");
     for (const [index, name] of fields.entries()) {
       await controls[index]!.fill(
@@ -126,7 +170,7 @@ test("authentication states have accessible controls and keyboard order", async 
     await scan(page, heading + " filled");
   }
 
-  for (const colorScheme of ["light", "dark"] as const) {
+  for (const colorScheme of colorSchemes) {
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
     await check("/sign-in", "Sign in", ["Email", "Password"]);
     await check("/sign-up", "Create account", ["Name", "Email"]);
@@ -141,11 +185,15 @@ test("authentication states have accessible controls and keyboard order", async 
   await submitRegistration(page, authUser);
   await expect(page).toHaveURL("/check-your-email");
   const verification = await capturedMail("verify", authUser.email);
-  for (const colorScheme of ["light", "dark"] as const) {
+  for (const colorScheme of colorSchemes) {
     await page.emulateMedia({ colorScheme });
     await check(verification, "Set password", ["Name", "New password"]);
   }
-  await verifyEmail(page, authUser);
+  await openMailWithDelayedScripts(page, verification);
+  await page.getByLabel("Name", { exact: true }).fill(authUser.name);
+  await page.getByLabel("New password").fill(E2E_PASSWORD);
+  await page.getByRole("button", { name: "Set password" }).click();
+  await expect(page.getByRole("heading", { name: "Email verified" })).toBeVisible();
   await scan(page, "Email verified");
 
   await page.goto("/forgot-password");
@@ -154,13 +202,17 @@ test("authentication states have accessible controls and keyboard order", async 
   await expect(page.getByRole("status")).toContainText(/reset link/i);
   await scan(page, "Reset link requested");
   const reset = await capturedMail("reset", authUser.email);
-  for (const colorScheme of ["light", "dark"] as const) {
+  for (const colorScheme of colorSchemes) {
     await page.emulateMedia({ colorScheme });
     await check(reset, "Reset password", ["New password"]);
   }
-  await page.getByRole("link", { name: "Sign in", exact: true }).click();
+  await openMailWithDelayedScripts(page, reset);
+  const newPassword = `${E2E_PASSWORD}-reset`;
+  await page.getByLabel("New password").fill(newPassword);
+  await page.getByRole("button", { name: "Reset password" }).click();
+  await expect(page).toHaveURL("/sign-in?reset=success");
   await expect(page.getByRole("main")).toBeFocused();
-  await signIn(page, authUser.email);
+  await signIn(page, authUser.email, newPassword);
   await expect(page).toHaveURL("/app");
 });
 
@@ -176,13 +228,31 @@ test("primary signed-in routes pass in empty and populated workspaces", async ({
   const api = workspace.replace("/app/", "/api/v1/");
   const projects = `${workspace}/projects`;
   const projectApi = `${api}/projects`;
+  const monitor = `${workspace}/herdr-monitoring`;
   const projectName = "Accessibility project";
   let projectId: string;
   let taskId: string;
   let entryId: string;
   let invoiceId: string;
 
-  async function checkRoutes(populated: boolean) {
+  const requiredScans = new Set<string>();
+
+  async function scanEmptyState(
+    path: string,
+    heading: string | RegExp,
+    state: string,
+    assertState: () => Promise<void>,
+  ) {
+    for (const colorScheme of colorSchemes) {
+      await page.emulateMedia({ colorScheme });
+      await visit(page, path, heading, info);
+      await assertState();
+      const scheme = await scan(page, `${state} ${colorScheme}`);
+      requiredScans.add(`${state} ${scheme}`);
+    }
+  }
+
+  async function checkRoutes(populated: boolean, sendHeartbeat?: () => Promise<void>) {
     const project = `${projects}/${projectId}`;
     const routes: [string, string | RegExp, (string | RegExp)?][] = [
       ["/app", /Accessibility Tester/],
@@ -207,11 +277,7 @@ test("primary signed-in routes pass in empty and populated workspaces", async ({
         "Development cost report",
       ],
       [`${workspace}/herdr-devices`, "Herdr devices"],
-      [
-        `${workspace}/herdr-monitoring`,
-        "Herdr monitoring",
-        populated ? /Last observed/ : undefined,
-      ],
+      [monitor, "Herdr monitoring", populated ? /Last observed/ : undefined],
       ["/getting-started", "Get started"],
     ];
     if (populated) {
@@ -230,19 +296,38 @@ test("primary signed-in routes pass in empty and populated workspaces", async ({
       for (const [path, heading, evidence] of routes) {
         const label = `${heading} ${populated ? "populated" : "empty"} ${colorScheme}`;
         await test.step(label, async () => {
+          if (populated && path === monitor) await sendHeartbeat?.();
           await visit(page, path, heading, info);
           if (evidence) {
             await expect(page.getByRole("main").getByText(evidence, { exact: true })).toBeVisible();
           }
-          await scan(page, label);
+          if (populated && path === monitor) {
+            await expect(
+              page.getByRole("combobox", { name: "Agent session", exact: true }),
+            ).toBeVisible();
+            await expect(page.getByRole("combobox", { name: "Target", exact: true })).toBeVisible();
+            await expect(page.getByRole("button", { name: "Link agent session" })).toBeVisible();
+          }
+          const scheme = await scan(page, label);
+          if (populated && path === monitor) requiredScans.add(`Agent link form ${scheme}`);
         });
       }
     }
   }
 
   try {
-    await visit(page, projects, "Projects", info);
-    await scan(page, "No projects");
+    await scanEmptyState("/app", /Accessibility Tester/, "Initial checklist", async () => {
+      const steps = page.getByRole("list", { name: "Get started steps" });
+      await expect(steps.getByRole("link", { name: "Enter a project name" })).toBeVisible();
+      await expect(steps.getByRole("link", { name: "Create a project first" })).toHaveCount(4);
+    });
+    await scanEmptyState(projects, "Projects", "Empty project list", async () => {
+      await expect(
+        page.getByText("No active projects. Create a project to add tasks and track time.", {
+          exact: true,
+        }),
+      ).toBeVisible();
+    });
     ({ id: projectId } = await create(page, projectApi, {
       name: projectName,
       creationKey: randomUUID(),
@@ -304,11 +389,15 @@ test("primary signed-in routes pass in empty and populated workspaces", async ({
     const device = await create<{ credential: string }>(page, `${api}/herdr-devices`, {
       enroll: true,
     });
-    const intake = await request.post("/api/v1/herdr/intake", {
-      headers: { authorization: `Bearer ${device.credential}` },
-      data: herdrBaseline([randomUUID()]),
-    });
-    expect(intake.status()).toBe(204);
+    const baseline = herdrBaseline([randomUUID()]);
+    async function sendHerdr(data: typeof baseline | ReturnType<typeof herdrSignal>) {
+      const intake = await request.post("/api/v1/herdr/intake", {
+        headers: { authorization: `Bearer ${device.credential}` },
+        data,
+      });
+      expect(intake.status()).toBe(204);
+    }
+    await sendHerdr(baseline);
 
     await page.goto("/app/invitations");
     await page.getByRole("button", { name: "Send verification code" }).press("Enter");
@@ -319,7 +408,18 @@ test("primary signed-in routes pass in empty and populated workspaces", async ({
     await expect(
       page.getByText("No pending invitations for your verified email address."),
     ).toBeVisible();
-
+    await scanEmptyState(
+      "/app/invitations",
+      "Team invitations",
+      "Verified empty inbox",
+      async () => {
+        await expect(
+          page.getByText("No pending invitations for your verified email address.", {
+            exact: true,
+          }),
+        ).toBeVisible();
+      },
+    );
     const owner = await browser.newContext({ baseURL: BASE_URL });
     try {
       const ownerPage = await owner.newPage();
@@ -338,7 +438,13 @@ test("primary signed-in routes pass in empty and populated workspaces", async ({
     await page.goto(`${project}/time-entries`);
     await page.getByRole("button", { name: "Start timer" }).click();
     await expect(page.getByRole("status").filter({ hasText: "Timer running." })).toBeVisible();
-    await checkRoutes(true);
+    let sequence = 0;
+    await checkRoutes(true, () => sendHerdr(herdrSignal(baseline, ++sequence)));
+    expect([...requiredScans].sort()).toEqual(
+      ["Initial checklist", "Empty project list", "Verified empty inbox", "Agent link form"]
+        .flatMap((state) => colorSchemes.map((colorScheme) => `${state} ${colorScheme}`))
+        .sort(),
+    );
     await page.goto(project);
     const repositoryUrl = await repository
       .getByRole("link", { name: "Synthetic/Repo" })
@@ -364,38 +470,62 @@ test("primary signed-in routes pass in empty and populated workspaces", async ({
     await page.getByRole("button", { name: "Load pull requests", exact: true }).press("Enter");
     await expect(page.getByRole("link", { name: "#1 Synthetic pull request" })).toBeVisible();
     await scan(page, "GitHub pull requests loaded");
-    await expectTabOrder(page, [
-      page.getByLabel("Project name", { exact: true }),
-      page.getByRole("button", { name: "Save name", exact: true }),
-    ]);
+    await expectTabOrder(
+      page,
+      [
+        page.getByLabel("Project name", { exact: true }),
+        page.getByRole("button", { name: "Save name", exact: true }),
+      ],
+      page.getByRole("button", { name: "Create task read token" }),
+    );
     await page.goto(`${project}/tasks`);
-    await expectTabOrder(page, [
-      ...["Title", "Description", "Type", "Priority", "Status"].map((name) =>
-        page.getByLabel(name, { exact: true }),
-      ),
-      page.getByRole("button", { name: "Create task" }),
-    ]);
+    await expectTabOrder(
+      page,
+      [
+        page.getByLabel("Title", { exact: true }),
+        ...["Description", "Type", "Priority", "Status"].map((name) =>
+          page.getByLabel(name, { exact: true }),
+        ),
+        page.getByRole("button", { name: "Create task" }),
+      ],
+      page.getByRole("link", { name: "Back to project", exact: true }),
+    );
     await page.goto(`${project}/time-entries`);
     const newEntry = page.getByRole("region", { name: "New time entry" });
-    await expectTabOrder(page, [
-      ...["Start", "End", "Billable"].map((name) => newEntry.getByLabel(name, { exact: true })),
-      newEntry.getByRole("button", { name: "Create time entry" }),
-    ]);
+    await expectTabOrder(
+      page,
+      [
+        newEntry.getByLabel("Start", { exact: true }),
+        newEntry.getByLabel("End", { exact: true }),
+        newEntry.getByLabel("Billable", { exact: true }),
+        newEntry.getByRole("button", { name: "Create time entry" }),
+      ],
+      page.getByRole("button", { name: "Stop timer" }),
+    );
     await page.goto(`${workspace}/clients`);
-    await expectTabOrder(page, [
-      page.getByLabel("New client name", { exact: true }),
-      page.getByRole("button", { name: "Create client" }),
-    ]);
+    await expectTabOrder(
+      page,
+      [
+        page.getByLabel("New client name", { exact: true }),
+        page.getByRole("button", { name: "Create client" }),
+      ],
+      page.getByRole("link", { name: "Back to projects" }),
+    );
     await page.goto(projects);
-    await expectTabOrder(page, [
-      page.getByLabel("Project name", { exact: true }),
-      page.getByRole("button", { name: "Create project" }),
-    ]);
+    await expectTabOrder(
+      page,
+      [
+        page.getByLabel("Project name", { exact: true }),
+        page.getByRole("button", { name: "Create project" }),
+      ],
+      page.getByRole("link", { name: "Clients", exact: true }),
+    );
     await page.goto(`${project}/invoices/new`);
-    await expectTabOrder(page, [
-      page.getByRole("checkbox"),
-      page.getByRole("button", { name: "Create draft" }),
-    ]);
+    await expectTabOrder(
+      page,
+      [page.getByRole("checkbox"), page.getByRole("button", { name: "Create draft" })],
+      page.getByRole("link", { name: "Back to invoices" }),
+    );
     await page.goto(`${project}/invoices/${invoiceId}`);
     const discard = page.getByRole("button", { name: "Discard draft" });
     await discard.press("Enter");

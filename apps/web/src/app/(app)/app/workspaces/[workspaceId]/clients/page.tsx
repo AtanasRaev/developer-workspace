@@ -2,7 +2,6 @@ import { ListClientsQuery } from "@devws/contracts";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { labelClients } from "@/components/app/clients/client-labels";
 import { ClientNameForm } from "@/components/app/clients/client-name-form";
 import { requirePageSession } from "@/lib/page-session";
 import { listClientPage } from "@/modules/clients";
@@ -51,9 +50,8 @@ export default async function ClientsPage({
           aria-label="Client directory"
           className="divide-y divide-border rounded-lg border border-border"
         >
-          {labelClients(clients).map(({ label, ...client }) => (
+          {clients.map((client) => (
             <li className="p-4" key={`${client.id}/${client.name}`}>
-              {label !== client.name ? <p className="mb-3 wrap-anywhere">{label}</p> : null}
               <ClientNameForm pagePath={pagePath} workspaceId={workspaceId} client={client} />
             </li>
           ))}

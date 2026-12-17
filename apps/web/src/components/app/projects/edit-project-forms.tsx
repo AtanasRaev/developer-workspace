@@ -13,7 +13,7 @@ import { type FormEvent, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { labelClients, NO_CLIENT_LABEL } from "../clients/client-labels";
+import { clientLabel, NO_CLIENT_LABEL } from "../clients/client-labels";
 import { MutationFeedback, SAVE_NO_SCRIPT, useResourceMutation } from "../resource-mutation";
 
 type Edit = "name" | "client" | "rate" | "budget" | "archive";
@@ -193,9 +193,9 @@ export function EditProjectForms({
             className="h-9 w-full min-w-0 rounded-lg border border-input bg-background px-3 text-base outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring disabled:opacity-50 md:text-sm"
           >
             <option value="">{NO_CLIENT_LABEL}</option>
-            {labelClients(clients).map(({ id, label }) => (
-              <option key={id} value={id}>
-                {label}
+            {clients.map((client) => (
+              <option key={client.id} value={client.id}>
+                {clientLabel(client)}
               </option>
             ))}
           </select>

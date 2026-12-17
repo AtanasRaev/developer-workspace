@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { MutationFeedback, useApiMutation } from "../resource-mutation";
+import { clientLabel } from "./client-labels";
 
 export function ClientNameForm({
   pagePath,
@@ -18,6 +19,7 @@ export function ClientNameForm({
   client?: ClientItem;
 }) {
   const fieldId = useId();
+  const descriptionId = `${fieldId}-description`;
   const { issue, setIssue, pending, refresh, submit } = useApiMutation((data) => {
     if (typeof data !== "object" || data === null || !("id" in data)) {
       throw new Error("Missing response ID.");
@@ -68,6 +70,11 @@ export function ClientNameForm({
         reloadOnUnknown={!client}
       />
       <div className="grid gap-2">
+        {client ? (
+          <p id={descriptionId} className="wrap-anywhere">
+            {clientLabel(client)}
+          </p>
+        ) : null}
         <Label htmlFor={fieldId}>{client ? "Client name" : "New client name"}</Label>
         <Input
           id={fieldId}
@@ -76,6 +83,7 @@ export function ClientNameForm({
           maxLength={ClientName.maxLength ?? undefined}
           required
           disabled={disabled}
+          aria-describedby={client ? descriptionId : undefined}
           aria-invalid={issue?.kind === "invalid" || undefined}
         />
       </div>

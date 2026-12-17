@@ -43,13 +43,20 @@ Run these commands in the repository root.
    pnpm test:integration
    ```
 
-4. Install the Chromium browser for Playwright. Do this one time, and again after each Playwright update:
+4. Make a production build. Check the JavaScript budget:
+
+   ```sh
+   pnpm build
+   pnpm --filter @devws/web exec node scripts/check-js-budget.ts
+   ```
+
+5. Install the Chromium browser for Playwright. Do this one time, and again after each Playwright update:
 
    ```sh
    pnpm --filter @devws/web exec playwright install chromium
    ```
 
-5. Run the E2E tests. Wait until the integration tests are complete first:
+6. Run the E2E tests. Wait until the integration tests are complete first:
 
    ```sh
    pnpm test:e2e
@@ -286,7 +293,7 @@ The CI job `Verify` (`.github/workflows/ci.yml`) runs all tests for each push an
 
 - The database is a PostgreSQL 17 service container (`public.ecr.aws/docker/library/postgres:17.11-alpine` with a digest). It is new and empty for each run.
 - `TEST_DATABASE_URL` is `postgresql://devws_test_owner:ci-only-password-not-a-secret@localhost:5432/devws_test`. The user name, the password and the database exist only in the container. The test database guard accepts the URL (host, user, name with `_test`). `DATABASE_URL` and `DIRECT_URL` are not set in CI.
-- Order: `pnpm --filter @devws/web db:test:deploy` (migrations on the empty database), `pnpm test`, `pnpm test:integration`, the build without secrets, the Chromium install, `pnpm test:e2e`. The integration tests and the E2E tests run one after the other in the same job.
+- Run the migrations, the unit tests, and the integration tests in that order. Make a build without secrets. Check the JavaScript budget. Install Chromium. Run the E2E tests.
 - `CI=true` turns on `forbidOnly` in `playwright.config.ts`. A `test.only` then fails the run.
 - After a failure, the artifact `playwright-results` contains the screenshots and traces (synthetic users only) for 7 days.
 
@@ -304,6 +311,7 @@ pnpm --filter @devws/web db:test:deploy
 pnpm test
 pnpm test:integration
 env -i PATH="$PATH" HOME="$HOME" CI=true NEXT_TELEMETRY_DISABLED=1 pnpm build
+pnpm --filter @devws/web exec node scripts/check-js-budget.ts
 pnpm test:e2e
 ```
 
@@ -333,7 +341,21 @@ After a production build, check the JavaScript budget.
 pnpm --filter @devws/web exec node scripts/check-js-budget.ts
 ```
 
-The check reads the build manifests. It counts uncompressed JavaScript bytes for each page. The total counts each file once across the pages. The check includes the framework polyfill. The baseline in `apps/web/scripts/js-budget.json` has an 8 KiB margin for each route and for the total. Review measurements before you change the budget.
+The check reads the build manifests. It counts uncompressed JavaScript bytes for each page. The total counts each file once across the pages. The check includes the framework polyfill. The baseline in `apps/web/scripts/js-budget.json` has an 8 KiB margin for each route and for the total.
+
+To update the baseline for an intentional change to the JavaScript size:
+
+1. Make a production build.
+2. Measure the build:
+
+   ```sh
+   pnpm --filter @devws/web exec node scripts/check-js-budget.ts --measure
+   ```
+
+3. Compare the measured route sizes and the measured total with the baseline. Review the differences.
+4. Update the affected route values in `apps/web/scripts/js-budget.json`. Add new routes. Remove deleted routes.
+5. Set `total` to the measured unique total. Keep `marginBytes` at 8192 (8 KiB).
+6. Run the check again without `--measure`.
 
 To check the list-query plans, set `TEST_DATABASE_URL` to a migrated, disposable loopback database. Wait until the integration and browser tests finish. The script makes 80,000 synthetic rows for each list in temporary tables. It prints the plans and rolls back the transaction.
 
