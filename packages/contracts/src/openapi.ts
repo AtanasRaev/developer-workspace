@@ -4,6 +4,7 @@ import {
   AdminUserParams,
   CreatePlanGrantInput,
   ListAdminUsersQuery,
+  ListPlanGrantsQuery,
   PlanGrantItem,
   PlanGrantParams,
 } from "./plans";
@@ -863,7 +864,11 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           operationId: "listPlanGrants",
           summary: "Read a user and a page of grant history. Requires a platform admin session.",
           security: SESSION_SECURITY,
-          parameters: [adminUserIdParameter, ...listParameters],
+          parameters: [
+            adminUserIdParameter,
+            limitParameter,
+            { ...cursorParameter, schema: parameterSchema(ListPlanGrantsQuery.shape.cursor) },
+          ],
           responses: {
             "200": successResponse("The user and a page of grants.", "AdminUserGrantsEnvelope"),
             ...ADMIN_ERRORS,

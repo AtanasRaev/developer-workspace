@@ -3,20 +3,21 @@ import {
   type AdminUserItem,
   type CreatePlanGrantInput,
   DEFAULT_PAGE_LIMIT,
+  Plan,
   type ListAdminUsersQuery,
   type ListPlanGrantsQuery,
   type PlanGrantItem,
 } from "@devws/contracts";
-import type { PlanGrant, Prisma, User } from "@/generated/prisma/client";
+import { z } from "zod";
+import { type PlanGrant, Prisma, type User } from "@/generated/prisma/client";
 import { decodeCursor, encodeCursor } from "@/lib/api/cursor";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
 import {
-  activeGrantAt,
-  currentGrantOrder,
+  currentGrantForUser,
   effectivePlanOf,
-  resolveEffectivePlan,
   findActiveGrant,
+  resolveCurrentPlan,
 } from "./resolver";
 
 type UserFields = Pick<User, "id" | "name" | "email" | "createdAt" | "platformRole">;
@@ -39,62 +40,99 @@ function grantItem(grant: PlanGrant): PlanGrantItem {
   };
 }
 
-function pagination(rows: { id: string }[], limit: number) {
-  return { nextCursor: rows.length > limit ? encodeCursor(rows[limit - 1]!.id) : null };
+const historyCursor = z.tuple([z.iso.datetime({ precision: 3 }), z.uuid()]);
+
+function encodeHistoryCursor({ startsAt, id }: Pick<PlanGrant, "startsAt" | "id">) {
+  return encodeCursor(`${startsAt.toISOString()}|${id}`);
 }
 
-export async function listAdminUsers(query: ListAdminUsersQuery, now = new Date(), db = getDb()) {
+function decodeHistoryCursor(cursor: string) {
+  const decoded = Buffer.from(cursor, "base64url").toString("utf8");
+  const parsed = historyCursor.safeParse(decoded.split("|"));
+  if (parsed.success) {
+    const [timestamp, id] = parsed.data;
+    const startsAt = new Date(timestamp);
+    if (
+      Number.isFinite(+startsAt) &&
+      id === id.toLowerCase() &&
+      encodeHistoryCursor({ startsAt, id }) === cursor
+    ) {
+      return { startsAt, id };
+    }
+  }
+  throw new ApiError("VALIDATION_ERROR", {
+    details: [{ path: ["cursor"], code: "invalid_cursor" }],
+  });
+}
+
+type AdminListRow = UserFields & {
+  grantId: string | null;
+  plan: Plan | null;
+  endsAt: Date | null;
+};
+
+export async function listAdminUsers(query: ListAdminUsersQuery, db = getDb()) {
   const limit = query.limit ?? DEFAULT_PAGE_LIMIT;
   const after = query.cursor ? decodeCursor(query.cursor) : undefined;
   const escapedPrefix = (query.emailPrefix ?? "").replace(/[\\%_]/g, "\\$&");
   const prefix = escapedPrefix ? `${escapedPrefix}%` : null;
-  const users = await db.$queryRaw<UserFields[]>`
-    SELECT id, name, email, "platformRole", "createdAt"
-    FROM "User"
-    WHERE (${after ?? null}::uuid IS NULL OR id > ${after ?? null}::uuid)
-      AND (${prefix}::text IS NULL OR lower(email) LIKE lower(${prefix}::text))
-    ORDER BY id
-    LIMIT ${limit + 1}
+  const users = await db.$queryRaw<AdminListRow[]>`
+    SELECT u.*, g.id AS "grantId", g.plan, g."endsAt"
+    FROM (
+      SELECT id, name, email, "platformRole", "createdAt"
+      FROM "User"
+      WHERE (${after ?? null}::uuid IS NULL OR id > ${after ?? null}::uuid)
+        AND (${prefix}::text IS NULL OR lower(email) LIKE lower(${prefix}::text))
+      ORDER BY id
+      LIMIT ${limit + 1}
+    ) AS u
+    LEFT JOIN LATERAL (${currentGrantForUser(Prisma.sql`u.id`)}) AS g ON true
+    ORDER BY u.id
   `;
-  const page = users.slice(0, limit);
-  const grants = await db.planGrant.findMany({
-    where: { userId: { in: page.map(({ id }) => id) }, ...activeGrantAt(now) },
-    orderBy: currentGrantOrder,
-    distinct: ["userId"],
-    select: { userId: true, id: true, plan: true, endsAt: true },
-  });
-  const byUser = new Map(grants.map((grant) => [grant.userId, grant]));
   return {
-    data: page.map((user) => userItem(user, effectivePlanOf(byUser.get(user.id) ?? null))),
-    pagination: pagination(users, limit),
+    data: users.slice(0, limit).map((user) => {
+      const { grantId, plan, endsAt } = user;
+      return userItem(
+        user,
+        effectivePlanOf(grantId && plan ? { id: grantId, plan, endsAt } : null),
+      );
+    }),
+    pagination: { nextCursor: users.length > limit ? encodeCursor(users[limit - 1]!.id) : null },
   };
 }
 
-export async function getAdminUserGrants(
-  userId: string,
-  query: ListPlanGrantsQuery,
-  now = new Date(),
-  db = getDb(),
-) {
+export async function getAdminUserGrants(userId: string, query: ListPlanGrantsQuery, db = getDb()) {
   const limit = query.limit ?? DEFAULT_PAGE_LIMIT;
-  const after = query.cursor ? decodeCursor(query.cursor) : undefined;
-  const user = await db.user.findUnique({
-    where: { id: userId },
-    select: { id: true, name: true, email: true, platformRole: true, createdAt: true },
-  });
-  if (!user) throw new ApiError("NOT_FOUND");
-  const [effectivePlan, grants] = await Promise.all([
-    resolveEffectivePlan(userId, now, db),
-    db.planGrant.findMany({
-      where: { userId, id: { lt: after } },
-      orderBy: { id: "desc" },
-      take: limit + 1,
-    }),
-  ]);
-  return {
-    data: { user: userItem(user, effectivePlan), grants: grants.slice(0, limit).map(grantItem) },
-    pagination: pagination(grants, limit),
-  };
+  const after = query.cursor ? decodeHistoryCursor(query.cursor) : undefined;
+  return db.$transaction(
+    async (tx) => {
+      await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+      const user = await tx.user.findUnique({
+        where: { id: userId },
+        select: { id: true, name: true, email: true, platformRole: true, createdAt: true },
+      });
+      if (!user) throw new ApiError("NOT_FOUND");
+      const effectivePlan = await resolveCurrentPlan(user.id, tx);
+      const grants = await tx.$queryRaw<PlanGrant[]>`
+      SELECT *
+      FROM "PlanGrant"
+      WHERE "userId" = ${userId}::uuid
+      ${after ? Prisma.sql`AND ("startsAt", id) < (${after.startsAt}::timestamptz, ${after.id}::uuid)` : Prisma.empty}
+      ORDER BY "startsAt" DESC, id DESC
+      LIMIT ${limit + 1}
+    `;
+      return {
+        data: {
+          user: userItem(user, effectivePlan),
+          grants: grants.slice(0, limit).map(grantItem),
+        },
+        pagination: {
+          nextCursor: grants.length > limit ? encodeHistoryCursor(grants[limit - 1]!) : null,
+        },
+      };
+    },
+    { isolationLevel: "RepeatableRead" },
+  );
 }
 
 /** Hold the actor's current role through the write. Serialize all grant changes for the target. */
@@ -108,10 +146,11 @@ async function lockGrantWrite(tx: Prisma.TransactionClient, actorId: string, use
   `;
 }
 
+// The lock can wait for an earlier write. Read the database time of this statement.
 async function databaseTime(tx: Prisma.TransactionClient) {
   const [row] = await tx.$queryRaw<
     [{ now: Date }]
-  >`SELECT date_trunc('milliseconds', clock_timestamp()) AS now`;
+  >`SELECT date_trunc('milliseconds', GREATEST(now(), statement_timestamp())) AS now`;
   return row.now;
 }
 

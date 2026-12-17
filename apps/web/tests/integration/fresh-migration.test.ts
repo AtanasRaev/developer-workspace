@@ -542,6 +542,74 @@ async function seedBaselineAccount(client: PrismaClient, email: string, name: st
   return id;
 }
 
+it(
+  "limits the platform role lock and builds the email index separately",
+  { timeout: 180_000 },
+  async () => {
+    await assertTestDatabase();
+    const schema = `platform_role_upgrade_${randomBytes(6).toString("hex")}`;
+    const directory = await mkdtemp(join(tmpdir(), "devws-platform-role-upgrade-"));
+    const client = schemaClient(schema);
+    const migration = new pg.Client(poolConfig(process.env.TEST_DATABASE_URL!));
+    const rolesMigration = "20261217160000_platform_roles_and_plans";
+    try {
+      await db.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`);
+      await deployBaseline(
+        schema,
+        directory,
+        MIGRATIONS.slice(0, MIGRATIONS.indexOf(rolesMigration)),
+      );
+      const user = await insertBaselineUser(client, "migration-plan@example.com", "Plan user");
+      await migration.connect();
+      const { rows } = await migration.query<{ name: string }>("SELECT current_database() AS name");
+      assertConnectedToTestDatabase(rows[0]?.name ?? "");
+      await migration.query(`SET search_path TO "${schema}"`);
+      const sql = await readFile(
+        join("prisma/migrations", rolesMigration, "migration.sql"),
+        "utf8",
+      );
+
+      await client.$transaction(
+        async (reader) => {
+          await reader.$queryRaw`SELECT id FROM "User"`;
+          await expect(migration.query(sql)).rejects.toMatchObject({ code: "55P03" });
+          await migration.query("ROLLBACK");
+        },
+        { timeout: 15_000 },
+      );
+
+      await migration.query(sql);
+      expect(
+        await client.$queryRaw`SELECT to_regclass('"User_email_prefix_idx"')::text AS name`,
+      ).toEqual([{ name: null }]);
+      const indexMigration = await readFile(
+        join("prisma/migrations", "20261217161000_platform_email_prefix_index", "migration.sql"),
+        "utf8",
+      );
+      expect(indexMigration.trim()).toMatch(/^CREATE INDEX CONCURRENTLY [^;]+;$/);
+      await migration.query(indexMigration);
+      expect(
+        await client.$queryRaw`
+      SELECT indisvalid FROM pg_index
+      WHERE indexrelid = to_regclass('"User_email_prefix_idx"')
+    `,
+      ).toEqual([{ indisvalid: true }]);
+      expect(
+        await client.user.findUnique({
+          where: { id: user.id },
+          select: { email: true, platformRole: true },
+        }),
+      ).toEqual({ email: "migration-plan@example.com", platformRole: "USER" });
+    } finally {
+      await migration.end();
+      await client.$disconnect();
+      await assertTestDatabase();
+      await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
 describe("v0.0.7 migration upgrade", () => {
   it(
     "keeps the existing synthetic account, workspace, owner membership and preferences",

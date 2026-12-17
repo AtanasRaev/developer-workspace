@@ -8,14 +8,14 @@ import {
 import { getRouteFallbackHandlers } from "@/lib/api/fallback";
 import { apiHandler } from "@/lib/api/handler";
 import { getAdminUserGrants, grantPlan } from "@/modules/plans/admin";
-import { authenticatePlatformAdmin, authorizePlatformAdmin } from "@/modules/plans/authorization";
+import { readApiPlatformAdmin, authorizePlatformAdmin } from "@/modules/plans/authorization";
 
 const route = "/api/v1/admin/users/[userId]/grants";
 
 export const GET = apiHandler({
   route,
   auth: true,
-  authenticateSession: authenticatePlatformAdmin,
+  authenticateSession: readApiPlatformAdmin,
   params: AdminUserParams,
   query: ListPlanGrantsQuery,
   response: AdminUserGrants,
@@ -25,7 +25,7 @@ export const GET = apiHandler({
 export const POST = apiHandler({
   route,
   auth: true,
-  authenticateSession: authenticatePlatformAdmin,
+  authenticateSession: readApiPlatformAdmin,
   params: AdminUserParams,
   body: CreatePlanGrantInput,
   response: PlanGrantItem,

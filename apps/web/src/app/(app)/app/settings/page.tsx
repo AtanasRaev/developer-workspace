@@ -5,7 +5,7 @@ import { withPageErrors } from "@/lib/page-errors";
 import { requirePageSession } from "@/lib/page-session";
 import { isPlatformAdmin } from "@/modules/plans/authorization";
 import { PLAN_CATALOG } from "@/modules/plans/catalog";
-import { resolveEffectivePlan } from "@/modules/plans/resolver";
+import { resolveCurrentPlan } from "@/modules/plans/resolver";
 import { listWorkspacesForUser } from "@/modules/workspaces/queries";
 
 export const metadata: Metadata = { title: "Account settings · Developer Workspace" };
@@ -25,7 +25,7 @@ export default async function AccountSettingsPage({
         after,
         roles: ["OWNER", "ADMIN"],
       }),
-      resolveEffectivePlan(principal.userId, new Date()),
+      resolveCurrentPlan(principal.userId),
       isPlatformAdmin(principal.userId),
     ]),
   );

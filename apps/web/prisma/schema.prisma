@@ -127,7 +127,7 @@ model PlanGrant {
   updatedAt DateTime        @updatedAt @db.Timestamptz(3)
   user      User            @relation("PlanGrantTarget", fields: [userId], references: [id], onDelete: Cascade)
 
-  @@index([userId, id(sort: Desc)])
+  @@index([userId, startsAt(sort: Desc), id(sort: Desc)])
 }
 
 /// Audit IDs are retained independently of user and grant records.

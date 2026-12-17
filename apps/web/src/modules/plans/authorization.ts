@@ -1,6 +1,7 @@
 import "server-only";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
+import { getLogger, reduceLogArg } from "@/lib/logger";
 import { requireAuth } from "@/modules/workspaces/authorization";
 
 export async function isPlatformAdmin(userId: string): Promise<boolean> {
@@ -11,19 +12,34 @@ export async function isPlatformAdmin(userId: string): Promise<boolean> {
   return account?.platformRole === "ADMIN";
 }
 
-export async function authenticatePlatformAdmin(request: Request) {
-  if (request.headers.has("authorization") || !request.headers.has("cookie")) {
-    throw new ApiError("NOT_FOUND");
-  }
+export async function readPlatformAdmin(request: Request) {
+  if (!request.headers.has("cookie")) return null;
   try {
     const principal = await requireAuth(request.headers, { refresh: false });
     if (await isPlatformAdmin(principal.userId)) return principal;
   } catch (error) {
-    if (!(error instanceof ApiError) || error.code !== "UNAUTHENTICATED") throw error;
+    if (!(error instanceof ApiError) || error.code !== "UNAUTHENTICATED") {
+      getLogger().error(
+        { event: "platform.access_failed", error: reduceLogArg(error) },
+        "Platform access check failed",
+      );
+    }
   }
-  throw new ApiError("NOT_FOUND");
+  return null;
 }
 
-export async function authorizePlatformAdmin(request: Request): Promise<void> {
-  await authenticatePlatformAdmin(request);
+export function readApiPlatformAdmin(request: Request) {
+  if (request.headers.has("authorization")) return Promise.resolve(null);
+  return readPlatformAdmin(request);
+}
+
+export async function authorizePlatformAdmin(request: Request) {
+  return (await readApiPlatformAdmin(request)) !== null;
+}
+
+export async function checkUnknownPlatformRoute(request: Request) {
+  const { pathname } = new URL(request.url);
+  if (pathname === "/api/v1/admin" || pathname.startsWith("/api/v1/admin/")) {
+    await readApiPlatformAdmin(request);
+  }
 }

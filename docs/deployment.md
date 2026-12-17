@@ -514,23 +514,25 @@ The migration `20261217120000_require_verified_email` marks all users present at
 5. Run the backup and restore test below before you add production data.
 6. Send the production `/sign-up` URL privately to the person whose email address is on the allowlist. Ask the user to register, open the verification link and set a password. Check that the user can sign in and see the **Personal** workspace. With an approved test account, request a reset from **Forgot password?**. Check that the link works one time and that the old session no longer has access. To add or remove addresses, change `SIGNUP_ALLOWED_EMAILS` in Vercel and run **Deploy production** again. Removal prevents new registration with the address. It does not revoke an existing account.
 
-7. After the owner registers, use [Platform admin bootstrap](#platform-admin-bootstrap-implemented-v09-slice-1). Sign in as the owner and open `/admin`. Check that a user with the default role gets a 404.
+7. After the owner registers, run the [platform admin bootstrap](#platform-admin-bootstrap-implemented-v09-slice-1) from a local checkout. Sign in as the owner and open `/admin`. Check that a user with the default role gets the same 404 page as for an unknown URL.
 
 #### Platform admin bootstrap (Implemented, v0.9 slice 1)
 
-1. Apply the platform roles migration before you use the script. Use a private terminal at the repository root.
+1. Apply both platform roles and plans migrations before you use the command. Use a private Bash terminal at the root of a local checkout. The command refuses to run in CI, on Vercel, or with a runtime or standalone marker.
 2. Set `ADMIN_ROLE_DATABASE_URL` to the direct `devws_prod_migrate` connection URL from your password manager. Use the production hostname and `sslmode=verify-full`. Do not put the URL in the command line or in the repository.
 3. Independently confirm the hostname and database in the approved production setup. Set `ADMIN_ROLE_CONFIRM_TARGET` to `<direct-host>:5432/devws_prod`. Use the lowercase direct host and actual port. For an IPv6 host, use brackets.
-4. Set `owner_email` to the owner's registered address in the private terminal. Run the dry run. The script prints the user ID. Check that it is the intended account.
+4. Enter the owner's registered address at the prompt. The terminal keeps the input private. The dry run prints the user ID. Check that it is the intended account.
 
    ```sh
-   pnpm --silent --filter web admin:role -- --email "$owner_email" --role ADMIN
+   read -r -s -p 'Owner email: ' owner_email
+   printf '\n'
+   printf '%s\n' "$owner_email" | pnpm --filter web admin:role -- --role ADMIN
    ```
 
 5. Run the script with `--apply`. The output gives the user ID and the new audit event ID if the role changed. Use `--role USER` with the same procedure to remove platform admin access.
 
    ```sh
-   pnpm --silent --filter web admin:role -- --email "$owner_email" --role ADMIN --apply
+   printf '%s\n' "$owner_email" | pnpm --filter web admin:role -- --role ADMIN --apply
    ```
 
 6. Unset the two environment variables and the email variable when you finish.

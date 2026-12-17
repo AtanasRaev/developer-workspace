@@ -1,9 +1,8 @@
-import { notFoundHandler } from "@/lib/api/fallback";
+import { notFoundHandler, UNKNOWN_V1_ROUTE } from "@/lib/api/fallback";
+import { checkUnknownPlatformRoute } from "@/modules/plans/authorization";
 
-// Each `/api/v1` path that no other route matches, also `/api/v1` itself. Each method gets
-// 404 NOT_FOUND in the error envelope before any session check or database use. OPTIONS is
-// exported too, so an unknown path does not get the automatic 204 answer of Next.js.
-const handler = notFoundHandler("/api/v1/[[...path]]");
+// Check the same scope as known admin endpoints before returning the shared response.
+const handler = notFoundHandler(UNKNOWN_V1_ROUTE, checkUnknownPlatformRoute);
 
 export const GET = handler;
 export const HEAD = handler;

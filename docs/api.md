@@ -513,11 +513,11 @@ Each route exports handlers for `OPTIONS` and for unsupported methods. The handl
 
 - The route `apps/web/src/app/api/v1/[[...path]]/route.ts` gets each path under `/api/v1` that no other route has. Examples: `/api/v1`, `/api/v1/unknown`, `/api/v1/me/extra`, `/api/v1/workspaces/{id}/extra`. It gives `404 NOT_FOUND` for all methods, also for `OPTIONS` and `HEAD`. The other routes have priority over it.
 - These responses have `x-request-id`, `Cache-Control: no-store` and one `api.request` log line, as the responses of the handler.
-- These handlers do not check the session, do not use the database and do not run business logic. Thus they do not refresh a session and do not send `set-cookie`. The log line has no `userId`. They give the same answers when the database is not available.
+- The default fallback handlers return fixed responses without a session check or a database query. Under `/api/v1/admin`, the server checks the current session and platform role before it returns a fallback response. The fallback handlers do not refresh a session and do not send `set-cookie`. The log line has no `userId`.
 - The `Allow` header contains `GET, HEAD, OPTIONS` and the write method if the route supports one.
 - Each route needs an explicit `OPTIONS` handler. The automatic `OPTIONS` answer of Next.js lists each exported method in `Allow`, also `POST`, `PUT`, `PATCH` and `DELETE`.
 
-The proxy returns `308 Permanent Redirect` for a path with a slash at the end (for example `/api/v1/me/`). It sends the security headers and a destination without the slash. The response has no `x-request-id`.
+The proxy returns `308 Permanent Redirect` for a path with a slash at the end (for example `/api/v1/me/`). It checks access to admin pages before it redirects. It sends the security headers and a destination without the slash. The response has no `x-request-id`.
 
 Next.js also answers a method that is not a standard HTTP method (for example `PROPFIND`) itself, before a route runs. The answer is `400 Bad Request` with an empty body. It has no error envelope and no `x-request-id`. This is also true for `/api/auth`.
 
@@ -594,8 +594,8 @@ The response gives the dates and a `projects` array in `data`. An empty result g
 | `POST /api/v1/admin/users/{userId}/grants`             | The new grant or the identical active grant. A different active grant gives `409 CONFLICT`.                |
 | `DELETE /api/v1/admin/users/{userId}/grants/{grantId}` | The revoked grant. A repeat returns the same saved grant.                                                  |
 
-The server checks the current platform role before it validates the request. A caller without a current platform admin session gets `404 NOT_FOUND`. It matches the error for an unknown API route. Admin writes use the exact Origin check.
+The server checks the current platform role before it validates admin API input or renders an admin page. For a caller without a current platform admin session, the server uses the same response path as for an unknown URL. Each API method gives the same status, headers, and body as an unknown API route. The admin pages give the same 404 HTML and metadata as an unknown page. Admin writes use the exact Origin check.
 
-Both lists accept `limit` (1 to 100, default 20) and the response `pagination.nextCursor`. Keep the same search prefix when you request the next page. The user list accepts `emailPrefix` (up to 254 characters). The search compares the start of the address without regard to case. Percent and underscore are ordinary characters.
+Both lists accept `limit` (1 to 100, default 20) and the response `pagination.nextCursor`. Keep the same search prefix when you request the next page. The user list accepts `emailPrefix` (up to 254 characters). The search compares the start of the address without regard to case. Percent and underscore are ordinary characters. The history sorts by start time in descending order, then by grant ID in descending order. The history cursor contains both values.
 
 The grant body is JSON with up to 4096 bytes. Set `plan` to `FREE` or `PRO`. Set `reason` to 1 to 240 characters after the server removes outer whitespace. If you set `endsAt`, use an ISO 8601 timestamp with an offset and a date and time in the future. The grant starts when the server saves it. To change an active grant, revoke it first. An expired grant stays in the history and does not prevent a new grant. Send the revocation request without a body. A request with a body gives `413 PAYLOAD_TOO_LARGE`.

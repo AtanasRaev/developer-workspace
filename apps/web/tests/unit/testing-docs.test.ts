@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 const docs = readFileSync(new URL("../../../../docs/testing.md", import.meta.url), "utf8");
+const fontFixture = "node apps/web/scripts/with-font-fixture.ts";
 const check = "pnpm --filter @devws/web exec node scripts/check-js-budget.ts";
 
 describe("local JavaScript budget instructions", () => {
@@ -10,11 +11,11 @@ describe("local JavaScript budget instructions", () => {
     (heading) => {
       const section = docs.split(` ${heading} (Implemented`)[1]?.split(/^## /m)[0] ?? "";
       const commands = section.split("\n").map((line) => line.trim());
-      const build = commands.findIndex((line) => line.endsWith("pnpm build"));
+      const build = commands.findIndex((line) => line.endsWith(`${fontFixture} pnpm build`));
       const budgetCheck = commands.indexOf(check);
       expect(build).toBeGreaterThanOrEqual(0);
       expect(budgetCheck).toBe(build + 1);
-      expect(commands.indexOf("pnpm test:e2e")).toBeGreaterThan(budgetCheck);
+      expect(commands.indexOf(`${fontFixture} pnpm test:e2e`)).toBeGreaterThan(budgetCheck);
     },
   );
 

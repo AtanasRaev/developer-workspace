@@ -1,11 +1,16 @@
 import "server-only";
 import { ApiError, errorResponse } from "@/lib/api/errors";
 import { getLogger, reduceLogArg } from "@/lib/logger";
-import { REQUEST_ID_HEADER, resolveRequestId, runWithRequestContext } from "@/lib/request-context";
+import {
+  getRequestContext,
+  REQUEST_ID_HEADER,
+  resolveRequestId,
+  runWithRequestContext,
+} from "@/lib/request-context";
 
 // Keep authentication and database imports out of this module. Admin routes supply their own guard.
 
-type Authorize = (request: Request) => Promise<void>;
+type Authorize = (request: Request) => Promise<boolean>;
 
 type FallbackHandler = (request: Request) => Promise<Response>;
 
@@ -18,18 +23,18 @@ export const GET_ONLY_ALLOW = "GET, HEAD, OPTIONS";
  */
 function fixedResponse(
   route: string,
-  respond: (requestId: string) => Response,
+  respond: (requestId: string, request: Request) => Response | Promise<Response>,
   allow?: string,
   authorize?: Authorize,
 ): FallbackHandler {
   return async (request) => {
     const start = performance.now();
-    const requestId = resolveRequestId(request.headers);
+    const requestId = getRequestContext()?.requestId ?? resolveRequestId(request.headers);
     return runWithRequestContext({ requestId }, async () => {
       let response: Response;
       try {
-        await authorize?.(request);
-        response = respond(requestId);
+        if (authorize && !(await authorize(request))) return unknownV1Route(request);
+        response = await respond(requestId, request);
         if (allow !== undefined) response.headers.set("allow", allow);
       } catch (error) {
         if (error instanceof ApiError) {
@@ -105,10 +110,16 @@ export function getExplicitRouteFallbackHandlers(
   };
 }
 
-/**
- * Handler for each method of an unknown `/api` path. It returns 404 NOT_FOUND. It does not
- * check the session or use the database.
- */
-export function notFoundHandler(route: string): FallbackHandler {
-  return fixedResponse(route, (requestId) => errorResponse("NOT_FOUND", requestId));
+/** Returns the fixed 404 response after an optional access check. */
+export function notFoundHandler(
+  route: string,
+  checkAccess?: (request: Request) => Promise<void>,
+): FallbackHandler {
+  return fixedResponse(route, async (requestId, request) => {
+    await checkAccess?.(request);
+    return errorResponse("NOT_FOUND", requestId);
+  });
 }
+
+export const UNKNOWN_V1_ROUTE = "/api/v1/[[...path]]";
+export const unknownV1Route = notFoundHandler(UNKNOWN_V1_ROUTE);

@@ -1,4 +1,5 @@
 BEGIN;
+SET LOCAL lock_timeout = '2s';
 
 CREATE TYPE "PlatformRole" AS ENUM ('USER', 'ADMIN');
 CREATE TYPE "Plan" AS ENUM ('FREE', 'PRO');
@@ -27,10 +28,10 @@ CREATE TABLE "PlanGrant" (
     CONSTRAINT "PlanGrant_reason_required" CHECK (length(btrim("reason")) > 0)
 );
 
-CREATE INDEX "PlanGrant_userId_id_idx" ON "PlanGrant" ("userId", "id" DESC);
+CREATE INDEX "PlanGrant_userId_startsAt_id_idx"
+    ON "PlanGrant" ("userId", "startsAt" DESC, "id" DESC);
 CREATE INDEX "PlanGrant_current_idx"
     ON "PlanGrant" ("userId", "startsAt" DESC, "id" DESC) WHERE "revokedAt" IS NULL;
-CREATE INDEX "User_email_prefix_idx" ON "User" (lower("email") text_pattern_ops);
 
 CREATE TABLE "PlatformAuditEvent" (
     "id" UUID NOT NULL PRIMARY KEY,

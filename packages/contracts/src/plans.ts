@@ -17,7 +17,9 @@ export const ListAdminUsersQuery = ListWorkspacesQuery.extend({
     .refine((value) => !value.includes("\u0000"))
     .optional(),
 });
-export const ListPlanGrantsQuery = ListWorkspacesQuery;
+export const ListPlanGrantsQuery = ListWorkspacesQuery.extend({
+  cursor: z.base64url().max(96).optional(),
+});
 
 export const AdminUserParams = z.object({ userId: z.uuid() });
 export const PlanGrantParams = AdminUserParams.extend({ grantId: z.uuid() });

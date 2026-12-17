@@ -1,6 +1,6 @@
 import "server-only";
 import type { EffectivePlan, Plan } from "@devws/contracts";
-import type { Prisma } from "@/generated/prisma/client";
+import { Prisma } from "@/generated/prisma/client";
 import { getDb } from "@/lib/db";
 
 export const currentGrantOrder = [
@@ -37,4 +37,28 @@ export function findActiveGrant(
 
 export async function resolveEffectivePlan(userId: string, now: Date, db = getDb()) {
   return effectivePlanOf(await findActiveGrant(userId, now, db));
+}
+
+/** Select the current grant for one user. Use PostgreSQL time in each read. */
+export function currentGrantForUser(userId: Prisma.Sql) {
+  return Prisma.sql`
+    SELECT id, plan, "endsAt"
+    FROM "PlanGrant"
+    WHERE "userId" = ${userId}
+      AND "revokedAt" IS NULL
+      AND "startsAt" <= now()
+      AND ("endsAt" IS NULL OR "endsAt" > now())
+    ORDER BY "startsAt" DESC, id DESC
+    LIMIT 1
+  `;
+}
+
+export async function resolveCurrentPlan(
+  userId: string,
+  db: Pick<Prisma.TransactionClient, "$queryRaw"> = getDb(),
+) {
+  const [grant] = await db.$queryRaw<NonNullable<Parameters<typeof effectivePlanOf>[0]>[]>(
+    currentGrantForUser(Prisma.sql`${userId}::uuid`),
+  );
+  return effectivePlanOf(grant ?? null);
 }

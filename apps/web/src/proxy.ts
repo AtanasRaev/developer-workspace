@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { getAuthEnv } from "@/lib/env/server";
+import { ADMIN_DENIAL_HEADER } from "@/lib/security/admin-routing";
 import { buildCsp, createNonce, RESTRICTIVE_CSP } from "@/lib/security/csp";
 import { applyHsts } from "@/lib/security/hsts";
 import { sessionCookieName } from "@/lib/security/session-cookie";
@@ -8,14 +9,15 @@ import { sessionCookieName } from "@/lib/security/session-cookie";
  * Next.js proxy (Next.js 16 name of middleware). It applies these rules:
  *
  * 1. An optimistic session check for `/app`: a request without a session cookie goes to
- *    `/sign-in`. The proxy does not read the database. The `(app)` layout does the real session
+ *    `/sign-in`. This check does not read the database. The `(app)` layout does the full session
  *    check with `requireAuth`. The proxy never sends `/sign-in` or `/sign-up` to `/app`: a stale
  *    cookie would then cause a redirect loop.
  * 2. A Content Security Policy with a new nonce on each HTML page response.
  * 3. Trailing-slash redirects with the security headers.
- * 4. HSTS when the trusted proxy reports a public HTTPS connection.
+ * 4. Requests without platform access use unknown routes before admin pages or handlers run.
+ * 5. HSTS when the trusted proxy reports a public HTTPS connection.
  *
- * Read the public origin from the environment. Keep database and auth initialization out of the proxy.
+ * Read the public origin from the environment.
  */
 
 export const SIGN_IN_PATH = "/sign-in";
@@ -24,14 +26,25 @@ export function isAppPath(pathname: string): boolean {
   return pathname === "/app" || pathname.startsWith("/app/");
 }
 
-export function proxy(request: NextRequest): NextResponse {
-  const response = routeRequest(request);
+export async function proxy(request: NextRequest): Promise<NextResponse> {
+  const response = await routeRequest(request);
   applyHsts(request.headers, response.headers);
   return response;
 }
 
-function routeRequest(request: NextRequest): NextResponse {
+async function routeRequest(request: NextRequest): Promise<NextResponse> {
   const { pathname } = request.nextUrl;
+  let requestHeaders: Headers | undefined;
+  if (pathname === "/admin" || pathname.startsWith("/admin/")) {
+    requestHeaders = new Headers(request.headers);
+    requestHeaders.delete(ADMIN_DENIAL_HEADER);
+    if (!(await hasPlatformAccess(request))) {
+      // The internal rewrite runs after the proxy. The marker stays in the request.
+      requestHeaders.set(ADMIN_DENIAL_HEADER, "1");
+      return htmlResponse(requestHeaders);
+    }
+  }
+
   if (pathname !== "/" && pathname.endsWith("/")) {
     const target = new URL(request.url);
     target.pathname = pathname.slice(0, -1);
@@ -54,11 +67,20 @@ function routeRequest(request: NextRequest): NextResponse {
     return NextResponse.next();
   }
 
+  return htmlResponse(requestHeaders ?? new Headers(request.headers));
+}
+
+async function hasPlatformAccess(request: NextRequest) {
+  if (!request.headers.has("cookie")) return false;
+  const { readPlatformAdmin } = await import("@/modules/plans/authorization");
+  return (await readPlatformAdmin(request)) !== null;
+}
+
+function htmlResponse(requestHeaders: Headers): NextResponse {
   // A missing asset can render the same HTML 404 page as any other missing page.
   const nonce = createNonce();
   const csp = buildCsp(nonce, { dev: process.env.NODE_ENV === "development" });
 
-  const requestHeaders = new Headers(request.headers);
   requestHeaders.set("x-nonce", nonce);
   requestHeaders.set("Content-Security-Policy", csp);
 

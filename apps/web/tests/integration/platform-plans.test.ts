@@ -1,13 +1,18 @@
-import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeEach, expect, it } from "vitest";
+import { afterAll, beforeEach, expect, it, vi } from "vitest";
 import { GET as unknown } from "@/app/api/v1/[[...path]]/route";
 import { GET as listUsers, OPTIONS as adminOptions } from "@/app/api/v1/admin/users/route";
 import { GET as getGrants, POST as addGrant } from "@/app/api/v1/admin/users/[userId]/grants/route";
 import { DELETE as revokeGrant } from "@/app/api/v1/admin/users/[userId]/grants/[grantId]/route";
 import { getDb } from "@/lib/db";
-import { resolveEffectivePlan } from "@/modules/plans/resolver";
-import { databaseIdentity } from "../../prisma/db-target-guard";
+import { revokePlan } from "@/modules/plans/admin";
+import * as resolver from "@/modules/plans/resolver";
+import {
+  assertConnectedToTestDatabase,
+  assertTestDatabaseUrl,
+  databaseIdentity,
+} from "../../prisma/db-target-guard";
+import { changePlatformRole } from "../../scripts/admin-role-operation";
 import { apiRequest } from "../setup/api-request";
 import { BASE_URL } from "../setup/auth-request";
 import { resetTestDatabase } from "../setup/reset-db";
@@ -82,6 +87,28 @@ it("returns the unknown route response before input validation for anonymous, us
     expect(options.headers.has("allow")).toBe(false);
   }
   expect(await db.planGrant.count()).toBe(0);
+});
+
+it("uses the unknown API response when the platform role check fails", async () => {
+  const { user } = await setupUsers();
+  const headers = { "x-request-id": randomUUID() };
+  const expected = await apiRequest(unknown, "/missing-admin-path", { headers });
+  const role = vi.spyOn(db.user, "findUnique").mockRejectedValueOnce(new Error("Fixture error"));
+  try {
+    const response = await apiRequest(listUsers, `${route}?limit=0`, {
+      cookie: user.cookie,
+      headers,
+    });
+    expect(response.status).toBe(expected.status);
+    expect([...response.headers]).toEqual([...expected.headers]);
+    expect(await response.text()).toBe(await expected.text());
+    expect(role).toHaveBeenCalledWith({
+      where: { id: user.userId },
+      select: { platformRole: true },
+    });
+  } finally {
+    role.mockRestore();
+  }
 });
 
 it("paginates minimal user records and matches literal case-insensitive email prefixes", async () => {
@@ -165,7 +192,7 @@ it("serializes concurrent grant and revoke requests and records each change once
   const saved = grants[0].data;
   for (const item of grants) expect(item.data).toEqual(saved);
   expect(await db.planGrant.count()).toBe(1);
-  expect(await resolveEffectivePlan(user.userId, new Date())).toMatchObject({
+  expect(await resolver.resolveEffectivePlan(user.userId, new Date())).toMatchObject({
     plan: "PRO",
     grantId: saved.id,
   });
@@ -240,42 +267,168 @@ it("resolves overlapping rows and allows a new grant after expiry", async () => 
   const newer = await db.planGrant.create({
     data: { ...data, startsAt: new Date(+start + 500), plan: "FREE" },
   });
-  expect((await resolveEffectivePlan(user.userId, start)).grantId).toBe(older.id);
-  expect((await resolveEffectivePlan(user.userId, new Date(+end - 1))).grantId).toBe(newer.id);
-  expect((await resolveEffectivePlan(user.userId, end)).grantId).toBeNull();
+  expect((await resolver.resolveEffectivePlan(user.userId, start)).grantId).toBe(older.id);
+  expect((await resolver.resolveEffectivePlan(user.userId, new Date(+end - 1))).grantId).toBe(
+    newer.id,
+  );
+  expect((await resolver.resolveEffectivePlan(user.userId, end)).grantId).toBeNull();
   expect((await grant(user.userId, admin.cookie)).status).toBe(200);
 });
 
-it("requires explicit database confirmation and audits only operator role changes", async () => {
+it.each([-300_000, 300_000])(
+  "uses database time when the application clock differs by %i ms",
+  async (skew) => {
+    const { admin, user } = await setupUsers();
+    const [{ now }] = await db.$queryRaw<[{ now: Date }]>`SELECT now()`;
+    const expired = new Date(+now - 1000);
+    await db.planGrant.create({
+      data: {
+        userId: user.userId,
+        plan: "PRO",
+        startsAt: new Date(+now - 2000),
+        endsAt: expired,
+        reason: "Expired synthetic grant",
+        source: "ADMIN_GRANT",
+        grantedBy: admin.userId,
+      },
+    });
+    const list = async () => {
+      const response = await apiRequest(listUsers, `${route}?emailPrefix=beta`, {
+        cookie: admin.cookie,
+      });
+      expect(response.status).toBe(200);
+      return (await response.json()).data[0].effectivePlan;
+    };
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(+now + skew);
+    try {
+      expect(await resolver.resolveCurrentPlan(user.userId)).toMatchObject({ plan: "FREE" });
+      expect(await list()).toMatchObject({ plan: "FREE" });
+      expect(
+        (await grant(user.userId, admin.cookie, { ...pro, endsAt: expired.toISOString() })).status,
+      ).toBe(400);
+      const endsAt = new Date(+now + 120_000).toISOString();
+      const response = await grant(user.userId, admin.cookie, { ...pro, endsAt });
+      expect(response.status).toBe(200);
+      const { id, startsAt } = (await response.json()).data;
+      const [{ now: afterGrant }] = await db.$queryRaw<[{ now: Date }]>`SELECT now()`;
+      expect(Date.parse(startsAt)).toBeGreaterThanOrEqual(+now);
+      expect(Date.parse(startsAt)).toBeLessThanOrEqual(+afterGrant);
+      const effectivePlan = { plan: "PRO", grantId: id, endsAt };
+      expect(await resolver.resolveCurrentPlan(user.userId)).toEqual(effectivePlan);
+      expect(await list()).toEqual(effectivePlan);
+      expect(
+        (await (await history(user.userId, admin.cookie)).json()).data.user.effectivePlan,
+      ).toEqual(effectivePlan);
+
+      const revoked = await revoke(user.userId, id, admin.cookie);
+      expect(revoked.status).toBe(200);
+      const [{ now: afterRevoke }] = await db.$queryRaw<[{ now: Date }]>`SELECT now()`;
+      const revokedAt = Date.parse((await revoked.json()).data.revokedAt);
+      expect(revokedAt).toBeGreaterThanOrEqual(+afterGrant);
+      expect(revokedAt).toBeLessThanOrEqual(+afterRevoke);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+it("keeps the effective plan and history in one snapshot across a committed revocation", async () => {
+  const { admin, user } = await setupUsers();
+  const created = await grant(user.userId, admin.cookie);
+  expect(created.status).toBe(200);
+  const grantId = (await created.json()).data.id;
+  const resolve = resolver.resolveCurrentPlan;
+  const current = vi
+    .spyOn(resolver, "resolveCurrentPlan")
+    .mockImplementationOnce(async (userId, tx) => {
+      expect(await tx!.$queryRaw`SHOW transaction_read_only`).toEqual([
+        { transaction_read_only: "on" },
+      ]);
+      const plan = await resolve(userId, tx);
+      await revokePlan(admin.userId, user.userId, grantId);
+      return plan;
+    });
+  try {
+    const before = await history(user.userId, admin.cookie);
+    expect(before.status).toBe(200);
+    expect((await before.json()).data).toMatchObject({
+      user: { effectivePlan: { plan: "PRO", grantId } },
+      grants: [{ id: grantId, revokedAt: null }],
+    });
+    expect(current).toHaveBeenCalledOnce();
+    const after = await history(user.userId, admin.cookie);
+    expect((await after.json()).data).toMatchObject({
+      user: { effectivePlan: { plan: "FREE", grantId: null } },
+      grants: [{ id: grantId, revokedAt: expect.any(String) }],
+    });
+  } finally {
+    current.mockRestore();
+  }
+});
+
+it("paginates grant history by start time and then ID", async () => {
+  const { admin, user } = await setupUsers();
+  const [low, middle, high] = [
+    "00000000-0000-4000-8000-000000000001",
+    "00000000-0000-4000-8000-000000000002",
+    "00000000-0000-4000-8000-000000000003",
+  ] as const;
+  const older = new Date("2026-01-01T00:00:00.001Z");
+  const newer = new Date("2026-01-01T00:00:00.002Z");
+  await db.planGrant.createMany({
+    data: [
+      { id: low, startsAt: newer },
+      { id: high, startsAt: older },
+      { id: middle, startsAt: newer },
+    ].map((row) => ({
+      ...row,
+      userId: user.userId,
+      grantedBy: admin.userId,
+      reason: "History fixture",
+      source: "ADMIN_GRANT",
+      plan: "PRO",
+    })),
+  });
+  let query = "?limit=1";
+  for (const id of [middle, low, high]) {
+    const response = await history(user.userId, admin.cookie, query);
+    expect(response.status).toBe(200);
+    const page = await response.json();
+    expect(page.data.grants.map((grant: { id: string }) => grant.id)).toEqual([id]);
+    const cursor = page.pagination.nextCursor;
+    if (id === high) {
+      expect(cursor).toBeNull();
+    } else {
+      expect(Buffer.from(cursor, "base64url").toString()).toBe(`${newer.toISOString()}|${id}`);
+      query = `?limit=1&cursor=${cursor}`;
+    }
+  }
+  expect((await history(user.userId, admin.cookie, "?cursor=abc")).status).toBe(400);
+});
+
+it("requires database confirmation and audits only operator role changes", async () => {
   const { user } = await setupUsers();
-  const url = process.env.TEST_DATABASE_URL!;
+  const url = assertTestDatabaseUrl(process.env.TEST_DATABASE_URL);
+  const [{ name }] = await db.$queryRaw<[{ name: string }]>`SELECT current_database() AS name`;
+  assertConnectedToTestDatabase(name);
   const target = databaseIdentity(url);
   const host = target.host.includes(":") ? `[${target.host}]` : target.host;
-  const run = (confirmed: boolean, ...args: string[]) =>
-    spawnSync(
-      process.execPath,
-      ["scripts/admin-role.ts", "--", "--email", "BETA@example.com", "--role", "ADMIN", ...args],
-      {
-        encoding: "utf8",
-        env: {
-          ...process.env,
-          ADMIN_ROLE_DATABASE_URL: url,
-          ADMIN_ROLE_CONFIRM_TARGET: confirmed ? `${host}:${target.port}/${target.database}` : "",
-        },
-      },
-    );
-  expect(run(false, "--apply").status).toBe(1);
-  const dry = run(true);
-  expect(dry.status).toBe(0);
-  expect(JSON.parse(dry.stdout)).toEqual({ userId: user.userId });
+  const confirmTarget = `${host}:${target.port}/${target.database}`;
+  const options = { url, confirmTarget, email: "BETA@example.com", role: "ADMIN" } as const;
+
+  await expect(
+    changePlatformRole({ ...options, confirmTarget: "", apply: true }),
+  ).rejects.toThrow();
+  expect(await changePlatformRole({ ...options, apply: false })).toEqual({ userId: user.userId });
   expect(await db.platformAuditEvent.count()).toBe(0);
   expect((await db.user.findUniqueOrThrow({ where: { id: user.userId } })).platformRole).toBe(
     "USER",
   );
-  const applied = run(true, "--apply");
-  expect(applied.status).toBe(0);
+
+  const applied = await changePlatformRole({ ...options, apply: true });
   const audit = await db.platformAuditEvent.findFirstOrThrow();
-  expect(JSON.parse(applied.stdout)).toEqual({ userId: user.userId, auditId: audit.id });
+  expect(applied).toEqual({ userId: user.userId, auditId: audit.id });
   expect(audit).toMatchObject({
     actorId: null,
     targetUserId: user.userId,
@@ -283,7 +436,11 @@ it("requires explicit database confirmation and audits only operator role change
     previousRole: "USER",
     newRole: "ADMIN",
   });
-  expect(JSON.parse(run(true, "--apply").stdout)).toEqual({ userId: user.userId });
+  expect(await changePlatformRole({ ...options, apply: true })).toEqual({ userId: user.userId });
   expect(await db.platformAuditEvent.count()).toBe(1);
   expect((await apiRequest(listUsers, route, { cookie: user.cookie })).status).toBe(200);
+  expect(await changePlatformRole({ ...options, role: "USER", apply: true })).toHaveProperty(
+    "auditId",
+  );
+  expect((await apiRequest(listUsers, route, { cookie: user.cookie })).status).toBe(404);
 });

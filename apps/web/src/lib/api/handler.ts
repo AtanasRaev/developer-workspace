@@ -2,6 +2,7 @@ import "server-only";
 import type { Pagination } from "@devws/contracts";
 import { z } from "zod";
 import { ApiError, errorResponse, validationError } from "@/lib/api/errors";
+import { unknownV1Route } from "@/lib/api/fallback";
 import { assertMutationOrigin, readBodyBytes, readMutationBody } from "@/lib/api/mutation-body";
 import { getLogger, reduceLogArg } from "@/lib/logger";
 import {
@@ -47,7 +48,7 @@ export interface ApiRouteConfig<P, Q, A extends boolean, B> {
   originExempt?: true;
   /** Explicit opt-in for project terminal credentials. The normal mode requires a session. */
   /** Optionally require a current server-side role before validating any inputs. */
-  authenticateSession?: (request: Request) => Promise<SessionPrincipal>;
+  authenticateSession?: (request: Request) => Promise<SessionPrincipal | null>;
   authenticateBearer?: (authorization: string) => Promise<TerminalPrincipal>;
   params?: z.ZodType<P>;
   query?: z.ZodType<Q>;
@@ -126,7 +127,9 @@ export function apiHandler<P = undefined, Q = undefined, A extends boolean = fal
         if (config.auth) {
           const authorization = request.headers.get("authorization");
           if (config.authenticateSession) {
-            principal = await config.authenticateSession(request);
+            const session = await config.authenticateSession(request);
+            if (!session) return unknownV1Route(request);
+            principal = session;
           } else if (authorization === null) {
             principal = await requireAuth(request.headers, {
               responseHeaders,
