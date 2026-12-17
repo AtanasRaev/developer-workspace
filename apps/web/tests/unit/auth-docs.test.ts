@@ -3,6 +3,12 @@ import { expect, it } from "vitest";
 
 const repo = new URL("../../../../", import.meta.url);
 
+it("omits duplicate registration codes from the form documentation", () => {
+  const docs = readFileSync(new URL("docs/frontend.md", repo), "utf8");
+  expect(docs).not.toContain("`USER_ALREADY_EXISTS`");
+  expect(docs).not.toContain("`USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL`");
+});
+
 it("documents registration, activation and sign-in in order", () => {
   const section = readFileSync(new URL("README.md", repo), "utf8")
     .split("### Sign up locally")[1]!

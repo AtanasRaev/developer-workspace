@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import * as passwordCrypto from "better-auth/crypto";
 import { afterAll, beforeEach, expect, it, vi } from "vitest";
 import { POST as intake } from "@/app/api/v1/herdr/intake/route";
 import { GET as me } from "@/app/api/v1/me/route";
@@ -25,6 +26,11 @@ import {
 } from "../setup/auth-request";
 import { resetTestDatabase } from "../setup/reset-db";
 import { cookieHeaders, createSignedInUser, PASSWORD, type TestUser } from "../setup/users";
+
+vi.mock("better-auth/crypto", async (importOriginal) => {
+  const crypto = await importOriginal<typeof passwordCrypto>();
+  return { ...crypto, verifyPassword: vi.fn(crypto.verifyPassword) };
+});
 
 const db = getDb();
 const email = "owner@example.com";
@@ -133,6 +139,82 @@ async function issueCredentials(user: TestUser) {
       }),
   };
 }
+
+it.each(["new", "pending", "verified"])(
+  "delays successful registration for a %s address and defers mail",
+  async (state) => {
+    if (state !== "new") {
+      expect((await signUp()).status).toBe(200);
+      if (state === "verified") await verifyCapturedEmail(email);
+      await deleteCapturedMail("verify", email);
+    }
+
+    const queued: (() => Promise<void>)[] = [];
+    const started = performance.now();
+    const response = await authRequest("/sign-up/email", {
+      body: { email, name: "Owner" },
+      scheduleMail: (task) => queued.push(task),
+    });
+
+    expect(performance.now() - started).toBeGreaterThanOrEqual(490);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ status: true });
+    await expect(readCapturedMail("verify", email)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(queued).toHaveLength(state === "verified" ? 0 : 1);
+    for (const task of queued) {
+      await task();
+      expect(await tokenFor("verify")).toMatch(/^[\w-]{43}$/);
+    }
+  },
+);
+
+it.each(["new", "pending", "verified", "private pending"])(
+  "shares the activation address limit across registration and resend for a %s address",
+  async (state) => {
+    const auth = createAuth(
+      { ...getAuthEnv(), AUTH_TRUSTED_PROXY: state === "private pending" ? "none" : "vercel" },
+      db,
+    );
+    const signupPath = "/sign-up/email";
+    const resendPath = "/send-verification-email";
+    const request = async (path: string, address: string, lastOctet: number) => {
+      const response = await authRequest(path, {
+        auth,
+        body: { email: address, name: "Owner" },
+        ip: `192.0.2.${lastOctet}`,
+      });
+      return {
+        status: response.status,
+        headers: [...response.headers],
+        body: await response.text(),
+      };
+    };
+
+    const first = await request(state === "new" ? resendPath : signupPath, email, 1);
+    expect(first).toMatchObject({ status: 200, body: '{"status":true}' });
+    if (state === "verified") {
+      await verifyCapturedEmail(email);
+      await deleteCapturedMail("verify", email);
+    }
+    expect(await request(resendPath, email.toUpperCase(), 2)).toEqual(first);
+    expect(await request(resendPath, email, 3)).toEqual(first);
+
+    const pending = state === "pending" || state === "private pending";
+    const token = pending ? await tokenFor("verify") : null;
+    if (token) await deleteCapturedMail("verify", email);
+    const stored = await db.authEmailToken.findMany({ select: { digest: true } });
+    expect(stored).toHaveLength(pending ? 1 : 0);
+
+    for (const ip of [4, 5, 6]) {
+      expect(await request(signupPath, email.toUpperCase(), ip)).toEqual(first);
+    }
+    expect(await request(resendPath, email, 7)).toEqual(first);
+    expect(await db.authEmailToken.findMany({ select: { digest: true } })).toEqual(stored);
+    await expect(readCapturedMail("verify", email)).rejects.toMatchObject({ code: "ENOENT" });
+    if (token) expect((await verify(token)).status).toBe(200);
+    expect(await db.user.count()).toBe(state === "new" ? 0 : 1);
+  },
+);
 
 it("replaces a registration link and saves only the password and name from activation", async () => {
   const signup = await signUp(`${PASSWORD}-initial`, "First registration");
@@ -254,10 +336,11 @@ it.each(["/send-verification-email", "/request-password-reset"])(
     });
     expect(await signedIn.json()).toEqual(body);
     expect((await request(email.toUpperCase(), 4)).status).toBe(200);
-    expect((await request(email, 5)).status).toBe(429);
+    const limitedStatus = path === "/request-password-reset" ? 429 : 200;
+    expect((await request(email, 5)).status).toBe(limitedStatus);
     for (const ip of [6, 7])
       expect((await request("unknown@example.invalid", ip)).status).toBe(200);
-    expect((await request("unknown@example.invalid", 8)).status).toBe(429);
+    expect((await request("unknown@example.invalid", 8)).status).toBe(limitedStatus);
   },
 );
 
@@ -348,6 +431,76 @@ it("consumes one reset and revokes every credential for that user only", async (
   expect((await signIn()).status).toBe(401);
   expect(sessionCookie(await signIn(newPassword))).toBeDefined();
 });
+
+it("rejects sign-in when reset commits after password verification", async () => {
+  const { userId } = await createSignedInUser(db, email);
+  expect((await requestReset()).status).toBe(200);
+  const token = await tokenFor("reset");
+  let markVerified!: (valid: boolean) => void;
+  let resume!: () => void;
+  const verified = new Promise<boolean>((resolve) => {
+    markVerified = resolve;
+  });
+  const paused = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  const { verifyPassword } = await vi.importActual<typeof passwordCrypto>("better-auth/crypto");
+  const verifier = vi
+    .mocked(passwordCrypto.verifyPassword)
+    .mockImplementationOnce(async (input) => {
+      const valid = await verifyPassword(input);
+      markVerified(valid);
+      await paused;
+      return valid;
+    });
+
+  const signInResponse = signIn();
+  try {
+    const valid = await Promise.race([
+      verified,
+      signInResponse.then(() => {
+        throw new Error("Sign-in finished before the password check paused");
+      }),
+    ]);
+    expect(valid).toBe(true);
+    expect((await reset(token)).status).toBe(200);
+  } finally {
+    resume();
+    await signInResponse;
+    verifier.mockReset();
+  }
+  const response = await signInResponse;
+  expect(response.status).toBe(401);
+  expect(sessionCookie(response)).toBeUndefined();
+  expect(await db.session.count({ where: { userId } })).toBe(0);
+});
+
+it.each(["Herdr device", "project token"])(
+  "rejects %s issuance with a session principal from before reset",
+  async (kind) => {
+    const user = await createSignedInUser(db, email);
+    const principal = await requireAuth(cookieHeaders(user.cookie));
+    const { id: workspaceId } = await db.workspace.findFirstOrThrow({
+      where: { ownerId: user.userId },
+    });
+    const { id: projectId } = await db.project.create({
+      data: { workspaceId, name: "Fixture", creationKey: randomUUID() },
+    });
+    expect((await requestReset()).status).toBe(200);
+    expect((await reset(await tokenFor("reset"))).status).toBe(200);
+
+    const issuance =
+      kind === "Herdr device"
+        ? enrollHerdrDevice(principal, workspaceId)
+        : issueProjectTerminalToken(principal, workspaceId, projectId, {
+            purpose: "TASK_READ",
+            control: false,
+          });
+    await expect(issuance).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
+    expect(await db.herdrDevice.count()).toBe(0);
+    expect(await db.projectTerminalToken.count()).toBe(0);
+  },
+);
 
 it("rolls back token use and password and session changes if credential revocation fails", async () => {
   const user = await createSignedInUser(db, email);

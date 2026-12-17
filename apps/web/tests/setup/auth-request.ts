@@ -16,6 +16,7 @@ export interface AuthRequestOptions {
   requestOrigin?: string;
   headers?: Record<string, string>;
   auth?: Auth;
+  scheduleMail?: Parameters<Auth["handler"]>[2];
 }
 
 /** Sends a request to the Better Auth handler, as the route `/api/auth/[...all]` does. */
@@ -28,6 +29,7 @@ export function authRequest(path: string, options: AuthRequestOptions = {}): Pro
     origin,
     requestOrigin = BASE_URL,
     auth = getAuth(),
+    scheduleMail,
   } = options;
   const headers = new Headers(options.headers);
   headers.set("content-type", "application/json");
@@ -40,6 +42,8 @@ export function authRequest(path: string, options: AuthRequestOptions = {}): Pro
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
     }),
+    false,
+    scheduleMail,
   );
 }
 

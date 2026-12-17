@@ -151,9 +151,10 @@ Better Auth selects a limit from the request path. It checks the default rule, t
 | All other paths, and wrong methods (see "Enabled endpoints") | None. `404` or `405` before the limit | Not counted               |
 
 - The counters are in the database (`RateLimit` table, `storage: "database"`). All server instances use the same counters.
-- In proxy modes, the counter key is `<ip>|<path>`. In private mode, Better Auth uses `no-trusted-ip|<path>` in production. The account counter key contains the path and an HMAC of the normalized email address.
-- Requests that reach the rate limiter count even if authentication later rejects them. Resend and reset requests also have a limit of 3 requests per email address per 60 seconds. In private mode, each of these two paths has a shared limit of 30 requests per 60 seconds.
-- When a client is over the limit, the server returns `429` with the header `X-Retry-After` (seconds).
+- In proxy modes, the counter key is `<ip>|<path>`. In private mode, Better Auth uses `no-trusted-ip|<path>` in production. Address counters use an HMAC of the normalized email address. The key also contains the request path or the shared activation scope.
+- Requests that reach the rate limiter count even if authentication later rejects them. Password reset requests also have a limit of 3 requests per email address per 60 seconds. In private mode, the resend and reset paths each have a shared limit of 30 requests per 60 seconds.
+- Registration and resend share a limit of 3 activation requests per email address per 60 seconds. The server applies this limit before it looks up the account. When a request exceeds this limit, the server gives the usual success response, sends no mail, and keeps any current activation link valid.
+- When a client exceeds an HTTP request limit, the server returns `429` with the header `X-Retry-After` (seconds).
 - The window starts again 60 seconds after the last permitted request. Requests that get `429` do not move the window.
 - The Better Auth IP limits apply to HTTP requests to `/api/auth`.
 
@@ -173,7 +174,7 @@ The authentication handler removes `x-devws-client-ip` from each incoming reques
 
 - Keep all requests on the same trusted path before you set a positive hop count. The app cannot verify the proxy path from a request header. [Self-hosting reverse proxy configuration](self-hosting.md#reverse-proxy-implemented-v08)
 - In proxy modes, an authentication request with a missing, short, or malformed chain receives HTTP 400 before it changes a rate-limit counter.
-- Use zero hops without Vercel for private single-user access only. Sign-in and sign-up use a counter for each path and normalized email. Each credential path also has a shared cap of 1,000 requests per 60 seconds. Production stores an empty session IP. Development and tests use `127.0.0.1`.
+- Use zero hops without Vercel for private single-user access only. Sign-in and registration for addresses outside the allowlist use a counter for each path and normalized email. Each credential path also has a shared cap of 1,000 requests per 60 seconds. Production stores an empty session IP. Development and tests use `127.0.0.1`.
 - Vercel sets `X-Forwarded-For` at its edge. The earlier hosted check covers the deployment tested that day. [Vercel request headers](https://vercel.com/docs/headers/request-headers#x-forwarded-for), [Deployment record and check procedure](deployment.md#auth_trusted_proxyvercel-implemented-v007)
 - `auth-client-ip.test.ts` checks the counters and session IPs for the default, Vercel, and two-hop modes.
 - The Herdr intake limits use a shared ingress counter and one counter for each authenticated device. They do not use IP addresses. Application logs do not include client IP headers.

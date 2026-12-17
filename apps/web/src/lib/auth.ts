@@ -272,18 +272,19 @@ const MAIL_REQUEST_LIMITS = new Map([
   ["/send-verification-email", 3],
   ["/request-password-reset", 3],
 ]);
+const ACTIVATION_ADDRESS_LIMIT = 3;
 const MAIL_RESPONSE_FLOOR_MS = 500;
 const PRIVATE_CREDENTIAL_CAP = 1_000;
 
-async function limitCredentialAddress(
+async function countAddressRequest(
   db: PrismaClient,
   secret: string,
-  path: string,
+  scope: string,
   email: string,
   max: number,
-): Promise<void> {
+) {
   const digest = createHmac("sha256", secret).update(email.trim().toLowerCase()).digest("hex");
-  const key = `private-credential|${path}|${digest}`;
+  const key = `private-credential|${scope}|${digest}`;
   const [counter] = await db.$queryRaw<{ count: number; retryAfter: number }[]>`
     INSERT INTO "RateLimit" (id, key, count, "lastRequest")
     VALUES (gen_random_uuid(), ${key}, 1, (extract(epoch FROM statement_timestamp()) * 1000)::bigint)
@@ -301,6 +302,17 @@ async function limitCredentialAddress(
       ("lastRequest" + 60000 - extract(epoch FROM statement_timestamp()) * 1000) / 1000
     ))::integer AS "retryAfter"
   `;
+  return counter;
+}
+
+async function limitCredentialAddress(
+  db: PrismaClient,
+  secret: string,
+  path: string,
+  email: string,
+  max: number,
+): Promise<void> {
+  const counter = await countAddressRequest(db, secret, path, email, max);
   if (!counter || counter.count > max) {
     throw new APIError(
       "TOO_MANY_REQUESTS",
@@ -325,6 +337,17 @@ export function createAuth(env: AuthEnv, db: PrismaClient) {
 
   const requestState = new AsyncLocalStorage<AuthRequestState>();
   const prisma = prismaAdapter(db, { provider: "postgresql", transaction: true });
+
+  async function allowActivationMail(email: string) {
+    const counter = await countAddressRequest(
+      db,
+      env.BETTER_AUTH_SECRET,
+      "activation",
+      email,
+      ACTIVATION_ADDRESS_LIMIT,
+    );
+    return counter !== undefined && counter.count <= ACTIVATION_ADDRESS_LIMIT;
+  }
 
   function deliver(kind: "verify" | "reset", email: string, token: string) {
     const link = new URL(
@@ -402,7 +425,7 @@ export function createAuth(env: AuthEnv, db: PrismaClient) {
         },
       };
     },
-    plugins: [authEmailPlugin(db, deliver, env.BETTER_AUTH_URL)],
+    plugins: [authEmailPlugin(db, deliver, env.BETTER_AUTH_URL, allowActivationMail)],
     emailAndPassword: {
       enabled: true,
       requireEmailVerification: true,
@@ -463,7 +486,11 @@ export function createAuth(env: AuthEnv, db: PrismaClient) {
       // gets the same response whether it exists or not (no account enumeration).
       before: createAuthMiddleware(async (ctx) => {
         const email: unknown = ctx.body?.email;
-        if (typeof email !== "string") {
+        if (typeof email !== "string" || ctx.path === "/send-verification-email") {
+          return;
+        }
+        const registration = ctx.path === "/sign-up/email";
+        if (registration && isSignupAllowed(email, allowlist)) {
           return;
         }
         const max =
@@ -472,7 +499,7 @@ export function createAuth(env: AuthEnv, db: PrismaClient) {
         if (max !== undefined) {
           await limitCredentialAddress(db, env.BETTER_AUTH_SECRET, ctx.path, email, max);
         }
-        if (ctx.path === "/sign-up/email" && !isSignupAllowed(email, allowlist)) {
+        if (registration) {
           throw signupNotAllowedError();
         }
       }),
@@ -528,7 +555,7 @@ export function createAuth(env: AuthEnv, db: PrismaClient) {
         trusted.headers.set("cookie", "devws-anonymous=1");
       }
       response = await requestState.run(state, () => handler(trusted));
-      if (mailRequest && response.ok) {
+      if ((mailRequest || path === "/sign-up/email") && response.ok) {
         await delay(Math.max(0, MAIL_RESPONSE_FLOOR_MS - (performance.now() - started)));
       }
     } catch (error) {

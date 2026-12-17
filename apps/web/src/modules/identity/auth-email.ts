@@ -30,8 +30,14 @@ async function revokeCredentials(db: Prisma.TransactionClient, userId: string, n
   });
 }
 
-export function authEmailPlugin(db: PrismaClient, deliver: Deliver, origin: string) {
+export function authEmailPlugin(
+  db: PrismaClient,
+  deliver: Deliver,
+  origin: string,
+  allowActivationMail: (email: string) => Promise<boolean>,
+) {
   async function issue(email: string, kind: Kind, register = false) {
+    if (kind === "verify" && !(await allowActivationMail(email))) return;
     const token = randomBytes(32).toString("base64url");
     const recipient = await db.$transaction(async (tx) => {
       let users = await findAddressAccounts(tx, email, true);
