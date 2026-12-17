@@ -14,7 +14,14 @@ const categories = { BUG: "Bug", IDEA: "Idea", OTHER: "Other" };
 const selectStyle = "min-h-9 rounded-md border border-input bg-background px-2";
 const myFeedbackPath = "/app/settings/feedback";
 const requestTimeoutMs = 15_000;
-const unknownResult = Symbol();
+type FeedbackResult =
+  | { kind: "idle" }
+  | { kind: "pending" }
+  | { kind: "sent" }
+  | { kind: "mismatch" }
+  | { kind: "unknown" }
+  | { kind: "error"; message: string };
+
 const myFeedbackNewTab = (
   <a
     className="underline underline-offset-4"
@@ -34,14 +41,14 @@ export function SendFeedback() {
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
   const notice = useRef<HTMLParagraphElement>(null);
+  // Each controller identifies one request. A retry can use the same submission ID.
   const activeRequest = useRef<AbortController>(null);
   const submissionId = useRef<string>(null);
-  const [pending, setPending] = useState(false);
-  const [sent, setSent] = useState(false);
-  const [editedReplay, setEditedReplay] = useState(false);
+  const [result, setResult] = useState<FeedbackResult>({ kind: "idle" });
+  const [sendEditsAsNew, setSendEditsAsNew] = useState(false);
   const [messageTooLong, setMessageTooLong] = useState(false);
-  const [error, setError] = useState<string | typeof unknownResult>("");
   const [closedWithUnknownResult, setClosedWithUnknownResult] = useState(false);
+  const pending = result.kind === "pending";
 
   useEffect(() => {
     return () => {
@@ -52,8 +59,10 @@ export function SendFeedback() {
   }, []);
 
   useEffect(() => {
-    if (error || sent || editedReplay) notice.current?.focus();
-  }, [error, sent, editedReplay]);
+    if (result.kind === "idle" || result.kind === "pending" || !dialog.current?.open) return;
+    if (document.activeElement?.matches("input, select, textarea")) return;
+    notice.current?.focus();
+  }, [result]);
 
   function refreshFirstPage() {
     const { pathname, search } = window.location;
@@ -66,10 +75,13 @@ export function SendFeedback() {
     const request = activeRequest.current;
     activeRequest.current = null;
     request?.abort();
-    setPending(false);
-    setClosedWithUnknownResult(request !== null || error === unknownResult);
-    setSent(false);
-    setError("");
+    const unknown = request !== null || result.kind === "unknown";
+    setClosedWithUnknownResult(unknown);
+    if (unknown) {
+      setResult({ kind: "unknown" });
+    } else if (result.kind !== "mismatch") {
+      setResult({ kind: "idle" });
+    }
     dialog.current?.close();
     if (request) refreshFirstPage();
   }
@@ -86,15 +98,17 @@ export function SendFeedback() {
     }
     const pagePath = data.has("includePath") ? window.location.pathname : undefined;
     if (pagePath && pagePath.length > MAX_FEEDBACK_PATH_LENGTH) {
-      setError("The page path is too long. Clear Include current page path and try again.");
+      setResult({
+        kind: "error",
+        message: "The page path is too long. Clear Include current page path and try again.",
+      });
       return;
     }
     const controller = new AbortController();
     submissionId.current ??= crypto.randomUUID();
     activeRequest.current = controller;
     const timeout = window.setTimeout(() => controller.abort(), requestTimeoutMs);
-    setPending(true);
-    setError("");
+    setResult({ kind: "pending" });
     try {
       const response = await fetch("/api/v1/feedback", {
         method: "POST",
@@ -118,32 +132,35 @@ export function SendFeedback() {
           (replay.data.message !== message.trim() || replay.data.category !== category)
         ) {
           submissionId.current = crypto.randomUUID();
-          setEditedReplay(true);
+          setSendEditsAsNew(true);
+          setResult({ kind: "mismatch" });
         } else {
           form.reset();
           submissionId.current = null;
-          setEditedReplay(false);
-          setSent(true);
+          setSendEditsAsNew(false);
+          setResult({ kind: "sent" });
         }
         refreshFirstPage();
       } else if (response.status === 429) {
-        setError("You sent too much feedback. Try again in the next minute.");
+        setResult({
+          kind: "error",
+          message: "You sent too much feedback. Try again in the next minute.",
+        });
       } else if (response.status === 400) {
-        setError("Enter a message and check the category.");
+        setResult({ kind: "error", message: "Enter a message and check the category." });
       } else {
-        setError(unknownResult);
+        setResult({ kind: "unknown" });
         refreshFirstPage();
       }
     } catch {
       if (activeRequest.current === controller) {
-        setError(unknownResult);
+        setResult({ kind: "unknown" });
         refreshFirstPage();
       }
     } finally {
       window.clearTimeout(timeout);
       if (activeRequest.current === controller) {
         activeRequest.current = null;
-        setPending(false);
       }
     }
   }
@@ -153,9 +170,9 @@ export function SendFeedback() {
       <button
         type="button"
         onClick={() => {
-          if (closedWithUnknownResult) setError(unknownResult);
-          setClosedWithUnknownResult(false);
           dialog.current?.showModal();
+          if (closedWithUnknownResult) notice.current?.focus();
+          setClosedWithUnknownResult(false);
         }}
         className="shrink-0 cursor-pointer text-sm underline underline-offset-4"
       >
@@ -178,7 +195,7 @@ export function SendFeedback() {
         <h2 id="feedback-dialog-heading" className="mb-4 text-lg font-semibold">
           Send feedback
         </h2>
-        {sent ? (
+        {result.kind === "sent" ? (
           <div className="grid justify-items-start gap-3">
             <p ref={notice} tabIndex={-1} role="status">
               Feedback sent.
@@ -218,7 +235,8 @@ export function SendFeedback() {
                   setMessageTooLong(Array.from(value).length > MAX_FEEDBACK_MESSAGE_LENGTH);
                   if (value === "") {
                     submissionId.current = null;
-                    setEditedReplay(false);
+                    setSendEditsAsNew(false);
+                    if (result.kind === "mismatch") setResult({ kind: "idle" });
                   }
                 }}
                 required
@@ -257,22 +275,22 @@ export function SendFeedback() {
               />
               Include current page path
             </label>
-            {editedReplay && error !== unknownResult && (
+            {result.kind === "mismatch" && (
               <div>
-                <p ref={error ? undefined : notice} tabIndex={-1} role="status">
+                <p ref={notice} tabIndex={-1} role="status">
                   The earlier version was already saved. This retry did not send your edits.
                 </p>
                 {myFeedbackNewTab}
               </div>
             )}
-            {error && (
+            {(result.kind === "error" || result.kind === "unknown") && (
               <p ref={notice} tabIndex={-1} role="alert" className="text-destructive">
-                {error === unknownResult ? unknownResultWarning : error}
+                {result.kind === "unknown" ? unknownResultWarning : result.message}
               </p>
             )}
             <div className="flex flex-wrap gap-2">
               <Button type="submit" disabled={pending || messageTooLong}>
-                {pending ? "Sending…" : editedReplay ? "Send edits as new feedback" : "Send"}
+                {pending ? "Sending…" : sendEditsAsNew ? "Send edits as new feedback" : "Send"}
               </Button>
               <Button type="button" variant="outline" onClick={close}>
                 Cancel

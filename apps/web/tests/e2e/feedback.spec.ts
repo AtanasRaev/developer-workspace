@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { BASE_URL, E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
 import { scanAccessibility } from "./support/scan-accessibility";
@@ -210,6 +211,151 @@ for (const { change, user } of [
       await expect(category).toHaveValue("BUG");
     } finally {
       release();
+    }
+  });
+}
+
+async function holdFeedbackResponse(page: Page) {
+  let release!: (deliver: boolean) => void;
+  const held = new Promise<boolean>((resolve) => {
+    release = resolve;
+  });
+  let markSaved!: (saved: { status: number; submissionId: string }) => void;
+  const saved = new Promise<{ status: number; submissionId: string }>((resolve) => {
+    markSaved = resolve;
+  });
+  await page.route(
+    "**/api/v1/feedback",
+    async (route) => {
+      const response = await route.fetch();
+      markSaved({
+        status: response.status(),
+        submissionId: route.request().postDataJSON().submissionId,
+      });
+      if (await held) {
+        await route.fulfill({ response });
+      } else {
+        await route.abort();
+      }
+    },
+    { times: 1 },
+  );
+  return { saved, release };
+}
+
+for (const { scenario, user } of [
+  { scenario: "retry saved edits", user: E2E_USERS.feedbackRetryAfterTimeout },
+  { scenario: "retry with more edits", user: E2E_USERS.feedbackEditAfterTimeout },
+  { scenario: "clear and retype the message", user: E2E_USERS.feedbackClearAfterTimeout },
+]) {
+  test(`after a feedback timeout, ${scenario}`, async ({ page }) => {
+    await signUp(page, user);
+    await page.goto("/app/settings");
+    await page.clock.install();
+    const open = page.getByRole("button", { name: "Send feedback" });
+    const dialog = page.getByRole("dialog", { name: "Send feedback" });
+    const message = dialog.getByLabel("Message");
+    const category = dialog.getByLabel("Category");
+    const cancel = dialog.getByRole("button", { name: "Cancel" });
+    const status = dialog.getByRole("status");
+    const alert = dialog.getByRole("alert");
+    const send = dialog.getByRole("button", { name: "Send", exact: true });
+    const sendEdits = dialog.getByRole("button", { name: "Send edits as new feedback" });
+    const feedbackLink = dialog.getByRole("link", { name: /My feedback/ });
+    const mismatch = "The earlier version was already saved. This retry did not send your edits.";
+    const releases: Array<(deliver: boolean) => void> = [];
+
+    try {
+      const first = await holdFeedbackResponse(page);
+      releases.push(first.release);
+      await open.click();
+      await message.fill("First text");
+      await category.selectOption("BUG");
+      await send.click();
+      const original = await first.saved;
+      expect(original.status).toBe(201);
+      await page.keyboard.press("Escape");
+      await expect(open).toBeFocused();
+      first.release(false);
+
+      await open.click();
+      await expect(alert).toBeFocused();
+      const savedEdit = "First text with correction";
+      await message.fill(savedEdit);
+      await category.selectOption("OTHER");
+      await send.click();
+      await expect(status).toHaveText(mismatch);
+      await expect(status).toBeFocused();
+
+      const second = await holdFeedbackResponse(page);
+      releases.push(second.release);
+      await sendEdits.click();
+      const edited = await second.saved;
+      expect(edited.status).toBe(201);
+      expect(edited.submissionId).not.toBe(original.submissionId);
+      await page.clock.fastForward(15_000);
+      await expect(alert).toHaveText(/The server may have saved your message/);
+      await expect(alert).toBeFocused();
+      await expect(feedbackLink).toHaveCount(1);
+      second.release(false);
+
+      if (scenario === "clear and retype the message") {
+        await cancel.click();
+        await expect(open).toBeFocused();
+        await open.click();
+        await expect(alert).toBeFocused();
+        await message.focus();
+        await page.keyboard.press("ControlOrMeta+A");
+        await page.keyboard.press("Backspace");
+        await expect(message).toHaveValue("");
+        await expect(message).toBeFocused();
+        await page.keyboard.type("New draft");
+        await expect(message).toHaveValue("New draft");
+        await expect(message).toBeFocused();
+        await expect(alert).toBeVisible();
+        const added = page.waitForResponse("**/api/v1/feedback");
+        await send.click();
+        const response = await added;
+        expect(response.status()).toBe(201);
+        expect(response.request().postDataJSON().submissionId).not.toBe(edited.submissionId);
+        await expect(status).toHaveText("Feedback sent.");
+        expect(await countFeedbackSubmissions(user.email)).toBe(3);
+        return;
+      }
+
+      const moreEdits = scenario === "retry with more edits";
+      const retryDraft = moreEdits ? `${savedEdit} and another correction` : savedEdit;
+      if (moreEdits) await message.fill(retryDraft);
+      const retry = await holdFeedbackResponse(page);
+      releases.push(retry.release);
+      await sendEdits.click();
+      const replay = await retry.saved;
+      expect(replay).toEqual({ status: 200, submissionId: edited.submissionId });
+      await expect(dialog.getByRole("button", { name: "Sending…" })).toBeDisabled();
+      await cancel.focus();
+      await expect(status).toHaveCount(0);
+      await expect(alert).toHaveCount(0);
+      await expect(feedbackLink).toHaveCount(0);
+      await expect(cancel).toBeFocused();
+      retry.release(true);
+
+      await expect(status).toHaveText(moreEdits ? mismatch : "Feedback sent.");
+      await expect(status).toBeFocused();
+      expect(await countFeedbackSubmissions(user.email)).toBe(2);
+      if (moreEdits) {
+        await expect(message).toHaveValue(retryDraft);
+        await expect(category).toHaveValue("OTHER");
+        await expect(feedbackLink).toHaveCount(1);
+        const added = page.waitForResponse("**/api/v1/feedback");
+        await sendEdits.click();
+        const response = await added;
+        expect(response.status()).toBe(201);
+        expect(response.request().postDataJSON().submissionId).not.toBe(edited.submissionId);
+        await expect(status).toHaveText("Feedback sent.");
+        expect(await countFeedbackSubmissions(user.email)).toBe(3);
+      }
+    } finally {
+      for (const release of releases) release(false);
     }
   });
 }

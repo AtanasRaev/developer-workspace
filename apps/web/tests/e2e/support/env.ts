@@ -25,6 +25,18 @@ export const E2E_USERS = {
     name: "Feedback Category Edit",
     email: "e2e-feedback-category-edit@example.test",
   },
+  feedbackRetryAfterTimeout: {
+    name: "Feedback Retry After Timeout",
+    email: "e2e-feedback-retry-after-timeout@example.test",
+  },
+  feedbackEditAfterTimeout: {
+    name: "Feedback Edit After Timeout",
+    email: "e2e-feedback-edit-after-timeout@example.test",
+  },
+  feedbackClearAfterTimeout: {
+    name: "Feedback Clear After Timeout",
+    email: "e2e-feedback-clear-after-timeout@example.test",
+  },
   feedbackLength: { name: "Feedback Length", email: "e2e-feedback-length@example.test" },
   platformAdmin: { name: "Platform Admin", email: "e2e-platform-admin@example.test" },
   planRecipient: { name: "Plan Recipient", email: "e2e-plan-recipient@example.test" },
