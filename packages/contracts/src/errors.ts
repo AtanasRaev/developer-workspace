@@ -5,6 +5,7 @@ import { MAX_DEVELOPMENT_COST_REPORT_PROJECTS } from "./development-cost-report"
 export const ErrorCode = z.enum([
   "VALIDATION_ERROR",
   "TIMESHEET_EXPORT_LIMIT",
+  "DATA_EXPORT_LIMIT",
   "DEVELOPMENT_COST_REPORT_LIMIT",
   "UNAUTHENTICATED",
   "FORBIDDEN",
@@ -22,6 +23,7 @@ export type ErrorCode = z.infer<typeof ErrorCode>;
 export const ERROR_STATUS: Readonly<Record<ErrorCode, number>> = {
   VALIDATION_ERROR: 400,
   TIMESHEET_EXPORT_LIMIT: 400,
+  DATA_EXPORT_LIMIT: 400,
   DEVELOPMENT_COST_REPORT_LIMIT: 400,
   UNAUTHENTICATED: 401,
   FORBIDDEN: 403,
@@ -39,6 +41,7 @@ export const ERROR_MESSAGES: Readonly<Record<ErrorCode, string>> = {
   VALIDATION_ERROR: "The request is not valid.",
   TIMESHEET_EXPORT_LIMIT:
     "Choose a shorter date range. The export limit is 366 days and 10,000 entries.",
+  DATA_EXPORT_LIMIT: "The export exceeds 4 MB or 20,000 records.",
   DEVELOPMENT_COST_REPORT_LIMIT: `Choose a shorter date range. The report limit is ${MAX_DEVELOPMENT_COST_REPORT_PROJECTS} projects.`,
   UNAUTHENTICATED: "Authentication is required.",
   FORBIDDEN: "You do not have permission for this operation.",

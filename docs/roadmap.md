@@ -189,9 +189,13 @@ The manual workflow checks CI for the tip of `main`, migrates the production dat
 
 New accounts need email verification before sign-in. Existing accounts keep access after the migration. Users can reset a password by email. Both flows use the shared mail transport. See [Authentication](security.md#registration-email-and-password-recovery-implemented-v08).
 
+### Data export (Implemented in the repository, v0.8 slice 6)
+
+Verified users can download their account data. Owners and Admins can download workspace data. Each ZIP file contains a manifest and JSON files. It also contains CSV files for time entries and, in workspace exports, invoices. See [Download your data](data-export.md).
+
 ### Remaining work (Planned, v0.8)
 
-The owner must decide when to enable public registration. Security hardening, onboarding, accessibility, performance and data export remain open.
+The owner must decide when to enable public registration. Security hardening, onboarding, accessibility and performance remain open.
 
 Completion criterion: a developer who does not know the project can install or register, connect a project and start work without help.
 

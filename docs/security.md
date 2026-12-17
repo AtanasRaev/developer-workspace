@@ -433,3 +433,13 @@ The local connector reads only the approved Herdr methods and sends only the sep
 - The production app requires a pooled Neon URL for `devws_app_runtime`. The app rejects `DIRECT_URL`. The GitHub `production` environment holds the direct migration URL for `devws_prod_migrate`. The migration role owns the database. The runtime role receives only the app's table, column and function grants.
 - The `production-backup` environment holds the direct URL for `devws_prod_backup`. This role has read grants and starts transactions in read-only mode. The repository holds only the public age recipient. The backup artifact contains encrypted files. The owner keeps the private age identity offline.
 - Before activation, restrict both GitHub environments to `main`. Keep write access to the repository and changes to the deployment and backup configuration with trusted owners. Review the environment, database role and domain checks during the first deploy. [Production runbook](deployment.md#production-implemented-in-the-repository-v08)
+
+## Data export (Implemented, v0.8)
+
+The export API requires a verified session. The workspace route checks membership and role again in the same database snapshot as the export. An Owner must also be the workspace owner. An Admin can export the workspace records available to its Owner. The account route uses the signed-in user ID to select records.
+
+The export queries select approved fields. Workspace member records contain names, user IDs, and roles. They exclude email addresses, account details, and presence settings. Workspace Herdr links are limited to links of the caller. Exports exclude credential records, hashes, tokens, GitHub bindings, webhook records, and raw Herdr activity. The runtime database role uses its existing grants.
+
+The server writes the bounded archive to a private temporary file. It removes the file name before it writes export data. The operating system releases the file when its descriptor closes. The response sets `Cache-Control: no-store`.
+
+The application log records `data_export.prepared` after the archive is ready. This event includes the caller ID, scope, UTC time, request ID, and workspace ID if applicable. It contains no archive contents, filenames derived from user input, or credentials. The event records that the server prepared the download.

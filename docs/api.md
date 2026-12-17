@@ -312,6 +312,17 @@ Use `GET /api/v1/workspaces/{id}/time-summary`. Only the actual workspace owner 
 - Use a project cursor for the same workspace, time zone, and week. Use an entry cursor for the same workspace, time zone, and date. A cursor that is outside its scope or refers to an entry that no longer contributes gives `400 VALIDATION_ERROR`. Reload the first page when that occurs.
 - Read `week.earnings` and `selectedDay.earnings` for complete workspace totals. Each project row has `weekEarnings` and `dayEarnings`. Each total gives `billableSeconds`, `noRateSeconds`, and `amounts`. A monetary amount is a decimal string in its specified currency. Each entry row gives the billing choice and whether the entry contains billable time without a rate. (Implemented, v0.1 sixth slice)
 
+## Data export (Implemented, v0.8)
+
+- Use `GET /api/v1/account/export.zip` for the signed-in account. Use `GET /api/v1/workspaces/{id}/export.zip` for a workspace. Both require a browser session with a verified email address.
+- The workspace route permits the current Owner or an Admin. An unauthenticated caller gets `401 UNAUTHENTICATED`. A member with a different role gets `403 FORBIDDEN`. A caller without membership gets `404 WORKSPACE_NOT_FOUND`.
+- A successful request returns an `application/zip` attachment with `Cache-Control: no-store`. The filename is `devws-personal-export.zip` or `devws-workspace-export.zip`. `HEAD` checks access and returns the download headers. It uses no export quota.
+- Each account can request up to three personal exports and three workspace exports per UTC minute. The workspace quota applies across all workspaces. An additional request gets `429 RATE_LIMITED`.
+- The limit is 4,000,000 bytes for the ZIP file, or 20,000 JSON records across all files. The archive uses one database snapshot. The server reads records in batches of 200 and permits up to 20 seconds for the database transaction. An export that exceeds the byte or record limit gets `400 DATA_EXPORT_LIMIT` before the download starts.
+- `manifest.json` contains `schemaVersion` (currently `1`), `exportedAt` (ISO 8601 UTC), `appVersion` (the web package version), `scope` (`personal` or `workspace`), and `counts` (JSON record counts by file basename). Each entity file is a JSON array. Dates use UTC. Decimals and 64-bit integers use JSON strings. CSV uses the same text-cell rules and line endings as the [timesheet CSV](#timesheet-csv-export-implemented-v06-first-slice).
+
+See [Download your data](data-export.md) for export contents.
+
 ## Timesheet CSV export (Implemented, v0.6 first slice)
 
 Send `GET /api/v1/workspaces/{id}/timesheet.csv?start=2025-01-01&end=2025-01-31`.

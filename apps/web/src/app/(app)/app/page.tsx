@@ -57,6 +57,14 @@ export default async function OverviewPage() {
                   Your role:{" "}
                   <span className="font-medium">{WORKSPACE_ROLE_LABELS[workspace.role]}</span>
                 </p>
+                {workspace.role === "OWNER" || workspace.role === "ADMIN" ? (
+                  <a
+                    href={`/app/workspaces/${workspace.id}/settings`}
+                    className={buttonVariants({ variant: "outline" })}
+                  >
+                    Workspace settings
+                  </a>
+                ) : null}
                 {dashboard.workspaceId === workspace.id ? (
                   <>
                     <nav aria-label="Personal workspace" className="flex flex-wrap gap-2">

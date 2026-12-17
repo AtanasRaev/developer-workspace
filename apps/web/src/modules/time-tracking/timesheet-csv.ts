@@ -1,6 +1,7 @@
 import "server-only";
 import type { TimesheetCsvQuery } from "@devws/contracts";
 import { ApiError } from "@/lib/api/errors";
+import { csvTextCell } from "@/lib/csv";
 import { getDb } from "@/lib/db";
 import type { Principal } from "@/modules/workspaces/authorization";
 import { requireWorkspaceOwner } from "@/modules/workspaces/team-owner";
@@ -14,13 +15,6 @@ interface TimesheetRow {
   workDate: string;
   seconds: bigint;
   billable: boolean | null;
-}
-
-function projectCell(name: string): string {
-  // Some spreadsheets ignore spaces and control characters before a formula.
-  const startsWithTrigger = /^[\s\p{Cc}\p{Cf}]*[=+@＝＋－＠\t\r\n-]/u.test(name);
-  const text = startsWithTrigger ? `'${name}` : name;
-  return `"${text.replaceAll('"', '""')}"`;
 }
 
 export async function exportTimesheetCsv(
@@ -59,7 +53,7 @@ export async function exportTimesheetCsv(
 
   const lines = ["Project,Work date (UTC),Duration (seconds),Billable"];
   for (const { projectName, workDate, seconds, billable } of rows) {
-    lines.push(`${projectCell(projectName)},${workDate},${seconds},${billable === true}`);
+    lines.push(`${csvTextCell(projectName)},${workDate},${seconds},${billable === true}`);
   }
   return `${lines.join("\r\n")}\r\n`;
 }
