@@ -1,12 +1,12 @@
+import { randomBytes } from "node:crypto";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/lib/db";
-import { authRequest, verifyCapturedEmail } from "../setup/auth-request";
+import { authRequest, PASSWORD, verifyCapturedEmail } from "../setup/auth-request";
 import { resetTestDatabase } from "../setup/reset-db";
 
 const db = getDb();
 const UUIDV7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const EMAIL = "owner@example.com";
-const PASSWORD = "correct-horse-battery-staple";
 
 async function signUpOwner(): Promise<void> {
   const res = await authRequest("/sign-up/email", {
@@ -19,7 +19,7 @@ async function signUpOwner(): Promise<void> {
 
 function wrongSignIn(ip: string | null, headers?: Record<string, string>) {
   return authRequest("/sign-in/email", {
-    body: { email: EMAIL, password: "wrong-password-0000000" },
+    body: { email: EMAIL, password: randomBytes(24).toString("base64url") },
     ip,
     headers,
   });

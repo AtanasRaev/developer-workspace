@@ -4,6 +4,7 @@ import { getDb } from "@/lib/db";
 import { getAuthEnv } from "@/lib/env/server";
 import {
   authRequest,
+  PASSWORD,
   readCapturedMail,
   sessionCookie,
   verifyCapturedEmail,
@@ -12,7 +13,6 @@ import { resetTestDatabase } from "../setup/reset-db";
 
 const db = getDb();
 const UUIDV7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const PASSWORD = "correct-horse-battery-staple";
 const NOT_ALLOWED = {
   code: "SIGNUP_NOT_ALLOWED",
   message: "Registration is not allowed for this email address.",

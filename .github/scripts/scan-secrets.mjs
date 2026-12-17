@@ -43,7 +43,7 @@ const rules = [
 
 const [base, head] = process.argv.slice(2);
 if (!/^[a-f0-9]{40}$/.test(base ?? "") || !/^[a-f0-9]{40}$/.test(head ?? "")) {
-  throw new Error("Pass the full base and head commit SHAs.");
+  throw new Error("Pass the full base and head commit or tree SHAs.");
 }
 
 const diff = (...args) =>
@@ -69,7 +69,9 @@ for (const path of paths) {
       for (const [rule, pattern] of rules) {
         for (const [match, value = match] of line.slice(1).matchAll(pattern)) {
           const digest = createHash("sha256").update(value).digest("hex");
+          // A PEM header identifies a key type. It does not identify a specific key.
           if (
+            rule !== "private-key" &&
             allowlist.some(
               (entry) => entry.path === path && entry.rule === rule && entry.sha256 === digest,
             )

@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,7 +21,7 @@ delete process.env.DIRECT_URL;
 
 // Synthetic authentication values for tests. They are not secrets and are used only here.
 // The developer's .env does not need authentication values to run the tests.
-process.env.BETTER_AUTH_SECRET = "test-only-secret-not-for-production-use-0001";
+process.env.BETTER_AUTH_SECRET = randomBytes(24).toString("base64url");
 process.env.BETTER_AUTH_URL = "http://localhost:3000";
 process.env.SIGNUP_ALLOWED_EMAILS = "owner@example.com, Second@Example.COM ";
 // Most tests need one rate-limit counter per client IP, so the default instance trusts the

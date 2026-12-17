@@ -1,12 +1,18 @@
+import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getDb } from "@/lib/db";
 import { DISABLED_AUTH_PATHS, getAuth } from "@/lib/auth";
-import { authRequest, BASE_URL, sessionCookie, verifyCapturedEmail } from "../setup/auth-request";
+import {
+  authRequest,
+  PASSWORD,
+  BASE_URL,
+  sessionCookie,
+  verifyCapturedEmail,
+} from "../setup/auth-request";
 import { resetTestDatabase } from "../setup/reset-db";
 
 const db = getDb();
 const EMAIL = "owner@example.com";
-const PASSWORD = "correct-horse-battery-staple";
 
 /** Request path for an endpoint path: parameters get synthetic values. */
 function concrete(path: string): string {
@@ -57,7 +63,7 @@ describe("disabled Better Auth endpoints", () => {
             ? {
                 password: PASSWORD,
                 currentPassword: PASSWORD,
-                newPassword: "another-long-password-0001",
+                newPassword: randomBytes(24).toString("base64url"),
                 name: "Changed",
                 image: "javascript:alert(1)",
                 email: "other@example.com",

@@ -16,6 +16,8 @@ const fallbackFactories = new Set([
   "getRouteFallbackHandlers",
   "getExplicitRouteFallbackHandlers",
 ]);
+const authFallbackFactories = new Set(["getAuthFallbackHandlers"]);
+const authFallbackMethods = new Set(["OPTIONS", "PUT", "PATCH", "DELETE"]);
 
 // Accept only a direct call to a named import. A wrapper or alias needs an inventory review.
 function importedCall(
@@ -128,8 +130,22 @@ function readRouteWrites(source: ts.SourceFile, route: string): Map<string, stri
               !element.propertyName &&
               !element.initializer &&
               !element.dotDotDotToken,
+          )
+        ) {
+          throw unsupported();
+        }
+        if (importedCall(source, initializer, fallbackModule, fallbackFactories)) continue;
+        if (
+          route !== "/api/auth/[...all]" ||
+          !name.elements.every((element) =>
+            authFallbackMethods.has(element.name.getText(source)),
           ) ||
-          !importedCall(source, initializer, fallbackModule, fallbackFactories)
+          importedCall(
+            source,
+            initializer,
+            "@/modules/identity/auth-fallback",
+            authFallbackFactories,
+          )?.arguments.length !== 0
         ) {
           throw unsupported();
         }
@@ -226,6 +242,20 @@ it.each([
     true,
   );
   expect(() => readRouteWrites(source, "/api/v1/fixture")).toThrow(error);
+});
+
+it.each([
+  ["/api/auth/[...all]", "export const { POST } = getAuthFallbackHandlers();"],
+  ["/api/auth/[...all]", "export const { PUT } = getAuthFallbackHandlers(config);"],
+  ["/api/v1/fixture", "export const { PUT } = getAuthFallbackHandlers();"],
+])("restricts the auth fallback factory in %s", (route, code) => {
+  const source = ts.createSourceFile(
+    "route.ts",
+    `import { getAuthFallbackHandlers } from "@/modules/identity/auth-fallback"; ${code}`,
+    ts.ScriptTarget.Latest,
+    true,
+  );
+  expect(() => readRouteWrites(source, route)).toThrow("Unsupported route export");
 });
 
 it("lists every write handler with its origin control or documented exemption", () => {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash, createHmac, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { request, type OutgoingHttpHeaders } from "node:http";
 import { test, type TestContext } from "node:test";
 import { receiverDatabaseConfig } from "./database.ts";
@@ -223,7 +223,9 @@ test("exposes only the exact POST route and reports fixed retry and conflict out
 });
 
 test("database config rejects remote or non-test targets and masks bad config input", () => {
-  const host = "postgresql://receiver:synthetic-pass@127.0.0.1:5532";
+  const url = new URL("postgresql://receiver@127.0.0.1:5532");
+  url.password = randomBytes(24).toString("hex");
+  const host = url.href;
   for (const raw of [
     "synthetic-secret",
     `${host}/development`,

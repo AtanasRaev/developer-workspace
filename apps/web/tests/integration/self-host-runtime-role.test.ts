@@ -371,7 +371,7 @@ it("resets a password through the restricted login", async () => {
   expect((await authRequest("/request-password-reset", { body: { email } })).status).toBe(200);
   const link = await readCapturedMail("reset", email);
   const token = new URLSearchParams(link.hash.slice(1)).get("token");
-  const newPassword = "synthetic-restricted-runtime-password";
+  const newPassword = randomBytes(24).toString("base64url");
   expect((await authRequest("/reset-password", { body: { token, newPassword } })).status).toBe(200);
   const signedIn = await authRequest("/sign-in/email", { body: { email, password: newPassword } });
   expect(sessionCookie(signedIn)).toBeDefined();

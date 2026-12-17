@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { createServer, request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { NodeNextRequest } from "next/dist/server/base-http/node";
@@ -6,13 +7,12 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { type Auth, CLIENT_IP_HEADER, createAuth } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { getAuthEnv } from "@/lib/env/server";
-import { authRequest, sessionCookie, verifyCapturedEmail } from "../setup/auth-request";
+import { authRequest, PASSWORD, sessionCookie, verifyCapturedEmail } from "../setup/auth-request";
 import { resetTestDatabase } from "../setup/reset-db";
 
 const db = getDb();
 const EMAIL = "owner@example.com";
 const SECOND_EMAIL = "second@example.com";
-const PASSWORD = "correct-horse-battery-staple";
 
 /** All request headers that can carry a client IP. A client can set each of them. */
 function withoutHeader(headers: Record<string, string>, name: string): Record<string, string> {
@@ -41,7 +41,7 @@ function wrongSignIn(
   email = EMAIL,
 ) {
   return authRequest("/sign-in/email", {
-    body: { email, password: "wrong-password-0000000" },
+    body: { email, password: randomBytes(24).toString("base64url") },
     ip,
     headers,
     auth,

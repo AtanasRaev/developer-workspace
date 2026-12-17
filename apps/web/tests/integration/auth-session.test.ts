@@ -1,7 +1,9 @@
+import { randomBytes } from "node:crypto";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/lib/db";
 import {
   authRequest,
+  PASSWORD,
   BASE_URL,
   SESSION_COOKIE,
   sessionCookie,
@@ -11,7 +13,6 @@ import { resetTestDatabase } from "../setup/reset-db";
 
 const db = getDb();
 const EMAIL = "owner@example.com";
-const PASSWORD = "correct-horse-battery-staple";
 
 let ipCounter = 0;
 /** A new client IP for each request, so the rate limits do not apply in these tests. */
@@ -69,7 +70,7 @@ describe("sign-in", () => {
 
   it("returns the same 401 body for a wrong password and an unknown email", async () => {
     await signUpOwner();
-    const wrongPassword = await signIn(EMAIL, "wrong-password-0000000");
+    const wrongPassword = await signIn(EMAIL, randomBytes(24).toString("base64url"));
     const unknownEmail = await signIn("nobody@example.com", PASSWORD);
     expect(wrongPassword.status).toBe(401);
     expect(unknownEmail.status).toBe(401);

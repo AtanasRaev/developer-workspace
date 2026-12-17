@@ -69,7 +69,11 @@ Rules:
 
 The `Verify` job runs `pnpm audit` through `.github/scripts/check-audit.mjs`. A high or critical finding must match the advisory ID, severity, package, version and dependency path in `.github/security/audit-allowlist.json`. The check fails for findings after the review date and for an invalid audit report.
 
-The job verifies the SHA-256 checksum of the repository secret scanner before it runs. The scanner checks added lines between the PR merge base and PR head. For a push, it uses the previous tip of `main` or the merge base with `origin/main`. It reports the path, line and rule. It keeps the matching value out of the log. The allow-list in `.github/security/secret-allowlist.json` permits exact synthetic values by path, rule and SHA-256 digest. Check each exception in review. Regenerate the scanner checksum with `sha256sum .github/scripts/scan-secrets.mjs > .github/security/secret-scanner.sha256` after a reviewed scanner change.
+The job verifies the SHA-256 checksums of the secret scanner and its allow-list. The scanner checks added lines between the PR merge base and PR head. For a push, it uses the previous tip of `main` or the merge base with `origin/main`. It reports the path, line and rule. It keeps the matching value out of the log. The allow-list in `.github/security/secret-allowlist.json` permits exact synthetic values by path, rule and SHA-256 digest. Check each exception in review. After a reviewed change, update the checksums:
+
+```sh
+sha256sum .github/scripts/scan-secrets.mjs .github/security/secret-allowlist.json > .github/security/secret-scanner.sha256
+```
 
 ### Compose smoke test (Implemented, v0.8)
 

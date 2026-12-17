@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import type { PrismaClient } from "@/generated/prisma/client";
 import {
@@ -11,7 +12,7 @@ import {
 // The instance is not used for requests. A client object is not necessary to read the endpoints.
 const auth = createAuth(
   {
-    BETTER_AUTH_SECRET: "test-only-secret-not-for-production-use-0001",
+    BETTER_AUTH_SECRET: randomBytes(24).toString("base64url"),
     BETTER_AUTH_URL: "http://localhost:3000",
     SIGNUP_ALLOWED_EMAILS: "",
     AUTH_TRUSTED_PROXY: "none",

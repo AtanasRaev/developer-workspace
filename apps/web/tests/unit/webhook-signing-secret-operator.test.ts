@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { expect, test, vi } from "vitest";
@@ -13,7 +14,7 @@ const teamId = "team_SyntheticReceiver";
 const name = "devws-webhook-development";
 const domain = "receiver.example.invalid";
 const key = "GITHUB_WEBHOOK_SECRET";
-const token = "synthetic-token-for-webhook-test";
+const token = randomBytes(24).toString("base64url");
 const project = {
   id: projectId,
   name,

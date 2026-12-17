@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { serverEnv } from "../e2e/support/env";
 import {
@@ -16,7 +17,7 @@ const SHELL = {
   DATABASE_URL: "postgresql://dev_user:dev-pw@db.example.test:5432/devws_dev",
   DIRECT_URL: "postgresql://dev_user:dev-pw@db.example.test:5432/devws_dev",
   TEST_DATABASE_URL: TEST_URL,
-  BETTER_AUTH_SECRET: "dev-shell-secret-value-that-must-not-pass-0001",
+  BETTER_AUTH_SECRET: randomBytes(24).toString("base64url"),
   BETTER_AUTH_URL: "http://localhost:3000",
   BETTER_AUTH_TRUSTED_ORIGINS: "https://dev-shell.example.test",
   BETTER_AUTH_SECRETS: "dev-shell-secrets",

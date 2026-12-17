@@ -36,6 +36,8 @@ Run these commands in the repository root.
    pnpm test
    ```
 
+   The GitHub webhook unit tests use `openssl` to make TLS certificates for the loopback server.
+
 2. For each complete integration run, start a fresh disposable loopback cluster with PostgreSQL 17 or later. The webhook tests leave a schema and roles in the cluster. Set `TEST_DATABASE_URL` to a superuser login that owns the test database. Use SCRAM password authentication (`scram-sha-256`) for loopback connections. Trust authentication accepts stale passwords, so the role tests cannot verify password rotation. Apply the migrations to the guarded test database. The GitHub webhook tests provision synthetic roles. Refer to [Database roles](github-merge-webhook.md#database-roles-implemented-locally).
 
 3. Run the integration tests:

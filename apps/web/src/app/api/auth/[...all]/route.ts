@@ -4,6 +4,7 @@ import { MISSING_FORWARDED_FOR } from "@/lib/forwarded-for";
 import { getLogger, reduceLogArg } from "@/lib/logger";
 import { withRequestContext } from "@/lib/request-context";
 import { applyHsts } from "@/lib/security/hsts";
+import { getAuthFallbackHandlers } from "@/modules/identity/auth-fallback";
 
 // The handler is resolved per request, so the build does not need authentication variables.
 // Each request runs in a request context: the response gets `x-request-id`, and the
@@ -41,3 +42,5 @@ export function GET(request: Request, context?: AuthRouteContext): Promise<Respo
 export function POST(request: Request, context?: AuthRouteContext): Promise<Response> {
   return dispatch(request, context);
 }
+
+export const { OPTIONS, PUT, PATCH, DELETE } = getAuthFallbackHandlers();

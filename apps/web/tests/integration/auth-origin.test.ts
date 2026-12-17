@@ -2,12 +2,17 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { createAuth } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { getAuthEnv } from "@/lib/env/server";
-import { authRequest, BASE_URL, sessionCookie, verifyCapturedEmail } from "../setup/auth-request";
+import {
+  authRequest,
+  PASSWORD,
+  BASE_URL,
+  sessionCookie,
+  verifyCapturedEmail,
+} from "../setup/auth-request";
 import { resetTestDatabase } from "../setup/reset-db";
 
 const db = getDb();
 const EMAIL = "owner@example.com";
-const PASSWORD = "correct-horse-battery-staple";
 
 async function signUpAndCookie(): Promise<string> {
   const res = await authRequest("/sign-up/email", {

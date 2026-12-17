@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseEnv } from "node:util";
@@ -91,10 +92,10 @@ export const E2E_USERS = {
 } as const;
 
 /** A synthetic password (15 to 128 characters). It is not a secret. */
-export const E2E_PASSWORD = "e2e-only-password-not-a-secret-0001";
+export const E2E_PASSWORD = randomBytes(24).toString("base64url");
 
 /** A synthetic secret for the E2E server only. It is not a secret. */
-const E2E_AUTH_SECRET = "e2e-only-secret-not-for-production-use-0001";
+const E2E_AUTH_SECRET = randomBytes(24).toString("base64url");
 
 export const E2E_GITHUB_BINDING = {
   workspaceId: "00000000-0000-4000-8000-000000000044",

@@ -15,7 +15,7 @@ for (const [name, mode, hops] of [
   ["Vercel mode", "vercel", "0"],
   ["one-hop mode", "none", "1"],
 ] as const) {
-  test(`rejects a missing forwarding header in ${name}`, async ({ request }) => {
+  test(`checks forwarding and HSTS in ${name}`, async ({ request }) => {
     // Reuse the production build. Send an HTTP request with no forwarding header to Next.js.
     const server = spawn(process.execPath, [nextCli, "start", "-H", "127.0.0.1", "-p", "0"], {
       env: {
@@ -61,6 +61,23 @@ for (const [name, mode, hops] of [
         expect(https.status()).toBe(200);
         expect(https.headers()["strict-transport-security"]).toBe("max-age=31536000");
       }
+
+      for (const scheme of ["http", "https"]) {
+        for (const method of ["OPTIONS", "PUT", "PATCH", "DELETE"]) {
+          const response = await request.fetch(origin + authPath, {
+            method,
+            headers: { "X-Forwarded-Proto": scheme, "X-Forwarded-For": "203.0.113.1" },
+          });
+          expect(response.status(), `${scheme} ${method}`).toBe(method === "OPTIONS" ? 204 : 405);
+          expect(response.headers().allow).toBe(
+            method === "OPTIONS" ? "GET, HEAD, OPTIONS, POST" : undefined,
+          );
+          expect(response.headers()["strict-transport-security"], `${scheme} ${method}`).toBe(
+            scheme === "https" ? "max-age=31536000" : undefined,
+          );
+        }
+      }
+      expect(await countRateLimits()).toBe(1);
     } finally {
       output.close();
       server.kill("SIGTERM");

@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import {
   afterAll,
   afterEach,
@@ -14,6 +15,7 @@ import { getDb } from "@/lib/db";
 import { getAuthEnv } from "@/lib/env/server";
 import {
   authRequest,
+  PASSWORD,
   BASE_URL,
   SESSION_COOKIE,
   sessionCookie,
@@ -24,11 +26,10 @@ import { resetTestDatabase } from "../setup/reset-db";
 
 const db = getDb();
 const EMAIL = "owner@example.com";
-const PASSWORD = "correct-horse-battery-staple";
-const WRONG_PASSWORD = "wrong-password-0000000";
+const WRONG_PASSWORD = randomBytes(24).toString("base64url");
 const METHODS = ["log", "info", "warn", "error", "debug", "trace"] as const;
-const SYNTHETIC_TOKEN = "SyntheticSessionToken0123456789abcdefXYZ";
-const DB_ERROR_SECRET = "db-error-secret-0001";
+const SYNTHETIC_TOKEN = randomBytes(24).toString("base64url");
+const DB_ERROR_SECRET = `invalid:${randomBytes(24).toString("base64url")}`;
 
 let spies: MockInstance[] = [];
 let ipCounter = 0;

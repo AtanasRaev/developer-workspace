@@ -1,8 +1,9 @@
+import { randomBytes } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { checkDeploymentAlias } from "../../scripts/check-deployment-alias";
 
 const ENV = {
-  VERCEL_TOKEN: "synthetic-token-never-print",
+  VERCEL_TOKEN: randomBytes(24).toString("base64url"),
   VERCEL_ORG_ID: "team_test123",
   VERCEL_PROJECT_ID: "prj_test123",
   DEPLOYMENT_URL: "https://generated.example.com",

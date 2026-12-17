@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { type Page, request as playwrightRequest } from "@playwright/test";
 import { BASE_URL, E2E_USERS, serverLogFile } from "./support/env";
@@ -13,7 +14,7 @@ import { countSessions, countUsers, deleteE2eUsers } from "./support/test-db";
 
 const USER = E2E_USERS.noScript;
 /** A synthetic password for these tests only. It is not a secret. */
-const PASSWORD = "e2e-no-script-password-not-a-secret-0002";
+const PASSWORD = randomBytes(24).toString("base64url");
 const NO_SCRIPT_MESSAGE =
   "This form needs JavaScript. Turn on JavaScript in your browser, then reload the page.";
 

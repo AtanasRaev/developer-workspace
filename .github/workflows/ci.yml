@@ -248,7 +248,8 @@ jobs:
             -H "Origin: ${origin}" -H 'Content-Type: application/json' \
             --data '{"name":"Compose Smoke","email":"compose-smoke@example.com"}' \
             "${origin}/api/auth/sign-up/email"
-          verify_body="$(docker compose exec -T web node -e '
+          smoke_password="$(openssl rand -hex 24)"
+          verify_body="$(SMOKE_PASSWORD="${smoke_password}" docker compose exec -e SMOKE_PASSWORD -T web node -e '
             const { readFileSync } = require("node:fs");
             const { createHash } = require("node:crypto");
             const key = createHash("sha256").update("compose-smoke@example.com").digest("hex");
@@ -257,7 +258,7 @@ jobs:
               for (let attempt = 0; attempt < 50; attempt++) {
                 try {
                   const link = new URL(readFileSync(path, "utf8"));
-                  process.stdout.write(JSON.stringify({token: new URLSearchParams(link.hash.slice(1)).get("token"), name: "Compose Smoke", newPassword: "compose-smoke-test-password"}));
+                  process.stdout.write(JSON.stringify({token: new URLSearchParams(link.hash.slice(1)).get("token"), name: "Compose Smoke", newPassword: process.env.SMOKE_PASSWORD}));
                   return;
                 } catch (error) {
                   if (error.code !== "ENOENT") throw new Error("Could not read the capture file.");
@@ -271,7 +272,7 @@ jobs:
             --data "${verify_body}" "${origin}/api/auth/verify-email"
           curl --fail --silent --show-error --max-time 10 --output /dev/null \
             -H "Origin: ${origin}" -H 'Content-Type: application/json' \
-            --data '{"email":"compose-smoke@example.com","password":"compose-smoke-test-password"}' \
+            --data "$(printf '{"email":"compose-smoke@example.com","password":"%s"}' "${smoke_password}")" \
             "${origin}/api/auth/sign-in/email"
 
           runtime_sql() {
