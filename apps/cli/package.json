@@ -16,9 +16,9 @@
     "@devws/contracts": "workspace:*"
   },
   "devDependencies": {
-    "@types/node": "24.19.2",
-    "eslint": "9.39.5",
-    "eslint-config-next": "16.4.6",
-    "typescript": "6.0.3"
+    "@types/node": "26.6.12",
+    "eslint": "10.17.0",
+    "eslint-config-next": "16.5.1",
+    "typescript": "7.0.2"
   }
 }
