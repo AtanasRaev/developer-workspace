@@ -14,7 +14,11 @@ interface AuthPageProps {
 /** The layout of the sign-in and sign-up pages. A signed-in user gets a link, not a redirect. */
 export function AuthPage({ title, description, signedIn, footer, children }: AuthPageProps) {
   return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-sm flex-col justify-center gap-6 px-4 py-10">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="mx-auto flex min-h-dvh w-full max-w-sm flex-col justify-center gap-6 px-4 py-10"
+    >
       <Link href="/" className="text-sm font-medium text-muted-foreground hover:text-foreground">
         Developer Workspace
       </Link>

@@ -183,36 +183,38 @@ export function summarizeHerdrActivity(ordered: ActivityRow[], windowStart: Date
   return { sessions };
 }
 
-async function listHerdrAttention(
+type AlertRow = Omit<Attention, "observedAt"> & {
+  deviceId: string;
+  observedAt: Date;
+  attentionReceivedAt: Date;
+  attentionSequence: number;
+  attentionPosition: number;
+};
+
+function readAlerts(
   db: Prisma.TransactionClient,
   workspaceId: string,
-  deviceId: string,
-  streamId: string,
+  deviceIds: string,
   checkedAt: Date,
-  paging?: AlertPaging,
-): Promise<AlertPage> {
+  newer: boolean,
+  limit: number,
+  cursor?: HerdrAlertCursor,
+) {
   const oldest = new Date(checkedAt.getTime() - freshnessMs);
   // A marker can be observed up to five seconds after receipt.
   const oldestReceipt = new Date(oldest.getTime() - receiptClockSkewMs);
-  function readAlerts(newer: boolean, limit: number, cursor?: HerdrAlertCursor) {
-    const [, , receiptTime, sequence, position, agentId] = cursor ?? [];
-    const direction = newer ? Prisma.sql`ASC` : Prisma.sql`DESC`;
-    const comparison = newer ? Prisma.sql`>` : Prisma.sql`<`;
-    const boundary = receiptTime
-      ? Prisma.sql`AND ("attentionReceivedAt", "attentionSequence", "attentionPosition", "agentSessionId")
-          ${comparison} (${new Date(receiptTime)}, ${sequence}::integer, ${position}::integer, ${agentId})`
-      : Prisma.empty;
-    return db.$queryRaw<
-      (Omit<Attention, "observedAt"> & {
-        observedAt: Date;
-        attentionReceivedAt: Date;
-        attentionSequence: number;
-        attentionPosition: number;
-      })[]
-    >`
-    SELECT a."attentionReceiptId" AS "receiptId", a."agentSessionId", a."agentType",
+  const [, , receiptTime, sequence, position, agentId] = cursor ?? [];
+  const direction = newer ? Prisma.sql`ASC` : Prisma.sql`DESC`;
+  const comparison = newer ? Prisma.sql`>` : Prisma.sql`<`;
+  const boundary = receiptTime
+    ? Prisma.sql`AND ("attentionReceivedAt", "attentionSequence", "attentionPosition", "agentSessionId")
+        ${comparison} (${new Date(receiptTime)}, ${sequence}::integer, ${position}::integer, ${agentId})`
+    : Prisma.empty;
+  return db.$queryRaw<AlertRow[]>`
+    SELECT c."deviceId", a."attentionReceiptId" AS "receiptId", a."agentSessionId", a."agentType",
         a."attentionAt" AS "observedAt", a."attentionReceivedAt", a."attentionSequence", a."attentionPosition"
     FROM "HerdrCoverage" c
+    JOIN "HerdrDevice" d ON d."workspaceId" = c."workspaceId" AND d.id = c."deviceId"
     CROSS JOIN LATERAL (
       SELECT "attentionReceiptId", "agentSessionId", "agentType", "attentionAt",
           "attentionReceivedAt", "attentionSequence", "attentionPosition"
@@ -226,15 +228,41 @@ async function listHerdrAttention(
           "attentionPosition" ${direction}, "agentSessionId" ${direction}
       LIMIT ${limit}
     ) a
-    WHERE c."workspaceId" = ${workspaceId}::uuid AND c."deviceId" = ${deviceId}::uuid
-        AND c."streamId" = ${streamId}::uuid AND c."heartbeatReceivedAt" > ${oldest}
-    ORDER BY a."attentionReceivedAt" ${direction}, a."attentionSequence" ${direction},
+    WHERE c."workspaceId" = ${workspaceId}::uuid
+        AND c."deviceId" = ANY(string_to_array(${deviceIds}, ',')::uuid[])
+        AND c."streamId" = d."streamId" AND c."heartbeatReceivedAt" > ${oldest}
+    ORDER BY c."deviceId", a."attentionReceivedAt" ${direction}, a."attentionSequence" ${direction},
         a."attentionPosition" ${direction}, a."agentSessionId" ${direction}
-    `;
-  }
-  const rows = await readAlerts(paging?.newer ?? false, attentionLimit + 1, paging?.cursor);
+  `;
+}
+
+export async function readInitialHerdrAlerts(
+  db: Prisma.TransactionClient,
+  workspaceId: string,
+  deviceIds: string,
+  checkedAt: Date,
+) {
+  if (!deviceIds) return new Map<string, AlertRow[]>();
+  return groupDeviceRows(
+    await readAlerts(db, workspaceId, deviceIds, checkedAt, false, attentionLimit + 1),
+  );
+}
+
+async function listHerdrAttention(
+  db: Prisma.TransactionClient,
+  workspaceId: string,
+  deviceId: string,
+  streamId: string,
+  checkedAt: Date,
+  initial: AlertRow[],
+  paging?: AlertPaging,
+): Promise<AlertPage> {
+  const oldestReceipt = new Date(checkedAt.getTime() - freshnessMs - receiptClockSkewMs);
+  const readPage = (newer: boolean, limit: number, cursor: HerdrAlertCursor) =>
+    readAlerts(db, workspaceId, deviceId, checkedAt, newer, limit, cursor);
+  const rows = paging ? await readPage(paging.newer, attentionLimit + 1, paging.cursor) : initial;
   if (paging?.newer && rows.length < attentionLimit) {
-    return listHerdrAttention(db, workspaceId, deviceId, streamId, checkedAt);
+    return listHerdrAttention(db, workspaceId, deviceId, streamId, checkedAt, initial);
   }
   const page = rows.slice(0, attentionLimit);
   if (paging?.newer) page.reverse();
@@ -250,14 +278,14 @@ async function listHerdrAttention(
   const last = page.at(-1);
   const olderCursor = last && cursorFor(last);
   const hasOlder = paging?.newer
-    ? olderCursor !== undefined && (await readAlerts(false, 1, olderCursor)).length > 0
+    ? olderCursor !== undefined && (await readPage(false, 1, olderCursor)).length > 0
     : hasMore;
   const olderAlertCursor = hasOlder && olderCursor ? olderCursor.join("~") : null;
   let newerAlertCursor = null;
   if (paging && (!paging.newer || hasMore)) {
     if (page[0]) {
       const newerCursor = cursorFor(page[0]);
-      if (paging.newer || (await readAlerts(true, 1, newerCursor)).length > 0) {
+      if (paging.newer || (await readPage(true, 1, newerCursor)).length > 0) {
         newerAlertCursor = newerCursor.join("~");
       }
     } else {
@@ -293,36 +321,65 @@ async function listHerdrAttention(
   };
 }
 
-export async function listRecentHerdrActivity(
+type RecentRow = ActivityRow & { deviceId: string; baselineAt: Date | null; limited: boolean };
+
+export function groupDeviceRows<T extends { deviceId: string }>(rows: T[]) {
+  const groups = new Map<string, T[]>();
+  for (const row of rows) {
+    const group = groups.get(row.deviceId);
+    if (group) group.push(row);
+    else groups.set(row.deviceId, [row]);
+  }
+  return groups;
+}
+
+export async function readRecentHerdrRows(
+  db: Prisma.TransactionClient,
+  workspaceId: string,
+  deviceIds: string,
+  checkedAt: Date,
+) {
+  const windowStart = new Date(checkedAt.getTime() - windowMs);
+  // Limit each device's receipts before the baseline join. Older baselines prove stream identity.
+  const rows = await db.$queryRaw<RecentRow[]>`
+    SELECT device.id AS "deviceId", activity.*
+    FROM "HerdrDevice" device
+    CROSS JOIN LATERAL (
+      WITH recent AS MATERIALIZED (
+        SELECT id, "streamId", sequence, kind, "sentAt", "receivedAt", observations, "attentionPositions"
+        FROM "HerdrSubmission"
+        WHERE "workspaceId" = ${workspaceId}::uuid AND "deviceId" = device.id
+            AND "receivedAt" >= ${windowStart} AND "receivedAt" <= ${checkedAt}
+        ORDER BY "receivedAt" DESC, "streamId", sequence DESC
+        LIMIT ${receiptLimit + 1}
+      ), bounded AS (
+        SELECT * FROM recent ORDER BY "receivedAt" DESC, "streamId", sequence DESC LIMIT ${receiptLimit}
+      )
+      SELECT r.*, b."sentAt" AS "baselineAt", (SELECT count(*) FROM recent) > ${receiptLimit} AS limited
+      FROM bounded r
+      LEFT JOIN "HerdrSubmission" b ON b."workspaceId" = ${workspaceId}::uuid
+          AND b."deviceId" = device.id AND b."streamId" = r."streamId"
+          AND b.sequence = 0 AND b.kind = 'baseline'
+    ) activity
+    WHERE device."workspaceId" = ${workspaceId}::uuid
+        AND device.id = ANY(string_to_array(${deviceIds}, ',')::uuid[])
+    ORDER BY device.id, activity."baselineAt", activity.sequence
+  `;
+  return groupDeviceRows(rows);
+}
+
+export async function summarizeRecentHerdrActivity(
   db: Prisma.TransactionClient,
   workspaceId: string,
   deviceId: string,
   liveStreamId: string | null,
   checkedAt: Date,
   associations: Awaited<ReturnType<typeof listAssociations>>,
+  rows: RecentRow[],
+  initialAlerts: AlertRow[],
   paging?: AlertPaging,
 ): Promise<Pick<Device, "activity"> & AlertPage> {
   const windowStart = new Date(checkedAt.getTime() - windowMs);
-  // Apply the bound before joining baselines or expanding observations. Baselines
-  // outside the window prove stream identity but do not contribute samples.
-  const rows = await db.$queryRaw<(ActivityRow & { baselineAt: Date | null; limited: boolean })[]>`
-    WITH recent AS MATERIALIZED (
-      SELECT id, "streamId", sequence, kind, "sentAt", "receivedAt", observations, "attentionPositions"
-      FROM "HerdrSubmission"
-      WHERE "workspaceId" = ${workspaceId}::uuid AND "deviceId" = ${deviceId}::uuid
-          AND "receivedAt" >= ${windowStart} AND "receivedAt" <= ${checkedAt}
-      ORDER BY "receivedAt" DESC, "streamId", sequence DESC
-      LIMIT ${receiptLimit + 1}
-    ), bounded AS (
-      SELECT * FROM recent ORDER BY "receivedAt" DESC, "streamId", sequence DESC LIMIT ${receiptLimit}
-    )
-    SELECT r.*, b."sentAt" AS "baselineAt", (SELECT count(*) FROM recent) > ${receiptLimit} AS limited
-    FROM bounded r
-    LEFT JOIN "HerdrSubmission" b ON b."workspaceId" = ${workspaceId}::uuid
-        AND b."deviceId" = ${deviceId}::uuid AND b."streamId" = r."streamId"
-        AND b.sequence = 0 AND b.kind = 'baseline'
-    ORDER BY b."sentAt", r.sequence
-  `;
   const { sessions } = summarizeHerdrActivity(
     rows.filter(({ baselineAt }) => baselineAt !== null),
     windowStart,
@@ -356,7 +413,15 @@ export async function listRecentHerdrActivity(
       })),
     },
     ...(liveStreamId
-      ? await listHerdrAttention(db, workspaceId, deviceId, liveStreamId, checkedAt, paging)
+      ? await listHerdrAttention(
+          db,
+          workspaceId,
+          deviceId,
+          liveStreamId,
+          checkedAt,
+          initialAlerts,
+          paging,
+        )
       : {
           attention: [],
           attentionTruncated: false,

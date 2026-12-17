@@ -23,7 +23,7 @@ export default async function AccountSettingsPage({
     }),
   );
   return (
-    <main className="grid gap-6">
+    <main id="main-content" tabIndex={-1} className="grid gap-6">
       <h1 className="text-2xl font-semibold tracking-tight">Account settings</h1>
       <section aria-labelledby="account-export-heading" className="grid justify-items-start gap-3">
         <h2 id="account-export-heading" className="text-lg font-semibold">

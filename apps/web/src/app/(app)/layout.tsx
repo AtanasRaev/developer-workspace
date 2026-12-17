@@ -5,7 +5,7 @@ import { SessionKeepAlive } from "@/components/app/session-keep-alive";
 import { SignOutButton } from "@/components/app/sign-out-button";
 import { withPageErrors } from "@/lib/page-errors";
 import { requirePageSession } from "@/lib/page-session";
-import { getMe } from "@/modules/identity/me";
+import { getPageMe } from "@/modules/identity/me";
 
 /**
  * The signed-in area. The proxy only checks that a session cookie exists. This layout checks the
@@ -13,7 +13,7 @@ import { getMe } from "@/modules/identity/me";
  */
 export default async function AppLayout({ children }: Readonly<{ children: ReactNode }>) {
   const principal = await requirePageSession();
-  const me = await withPageErrors(() => getMe(principal));
+  const me = await withPageErrors(() => getPageMe(principal));
   return (
     <div className="flex min-h-dvh flex-col">
       <header className="border-b border-border print:hidden">

@@ -12,7 +12,11 @@ export const metadata: Metadata = {
  */
 export default function NotFound() {
   return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-2xl flex-col justify-center gap-4 px-4 py-10">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="mx-auto flex min-h-dvh w-full max-w-2xl flex-col justify-center gap-4 px-4 py-10"
+    >
       <h1 className="text-lg font-semibold">Page not found</h1>
       <p className="text-sm text-muted-foreground">This page does not exist.</p>
       <div>

@@ -12,7 +12,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { requirePageSession } from "@/lib/page-session";
 import { listClients } from "@/modules/clients";
 import { readGitHubRepository } from "@/modules/github-repositories";
-import { getMe } from "@/modules/identity/me";
+import { getPageMe } from "@/modules/identity/me";
 import { listRepositoryLinks } from "@/modules/manual-links";
 import { getProjectDetail, listProjectRates } from "@/modules/projects";
 import { getProjectTimer } from "@/modules/time-tracking/timer";
@@ -82,7 +82,7 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
             query.data.cursor
               ? listProjectRates(principal, workspaceId, projectId, { limit: 1 })
               : undefined,
-            project.archivedAt === null ? getMe(principal) : undefined,
+            project.archivedAt === null ? getPageMe(principal) : undefined,
             personal ? listRepositoryLinks(principal, workspaceId, projectId) : undefined,
             personal ? listProjectTerminalTokens(principal, workspaceId, projectId) : undefined,
             personal ? readGitHubRepository(principal, workspaceId, projectId) : undefined,
@@ -101,7 +101,7 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
       : {};
 
   return (
-    <main className="grid gap-6">
+    <main id="main-content" tabIndex={-1} className="grid gap-6">
       <Link href={backPath} className="w-fit text-sm underline underline-offset-4">
         Back to projects
       </Link>

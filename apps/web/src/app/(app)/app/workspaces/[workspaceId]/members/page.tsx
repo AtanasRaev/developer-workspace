@@ -52,7 +52,7 @@ export default async function TeamMembersPage({ params, searchParams }: TeamMemb
     : [];
   const path = `/app/workspaces/${page?.workspaceId ?? workspaceId}/members`;
   return (
-    <main className="grid gap-6">
+    <main id="main-content" tabIndex={-1} className="grid gap-6">
       <OverviewLink className="w-fit text-sm underline underline-offset-4">
         Back to overview
       </OverviewLink>

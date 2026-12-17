@@ -14,7 +14,13 @@ import {
   type Principal,
   type WorkspaceAccess,
 } from "@/modules/workspaces/authorization";
-import { listRecentHerdrActivity, readings } from "./activity";
+import {
+  groupDeviceRows,
+  readInitialHerdrAlerts,
+  readRecentHerdrRows,
+  readings,
+  summarizeRecentHerdrActivity,
+} from "./activity";
 import { listAssociations } from "./associations";
 
 type Device = HerdrMonitoring["devices"][number];
@@ -76,62 +82,85 @@ async function listDevices(
   const truncated = deviceLimit !== undefined && devices.length > deviceLimit;
   const historyFetchLimit = historyLimit + 1;
 
-  const items = await Promise.all(
-    devices.slice(0, deviceLimit).map(async (device): Promise<Device> => {
-      const current =
-        device.coverage !== "awaitingBaseline"
-          ? await db.$queryRaw<{ value: unknown }[]>`
-        SELECT "latestReading" AS value
+  const selected = devices.slice(0, deviceLimit);
+  if (!selected.length) return { items: [], truncated };
+  const deviceIds = selected.map(({ id }) => id).join(",");
+  const liveDeviceIds = selected
+    .filter(({ coverage, streamId }) => coverage === "current" && streamId !== null)
+    .map(({ id }) => id)
+    .join(",");
+  const [currentRows, historyRows, recentRows, alerts] = await Promise.all([
+    db.$queryRaw<{ deviceId: string; value: unknown }[]>`
+      SELECT d.id AS "deviceId", a."latestReading" AS value
+      FROM "HerdrDevice" d
+      CROSS JOIN LATERAL (
+        SELECT "latestReading", "agentSessionId"
         FROM "HerdrAgentState"
-        WHERE "workspaceId" = ${workspaceId}::uuid AND "deviceId" = ${device.id}::uuid
+        WHERE "workspaceId" = d."workspaceId" AND "deviceId" = d.id
         ORDER BY "agentSessionId"
         LIMIT ${agentLimit + 1}
-      `
-          : [];
-      // A baseline's accepted send time orders streams. The server receipt clock supplies
-      // freshness, and can move independently of the accepted activity order.
-      const historyRows = await db.$queryRaw<
-        {
-          kind: string;
-          streamId: string;
-          receivedAt: Date;
-          observations: unknown[];
-          gapBeforeBaseline: boolean;
-        }[]
-      >`
-      WITH streams AS (
-        SELECT b."streamId", b."sentAt"
-        FROM "HerdrSubmission" b
-        WHERE b."workspaceId" = ${workspaceId}::uuid AND b."deviceId" = ${device.id}::uuid
-            AND b.kind = 'baseline'
-        ORDER BY b."sentAt" DESC
-        LIMIT ${historyFetchLimit}
-      ), activity AS (
-        SELECT s.kind, s."streamId", s.sequence, s."receivedAt", s.observations,
-            s."gapBeforeBaseline", b."sentAt" AS "baselineAt"
-        FROM streams b
-        CROSS JOIN LATERAL (
-          SELECT s.kind, s."streamId", s.sequence, s."receivedAt", s.observations, s."gapBeforeBaseline"
-          FROM "HerdrSubmission" s
-          WHERE s."workspaceId" = ${workspaceId}::uuid AND s."deviceId" = ${device.id}::uuid
-              AND s."streamId" = b."streamId" AND s.kind <> 'heartbeat'
-          ORDER BY s.sequence DESC
+      ) a
+      WHERE d."workspaceId" = ${workspaceId}::uuid AND d.id = ANY(string_to_array(${deviceIds}, ',')::uuid[])
+      ORDER BY d.id, a."agentSessionId"
+    `,
+    db.$queryRaw<
+      {
+        deviceId: string;
+        kind: string;
+        streamId: string;
+        receivedAt: Date;
+        observations: unknown[];
+        gapBeforeBaseline: boolean;
+      }[]
+    >`
+      SELECT device.id AS "deviceId", activity.*
+      FROM "HerdrDevice" device
+      CROSS JOIN LATERAL (
+        WITH streams AS (
+          SELECT b."streamId", b."sentAt"
+          FROM "HerdrSubmission" b
+          WHERE b."workspaceId" = ${workspaceId}::uuid AND b."deviceId" = device.id
+              AND b.kind = 'baseline'
+          ORDER BY b."sentAt" DESC
           LIMIT ${historyFetchLimit}
-        ) s
-        ORDER BY b."sentAt" DESC, s.sequence DESC
-        LIMIT ${historyFetchLimit}
-      )
-      SELECT a.kind, a."streamId", a."receivedAt", a.observations,
-        a."gapBeforeBaseline" OR (a.kind = 'baseline' AND EXISTS (
-          SELECT FROM "HerdrSubmission" previous
-          WHERE previous."workspaceId" = ${workspaceId}::uuid AND previous."deviceId" = ${device.id}::uuid
-              AND previous.kind = 'baseline' AND previous."sentAt" < a."baselineAt"
-        )) AS "gapBeforeBaseline"
-      FROM activity a
-      ORDER BY a."baselineAt" DESC, a.sequence DESC
-    `;
+        ), activity AS (
+          SELECT s.kind, s."streamId", s.sequence, s."receivedAt", s.observations,
+              s."gapBeforeBaseline", b."sentAt" AS "baselineAt"
+          FROM streams b
+          CROSS JOIN LATERAL (
+            SELECT s.kind, s."streamId", s.sequence, s."receivedAt", s.observations, s."gapBeforeBaseline"
+            FROM "HerdrSubmission" s
+            WHERE s."workspaceId" = ${workspaceId}::uuid AND s."deviceId" = device.id
+                AND s."streamId" = b."streamId" AND s.kind <> 'heartbeat'
+            ORDER BY s.sequence DESC
+            LIMIT ${historyFetchLimit}
+          ) s
+          ORDER BY b."sentAt" DESC, s.sequence DESC
+          LIMIT ${historyFetchLimit}
+        )
+        SELECT a.kind, a."streamId", a."receivedAt", a.observations, a."baselineAt", a.sequence,
+          a."gapBeforeBaseline" OR (a.kind = 'baseline' AND EXISTS (
+            SELECT FROM "HerdrSubmission" previous
+            WHERE previous."workspaceId" = ${workspaceId}::uuid AND previous."deviceId" = device.id
+                AND previous.kind = 'baseline' AND previous."sentAt" < a."baselineAt"
+          )) AS "gapBeforeBaseline"
+        FROM activity a
+        ORDER BY a."baselineAt" DESC, a.sequence DESC
+      ) activity
+      WHERE device."workspaceId" = ${workspaceId}::uuid AND device.id = ANY(string_to_array(${deviceIds}, ',')::uuid[])
+      ORDER BY device.id, activity."baselineAt" DESC, activity.sequence DESC
+    `,
+    readRecentHerdrRows(db, workspaceId, deviceIds, checkedAt),
+    readInitialHerdrAlerts(db, workspaceId, liveDeviceIds, checkedAt),
+  ]);
+  const currentByDevice = groupDeviceRows(currentRows);
+  const historyByDevice = groupDeviceRows(historyRows);
+  const items = await Promise.all(
+    selected.map(async (device): Promise<Device> => {
+      const current =
+        device.coverage === "awaitingBaseline" ? [] : (currentByDevice.get(device.id) ?? []);
       const history: Device["history"] = [];
-      for (const row of historyRows) {
+      for (const row of historyByDevice.get(device.id) ?? []) {
         const marker = { streamId: row.streamId, receivedAt: row.receivedAt.toISOString() };
         if (row.kind === "baseline") history.push({ kind: "baseline", ...marker });
         for (const observation of readings(row.observations).reverse()) {
@@ -140,13 +169,15 @@ async function listDevices(
         if (row.kind === "gap" || row.gapBeforeBaseline) history.push({ kind: "gap", ...marker });
         if (history.length > historyLimit) break;
       }
-      const recent = await listRecentHerdrActivity(
+      const recent = await summarizeRecentHerdrActivity(
         db,
         workspaceId,
         device.id,
         device.coverage === "current" ? device.streamId : null,
         checkedAt,
         associations,
+        recentRows.get(device.id) ?? [],
+        alerts.get(device.id) ?? [],
         cursor && cursor[0] === device.id && cursor[1] === device.streamId
           ? { cursor, newer: newerAlerts !== undefined }
           : undefined,

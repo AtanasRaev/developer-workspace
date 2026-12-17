@@ -26,7 +26,7 @@ export default async function InvoicesPage({
   const projectPath = `/app/workspaces/${scope.workspaceId}/projects/${scope.projectId}`;
   const listPath = `${projectPath}/invoices`;
   return (
-    <main className="grid gap-5">
+    <main id="main-content" tabIndex={-1} className="grid gap-5">
       <Link href={projectPath} className="w-fit text-sm underline">
         Back to project
       </Link>

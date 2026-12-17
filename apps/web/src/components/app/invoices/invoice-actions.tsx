@@ -2,10 +2,10 @@
 
 import type { InvoicePickerItem } from "@devws/contracts";
 import { ProjectId } from "@devws/contracts/project-values";
-import { useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { MutationFeedback, SAVE_NO_SCRIPT, useApiMutation } from "../resource-mutation";
-import { formatDuration } from "../time-entries/local-time";
+import { formatDuration } from "../time-entries/duration";
 
 function readId(data: unknown) {
   if (typeof data !== "object" || data === null || !("id" in data)) {
@@ -94,6 +94,21 @@ export function DraftInvoiceActions({
 }) {
   const { issue, pending, blocked, refresh, submit } = useApiMutation(readId);
   const [action, setAction] = useState<"finalize" | "discard" | null>(null);
+  const prompt = useId();
+  const cancel = useRef<HTMLButtonElement>(null);
+  const finalize = useRef<HTMLButtonElement>(null);
+  const discard = useRef<HTMLButtonElement>(null);
+  const restore = useRef<typeof action>(null);
+
+  useEffect(() => {
+    if (action) {
+      cancel.current?.focus();
+    } else if (restore.current) {
+      const trigger = restore.current === "finalize" ? finalize : discard;
+      restore.current = null;
+      trigger.current?.focus();
+    }
+  }, [action]);
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -126,7 +141,7 @@ export function DraftInvoiceActions({
         onReload={() => refresh(listPath)}
       />
       {action ? (
-        <p>
+        <p id={prompt}>
           {action === "finalize"
             ? "Assign an invoice number and lock the draft?"
             : "Discard this draft and release its time entries?"}
@@ -135,7 +150,7 @@ export function DraftInvoiceActions({
       <div className="flex flex-wrap gap-2">
         {action ? (
           <>
-            <Button type="submit" disabled={pending || blocked}>
+            <Button type="submit" aria-describedby={prompt} disabled={pending || blocked}>
               {pending
                 ? "Saving…"
                 : action === "finalize"
@@ -143,10 +158,15 @@ export function DraftInvoiceActions({
                   : "Confirm discard"}
             </Button>
             <Button
+              ref={cancel}
               type="button"
               variant="outline"
               disabled={pending}
-              onClick={() => setAction(null)}
+              aria-describedby={prompt}
+              onClick={() => {
+                restore.current = action;
+                setAction(null);
+              }}
             >
               Cancel
             </Button>
@@ -154,6 +174,7 @@ export function DraftInvoiceActions({
         ) : (
           <>
             <Button
+              ref={finalize}
               type="button"
               disabled={pending || blocked}
               onClick={(event) => {
@@ -164,6 +185,7 @@ export function DraftInvoiceActions({
               Finalize invoice
             </Button>
             <Button
+              ref={discard}
               type="button"
               variant="outline"
               disabled={pending || blocked}
@@ -178,13 +200,5 @@ export function DraftInvoiceActions({
         )}
       </div>
     </form>
-  );
-}
-
-export function PrintInvoiceButton() {
-  return (
-    <Button className="w-fit print:hidden" type="button" onClick={() => window.print()}>
-      Print invoice
-    </Button>
   );
 }

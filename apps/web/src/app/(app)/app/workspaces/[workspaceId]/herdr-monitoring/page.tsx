@@ -1,5 +1,6 @@
 import { HerdrMonitoringQuery } from "@devws/contracts/herdr-monitoring";
 import { HerdrMonitoring } from "@/components/app/herdr-monitoring";
+import { HerdrObservations } from "@/components/app/herdr-observations";
 import { requirePageSession } from "@/lib/page-session";
 import { getHerdrMonitoring } from "@/modules/herdr/monitoring";
 import { loadProjectPage } from "../projects/page-data";
@@ -17,7 +18,7 @@ export default async function HerdrMonitoringPage({
   const parsed = HerdrMonitoringQuery.safeParse(await searchParams);
   if (!parsed.success) {
     return (
-      <main className="grid min-w-0 gap-4">
+      <main id="main-content" tabIndex={-1} className="grid min-w-0 gap-4">
         <h1 className="text-2xl font-semibold tracking-tight">Herdr monitoring</h1>
         <p role="alert">Invalid monitoring query.</p>
       </main>
@@ -33,13 +34,24 @@ export default async function HerdrMonitoringPage({
     ...(deviceLimit !== undefined && { deviceLimit }),
   };
   return (
-    <main className="grid min-w-0 gap-4">
+    <main id="main-content" tabIndex={-1} className="grid min-w-0 gap-4">
       <h1 className="text-2xl font-semibold tracking-tight">Herdr monitoring</h1>
       <HerdrMonitoring
-        data={data}
-        deviceFilter={deviceFilter}
+        data={{
+          associations: data.associations,
+          associationsTruncated: data.associationsTruncated,
+          devices: data.devices.map(({ id, streamId, coverage, readings, attention }) => ({
+            id,
+            streamId,
+            coverage,
+            readings,
+            attention,
+          })),
+        }}
         apiPath={`/api/v1/workspaces/${workspaceId}/herdr-monitoring`}
-      />
+      >
+        <HerdrObservations data={data} deviceFilter={deviceFilter} />
+      </HerdrMonitoring>
     </main>
   );
 }

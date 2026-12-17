@@ -1,7 +1,7 @@
 import { SavedEntryDateRange } from "@devws/contracts";
 import type { Metadata } from "next";
 import { OverviewLink } from "@/components/app/overview-link";
-import { formatDuration } from "@/components/app/time-entries/local-time";
+import { formatDuration } from "@/components/app/time-entries/duration";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ApiError } from "@/lib/api/errors";
@@ -49,7 +49,7 @@ export default async function DevelopmentCostReportPage({
   });
 
   return (
-    <main className="grid min-w-0 gap-5">
+    <main id="main-content" tabIndex={-1} className="grid min-w-0 gap-5">
       <OverviewLink className="w-fit text-sm underline underline-offset-4">
         Back to overview
       </OverviewLink>

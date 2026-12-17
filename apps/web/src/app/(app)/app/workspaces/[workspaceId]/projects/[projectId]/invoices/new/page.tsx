@@ -26,7 +26,7 @@ export default async function InvoicePickerPage({
   const resource = `/workspaces/${scope.workspaceId}/projects/${scope.projectId}/invoices`;
   const listPath = `/app${resource}`;
   return (
-    <main className="grid gap-5">
+    <main id="main-content" tabIndex={-1} className="grid gap-5">
       <Link href={listPath} className="w-fit text-sm underline">
         Back to invoices
       </Link>

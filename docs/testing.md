@@ -310,3 +310,51 @@ pnpm test:e2e
 ## Planned
 
 - (Planned, v0.1) Tests for time tracking, finance and their authorization rules.
+
+## Accessibility and performance checks (Implemented, v0.8)
+
+Run the accessibility suite against the same production server and synthetic database as the other browser tests.
+
+```sh
+pnpm test:e2e accessibility.spec.ts
+```
+
+To save the response measurements, run the suite with the JSON reporter.
+
+```sh
+PLAYWRIGHT_JSON_OUTPUT_FILE=/tmp/devws-a11y.json pnpm test:e2e accessibility.spec.ts --reporter=list,json
+```
+
+The report attachments include time to first byte and time to the end of the response. Both measurements start when the browser sends the request. Compare builds on the same machine.
+
+After a production build, check the JavaScript budget.
+
+```sh
+pnpm --filter @devws/web exec node scripts/check-js-budget.ts
+```
+
+The check reads the build manifests. It counts uncompressed JavaScript bytes for each page. The total counts each file once across the pages. The check includes the framework polyfill. The baseline in `apps/web/scripts/js-budget.json` has an 8 KiB margin for each route and for the total. Review measurements before you change the budget.
+
+To check the list-query plans, set `TEST_DATABASE_URL` to a migrated, disposable loopback database. Wait until the integration and browser tests finish. The script makes 80,000 synthetic rows for each list in temporary tables. It prints the plans and rolls back the transaction.
+
+```sh
+pnpm --filter @devws/web exec node scripts/explain-primary-lists.ts
+```
+
+The client directory plan changed from a scan and sort to an index scan. On local PostgreSQL 18, the first page took 8.00 ms before the index and 0.03 ms after it. The existing indexes served the bounded project, task, time-entry, and invoice queries. The monitor reads device history, activity, and initial alerts in batches.
+
+See the [accessibility coverage and reporting guide](accessibility.md).
+
+### Production-build sample (Implemented, v0.8)
+
+These byte counts use the same local build environment for both revisions.
+
+| Page or total                      |    Before |     After |
+| ---------------------------------- | --------: | --------: |
+| Project detail                     |   965,949 |   807,077 |
+| Invoice detail                     |   926,275 |   767,460 |
+| Invoice print view                 |   921,516 |   650,577 |
+| Herdr monitor                      |   660,196 |   656,542 |
+| Total unique first-load JavaScript | 1,257,170 | 1,270,986 |
+
+The project timer and invoice pages no longer load the time-zone conversion library. The print view loads a separate print control. The monitor renders its read-only observations on the server. The total includes the new guide and keyboard navigation code.

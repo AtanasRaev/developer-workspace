@@ -27,7 +27,7 @@ function workspaceRequests(id: string, cookie?: string) {
   const projects = `/workspaces/${id}/projects`;
   const headers = { origin: BASE_URL, "content-type": "application/json" };
   return {
-    list: () => apiRequest(listClients, clients, { cookie, params: { id } }),
+    list: (query = "") => apiRequest(listClients, clients + query, { cookie, params: { id } }),
     create: (name: string) =>
       apiRequest(createClient, clients, {
         method: "POST",
@@ -191,4 +191,30 @@ it("rejects invalid client names on create and rename", async () => {
     await rejected(await api.rename(client.id, name), 400, "VALIDATION_ERROR");
   }
   expect(await read(await api.list())).toEqual([{ id: client.id, name: renameName }]);
+});
+
+it("pages clients in name and ID order and rejects a different workspace cursor", async () => {
+  const owner = await createSignedInUser(db, "owner@example.com");
+  const workspaceId = await createTeamWorkspace(db, owner.userId);
+  const otherId = await createTeamWorkspace(db, owner.userId);
+  const api = workspaceRequests(workspaceId, owner.cookie);
+  const foreignApi = workspaceRequests(otherId, owner.cookie);
+  await read(await api.create("Beta"), 201);
+  await read(await api.create("Alpha"), 201);
+  await read(await api.create("Alpha"), 201);
+  const full = await read(await api.list());
+  expect(full.map(({ name }: { name: string }) => name)).toEqual(["Alpha", "Alpha", "Beta"]);
+  for (const limit of [1, 2]) {
+    const response = await api.list(`?limit=${limit}`);
+    expect(response.status).toBe(200);
+    const first = await response.json();
+    expect(first.data).toEqual(full.slice(0, limit));
+    const remaining = `?cursor=${first.pagination.nextCursor}`;
+    const second = await api.list(remaining);
+    expect(await second.json()).toEqual({
+      data: full.slice(limit),
+      pagination: { nextCursor: null },
+    });
+    await rejected(await foreignApi.list(remaining), 400, "VALIDATION_ERROR");
+  }
 });

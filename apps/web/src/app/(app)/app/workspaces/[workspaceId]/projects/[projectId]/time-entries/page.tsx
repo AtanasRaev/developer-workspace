@@ -10,7 +10,7 @@ import { TimeEntryForm } from "@/components/app/time-entries/time-entry-form";
 import { buttonVariants } from "@/components/ui/button";
 import { requirePageSession } from "@/lib/page-session";
 import { listCompletedTimerSessions } from "@/modules/github-repositories/completed-sessions";
-import { getMe } from "@/modules/identity/me";
+import { getPageMe } from "@/modules/identity/me";
 import { getProjectDetail } from "@/modules/projects";
 import { listTimeEntries } from "@/modules/time-tracking";
 import { getProjectTimer } from "@/modules/time-tracking/timer";
@@ -40,7 +40,7 @@ export default async function TimeEntriesPage({ params, searchParams }: TimeEntr
   const [{ items, pagination }, me, timer, sessions] = await loadProjectPage(() =>
     Promise.all([
       listTimeEntries(principal, workspaceId, projectId, query.data),
-      getMe(principal),
+      getPageMe(principal),
       personal ? getProjectTimer(principal, workspaceId) : undefined,
       listCompletedTimerSessions(principal, workspaceId, projectId, sessionQuery.data),
     ]),
@@ -53,7 +53,7 @@ export default async function TimeEntriesPage({ params, searchParams }: TimeEntr
   const timeZone = supported ? me.preferences.timezone : "UTC";
 
   return (
-    <main className="grid gap-6">
+    <main id="main-content" tabIndex={-1} className="grid gap-6">
       <Link href={projectPath} className="w-fit text-sm underline underline-offset-4">
         Back to project
       </Link>

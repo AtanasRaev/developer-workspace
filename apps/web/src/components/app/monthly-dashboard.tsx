@@ -1,5 +1,6 @@
 import { DashboardHistoryRefresh } from "@/components/app/dashboard-history-refresh";
-import { formatDuration, toLocalTime } from "@/components/app/time-entries/local-time";
+import { formatDuration } from "@/components/app/time-entries/duration";
+import { toLocalTime } from "@/components/app/time-entries/local-time";
 import { Button } from "@/components/ui/button";
 import type { getMonthlyDashboard } from "@/modules/time-tracking/monthly-dashboard";
 

@@ -163,6 +163,7 @@ model Client {
   projects  Project[]
 
   @@unique([workspaceId, id])
+  @@index([workspaceId, name, id])
 }
 
 /// A project in a Personal or Team workspace.

@@ -171,7 +171,9 @@ const components = {
   OnboardingPreference,
   TeamInvitationResultEnvelope: dataEnvelope(TeamInvitationResult),
   ClientEnvelope: dataEnvelope(ClientItem),
-  ClientListEnvelope: dataEnvelope(ClientItem.array()),
+  ClientListEnvelope: dataEnvelope(ClientItem.array()).extend({
+    pagination: Pagination.optional(),
+  }),
   ProjectItem,
   ProjectRateItem,
   ProjectEnvelope: dataEnvelope(ProjectItem),
@@ -901,7 +903,7 @@ export function buildOpenApiDocument() {
           operationId: "listClients",
           summary: "List clients as the workspace Owner.",
           security: SESSION_SECURITY,
-          parameters: [workspaceIdParameter],
+          parameters: [workspaceIdParameter, ...listParameters],
           responses: {
             "200": successResponse("The client directory.", "ClientListEnvelope"),
             ...PROJECT_ERRORS,

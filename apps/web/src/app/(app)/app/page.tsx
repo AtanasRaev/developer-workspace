@@ -10,7 +10,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { withPageErrors } from "@/lib/page-errors";
 import { requirePageSession } from "@/lib/page-session";
-import { getMe } from "@/modules/identity/me";
+import { getPageMe } from "@/modules/identity/me";
 import { readOnboardingPreference, readOnboardingSteps } from "@/modules/onboarding";
 import { getMonthlyDashboard } from "@/modules/time-tracking/monthly-dashboard";
 import { listWorkspacesForUser } from "@/modules/workspaces/queries";
@@ -30,7 +30,7 @@ export default async function OverviewPage({
   const after = readWorkspacePageCursor(cursor);
   const [me, workspaces, dashboard, preference] = await withPageErrors(() =>
     Promise.all([
-      getMe(principal),
+      getPageMe(principal),
       listWorkspacesForUser(principal, { limit: 20, order: "desc", after }),
       getMonthlyDashboard(principal),
       readOnboardingPreference(principal),
@@ -48,7 +48,7 @@ export default async function OverviewPage({
     ...workspaces.items.filter(({ id }) => id !== dashboard.workspaceId),
   ];
   return (
-    <main className="grid grid-cols-[minmax(0,1fr)] gap-6">
+    <main id="main-content" tabIndex={-1} className="grid grid-cols-[minmax(0,1fr)] gap-6">
       <div className="grid gap-1">
         <h1 className="text-2xl font-semibold tracking-tight wrap-anywhere">
           Welcome, {me.user.name}
