@@ -57,19 +57,26 @@ async function expectBoundedPlan(
 }
 
 it("uses the partial indexes with 10,000 sessions and 20,000 receipts, with or without a match", async () => {
-  const connection = new Client({
-    ...poolConfig(process.env.TEST_DATABASE_URL!),
-    // Cancel stalled statements on the server before pg stops waiting for the result.
-    statement_timeout: 8_000,
-  });
+  const url = new URL(process.env.TEST_DATABASE_URL!);
+  // The URL takes precedence over client settings.
+  url.searchParams.delete("query_timeout");
+  url.searchParams.delete("statement_timeout");
+  const connection = new Client(poolConfig(url.toString()));
   const workspaceId = randomUUID();
   const active = randomUUID();
   const archived = randomUUID();
 
   try {
     await connection.connect();
+    // Cancel stalled statements on the server before pg stops waiting for the result.
+    await connection.query("SET statement_timeout = 8000");
+    await connection.query("SET search_path = pg_catalog, pg_temp");
     const { rows } = await connection.query<{ name: string }>("SELECT current_database() AS name");
     assertConnectedToTestDatabase(rows[0]!.name);
+    const timeout = await connection.query<{ setting: string }>(
+      "SELECT setting FROM pg_settings WHERE name = 'statement_timeout' AND unit = 'ms'",
+    );
+    expect(timeout.rows).toEqual([{ setting: "8000" }]);
 
     // Copy the migrated indexes. The fixture writes only to temporary tables, which
     // have no application triggers and disappear when this connection closes.
@@ -78,6 +85,12 @@ it("uses the partial indexes with 10,000 sessions and 20,000 receipts, with or w
       CREATE TEMP TABLE "ProjectTimerRequest" (LIKE public."ProjectTimerRequest" INCLUDING ALL);
       CREATE TEMP TABLE "CompletedTimerSession" (LIKE public."CompletedTimerSession" INCLUDING ALL);
     `);
+    const seedTargets = await connection.query(`
+      SELECT '"Project"'::regclass = 'pg_temp."Project"'::regclass AS projects,
+             '"ProjectTimerRequest"'::regclass = 'pg_temp."ProjectTimerRequest"'::regclass AS receipts,
+             '"CompletedTimerSession"'::regclass = 'pg_temp."CompletedTimerSession"'::regclass AS sessions
+    `);
+    expect(seedTargets.rows).toEqual([{ projects: true, receipts: true, sessions: true }]);
 
     await connection.query(
       `WITH projects AS (
