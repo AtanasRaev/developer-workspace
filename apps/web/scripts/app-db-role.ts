@@ -19,6 +19,7 @@ export const appRoutines = [
 export const appSearchPath = "pg_catalog, public, pg_temp";
 const appTables = {
   Account: "SELECT, INSERT",
+  AuthEmailToken: "SELECT, INSERT, UPDATE, DELETE",
   AccountEmailVerification: "SELECT, INSERT, UPDATE, DELETE",
   CompletedTimerSession: "SELECT, INSERT",
   CompletedTimerSessionPullRequest: "SELECT, INSERT, UPDATE",

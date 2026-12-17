@@ -1,4 +1,7 @@
 import { spawnSync } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { Console } from "node:console";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
@@ -43,6 +46,33 @@ const secrets = [
 function checkSettings(payload: unknown) {
   return checkProductionConfig(env, "vercel", async () => Response.json(payload), settings);
 }
+
+it("runs the first production config check from a checkout without dependencies", () => {
+  const root = resolve(import.meta.dirname, "../../../..");
+  const checkout = mkdtempSync(join(tmpdir(), "devws-clean-config-"));
+  try {
+    // Copy the checkout paths that the first workflow step can access before pnpm install.
+    for (const file of [
+      ".github/scripts/check-production-config.mts",
+      "apps/web/scripts/vercel-env-metadata.ts",
+      "apps/web/src/lib/env/production.ts",
+      "apps/web/src/lib/env/mail.ts",
+    ]) {
+      mkdirSync(dirname(join(checkout, file)), { recursive: true });
+      cpSync(join(root, file), join(checkout, file));
+    }
+    const result = spawnSync(process.execPath, [".github/scripts/check-production-config.mts"], {
+      cwd: checkout,
+      env: { ...env, NODE_ENV: "test", PRODUCTION_ENABLED: "true" },
+      encoding: "utf8",
+    });
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("Production configuration check passed.");
+  } finally {
+    rmSync(checkout, { recursive: true, force: true });
+  }
+});
 
 describe("Vercel v10 production settings", () => {
   it("accepts a complete v10 response", async () => {

@@ -335,6 +335,19 @@ it("resets a password through the restricted login", async () => {
   expect(sessionCookie(signedIn)).toBeDefined();
 });
 
+it("revokes the restricted runtime user's session and reset link after changing the address", async () => {
+  const email = "runtime-change@example.invalid";
+  const user = await createSignedInUser(runtimeDb!, email);
+  expect((await authRequest("/request-password-reset", { body: { email } })).status).toBe(200);
+  const updated = await runtimeDb!.user.update({
+    where: { id: user.userId },
+    data: { email: "runtime-changed@example.invalid" },
+  });
+  expect(updated).toMatchObject({ emailVerified: false, addressVersion: 1 });
+  expect(await runtimeDb!.session.count({ where: { userId: user.userId } })).toBe(0);
+  expect(await runtimeDb!.authEmailToken.count({ where: { userId: user.userId } })).toBe(0);
+});
+
 it("denies schema changes and access to tables outside the app grants", async () => {
   const client = new Client(poolConfig(runtimeUrl));
   try {

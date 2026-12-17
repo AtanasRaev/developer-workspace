@@ -96,7 +96,7 @@ To keep the browsers in a different directory, set `PLAYWRIGHT_BROWSERS_PATH` fo
 
 ### Captured authentication mail (Implemented, v0.8)
 
-Playwright sets `EMAIL_CAPTURE_DIR` to a private temporary directory. The web server writes links and invitation codes to this directory. The browser tests read them from files. The teardown removes the directory. Integration tests use a separate temporary directory per test file.
+Playwright sets `MAIL_TRANSPORT=capture`. The web server writes mail to `/tmp/devws-mail-<uid>`. The browser tests read the synthetic messages from this directory. Teardown removes the test messages. Integration tests replace mail delivery with capture in a separate temporary directory for each test file.
 
 ### Server environment (Implemented, v0.0.6)
 

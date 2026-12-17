@@ -2,7 +2,12 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { createAuth } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { getAuthEnv } from "@/lib/env/server";
-import { authRequest, sessionCookie, verifyCapturedEmail } from "../setup/auth-request";
+import {
+  authRequest,
+  readCapturedMail,
+  sessionCookie,
+  verifyCapturedEmail,
+} from "../setup/auth-request";
 import { resetTestDatabase } from "../setup/reset-db";
 
 const db = getDb();
@@ -56,7 +61,7 @@ describe("sign-up with an allowed email", () => {
     expect(sessionCookie(res)).toBeUndefined();
     const user = await db.user.findUniqueOrThrow({ where: { email: "owner@example.com" } });
     expect(user.emailVerified).toBe(false);
-    expect(await countRows()).toEqual({ ...NO_ROWS, users: 1, accounts: 1 });
+    expect(await countRows()).toEqual({ ...NO_ROWS, users: 1, accounts: 0 });
   });
 
   it("stores the email in lowercase", async () => {
@@ -93,10 +98,8 @@ describe("sign-up with an allowed email", () => {
     const res = await signUp("owner@example.com");
     expect(res.status).toBe(200);
     const text = await res.text();
-    const account = await db.account.findFirstOrThrow();
-    expect(account.password).toBeTruthy();
+    expect(await db.account.count()).toBe(0);
     expect(text).not.toContain(PASSWORD);
-    expect(text).not.toContain(account.password!);
     expect(text).not.toMatch(/"password"/i);
   });
 });
@@ -161,37 +164,42 @@ describe("sign-up with an email that is not allowed", () => {
 });
 
 describe("sign-up with an allowed email that already exists", () => {
-  it("returns a generic success response", async () => {
-    expect((await signUp("owner@example.com")).status).toBe(200);
-    const res = await signUp("OWNER@example.com");
-    expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ token: null });
+  it("returns identical responses for new, unverified and verified addresses", async () => {
+    const snapshot = async (res: Response) => ({
+      status: res.status,
+      headers: [...res.headers],
+      body: await res.text(),
+    });
+    const first = await snapshot(await signUp("owner@example.com"));
+    expect(first).toMatchObject({ status: 200, body: '{"status":true}' });
+    expect(await snapshot(await signUp("OWNER@example.com"))).toEqual(first);
+    await verifyCapturedEmail("owner@example.com");
+    expect(await snapshot(await signUp("owner@example.com"))).toEqual(first);
     expect(await db.user.count()).toBe(1);
   });
 });
 
-describe("password length", () => {
-  it("rejects 14 characters with 400 PASSWORD_TOO_SHORT", async () => {
-    const res = await signUp("owner@example.com", "a".repeat(14));
+describe("activation password length", () => {
+  it.each([
+    [14, "PASSWORD_TOO_SHORT"],
+    [129, "PASSWORD_TOO_LONG"],
+  ])("rejects %i characters", async (length, code) => {
+    const email = "owner@example.com";
+    expect((await signUp(email, "ignored")).status).toBe(200);
+    const link = await readCapturedMail("verify", email);
+    const token = new URLSearchParams(link.hash.slice(1)).get("token");
+    const res = await authRequest("/verify-email", {
+      origin: link.origin,
+      body: { token, name: "Owner", newPassword: "a".repeat(length) },
+    });
     expect(res.status).toBe(400);
-    expect(await res.json()).toMatchObject({ code: "PASSWORD_TOO_SHORT" });
-    expect(await db.user.count()).toBe(0);
+    expect(await res.json()).toMatchObject({ code });
+    expect(await db.account.count()).toBe(0);
   });
 
-  it("accepts 15 characters", async () => {
-    const res = await signUp("owner@example.com", "a".repeat(15));
-    expect(res.status).toBe(200);
-  });
-
-  it("accepts 128 characters", async () => {
-    const res = await signUp("owner@example.com", "a".repeat(128));
-    expect(res.status).toBe(200);
-  });
-
-  it("rejects 129 characters with 400 PASSWORD_TOO_LONG", async () => {
-    const res = await signUp("owner@example.com", "a".repeat(129));
-    expect(res.status).toBe(400);
-    expect(await res.json()).toMatchObject({ code: "PASSWORD_TOO_LONG" });
-    expect(await db.user.count()).toBe(0);
+  it.each([15, 128])("accepts %i characters", async (length) => {
+    const email = "owner@example.com";
+    expect((await signUp(email)).status).toBe(200);
+    await verifyCapturedEmail(email, { password: "a".repeat(length) });
   });
 });

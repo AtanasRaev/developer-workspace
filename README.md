@@ -117,13 +117,15 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
 
 To register, add your email address to `SIGNUP_ALLOWED_EMAILS`. Configure [email delivery or local capture](docs/self-hosting.md#capture-mail-without-network-access-implemented-v08). Restart the development server. Open the verification link before you sign in.
 
-### Sign up locally (Implemented, v0.0.5)
+### Sign up locally (Implemented, v0.8)
 
 1. Make sure that your email address is in `SIGNUP_ALLOWED_EMAILS` in `apps/web/.env`.
 2. Start the development server (`pnpm dev`).
 3. Open http://localhost:3000/sign-up.
-4. Enter your name, your email address and a password with 15 to 128 characters.
-5. After the registration, the browser goes to http://localhost:3000/app. This page shows your name and your personal workspace.
+4. Enter your name and email address. Select **Create account**. The browser opens **Check your email**.
+5. Open the link in your email. Enter your name and a password with 15 to 128 characters.
+6. Select **Set password**. This verifies your email.
+7. Select **Sign in**. Sign in with your email address and password. The browser opens your workspace overview.
 
 Use http://localhost:3000/sign-in to sign in again. The pages are described in [docs/frontend.md](docs/frontend.md).
 

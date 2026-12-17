@@ -38,7 +38,7 @@ describe("E2E server environment", () => {
     expect(env.__NEXT_PROCESSED_ENV).toBe("true");
     expect(env.AUTH_TRUSTED_PROXY).toBe("none");
     expect(env.TRUSTED_PROXY_HOPS).toBe("0");
-    expect(env.EMAIL_CAPTURE_DIR).toBe("/tmp/synthetic-e2e/mail");
+    expect(env.MAIL_TRANSPORT).toBe("capture");
   });
 
   it("does not pass other variables of the shell to the server", () => {

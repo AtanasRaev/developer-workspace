@@ -20,18 +20,18 @@ A wrong password and an unknown email get the same response: `401 INVALID_EMAIL_
 
 ### Verify an account email (Implemented, v0.4)
 
-The Team invitations page requests a 128-bit random code for the signed-in account's current address. The code goes in the email body and the confirmation request body. It does not go in URLs, log messages or API responses. The database keeps one SHA-256 digest per account. The code expires after 15 minutes. A request can replace it after one minute. A delivery failure also keeps the cooldown.
+The Team invitations page requests a 128-bit random code for the signed-in account's current address. The code goes in the email body and the confirmation request body. It does not go in URLs, log messages or API responses. The database keeps one SHA-256 digest and the address version for each account. The code expires after 15 minutes. A request can replace it after one minute. A delivery failure also keeps the cooldown.
 
 Confirmation locks the account before it checks the exact address and consumes the code. An address change clears the verification flag and the challenge, even if the account later returns to its former address. Invitations require both the verification flag and the completed proof for the current address.
 
 ### Registration email and password recovery (Implemented, v0.8)
 
-- Registration sends a verification link. The user must confirm the address before sign-in. The first sign-in creates the Personal workspace. The migration `20261217120000_require_verified_email` sets `User.emailVerified` for existing accounts. Team invitations still require the address proof described above.
-- Better Auth signs verification tokens with the email address and user ID. The tokens expire in 24 hours. An atomic update changes `User.emailVerified` from `false` to `true` once. The endpoint rejects each later use. The browser sends the token in a POST body. The server requires the configured origin and calls the Better Auth GET operation internally.
-- Reset tokens expire in 30 minutes. Better Auth stores their identifiers as digests in `Verification`. It consumes the token, changes the credential password, and revokes all sessions in one transaction. The browser sends the reset token in the request body.
-- The email links store tokens in URL fragments. Browsers omit fragments from HTTP requests. Treat links and captured mail as credentials.
-- Resend and reset requests give the same response for known and unknown valid addresses, even if delivery fails. The application schedules mail after the response. A 500 ms minimum response time reduces differences caused by database work.
-- The shared Resend transport uses a configured sender, a fixed endpoint and a three-second timeout. Delivery errors omit the address, link, code, sender, and API key. Production startup requires Resend configuration and rejects `EMAIL_CAPTURE_DIR`.
+- Registration collects the name and email address. It saves the address and sends a link. The user sets the saved name and password after opening the link. The first sign-in creates the Personal workspace. Team invitations require the separate address proof described above.
+- Activation links expire after 24 hours. Reset links expire after 30 minutes. The database stores the token digest, account ID, and address version. A new link replaces the prior link of the same type. One transaction consumes a valid token and sets the password. Activation also verifies the address in this transaction.
+- An address change increases the address version, clears verification, invalidates the tokens, removes all sessions, and revokes terminal tokens and Herdr devices. A password reset also removes all sessions and revokes terminal tokens and Herdr devices for that account.
+- The email links store tokens in URL fragments. Browsers omit fragments from HTTP requests. The browser sends the token in a POST body. Treat links and captured mail as credentials.
+- Registration, resend and reset requests use a fixed success body. The application schedules mail after the response. Resend and reset requests have a 500 ms minimum response time.
+- The Resend transport uses a configured sender, a fixed endpoint and a three-second timeout. Delivery errors omit the address, link, code, sender, and API key. Startup requires Resend unless the app uses explicit capture with a loopback origin and zero trusted proxy hops outside Vercel.
 
 ## Enabled endpoints (Implemented, v0.0.3 and v0.8)
 
@@ -132,10 +132,10 @@ Only the email addresses in `SIGNUP_ALLOWED_EMAILS` can register.
 
 The server checks the list at two points:
 
-1. A request hook (`hooks.before`) on `/sign-up/email`. It runs before the duplicate-email check and before the password length check. Thus an email that is not on the list gets the same response when an account for it exists and when no account exists. An attacker cannot use sign-up to find which emails have accounts.
-2. A user-creation hook (`databaseHooks.user.create.before`). It runs for each path that creates a user, also for server-side calls.
+1. A request hook (`hooks.before`) on `/sign-up/email`. It runs before the account lookup. Thus an email that is not on the list gets the same response when an account for it exists and when no account exists. An attacker cannot use sign-up to find which emails have accounts.
+2. A user-creation hook (`databaseHooks.user.create.before`). It checks user creation through the Better Auth adapter.
 
-For a listed address with an account, Better Auth returns a generic successful sign-up response. The email check is required for new accounts. Public registration still requires owner approval.
+Registration returns the same success response for a new or existing allowed address. A new account requires activation by email.
 
 ## Rate limits (Implemented, v0.0.3)
 

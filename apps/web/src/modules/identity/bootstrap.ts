@@ -1,5 +1,6 @@
 import "server-only";
 import { Prisma, type PrismaClient } from "@/generated/prisma/client";
+import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
 import { getLogger } from "@/lib/logger";
 import { isUniqueViolation } from "@/lib/prisma-errors";
@@ -28,6 +29,10 @@ export async function ensurePersonalWorkspace(
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     try {
       return await db.$transaction(async (tx) => {
+        const [user] = await tx.$queryRaw<{ emailVerified: boolean }[]>`
+          SELECT "emailVerified" FROM "User" WHERE id = ${userId}::uuid FOR SHARE
+        `;
+        if (!user?.emailVerified) throw new ApiError("UNAUTHENTICATED");
         const existing = await tx.workspace.findFirst({
           where: { ownerId: userId, type: "PERSONAL" },
           select: { id: true },

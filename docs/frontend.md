@@ -4,13 +4,13 @@ This document describes the web user interface of `apps/web`. The security rules
 
 ## Pages (Implemented, v0.0.5)
 
-| Path       | File                         | Access          | Content                                                                                |
-| ---------- | ---------------------------- | --------------- | -------------------------------------------------------------------------------------- |
-| `/`        | `src/app/page.tsx`           | All             | Product name and links to sign-in and sign-up. With a valid session: a link to `/app`. |
-| `/sign-up` | `src/app/sign-up/page.tsx`   | All             | Registration form (name, email, password). With a valid session: a link to `/app`.     |
-| `/sign-in` | `src/app/sign-in/page.tsx`   | All             | Sign-in form (email, password). With a valid session: a link to `/app`.                |
-| `/app`     | `src/app/(app)/app/page.tsx` | Signed-in users | User name, workspaces and roles, and the Personal workspace dashboard                  |
-| Unknown    | `src/app/not-found.tsx`      | All             | "Page not found" (`404`) and a link to `/`                                             |
+| Path       | File                         | Access          | Content                                                                                    |
+| ---------- | ---------------------------- | --------------- | ------------------------------------------------------------------------------------------ |
+| `/`        | `src/app/page.tsx`           | All             | Product name and links to sign-in and sign-up. With a valid session: a link to `/app`.     |
+| `/sign-up` | `src/app/sign-up/page.tsx`   | All             | Registration form for your name and email address. With a valid session: a link to `/app`. |
+| `/sign-in` | `src/app/sign-in/page.tsx`   | All             | Sign-in form (email, password). With a valid session: a link to `/app`.                    |
+| `/app`     | `src/app/(app)/app/page.tsx` | Signed-in users | User name, workspaces and roles, and the Personal workspace dashboard                      |
+| Unknown    | `src/app/not-found.tsx`      | All             | "Page not found" (`404`) and a link to `/`                                                 |
 
 - The `(app)` layout (`src/app/(app)/layout.tsx`) checks the session on the server. Without a valid session, it redirects to `/sign-in`. The layout shows the product name, the name of the user and a sign-out button.
 - `src/app/(app)/loading.tsx` shows a loading state. `src/app/(app)/error.tsx` and `src/app/error.tsx` show a generic message and a retry button. They never show the error message. The heading of the error page is its `h1`. The root `error.tsx` is necessary because the `error.tsx` of a segment does not catch errors from the layout of the same segment.
@@ -50,7 +50,7 @@ The page shows an **Online** indicator next to the name of each online member wh
 - The owner can revoke a pending invitation from **Team members**. The invitee can select **Accept invitation** from their own inbox within 7 days.
 - Acceptance adds the Member role to that Team. A Team role gives no access to another person's Personal workspace.
 - To verify your current email, open **Team invitations** and select **Send verification code**. Enter the code from your mailbox and select **Verify email**. The code expires after 15 minutes. A new code replaces the previous code.
-- For local use, leave `EMAIL_VERIFICATION_TRANSPORT` unset. Start [Mailpit](https://mailpit.axllent.org/docs/api-v1/) with its web interface bound to `127.0.0.1:8025`. Leave relay disabled. Give the app `EMAIL_VERIFICATION_MAILPIT_URL=http://127.0.0.1:8025`. Use a loopback app origin and a loopback database. Open the Mailpit inbox to read the code.
+- For local tests, use [local mail capture](self-hosting.md#capture-mail-without-network-access-implemented-v08).
 - To use Resend in the `devws-development` Vercel project, verify the sender domain in Resend. Set `EMAIL_VERIFICATION_TRANSPORT=resend` and `EMAIL_VERIFICATION_FROM=verification@auth.example.com` on the Production target. Replace the example with one email address on the verified domain. Set `RESEND_API_KEY` as a Secret with a domain-restricted Sending access key (`re_…`). [Resend verified domains](https://resend.com/docs/dashboard/domains/introduction) · [Resend API keys](https://resend.com/changelog/new-api-key-permissions)
 - Incomplete Resend settings give a `503` before the app creates a code. The app does not log the key, the code, or the recipient address. Resend receives the code and recipient address to deliver the message.
 
@@ -133,12 +133,12 @@ On the workspace card, open **Time overview** for a Personal workspace or **Time
 ## Forms (Implemented, v0.0.5)
 
 - Each field has a label and an `autocomplete` value (`name`, `email`, `new-password`, `current-password`).
-- The sign-up password field has `minLength` 15 and `maxLength` 128 and a hint text. The server is the source of truth for the password length.
-- The sign-up name field has `maxLength` 200. Only the form has this limit. The server and the database have no limit for the name.
+- The **Set password** form takes the account name and a password with 15 to 128 characters. The server checks the password length.
+- The registration and activation forms accept names with a maximum of 200 characters. The server checks the name length.
 - During a request, the submit button shows a pending text and is disabled. A second submit cannot occur.
 - An error shows in an alert (`role="alert"`) and gets the focus. The fields get `aria-describedby`, which links them to the alert.
 - The fields get `aria-invalid` only for an error about the field values: `SIGNUP_NOT_ALLOWED`, `USER_ALREADY_EXISTS`, `USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL`, `PASSWORD_TOO_SHORT`, `PASSWORD_TOO_LONG`, `INVALID_EMAIL` and `INVALID_EMAIL_OR_PASSWORD` (`isFieldError` in `src/modules/identity/auth-errors.ts`). Network, rate-limit (`429`), origin, server (`5xx`), `VALIDATION_ERROR` and unknown errors do not mark the fields as not valid.
-- After a successful sign-in or sign-up, the browser goes to `/app` (`router.replace`, then `router.refresh()`). After sign-out, it goes to `/sign-in`.
+- After registration, the browser opens **Check your email**. The verification link opens **Set password**. After sign-in, the browser goes to `/app`. After sign-out, it goes to `/sign-in`.
 - (From v0.0.6) Each form has `method="post"` and the path of its page as `action`. Without JavaScript, a submission thus fails safely: the page shows again with empty fields, and the credentials are not in the URL. The form shows a `<noscript>` notice that JavaScript is necessary. Refer to "Forms without JavaScript" in [docs/security.md](security.md).
 
 ## Components (Implemented, v0.0.5)

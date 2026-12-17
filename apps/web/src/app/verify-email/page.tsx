@@ -5,7 +5,7 @@ import { VerifyEmailForm } from "@/components/auth/verify-email-form";
 import { buttonVariants } from "@/components/ui/button";
 
 export const metadata: Metadata = {
-  title: "Verify email · Developer Workspace",
+  title: "Set password · Developer Workspace",
   referrer: "no-referrer",
 };
 
@@ -17,9 +17,11 @@ export default async function VerifyEmailPage({
   const verified = (await searchParams).result === "success";
   return (
     <AuthPage
-      title={verified ? "Email verified" : "Verify email"}
+      title={verified ? "Email verified" : "Set password"}
       description={
-        verified ? "You can now sign in." : "Confirm this email address to activate your account."
+        verified
+          ? "You can now sign in."
+          : "Set your name and password to verify your email and activate your account."
       }
       signedIn={false}
       footer={null}

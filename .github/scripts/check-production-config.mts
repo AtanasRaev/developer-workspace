@@ -4,7 +4,6 @@ import {
   completeSettings,
   sensitiveProduction,
 } from "../../apps/web/scripts/vercel-env-metadata.ts";
-import { mailSender } from "../../apps/web/src/lib/env/mail.ts";
 import { productionDatabaseUrl } from "../../apps/web/src/lib/env/production.ts";
 
 export async function checkProductionConfig(
@@ -14,6 +13,7 @@ export async function checkProductionConfig(
   readSettings = () => readFileSync(".vercel/.env.production.local", "utf8"),
 ) {
   if (mode === "vercel") {
+    const { mailSender } = await import("../../apps/web/src/lib/env/mail.ts");
     // Pull exposes Config values. Vercel supplies Secret values to the app at runtime.
     const settings = parseEnv(readSettings());
     if (settings.DEVWS_DEPLOYMENT !== "production")
@@ -71,6 +71,7 @@ export async function checkProductionConfig(
     for (const name of [
       "ALLOW_OPEN_REGISTRATION",
       "EMAIL_CAPTURE_DIR",
+      "MAIL_TRANSPORT",
       "DIRECT_URL",
       "TEST_DATABASE_URL",
       "BETTER_AUTH_TRUSTED_ORIGINS",

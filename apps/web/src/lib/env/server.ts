@@ -1,6 +1,5 @@
 import "server-only";
 import { z } from "zod";
-import { validateMailEnv } from "./mail.ts";
 import { productionDatabaseUrl } from "./production.ts";
 
 /**
@@ -229,9 +228,7 @@ export function getDatabaseEnv(): DatabaseEnv {
 }
 
 export function parseAuthEnv(source: Record<string, string | undefined>): AuthEnv {
-  const env = parseGroup("auth", authEnvSourceSchema, source);
-  validateMailEnv(source);
-  return env;
+  return parseGroup("auth", authEnvSourceSchema, source);
 }
 
 let authEnv: AuthEnv | undefined;

@@ -1,4 +1,3 @@
-import { ensurePersonalWorkspace } from "@/modules/identity/bootstrap";
 import { execFile } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readdirSync } from "node:fs";
@@ -7,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { HerdrSubmissionInput } from "@devws/contracts/herdr-values";
+import { hashPassword } from "better-auth/crypto";
 import { PrismaPg } from "@prisma/adapter-pg";
 import pg from "pg";
 import { afterAll, describe, expect, it, vi } from "vitest";
@@ -14,6 +14,8 @@ import { PrismaClient } from "@/generated/prisma/client";
 import { createAuth } from "@/lib/auth";
 import * as database from "@/lib/db";
 import { getAuthEnv } from "@/lib/env/server";
+import { uuidv7 } from "@/lib/uuidv7";
+import { ensurePersonalWorkspace } from "@/modules/identity/bootstrap";
 import { listRecentHerdrActivity } from "@/modules/herdr/activity";
 import { getHerdrMonitoring } from "@/modules/herdr/monitoring";
 import { assertConnectedToTestDatabase } from "../../prisma/db-target-guard";
@@ -377,6 +379,7 @@ describe("fresh migration", () => {
           "TeamProjectTimerSegment",
           "TeamTaskAssignment",
           "AccountEmailVerification",
+          "AuthEmailToken",
           "TimeEntry",
           "TimeEntryPriceSegment",
           "User",
@@ -507,6 +510,37 @@ describe("fresh migration", () => {
   );
 });
 
+function schemaClient(schema: string) {
+  const url = new URL(process.env.TEST_DATABASE_URL!);
+  const options = url.searchParams.get("options") ?? "";
+  url.searchParams.set("options", `${options} -c search_path=${schema}`.trim());
+  return new PrismaClient({ adapter: new PrismaPg(poolConfig(url.toString()), { schema }) });
+}
+
+async function insertBaselineUser(client: PrismaClient, email: string, name: string) {
+  const id = uuidv7();
+  await client.$executeRaw`
+    INSERT INTO "User" (id, name, email, "emailVerified", "updatedAt")
+    VALUES (${id}::uuid, ${name}, ${email}, true, now())
+  `;
+  return { id };
+}
+
+async function seedBaselineAccount(client: PrismaClient, email: string, name: string) {
+  const { id } = await insertBaselineUser(client, email, name);
+  await client.account.create({
+    data: {
+      userId: id,
+      accountId: id,
+      providerId: "credential",
+      password: await hashPassword(PASSWORD),
+    },
+  });
+  await ensurePersonalWorkspace(id, client);
+  await client.user.update({ where: { id }, data: { emailVerified: false }, select: { id: true } });
+  return id;
+}
+
 describe("v0.0.7 migration upgrade", () => {
   it(
     "keeps the existing synthetic account, workspace, owner membership and preferences",
@@ -515,11 +549,7 @@ describe("v0.0.7 migration upgrade", () => {
       await assertTestDatabase();
       await db.$executeRawUnsafe(`CREATE SCHEMA "${UPGRADE_SCHEMA}"`);
       const directory = await mkdtemp(join(tmpdir(), "devws-migration-upgrade-"));
-      const client = new PrismaClient({
-        adapter: new PrismaPg(poolConfig(process.env.TEST_DATABASE_URL!), {
-          schema: UPGRADE_SCHEMA,
-        }),
-      });
+      const client = schemaClient(UPGRADE_SCHEMA);
       try {
         const [target] = await client.$queryRaw<
           { name: string }[]
@@ -529,20 +559,15 @@ describe("v0.0.7 migration upgrade", () => {
 
         const email = "migration-owner@example.com";
         const auth = createAuth({ ...getAuthEnv(), SIGNUP_ALLOWED_EMAILS: email }, client);
-        const signUp = await authRequest("/sign-up/email", {
-          auth,
-          body: { email, password: PASSWORD, name: "Migration Owner" },
-        });
-        expect(signUp.status).toBe(200);
-        const user = await client.user.findUniqueOrThrow({ where: { email } });
-        await ensurePersonalWorkspace(user.id, client);
+        const userId = await seedBaselineAccount(client, email, "Migration Owner");
         await client.userPreferences.update({
-          where: { userId: user.id },
+          where: { userId },
           data: { currency: "GBP", timezone: "Europe/Sofia" },
         });
         const snapshot = () =>
           client.user.findUniqueOrThrow({
             where: { email },
+            omit: { addressVersion: true },
             include: {
               preferences: true,
               memberships: { select: baselineMembership },
@@ -597,9 +622,7 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
     await assertTestDatabase();
     await db.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`);
     const directory = await mkdtemp(join(tmpdir(), "devws-project-upgrade-"));
-    const client = new PrismaClient({
-      adapter: new PrismaPg(poolConfig(process.env.TEST_DATABASE_URL!), { schema }),
-    });
+    const client = schemaClient(schema);
     const restrictedRole = `${schema}_restricted`;
     let restrictedRoleCreated = false;
     let runtimeRoleCreated = false;
@@ -613,15 +636,10 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
       const email = "project-migration-owner@example.com";
       const auth = createAuth({ ...getAuthEnv(), SIGNUP_ALLOWED_EMAILS: email }, client);
       const credentials = { email, password: PASSWORD };
-      const signUp = await authRequest("/sign-up/email", {
-        auth,
-        body: { ...credentials, name: "Projects Migration Owner" },
-      });
-      expect(signUp.status).toBe(200);
-      const account = await client.user.findUniqueOrThrow({ where: { email } });
-      await ensurePersonalWorkspace(account.id, client);
+      await seedBaselineAccount(client, email, "Projects Migration Owner");
       const user = await client.user.findUniqueOrThrow({
         where: { email },
+        omit: { addressVersion: true },
         include: { ownedWorkspaces: true },
       });
       const workspaceId = user.ownedWorkspaces[0]!.id;
@@ -917,6 +935,7 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
       const snapshot = () =>
         client.user.findUniqueOrThrow({
           where: { email },
+          omit: { addressVersion: true },
           include: {
             accounts: { orderBy: { id: "asc" } },
             memberships: { orderBy: { workspaceId: "asc" }, select: baselineMembership },
@@ -1490,17 +1509,17 @@ it(
     const reader = `${schema}_reader`;
     const directory = await mkdtemp(join(tmpdir(), "devws-herdr-upgrade-"));
     const connection = new pg.Client(poolConfig(process.env.TEST_DATABASE_URL!));
-    const ownerDb = new PrismaClient({
-      adapter: new PrismaPg(poolConfig(process.env.TEST_DATABASE_URL!), { schema }),
-    });
+    const ownerDb = schemaClient(schema);
     let limited: PrismaClient | undefined;
     let createdRuntime = false;
     try {
       await db.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`);
       await deployBaseline(schema, directory, MIGRATIONS.slice(0, herdrMigration));
-      const owner = await ownerDb.user.create({
-        data: { name: "Synthetic Herdr owner", email: "herdr-upgrade@example.com" },
-      });
+      const owner = await insertBaselineUser(
+        ownerDb,
+        "herdr-upgrade@example.com",
+        "Synthetic Herdr owner",
+      );
       const workspace = await ownerDb.workspace.create({
         data: {
           name: "Synthetic Personal",

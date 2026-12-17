@@ -1,15 +1,10 @@
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { validateMailEnv } from "@/lib/env/mail";
-import { captureFile } from "@/modules/identity/mail-capture";
+import { captureDirectory, captureFile, captureMail } from "@/modules/identity/mail-capture";
 import { getVerificationMailer, sendAuthLink } from "@/modules/identity/verification-mail";
-
-vi.mock("@/lib/env/server", () => ({
-  getAuthEnv: () => ({ BETTER_AUTH_URL: "http://localhost:3000" }),
-  getDatabaseEnv: () => ({ DATABASE_URL: "postgresql://localhost/app_test" }),
-}));
 
 const fetchMock = vi.fn<typeof fetch>();
 const key = "re_fixture_key";
@@ -22,7 +17,7 @@ beforeEach(() => {
   vi.stubEnv("EMAIL_VERIFICATION_TRANSPORT", "resend");
   vi.stubEnv("RESEND_API_KEY", key);
   vi.stubEnv("EMAIL_VERIFICATION_FROM", sender);
-  vi.stubEnv("EMAIL_VERIFICATION_MAILPIT_URL", "http://127.0.0.1:8025");
+  vi.stubEnv("MAIL_TRANSPORT", undefined);
   vi.stubEnv("VERCEL", "1");
 });
 
@@ -81,26 +76,6 @@ describe("email verification transport", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("does not fall back to Mailpit when Resend is selected", () => {
-    vi.stubEnv("VERCEL", undefined);
-    vi.stubEnv("RESEND_API_KEY", undefined);
-    expect(() => getVerificationMailer()).toThrow("The service is not available.");
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it("keeps explicitly configured loopback Mailpit available outside Vercel", async () => {
-    vi.stubEnv("VERCEL", undefined);
-    vi.stubEnv("EMAIL_VERIFICATION_TRANSPORT", undefined);
-    fetchMock.mockResolvedValue(new Response(null, { status: 200 }));
-
-    await getVerificationMailer()(message);
-
-    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
-      new URL("http://127.0.0.1:8025/api/v1/send"),
-      expect.objectContaining({ headers: { "content-type": "application/json" } }),
-    );
-  });
-
   it.each([302, 401, 403, 429, 503])(
     "does not expose a Resend response with status %i",
     async (status) => {
@@ -130,31 +105,75 @@ describe("email verification transport", () => {
 });
 
 it("captures the last link for an address without opening a network connection", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "devws-capture-test-"));
+  const filename = captureFile(captureDirectory(), "reset", message.to);
   try {
     vi.stubEnv("VERCEL", undefined);
-    vi.stubEnv("EMAIL_VERIFICATION_TRANSPORT", "");
-    vi.stubEnv("EMAIL_CAPTURE_DIR", directory);
-    const first = "http://localhost:3000/reset-password#token=first";
-    const last = "http://localhost:3000/reset-password#token=last";
-    await sendAuthLink(message.to, "reset", first);
-    await sendAuthLink(message.to, "reset", last);
-    const filename = captureFile(directory, "reset", message.to);
-    expect(await readFile(filename, "utf8")).toBe(last);
+    vi.stubEnv("VERCEL_ENV", undefined);
+    vi.stubEnv("DEVWS_DEPLOYMENT", undefined);
+    vi.stubEnv("AUTH_TRUSTED_PROXY", "none");
+    vi.stubEnv("TRUSTED_PROXY_HOPS", "0");
+    vi.stubEnv("BETTER_AUTH_URL", "http://localhost:3000");
+    vi.stubEnv("EMAIL_VERIFICATION_TRANSPORT", undefined);
+    vi.stubEnv("MAIL_TRANSPORT", "capture");
+    await sendAuthLink(message.to, "reset", "first");
+    await sendAuthLink(message.to, "reset", "last");
+    expect(await readFile(filename, "utf8")).toBe("last");
     expect((await stat(filename)).mode & 0o777).toBe(0o600);
+    expect((await stat(captureDirectory())).mode & 0o777).toBe(0o700);
     expect(fetchMock).not.toHaveBeenCalled();
   } finally {
-    await rm(directory, { recursive: true, force: true });
+    await rm(filename, { force: true });
   }
 });
 
-it.each(["DEVWS_DEPLOYMENT", "VERCEL_ENV"])(
-  "rejects capture at production startup for %s",
-  (name) => {
-    expect(() =>
-      validateMailEnv({ [name]: "production", EMAIL_CAPTURE_DIR: "/tmp/synthetic-capture" }),
-    ).toThrow(/EMAIL_CAPTURE_DIR/);
-    expect(() => validateMailEnv({ [name]: "production" })).toThrow(/EMAIL_VERIFICATION_TRANSPORT/);
+it("rejects links in any directory component and unsafe capture permissions", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "devws-capture-test-"));
+  const target = join(parent, "target");
+  const link = join(parent, "link");
+  try {
+    await mkdir(target, { mode: 0o700 });
+    await symlink(target, link, "dir");
+    for (const directory of [link, join(link, "mail")]) {
+      await expect(captureMail(directory, "verify", message.to, "synthetic")).rejects.toThrow(
+        "Unsafe mail capture directory",
+      );
+      expect(await readdir(target)).toEqual([]);
+    }
+    await chmod(target, 0o755);
+    await expect(captureMail(target, "verify", message.to, "synthetic")).rejects.toThrow(
+      "Unsafe mail capture directory",
+    );
+    expect(await readdir(target)).toEqual([]);
+  } finally {
+    await rm(parent, { recursive: true, force: true });
+  }
+});
+
+it.each([
+  { DEVWS_DEPLOYMENT: "production" },
+  { VERCEL_ENV: "production" },
+  { VERCEL: "1" },
+  { AUTH_TRUSTED_PROXY: "vercel" },
+  { TRUSTED_PROXY_HOPS: "1" },
+  { BETTER_AUTH_URL: "https://public.example.invalid" },
+])("rejects explicit capture with incompatible settings %j", (override) => {
+  expect(() =>
+    validateMailEnv({
+      MAIL_TRANSPORT: "capture",
+      BETTER_AUTH_URL: "http://localhost:3000",
+      ...override,
+    }),
+  ).toThrow(/MAIL_TRANSPORT=capture/);
+});
+
+it.each(["localhost", "127.0.0.1", "[::1]"])(
+  "requires an explicit capture setting on %s",
+  (host) => {
+    const BETTER_AUTH_URL = `http://${host}:3000`;
+    expect(() => validateMailEnv({ BETTER_AUTH_URL, EMAIL_CAPTURE_DIR: "/tmp/unused" })).toThrow(
+      /must be resend/,
+    );
+    expect(() => validateMailEnv({ BETTER_AUTH_URL, MAIL_TRANSPORT: "capture" })).not.toThrow();
   },
 );
 

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as verifyEmail } from "@/app/api/v1/account/email-verification/route";
 import { GET as inbox, POST as accept } from "@/app/api/v1/team-invitations/route";
 import {
@@ -11,17 +11,12 @@ import { GET as projects } from "@/app/api/v1/workspaces/[id]/projects/route";
 import { GET as workspace } from "@/app/api/v1/workspaces/[id]/route";
 import { GET as timeSummary } from "@/app/api/v1/workspaces/[id]/time-summary/route";
 import { getDb } from "@/lib/db";
+import * as verificationMail from "@/modules/identity/verification-mail";
 import { apiRequest } from "../setup/api-request";
 import { resetTestDatabase } from "../setup/reset-db";
 import { createSignedInUser, createTeamWorkspace } from "../setup/users";
 
-const mail = vi.hoisted(() => ({
-  send: vi.fn<(message: { to: string; code: string }) => Promise<void>>(),
-}));
-vi.mock(import("@/modules/identity/verification-mail"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  getVerificationMailer: () => mail.send,
-}));
+const mail = { send: vi.fn<(message: { to: string; code: string }) => Promise<void>>() };
 
 function emailRequest(body: object, cookie?: string, headers: Record<string, string> = {}) {
   return apiRequest(verifyEmail, "/account/email-verification", {
@@ -51,7 +46,9 @@ const db = getDb();
 beforeEach(async () => {
   await resetTestDatabase(db);
   mail.send.mockReset().mockResolvedValue(undefined);
+  vi.spyOn(verificationMail, "getVerificationMailer").mockReturnValue(mail.send);
 });
+afterEach(() => vi.restoreAllMocks());
 afterAll(() => db.$disconnect());
 
 function teamRequest(
@@ -184,11 +181,7 @@ describe("Team invitations", () => {
     await verify(other);
     expect((await send()).status).toBe(409);
     expect((await send("absent@example.com")).status).toBe(409);
-    await db.user.update({
-      where: { id: guest.userId },
-      data: { email: guest.email.toUpperCase() },
-    });
-    await verify({ ...guest, email: guest.email.toUpperCase() });
+    await verify();
     const results = await Promise.all([send(guest.email.toUpperCase()), send(guest.email)]);
     expect(results.map(({ status }) => status).sort()).toEqual([201, 409]);
     const [invitation] = await db.teamInvitation.findMany();
@@ -202,13 +195,13 @@ describe("Team invitations", () => {
     expect((await acceptRequest(invitation!.id, other.cookie)).status).toBe(404);
 
     await db.user.update({ where: { id: guest.userId }, data: { email: "changed@example.com" } });
-    expect((await (await readInbox(guest.cookie)).json()).data).toEqual([]);
-    expect((await acceptRequest(invitation!.id, guest.cookie)).status).toBe(404);
+    expect((await readInbox(guest.cookie)).status).toBe(401);
+    expect((await acceptRequest(invitation!.id, guest.cookie)).status).toBe(401);
     await db.user.update({
       where: { id: guest.userId },
       data: { email: guest.email, emailVerified: false },
     });
-    expect((await acceptRequest(invitation!.id, guest.cookie)).status).toBe(404);
+    expect((await acceptRequest(invitation!.id, guest.cookie)).status).toBe(401);
   });
 
   it("consumes once, creates only a Member, and exposes neither Personal nor financial data", async () => {
@@ -324,6 +317,10 @@ describe("Account email verification", () => {
     expect((await send()).status).toBe(409);
     await db.user.update({ where: { id: guest.userId }, data: { emailVerified: false } });
 
+    expect((await emailRequest({ action: "request" }, guest.cookie)).status).toBe(401);
+    expect(mail.send).not.toHaveBeenCalled();
+    await db.user.update({ where: { id: guest.userId }, data: { emailVerified: true } });
+
     const requests = await Promise.all([
       emailRequest({ action: "request" }, guest.cookie),
       emailRequest({ action: "request" }, guest.cookie),
@@ -365,9 +362,10 @@ describe("Account email verification", () => {
     expect((await confirmCode(guest.cookie, staleCode)).status).toBe(409);
     const changed = "changed@example.com";
     await db.user.update({ where: { id: guest.userId }, data: { email: changed } });
-    expect((await confirmCode(guest.cookie, currentCode)).status).toBe(409);
-    const changedCode = await requestCode(guest.cookie, changed);
-    expect((await confirmCode(guest.cookie, changedCode)).status).toBe(200);
+    expect((await confirmCode(guest.cookie, currentCode)).status).toBe(401);
+    const changedUser = await createSignedInUser(db, changed);
+    const changedCode = await requestCode(changedUser.cookie, changed);
+    expect((await confirmCode(changedUser.cookie, changedCode)).status).toBe(200);
 
     await db.user.update({
       where: { id: guest.userId },
@@ -376,7 +374,10 @@ describe("Account email verification", () => {
     expect((await db.user.findUniqueOrThrow({ where: { id: guest.userId } })).emailVerified).toBe(
       false,
     );
-    expect((await confirmCode(guest.cookie, currentCode)).status).toBe(409);
+    expect((await confirmCode(changedUser.cookie, currentCode)).status).toBe(401);
+    const restoredUser = await createSignedInUser(db, guest.email);
+    expect(restoredUser.userId).toBe(guest.userId);
+    expect((await confirmCode(restoredUser.cookie, currentCode)).status).toBe(409);
     expect((await send()).status).toBe(409);
   });
 });

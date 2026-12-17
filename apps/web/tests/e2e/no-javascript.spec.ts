@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { type Page, request as playwrightRequest } from "@playwright/test";
 import { BASE_URL, E2E_USERS, serverLogFile } from "./support/env";
-import { expect, SESSION_COOKIE, test } from "./support/fixtures";
+import { capturedMail, deleteCapturedMail, expect, SESSION_COOKIE, test } from "./support/fixtures";
 import { countSessions, countUsers, deleteE2eUsers } from "./support/test-db";
 
 /**
@@ -76,7 +76,6 @@ const FORMS: FormCase[] = [
     fill: async (page) => {
       await page.getByLabel("Name").fill(USER.name);
       await page.getByLabel("Email").fill(USER.email);
-      await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
     },
   },
   {
@@ -93,11 +92,19 @@ const FORMS: FormCase[] = [
 async function createAccount(): Promise<void> {
   const api = await playwrightRequest.newContext({ baseURL: BASE_URL });
   try {
+    await deleteCapturedMail("verify", USER.email);
     const response = await api.post("/api/auth/sign-up/email", {
-      data: { name: USER.name, email: USER.email, password: PASSWORD },
+      data: { name: USER.name, email: USER.email },
       headers: { origin: BASE_URL },
     });
     expect(response.status(), "sign-up through the API").toBe(200);
+    const link = new URL(await capturedMail("verify", USER.email));
+    const token = new URLSearchParams(link.hash.slice(1)).get("token");
+    const verified = await api.post("/api/auth/verify-email", {
+      data: { token, name: USER.name, newPassword: PASSWORD },
+      headers: { origin: BASE_URL },
+    });
+    expect(verified.status(), "activation through the API").toBe(200);
   } finally {
     await api.dispose();
   }
@@ -143,7 +150,9 @@ async function submitNatively(page: Page, form: FormCase): Promise<void> {
   const sent = response.request();
   expect(sent.url()).toBe(`${BASE_URL}${form.path}`);
   expect(sent.headers()["content-type"]).toBe("application/x-www-form-urlencoded");
-  expect(sent.postData() ?? "").toContain(`password=${encodeURIComponent(PASSWORD)}`);
+  const fields = new URLSearchParams(sent.postData() ?? "");
+  expect(fields.get("email")).toBe(USER.email);
+  expect(fields.get("password")).toBe(form.path === "/sign-in" ? PASSWORD : null);
 
   // Next.js rendered the page again: no redirect, the same URL, the Content Security Policy.
   expect(response.status()).toBe(200);
@@ -155,7 +164,9 @@ async function submitNatively(page: Page, form: FormCase): Promise<void> {
   expect(body).toContain(`<noscript>`);
   expect(body).toContain(NO_SCRIPT_MESSAGE);
   await expect(page.getByLabel("Email")).toHaveValue("");
-  await expect(page.getByLabel("Password", { exact: true })).toHaveValue("");
+  const password = page.getByLabel("Password", { exact: true });
+  if (form.path === "/sign-in") await expect(password).toHaveValue("");
+  else await expect(password).toHaveCount(0);
   await expectNoScriptNotice(page);
 
   for (const url of traffic.urls) expectNoCredentials(url, "request URL");

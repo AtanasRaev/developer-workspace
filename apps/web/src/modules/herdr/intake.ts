@@ -66,10 +66,13 @@ export async function receiveHerdrSubmission(request: Request) {
   const [, deviceId, secret] = token.data.split(".");
   const digest = createHash("sha256").update(secret!).digest();
   const db = getDb();
-  const candidate = await db.herdrDevice.findUnique({
-    where: { id: deviceId! },
-    select: { credentialDigest: true, revokedAt: true },
-  });
+  const [candidate] = await db.$queryRaw<
+    { credentialDigest: Uint8Array; revokedAt: Date | null }[]
+  >`
+    SELECT d."credentialDigest", d."revokedAt" FROM "HerdrDevice" d
+    JOIN "User" u ON u.id = d."userId" AND u."emailVerified"
+    WHERE d.id = ${deviceId}::uuid
+  `;
   authenticated(candidate, digest);
   await limit(`herdr:v1:device:${deviceId}`, 90);
   const input = await parseSubmission(request);
@@ -86,6 +89,7 @@ export async function receiveHerdrSubmission(request: Request) {
     >`
       SELECT d."workspaceId", d."userId", d."credentialDigest", d."revokedAt"
       FROM "HerdrDevice" d JOIN "Workspace" w ON d."workspaceId" = w.id
+      JOIN "User" u ON u.id = d."userId" AND u."emailVerified"
       WHERE d.id = ${deviceId}::uuid AND w.type = 'PERSONAL' AND w."ownerId" = d."userId"
       FOR UPDATE OF d
     `;

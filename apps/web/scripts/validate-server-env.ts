@@ -1,10 +1,11 @@
-import { MailEnvValidationError } from "../src/lib/env/mail.ts";
+import { MailEnvValidationError, validateMailEnv } from "../src/lib/env/mail.ts";
 import { EnvValidationError, parseAuthEnv, parseDatabaseEnv } from "../src/lib/env/server.ts";
 
 try {
   // Apply the same origin and proxy rules that the auth handler uses.
   const auth = parseAuthEnv(process.env);
   parseDatabaseEnv(process.env);
+  validateMailEnv(process.env);
   if (auth.AUTH_TRUSTED_PROXY !== "vercel" && auth.TRUSTED_PROXY_HOPS === 0) {
     process.stderr.write(
       "Warning: TRUSTED_PROXY_HOPS=0 is for private single-user access only. " +

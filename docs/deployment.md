@@ -436,7 +436,7 @@ The production workflow uses a separate Vercel Hobby project and a separate Neon
 
 1. Run `vercel project create devws-production --scope <HOBBY_TEAM_SLUG>` on your computer. Leave the project disconnected from Git. Set **Root Directory** to `apps/web` and allow the build to include files outside the root directory. Select **Next.js** and the Node.js version from `.nvmrc`. Use the install command in `apps/web/vercel.json`.
 2. Choose a stable HTTPS production domain. Use the assigned production domain or attach your own domain. In **Deployment Protection**, use **Vercel Authentication** with **Standard Protection** for generated deployment URLs. The stable production domain is public on Hobby. [Vercel Deployment Protection](https://vercel.com/docs/deployment-protection)
-3. Add these variables to the project's **Production** environment. Keep the migration and backup URLs in GitHub only. Generate `BETTER_AUTH_SECRET` with `openssl rand -hex 32`. Keep a secure copy of the value. Remove `DIRECT_URL`, `TEST_DATABASE_URL`, `ALLOW_OPEN_REGISTRATION`, `EMAIL_CAPTURE_DIR`, and Better Auth override variables if present.
+3. Add these variables to the project's **Production** environment. Keep the migration and backup URLs in GitHub only. Generate `BETTER_AUTH_SECRET` with `openssl rand -hex 32`. Keep a secure copy of the value. Remove `DIRECT_URL`, `TEST_DATABASE_URL`, `ALLOW_OPEN_REGISTRATION`, `MAIL_TRANSPORT`, `EMAIL_CAPTURE_DIR`, and Better Auth override variables if present.
 
    | Name                     | Type   | Value                                                                                                   |
    | ------------------------ | ------ | ------------------------------------------------------------------------------------------------------- |
@@ -453,7 +453,7 @@ The production workflow uses a separate Vercel Hobby project and a separate Neon
 
 #### Authentication mail configuration (Implemented in the repository, v0.8)
 
-Add these variables to Vercel **Production**. Keep the values outside the repository. The configuration check reads the Config variables and checks the scope and type of the Secret. Startup checks the sender and API key format.
+Set the authentication mail variables on the Vercel **Production** target before the first deployment workflow. Keep the values outside the repository. The configuration check reads the Config variables and checks the scope and type of the Secret. Startup checks the sender and API key format.
 
 | Name                           | Type   |
 | ------------------------------ | ------ |
@@ -461,7 +461,7 @@ Add these variables to Vercel **Production**. Keep the values outside the reposi
 | `EMAIL_VERIFICATION_FROM`      | Config |
 | `RESEND_API_KEY`               | Secret |
 
-Select the Resend transport. Use an address that Resend permits as a sender. Remove `EMAIL_CAPTURE_DIR` before deployment.
+Set `EMAIL_VERIFICATION_TRANSPORT=resend`. Use a sender address on a domain that Resend has verified. Set `RESEND_API_KEY` as a Production Secret. Remove `MAIL_TRANSPORT` and `EMAIL_CAPTURE_DIR` before deployment.
 
 The migration `20261217120000_require_verified_email` marks all users present at migration time as verified so they can sign in. Avoid registration on the prior build between this migration and promotion. The migration gives an existing runtime role `SELECT`, `INSERT` and `DELETE` on `Verification`. It also permits updates to `Account.password` and `Account.updatedAt`. The grant step applies and checks these permissions before the app starts.
 
@@ -493,10 +493,11 @@ The migration `20261217120000_require_verified_email` marks all users present at
 ### 4. Deploy and invite the first user (Planned, owner)
 
 1. Review the PR and follow [Review before merge](#review-before-merge-implemented-v007-procedure). Wait for the push CI run of the new tip of `main`. Check that `Verify` passed.
-2. Open **Actions → Deploy production → Run workflow**. Select `main`. Approve the `production` job if GitHub requires review. The workflow checks the current tip and its push CI result. It checks Vercel configuration and migration compatibility. It applies the migrations and database grants. It stages a protected deployment. It uses the bypass header to check health, readiness, the sign-in page and the unauthenticated workspace response before promotion. It waits for Vercel to report the final promotion result for that deployment. It then checks the stable assignment and repeats the smoke checks on the public domain. If a public smoke check fails, the workflow can restore the previous assignment while the candidate owns the stable domain. If the result or assignment is uncertain, the owner must check the promotion and stable assignment in Vercel before a retry.
-3. In the Vercel dashboard, confirm that the stable domain serves the expected deployment. Open `/api/v1/ready` and `/sign-in` at the production origin. Check that the generated deployment URL requires Vercel Authentication. Use a private database session with the runtime URL to confirm `SELECT current_user, current_database();` returns `devws_app_runtime` and `devws_prod`. Check that the role can read `"Workspace"` and that it cannot read `"_prisma_migrations"`.
-4. Run the backup and restore test below before you add production data.
-5. Send the production `/sign-up` URL privately to the person whose email address is on the allowlist. Ask the user to register, open the verification link and select **Verify email**. Check that the user can sign in and see the **Personal** workspace. With an approved test account, request a reset from **Forgot password?**. Check that the link works one time and that the old session no longer has access. To add or remove addresses, change `SIGNUP_ALLOWED_EMAILS` in Vercel and run **Deploy production** again. Removal prevents new registration with the address. It does not revoke an existing account.
+2. Complete the [authentication mail setup](#authentication-mail-configuration-implemented-in-the-repository-v08) for the production project.
+3. Open **Actions → Deploy production → Run workflow**. Select `main`. Approve the `production` job if GitHub requires review. The workflow checks the current tip and its push CI result. It checks Vercel configuration and migration compatibility. It applies the migrations and database grants. It stages a protected deployment. It uses the bypass header to check health, readiness, the sign-in page and the unauthenticated workspace response before promotion. It waits for Vercel to report the final promotion result for that deployment. It then checks the stable assignment and repeats the smoke checks on the public domain. If a public smoke check fails, the workflow can restore the previous assignment while the candidate owns the stable domain. If the result or assignment is uncertain, the owner must check the promotion and stable assignment in Vercel before a retry.
+4. In the Vercel dashboard, confirm that the stable domain serves the expected deployment. Open `/api/v1/ready` and `/sign-in` at the production origin. Check that the generated deployment URL requires Vercel Authentication. Use a private database session with the runtime URL to confirm `SELECT current_user, current_database();` returns `devws_app_runtime` and `devws_prod`. Check that the role can read `"Workspace"` and that it cannot read `"_prisma_migrations"`.
+5. Run the backup and restore test below before you add production data.
+6. Send the production `/sign-up` URL privately to the person whose email address is on the allowlist. Ask the user to register, open the verification link and set a password. Check that the user can sign in and see the **Personal** workspace. With an approved test account, request a reset from **Forgot password?**. Check that the link works one time and that the old session no longer has access. To add or remove addresses, change `SIGNUP_ALLOWED_EMAILS` in Vercel and run **Deploy production** again. Removal prevents new registration with the address. It does not revoke an existing account.
 
 ### 5. Check the encrypted backup and restore (Implemented in the repository, v0.8)
 
@@ -645,10 +646,11 @@ Follow "Review before merge" for each milestone.
 ### 6. First deployment
 
 1. Merge v0.0.7 into `main` with fast-forward only (refer to "Review before merge"). Wait until `Verify` is green for the new tip of `main`.
-2. Open **Actions → Deploy development → Run workflow**, select the branch `main`, and start it.
-3. Do the check in "`AUTH_TRUSTED_PROXY=vercel`".
-4. Do the checks in "Definition of done, items 8 to 10".
-5. Configure the [authentication mail variables](#authentication-mail-configuration-implemented-in-the-repository-v08) for the development project. Sign up on `DEVELOPMENT_ORIGIN` with your allowed email. The browser asks for the Vercel login first. Open the verification link and verify the address before sign-in.
+2. Set the [authentication mail variables](#authentication-mail-configuration-implemented-in-the-repository-v08) on the development project's Vercel **Production** target.
+3. Open **Actions → Deploy development → Run workflow**. Select the branch `main`. Start the workflow.
+4. Do the check in "`AUTH_TRUSTED_PROXY=vercel`".
+5. Do the checks in "Definition of done, items 8 to 10".
+6. Sign up on `DEVELOPMENT_ORIGIN` with your allowed email. The browser asks for the Vercel login first. Open the verification link and set a password. Sign in.
 
 ## Costs of GitHub Actions (Implemented, v0.0.7, estimates)
 

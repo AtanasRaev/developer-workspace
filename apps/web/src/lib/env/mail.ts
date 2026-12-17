@@ -1,4 +1,3 @@
-import { isAbsolute } from "node:path";
 import { z } from "zod";
 
 export const resendKey = z.string().regex(/^re_[A-Za-z0-9_-]+$/);
@@ -7,24 +6,30 @@ export const mailSender = z.email();
 export class MailEnvValidationError extends Error {}
 
 export function validateMailEnv(env: Readonly<Record<string, string | undefined>>): void {
-  const production = env.DEVWS_DEPLOYMENT === "production" || env.VERCEL_ENV === "production";
-  if (env.EMAIL_CAPTURE_DIR) {
-    if (production || env.VERCEL || env.EMAIL_VERIFICATION_TRANSPORT) {
+  if (env.MAIL_TRANSPORT === "capture") {
+    const host = URL.parse(env.BETTER_AUTH_URL ?? "")?.hostname;
+    if (
+      !host ||
+      !["localhost", "127.0.0.1", "[::1]"].includes(host) ||
+      (env.TRUSTED_PROXY_HOPS ?? "0") !== "0" ||
+      env.AUTH_TRUSTED_PROXY === "vercel" ||
+      env.VERCEL ||
+      env.VERCEL_ENV ||
+      env.DEVWS_DEPLOYMENT === "production" ||
+      env.EMAIL_VERIFICATION_TRANSPORT
+    ) {
       throw new MailEnvValidationError(
-        "EMAIL_CAPTURE_DIR requires a local deployment and no other mail transport.",
+        "MAIL_TRANSPORT=capture requires a loopback origin, zero trusted proxy hops, and local mode.",
       );
     }
-    if (!isAbsolute(env.EMAIL_CAPTURE_DIR))
-      throw new MailEnvValidationError("EMAIL_CAPTURE_DIR must be absolute.");
+    return;
   }
-  if (production && env.EMAIL_VERIFICATION_TRANSPORT !== "resend") {
-    throw new MailEnvValidationError("EMAIL_VERIFICATION_TRANSPORT must be resend in production.");
+  if (env.MAIL_TRANSPORT || env.EMAIL_VERIFICATION_TRANSPORT !== "resend") {
+    throw new MailEnvValidationError("EMAIL_VERIFICATION_TRANSPORT must be resend.");
   }
-  if (env.EMAIL_VERIFICATION_TRANSPORT === "resend") {
-    if (!resendKey.safeParse(env.RESEND_API_KEY).success)
-      throw new MailEnvValidationError("Invalid RESEND_API_KEY.");
-    if (!mailSender.safeParse(env.EMAIL_VERIFICATION_FROM).success) {
-      throw new MailEnvValidationError("Invalid EMAIL_VERIFICATION_FROM.");
-    }
+  if (!resendKey.safeParse(env.RESEND_API_KEY).success)
+    throw new MailEnvValidationError("Invalid RESEND_API_KEY.");
+  if (!mailSender.safeParse(env.EMAIL_VERIFICATION_FROM).success) {
+    throw new MailEnvValidationError("Invalid EMAIL_VERIFICATION_FROM.");
   }
 }

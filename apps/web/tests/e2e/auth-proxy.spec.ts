@@ -23,6 +23,11 @@ for (const [name, mode, hops] of [
         NODE_ENV: "production",
         AUTH_TRUSTED_PROXY: mode,
         TRUSTED_PROXY_HOPS: hops,
+        // These requests only read sessions. The proxy servers require Resend configuration.
+        MAIL_TRANSPORT: "",
+        EMAIL_VERIFICATION_TRANSPORT: "resend",
+        EMAIL_VERIFICATION_FROM: "proxy-test@example.invalid",
+        RESEND_API_KEY: "re_synthetic",
       },
       stdio: ["ignore", "pipe", "ignore"],
     });

@@ -74,7 +74,7 @@ describe("ENABLED_AUTH_ROUTES", () => {
         expect({ path, enabled, allowed }).toEqual({
           path,
           enabled,
-          allowed: expect.arrayContaining([path === "/verify-email" ? "GET" : enabled]),
+          allowed: expect.arrayContaining([enabled]),
         });
       }
     }

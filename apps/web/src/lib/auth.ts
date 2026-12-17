@@ -6,10 +6,13 @@ import { setTimeout as delay } from "node:timers/promises";
 import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import { APIError, createAuthMiddleware } from "better-auth/api";
+import { verifyPassword } from "better-auth/crypto";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { getDb } from "@/lib/db";
 import { type AuthEnv, getAuthEnv, type TrustedProxy } from "@/lib/env/server";
 import { getLogger, isRecord, reduceLogArg, safeErrorCode } from "@/lib/logger";
+import { findAddressAccounts, lockAccount } from "@/modules/identity/account-lock";
+import { authEmailPlugin, passwordLength } from "@/modules/identity/auth-email";
 import { bootstrapInAuthHook, ensurePersonalWorkspace } from "@/modules/identity/bootstrap";
 import {
   isSignupAllowed,
@@ -121,8 +124,7 @@ export function internalServerError(): Response {
 const AUTH_BASE_PATH = "/api/auth";
 
 /**
- * The public methods of the enabled Better Auth routes. The handler forwards verification
- * as an internal GET to keep its token out of public request URLs.
+ * The public methods of the enabled authentication routes.
  * `/get-session` also accepts POST in Better Auth, but Better Auth 1.7.25 rejects it with
  * 405 METHOD_NOT_ALLOWED_DEFER_SESSION_REQUIRED when `session.deferSessionRefresh` is off
  * (better-auth/dist/api/routes/session.mjs). Thus only GET is enabled.
@@ -311,8 +313,7 @@ async function limitCredentialAddress(
 type ScheduleMail = (task: () => Promise<void>) => void;
 interface AuthRequestState {
   scheduleMail?: ScheduleMail;
-  verifyUserId?: string;
-  verified?: boolean;
+  verifiedPassword?: string;
 }
 
 /** Creates a Better Auth instance. Call `getAuth()` in application code. */
@@ -352,52 +353,69 @@ export function createAuth(env: AuthEnv, db: PrismaClient) {
       const adapter = prisma(options);
       return {
         ...adapter,
-        update(input) {
-          const userId = requestState.getStore()?.verifyUserId;
-          if (userId && input.model === "user" && input.update.emailVerified === true) {
-            // Make the signed token's account update atomic across server instances.
-            return adapter.update({
-              ...input,
-              where: [
-                ...input.where,
-                { field: "id", value: userId },
-                { field: "emailVerified", value: false },
-              ],
-            });
+        async findOne<T>(input: Parameters<typeof adapter.findOne>[0]) {
+          const result = await adapter.findOne<T>(input);
+          if (
+            input.model === "session" &&
+            input.join?.user &&
+            (!isRecord(result) || !isRecord(result.user) || result.user.emailVerified !== true)
+          ) {
+            return null;
           }
-          return adapter.update(input);
+          if (!result && input.model === "user" && input.join?.account) {
+            const match = input.where.find((condition) => condition.field === "email");
+            if (typeof match?.value === "string") {
+              const accounts = await findAddressAccounts(db, match.value);
+              if (accounts.length === 1) {
+                return adapter.findOne<T>({
+                  ...input,
+                  where: input.where.map((condition) =>
+                    condition === match ? { field: "id", value: accounts[0]!.id } : condition,
+                  ),
+                });
+              }
+            }
+          }
+          return result;
+        },
+        create(input) {
+          if (input.model !== "session") return adapter.create(input);
+          const { data } = input;
+          if (!isRecord(data) || typeof data.userId !== "string")
+            throw new APIError("UNAUTHORIZED");
+          const userId = data.userId;
+          const password = requestState.getStore()?.verifiedPassword;
+          // Serialize session creation with address changes and password recovery.
+          return db.$transaction(async (tx) => {
+            const user = await lockAccount(tx, userId);
+            const credential =
+              password &&
+              (await tx.account.findFirst({
+                where: { userId, accountId: userId, providerId: "credential", password },
+                select: { id: true },
+              }));
+            if (!user?.emailVerified || !credential) {
+              throw new APIError("UNAUTHORIZED", { code: "INVALID_EMAIL_OR_PASSWORD" });
+            }
+            return prismaAdapter(tx, { provider: "postgresql" })(options).create(input);
+          });
         },
       };
     },
-    emailVerification: {
-      expiresIn: 24 * 60 * 60,
-      sendOnSignUp: true,
-      sendOnSignIn: false,
-      autoSignInAfterVerification: false,
-      async sendVerificationEmail({ user, token }) {
-        await deliver("verify", user.email, token);
-      },
-      async beforeEmailVerification(user) {
-        const state = requestState.getStore();
-        if (!state) throw new APIError("BAD_REQUEST");
-        state.verifyUserId = user.id;
-      },
-      async afterEmailVerification(user) {
-        const state = requestState.getStore();
-        if (state) state.verified = user?.id === state.verifyUserId;
-      },
-    },
-    verification: { storeIdentifier: "hashed" },
+    plugins: [authEmailPlugin(db, deliver, env.BETTER_AUTH_URL)],
     emailAndPassword: {
       enabled: true,
       requireEmailVerification: true,
-      resetPasswordTokenExpiresIn: 30 * 60,
-      revokeSessionsOnPasswordReset: true,
-      async sendResetPassword({ user, token }) {
-        await deliver("reset", user.email, token);
+      minPasswordLength: passwordLength.min,
+      maxPasswordLength: passwordLength.max,
+      password: {
+        async verify(input) {
+          const valid = await verifyPassword(input);
+          const state = requestState.getStore();
+          if (valid && state) state.verifiedPassword = input.hash;
+          return valid;
+        },
       },
-      minPasswordLength: 15,
-      maxPasswordLength: 128,
     },
     session: {
       expiresIn: 60 * 60 * 24 * 7,
@@ -462,7 +480,7 @@ export function createAuth(env: AuthEnv, db: PrismaClient) {
     databaseHooks: {
       user: {
         create: {
-          // The enforcement point for all user creation paths.
+          // Apply the allowlist to Better Auth user creation paths.
           before: async (user) => {
             if (!isSignupAllowed(user.email, allowlist)) {
               throw signupNotAllowedError();
@@ -495,39 +513,23 @@ export function createAuth(env: AuthEnv, db: PrismaClient) {
     const url = new URL(request.url);
     const path = url.pathname.slice(AUTH_BASE_PATH.length);
     const mailRequest = MAIL_REQUEST_LIMITS.has(path);
-    const verify = path === "/verify-email";
     const started = performance.now();
     const state: AuthRequestState = { scheduleMail };
     let response: Response;
     try {
-      let trusted = withTrustedClientIp(request, env.AUTH_TRUSTED_PROXY, env.TRUSTED_PROXY_HOPS);
+      const trusted = withTrustedClientIp(request, env.AUTH_TRUSTED_PROXY, env.TRUSTED_PROXY_HOPS);
       if (trusted === null || (!privateAccess && missingForwardedFor)) {
         const badRequest = Response.json({ message: "Bad request." }, { status: 400 });
         await logAuthErrorResponse(badRequest);
         return badRequest;
       }
       if (mailRequest && trusted.headers.has("cookie")) {
-        // Keep the cookie-based Origin check and use Better Auth's anonymous response.
+        // Keep the cookie-based Origin check without passing the session cookie.
         trusted.headers.set("cookie", "devws-anonymous=1");
-      }
-      if (verify) {
-        if (trusted.headers.get("origin") !== env.BETTER_AUTH_URL) {
-          return Response.json({ code: "INVALID_ORIGIN" }, { status: 403 });
-        }
-        const body: unknown = await trusted.json().catch(() => null);
-        if (!isRecord(body) || typeof body.token !== "string" || body.token.length > 2048) {
-          return Response.json({ code: "INVALID_TOKEN" }, { status: 400 });
-        }
-        // Better Auth accepts this token by GET. Keep it in the external POST body.
-        url.search = new URLSearchParams({ token: body.token }).toString();
-        trusted = new Request(url, { headers: trusted.headers });
       }
       response = await requestState.run(state, () => handler(trusted));
       if (mailRequest && response.ok) {
         await delay(Math.max(0, MAIL_RESPONSE_FLOOR_MS - (performance.now() - started)));
-      }
-      if (verify && response.ok && !state.verified) {
-        response = Response.json({ code: "INVALID_TOKEN" }, { status: 400 });
       }
     } catch (error) {
       // Unexpected errors (for example database errors). Only the class name and the code.

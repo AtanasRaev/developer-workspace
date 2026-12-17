@@ -35,7 +35,7 @@ The pool stops the attempt to open a new connection after 5000 ms. Without this 
 
 The Docker Compose migration service and the hosted development role setup use the same table and column grants for `devws_app_runtime`. The runtime uses `Account` to add and read password login records. It uses `UserPreferences` to add and read the initial preference record. These tables grant `SELECT` and `INSERT` to the runtime.
 
-The runtime can select, insert and delete rows in Better Auth's `Verification` table for password recovery. It can update only `password` and `updatedAt` in `Account`. Self-host and production grant scripts use the same grant list. Team invitation codes use `AccountEmailVerification`.
+The runtime can select, insert, update, and delete rows in `AuthEmailToken`. It can update only `password` and `updatedAt` in `Account`. Self-host and production grant scripts use the same grant list. Team invitation codes use `AccountEmailVerification`.
 
 On each Compose startup, the migration service removes routine and sequence grants in the `public` schema from `PUBLIC` and the runtime role. It gives the runtime permission to call the two timer overlap functions. It also removes default grants on routines and sequences for objects that the migration operator creates. Direct grants to the worker and webhook roles stay in effect. Setup stops if it finds an unexpected routine, sequence, or default grant.
 
@@ -223,7 +223,7 @@ This method does not need a database connection. v0.0.3 used it for `20261130200
 | `WorkspaceMember` | Membership and role of a user in a workspace                                        | PK `(workspaceId, userId)`; FK `workspaceId` (cascade), FK `userId` (cascade); index `userId`               |
 | `Session`         | Login session. Better Auth owns it (v0.0.3).                                        | PK `id`; unique `token`; FK `userId` → `User` (cascade); index `userId`                                     |
 | `Account`         | Credential account. Better Auth owns it (v0.0.3). `password` holds the scrypt hash. | PK `id`; FK `userId` → `User` (cascade); index `userId`                                                     |
-| `Verification`    | Better Auth reset tokens (v0.8).                                                    | PK `id`; index `identifier`                                                                                 |
+| `Verification`    | Legacy Better Auth verification table.                                              | PK `id`; index `identifier`                                                                                 |
 | `RateLimit`       | Rate-limit counters. Better Auth owns it (v0.0.3). `key` is `<ip>\|<path>`.         | PK `id`; unique `key`                                                                                       |
 
 Enums: `WorkspaceType` (`PERSONAL`, `TEAM`), `WorkspaceRole` (`OWNER`, `ADMIN`, `MEMBER`, `VIEWER`).
@@ -275,7 +275,7 @@ Enums: `WorkspaceType` (`PERSONAL`, `TEAM`), `WorkspaceRole` (`OWNER`, `ADMIN`, 
 ### Account email verification (Implemented, v0.4)
 
 - The additive migration `20261212130000_account_email_verification` adds one challenge row per account. The row can also record a completed verification. The migration does not verify any existing account.
-- The trigger on a change to `User.email` clears the verification flag and deletes the challenge. The trigger uses the caller's privileges. It fixes the function search path and uses the schema of the User table. The function has no PUBLIC execution grant.
+- Migration `20261217130000_address_bound_auth` adds `User.addressVersion` and `AuthEmailToken`. The app uses the saved address for mail delivery. An address change increases the version, clears the verification flag, deletes challenges, tokens and sessions, and revokes terminal tokens and Herdr devices. The trigger uses the caller's privileges. It fixes the function search path and uses the schema of the User table. The function has no PUBLIC execution grant.
 - Keep the table, trigger, and accepted memberships if you restore an earlier app build. Restore a build from before Team invitations if you must roll back both changes.
 
 ### Team invitations (Implemented, v0.4)

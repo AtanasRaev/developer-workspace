@@ -9,7 +9,7 @@ export default function CheckYourEmailPage() {
   return (
     <AuthPage
       title="Check your email"
-      description="If registration succeeded, use the link in your email to verify your address. You can request a new link below."
+      description="If registration succeeded, use the link in your email to verify your address and set your password. You can request a new link below."
       signedIn={false}
       footer={
         <Link href="/sign-in" className="underline underline-offset-4">

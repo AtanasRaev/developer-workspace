@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { parseEnv } from "node:util";
 import { assertTestDatabaseUrl, databaseIdentity } from "../../../prisma/db-target-guard";
 import { SERVER_LOG_KEY } from "./start-server";
@@ -161,7 +161,7 @@ export function serverEnv(databaseUrl: string = runtimeDatabaseUrl()): Record<st
     DIRECT_URL: databaseUrl,
     BETTER_AUTH_SECRET: E2E_AUTH_SECRET,
     BETTER_AUTH_URL: BASE_URL,
-    EMAIL_CAPTURE_DIR: join(dirname(serverLogFile()), "mail"),
+    MAIL_TRANSPORT: "capture",
     SIGNUP_ALLOWED_EMAILS: Object.values(E2E_USERS)
       .map((user) => user.email)
       .join(","),

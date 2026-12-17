@@ -102,7 +102,7 @@ export async function requireAuth(
     });
   copySetCookies(result.headers, options.responseHeaders);
   const session = result.response;
-  if (!session) {
+  if (!session?.user.emailVerified) {
     throw new ApiError("UNAUTHENTICATED");
   }
 

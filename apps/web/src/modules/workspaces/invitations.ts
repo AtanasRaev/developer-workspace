@@ -120,7 +120,7 @@ export async function listIncomingTeamInvitations(principal: Principal) {
     FROM "TeamInvitation" i
     JOIN "User" u ON u.id = i."inviteeId"
     JOIN "AccountEmailVerification" v ON v."userId" = u.id
-      AND v.email COLLATE "C" = u.email COLLATE "C" AND v."verifiedAt" IS NOT NULL
+      AND v."addressVersion" = u."addressVersion" AND v.email COLLATE "C" = u.email COLLATE "C" AND v."verifiedAt" IS NOT NULL
     JOIN "Workspace" w ON w.id = i."workspaceId" AND w.type = 'TEAM'
     WHERE u.id = ${principal.userId}::uuid AND u."emailVerified"
       AND lower(u.email COLLATE "C") = i.email

@@ -153,7 +153,7 @@ jobs:
       BETTER_AUTH_SECRET: "compose-ci-synthetic-auth-secret-only"
       SIGNUP_ALLOWED_EMAILS: "compose-smoke@example.com"
       WEB_PORT: "3080"
-      EMAIL_CAPTURE_DIR: /tmp/devws-mail
+      MAIL_TRANSPORT: capture
 
     steps:
       - name: Check out the repository
@@ -218,18 +218,18 @@ jobs:
           origin="http://127.0.0.1:${WEB_PORT}"
           curl --fail --silent --show-error --max-time 10 --output /dev/null \
             -H "Origin: ${origin}" -H 'Content-Type: application/json' \
-            --data '{"name":"Compose Smoke","email":"compose-smoke@example.com","password":"compose-smoke-test-password"}' \
+            --data '{"name":"Compose Smoke","email":"compose-smoke@example.com"}' \
             "${origin}/api/auth/sign-up/email"
           verify_body="$(docker compose exec -T web node -e '
             const { readFileSync } = require("node:fs");
             const { createHash } = require("node:crypto");
             const key = createHash("sha256").update("compose-smoke@example.com").digest("hex");
-            const path = `${process.env.EMAIL_CAPTURE_DIR}/verify-${key}`;
+            const path = `/tmp/devws-mail-${process.getuid()}/verify-${key}`;
             (async () => {
               for (let attempt = 0; attempt < 50; attempt++) {
                 try {
                   const link = new URL(readFileSync(path, "utf8"));
-                  process.stdout.write(JSON.stringify({token: new URLSearchParams(link.hash.slice(1)).get("token")}));
+                  process.stdout.write(JSON.stringify({token: new URLSearchParams(link.hash.slice(1)).get("token"), name: "Compose Smoke", newPassword: "compose-smoke-test-password"}));
                   return;
                 } catch (error) {
                   if (error.code !== "ENOENT") throw new Error("Could not read the capture file.");

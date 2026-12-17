@@ -32,12 +32,12 @@ export async function createSignedInUser(
 ): Promise<TestUser> {
   const auth = createAuth({ ...getAuthEnv(), SIGNUP_ALLOWED_EMAILS: email }, db);
   const signUp = await authRequest("/sign-up/email", {
-    body: { email, password: PASSWORD, name },
+    body: { email, name },
     ip: nextIp(),
     auth,
   });
   expect(signUp.status).toBe(200);
-  await verifyCapturedEmail(email, { auth, ip: nextIp() });
+  await verifyCapturedEmail(email, { auth, ip: nextIp(), name, password: PASSWORD });
   const signIn = await authRequest("/sign-in/email", {
     body: { email, password: PASSWORD },
     ip: nextIp(),

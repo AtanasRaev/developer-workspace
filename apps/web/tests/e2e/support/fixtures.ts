@@ -1,8 +1,11 @@
-import { dirname, join } from "node:path";
 import { readFile, rm } from "node:fs/promises";
-import { captureFile, type MailKind } from "../../../src/modules/identity/mail-capture";
+import {
+  captureDirectory,
+  captureFile,
+  type MailKind,
+} from "../../../src/modules/identity/mail-capture";
 import { expect, type Page, type Response, test as base } from "@playwright/test";
-import { E2E_PASSWORD, serverLogFile } from "./env";
+import { E2E_PASSWORD } from "./env";
 import { clearRateLimits } from "./test-db";
 
 export { expect };
@@ -62,18 +65,19 @@ export async function submitRegistration(
   page: Page,
   user: { name: string; email: string },
 ): Promise<void> {
-  await rm(captureFile(join(dirname(serverLogFile()), "mail"), "verify", user.email), {
-    force: true,
-  });
+  await deleteCapturedMail("verify", user.email);
   await page.goto("/sign-up");
   await page.getByLabel("Name").fill(user.name);
   await page.getByLabel("Email").fill(user.email);
-  await page.getByLabel("Password", { exact: true }).fill(E2E_PASSWORD);
   await page.getByRole("button", { name: "Create account" }).click();
 }
 
+export function deleteCapturedMail(kind: MailKind, email: string) {
+  return rm(captureFile(captureDirectory(), kind, email), { force: true });
+}
+
 export async function capturedMail(kind: MailKind, email: string): Promise<string> {
-  const path = captureFile(join(dirname(serverLogFile()), "mail"), kind, email);
+  const path = captureFile(captureDirectory(), kind, email);
   let value = "";
   await expect
     .poll(async () => {
@@ -88,16 +92,22 @@ export async function capturedMail(kind: MailKind, email: string): Promise<strin
   return value;
 }
 
-export async function verifyEmail(page: Page, email: string): Promise<void> {
-  await page.goto(await capturedMail("verify", email));
-  await page.getByRole("button", { name: "Verify email" }).click();
+export async function verifyEmail(
+  page: Page,
+  user: { name: string; email: string },
+  link?: string,
+): Promise<void> {
+  await page.goto(link ?? (await capturedMail("verify", user.email)));
+  await page.getByLabel("Name").fill(user.name);
+  await page.getByLabel("New password").fill(E2E_PASSWORD);
+  await page.getByRole("button", { name: "Set password" }).click();
   await expect(page.getByRole("heading", { name: "Email verified" })).toBeVisible();
 }
 
 export async function signUp(page: Page, user: { name: string; email: string }): Promise<void> {
   await submitRegistration(page, user);
   await expect(page).toHaveURL("/check-your-email");
-  await verifyEmail(page, user.email);
+  await verifyEmail(page, user);
   await page.getByRole("link", { name: "Sign in" }).click();
   await signIn(page, user.email);
   await expect(page).toHaveURL("/app");
