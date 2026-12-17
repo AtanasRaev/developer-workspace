@@ -70,6 +70,9 @@ export class ExportZip {
     entry.name.copy(header, 30);
     await this.write(header, this.size);
     for await (const chunk of chunks) {
+      if (Buffer.byteLength(chunk) > MAX_ZIP_BYTES - this.size) {
+        throw new ApiError("DATA_EXPORT_LIMIT");
+      }
       const bytes = Buffer.from(chunk);
       await this.write(bytes, this.size);
       entry.crc = crc32(bytes, entry.crc);

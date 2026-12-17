@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { CreateTeamWorkspaceForm } from "@/components/app/create-team-workspace-form";
 import { TeamMembershipAction } from "@/components/app/team-membership-action";
 import { MonthlyDashboard } from "@/components/app/monthly-dashboard";
+import { readWorkspacePageCursor, WorkspacePageLinks } from "@/components/app/workspace-page-links";
 import { WORKSPACE_ROLE_LABELS } from "@/components/app/workspace-role-labels";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -16,13 +17,18 @@ export const metadata: Metadata = { title: "Overview · Developer Workspace" };
 
 const TYPE_LABELS = { PERSONAL: "Personal", TEAM: "Team" } as const;
 
-export default async function OverviewPage() {
+export default async function OverviewPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ cursor?: string | string[] }>;
+}) {
   // The page checks the session itself: Next.js can render a page and its layout in parallel.
   const principal = await requirePageSession();
+  const after = readWorkspacePageCursor((await searchParams).cursor);
   const [me, workspaces, dashboard] = await withPageErrors(() =>
     Promise.all([
       getMe(principal),
-      listWorkspacesForUser(principal, { limit: 20, order: "desc" }),
+      listWorkspacesForUser(principal, { limit: 20, order: "desc", after }),
       getMonthlyDashboard(principal),
     ]),
   );
@@ -162,9 +168,7 @@ export default async function OverviewPage() {
           </li>
         ))}
       </ul>
-      {workspaces.pagination.nextCursor ? (
-        <p className="text-sm text-muted-foreground">More workspaces exist.</p>
-      ) : null}
+      <WorkspacePageLinks path="/app" after={after} nextCursor={workspaces.pagination.nextCursor} />
       <CreateTeamWorkspaceForm />
     </main>
   );

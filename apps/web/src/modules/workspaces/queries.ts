@@ -17,12 +17,18 @@ export interface WorkspacePage {
  */
 export async function listWorkspacesForUser(
   principal: Principal,
-  page: { limit: number; after?: string; order?: "asc" | "desc" },
+  page: {
+    limit: number;
+    after?: string;
+    order?: "asc" | "desc";
+    roles?: WorkspaceListItem["role"][];
+  },
   db: PrismaClient = getDb(),
 ): Promise<WorkspacePage> {
   const rows = await db.workspaceMember.findMany({
     where: {
       userId: principal.userId,
+      role: page.roles ? { in: page.roles } : undefined,
       ...(page.after === undefined
         ? {}
         : { workspaceId: page.order === "desc" ? { lt: page.after } : { gt: page.after } }),

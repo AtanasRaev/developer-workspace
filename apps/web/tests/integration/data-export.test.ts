@@ -1,9 +1,20 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeEach, expect, it, vi } from "vitest";
 import { GET as personal, HEAD as personalHead } from "@/app/api/v1/account/export.zip/route";
-import { GET as workspace } from "@/app/api/v1/workspaces/[id]/export.zip/route";
+import {
+  GET as workspace,
+  HEAD as workspaceHead,
+} from "@/app/api/v1/workspaces/[id]/export.zip/route";
 import { getDb } from "@/lib/db";
+import { writePersonalRows } from "@/modules/data-export/personal";
+import { ExportRows } from "@/modules/data-export/rows";
+import { writeWorkspaceRows } from "@/modules/data-export/workspace";
+import { ExportZip } from "@/modules/data-export/zip";
+import { enrollHerdrDevice } from "@/modules/herdr/devices";
+import { authenticateTerminalToken, issueProjectTerminalToken } from "@/modules/terminal-tokens";
 import { apiRequest } from "../setup/api-request";
+import { expectExportFields } from "../setup/export-fields";
+import { populateExport } from "../setup/export-fixture";
 import { exportFiles } from "../setup/export-zip";
 import { resetTestDatabase } from "../setup/reset-db";
 import { createSignedInUser, createTeamWorkspace } from "../setup/users";
@@ -73,6 +84,257 @@ it("enforces verified sessions and current workspace roles", async () => {
   await db.user.update({ where: { id: owner.userId }, data: { emailVerified: false } });
   await expectError(await accountExport(owner.cookie), 401, "UNAUTHENTICATED");
   await expectError(await workspaceExport(team, owner.cookie), 401, "UNAUTHENTICATED");
+});
+
+it("checks former members, Viewers and bearer credentials on GET and HEAD", async () => {
+  const owner = await createSignedInUser(db, "export-credentials@example.test");
+  const former = await createSignedInUser(db, "export-former@example.test");
+  const viewer = await createSignedInUser(db, "export-viewer@example.test");
+  const team = await createTeamWorkspace(db, owner.userId, [
+    { userId: former.userId, role: "MEMBER" },
+    { userId: viewer.userId, role: "VIEWER" },
+  ]);
+  const shared = await project(team, "Synthetic Team project");
+  const entry = await db.timeEntry.create({
+    data: {
+      workspaceId: team,
+      projectId: shared.id,
+      timerUserId: former.userId,
+      creationKey: randomUUID(),
+      startsAt: new Date("2025-01-02T00:00:00Z"),
+      endsAt: new Date("2025-01-02T00:01:00Z"),
+    },
+  });
+  await db.workspaceMember.delete({
+    where: { workspaceId_userId: { workspaceId: team, userId: former.userId } },
+  });
+  const own = await personalWorkspace(owner.userId);
+  const ownProject = await project(own.id, "Synthetic Personal project");
+  const session = await db.session.findFirstOrThrow({ where: { userId: owner.userId } });
+  const principal = { authMethod: "session" as const, userId: owner.userId, sessionId: session.id };
+  const terminal = await issueProjectTerminalToken(principal, own.id, ownProject.id, {
+    purpose: "TIMER",
+    control: false,
+  });
+  const device = await enrollHerdrDevice(principal, own.id);
+  const terminalBearer = `Bearer ${terminal.token}`;
+  expect(await authenticateTerminalToken(terminalBearer)).toMatchObject({ userId: owner.userId });
+
+  for (const method of ["GET", "HEAD"]) {
+    const accountRoute = method === "GET" ? personal : personalHead;
+    const workspaceRoute = method === "GET" ? workspace : workspaceHead;
+    for (const [user, status, code] of [
+      [former, 404, "WORKSPACE_NOT_FOUND"],
+      [viewer, 403, "FORBIDDEN"],
+    ] as const) {
+      await expectError(
+        await apiRequest(workspaceRoute, `/workspaces/${team}/export.zip`, {
+          method,
+          cookie: user.cookie,
+          params: { id: team },
+        }),
+        status,
+        code,
+      );
+      const response = await apiRequest(accountRoute, "/account/export.zip", {
+        method,
+        cookie: user.cookie,
+      });
+      if (method === "HEAD") {
+        expect(response.status).toBe(200);
+        expect(response.body).toBeNull();
+        expect(response.headers.get("content-type")).toBe("application/zip");
+      } else {
+        const files = await exportFiles(response);
+        expect(JSON.parse(files["profile.json"]!)).toMatchObject([{ id: user.userId }]);
+        if (user === former) {
+          expect(JSON.parse(files["timeEntries.json"]!)).toMatchObject([{ id: entry.id }]);
+          expect(files["timeEntries.csv"]).toContain(`"${shared.id}",2025-01-02,60,false\r\n`);
+          expect(files["timeEntries.csv"]).not.toContain(shared.name);
+        }
+      }
+    }
+    for (const authorization of [terminalBearer, `Bearer ${device.credential}`]) {
+      const options = { method, headers: { authorization } };
+      await expectError(
+        await apiRequest(accountRoute, "/account/export.zip", options),
+        401,
+        "UNAUTHENTICATED",
+      );
+      await expectError(
+        await apiRequest(workspaceRoute, `/workspaces/${own.id}/export.zip`, {
+          ...options,
+          params: { id: own.id },
+        }),
+        401,
+        "UNAUTHENTICATED",
+      );
+    }
+  }
+});
+
+it("uses the same snapshot after a write commits between the JSON and CSV reads", async () => {
+  const owner = await createSignedInUser(db, "export-snapshot@example.test");
+  const { id } = await personalWorkspace(owner.userId);
+  const { id: projectId } = await project(id, "Snapshot project");
+  const entry = await db.timeEntry.create({
+    data: {
+      workspaceId: id,
+      projectId,
+      creationKey: randomUUID(),
+      billable: false,
+      startsAt: new Date("2025-01-02T00:00:00Z"),
+      endsAt: new Date("2025-01-02T00:01:00Z"),
+    },
+  });
+  const changedEnd = new Date("2025-01-02T00:02:00Z");
+  const csv = ExportRows.prototype.csv;
+  const add = ExportZip.prototype.add;
+  for (const download of [
+    () => accountExport(owner.cookie),
+    () => workspaceExport(id, owner.cookie),
+  ]) {
+    await db.timeEntry.update({ where: { id: entry.id }, data: { endsAt: entry.endsAt } });
+    let jsonWritten = false;
+    const jsonFile = vi.spyOn(ExportZip.prototype, "add").mockImplementation(async function (
+      this: ExportZip,
+      ...args: Parameters<typeof add>
+    ) {
+      await add.apply(this, args);
+      if (args[0] === "timeEntries.json") jsonWritten = true;
+    });
+    const betweenReads = vi.spyOn(ExportRows.prototype, "csv").mockImplementation(async function (
+      this: ExportRows,
+      ...args: Parameters<typeof csv>
+    ) {
+      if (args[0] === "timeEntries") {
+        expect(jsonWritten).toBe(true);
+        await db.timeEntry.update({ where: { id: entry.id }, data: { endsAt: changedEnd } });
+      }
+      return csv.apply(this, args);
+    });
+    try {
+      const files = await exportFiles(await download());
+      expect(JSON.parse(files["timeEntries.json"]!)).toMatchObject([
+        { id: entry.id, endsAt: entry.endsAt.toISOString() },
+      ]);
+      expect(files["timeEntries.csv"]).toContain('"Snapshot project",2025-01-02,60,false\r\n');
+      expect(await db.timeEntry.findUniqueOrThrow({ where: { id: entry.id } })).toMatchObject({
+        endsAt: changedEnd,
+      });
+    } finally {
+      betweenReads.mockRestore();
+      jsonFile.mockRestore();
+    }
+  }
+});
+
+it("bounds personal task reads by the bytes in multibyte descriptions", async () => {
+  const owner = await createSignedInUser(db, "export-descriptions@example.test");
+  const workspaceId = await createTeamWorkspace(db, owner.userId);
+  const { id: projectId } = await project(workspaceId, "Synthetic Team project");
+  const description = "😀".repeat(4_000);
+  const tasks = await db.task.createManyAndReturn({
+    data: Array.from({ length: 60 }, () => ({
+      workspaceId,
+      projectId,
+      description,
+      creationKey: randomUUID(),
+      title: "Assigned task",
+      type: "FEATURE",
+    })),
+    select: { id: true },
+  });
+  await db.teamTaskAssignment.createMany({
+    data: tasks.map(({ id }) => ({ workspaceId, projectId, taskId: id, userId: owner.userId })),
+  });
+
+  const zip = await ExportZip.create(new AbortController().signal);
+  try {
+    await db.$transaction(
+      async (tx) => {
+        const reads = vi.spyOn(tx.task, "findMany");
+        try {
+          const rows = new ExportRows(zip);
+          await writePersonalRows(tx, rows, owner.userId);
+          expect(rows.counts.assignedTasks).toBe(tasks.length);
+          expect(reads.mock.calls.length).toBeGreaterThan(1);
+          for (const [page] of reads.mock.calls) {
+            expect(page!.take! * Buffer.byteLength(description)).toBeLessThan(256 * 1024);
+          }
+        } finally {
+          reads.mockRestore();
+        }
+      },
+      { isolationLevel: "RepeatableRead" },
+    );
+  } finally {
+    await zip.close();
+  }
+});
+
+it("bounds database reads by the size of nested assignee arrays", async () => {
+  const owner = await createSignedInUser(db, "export-arrays@example.test");
+  const { id } = await personalWorkspace(owner.userId);
+  const { id: projectId } = await project(id, "Synthetic project");
+  const assignees = Array.from({ length: 100 }, () => ({
+    userId: randomUUID(),
+    name: "Synthetic name ".repeat(10),
+  }));
+  const task = { workspaceId: id, projectId, title: "Synthetic task", type: "FEATURE" as const };
+  await db.task.createMany({
+    data: Array.from({ length: 120 }, () => ({
+      ...task,
+      creationKey: randomUUID(),
+      completedAssignees: assignees,
+    })),
+  });
+
+  async function checkRead(oversize: boolean) {
+    const zip = await ExportZip.create(new AbortController().signal);
+    try {
+      await db.$transaction(
+        async (tx) => {
+          const reads = vi.spyOn(tx.task, "findMany");
+          try {
+            const rows = new ExportRows(zip);
+            const result = writeWorkspaceRows(tx, rows, id, owner.userId);
+            if (oversize) {
+              await expect(result).rejects.toMatchObject({ code: "DATA_EXPORT_LIMIT" });
+              expect(reads).not.toHaveBeenCalled();
+            } else {
+              await result;
+              expect(rows.counts.tasks).toBe(120);
+              expect(reads.mock.calls.length).toBeGreaterThan(1);
+              for (const [page] of reads.mock.calls) {
+                expect(page!.take! * Buffer.byteLength(JSON.stringify(assignees))).toBeLessThan(
+                  256 * 1024,
+                );
+              }
+            }
+          } finally {
+            reads.mockRestore();
+          }
+        },
+        { isolationLevel: "RepeatableRead" },
+      );
+    } finally {
+      await zip.close();
+    }
+  }
+  await checkRead(false);
+  await db.task.deleteMany({ where: { workspaceId: id } });
+  await db.task.create({
+    data: {
+      ...task,
+      creationKey: randomUUID(),
+      completedAssignees: Array.from(
+        { length: 21_000 },
+        (_, i) => assignees[i % assignees.length]!,
+      ),
+    },
+  });
+  await checkRead(true);
 });
 
 it("selects only the caller's account records and only the selected workspace's project records", async () => {
@@ -253,4 +515,14 @@ it("reads across page boundaries and rejects a ZIP that exceeds the byte limit",
     })),
   });
   await expectError(await workspaceExport(id, owner.cookie), 400, "DATA_EXPORT_LIMIT");
+});
+
+it("exports exactly the approved files and fields in both scopes", async () => {
+  const owner = await createSignedInUser(db, "export-fields@example.test");
+  const { personalId, workspaceId } = await populateExport(db, owner.userId);
+  expectExportFields("personal", [await exportFiles(await accountExport(owner.cookie))]);
+  expectExportFields("workspace", [
+    await exportFiles(await workspaceExport(workspaceId, owner.cookie)),
+    await exportFiles(await workspaceExport(personalId, owner.cookie)),
+  ]);
 });

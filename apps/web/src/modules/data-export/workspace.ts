@@ -1,8 +1,8 @@
 import "server-only";
 import { CompletedTaskAssignees, InvoiceRateBreakdown } from "@devws/contracts";
-import type { Prisma } from "@/generated/prisma/client";
+import { Prisma } from "@/generated/prisma/client";
 import { budgetSelect, exportSelect as fields } from "./fields";
-import type { ExportRows } from "./rows";
+import { measureRows, type ExportRows } from "./rows";
 import { INVOICE_CSV_HEADER, TIME_CSV_HEADER, invoiceCsvRow, timeCsvRow } from "./serialization";
 
 export async function writeWorkspaceRows(
@@ -12,13 +12,23 @@ export async function writeWorkspaceRows(
   userId: string,
 ) {
   const scope = { workspaceId };
-  await rows.json("workspace", (page) =>
-    db.workspace.findMany({
-      ...page,
-      where: { id: workspaceId },
-      orderBy: { id: "asc" },
-      select: fields.Workspace,
-    }),
+  await rows.json(
+    "workspace",
+    (page) =>
+      db.workspace.findMany({
+        ...page,
+        where: { id: workspaceId },
+        orderBy: { id: "asc" },
+        select: fields.Workspace,
+      }),
+    undefined,
+    measureRows(
+      db,
+      Prisma.sql`
+      SELECT octet_length(name) + octet_length(slug) AS bytes
+      FROM "Workspace" WHERE id = ${workspaceId}::uuid ORDER BY id
+    `,
+    ),
   );
   await rows.json("projects", (page) =>
     db.project.findMany({
@@ -58,6 +68,14 @@ export async function writeWorkspaceRows(
       completedAssignees:
         completedAssignees === null ? null : CompletedTaskAssignees.parse(completedAssignees),
     }),
+    measureRows(
+      db,
+      Prisma.sql`
+      SELECT (octet_length(title) + coalesce(octet_length(description), 0)
+        + coalesce(octet_length("completedAssignees"::text), 0)) AS bytes
+      FROM "Task" WHERE "workspaceId" = ${workspaceId}::uuid ORDER BY id
+    `,
+    ),
   );
   await rows.json("taskAssignments", (page) =>
     db.teamTaskAssignment.findMany({
@@ -104,6 +122,13 @@ export async function writeWorkspaceRows(
       ...line,
       rateBreakdown: InvoiceRateBreakdown.parse(rateBreakdown),
     }),
+    measureRows(
+      db,
+      Prisma.sql`
+      SELECT octet_length("rateBreakdown"::text) AS bytes
+      FROM "InvoiceLine" WHERE "workspaceId" = ${workspaceId}::uuid ORDER BY "sourceEntryId"
+    `,
+    ),
   );
   await rows.json("payments", (page) =>
     db.invoicePayment.findMany({
@@ -121,13 +146,24 @@ export async function writeWorkspaceRows(
       select: fields.InvoicePaymentReversal,
     }),
   );
-  await rows.json("members", (page) =>
-    db.workspaceMember.findMany({
-      ...page,
-      where: scope,
-      orderBy: { userId: "asc" },
-      select: { workspaceId: true, userId: true, role: true, user: { select: { name: true } } },
-    }),
+  await rows.json(
+    "members",
+    (page) =>
+      db.workspaceMember.findMany({
+        ...page,
+        where: scope,
+        orderBy: { userId: "asc" },
+        select: { workspaceId: true, userId: true, role: true, user: { select: { name: true } } },
+      }),
+    undefined,
+    measureRows(
+      db,
+      Prisma.sql`
+      SELECT octet_length(u.name) AS bytes
+      FROM "WorkspaceMember" m JOIN "User" u ON u.id = m."userId"
+      WHERE m."workspaceId" = ${workspaceId}::uuid ORDER BY m."userId"
+    `,
+    ),
   );
   await rows.json("githubRepositories", (page) =>
     db.projectGitHubRepository.findMany({

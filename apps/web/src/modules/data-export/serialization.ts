@@ -1,3 +1,7 @@
+import {
+  projectCurrencyMinorUnitDigits,
+  type ProjectCurrency,
+} from "@devws/contracts/project-values";
 import { csvTextCell } from "@/lib/csv";
 
 export function exportJson(value: unknown): string {
@@ -28,7 +32,7 @@ interface InvoiceCsvRow {
   number: bigint | null;
   projectName: string;
   clientName: string;
-  currency: string;
+  currency: ProjectCurrency;
   total: { toFixed: (places: number) => string };
   createdAt: Date;
   finalizedAt: Date | null;
@@ -42,7 +46,7 @@ export function invoiceCsvRow(invoice: InvoiceCsvRow) {
       csvTextCell(invoice.projectName),
       csvTextCell(invoice.clientName),
       invoice.currency,
-      invoice.total.toFixed(2),
+      invoice.total.toFixed(projectCurrencyMinorUnitDigits(invoice.currency)),
       invoice.createdAt.toISOString(),
       invoice.finalizedAt?.toISOString() ?? "",
     ].join(",") + "\r\n"

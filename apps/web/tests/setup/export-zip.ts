@@ -22,5 +22,16 @@ export async function exportFiles(response: Response) {
   expect(zip.readUInt32LE(offset)).toBe(0x02014b50);
   expect(zip.readUInt32LE(zip.length - 22)).toBe(0x06054b50);
   expect(zip.readUInt16LE(zip.length - 12)).toBe(Object.keys(files).length);
+  const manifest = JSON.parse(files["manifest.json"]!);
+  const counts = Object.fromEntries(
+    Object.entries(files)
+      .filter(([name]) => name.endsWith(".json") && name !== "manifest.json")
+      .map(([name, contents]) => {
+        const rows: unknown = JSON.parse(contents);
+        expect(Array.isArray(rows), name).toBe(true);
+        return [name.slice(0, -5), (rows as unknown[]).length];
+      }),
+  );
+  expect(manifest.counts).toEqual(counts);
   return files;
 }

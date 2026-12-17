@@ -194,7 +194,7 @@ The functions are in `apps/web/src/modules/workspaces/authorization.ts`. The `/a
 - The `Principal` (`userId`, `authMethod`, `sessionId`) does not contain the session token.
 - `requireAuth` forwards the refreshed session cookie and the cleared session cookie to the response.
 - `requireAuth` repairs a missing personal workspace setup with the idempotent bootstrap. When the repair fails, the request fails with `500` (fail closed).
-- The `/api/v1` routes have no rate limits. The rate limits in "Rate limits" apply only to `/api/auth`.
+- The Better Auth rate limits apply to `/api/auth`. Herdr intake and ZIP exports have their own request limits. See [Herdr intake limits](#client-ip-implemented-v08) and [Data export quotas](api.md#data-export-implemented-v08).
 
 **Risk (dependency on better-call internals):** `requireAuth` finds a Better Auth error by `error.name === "APIError"` and `statusCode`. It reads the cookie headers of the error from the `better-call` header symbol (`Symbol.for("better-call:api-error-headers")`). These are internal details of `better-call` 1.4.5. A Better Auth upgrade can change them. Then a `401` can become a `500`, or a cleared cookie is not forwarded. `apps/web/tests/integration/api-v1.test.ts` finds such a change. The test makes Better Auth throw its `401` `APIError` (a session that is deleted during a refresh). It then makes sure that the response is `401 UNAUTHENTICATED` with exactly one cleared session cookie. `requireAuth` copies only the header symbol, because Better Auth puts the merge of the context headers and `error.headers` into the symbol. A copy of both would send the same cookie two times.
 

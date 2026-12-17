@@ -5,6 +5,7 @@ import { ApiError } from "@/lib/api/errors";
 import { withPageErrors } from "@/lib/page-errors";
 import { requirePageSession } from "@/lib/page-session";
 import { requireWorkspaceExportAccess } from "@/modules/data-export";
+import { getWorkspaceDetail } from "@/modules/workspaces/queries";
 
 export const metadata: Metadata = { title: "Workspace settings · Developer Workspace" };
 
@@ -15,13 +16,18 @@ export default async function WorkspaceSettingsPage({
 }) {
   const principal = await requirePageSession();
   const { workspaceId: requestedId } = await params;
-  const { workspaceId, name } = await withPageErrors(() =>
-    requireWorkspaceExportAccess(principal, requestedId).catch((error: unknown) => {
-      if (error instanceof ApiError && ["FORBIDDEN", "WORKSPACE_NOT_FOUND"].includes(error.code)) {
-        notFound();
-      }
-      throw error;
-    }),
+  const { id: workspaceId, name } = await withPageErrors(() =>
+    requireWorkspaceExportAccess(principal, requestedId)
+      .then((access) => getWorkspaceDetail(access))
+      .catch((error: unknown) => {
+        if (
+          error instanceof ApiError &&
+          ["FORBIDDEN", "WORKSPACE_NOT_FOUND"].includes(error.code)
+        ) {
+          notFound();
+        }
+        throw error;
+      }),
   );
   return (
     <main className="grid gap-6">

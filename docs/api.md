@@ -318,7 +318,7 @@ Use `GET /api/v1/workspaces/{id}/time-summary`. Only the actual workspace owner 
 - The workspace route permits the current Owner or an Admin. An unauthenticated caller gets `401 UNAUTHENTICATED`. A member with a different role gets `403 FORBIDDEN`. A caller without membership gets `404 WORKSPACE_NOT_FOUND`.
 - A successful request returns an `application/zip` attachment with `Cache-Control: no-store`. The filename is `devws-personal-export.zip` or `devws-workspace-export.zip`. `HEAD` checks access and returns the download headers. It uses no export quota.
 - Each account can request up to three personal exports and three workspace exports per UTC minute. The workspace quota applies across all workspaces. An additional request gets `429 RATE_LIMITED`.
-- The limit is 4,000,000 bytes for the ZIP file, or 20,000 JSON records across all files. The archive uses one database snapshot. The server reads records in batches of 200 and permits up to 20 seconds for the database transaction. An export that exceeds the byte or record limit gets `400 DATA_EXPORT_LIMIT` before the download starts.
+- The limit is 4,000,000 bytes for the ZIP file, or 20,000 JSON records across all files. The archive uses one database snapshot. The server checks the size of large fields before it reads them. If these fields exceed 4,000,000 bytes in one record, the server stops the export. It reads large records in smaller batches. The database transaction has a 20-second limit. If an export exceeds the ZIP or record limit, or a record exceeds the field size limit, the request gets `400 DATA_EXPORT_LIMIT` before the download starts.
 - `manifest.json` contains `schemaVersion` (currently `1`), `exportedAt` (ISO 8601 UTC), `appVersion` (the web package version), `scope` (`personal` or `workspace`), and `counts` (JSON record counts by file basename). Each entity file is a JSON array. Dates use UTC. Decimals and 64-bit integers use JSON strings. CSV uses the same text-cell rules and line endings as the [timesheet CSV](#timesheet-csv-export-implemented-v06-first-slice).
 
 See [Download your data](data-export.md) for export contents.
@@ -375,19 +375,20 @@ Error:
 
 ## Error codes (Implemented, v0.0.4 and v0.1 first slice)
 
-| Code                     | HTTP status | Use                                                                               |
-| ------------------------ | ----------- | --------------------------------------------------------------------------------- |
-| `VALIDATION_ERROR`       | 400         | Path parameter, query, or request body is not valid                               |
-| `TIMESHEET_EXPORT_LIMIT` | 400         | The export range exceeds 366 UTC calendar days, or the result exceeds 10,000 rows |
-| `UNAUTHENTICATED`        | 401         | No session, a changed (tampered) session, an expired session, or signed out       |
-| `FORBIDDEN`              | 403         | Member without an allowed role, or project write without a trusted origin         |
-| `WORKSPACE_NOT_FOUND`    | 404         | Workspace does not exist or is outside the authorized scope                       |
-| `NOT_FOUND`              | 404         | Unknown route or project outside the authorized workspace                         |
-| `METHOD_NOT_ALLOWED`     | 405         | The route does not support the method                                             |
-| `CONFLICT`               | 409         | Reused creation key, stale revision, or edit to an archived project               |
-| `RATE_LIMITED`           | 429         | No producer in v0.0.4. `/api/v1` has no rate limits.                              |
-| `INTERNAL_ERROR`         | 500         | Unknown error                                                                     |
-| `SERVICE_UNAVAILABLE`    | 503         | Readiness check failed                                                            |
+| Code                     | HTTP status | Use                                                                                                                                |
+| ------------------------ | ----------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `VALIDATION_ERROR`       | 400         | Path parameter, query, or request body is not valid                                                                                |
+| `TIMESHEET_EXPORT_LIMIT` | 400         | The export range exceeds 366 UTC calendar days, or the result exceeds 10,000 rows                                                  |
+| `DATA_EXPORT_LIMIT`      | 400         | The export exceeds a size or record limit. See [Data export](#data-export-implemented-v08).                                        |
+| `UNAUTHENTICATED`        | 401         | No session, a changed (tampered) session, an expired session, or signed out                                                        |
+| `FORBIDDEN`              | 403         | Member without an allowed role, or project write without a trusted origin                                                          |
+| `WORKSPACE_NOT_FOUND`    | 404         | Workspace does not exist or is outside the authorized scope                                                                        |
+| `NOT_FOUND`              | 404         | Unknown route or project outside the authorized workspace                                                                          |
+| `METHOD_NOT_ALLOWED`     | 405         | The route does not support the method                                                                                              |
+| `CONFLICT`               | 409         | Reused creation key, stale revision, or edit to an archived project                                                                |
+| `RATE_LIMITED`           | 429         | Request quota exceeded. See [Data export](#data-export-implemented-v08) and [Herdr limits](security.md#client-ip-implemented-v08). |
+| `INTERNAL_ERROR`         | 500         | Unknown error                                                                                                                      |
+| `SERVICE_UNAVAILABLE`    | 503         | Readiness check failed                                                                                                             |
 
 The codes come from `ErrorCode` and `ERROR_STATUS` in `@devws/contracts`.
 

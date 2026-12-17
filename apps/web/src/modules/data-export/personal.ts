@@ -1,7 +1,7 @@
 import "server-only";
-import type { Prisma } from "@/generated/prisma/client";
+import { Prisma } from "@/generated/prisma/client";
 import { exportSelect as fields } from "./fields";
-import type { ExportRows } from "./rows";
+import { measureRows, type ExportRows } from "./rows";
 import { TIME_CSV_HEADER, timeCsvRow } from "./serialization";
 
 export async function writePersonalRows(
@@ -15,42 +15,83 @@ export async function writePersonalRows(
     OR: [{ timerUserId: userId }, { timerUserId: null, project: { workspace: personalWorkspace } }],
   };
 
-  await rows.json("profile", (page) =>
-    db.user.findMany({
-      ...page,
-      where: { id: userId },
-      orderBy: { id: "asc" },
-      select: fields.User,
-    }),
+  await rows.json(
+    "profile",
+    (page) =>
+      db.user.findMany({
+        ...page,
+        where: { id: userId },
+        orderBy: { id: "asc" },
+        select: fields.User,
+      }),
+    undefined,
+    measureRows(
+      db,
+      Prisma.sql`
+      SELECT octet_length(name) + octet_length(email) + coalesce(octet_length(image), 0) AS bytes
+      FROM "User" WHERE id = ${userId}::uuid ORDER BY id
+    `,
+    ),
   );
-  await rows.json("preferences", (page) =>
-    db.userPreferences.findMany({
-      ...page,
-      where: account,
-      orderBy: { userId: "asc" },
-      select: fields.UserPreferences,
-    }),
+  await rows.json(
+    "preferences",
+    (page) =>
+      db.userPreferences.findMany({
+        ...page,
+        where: account,
+        orderBy: { userId: "asc" },
+        select: fields.UserPreferences,
+      }),
+    undefined,
+    measureRows(
+      db,
+      Prisma.sql`
+      SELECT octet_length(timezone) AS bytes
+      FROM "UserPreferences" WHERE "userId" = ${userId}::uuid ORDER BY "userId"
+    `,
+    ),
   );
-  await rows.json("sessions", (page) =>
-    db.session.findMany({
-      ...page,
-      where: account,
-      orderBy: { id: "asc" },
-      select: fields.Session,
-    }),
+  await rows.json(
+    "sessions",
+    (page) =>
+      db.session.findMany({
+        ...page,
+        where: account,
+        orderBy: { id: "asc" },
+        select: fields.Session,
+      }),
+    undefined,
+    measureRows(
+      db,
+      Prisma.sql`
+      SELECT (coalesce(octet_length("userAgent"), 0) + coalesce(octet_length("ipAddress"), 0)) AS bytes
+      FROM "Session" WHERE "userId" = ${userId}::uuid ORDER BY id
+    `,
+    ),
   );
-  await rows.json("memberships", (page) =>
-    db.workspaceMember.findMany({
-      ...page,
-      where: account,
-      orderBy: { workspaceId: "asc" },
-      select: {
-        ...fields.WorkspaceMember,
-        shareWorkStatus: true,
-        shareOnlinePresence: true,
-        workspace: { select: { name: true, type: true } },
-      },
-    }),
+  await rows.json(
+    "memberships",
+    (page) =>
+      db.workspaceMember.findMany({
+        ...page,
+        where: account,
+        orderBy: { workspaceId: "asc" },
+        select: {
+          ...fields.WorkspaceMember,
+          shareWorkStatus: true,
+          shareOnlinePresence: true,
+          workspace: { select: { name: true, type: true } },
+        },
+      }),
+    undefined,
+    measureRows(
+      db,
+      Prisma.sql`
+      SELECT octet_length(w.name) AS bytes
+      FROM "WorkspaceMember" m JOIN "Workspace" w ON w.id = m."workspaceId"
+      WHERE m."userId" = ${userId}::uuid ORDER BY m."workspaceId"
+    `,
+    ),
   );
   await rows.json("timeEntries", (page) =>
     db.timeEntry.findMany({
@@ -105,13 +146,25 @@ export async function writePersonalRows(
       select: fields.CompletedTimerSession,
     }),
   );
-  await rows.json("assignedTasks", (page) =>
-    db.task.findMany({
-      ...page,
-      where: { assignment: account },
-      orderBy: { id: "asc" },
-      select: fields.Task,
-    }),
+  await rows.json(
+    "assignedTasks",
+    (page) =>
+      db.task.findMany({
+        ...page,
+        where: { assignment: account },
+        orderBy: { id: "asc" },
+        select: fields.Task,
+      }),
+    undefined,
+    measureRows(
+      db,
+      Prisma.sql`
+      SELECT octet_length(t.title) + coalesce(octet_length(t.description), 0) AS bytes
+      FROM "Task" t JOIN "TeamTaskAssignment" a
+        ON (a."workspaceId", a."projectId", a."taskId") = (t."workspaceId", t."projectId", t.id)
+      WHERE a."userId" = ${userId}::uuid ORDER BY t.id
+    `,
+    ),
   );
   await rows.json("cliTokens", (page) =>
     db.projectTerminalToken.findMany({

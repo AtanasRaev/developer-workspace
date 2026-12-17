@@ -24,10 +24,10 @@ export async function requireWorkspaceExportAccess(
       id: access.workspaceId,
       ...(access.role === "OWNER" ? { ownerId: access.userId } : {}),
     },
-    select: { name: true, type: true },
+    select: { id: true },
   });
   if (!workspace) throw new ApiError("WORKSPACE_NOT_FOUND");
-  return { ...access, ...workspace };
+  return access;
 }
 
 async function limitExport(userId: string, scope: "personal" | "workspace") {
