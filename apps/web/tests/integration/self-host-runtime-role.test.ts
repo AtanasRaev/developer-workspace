@@ -1,8 +1,14 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { EXPECTED_FEEDBACK_UPDATED_AT_HEADER } from "@devws/contracts/feedback-values";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Client } from "pg";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { PATCH as setOnboardingPreference } from "@/app/api/v1/account/onboarding/route";
+import {
+  GET as getFeedback,
+  PATCH as triageFeedback,
+} from "@/app/api/v1/admin/feedback/[feedbackId]/route";
+import { POST as submitFeedback } from "@/app/api/v1/feedback/route";
 import { GET as personalExport } from "@/app/api/v1/account/export.zip/route";
 import { GET as workspaceExport } from "@/app/api/v1/workspaces/[id]/export.zip/route";
 import { POST as createClient } from "@/app/api/v1/workspaces/[id]/clients/route";
@@ -393,6 +399,56 @@ it("revokes the restricted runtime user's session and reset link after changing 
   expect(await runtimeDb!.authEmailToken.count({ where: { userId: user.userId } })).toBe(0);
 });
 
+it("submits and triages feedback with the restricted runtime login", async () => {
+  const user = await createSignedInUser(runtimeDb!, "runtime-feedback@example.test");
+  const admin = await createSignedInUser(runtimeDb!, "runtime-feedback-admin@example.test");
+  await fixtureDb.user.update({ where: { id: admin.userId }, data: { platformRole: "ADMIN" } });
+  const headers = { origin: BASE_URL, "content-type": "application/json" };
+  const makeSubmission = {
+    method: "POST",
+    cookie: user.cookie,
+    headers,
+    body: JSON.stringify({
+      category: "BUG",
+      message: "Synthetic feedback",
+      submissionId: randomUUID(),
+    }),
+  };
+  const submission = await apiRequest(submitFeedback, "/feedback", makeSubmission);
+  expect(submission.status).toBe(201);
+  const replay = await apiRequest(submitFeedback, "/feedback", makeSubmission);
+  expect(replay.status).toBe(200);
+  expect(await replay.json()).toEqual(await submission.clone().json());
+  const {
+    data: { id },
+  } = await submission.json();
+  const path = `/admin/feedback/${id}`;
+  const detail = await apiRequest(getFeedback, path, {
+    params: { feedbackId: id },
+    cookie: admin.cookie,
+  });
+  expect(detail.status).toBe(200);
+  const {
+    data: { updatedAt },
+  } = await detail.json();
+  const result = await apiRequest(triageFeedback, path, {
+    method: "PATCH",
+    params: { feedbackId: id },
+    cookie: admin.cookie,
+    headers: { ...headers, [EXPECTED_FEEDBACK_UPDATED_AT_HEADER]: updatedAt },
+    body: JSON.stringify({ status: "TRIAGED", adminNote: "Synthetic note" }),
+  });
+  expect(result.status).toBe(200);
+  expect(await fixtureDb.platformAuditEvent.findFirst({ where: { feedbackId: id } })).toMatchObject(
+    {
+      actorId: admin.userId,
+      targetUserId: user.userId,
+      action: "FEEDBACK_STATUS_CHANGED",
+      newFeedbackStatus: "TRIAGED",
+    },
+  );
+});
+
 it("denies schema changes and access to tables outside the app grants", async () => {
   const client = new Client(poolConfig(runtimeUrl));
   try {
@@ -409,6 +465,9 @@ it("denies schema changes and access to tables outside the app grants", async ()
       `INSERT INTO public."User" ("platformRole") SELECT 'ADMIN'::"PlatformRole" WHERE false`,
       'UPDATE public."User" SET "platformRole" = "platformRole" WHERE false',
       'DELETE FROM public."PlatformAuditEvent" WHERE false',
+      'DELETE FROM public."Feedback" WHERE false',
+      'UPDATE public."Feedback" SET message = message WHERE false',
+      'INSERT INTO public."Feedback" (status) SELECT \'CLOSED\'::"FeedbackStatus" WHERE false',
     ]) {
       try {
         await expect(client.query(`BEGIN; ${statement}; ROLLBACK;`)).rejects.toMatchObject({

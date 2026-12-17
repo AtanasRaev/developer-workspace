@@ -40,6 +40,28 @@ export function countRateLimits(): Promise<number> {
   });
 }
 
+export function countFeedbackStatusEvents(feedbackId: string): Promise<number> {
+  return withTestDatabase(async (client) => {
+    const { rows } = await client.query<{ count: number }>(
+      `SELECT count(*)::int FROM "PlatformAuditEvent"
+       WHERE "feedbackId" = $1 AND action = 'FEEDBACK_STATUS_CHANGED'`,
+      [feedbackId],
+    );
+    return rows[0]!.count;
+  });
+}
+
+export function countFeedbackSubmissions(email: string): Promise<number> {
+  return withTestDatabase(async (client) => {
+    const { rows } = await client.query<{ count: number }>(
+      `SELECT count(*)::int FROM "Feedback" f JOIN "User" u ON u.id = f."userId"
+       WHERE u.email = $1`,
+      [email],
+    );
+    return rows[0]!.count;
+  });
+}
+
 export function seedWorkspacePageTeams(
   owner: keyof typeof E2E_USERS,
   prefix: string,
@@ -141,11 +163,14 @@ export function deleteE2eUsers(
   });
 }
 
-export function setE2ePlatformRole(role: "ADMIN" | "USER"): Promise<void> {
+export function setE2ePlatformRole(
+  role: "ADMIN" | "USER",
+  email: string = E2E_USERS.platformAdmin.email,
+): Promise<void> {
   return withTestDatabase(async (client) => {
     const { rowCount } = await client.query(
       `UPDATE "User" SET "platformRole" = $1 WHERE email = $2`,
-      [role, E2E_USERS.platformAdmin.email],
+      [role, email],
     );
     if (rowCount !== 1) throw new Error("Missing synthetic platform admin.");
   });

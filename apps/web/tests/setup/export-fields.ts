@@ -16,6 +16,7 @@ const personal = {
   assignedTasks:
     "id workspaceId projectId title description type priority status archivedAt createdAt updatedAt",
   cliTokens: "id workspaceId projectId purpose control createdAt expiresAt revokedAt",
+  feedback: "id userId category message pagePath appVersion status createdAt updatedAt",
   herdrDevices: "id workspaceId userId createdAt revokedAt freshAt",
 };
 

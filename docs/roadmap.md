@@ -215,9 +215,13 @@ Completion criterion: a developer who does not know the project can install or r
 
 The owner can assign the platform admin role with the guarded database script. A platform admin can find users, grant Free or Pro, revoke grants, and read the grant history. Account settings show the current plan and grant end time. Both plans allow the existing features and limits. [Admin API](api.md#platform-administration-implemented-v09-slice-1)
 
+## v0.9 slice 2 — Beta notice and feedback (Implemented)
+
+The app header links to a public beta notice and opens a feedback form for signed-in users. Users can see their submissions and status in Account settings and download them in the personal export. Platform admins can filter, review, and update submissions. The app records status changes in the platform audit table. See [Feedback access and retention](security.md#feedback-access-and-retention-implemented-v09-slice-2).
+
 ## Remaining v0.9 work and v1.0 (Planned)
 
-v0.9 includes public beta and feedback. Paid billing can add a new grant source. v1.0 includes stable APIs, reliable integrations, documented deployment options, tested security boundaries, and a maintenance process.
+Paid billing can add a new grant source. v1.0 includes stable APIs, reliable integrations, documented deployment options, tested security boundaries, and a maintenance process.
 
 ## Not built in v0.0
 

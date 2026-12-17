@@ -54,6 +54,8 @@ async function expectUnknownAdminRoutes(
       "/api/v1/admin/users/invalid/grants?cursor=abc",
       "/api/v1/admin/users/invalid/grants/invalid",
       "/api/v1/admin/missing",
+      "/api/v1/admin/feedback?limit=0",
+      "/api/v1/admin/feedback/invalid",
     ]) {
       expect(
         await responseDetails(await request.fetch(path, options)),
@@ -61,7 +63,7 @@ async function expectUnknownAdminRoutes(
       ).toEqual(unknownApi);
     }
 
-    for (const path of ["/admin", userPath]) {
+    for (const path of ["/admin", userPath, "/admin/feedback", "/admin/feedback/invalid"]) {
       const missingPath = path.replace(/^\/admin/, "/missing-page");
       const missingRedirect = await request.fetch(`${missingPath}/`, options);
       expect(missingRedirect.status()).toBe(308);
@@ -90,7 +92,7 @@ async function expectUnknownAdminRoutes(
   const unknownFlight = await responseDetails(await request.get("/missing-page/other", flight));
   expect(unknownFlight.status).toBe(404);
   expect(unknownFlight.headers["content-type"]).toContain("text/x-component");
-  for (const path of ["/admin", userPath]) {
+  for (const path of ["/admin", userPath, "/admin/feedback", "/admin/feedback/invalid"]) {
     expect(await responseDetails(await request.get(path, flight)), `flight GET ${path}`).toEqual(
       unknownFlight,
     );

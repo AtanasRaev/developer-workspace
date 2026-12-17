@@ -1,4 +1,17 @@
 import {
+  AdminFeedbackDetail,
+  AdminFeedbackListItem,
+  CreateFeedbackInput,
+  FEEDBACK_SUBMIT_MAX_BYTES,
+  FEEDBACK_UPDATE_MAX_BYTES,
+  FeedbackItem,
+  FeedbackParams,
+  FeedbackUpdatedAt,
+  ListAdminFeedbackQuery,
+  UpdateFeedbackInput,
+} from "./feedback";
+import { EXPECTED_FEEDBACK_UPDATED_AT_HEADER } from "./feedback-values";
+import {
   AdminUserGrants,
   AdminUserItem,
   AdminUserParams,
@@ -147,6 +160,9 @@ const COMPONENT_PREFIX = "#/components/schemas/";
 
 /** Schemas that the document shows as named components. */
 const components = {
+  AdminFeedbackDetailEnvelope: dataEnvelope(AdminFeedbackDetail),
+  AdminFeedbackListEnvelope: listEnvelope(AdminFeedbackListItem),
+  FeedbackEnvelope: dataEnvelope(FeedbackItem),
   AdminUserListEnvelope: listEnvelope(AdminUserItem),
   AdminUserGrantsEnvelope: dataEnvelope(AdminUserGrants).extend({ pagination: Pagination }),
   PlanGrantEnvelope: dataEnvelope(PlanGrantItem),
@@ -232,6 +248,8 @@ const components = {
 } as const;
 
 const writeSchemas = {
+  CreateFeedbackInput,
+  UpdateFeedbackInput,
   CreatePlanGrantInput,
   CreateInvoiceInput,
   DiscardInvoiceInput,
@@ -479,6 +497,12 @@ const writeBody = (schema: keyof typeof writeSchemas, maxBodyBytes = 4096) => ({
   content: jsonContent(schema),
 });
 
+const feedbackIdParameter = {
+  name: "feedbackId",
+  in: "path",
+  required: true,
+  schema: parameterSchema(FeedbackParams.shape.feedbackId),
+};
 const adminUserIdParameter = {
   name: "userId",
   in: "path",
@@ -835,6 +859,89 @@ export function buildOpenApiDocument(sessionCookieName: string) {
             "400": errorResponse("The workspace ID is not valid."),
             "404": errorResponse("The Team workspace is not available."),
             ...AUTH_ERRORS,
+          },
+        },
+      },
+      "/api/v1/feedback": {
+        post: {
+          operationId: "submitFeedback",
+          summary: "Submit beta feedback as the signed-in user.",
+          security: SESSION_SECURITY,
+          parameters: [originParameter],
+          requestBody: writeBody("CreateFeedbackInput", FEEDBACK_SUBMIT_MAX_BYTES),
+          responses: {
+            "200": successResponse(
+              "Feedback already saved for this submission ID.",
+              "FeedbackEnvelope",
+            ),
+            "201": successResponse("Feedback saved.", "FeedbackEnvelope"),
+            "400": errorResponse("The request is not valid."),
+            "403": errorResponse("The origin is not allowed."),
+            "413": payloadTooLarge,
+            "429": errorResponse("The account submission limit was reached."),
+            ...AUTH_ERRORS,
+          },
+        },
+      },
+      "/api/v1/admin/feedback": {
+        get: {
+          operationId: "listAdminFeedback",
+          summary: "List feedback from newest to oldest. Requires a platform admin session.",
+          security: SESSION_SECURITY,
+          parameters: [
+            limitParameter,
+            { ...cursorParameter, schema: parameterSchema(ListAdminFeedbackQuery.shape.cursor) },
+            {
+              name: "status",
+              in: "query",
+              required: false,
+              schema: parameterSchema(ListAdminFeedbackQuery.shape.status),
+            },
+            {
+              name: "category",
+              in: "query",
+              required: false,
+              schema: parameterSchema(ListAdminFeedbackQuery.shape.category),
+            },
+          ],
+          responses: {
+            "200": successResponse("A page of feedback.", "AdminFeedbackListEnvelope"),
+            ...ADMIN_ERRORS,
+          },
+        },
+      },
+      "/api/v1/admin/feedback/{feedbackId}": {
+        get: {
+          operationId: "getAdminFeedback",
+          summary: "Read a feedback record and its submitter. Requires a platform admin session.",
+          security: SESSION_SECURITY,
+          parameters: [feedbackIdParameter],
+          responses: {
+            "200": successResponse("Feedback details.", "AdminFeedbackDetailEnvelope"),
+            ...ADMIN_ERRORS,
+          },
+        },
+        patch: {
+          operationId: "updateAdminFeedback",
+          summary: "Update the status or admin note. Requires a platform admin session.",
+          security: SESSION_SECURITY,
+          parameters: [
+            feedbackIdParameter,
+            originParameter,
+            {
+              name: EXPECTED_FEEDBACK_UPDATED_AT_HEADER,
+              in: "header",
+              required: true,
+              description: "Set this header to the record's updatedAt value for each update.",
+              schema: parameterSchema(FeedbackUpdatedAt),
+            },
+          ],
+          requestBody: writeBody("UpdateFeedbackInput", FEEDBACK_UPDATE_MAX_BYTES),
+          responses: {
+            "200": successResponse("The updated feedback.", "AdminFeedbackDetailEnvelope"),
+            "409": errorResponse("The feedback changed after you read it."),
+            "413": payloadTooLarge,
+            ...ADMIN_WRITE_ERRORS,
           },
         },
       },

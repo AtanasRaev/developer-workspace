@@ -7,23 +7,9 @@ import {
 } from "@devws/contracts/herdr-values";
 import { ApiError } from "@/lib/api/errors";
 import { readBodyBytes } from "@/lib/api/mutation-body";
+import { limitRequestsPerMinute } from "@/lib/api/rate-limit";
 import { getDb } from "@/lib/db";
 import { requireWorkspaceRole } from "@/modules/workspaces/authorization";
-
-async function limit(key: string, maximum: number) {
-  const rows = await getDb().$queryRaw<{ count: number }[]>`
-    INSERT INTO "RateLimit" (id, key, count, "lastRequest")
-    VALUES (gen_random_uuid(), ${key}, 1, (extract(epoch FROM statement_timestamp()) * 1000)::bigint)
-    ON CONFLICT (key) DO UPDATE SET
-      count = CASE
-        WHEN "RateLimit"."lastRequest" / 60000 < excluded."lastRequest" / 60000 THEN 1
-        ELSE least("RateLimit".count + 1, ${maximum + 1})
-      END,
-      "lastRequest" = greatest("RateLimit"."lastRequest", excluded."lastRequest")
-    RETURNING count
-  `;
-  if (!rows[0] || rows[0].count > maximum) throw new ApiError("RATE_LIMITED");
-}
 
 async function parseSubmission(request: Request) {
   const contentType = request.headers.get("content-type");
@@ -54,7 +40,7 @@ function authenticated<T extends { credentialDigest: Uint8Array; revokedAt: Date
 
 export async function receiveHerdrSubmission(request: Request) {
   // A fixed bucket bounds unauthenticated work and cannot grow with attacker-chosen IDs.
-  await limit("herdr:v1:ingress", 600);
+  await limitRequestsPerMinute("herdr:v1:ingress", 600);
   const header = request.headers.get("authorization");
   if (!header?.startsWith("Bearer ") || request.headers.has("cookie")) {
     throw new ApiError("UNAUTHENTICATED");
@@ -72,7 +58,7 @@ export async function receiveHerdrSubmission(request: Request) {
     WHERE d.id = ${deviceId}::uuid
   `;
   authenticated(candidate, digest);
-  await limit(`herdr:v1:device:${deviceId}`, 90);
+  await limitRequestsPerMinute(`herdr:v1:device:${deviceId}`, 90);
   const input = await parseSubmission(request);
   const contentDigest = createHash("sha256").update(JSON.stringify(input)).digest();
 

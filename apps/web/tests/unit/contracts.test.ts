@@ -5,9 +5,11 @@ import {
   GitHubPullRequestPage,
   GitHubPullRequestQuery,
   ListWorkspacesQuery,
+  UpdateFeedbackInput,
   WorkspaceIdParams,
   buildOpenApiDocument,
 } from "@devws/contracts";
+import { Ajv2020 } from "ajv/dist/2020";
 import { describe, expect, it } from "vitest";
 
 describe("error codes", () => {
@@ -197,6 +199,9 @@ describe("buildOpenApiDocument", () => {
       "/api/v1/workspaces/{id}/clients/{clientId}": ["patch"],
       "/api/v1/account/email-verification": ["post"],
       "/api/v1/account/onboarding": ["patch"],
+      "/api/v1/feedback": ["post"],
+      "/api/v1/admin/feedback": ["get"],
+      "/api/v1/admin/feedback/{feedbackId}": ["get", "patch"],
       "/api/v1/admin/users": ["get"],
       "/api/v1/admin/users/{userId}/grants": ["get", "post"],
       "/api/v1/admin/users/{userId}/grants/{grantId}": ["delete"],
@@ -227,6 +232,43 @@ describe("buildOpenApiDocument", () => {
       expect(doc.components.schemas).toHaveProperty(name);
     }
     expect(JSON.stringify(doc)).not.toContain("#/$defs");
+  });
+
+  it("publishes a strict feedback update body with at least one field", () => {
+    const operation = doc.paths["/api/v1/admin/feedback/{feedbackId}"].patch;
+    expect(operation.requestBody.content["application/json"].schema).toEqual({
+      $ref: "#/components/schemas/UpdateFeedbackInput",
+    });
+    const schema = doc.components.schemas.UpdateFeedbackInput!;
+    expect(schema).toMatchObject({ minProperties: 1, additionalProperties: false });
+    expect(operation.parameters).toContainEqual(
+      expect.objectContaining({ name: "X-Feedback-Updated-At", in: "header", required: true }),
+    );
+    const validate = new Ajv2020().compile(schema);
+    for (const [body, valid] of [
+      [{}, false],
+      [{ extra: true }, false],
+      [{ status: "CLOSED" }, true],
+      [{ adminNote: null }, true],
+      [{ adminNote: "" }, false],
+      [{ adminNote: " \t\n\u00a0" }, false],
+      [{ adminNote: "a\0b" }, false],
+      [{ adminNote: " " + "a".repeat(1000) }, false],
+      [{ adminNote: "a".repeat(1000) }, true],
+      [{ adminNote: "😀".repeat(1000) }, true],
+      [{ adminNote: "😀".repeat(1001) }, false],
+    ] as const) {
+      expect(validate(body)).toBe(valid);
+      expect(UpdateFeedbackInput.safeParse(body).success).toBe(valid);
+    }
+  });
+
+  it("publishes the feedback retry ID and the same response schema for a retry", () => {
+    const operation = doc.paths["/api/v1/feedback"].post;
+    expect(doc.components.schemas.CreateFeedbackInput).toMatchObject({
+      properties: { submissionId: { type: "string", format: "uuid" } },
+    });
+    expect(operation.responses["200"].content).toEqual(operation.responses["201"].content);
   });
 
   it("has no $schema or $id keys inside components", () => {
@@ -269,6 +311,9 @@ describe("buildOpenApiDocument", () => {
       "/api/v1/workspaces/{id}/clients/{clientId}",
       "/api/v1/account/email-verification",
       "/api/v1/account/onboarding",
+      "/api/v1/feedback",
+      "/api/v1/admin/feedback",
+      "/api/v1/admin/feedback/{feedbackId}",
       "/api/v1/admin/users",
       "/api/v1/admin/users/{userId}/grants",
       "/api/v1/admin/users/{userId}/grants/{grantId}",

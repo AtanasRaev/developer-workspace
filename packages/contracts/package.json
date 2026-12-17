@@ -6,6 +6,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./feedback-values": "./src/feedback-values.ts",
     "./client-values": "./src/client-values.ts",
     "./github-repository-values": "./src/github-repository-values.ts",
     "./manual-link-values": "./src/manual-link-values.ts",

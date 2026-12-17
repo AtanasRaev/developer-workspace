@@ -2,6 +2,7 @@ import "server-only";
 import { version as appVersion } from "../../../package.json";
 import type { Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
+import { limitRequestsPerMinute } from "@/lib/api/rate-limit";
 import { getDb } from "@/lib/db";
 import { getLogger } from "@/lib/logger";
 import { requireWorkspaceRole, type Principal } from "@/modules/workspaces/authorization";
@@ -30,22 +31,6 @@ export async function requireWorkspaceExportAccess(
   return access;
 }
 
-async function limitExport(userId: string, scope: "personal" | "workspace") {
-  const key = `export|${scope}|${userId}`;
-  const [row] = await getDb().$queryRaw<{ count: number }[]>`
-    INSERT INTO "RateLimit" (id, key, count, "lastRequest")
-    VALUES (gen_random_uuid(), ${key}, 1, (extract(epoch FROM statement_timestamp()) * 1000)::bigint)
-    ON CONFLICT (key) DO UPDATE SET
-      count = CASE
-        WHEN "RateLimit"."lastRequest" / 60000 < excluded."lastRequest" / 60000 THEN 1
-        ELSE least("RateLimit".count + 1, ${EXPORTS_PER_MINUTE + 1})
-      END,
-      "lastRequest" = greatest("RateLimit"."lastRequest", excluded."lastRequest")
-    RETURNING count
-  `;
-  if (!row || row.count > EXPORTS_PER_MINUTE) throw new ApiError("RATE_LIMITED");
-}
-
 export async function downloadDataExport(
   request: Request,
   principal: Principal,
@@ -61,7 +46,7 @@ export async function downloadDataExport(
     await requireWorkspaceExportAccess(principal, requestedWorkspaceId);
   }
   if (request.method === "HEAD") return new Response(null, { headers });
-  await limitExport(principal.userId, scope);
+  await limitRequestsPerMinute(`export|${scope}|${principal.userId}`, EXPORTS_PER_MINUTE);
 
   const zip = await ExportZip.create(request.signal);
   try {

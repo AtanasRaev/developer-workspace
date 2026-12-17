@@ -83,6 +83,19 @@ enum PlatformAuditAction {
   ROLE_CHANGED
   PLAN_GRANTED
   PLAN_REVOKED
+  FEEDBACK_STATUS_CHANGED
+}
+
+enum FeedbackCategory {
+  BUG
+  IDEA
+  OTHER
+}
+
+enum FeedbackStatus {
+  NEW
+  TRIAGED
+  CLOSED
 }
 
 /// Identity record. Better Auth (v0.0.3) owns the core fields.
@@ -110,6 +123,28 @@ model User {
   issuedTeamInvitations   TeamInvitation[]          @relation("TeamInvitationIssuer")
   reportNotifications     ReportNotification[]
   planGrants              PlanGrant[]               @relation("PlanGrantTarget")
+  feedback                Feedback[]
+}
+
+model Feedback {
+  id           String           @id @default(uuid(7)) @db.Uuid
+  userId       String           @db.Uuid
+  submissionId String?          @db.Uuid
+  category     FeedbackCategory
+  message      String           @db.VarChar(2000)
+  pagePath     String?          @db.VarChar(2048)
+  appVersion   String?          @db.VarChar(128)
+  status       FeedbackStatus   @default(dbgenerated("'NEW'::\"FeedbackStatus\""))
+  adminNote    String?          @db.VarChar(1000)
+  createdAt    DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime         @updatedAt @db.Timestamptz(3)
+  user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, submissionId])
+  @@index([createdAt(sort: Desc), id(sort: Desc)])
+  @@index([userId, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([status, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([category, createdAt(sort: Desc), id(sort: Desc)])
 }
 
 model PlanGrant {
@@ -130,17 +165,20 @@ model PlanGrant {
   @@index([userId, startsAt(sort: Desc), id(sort: Desc)])
 }
 
-/// Audit IDs are retained independently of user and grant records.
+/// Audit IDs are retained independently of the records that they identify.
 /// A null actor ID identifies a database operator.
 model PlatformAuditEvent {
-  id           String              @id @default(uuid(7)) @db.Uuid
-  actorId      String?             @db.Uuid
-  targetUserId String              @db.Uuid
-  action       PlatformAuditAction
-  grantId      String?             @db.Uuid
-  previousRole PlatformRole?
-  newRole      PlatformRole?
-  createdAt    DateTime            @default(now()) @db.Timestamptz(3)
+  id                     String              @id @default(uuid(7)) @db.Uuid
+  actorId                String?             @db.Uuid
+  targetUserId           String              @db.Uuid
+  action                 PlatformAuditAction
+  grantId                String?             @db.Uuid
+  previousRole           PlatformRole?
+  newRole                PlatformRole?
+  feedbackId             String?             @db.Uuid
+  previousFeedbackStatus FeedbackStatus?
+  newFeedbackStatus      FeedbackStatus?
+  createdAt              DateTime            @default(now()) @db.Timestamptz(3)
 
   @@index([targetUserId, createdAt])
 }

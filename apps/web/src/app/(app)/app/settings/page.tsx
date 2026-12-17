@@ -58,11 +58,19 @@ export default async function AccountSettingsPage({
         </h2>
         <p>
           The ZIP file contains your profile, preferences, sessions, memberships, time entries,
-          timers, assigned tasks, CLI token details, and Herdr device details.
+          timers, assigned tasks, CLI token details, Herdr device details, and feedback.
         </p>
         <p>The download limit is 4 MB or 20,000 records. The file contains private data.</p>
         <a href="/api/v1/account/export.zip" className={buttonVariants({ variant: "outline" })}>
           Download personal export
+        </a>
+      </section>
+      <section aria-labelledby="my-feedback-heading" className="grid gap-2">
+        <h2 id="my-feedback-heading" className="text-lg font-semibold">
+          My feedback
+        </h2>
+        <a href="/app/settings/feedback" className="w-fit underline underline-offset-4">
+          View your submissions and their status
         </a>
       </section>
       <section aria-labelledby="workspace-export-heading" className="grid gap-3">

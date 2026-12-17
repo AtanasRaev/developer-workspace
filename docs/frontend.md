@@ -217,3 +217,10 @@ To correct a payment, select **Reverse payment**, then **Confirm reversal**. The
 3. Select **Show report**.
 
 The report shows one tracked time total per project. It shows billable time without a rate separately. Each currency has its own row for priced billable time, billable amount, finalized invoices, net paid, and outstanding. The report shows a project ID if two results have the same project name. It includes archived projects with records in the range. Refer to the [report rules](v0.6-closeout.md#report-rules-implemented).
+
+## Beta notice and feedback (Implemented, v0.9 slice 2)
+
+- Select **Beta** in the app header to open the public notice. The notice explains beta testing, feedback, and data handling.
+- Select **Send feedback** to open the form. Select a category and enter a message. **Include current page path** is selected by default. Clear it to omit the path. The form sends the pathname without the query string or fragment. The dialog supports keyboard focus and Escape.
+- In **Account settings**, open **My feedback** to see your submissions and their current status.
+- In **Platform administration**, select **Feedback** to filter submissions by status and category. Select a submission to see its details and update its status or admin note. The page shows message text, notes, and paths as plain text.

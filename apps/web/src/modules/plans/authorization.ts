@@ -1,4 +1,5 @@
 import "server-only";
+import type { Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
 import { getLogger, reduceLogArg } from "@/lib/logger";
@@ -10,6 +11,14 @@ export async function isPlatformAdmin(userId: string): Promise<boolean> {
     select: { platformRole: true },
   });
   return account?.platformRole === "ADMIN";
+}
+
+/** Holds the current platform role through an admin write. */
+export async function lockPlatformAdmin(tx: Prisma.TransactionClient, actorId: string) {
+  const [actor] = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM "User" WHERE id = ${actorId}::uuid AND "platformRole" = 'ADMIN' FOR SHARE
+  `;
+  if (!actor) throw new ApiError("NOT_FOUND");
 }
 
 export async function readPlatformAdmin(request: Request) {

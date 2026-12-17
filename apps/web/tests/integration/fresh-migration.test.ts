@@ -343,6 +343,7 @@ describe("fresh migration", () => {
           "CompletedTimerSession",
           "CompletedTimerSessionPullRequest",
           "ExternalReport",
+          "Feedback",
           "GitHubPullRequestMerge",
           "GitHubWebhookBinding",
           "GitHubWebhookDelivery",
@@ -602,6 +603,96 @@ it(
       ).toEqual({ email: "migration-plan@example.com", platformRole: "USER" });
     } finally {
       await migration.end();
+      await client.$disconnect();
+      await assertTestDatabase();
+      await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+it(
+  "adds feedback to a populated platform audit schema and preserves old events",
+  { timeout: 180_000 },
+  async () => {
+    await assertTestDatabase();
+    const schema = `feedback_upgrade_${randomBytes(6).toString("hex")}`;
+    const directory = await mkdtemp(join(tmpdir(), "devws-feedback-upgrade-"));
+    const client = schemaClient(schema);
+    try {
+      await db.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`);
+      await deployBaseline(
+        schema,
+        directory,
+        MIGRATIONS.slice(0, MIGRATIONS.indexOf("20261217162500_feedback")),
+      );
+      const user = await insertBaselineUser(
+        client,
+        "migration-feedback@example.test",
+        "Feedback user",
+      );
+      const roleEvent = uuidv7();
+      const grantEvent = uuidv7();
+      const grant = uuidv7();
+      await client.$executeRaw`
+      INSERT INTO "PlatformAuditEvent" (id, "targetUserId", action, "previousRole", "newRole")
+      VALUES (${roleEvent}::uuid, ${user.id}::uuid, 'ROLE_CHANGED', 'USER', 'ADMIN')
+    `;
+      await client.$executeRaw`
+      INSERT INTO "PlatformAuditEvent" (id, "actorId", "targetUserId", action, "grantId")
+      VALUES (${grantEvent}::uuid, ${user.id}::uuid, ${user.id}::uuid, 'PLAN_GRANTED', ${grant}::uuid)
+    `;
+      await deployMigrations(schema);
+
+      expect(
+        await client.platformAuditEvent.findUnique({ where: { id: roleEvent } }),
+      ).toMatchObject({
+        targetUserId: user.id,
+        action: "ROLE_CHANGED",
+        previousRole: "USER",
+        newRole: "ADMIN",
+        feedbackId: null,
+      });
+      expect(
+        await client.platformAuditEvent.findUnique({ where: { id: grantEvent } }),
+      ).toMatchObject({
+        actorId: user.id,
+        targetUserId: user.id,
+        action: "PLAN_GRANTED",
+        grantId: grant,
+        feedbackId: null,
+      });
+      expect(
+        await client.$queryRaw`
+      SELECT conname, convalidated FROM pg_constraint
+      WHERE conrelid = '"PlatformAuditEvent"'::regclass
+        AND conname IN ('PlatformAuditEvent_metadata', 'PlatformAuditEvent_action_metadata')
+    `,
+      ).toEqual([{ conname: "PlatformAuditEvent_action_metadata", convalidated: true }]);
+      const feedback = await client.feedback.create({
+        data: { userId: user.id, category: "BUG", message: "UTF-8 fixture — café" },
+      });
+      const sql = new pg.Client(poolConfig(process.env.TEST_DATABASE_URL!));
+      try {
+        await sql.connect();
+        await expect(
+          sql.query(
+            `INSERT INTO "${schema}"."PlatformAuditEvent" (id, "actorId", "targetUserId", action, "feedbackId")
+           VALUES ($1, $2, $2, 'FEEDBACK_STATUS_CHANGED', $3)`,
+            [uuidv7(), user.id, feedback.id],
+          ),
+        ).rejects.toMatchObject({
+          code: "23514",
+          constraint: "PlatformAuditEvent_action_metadata",
+        });
+      } finally {
+        await sql.end();
+      }
+
+      await client.user.delete({ where: { id: user.id } });
+      expect(await client.feedback.count()).toBe(0);
+      expect(await client.platformAuditEvent.count()).toBe(2);
+    } finally {
       await client.$disconnect();
       await assertTestDatabase();
       await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);

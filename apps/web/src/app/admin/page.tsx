@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { ListAdminUsersQuery, MAX_ADMIN_EMAIL_PREFIX_LENGTH } from "@devws/contracts";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -36,6 +37,9 @@ export default async function AdminPage({
         Account settings
       </a>
       <h1 className="text-2xl font-semibold">Platform administration</h1>
+      <Link href="/admin/feedback" prefetch={false} className="w-fit underline underline-offset-4">
+        Feedback
+      </Link>
       <form method="get" action="/admin" className="grid gap-2 sm:max-w-md">
         <Label htmlFor="email-prefix">Email prefix</Label>
         <Input
