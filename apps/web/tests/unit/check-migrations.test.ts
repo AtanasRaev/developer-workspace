@@ -331,7 +331,6 @@ describe("checkAgainstBase with a Git repository", () => {
       ],
       ...["commit", "-q", "--no-verify", "-m", message],
     );
-    return run("rev-parse", "HEAD").trim();
   };
   const write = (name: string, sql: string) => {
     mkdirSync(join(migrations, name), { recursive: true });
@@ -350,71 +349,75 @@ describe("checkAgainstBase with a Git repository", () => {
     rmSync(repo, { recursive: true, force: true });
   });
 
-  it("finds new, approved and changed migrations relative to the base", () => {
-    const base = commitAll("base");
+  it("finds new, approved and changed migrations relative to the base", { timeout: 30_000 }, () => {
+    commitAll("base");
     write("2_safe", 'ALTER TABLE "a" ADD COLUMN "b" INT;');
     write("3_drop", 'ALTER TABLE "a" DROP COLUMN "id";');
     write("4_approved", '-- expand-contract-approved\nALTER TABLE "a" RENAME TO "c";');
-    commitAll("head");
-    let result = checkAgainstBase(migrations, base);
-    expect(result.newMigrations).toEqual(["2_safe", "3_drop", "4_approved"]);
-    expect(result.problems.map((p) => p.migration)).toEqual(["3_drop"]);
-
-    const second = run("rev-parse", "HEAD").trim();
     write("1_init", 'CREATE TABLE "a" ("id" BIGINT);');
-    commitAll("change applied");
-    result = checkAgainstBase(migrations, second);
-    expect(result.problems.map((p) => p.migration)).toEqual(["1_init/migration.sql"]);
-  });
-
-  it("checks all committed migration paths and preserves non-ASCII names from the base", () => {
-    run("config", "core.quotePath", "true");
-    write("5_café", "SELECT 1;");
-    const base = commitAll("base with a non-ASCII path");
-    write("5_café", "SELECT 2;");
-    writeFileSync(join(migrations, "5_café", "extra.sql"), "SELECT 5;");
-    write("6_ascii", "SELECT 3;");
-    write("7_café", "DROP TABLE example;");
-    write("8_\tspaced", "SELECT 4;");
-    write("9_\nnewline", "SELECT 6;");
-    write("10_\uFFFD", "SELECT 7;");
-    commitAll("head with ASCII and non-ASCII paths");
-
-    const result = checkAgainstBase(migrations, base);
-    expect(result.newMigrations).toEqual([
-      "10_\uFFFD",
-      "6_ascii",
-      "7_café",
-      "8_\tspaced",
-      "9_\nnewline",
-    ]);
-    expect(result.problems).toEqual([
-      { migration: "5_café/extra.sql", message: expect.stringContaining("git status A") },
-      { migration: "5_café/migration.sql", message: expect.stringContaining("git status M") },
-      { migration: "7_café", message: expect.stringContaining("contains DROP") },
-    ]);
-  });
-
-  it.each(["base", "head"])("rejects malformed UTF-8 in the %s commit", (position) => {
-    const malformedPath = Buffer.concat([Buffer.from(`${migrations}/2_`), Buffer.from([0xff])]);
-    const malformedFile = Buffer.concat([malformedPath, Buffer.from("/migration.sql")]);
-    const writeBoth = () => {
-      write("2_\uFFFD", "SELECT 2;");
-      mkdirSync(malformedPath);
-      writeFileSync(malformedFile, "SELECT 3;");
-    };
-    if (position === "base") writeBoth();
-    const base = commitAll("base");
-    if (position === "head") writeBoth();
-    write("3_valid", "SELECT 4;");
     commitAll("head");
 
-    expect(() => checkAgainstBase(migrations, base)).toThrow(
-      "A Git migration path is not valid UTF-8. Check the migration names in the base and head commits.",
-    );
+    const result = checkAgainstBase(migrations, "HEAD^");
+    expect(result.newMigrations).toEqual(["2_safe", "3_drop", "4_approved"]);
+    expect(result.problems.map((p) => p.migration)).toEqual(["1_init/migration.sql", "3_drop"]);
   });
 
-  it("stops with a usage error for an unknown or unsafe base", async () => {
+  it(
+    "checks all committed migration paths and preserves non-ASCII names from the base",
+    { timeout: 30_000 },
+    () => {
+      run("config", "core.quotePath", "true");
+      write("5_café", "SELECT 1;");
+      commitAll("base with a non-ASCII path");
+      write("5_café", "SELECT 2;");
+      writeFileSync(join(migrations, "5_café", "extra.sql"), "SELECT 5;");
+      write("6_ascii", "SELECT 3;");
+      write("7_café", "DROP TABLE example;");
+      write("8_\tspaced", "SELECT 4;");
+      write("9_\nnewline", "SELECT 6;");
+      write("10_\uFFFD", "SELECT 7;");
+      commitAll("head with ASCII and non-ASCII paths");
+
+      const result = checkAgainstBase(migrations, "HEAD^");
+      expect(result.newMigrations).toEqual([
+        "10_\uFFFD",
+        "6_ascii",
+        "7_café",
+        "8_\tspaced",
+        "9_\nnewline",
+      ]);
+      expect(result.problems).toEqual([
+        { migration: "5_café/extra.sql", message: expect.stringContaining("git status A") },
+        { migration: "5_café/migration.sql", message: expect.stringContaining("git status M") },
+        { migration: "7_café", message: expect.stringContaining("contains DROP") },
+      ]);
+    },
+  );
+
+  it.each(["base", "head"])(
+    "rejects malformed UTF-8 in the %s commit",
+    { timeout: 30_000 },
+    (position) => {
+      const malformedPath = Buffer.concat([Buffer.from(`${migrations}/2_`), Buffer.from([0xff])]);
+      const malformedFile = Buffer.concat([malformedPath, Buffer.from("/migration.sql")]);
+      const writeBoth = () => {
+        write("2_\uFFFD", "SELECT 2;");
+        mkdirSync(malformedPath);
+        writeFileSync(malformedFile, "SELECT 3;");
+      };
+      if (position === "base") writeBoth();
+      commitAll("base");
+      if (position === "head") writeBoth();
+      write("3_valid", "SELECT 4;");
+      commitAll("head");
+
+      expect(() => checkAgainstBase(migrations, "HEAD^")).toThrow(
+        "A Git migration path is not valid UTF-8. Check the migration names in the base and head commits.",
+      );
+    },
+  );
+
+  it("stops with a usage error for an unknown or unsafe base", { timeout: 30_000 }, async () => {
     expect(() => checkAgainstBase(migrations, "0".repeat(40))).toThrow(/not available/);
     expect(() => checkAgainstBase(migrations, "--output=x")).toThrow(/not valid/);
     await expect(main([], {}, migrations)).rejects.toThrow(/Usage/);
@@ -539,37 +542,41 @@ describe("migration database identity", () => {
   );
 });
 
-it("prints the documented fixed message for an unexpected migration check error", () => {
-  const web = join(import.meta.dirname, "../..");
-  const pgEntry = import.meta.resolve("pg");
-  const preload = `
+it(
+  "prints the documented fixed message for an unexpected migration check error",
+  { timeout: 30_000 },
+  () => {
+    const web = join(import.meta.dirname, "../..");
+    const pgEntry = import.meta.resolve("pg");
+    const preload = `
     import pg from ${JSON.stringify(pgEntry)};
     pg.Client.prototype.connect = async () => {
       throw new Error("SYNTHETIC_DATABASE_ERROR_DETAIL");
     };
   `;
-  const child = spawnSync(
-    process.execPath,
-    [
-      "--import",
-      `data:text/javascript,${encodeURIComponent(preload)}`,
-      "scripts/check-migrations.ts",
-      "--database",
-    ],
-    {
-      cwd: web,
-      env: {
-        NODE_ENV: "test",
-        DIRECT_URL: "postgresql://dev:synthetic@direct.example.test/devws_dev",
+    const child = spawnSync(
+      process.execPath,
+      [
+        "--import",
+        `data:text/javascript,${encodeURIComponent(preload)}`,
+        "scripts/check-migrations.ts",
+        "--database",
+      ],
+      {
+        cwd: web,
+        env: {
+          NODE_ENV: "test",
+          DIRECT_URL: "postgresql://dev:synthetic@direct.example.test/devws_dev",
+        },
+        encoding: "utf8",
       },
-      encoding: "utf8",
-    },
-  );
-  const diagnostic = "Migration compatibility check stopped.";
-  expect(child.status).toBe(2);
-  expect(child.stdout).toBe("");
-  expect(child.stderr).toBe(`${diagnostic}\n`);
-  expect(readFileSync(join(web, "../../docs/deployment.md"), "utf8")).toContain(
-    `For an unexpected error, it shows the fixed message \`${diagnostic}\``,
-  );
-});
+    );
+    const diagnostic = "Migration compatibility check stopped.";
+    expect(child.status).toBe(2);
+    expect(child.stdout).toBe("");
+    expect(child.stderr).toBe(`${diagnostic}\n`);
+    expect(readFileSync(join(web, "../../docs/deployment.md"), "utf8")).toContain(
+      `For an unexpected error, it shows the fixed message \`${diagnostic}\``,
+    );
+  },
+);

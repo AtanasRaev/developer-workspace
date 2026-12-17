@@ -80,11 +80,14 @@ it("uses the partial indexes with 10,000 sessions and 20,000 receipts, with or w
 
     // Copy the migrated indexes. The fixture writes only to temporary tables, which
     // have no application triggers and disappear when this connection closes.
-    await connection.query(`
-      CREATE TEMP TABLE "Project" (LIKE public."Project" INCLUDING ALL);
-      CREATE TEMP TABLE "ProjectTimerRequest" (LIKE public."ProjectTimerRequest" INCLUDING ALL);
-      CREATE TEMP TABLE "CompletedTimerSession" (LIKE public."CompletedTimerSession" INCLUDING ALL);
-    `);
+    // Use one query per copy so each statement gets its own timeout and releases its locks.
+    await connection.query('CREATE TEMP TABLE "Project" (LIKE public."Project" INCLUDING ALL)');
+    await connection.query(
+      'CREATE TEMP TABLE "ProjectTimerRequest" (LIKE public."ProjectTimerRequest" INCLUDING ALL)',
+    );
+    await connection.query(
+      'CREATE TEMP TABLE "CompletedTimerSession" (LIKE public."CompletedTimerSession" INCLUDING ALL)',
+    );
     const seedTargets = await connection.query(`
       SELECT '"Project"'::regclass = 'pg_temp."Project"'::regclass AS projects,
              '"ProjectTimerRequest"'::regclass = 'pg_temp."ProjectTimerRequest"'::regclass AS receipts,

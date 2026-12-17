@@ -11,6 +11,7 @@ This document describes the automated tests, the commands that run them, and the
 | End-to-end  | Playwright 1.65.1 | `apps/web/tests/e2e/`         | Test database, behind the guard | `pnpm test:e2e`         |
 
 - Unit tests do not connect to a database. The tests of `packages/contracts` are in `apps/web/tests/unit/contracts.test.ts`.
+- Set a 30-second timeout on each unit test that starts a child process or creates a temporary Git repository. This gives Git and Node.js time to start on slow CI runners. Keep the default timeout for the unit suite.
 - Integration tests use the real PostgreSQL test database (`TEST_DATABASE_URL`). The files run one after the other (`fileParallelism: false`). Refer to "Database cleanup" for the time when the tests delete data.
 - E2E tests use Chromium against a production build of the web app (`next build`, then `next start` on port 3100). The server uses the test database.
 - Shared test helpers are in `apps/web/tests/setup/` (Vitest) and `apps/web/tests/e2e/support/` (Playwright).
@@ -188,16 +189,16 @@ Do these steps:
 
 Most integration tests delete data before each test. The next reset deletes any rows that stay in the test database.
 
-| File                                                     | Cleanup                                                                                          |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| All files in `tests/integration/` except the files below | `resetTestDatabase` in `beforeEach`: before each test                                            |
-| `auth-endpoints.test.ts`                                 | `resetTestDatabase` in `beforeAll`: one time, before the first test of the file                  |
-| `page-session.test.ts`                                   | `resetTestDatabase` in `beforeEach` and also in `afterAll` (after the last test of the file)     |
-| `fresh-migration.test.ts`                                | In `afterAll`, it drops all schemas that the test creates. It does not call `resetTestDatabase`. |
-| `self-host-runtime-role.test.ts`                         | `resetTestDatabase` once in `beforeAll`.                                                         |
-| `outbox-worker-db-role.test.ts`                          | It rolls back the transaction in `finally`. It does not call `resetTestDatabase`.                |
-| `ready-unreachable.test.ts`                              | No `resetTestDatabase`. It connects only to an address that refuses the connection               |
-| `onboarding-timer-evidence.test.ts`                      | PostgreSQL drops the temporary tables when the test closes its connection in `finally`.          |
+| File                                                     | Cleanup                                                                                            |
+| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| All files in `tests/integration/` except the files below | `resetTestDatabase` in `beforeEach`: before each test                                              |
+| `auth-endpoints.test.ts`                                 | `resetTestDatabase` in `beforeAll`: one time, before the first test of the file                    |
+| `page-session.test.ts`, `report-intake.test.ts`          | `resetTestDatabase` in `beforeEach` and `afterAll`.                                                |
+| `fresh-migration.test.ts`                                | The Herdr upgrade test drops its schema in `finally`. The `afterAll` hook drops the other schemas. |
+| `self-host-runtime-role.test.ts`                         | `resetTestDatabase` once in `beforeAll`.                                                           |
+| `outbox-worker-db-role.test.ts`                          | It rolls back the transaction in `finally`. It does not call `resetTestDatabase`.                  |
+| `ready-unreachable.test.ts`                              | No `resetTestDatabase`. It connects only to an address that refuses the connection                 |
+| `onboarding-timer-evidence.test.ts`                      | PostgreSQL drops the temporary tables when the test closes its connection in `finally`.            |
 
 `resetTestDatabase` (`apps/web/tests/setup/reset-db.ts`) truncates all application tables (`TRUNCATE ... CASCADE`).
 
@@ -208,7 +209,7 @@ The E2E tests do not truncate tables. They delete only the E2E users (with their
 Vitest runs integration files in sequence against one database (`fileParallelism: false`). Keep this setting. The next file can start while PostgreSQL still runs a query after a client-side timeout. That query can hold locks that block `resetTestDatabase`.
 
 - Use set-based SQL, such as `INSERT ... SELECT` with `generate_series`. Check for row triggers on the target tables. A set-based insert still runs each row trigger for each applicable row.
-- For query-plan tests, use temporary tables on a dedicated connection. Copy the migrated indexes. Run `ANALYZE` only on the tables in the plan. Close the connection in `finally`.
+- For query-plan tests, use temporary tables on a dedicated connection. Copy each table and its migrated indexes in a separate query. PostgreSQL releases the locks from each copy when that query completes. Run `ANALYZE` only on the tables in the plan. Close the connection in `finally`.
 - Tests that call the application API need rows in the shared tables. The development-cost report and timesheet CSV tests already use set-based inserts for their 10,000-row fixtures. Their writes can still hold shared locks. If a heavy query needs its own timeout, set a server-side `statement_timeout` on its test connection. Set it below the client timeout so PostgreSQL cancels the query first.
 
 ### Guard checks (Implemented, v0.0.6)

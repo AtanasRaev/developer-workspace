@@ -198,17 +198,21 @@ test.each(["display", "acknowledgment"] as const)("holds if private %s fails", a
   expect(f.writes).toHaveLength(1);
 });
 
-test("the CLI rejects redirected input and provides only a fixed diagnostic", () => {
-  const script = fileURLToPath(
-    new URL("../../scripts/webhook-signing-secret-operator.ts", import.meta.url),
-  );
-  const result = spawnSync(process.execPath, ["--disable-sigusr1", script], {
-    input: token + "\n",
-    encoding: "utf8",
-    timeout: 5000,
-    env: { PATH: process.env.PATH, NODE_ENV: "test" },
-  });
-  expect(result.status).toBe(1);
-  expect(result.stdout).toBe("");
-  expect(result.stderr).toBe("webhook_signing_secret: operator_stopped_check_state\n");
-});
+test(
+  "the CLI rejects redirected input and provides only a fixed diagnostic",
+  { timeout: 30_000 },
+  () => {
+    const script = fileURLToPath(
+      new URL("../../scripts/webhook-signing-secret-operator.ts", import.meta.url),
+    );
+    const result = spawnSync(process.execPath, ["--disable-sigusr1", script], {
+      input: token + "\n",
+      encoding: "utf8",
+      timeout: 15_000,
+      env: { PATH: process.env.PATH, NODE_ENV: "test" },
+    });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toBe("webhook_signing_secret: operator_stopped_check_state\n");
+  },
+);

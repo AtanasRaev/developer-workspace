@@ -41,35 +41,43 @@ describe("Compose startup environment check", () => {
       "database",
       "DATABASE_URL: must be a postgres:// URL",
     ],
-  ])("exits with a fixed diagnostic for invalid input %j", (override, group, rule) => {
-    const result = spawnSync(process.execPath, ["--conditions=react-server", script], {
-      env: { ...validEnv, ...override },
-      encoding: "utf8",
-    });
-    expect(result.status).toBe(1);
-    expect(result.stderr).toBe(`Invalid ${group} environment variables: ${rule}\n`);
-    expect(result.stdout).toBe("");
-  });
+  ])(
+    "exits with a fixed diagnostic for invalid input %j",
+    { timeout: 30_000 },
+    (override, group, rule) => {
+      const result = spawnSync(process.execPath, ["--conditions=react-server", script], {
+        env: { ...validEnv, ...override },
+        encoding: "utf8",
+      });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toBe(`Invalid ${group} environment variables: ${rule}\n`);
+      expect(result.stdout).toBe("");
+    },
+  );
 
-  it("refuses capture with the documented public Compose reverse proxy settings", () => {
-    const result = spawnSync(process.execPath, ["--conditions=react-server", script], {
-      env: {
-        ...validEnv,
-        BETTER_AUTH_URL: "https://workspace.example.com",
-        TRUSTED_PROXY_HOPS: "1",
-        AUTH_TRUSTED_PROXY: "none",
-        MAIL_TRANSPORT: "capture",
-        EMAIL_VERIFICATION_TRANSPORT: "",
-      },
-      encoding: "utf8",
-    });
-    expect(result.status).toBe(1);
-    expect(result.stderr).toMatch(
-      /MAIL_TRANSPORT=capture requires a loopback origin, zero trusted proxy hops/,
-    );
-  });
+  it(
+    "refuses capture with the documented public Compose reverse proxy settings",
+    { timeout: 30_000 },
+    () => {
+      const result = spawnSync(process.execPath, ["--conditions=react-server", script], {
+        env: {
+          ...validEnv,
+          BETTER_AUTH_URL: "https://workspace.example.com",
+          TRUSTED_PROXY_HOPS: "1",
+          AUTH_TRUSTED_PROXY: "none",
+          MAIL_TRANSPORT: "capture",
+          EMAIL_VERIFICATION_TRANSPORT: "",
+        },
+        encoding: "utf8",
+      });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toMatch(
+        /MAIL_TRANSPORT=capture requires a loopback origin, zero trusted proxy hops/,
+      );
+    },
+  );
 
-  it("warns that zero hops is for private single-user access", () => {
+  it("warns that zero hops is for private single-user access", { timeout: 30_000 }, () => {
     const result = spawnSync(process.execPath, ["--conditions=react-server", script], {
       env: validEnv,
       encoding: "utf8",
@@ -80,6 +88,7 @@ describe("Compose startup environment check", () => {
 
   it.each([{ TRUSTED_PROXY_HOPS: "2" }, { AUTH_TRUSTED_PROXY: "vercel" }])(
     "accepts valid proxy settings without a database connection or warning",
+    { timeout: 30_000 },
     (proxy) => {
       const result = spawnSync(process.execPath, ["--conditions=react-server", script], {
         env: { ...validEnv, ...proxy },

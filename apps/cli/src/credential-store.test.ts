@@ -48,8 +48,11 @@ function safeError(pattern: RegExp) {
     !error.message.includes(syntheticToken);
 }
 
-test("sends a credential only through private pipes to the fixed Linux helper", async () => {
-  const { calls, store } = fixture(`
+test(
+  "sends a credential only through private pipes to the fixed Linux helper",
+  { timeout: 30_000 },
+  async () => {
+    const { calls, store } = fixture(`
     ${expectedBytes()}
     let input = "";
     for await (const chunk of process.stdin) input += chunk.toString();
@@ -58,53 +61,58 @@ test("sends a credential only through private pipes to the fixed Linux helper", 
     if (operation === "lookup") process.stdout.write(expected);
   `);
 
-  await store.save(target, "timer", syntheticToken);
-  assert.ok((await store.read(target, "timer")) === syntheticToken);
-  await store.remove(target, "timer");
+    await store.save(target, "timer", syntheticToken);
+    assert.ok((await store.read(target, "timer")) === syntheticToken);
+    await store.remove(target, "timer");
 
-  assert.deepEqual(
-    calls.map(({ args }) => args[0]),
-    ["store", "lookup", "clear"],
-  );
-  assert.deepEqual(calls[0]?.args.slice(-4), calls[1]?.args.slice(1));
-  assert.deepEqual(calls[1]?.args.slice(1), calls[2]?.args.slice(1));
-  assert.deepEqual(calls[0]?.options.stdio, ["pipe", "pipe", "ignore"]);
-  assert.deepEqual(calls[1]?.options.stdio, ["ignore", "pipe", "ignore"]);
-  assert.deepEqual(calls[2]?.options.stdio, ["ignore", "pipe", "ignore"]);
-  for (const { file, args, options } of calls) {
-    assert.equal(file, "/usr/bin/secret-tool");
-    assert.ok(!options.shell);
-    assert.equal(options.cwd, "/");
-    assert.equal(options.env?.DBUS_SESSION_BUS_ADDRESS, sessionAddress);
-    assert.ok(
-      !args.some((arg) => arg.includes(syntheticToken)) &&
-        !Object.values(options.env ?? {}).includes(syntheticToken),
+    assert.deepEqual(
+      calls.map(({ args }) => args[0]),
+      ["store", "lookup", "clear"],
     );
-    assert.notEqual(options.env?.PATH, "/tmp/untrusted-worktree");
-    assert.equal(options.env?.NODE_OPTIONS, undefined);
-    assert.equal(options.env?.G_MESSAGES_DEBUG, undefined);
-  }
-});
+    assert.deepEqual(calls[0]?.args.slice(-4), calls[1]?.args.slice(1));
+    assert.deepEqual(calls[1]?.args.slice(1), calls[2]?.args.slice(1));
+    assert.deepEqual(calls[0]?.options.stdio, ["pipe", "pipe", "ignore"]);
+    assert.deepEqual(calls[1]?.options.stdio, ["ignore", "pipe", "ignore"]);
+    assert.deepEqual(calls[2]?.options.stdio, ["ignore", "pipe", "ignore"]);
+    for (const { file, args, options } of calls) {
+      assert.equal(file, "/usr/bin/secret-tool");
+      assert.ok(!options.shell);
+      assert.equal(options.cwd, "/");
+      assert.equal(options.env?.DBUS_SESSION_BUS_ADDRESS, sessionAddress);
+      assert.ok(
+        !args.some((arg) => arg.includes(syntheticToken)) &&
+          !Object.values(options.env ?? {}).includes(syntheticToken),
+      );
+      assert.notEqual(options.env?.PATH, "/tmp/untrusted-worktree");
+      assert.equal(options.env?.NODE_OPTIONS, undefined);
+      assert.equal(options.env?.G_MESSAGES_DEBUG, undefined);
+    }
+  },
+);
 
-test("uses distinct exact keys for origin, workspace, project, and purpose", async () => {
-  const { calls, store } = fixture(`
+test(
+  "uses distinct exact keys for origin, workspace, project, and purpose",
+  { timeout: 30_000 },
+  async () => {
+    const { calls, store } = fixture(`
     ${expectedBytes()}
     if (process.argv[1] === "lookup") process.stdout.write(expected);
   `);
-  const storeVariants: [Target, "timer" | "tasks"][] = [
-    [target, "timer"],
-    [{ ...target, server: "https://local.example.invalid:8443" }, "timer"],
-    [{ ...target, workspace: "33333333-3333-4333-8333-333333333333" }, "timer"],
-    [{ ...target, project: "44444444-4444-4444-8444-444444444444" }, "timer"],
-    [target, "tasks"],
-  ];
+    const storeVariants: [Target, "timer" | "tasks"][] = [
+      [target, "timer"],
+      [{ ...target, server: "https://local.example.invalid:8443" }, "timer"],
+      [{ ...target, workspace: "33333333-3333-4333-8333-333333333333" }, "timer"],
+      [{ ...target, project: "44444444-4444-4444-8444-444444444444" }, "timer"],
+      [target, "tasks"],
+    ];
 
-  for (const [location, purpose] of storeVariants) await store.remove(location, purpose);
-  // The key used for read must match the one used for deletion.
-  await store.read(target, "timer");
-  assert.equal(new Set(calls.slice(0, 5).map(({ args }) => JSON.stringify(args))).size, 5);
-  assert.deepEqual(calls[0]?.args.slice(1), calls[5]?.args.slice(1));
-});
+    for (const [location, purpose] of storeVariants) await store.remove(location, purpose);
+    // The key used for read must match the one used for deletion.
+    await store.read(target, "timer");
+    assert.equal(new Set(calls.slice(0, 5).map(({ args }) => JSON.stringify(args))).size, 5);
+    assert.deepEqual(calls[0]?.args.slice(1), calls[5]?.args.slice(1));
+  },
+);
 
 test("rejects unsupported platforms and non-local D-Bus addresses before spawning", async () => {
   const addresses = [
@@ -140,26 +148,30 @@ test("rejects unsupported platforms and non-local D-Bus addresses before spawnin
   assert.equal(calls, 0);
 });
 
-test("accepts a single abstract Unix session address", async () => {
+test("accepts a single abstract Unix session address", { timeout: 30_000 }, async () => {
   const address = "unix:abstract=/tmp/dbus-devws,guid=0123456789abcdef0123456789abcdef";
   const { calls, store } = fixture("", 3_000, address);
   await store.remove(target, "timer");
   assert.equal(calls[0]?.options.env?.DBUS_SESSION_BUS_ADDRESS, address);
 });
 
-test("keeps helper errors private and does not report uncertain deletion as success", async () => {
-  const { store } = fixture(`
+test(
+  "keeps helper errors private and does not report uncertain deletion as success",
+  { timeout: 30_000 },
+  async () => {
+    const { store } = fixture(`
     ${expectedBytes()}
     process.stdout.write(expected);
     process.stderr.write(expected);
     process.exitCode = 1;
   `);
-  await assert.rejects(store.read(target, "timer"), safeError(/keyring|credential/i));
-  await assert.rejects(store.save(target, "timer", syntheticToken), safeError(/confirm/i));
-  await assert.rejects(store.remove(target, "timer"), safeError(/confirm/i));
-});
+    await assert.rejects(store.read(target, "timer"), safeError(/keyring|credential/i));
+    await assert.rejects(store.save(target, "timer", syntheticToken), safeError(/confirm/i));
+    await assert.rejects(store.remove(target, "timer"), safeError(/confirm/i));
+  },
+);
 
-test("fails safely when the system helper is missing", async () => {
+test("fails safely when the system helper is missing", { timeout: 30_000 }, async () => {
   const spawnProcess = ((_file: string, args: readonly string[], options: SpawnOptions) =>
     spawn(`${process.execPath}.does-not-exist`, args, options)) as typeof spawn;
   const store = createSecretToolStore({
@@ -170,10 +182,14 @@ test("fails safely when the system helper is missing", async () => {
   await assert.rejects(store.read(target, "timer"), safeError(/keyring|secret-tool/i));
 });
 
-test("rejects oversized helper output and times out an unresponsive helper", async () => {
-  const loud = fixture('process.stdout.write("x".repeat(64 * 1024));');
-  await assert.rejects(loud.store.read(target, "timer"), safeError(/keyring|credential/i));
+test(
+  "rejects oversized helper output and times out an unresponsive helper",
+  { timeout: 30_000 },
+  async () => {
+    const loud = fixture('process.stdout.write("x".repeat(64 * 1024));');
+    await assert.rejects(loud.store.read(target, "timer"), safeError(/keyring|credential/i));
 
-  const slow = fixture("setTimeout(() => {}, 1_500);", 50);
-  await assert.rejects(slow.store.remove(target, "timer"), safeError(/confirm/i));
-});
+    const slow = fixture("setTimeout(() => {}, 1_500);", 50);
+    await assert.rejects(slow.store.remove(target, "timer"), safeError(/confirm/i));
+  },
+);

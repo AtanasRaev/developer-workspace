@@ -144,15 +144,20 @@ describe("public assets in the web image", () => {
     return spawnSync("sh", ["-c", check], { cwd: directory, encoding: "utf8" });
   }
 
-  it("accepts public assets with mixed-case extensions in nested directories", () => {
-    for (const name of ["Logo.PNG", "font.woff2", "site.webmanifest", "robots.txt"]) {
-      writeFileSync(join(nested, name), "");
-    }
-    expect(runCheck().status).toBe(0);
-  });
+  it(
+    "accepts public assets with mixed-case extensions in nested directories",
+    { timeout: 30_000 },
+    () => {
+      for (const name of ["Logo.PNG", "font.woff2", "site.webmanifest", "robots.txt"]) {
+        writeFileSync(join(nested, name), "");
+      }
+      expect(runCheck().status).toBe(0);
+    },
+  );
 
   it.each(["backup.DUMP.GZ", "ID_RSA", "ID_ED25519", ".ENV.local", ".hidden.txt"])(
     "rejects the nested file %s",
+    { timeout: 30_000 },
     (name) => {
       writeFileSync(join(nested, name), "");
       const result = runCheck();
@@ -161,7 +166,7 @@ describe("public assets in the web image", () => {
     },
   );
 
-  it("rejects links and hidden directories", () => {
+  it("rejects links and hidden directories", { timeout: 30_000 }, () => {
     const link = join(nested, "logo.png");
     symlinkSync("target.png", link);
     expect(runCheck().status).toBe(1);
