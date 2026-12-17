@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { GetStartedLink } from "@/components/app/onboarding-preference";
 import { OverviewLink } from "@/components/app/overview-link";
 import { SessionKeepAlive } from "@/components/app/session-keep-alive";
 import { SignOutButton } from "@/components/app/sign-out-button";
@@ -18,11 +19,14 @@ export default async function AppLayout({ children }: Readonly<{ children: React
       <header className="border-b border-border print:hidden">
         <div className="mx-auto flex w-full max-w-3xl flex-wrap items-center justify-between gap-3 px-4 py-3">
           <OverviewLink className="font-semibold">Developer Workspace</OverviewLink>
-          <div className="flex min-w-0 items-center gap-3">
-            <span className="truncate text-sm text-muted-foreground">{me.user.name}</span>
+          <div className="flex min-w-0 flex-wrap items-center gap-3">
+            <span className="max-w-full truncate text-sm text-muted-foreground">
+              {me.user.name}
+            </span>
             <a href="/app/settings" className="shrink-0 text-sm underline underline-offset-4">
               Account settings
             </a>
+            <GetStartedLink />
             <SignOutButton />
           </div>
         </div>

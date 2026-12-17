@@ -231,7 +231,7 @@ export function ProjectTimer({
       aria-busy={pending}
       className="grid min-w-0 gap-3 rounded-lg border border-border p-4"
     >
-      <h2 id="project-timer" className="font-semibold">
+      <h2 id="project-timer" tabIndex={-1} className="font-semibold">
         Project timer
       </h2>
       <noscript>

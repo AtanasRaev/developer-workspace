@@ -71,7 +71,19 @@ export function HerdrDevices({
   return (
     <section aria-label="Device enrollment" aria-busy={pending} className="grid gap-3">
       <noscript>Turn on JavaScript to enroll or revoke a device.</noscript>
-      <Button type="button" className="w-fit" disabled={pending} onClick={() => void change()}>
+      {!devices.length && (
+        <div className="text-sm text-muted-foreground">
+          <p>No enrolled devices.</p>
+          <p>Enroll a device to get a credential for the Herdr connector.</p>
+        </div>
+      )}
+      <Button
+        id="enroll-device"
+        type="button"
+        className="w-fit"
+        disabled={pending}
+        onClick={() => void change()}
+      >
         Enroll device
       </Button>
       {error && <p role="alert">The server did not confirm the change. Check the device list.</p>}
@@ -124,9 +136,7 @@ export function HerdrDevices({
             </li>
           ))}
         </ul>
-      ) : (
-        <p>No enrolled devices.</p>
-      )}
+      ) : null}
     </section>
   );
 }

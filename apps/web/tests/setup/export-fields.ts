@@ -3,7 +3,7 @@ import { expect } from "vitest";
 // Export format v1. Keep this list independent of the database selections and schemas.
 const personal = {
   profile: "id name email emailVerified image createdAt updatedAt",
-  preferences: "userId timezone currency createdAt updatedAt",
+  preferences: "userId timezone currency onboardingHidden createdAt updatedAt",
   sessions: "id createdAt updatedAt expiresAt ipAddress userAgent",
   memberships:
     "workspaceId userId role createdAt updatedAt shareWorkStatus shareOnlinePresence workspace",

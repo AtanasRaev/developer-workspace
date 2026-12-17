@@ -42,13 +42,22 @@ export default async function TaskListPage({ params, searchParams }: TaskListPag
         <h1 className="text-2xl font-semibold tracking-tight">Tasks</h1>
         <p className="text-sm wrap-anywhere text-muted-foreground">{project.name}</p>
       </header>
+      {!items.length && !query.data.cursor && (
+        <p className="text-sm text-muted-foreground">
+          {project.archivedAt
+            ? "No tasks. Go back to the project to open another list."
+            : workspace.isOwner
+              ? "No tasks. Add a task to plan your first change."
+              : "No tasks. Ask the workspace owner to add a task."}
+        </p>
+      )}
       {project.archivedAt ? (
         <p className="text-sm text-muted-foreground">
           This project is archived. Tasks are read-only.
         </p>
       ) : workspace.isOwner ? (
         <section aria-labelledby="create-task" className="grid gap-3">
-          <h2 id="create-task" className="font-semibold">
+          <h2 id="create-task" tabIndex={-1} className="font-semibold">
             New task
           </h2>
           <TaskForm apiPath={apiPath} pagePath={pagePath} />
@@ -83,9 +92,7 @@ export default async function TaskListPage({ params, searchParams }: TaskListPag
             </li>
           ))}
         </ul>
-      ) : (
-        <p className="text-sm text-muted-foreground">No tasks on this page.</p>
-      )}
+      ) : null}
       {query.data.cursor || pagination.nextCursor ? (
         <nav aria-label="Task pages" className="flex flex-wrap gap-2">
           {query.data.cursor ? (

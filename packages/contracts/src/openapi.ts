@@ -1,4 +1,5 @@
 import { DevelopmentCostReport } from "./development-cost-report";
+import { OnboardingPreference } from "./onboarding";
 import { z } from "zod";
 import {
   CompletedSessionAssociationParams,
@@ -166,6 +167,8 @@ const components = {
   IncomingTeamInvitationsEnvelope: dataEnvelope(z.array(IncomingTeamInvitation)),
   OutgoingTeamInvitationsEnvelope: dataEnvelope(z.array(OutgoingTeamInvitation)),
   AccountEmailVerificationEnvelope: dataEnvelope(AccountEmailVerificationResult),
+  OnboardingPreferenceEnvelope: dataEnvelope(OnboardingPreference),
+  OnboardingPreference,
   TeamInvitationResultEnvelope: dataEnvelope(TeamInvitationResult),
   ClientEnvelope: dataEnvelope(ClientItem),
   ClientListEnvelope: dataEnvelope(ClientItem.array()),
@@ -225,6 +228,7 @@ const writeSchemas = {
   WorkStatusPreference,
   PresencePreference,
   PresenceActivity,
+  OnboardingPreference,
   AccountEmailVerificationInput,
   IssueTeamInvitation,
   TeamInvitationAction,
@@ -783,6 +787,21 @@ export function buildOpenApiDocument() {
             "200": successResponse("Online Team members.", "OnlineTeamMembersEnvelope"),
             "400": errorResponse("The workspace ID is not valid."),
             "404": errorResponse("The Team workspace is not available."),
+            ...AUTH_ERRORS,
+          },
+        },
+      },
+      "/api/v1/account/onboarding": {
+        patch: {
+          operationId: "setOnboardingPreference",
+          summary: "Show or hide Get started for the signed-in user.",
+          security: SESSION_SECURITY,
+          parameters: [originParameter],
+          requestBody: writeBody("OnboardingPreference"),
+          responses: {
+            "200": successResponse("Saved preference.", "OnboardingPreferenceEnvelope"),
+            "400": errorResponse("The request is not valid."),
+            "403": errorResponse("The origin is not allowed."),
             ...AUTH_ERRORS,
           },
         },

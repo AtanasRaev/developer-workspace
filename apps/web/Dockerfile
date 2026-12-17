@@ -21,6 +21,7 @@ CMD ["sh", "-c", "./node_modules/.bin/prisma migrate deploy && exec node scripts
 
 FROM dependencies AS build
 COPY tsconfig.base.json ./
+COPY docs/getting-started.md docs/
 COPY apps/web apps/web
 COPY packages/contracts packages/contracts
 # Allow only public assets in the directory that the web image serves.

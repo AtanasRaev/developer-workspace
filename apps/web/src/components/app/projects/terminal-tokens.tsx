@@ -109,9 +109,12 @@ export function TerminalTokens({
 
   return (
     <section aria-labelledby="terminal-tokens" aria-busy={pending} className="grid gap-3">
-      <h2 id="terminal-tokens" className="font-semibold">
+      <h2 id="terminal-tokens" tabIndex={-1} className="font-semibold">
         Terminal tokens
       </h2>
+      <a href="/getting-started" className="w-fit text-sm underline underline-offset-4">
+        CLI installation and sign-in instructions
+      </a>
       <p className="text-sm text-muted-foreground">
         Timer tokens can check timer state and start a timer for this project. A timer control token
         can also pause, resume, and stop with non-billable time. Task read tokens can list and view

@@ -1,0 +1,88 @@
+import { E2E_USERS } from "./support/env";
+import { expect, signUp, test } from "./support/fixtures";
+
+test("a new verified user completes the core checklist and can hide and show it", async ({
+  page,
+}) => {
+  await signUp(page, E2E_USERS.onboarding);
+  const heading = page.getByRole("heading", { name: "Get started", exact: true });
+  const checklist = page.getByRole("list", { name: "Get started steps" });
+  const done = checklist.getByText("Done", { exact: true });
+  const overview = page.getByRole("link", { name: "Developer Workspace", exact: true });
+  const help = page.getByRole("link", { name: "Help / Get started" });
+  await expect(done).toHaveCount(1);
+
+  const guide = await page.request.get("/getting-started");
+  expect(guide.ok()).toBe(true);
+  expect(await guide.text()).toContain("workspace login --kind timer");
+  await expect(page.getByText("No Team workspaces.", { exact: false })).toBeVisible();
+
+  await checklist.getByRole("link", { name: "Enter a project name" }).press("Enter");
+  await expect(page.getByText("No active projects.", { exact: false })).toBeVisible();
+  await page.getByLabel("Project name").fill("First project");
+  await page.getByRole("button", { name: "Create project" }).press("Enter");
+  await expect(page.getByRole("heading", { level: 1, name: "First project" })).toBeVisible();
+  const projectPath = new URL(page.url()).pathname;
+
+  await overview.press("Enter");
+  await expect(done).toHaveCount(2);
+  await checklist.getByRole("link", { name: "Enter a task title" }).press("Enter");
+  await expect(page.getByText("No tasks.", { exact: false })).toBeVisible();
+  await page.getByLabel("Title").fill("First change");
+  await page.getByLabel("Type", { exact: true }).selectOption("FEATURE");
+  await page.getByRole("button", { name: "Create task" }).press("Enter");
+  await expect(page.getByRole("heading", { level: 1, name: "First change" })).toBeVisible();
+
+  await overview.press("Enter");
+  await expect(done).toHaveCount(3);
+  const timerLink = checklist.getByRole("link", { name: "Open project timer" });
+  await timerLink.press("Enter");
+  await expect(page.getByText("No time entries.", { exact: false })).toBeVisible();
+  const timer = page.getByRole("region", { name: "Project timer" });
+  await timer.getByRole("button", { name: "Start timer" }).press("Enter");
+  await expect(timer.getByRole("status")).toHaveText("Timer running.");
+  await overview.press("Enter");
+  await expect(done).toHaveCount(3);
+  await timerLink.press("Enter");
+  await timer.getByRole("button", { name: "Stop timer" }).press("Enter");
+  await expect(page.getByRole("list", { name: "Time entries" }).getByRole("listitem")).toHaveCount(
+    1,
+  );
+  await overview.press("Enter");
+  await expect(done).toHaveCount(4);
+
+  await page.getByRole("button", { name: "Hide checklist" }).press("Enter");
+  await expect(heading).toHaveCount(0);
+  await expect(help).toBeFocused();
+  await page.reload();
+  await expect(heading).toHaveCount(0);
+  await page.goto(projectPath);
+  await help.press("Enter");
+  await expect(heading).toBeFocused();
+  await expect(done).toHaveCount(4);
+  await overview.press("Enter");
+  await expect(done).toHaveCount(4);
+
+  await checklist.getByRole("link", { name: "Open repository links" }).press("Enter");
+  await page.getByLabel("GitHub URL").fill("https://github.com/example/project");
+  await page.getByRole("button", { name: "Add link" }).press("Enter");
+  await expect(page.getByText("Link added.")).toBeVisible();
+  await page.getByRole("link", { name: "Invoices", exact: true }).press("Enter");
+  await expect(page.getByText("No invoices.", { exact: false })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Prepare invoice" })).toBeVisible();
+
+  await page.goto(projectPath);
+  await page.getByRole("link", { name: "Back to projects" }).press("Enter");
+  await page.getByRole("link", { name: "Clients", exact: true }).press("Enter");
+  await expect(page.getByText("No clients.", { exact: false })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Create client" })).toBeVisible();
+
+  await overview.press("Enter");
+  await expect(done).toHaveCount(5);
+  await checklist.getByRole("link", { name: "Open device enrollment" }).press("Enter");
+  await expect(page.getByText("No enrolled devices.", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Enroll device" }).press("Enter");
+  await expect(page.getByRole("list", { name: "Herdr device list" })).toBeVisible();
+  await overview.press("Enter");
+  await expect(done).toHaveCount(6);
+});

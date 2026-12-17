@@ -2,6 +2,7 @@ import type { WorkspaceListItem } from "@devws/contracts";
 import type { Metadata } from "next";
 import { CreateTeamWorkspaceForm } from "@/components/app/create-team-workspace-form";
 import { TeamMembershipAction } from "@/components/app/team-membership-action";
+import { OnboardingChecklist } from "@/components/app/onboarding-checklist";
 import { MonthlyDashboard } from "@/components/app/monthly-dashboard";
 import { readWorkspacePageCursor, WorkspacePageLinks } from "@/components/app/workspace-page-links";
 import { WORKSPACE_ROLE_LABELS } from "@/components/app/workspace-role-labels";
@@ -10,6 +11,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { withPageErrors } from "@/lib/page-errors";
 import { requirePageSession } from "@/lib/page-session";
 import { getMe } from "@/modules/identity/me";
+import { readOnboardingPreference, readOnboardingSteps } from "@/modules/onboarding";
 import { getMonthlyDashboard } from "@/modules/time-tracking/monthly-dashboard";
 import { listWorkspacesForUser } from "@/modules/workspaces/queries";
 
@@ -20,18 +22,24 @@ const TYPE_LABELS = { PERSONAL: "Personal", TEAM: "Team" } as const;
 export default async function OverviewPage({
   searchParams,
 }: {
-  searchParams: Promise<{ cursor?: string | string[] }>;
+  searchParams: Promise<{ cursor?: string | string[]; help?: string | string[] }>;
 }) {
   // The page checks the session itself: Next.js can render a page and its layout in parallel.
   const principal = await requirePageSession();
-  const after = readWorkspacePageCursor((await searchParams).cursor);
-  const [me, workspaces, dashboard] = await withPageErrors(() =>
+  const { cursor, help } = await searchParams;
+  const after = readWorkspacePageCursor(cursor);
+  const [me, workspaces, dashboard, preference] = await withPageErrors(() =>
     Promise.all([
       getMe(principal),
       listWorkspacesForUser(principal, { limit: 20, order: "desc", after }),
       getMonthlyDashboard(principal),
+      readOnboardingPreference(principal),
     ]),
   );
+  const steps =
+    !preference.hidden || help === "get-started"
+      ? await withPageErrors(() => readOnboardingSteps(principal, dashboard.workspaceId))
+      : undefined;
   const workspaceCards: Pick<
     WorkspaceListItem,
     "id" | "name" | "role" | "type" | "membershipVersion"
@@ -47,6 +55,7 @@ export default async function OverviewPage({
         </h1>
         <p className="text-sm text-muted-foreground">Your workspaces</p>
       </div>
+      {steps && <OnboardingChecklist steps={steps} focusHeading={help === "get-started"} />}
       <a href="/app/invitations" className="w-fit text-sm underline underline-offset-4">
         Team invitations
       </a>
@@ -169,7 +178,17 @@ export default async function OverviewPage({
         ))}
       </ul>
       <WorkspacePageLinks path="/app" after={after} nextCursor={workspaces.pagination.nextCursor} />
-      <CreateTeamWorkspaceForm />
+      <section aria-labelledby="team-workspaces" className="grid gap-3">
+        <h2 id="team-workspaces" className="font-semibold">
+          Team workspaces
+        </h2>
+        {!after && workspaceCards.length === 1 && (
+          <p className="text-sm text-muted-foreground">
+            No Team workspaces. Create one to work with other developers.
+          </p>
+        )}
+        <CreateTeamWorkspaceForm />
+      </section>
     </main>
   );
 }

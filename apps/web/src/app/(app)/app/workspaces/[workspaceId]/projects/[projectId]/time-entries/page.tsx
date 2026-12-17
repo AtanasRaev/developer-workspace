@@ -62,6 +62,17 @@ export default async function TimeEntriesPage({ params, searchParams }: TimeEntr
         <p className="text-sm wrap-anywhere text-muted-foreground">{project.name}</p>
         <TimeEntryZone timeZone={timeZone} supported={supported} />
       </header>
+      {!items.length && !query.data.cursor && (
+        <p className="text-sm text-muted-foreground">
+          {project.archivedAt
+            ? "No time entries. Go back to the project to open another list."
+            : timer
+              ? "No time entries. Use the timer to record your work."
+              : supported
+                ? "No time entries. Add a time entry to record your work."
+                : "No time entries. Open the project timer to record your work."}
+        </p>
+      )}
       {timer ? (
         <ProjectTimer
           workspaceId={workspaceId}
@@ -98,9 +109,7 @@ export default async function TimeEntriesPage({ params, searchParams }: TimeEntr
             </li>
           ))}
         </ul>
-      ) : (
-        <p className="text-sm text-muted-foreground">No time entries on this page.</p>
-      )}
+      ) : null}
       {query.data.cursor || pagination.nextCursor ? (
         <nav aria-label="Time entry pages" className="flex flex-wrap gap-2">
           {query.data.cursor ? (

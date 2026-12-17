@@ -30,6 +30,11 @@ export default async function ClientsPage({
       <noscript>
         <p className="text-sm">Turn on JavaScript to save changes.</p>
       </noscript>
+      {!clients.length && (
+        <p className="text-sm text-muted-foreground">
+          No clients. Create a client to assign it to a project.
+        </p>
+      )}
       <ClientNameForm pagePath={pagePath} workspaceId={workspaceId} />
       {clients.length ? (
         <ul
@@ -43,9 +48,7 @@ export default async function ClientsPage({
             </li>
           ))}
         </ul>
-      ) : (
-        <p className="text-sm text-muted-foreground">No clients.</p>
-      )}
+      ) : null}
     </main>
   );
 }

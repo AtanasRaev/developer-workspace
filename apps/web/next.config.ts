@@ -17,8 +17,9 @@ export const SECURITY_HEADERS: ReadonlyArray<{ key: string; value: string }> = [
 export const nextConfig: NextConfig = {
   ...(process.env.DEVWS_STANDALONE === "1" && {
     output: "standalone",
-    outputFileTracingRoot: resolve(import.meta.dirname, "../.."),
   }),
+  outputFileTracingRoot: resolve(import.meta.dirname, "../.."),
+  outputFileTracingIncludes: { "/getting-started": ["../../docs/getting-started.md"] },
   reactStrictMode: true,
   poweredByHeader: false,
   // The shared contracts package is TypeScript source. Next.js compiles it.

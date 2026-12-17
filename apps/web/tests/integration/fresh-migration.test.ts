@@ -563,13 +563,14 @@ describe("v0.0.7 migration upgrade", () => {
         await client.userPreferences.update({
           where: { userId },
           data: { currency: "GBP", timezone: "Europe/Sofia" },
+          select: { userId: true },
         });
         const snapshot = () =>
           client.user.findUniqueOrThrow({
             where: { email },
             omit: { addressVersion: true },
             include: {
-              preferences: true,
+              preferences: { omit: { onboardingHidden: true } },
               memberships: { select: baselineMembership },
               ownedWorkspaces: true,
             },
@@ -585,6 +586,12 @@ describe("v0.0.7 migration upgrade", () => {
         expect(await appliedMigrations(UPGRADE_SCHEMA)).toEqual(MIGRATIONS);
         expect(before.emailVerified).toBe(false);
         expect(await snapshot()).toEqual({ ...before, emailVerified: true });
+        expect(
+          await client.userPreferences.findUniqueOrThrow({
+            where: { userId },
+            select: { onboardingHidden: true },
+          }),
+        ).toEqual({ onboardingHidden: false });
         expect(await client.project.count()).toBe(0);
         expect(await client.projectRate.count()).toBe(0);
 
@@ -646,6 +653,7 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
       await client.userPreferences.update({
         where: { userId: user.id },
         data: { currency: "GBP", timezone: "Europe/Sofia" },
+        select: { userId: true },
       });
       const active = await client.project.create({
         data: { workspaceId, name: "Active fixture", creationKey: randomUUID(), revision: 2 },
@@ -939,7 +947,7 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
           include: {
             accounts: { orderBy: { id: "asc" } },
             memberships: { orderBy: { workspaceId: "asc" }, select: baselineMembership },
-            preferences: true,
+            preferences: { omit: { onboardingHidden: true } },
             ownedWorkspaces: {
               orderBy: { id: "asc" },
               include: {
@@ -1055,6 +1063,16 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
           ORDER BY name
         `,
         ).toEqual([{ name: "name" }, { name: "updatedAt" }]);
+        const preferencesTable = `"${schema}"."UserPreferences"`;
+        expect(
+          await client.$queryRaw`
+          SELECT attname::text AS name
+          FROM pg_attribute
+          WHERE attrelid = ${preferencesTable}::regclass AND attnum > 0 AND NOT attisdropped
+            AND has_column_privilege('devws_app_runtime', attrelid, attnum, 'UPDATE')
+          ORDER BY name
+        `,
+        ).toEqual([{ name: "onboardingHidden" }, { name: "updatedAt" }]);
       }
       if (projectClientsUpgrade) {
         const verificationTable = `"${schema}"."Verification"`;

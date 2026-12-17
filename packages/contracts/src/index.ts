@@ -30,3 +30,4 @@ export * from "./time-summary";
 export { buildOpenApiDocument } from "./openapi";
 export * from "./timesheet-csv";
 export * from "./development-cost-report";
+export { OnboardingPreference } from "./onboarding";

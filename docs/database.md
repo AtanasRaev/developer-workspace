@@ -431,3 +431,7 @@ Authentication runs the bootstrap after each session creation. The first verifie
 The additive migration `20261215200000_herdr_activity` adds a recent-receipt index, an attention column, and a trigger. The column has an empty default. Existing receipts keep their IDs and data and receive no alerts. The trigger runs after intake accepts a submission under the device lock. It stores the one-based batch position of each confirmed transition on the same receipt. Receipt uniqueness prevents a retry from adding markers.
 
 The app runtime gains column-level SELECT on `HerdrSubmission.attentionPositions`. The trigger determines the marker. The app runtime gains no INSERT or UPDATE access to the column. The migration removes PUBLIC and non-owner default EXECUTE grants from the trigger function.
+
+## Onboarding preference (Implemented, v0.8)
+
+The migration adds `UserPreferences.onboardingHidden` with a default of `false`. The app derives checklist status from Personal workspace records. The runtime can update only `onboardingHidden` and `updatedAt` on this table. The role setup scripts apply the same grants.
