@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import * as passwordCrypto from "better-auth/crypto";
-import { afterAll, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as intake } from "@/app/api/v1/herdr/intake/route";
 import { GET as me } from "@/app/api/v1/me/route";
 import { GET as tasks } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/tasks/route";
@@ -327,6 +327,27 @@ it("reactivates a mixed-case stored address and keeps that exact mailbox for rec
   }
 });
 
+describe.each(["/send-verification-email", "/request-password-reset"])("%s", (path) => {
+  it.each(["new", "pending", "verified"])(
+    "delays a successful response for a %s address",
+    async (state) => {
+      if (state !== "new") {
+        expect((await signUp()).status).toBe(200);
+        if (state === "verified") await verifyCapturedEmail(email);
+      }
+
+      vi.mocked(delay).mockResolvedValueOnce(undefined);
+      const started = performance.now();
+      const response = await authRequest(path, { body: { email } }).finally(() =>
+        vi.mocked(delay).mockReset(),
+      );
+
+      expect(performance.now() - started).toBeGreaterThanOrEqual(500);
+      expect(response.status).toBe(200);
+    },
+  );
+});
+
 it.each(["/send-verification-email", "/request-password-reset"])(
   "%s uses the same response and rate limits for known and unknown addresses",
   async (path) => {
@@ -337,9 +358,7 @@ it.each(["/send-verification-email", "/request-password-reset"])(
         origin: BASE_URL,
         ip: `192.0.2.${lastOctet}`,
       });
-    const start = Date.now();
     const known = await request(email, 1);
-    expect(Date.now() - start).toBeGreaterThanOrEqual(490);
     expect(known.status).toBe(200);
     const body = await known.json();
     const unknown = await request("unknown@example.invalid", 2);
