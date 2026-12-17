@@ -591,12 +591,11 @@ describe("project tasks", () => {
     // Keep distinct creation keys so a duplicate conflict cannot hide a body limit failure.
     const overflow =
       " " + atLimit.replace(/"creationKey":"[^"]+"/, `"creationKey":"${randomUUID()}"`);
-    const oversized = await expectError(
+    await expectError(
       await taskRequest(createTask, owner, project.id, { method: "POST", body: overflow }),
-      400,
-      "VALIDATION_ERROR",
+      413,
+      "PAYLOAD_TOO_LARGE",
     );
-    expect(oversized.details).toEqual([{ path: [], code: "body_too_large" }]);
     const task = await expectTask(
       await taskRequest(createTask, owner, project.id, { method: "POST", body: atLimit }),
       201,
@@ -626,8 +625,8 @@ describe("project tasks", () => {
         headers: { origin: BASE_URL, "content-type": "application/json" },
         body: " ".repeat(4096 - Buffer.byteLength(projectPayload) + 1) + projectPayload,
       }),
-      400,
-      "VALIDATION_ERROR",
+      413,
+      "PAYLOAD_TOO_LARGE",
     );
     expect(await db.project.count()).toBe(1);
     expect(

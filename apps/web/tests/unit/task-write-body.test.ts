@@ -115,7 +115,7 @@ describe("task write body limits", () => {
     expect(Buffer.byteLength(body)).toBe(TASK_WRITE_MAX_BODY_BYTES);
     for (const [candidate, expected] of [
       [body, 200],
-      [body + " ", 400],
+      [body + " ", 413],
     ] as const) {
       const res = await apiRequest(patchTask, `${tasksPath}/${taskId}`, {
         method: "PATCH",
@@ -124,11 +124,8 @@ describe("task write body limits", () => {
         body: candidate,
       });
       expect(res.status).toBe(expected);
-      if (expected === 400) {
-        expect((await res.json()).error).toMatchObject({
-          code: "VALIDATION_ERROR",
-          details: [{ path: [], code: "body_too_large" }],
-        });
+      if (expected === 413) {
+        expect((await res.json()).error.code).toBe("PAYLOAD_TOO_LARGE");
       }
     }
     expect(updateTask).toHaveBeenCalledExactlyOnceWith(
@@ -157,8 +154,8 @@ describe("task write body limits", () => {
       params: { id, projectId },
       body: padding + " " + json,
     });
-    expect(overLimit.status).toBe(400);
-    expect((await overLimit.json()).error.details).toEqual([{ path: [], code: "body_too_large" }]);
+    expect(overLimit.status).toBe(413);
+    expect((await overLimit.json()).error.code).toBe("PAYLOAD_TOO_LARGE");
     const malformed = await apiRequest(postTask, tasksPath, {
       method: "POST",
       headers,
@@ -185,8 +182,8 @@ describe("task write body limits", () => {
       params: { id },
       body: body + " ",
     });
-    expect(rejected.status).toBe(400);
-    expect((await rejected.json()).error.details).toEqual([{ path: [], code: "body_too_large" }]);
+    expect(rejected.status).toBe(413);
+    expect((await rejected.json()).error.code).toBe("PAYLOAD_TOO_LARGE");
     expect(createProject).toHaveBeenCalledTimes(1);
   });
 });

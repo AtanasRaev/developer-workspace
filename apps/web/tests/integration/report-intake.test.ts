@@ -134,6 +134,9 @@ it("keeps status sync opt-in and separates signed status requests from report in
   expect((await POST_STATUS(missing)).status).toBe(401);
   expect((await POST_STATUS(statusRequest({}, { purpose: "report.v1" }))).status).toBe(401);
   expect((await POST(statusRequest())).status).toBe(401);
+  const headers = { cookie: "synthetic=session" };
+  expect((await POST(request(undefined, { headers }))).status).toBe(401);
+  expect((await POST_STATUS(statusRequest({}, { headers }))).status).toBe(401);
   expect(
     (await POST_STATUS(statusRequest({}, { purpose: `report.status.v1\n${randomUUID()}` }))).status,
   ).toBe(401);
@@ -141,7 +144,7 @@ it("keeps status sync opt-in and separates signed status requests from report in
     (await POST_STATUS(statusRequest({ sentAt: Math.floor(Date.now() / 1000) - 600 }))).status,
   ).toBe(401);
   expect((await POST_STATUS(statusRequest({ workspaceId: target.workspaceId }))).status).toBe(400);
-  expect((await POST_STATUS(statusRequest({ externalId: "x".repeat(1024) }))).status).toBe(400);
+  expect((await POST_STATUS(statusRequest({ externalId: "x".repeat(1024) }))).status).toBe(413);
   expect(await db.externalReport.count()).toBe(0);
 });
 
@@ -237,9 +240,9 @@ it("rejects invalid signatures, a different signed binding, and missing configur
 
 it("enforces the body and field limits and rejects caller-supplied scope", async () => {
   expect((await POST(request(undefined, { headers: { "content-length": "65537" } }))).status).toBe(
-    400,
+    413,
   );
-  expect((await POST(request(" ".repeat(65_537)))).status).toBe(400);
+  expect((await POST(request(" ".repeat(65_537)))).status).toBe(413);
   expect((await POST(request(undefined, { headers: { "content-encoding": "gzip" } }))).status).toBe(
     400,
   );

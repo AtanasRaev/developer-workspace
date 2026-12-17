@@ -388,7 +388,6 @@ describe("manual time entries", () => {
       JSON.stringify({ ...payload, startsAt: "2025-01-01T23:59:30.000Z" }),
       JSON.stringify({ ...payload, startsAt: "2025-01-01T23:59:30+00:00" }),
       JSON.stringify({ ...payload, durationSeconds: 90 }),
-      JSON.stringify(payload).padStart(4097),
     ]) {
       await expectError(
         await entryRequest(createTimeEntry, owner, project.id, { method: "POST", body }),
@@ -396,6 +395,14 @@ describe("manual time entries", () => {
         "VALIDATION_ERROR",
       );
     }
+    await expectError(
+      await entryRequest(createTimeEntry, owner, project.id, {
+        method: "POST",
+        body: JSON.stringify(payload).padStart(4097),
+      }),
+      413,
+      "PAYLOAD_TOO_LARGE",
+    );
     expect(await db.timeEntry.count()).toBe(0);
   });
 

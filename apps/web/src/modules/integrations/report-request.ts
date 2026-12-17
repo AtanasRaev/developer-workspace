@@ -60,11 +60,7 @@ async function readSignedRequest<T>(
   ) {
     throw new ApiError("VALIDATION_ERROR");
   }
-  const length = request.headers.get("content-length");
-  if (length !== null && (!/^\d+$/.test(length) || Number(length) > maxBodyBytes)) {
-    throw new ApiError("VALIDATION_ERROR");
-  }
-  const bytes = await readBodyBytes(request, maxBodyBytes, 2_500);
+  const bytes = await readBodyBytes(request, maxBodyBytes);
   const expected = createHmac("sha256", Buffer.from(secret, "hex"))
     .update(`${purpose}\n${workspaceId}\n${projectId}\n`)
     .update(bytes)

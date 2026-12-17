@@ -83,13 +83,24 @@ describe("route modules", () => {
 });
 
 describe("GET /api/v1/openapi.json", () => {
-  it("returns the OpenAPI document", async () => {
+  it.each([
+    ["http://localhost:3000", "better-auth.session_token"],
+    ["https://workspace.example.invalid", "__Host-better-auth.session_token"],
+  ])("returns the OpenAPI document with the session cookie name for %s", async (origin, name) => {
+    vi.stubEnv("BETTER_AUTH_URL", origin);
+    vi.stubEnv("BETTER_AUTH_SECRET", "x".repeat(32));
+    vi.resetModules();
     const { GET } = await import("@/app/api/v1/openapi.json/route");
     const res = await apiRequest(GET, "/openapi.json");
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.openapi).toBe("3.1.0");
     expect(Object.keys(body.paths)).toContain("/api/v1/workspaces/{id}");
+    expect(body.components.securitySchemes.sessionCookie).toMatchObject({
+      type: "apiKey",
+      in: "cookie",
+      name,
+    });
     expect(res.headers.get("x-request-id")).toBeTruthy();
   });
 });

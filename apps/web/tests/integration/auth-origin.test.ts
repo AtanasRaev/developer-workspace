@@ -2,12 +2,17 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { createAuth } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { getAuthEnv } from "@/lib/env/server";
-import { authRequest, BASE_URL, sessionCookie, verifyCapturedEmail } from "../setup/auth-request";
+import {
+  authRequest,
+  PASSWORD,
+  BASE_URL,
+  sessionCookie,
+  verifyCapturedEmail,
+} from "../setup/auth-request";
 import { resetTestDatabase } from "../setup/reset-db";
 
 const db = getDb();
 const EMAIL = "owner@example.com";
-const PASSWORD = "correct-horse-battery-staple";
 
 async function signUpAndCookie(): Promise<string> {
   const res = await authRequest("/sign-up/email", {
@@ -66,8 +71,27 @@ describe("origin and CSRF checks", () => {
     expect(accepted.status).toBe(200);
     const cookie = accepted.headers
       .getSetCookie()
-      .find((value) => value.startsWith("__Secure-better-auth.session_token="));
-    expect(cookie).toMatch(/(?:^|; )Secure(?:;|$)/);
+      .find((value) => value.startsWith("__Host-better-auth.session_token="))!;
+    expect(cookie).toMatch(/(?:^|; )Secure(?:;|$)/i);
+    expect(cookie).toMatch(/(?:^|; )HttpOnly(?:;|$)/i);
+    expect(cookie).toMatch(/(?:^|; )SameSite=Lax(?:;|$)/i);
+    expect(cookie).toMatch(/(?:^|; )Path=\/(?:;|$)/i);
+    expect(cookie).not.toMatch(/; Domain=/i);
+    const session = await authRequest("/get-session", {
+      auth,
+      method: "GET",
+      cookie: cookie.split(";", 1)[0],
+    });
+    expect(await session.json()).toMatchObject({ user: { email: EMAIL } });
+    const signOut = await authRequest("/sign-out", {
+      auth,
+      cookie: cookie.split(";", 1)[0],
+      origin: publicOrigin,
+    });
+    expect(signOut.status).toBe(200);
+    expect(signOut.headers.getSetCookie()).toEqual(
+      expect.arrayContaining([expect.stringMatching(/^__Host-better-auth\.session_token=;/)]),
+    );
   });
 
   it("rejects sign-in from an untrusted Origin with 403 INVALID_ORIGIN", async () => {

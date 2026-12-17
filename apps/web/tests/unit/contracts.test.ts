@@ -23,6 +23,7 @@ describe("error codes", () => {
       NOT_FOUND: 404,
       METHOD_NOT_ALLOWED: 405,
       CONFLICT: 409,
+      PAYLOAD_TOO_LARGE: 413,
       RATE_LIMITED: 429,
       INTERNAL_ERROR: 500,
       SERVICE_UNAVAILABLE: 503,
@@ -113,7 +114,7 @@ function collectRefs(value: unknown, refs: string[] = []): string[] {
 }
 
 describe("buildOpenApiDocument", () => {
-  const doc = buildOpenApiDocument();
+  const doc = buildOpenApiDocument("better-auth.session_token");
 
   it("documents when the client directory uses pagination", () => {
     const operation = doc.paths["/api/v1/workspaces/{id}/clients"].get;

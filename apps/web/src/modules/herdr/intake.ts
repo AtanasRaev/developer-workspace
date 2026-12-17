@@ -27,18 +27,16 @@ async function limit(key: string, maximum: number) {
 
 async function parseSubmission(request: Request) {
   const contentType = request.headers.get("content-type");
-  const length = request.headers.get("content-length");
   if (
     !contentType ||
     !/^application\/json(?:\s*;\s*charset=(?:utf-8|"utf-8"))?$/i.test(contentType) ||
     request.headers.has("content-encoding") ||
-    new URL(request.url).search ||
-    (length !== null && (!/^\d+$/.test(length) || Number(length) > HERDR_MAX_BODY_BYTES))
+    new URL(request.url).search
   ) {
     throw new ApiError("VALIDATION_ERROR");
   }
+  const bytes = await readBodyBytes(request, HERDR_MAX_BODY_BYTES);
   try {
-    const bytes = await readBodyBytes(request, HERDR_MAX_BODY_BYTES, 2_500);
     const input = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as unknown;
     return HerdrSubmissionInput.parse(input);
   } catch {

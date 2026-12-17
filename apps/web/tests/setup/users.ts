@@ -3,9 +3,9 @@ import type { PrismaClient } from "@/generated/prisma/client";
 import { createAuth } from "@/lib/auth";
 import { getAuthEnv } from "@/lib/env/server";
 import { uuidv7 } from "@/lib/uuidv7";
-import { authRequest, sessionCookie, verifyCapturedEmail } from "./auth-request";
+import { authRequest, PASSWORD, sessionCookie, verifyCapturedEmail } from "./auth-request";
 
-export const PASSWORD = "correct-horse-battery-staple";
+export { PASSWORD };
 
 let ipCounter = 0;
 /** A new client IP for each request, so the auth rate limits do not apply. */

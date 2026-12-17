@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
-import { createHmac, randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { createServer as createTlsServer } from "node:tls";
@@ -18,7 +21,11 @@ import { createHostedConfiguration, createVercelWebhookHandler } from "./vercel.
 
 const endpoint = "https://receiver.example/api/github/webhook";
 const host = "ep-synthetic.us-east-2.aws.neon.tech";
-const credential = "synthetic-password";
+const credential = randomBytes(24).toString("hex");
+const hostedUrl = new URL(
+  `postgresql://devws_webhook_receiver@${host}/devws_dev?sslmode=verify-full`,
+);
+hostedUrl.password = credential;
 const idleTimeoutMs = 5_000;
 const secret = Buffer.alloc(43, "s");
 const repository = { id: 44, owner: { id: 33 } };
@@ -97,6 +104,40 @@ function readQueryMessages(socket: Socket, onSync: () => void, onTerminate?: () 
   });
 }
 
+function loopbackTlsFixture(): Buffer {
+  const dir = mkdtempSync(join(tmpdir(), "devws-webhook-tls-"));
+  const key = join(dir, "key.pem");
+  const cert = join(dir, "cert.pem");
+  try {
+    execFileSync(
+      "openssl",
+      [
+        "req",
+        "-x509",
+        "-newkey",
+        "ec",
+        "-pkeyopt",
+        "ec_paramgen_curve:prime256v1",
+        "-nodes",
+        "-subj",
+        "/CN=localhost",
+        "-addext",
+        "subjectAltName=IP:127.0.0.1",
+        "-days",
+        "1",
+        "-keyout",
+        key,
+        "-out",
+        cert,
+      ],
+      { stdio: "ignore" },
+    );
+    return Buffer.concat([readFileSync(key), readFileSync(cert)]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 async function loopbackDatabase(
   t: TestContext,
   start: (socket: Socket, index: number) => void,
@@ -152,9 +193,9 @@ async function loopbackDatabase(
   });
   const address = server.address();
   assert.ok(address && typeof address !== "string");
-  const config = receiverDatabaseConfig(
-    `postgresql://test:${credential}@127.0.0.1:${address.port}/webhook_test`,
-  );
+  const url = new URL(`postgresql://test@127.0.0.1:${address.port}/webhook_test`);
+  url.password = credential;
+  const config = receiverDatabaseConfig(url.href);
   if (tls) {
     config.ssl = { ca: tls.fixture };
     config.sslnegotiation = tls.negotiation;
@@ -227,9 +268,7 @@ for (const halfOpen of [false, true]) {
     const poolEvents = t.mock.method(pg.Pool.prototype, "emit");
     const query = t.mock.method(pg.Client.prototype, "query");
     // This certificate and key are only for the loopback test server.
-    const tlsFixture = halfOpen
-      ? readFileSync(new URL("../test/fixtures/loopback-tls.pem", import.meta.url))
-      : undefined;
+    const tlsFixture = halfOpen ? loopbackTlsFixture() : undefined;
     let syncs = 0;
     const db = await loopbackDatabase(
       t,
@@ -268,7 +307,7 @@ test(
   async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     const poolEvents = t.mock.method(pg.Pool.prototype, "emit");
-    const fixture = readFileSync(new URL("../test/fixtures/loopback-tls.pem", import.meta.url));
+    const fixture = loopbackTlsFixture();
     const field = Buffer.alloc(18);
     field.writeUInt32BE(25, 6); // PostgreSQL text type.
     field.writeInt16BE(-1, 10);
@@ -424,10 +463,7 @@ function fakeDatabase(
       );
     },
   );
-  const config = hostedReceiverDatabaseConfig(
-    `postgresql://devws_webhook_receiver:${credential}@${host}/devws_dev?sslmode=verify-full`,
-    host,
-  );
+  const config = hostedReceiverDatabaseConfig(hostedUrl.href, host);
   const database = createReceiverDatabase(config, "devws_webhook");
   t.after(() => database.end());
   return {
@@ -645,7 +681,7 @@ test("Vercel bounds streamed bodies even with absent or false length and cancels
 });
 
 test("hosted configuration pins the approved direct endpoint, database, role and verified TLS", async () => {
-  const url = `postgresql://devws_webhook_receiver:${credential}@${host}/devws_dev?sslmode=verify-full`;
+  const url = hostedUrl.href;
   const config = hostedReceiverDatabaseConfig(url, host);
   assert.equal(config.host, host);
   assert.equal(config.database, "devws_dev");
@@ -696,4 +732,24 @@ test("hosted configuration pins the approved direct endpoint, database, role and
   assert.throws(() => receiverDatabaseConfig(url), {
     message: "invalid_receiver_database_configuration",
   });
+});
+
+test("sends HSTS on the Vercel HTTPS URL only", async (t) => {
+  const saved = process.env.VERCEL_ENV;
+  process.env.VERCEL_ENV = "production";
+  t.after(() => {
+    if (saved === undefined) delete process.env.VERCEL_ENV;
+    else process.env.VERCEL_ENV = saved;
+  });
+  const receive = handler(async () => "accepted");
+  const headers = signed(body);
+  headers.set("x-forwarded-proto", "https");
+  for (const [url, hsts] of [
+    [endpoint, "max-age=31536000"],
+    [endpoint.replace("https:", "http:"), null],
+  ] as const) {
+    const response = await receive(new Request(url, { method: "POST", headers, body }));
+    await check(response, 200, "accepted");
+    assert.equal(response.headers.get("strict-transport-security"), hsts);
+  }
 });

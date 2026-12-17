@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -54,7 +55,7 @@ function fakeFetch(api: FakeApi) {
 }
 
 const ENV = {
-  GITHUB_TOKEN: "test-token-not-a-secret",
+  GITHUB_TOKEN: randomBytes(24).toString("base64url"),
   GITHUB_REPOSITORY: "owner/developer-workspace",
   GITHUB_API_URL: "https://api.example.test",
   GITHUB_REF: "refs/heads/main",

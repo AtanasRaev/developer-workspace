@@ -1,4 +1,4 @@
-import { generateKeyPairSync } from "node:crypto";
+import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { vi } from "vitest";
 
 const key = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({
@@ -6,7 +6,7 @@ const key = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.expor
   type: "pkcs8",
 });
 
-export const token = "synthetic-token-never-log-this";
+export const token = randomBytes(24).toString("base64url");
 export const repositoryUrl = "https://github.com/TestOwner/TestRepo";
 
 export function configureGitHubPilot(workspaceId: string, extra = {}) {

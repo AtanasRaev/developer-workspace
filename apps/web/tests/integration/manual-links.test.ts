@@ -301,13 +301,18 @@ describe.each(kinds)("manual $name links", (kind) => {
     const body = { url: kind.url(1), creationKey };
     for (const invalidBody of [
       "{",
-      JSON.stringify(body).padStart(4097),
       { ...body, url: body.url.replace("github.com", "github.com:443") },
       { ...body, url: body.url + "#main" },
       { ...body, workspaceId: parent.id },
     ]) {
       await expectError(await request(kind, parent, "POST", invalidBody), 400, "VALIDATION_ERROR");
     }
+
+    await expectError(
+      await request(kind, parent, "POST", JSON.stringify(body).padStart(4097)),
+      413,
+      "PAYLOAD_TOO_LARGE",
+    );
 
     for (const origin of [undefined, "https://foreign.example.com"]) {
       const headers = { "content-type": "application/json", ...(origin ? { origin } : {}) };

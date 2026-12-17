@@ -9,6 +9,10 @@
  * This module has no server-only imports, so the proxy and the unit tests can use it.
  */
 
+// Policy for responses that do not render an HTML page, and framework redirects.
+export const RESTRICTIVE_CSP =
+  "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
 export interface CspOptions {
   /**
    * Development mode. React needs `'unsafe-eval'` in development only. The development server

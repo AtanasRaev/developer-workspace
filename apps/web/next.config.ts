@@ -3,16 +3,18 @@ import type { NextConfig } from "next";
 import { PHASE_DEVELOPMENT_SERVER, PHASE_PRODUCTION_SERVER } from "next/constants";
 import { validateMailEnv } from "./src/lib/env/mail";
 
-/**
- * Security headers on every response: pages, `/api/*` (JSON, error envelopes, 404 and 405) and
- * static files. The Content Security Policy is not here: `src/proxy.ts` sends it with a new nonce
- * for each page request. See docs/security.md, "Security headers".
- */
-export const SECURITY_HEADERS: ReadonlyArray<{ key: string; value: string }> = [
-  { key: "X-Content-Type-Options", value: "nosniff" },
-  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-  { key: "X-Frame-Options", value: "DENY" },
-];
+import { RESTRICTIVE_CSP } from "./src/lib/security/csp";
+
+export function securityHeaders() {
+  return [
+    { key: "Content-Security-Policy", value: RESTRICTIVE_CSP },
+    { key: "X-Content-Type-Options", value: "nosniff" },
+    { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+    { key: "X-Frame-Options", value: "DENY" },
+    { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+    { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
+  ];
+}
 
 export const nextConfig: NextConfig = {
   ...(process.env.DEVWS_STANDALONE === "1" && {
@@ -22,6 +24,7 @@ export const nextConfig: NextConfig = {
   outputFileTracingIncludes: { "/getting-started": ["../../docs/getting-started.md"] },
   reactStrictMode: true,
   poweredByHeader: false,
+  skipTrailingSlashRedirect: true,
   // The shared contracts package is TypeScript source. Next.js compiles it.
   transpilePackages: ["@devws/contracts"],
   async rewrites() {
@@ -44,7 +47,7 @@ export const nextConfig: NextConfig = {
     };
   },
   async headers() {
-    return [{ source: "/:path*", headers: [...SECURITY_HEADERS] }];
+    return [{ source: "/:path*", headers: securityHeaders() }];
   },
 };
 

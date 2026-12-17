@@ -42,6 +42,8 @@ export interface ApiRouteConfig<P, Q, A extends boolean, B> {
   logRequest?: false;
   /** Read the session without extending it when the browser polls for data. */
   refreshSession?: false;
+  /** Machine endpoint that authenticates a credential the browser cannot send automatically. */
+  originExempt?: true;
   /** Explicit opt-in for project terminal credentials. The normal mode requires a session. */
   authenticateBearer?: (authorization: string) => Promise<TerminalPrincipal>;
   params?: z.ZodType<P>;
@@ -140,7 +142,13 @@ export function apiHandler<P = undefined, Q = undefined, A extends boolean = fal
           ? parseOrThrow(config.params, await (context?.params ?? Promise.resolve({})))
           : (undefined as P);
         const query = readQuery ? readQuery(request) : (undefined as Q);
-        if (config.body && principal?.authMethod !== "token") assertMutationOrigin(request);
+        if (!["GET", "HEAD", "OPTIONS"].includes(request.method)) {
+          if (config.originExempt) {
+            if (request.headers.has("cookie")) throw new ApiError("UNAUTHENTICATED");
+          } else if (principal?.authMethod !== "token") {
+            assertMutationOrigin(request);
+          }
+        }
         const body = config.body
           ? parseOrThrow(config.body, await readMutationBody(request, config.maxBodyBytes))
           : (undefined as B);

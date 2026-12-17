@@ -1,8 +1,10 @@
+import { randomBytes } from "node:crypto";
 import { readFile, rm } from "node:fs/promises";
 import { expect } from "vitest";
 import { captureFile, type MailKind } from "@/modules/identity/mail-capture";
 import { type Auth, getAuth } from "@/lib/auth";
 
+export const PASSWORD = randomBytes(24).toString("base64url");
 export const BASE_URL = "http://localhost:3000";
 export const SESSION_COOKIE = "better-auth.session_token";
 
@@ -76,7 +78,7 @@ export async function verifyCapturedEmail(
     body: {
       token,
       name: options.name ?? "Owner",
-      newPassword: options.password ?? "correct-horse-battery-staple",
+      newPassword: options.password ?? PASSWORD,
     },
   });
   expect(res.status).toBe(200);

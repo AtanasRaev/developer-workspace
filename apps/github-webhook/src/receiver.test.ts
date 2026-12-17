@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash, createHmac, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { request, type OutgoingHttpHeaders } from "node:http";
 import { test, type TestContext } from "node:test";
 import { receiverDatabaseConfig } from "./database.ts";
@@ -42,8 +42,9 @@ async function start(
   t: TestContext,
   ingest: (delivery: MergeDelivery) => Promise<IngestResult>,
   bodyTimeoutMs?: number,
+  trustProxy?: boolean,
 ) {
-  const server = createWebhookServer({ secret, ingest, bodyTimeoutMs });
+  const server = createWebhookServer({ secret, ingest, bodyTimeoutMs, trustProxy });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
   const address = server.address();
@@ -222,7 +223,9 @@ test("exposes only the exact POST route and reports fixed retry and conflict out
 });
 
 test("database config rejects remote or non-test targets and masks bad config input", () => {
-  const host = "postgresql://receiver:synthetic-pass@127.0.0.1:5532";
+  const url = new URL("postgresql://receiver@127.0.0.1:5532");
+  url.password = randomBytes(24).toString("hex");
+  const host = url.href;
   for (const raw of [
     "synthetic-secret",
     `${host}/development`,
@@ -240,4 +243,41 @@ test("database config rejects remote or non-test targets and masks bad config in
   assert.equal(config.port, 5532);
   assert.equal(config.ssl, false);
   assert.ok(config.statement_timeout && config.statement_timeout < config.query_timeout!);
+});
+
+test("returns the web security headers on receiver responses", async (t) => {
+  const url = await start(t, async () => "accepted");
+  const response = await fetch(url);
+  assert.equal(response.status, 405);
+  assert.match(response.headers.get("content-security-policy") ?? "", /frame-ancestors 'none'/);
+  assert.equal(response.headers.get("referrer-policy"), "strict-origin-when-cross-origin");
+  assert.equal(
+    response.headers.get("permissions-policy"),
+    "camera=(), microphone=(), geolocation=()",
+  );
+  assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(response.headers.get("cross-origin-opener-policy"), "same-origin");
+});
+
+test("sends HSTS only when the configured proxy reports HTTPS", async (t) => {
+  const saved = process.env.NODE_ENV;
+  process.env.NODE_ENV = "production";
+  t.after(() => {
+    if (saved === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = saved;
+  });
+  const ingest = async () => "accepted" as const;
+  const direct = await start(t, ingest);
+  const proxied = await start(t, ingest, undefined, true);
+  for (const [url, scheme, hsts] of [
+    [direct, "https", null],
+    [proxied, "http", null],
+    [proxied, "https, http", null],
+    [proxied, "https", "max-age=31536000"],
+  ] as const) {
+    const response = await fetch(url, { headers: { "x-forwarded-proto": scheme } });
+    assert.equal(response.status, 405);
+    assert.equal(response.headers.get("strict-transport-security"), hsts);
+    await response.body?.cancel();
+  }
 });

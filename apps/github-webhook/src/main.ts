@@ -11,7 +11,11 @@ try {
     receiverDatabaseConfig(process.env.GITHUB_WEBHOOK_DATABASE_URL),
     process.env.GITHUB_WEBHOOK_DATABASE_SCHEMA ?? "devws_webhook",
   );
-  const server = createWebhookServer({ secret: Buffer.from(secret), ingest: db.ingest });
+  const server = createWebhookServer({
+    secret: Buffer.from(secret),
+    ingest: db.ingest,
+    trustProxy: process.env.GITHUB_WEBHOOK_TRUSTED_PROXY === "1",
+  });
   server.maxConnections = 32;
   server.once("error", () => {
     process.exitCode = 1;
