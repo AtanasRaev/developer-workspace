@@ -12,6 +12,7 @@ export const exportSelect = {
   UserPreferences: {
     userId: true,
     timezone: true,
+    onboardingHidden: true,
     currency: true,
     createdAt: true,
     updatedAt: true,

@@ -1,0 +1,65 @@
+# Get started
+
+## Register on a hosted instance (Implemented)
+
+1. Open `https://app.example.test/sign-up`. Replace `https://app.example.test` with the origin from your administrator.
+2. Enter your name and email address. Select **Create account**. If the instance uses an allowlist, ask your administrator to add your address.
+3. Open the verification link in your email. Enter your name and a password of 15 to 128 characters. Select **Set password**.
+4. Sign in. The overview shows **Get started** and your Personal workspace.
+
+## Install with Docker Compose (Implemented)
+
+Use Docker with the Compose plugin, OpenSSL, and a local checkout of this repository. Run these commands in the repository root.
+
+```sh
+cp .env.selfhost.example .env
+chmod 600 .env
+```
+
+1. Run `openssl rand -hex 32` three times. Put a different value in each of these variables in `.env`: `POSTGRES_PASSWORD`, `RUNTIME_DATABASE_PASSWORD`, and `BETTER_AUTH_SECRET`.
+2. Set `SIGNUP_ALLOWED_EMAILS` to your registration address.
+3. Set `EMAIL_VERIFICATION_TRANSPORT=resend`, `EMAIL_VERIFICATION_FROM` to a sender on your verified domain, and `RESEND_API_KEY` to your sending key. For local mail capture or a reverse proxy, see [Self-hosting with Docker Compose](https://github.com/AtanasRaev/developer-workspace/blob/main/docs/self-hosting.md).
+4. Start the services.
+
+   ```sh
+   docker compose up --wait
+   ```
+
+5. Open `http://127.0.0.1:3000/sign-up` for the default local configuration. Complete the same registration steps.
+
+## Start work (Implemented)
+
+1. In **Get started**, open your Personal workspace. Enter a project name. Select **Create project**.
+2. Open **Tasks** for the project. Enter a title and select a type. Select **Create task**.
+3. Return to the project. Open **Time**. Select **Start timer**. When you finish, select **Stop timer** to save the time.
+4. Open **Developer Workspace** to return to the overview. **Get started** shows the completed steps. Select **Hide checklist** to hide it. Select **Help / Get started** to show it again.
+
+## Use the CLI on Linux (Implemented, optional)
+
+You need Node.js 24 and pnpm. Run these commands in your Developer Workspace source checkout. Keep this checkout to use the installed command.
+
+```sh
+corepack enable pnpm
+pnpm install --frozen-lockfile
+export DEVWS_CHECKOUT="$PWD"
+workspace() { node "$DEVWS_CHECKOUT/apps/cli/src/workspace.ts" "$@"; }
+```
+
+For saved sign-in, unlock your Linux keyring. Make sure that `/usr/bin/secret-tool` is available. Use a configured HTTPS origin for CLI access. For self-hosted HTTPS, see the [reverse proxy guide](https://github.com/AtanasRaev/developer-workspace/blob/main/docs/self-hosting.md#reverse-proxy-implemented-v08).
+
+1. Open your active Personal project. In **Terminal tokens**, select **Create terminal token**.
+2. In the Git worktree for that project, run the commands below. Replace each placeholder with the matching value. The workspace and project IDs are in the project page URL.
+3. Enter the token at each hidden prompt. Keep it available until setup and sign-in finish.
+
+```sh
+workspace setup --server 'https://app.example.test' --workspace 'WORKSPACE_ID' --project 'PROJECT_ID'
+workspace login --kind timer
+workspace start --saved
+```
+
+The start records CLI use for **Get started**. Stop this timer in the browser.
+
+## Connect a repository or device (Implemented, optional)
+
+- To save a GitHub repository link, open **Repository links** on the project page. Enter the repository URL in **GitHub URL**. Select **Add link**.
+- To enroll a device, open **Herdr devices** in your Personal workspace. Select **Enroll device**. Copy the credential into the hidden prompt during [Herdr connector setup](https://github.com/AtanasRaev/developer-workspace/blob/main/docs/v0.7-herdr.md).

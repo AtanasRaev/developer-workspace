@@ -116,11 +116,12 @@ model AuthEmailToken {
 /// Display and calculation settings of one user.
 /// The migration adds a CHECK constraint: currency is three upper-case letters (ISO 4217).
 model UserPreferences {
-  userId    String   @id @db.Uuid
-  timezone  String   @default("UTC")
-  currency  String   @default("EUR") @db.Char(3)
-  createdAt DateTime @default(now()) @db.Timestamptz(3)
-  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  userId           String   @id @db.Uuid
+  timezone         String   @default("UTC")
+  currency         String   @default("EUR") @db.Char(3)
+  onboardingHidden Boolean  @default(dbgenerated("false"))
+  createdAt        DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime @updatedAt @db.Timestamptz(3)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
@@ -679,11 +680,12 @@ model ProjectTimerRequest {
 
 /// A timer stop that saved positive work. The original start receipt holds the branch snapshot.
 model CompletedTimerSession {
-  id              String   @id @default(uuid(7)) @db.Uuid
-  workspaceId     String   @db.Uuid
-  projectId       String   @db.Uuid
-  startRequestKey String   @db.Uuid
-  stoppedAt       DateTime @db.Timestamptz(3)
+  id                   String   @id @default(uuid(7)) @db.Uuid
+  workspaceId          String   @db.Uuid
+  projectId            String   @db.Uuid
+  startRequestKey      String   @db.Uuid
+  stoppedAt            DateTime @db.Timestamptz(3)
+  webStartedAndStopped Boolean  @default(false) @ignore
 
   project           Project                            @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade, map: "CompletedTimerSession_project_fkey")
   startRequest      ProjectTimerRequest                @relation(fields: [workspaceId, startRequestKey], references: [workspaceId, requestKey], onDelete: NoAction, map: "CompletedTimerSession_start_fkey")

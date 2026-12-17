@@ -67,6 +67,23 @@ export default async function ProjectListPage({ params, searchParams }: ProjectL
           </Link>
         ) : null}
       </nav>
+      {!items.length && !query.data.cursor && (
+        <p className="text-sm text-muted-foreground">
+          {isArchived ? (
+            <>
+              No archived projects. Open{" "}
+              <Link href={path} className="underline">
+                Active projects
+              </Link>{" "}
+              to work on a project.
+            </>
+          ) : workspace.isOwner ? (
+            "No active projects. Create a project to add tasks and track time."
+          ) : (
+            "No active projects. Ask the workspace owner to create a project."
+          )}
+        </p>
+      )}
       {!isArchived && workspace.isOwner ? (
         <CreateProjectForm pagePath={path} workspaceId={workspaceId} />
       ) : null}
@@ -98,11 +115,7 @@ export default async function ProjectListPage({ params, searchParams }: ProjectL
             </li>
           ))}
         </ul>
-      ) : (
-        <p className="text-sm text-muted-foreground">
-          {isArchived ? "No archived projects." : "No active projects."}
-        </p>
-      )}
+      ) : null}
       {query.data.cursor || pagination.nextCursor ? (
         <nav aria-label="Project pages" className="flex flex-wrap gap-2">
           {query.data.cursor ? (

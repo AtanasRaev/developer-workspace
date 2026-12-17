@@ -193,9 +193,13 @@ New accounts need email verification before sign-in. Existing accounts keep acce
 
 Verified users can download their account data. Owners and Admins can download workspace data. Each ZIP file contains a manifest and JSON files. It also contains CSV files for time entries and, in workspace exports, invoices. See [Download your data](data-export.md).
 
+### Onboarding (Implemented in the repository, v0.8 slice 7)
+
+The overview shows **Get started** for verified accounts. It uses Personal workspace records to show project, task, timer, and connection status. The account can hide the checklist and show it again from **Help / Get started**. Empty lists name the next available action. The [getting started guide](getting-started.md) covers hosted registration, Compose setup, and CLI sign-in.
+
 ### Remaining work (Planned, v0.8)
 
-The owner must decide when to enable public registration. Security hardening, onboarding, accessibility and performance remain open.
+The owner must decide when to enable public registration. Security hardening, accessibility outside the onboarding flow, and performance remain open.
 
 Completion criterion: a developer who does not know the project can install or register, connect a project and start work without help.
 

@@ -12,6 +12,7 @@ import { POST as savePullRequestLink } from "@/app/api/v1/workspaces/[id]/projec
 import { DELETE as removePullRequestLink } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/tasks/[taskId]/pull-request-links/[linkId]/route";
 import { POST as issueTerminalToken } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/terminal-tokens/route";
 import { getDb } from "@/lib/db";
+import { readOnboardingSteps } from "@/modules/onboarding";
 import { apiRequest } from "../setup/api-request";
 import { BASE_URL } from "../setup/auth-request";
 import {
@@ -202,6 +203,47 @@ function mockPullRequests(
   vi.stubGlobal("fetch", fetch);
   return fetch;
 }
+
+it("counts a GitHub App connection only while its binding matches, and counts manual links", async () => {
+  const target = await owner();
+  const principal = {
+    authMethod: "session",
+    userId: target.userId,
+    sessionId: randomUUID(),
+  } as const;
+  const step = async () =>
+    (await readOnboardingSteps(principal, target.id)).find(({ id }) => id === "github");
+  configureGitHubPilot(target.id);
+  const fetch = mockGitHub();
+  await connect(target);
+  fetch.mockClear();
+  expect(await step()).toMatchObject({ done: true });
+
+  configureGitHubPilot(target.id, { installationId: 55 });
+  expect(await data(await get(target))).toMatchObject({ status: "binding_changed" });
+  expect(await step()).toMatchObject({ done: false });
+
+  const manualProject = await createProject(target.id);
+  const link = await db.projectRepositoryLink.create({
+    data: {
+      workspaceId: target.id,
+      projectId: manualProject.id,
+      creationKey: randomUUID(),
+      creationFingerprint: "a".repeat(64),
+      url: "https://github.com/example/project",
+    },
+  });
+  expect(await step()).toMatchObject({
+    done: true,
+    href: `/app/workspaces/${target.id}/projects/${manualProject.id}#repository-links`,
+  });
+  await db.projectRepositoryLink.update({
+    where: { id: link.id },
+    data: { removedAt: new Date(), url: null },
+  });
+  expect(await step()).toMatchObject({ done: false });
+  expect(fetch).not.toHaveBeenCalled();
+});
 
 it("rejects unauthorized or stale pull-request listings before GitHub", async () => {
   const target = await owner();

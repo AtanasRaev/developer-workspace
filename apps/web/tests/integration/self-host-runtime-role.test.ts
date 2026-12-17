@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Client } from "pg";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { PATCH as setOnboardingPreference } from "@/app/api/v1/account/onboarding/route";
 import { GET as personalExport } from "@/app/api/v1/account/export.zip/route";
 import { GET as workspaceExport } from "@/app/api/v1/workspaces/[id]/export.zip/route";
 import { POST as createClient } from "@/app/api/v1/workspaces/[id]/clients/route";
@@ -15,6 +16,7 @@ import { POST as createProject } from "@/app/api/v1/workspaces/[id]/projects/rou
 import { PATCH as updateTimer } from "@/app/api/v1/workspaces/[id]/timer/route";
 import { PrismaClient } from "@/generated/prisma/client";
 import { getDb, poolConfig } from "@/lib/db";
+import { readOnboardingSteps } from "@/modules/onboarding";
 import { assertConnectedToTestDatabase, databaseIdentity } from "../../prisma/db-target-guard";
 import { identifier } from "../../scripts/app-db-role";
 import { grantProductionRoles } from "../../scripts/grant-production-roles";
@@ -202,6 +204,12 @@ it("uses the restricted login for registration, project work, time tracking and 
     {},
     "PATCH",
   );
+  await fixtureDb.$executeRaw`
+    UPDATE "ProjectTimer"
+    SET "runningSince" = "runningSince" - interval '1 second',
+        "lastTransitionAt" = "lastTransitionAt" - interval '1 second'
+    WHERE "workspaceId" = ${id}::uuid
+  `;
   await write(
     updateTimer,
     "/timer",
@@ -214,6 +222,18 @@ it("uses the restricted login for registration, project work, time tracking and 
     {},
     "PATCH",
   );
+
+  const steps = await readOnboardingSteps(
+    { authMethod: "session", userId, sessionId: randomUUID() },
+    id,
+  );
+  expect(steps.find((step) => step.id === "timer")).toMatchObject({ done: true });
+  expect(
+    await db.$queryRaw`
+    SELECT has_column_privilege('public."CompletedTimerSession"', 'webStartedAndStopped', 'UPDATE') AS update,
+           has_function_privilege('public.mark_completed_web_timer_session()', 'EXECUTE') AS execute
+  `,
+  ).toEqual([{ update: false, execute: false }]);
 
   // Give the historical entry a rate in effect on its start date.
   await fixtureDb.projectRate.create({
@@ -395,6 +415,46 @@ it("denies schema changes and access to tables outside the app grants", async ()
   } finally {
     await client.end();
   }
+});
+
+it("saves only the signed-in user's checklist preference under runtime grants", async () => {
+  const db = runtimeDb!;
+  const first = await createSignedInUser(db, "onboarding-first@example.test");
+  const second = await createSignedInUser(db, "onboarding-second@example.test");
+  const path = "/account/onboarding";
+  const request = (body: object, cookie?: string, origin = BASE_URL) =>
+    apiRequest(setOnboardingPreference, path, {
+      method: "PATCH",
+      headers: { origin, "content-type": "application/json" },
+      body: JSON.stringify(body),
+      cookie,
+    });
+  const preferences = (userId: string) =>
+    db.userPreferences.findUniqueOrThrow({ where: { userId } });
+
+  expect(await preferences(first.userId)).toMatchObject({ onboardingHidden: false });
+  expect((await request({ hidden: true })).status).toBe(401);
+  expect((await request({ hidden: true }, first.cookie, "https://other.example.test")).status).toBe(
+    403,
+  );
+  expect((await request({ hidden: true, userId: second.userId }, first.cookie)).status).toBe(400);
+  const hidden = await request({ hidden: true }, first.cookie);
+  expect(hidden.status).toBe(200);
+  expect(await hidden.json()).toMatchObject({ data: { hidden: true } });
+  expect(await preferences(first.userId)).toMatchObject({
+    onboardingHidden: true,
+    timezone: "UTC",
+    currency: "EUR",
+  });
+  expect(await preferences(second.userId)).toMatchObject({ onboardingHidden: false });
+
+  const shown = await request({ hidden: false }, first.cookie);
+  expect(await shown.json()).toMatchObject({ data: { hidden: false } });
+  expect(await preferences(first.userId)).toMatchObject({ onboardingHidden: false });
+  await expect(
+    db.$executeRaw`UPDATE "UserPreferences" SET currency = 'USD' WHERE false`,
+  ).rejects.toThrow();
+  await expect(db.$executeRaw`DELETE FROM "UserPreferences" WHERE false`).rejects.toThrow();
 });
 
 it("enforces the production grants for existing runtime and backup roles", async () => {

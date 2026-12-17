@@ -182,6 +182,7 @@ describe("buildOpenApiDocument", () => {
       "/api/v1/workspaces/{id}/clients": ["get", "post"],
       "/api/v1/workspaces/{id}/clients/{clientId}": ["patch"],
       "/api/v1/account/email-verification": ["post"],
+      "/api/v1/account/onboarding": ["patch"],
       "/api/v1/team-invitations": ["get", "post"],
       "/api/v1/account/export.zip": ["get"],
       "/api/v1/workspaces/{id}/export.zip": ["get"],
@@ -250,6 +251,7 @@ describe("buildOpenApiDocument", () => {
       "/api/v1/workspaces/{id}/clients",
       "/api/v1/workspaces/{id}/clients/{clientId}",
       "/api/v1/account/email-verification",
+      "/api/v1/account/onboarding",
       "/api/v1/team-invitations",
       "/api/v1/account/export.zip",
       "/api/v1/workspaces/{id}/export.zip",
@@ -484,6 +486,17 @@ describe("buildOpenApiDocument", () => {
     expect(doc.components.schemas.UpdateTaskInput).toMatchObject({ minProperties: 2 });
   });
 
+  it("requires a strict onboarding write body", () => {
+    const { patch } = doc.paths["/api/v1/account/onboarding"];
+    const [ref] = collectRefs(patch.requestBody);
+    const name = ref!.split("/").at(-1)!;
+    expect(doc.components.schemas[name]).toMatchObject({
+      additionalProperties: false,
+      properties: { hidden: { type: "boolean" } },
+      required: ["hidden"],
+    });
+  });
+
   it("does not forbid unknown keys in response schemas", () => {
     const names = new Set(
       operations().flatMap(([, operation]) =>
@@ -491,9 +504,10 @@ describe("buildOpenApiDocument", () => {
       ),
     );
     for (const name of names) {
-      expect(JSON.stringify(doc.components.schemas[name])).not.toContain(
-        '"additionalProperties":false',
-      );
+      const schema = doc.components.schemas[name];
+      expect(schema, name).toBeDefined();
+      expect(JSON.stringify(schema), name).not.toContain('"additionalProperties":false');
+      for (const ref of collectRefs(schema)) names.add(ref.split("/").at(-1)!);
     }
   });
 

@@ -31,6 +31,11 @@ export default async function InvoicesPage({
         Back to project
       </Link>
       <h1 className="text-2xl font-semibold">Invoices</h1>
+      {!items.length && !query.data.after && (
+        <p className="text-sm text-muted-foreground">
+          No invoices. Prepare an invoice to select billable time entries.
+        </p>
+      )}
       <Link href={`${listPath}/new`} className={buttonVariants({ className: "w-fit" })}>
         Prepare invoice
       </Link>
@@ -52,9 +57,7 @@ export default async function InvoicesPage({
             </li>
           ))}
         </ul>
-      ) : (
-        <p>No saved invoices on this page.</p>
-      )}
+      ) : null}
       <nav aria-label="Invoice pages" className="flex flex-wrap gap-4 text-sm">
         {query.data.after ? (
           <Link className="underline" href={listPath}>

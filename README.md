@@ -46,6 +46,8 @@ Details: "Review before merge" in [docs/deployment.md](docs/deployment.md).
 
 ## Self-hosting (Implemented, v0.8)
 
+Read the [getting started guide](docs/getting-started.md) to register, create a project, and record your first work session.
+
 Use Docker Compose to run the web app and PostgreSQL on your computer or server. Follow the [self-hosting guide](docs/self-hosting.md) to start the services and register the first user.
 
 ## Local development

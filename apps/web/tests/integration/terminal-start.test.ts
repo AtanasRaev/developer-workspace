@@ -8,6 +8,7 @@ import {
 } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/terminal-tokens/route";
 import { GET as getTimer, PATCH as patchTimer } from "@/app/api/v1/workspaces/[id]/timer/route";
 import { getDb } from "@/lib/db";
+import { readOnboardingSteps } from "@/modules/onboarding";
 import { apiRequest } from "../setup/api-request";
 import { BASE_URL } from "../setup/auth-request";
 import { captureLogs } from "../setup/logs";
@@ -111,6 +112,49 @@ function bearer(token: string) {
 function start(owner: Fixture, revision = 0) {
   return { action: "start", revision, requestKey: randomUUID(), projectId: owner.projectId };
 }
+
+it("marks a CLI start in the checklist and keeps a browser stop of that timer separate", async () => {
+  const owner = await fixture();
+  const principal = {
+    authMethod: "session",
+    userId: owner.userId,
+    sessionId: randomUUID(),
+  } as const;
+  const steps = async () => {
+    const checklist = await readOnboardingSteps(principal, owner.workspaceId);
+    return {
+      cli: checklist.find((step) => step.id === "cli"),
+      timer: checklist.find((step) => step.id === "timer"),
+    };
+  };
+
+  const { token } = await newToken(owner);
+  expect((await readTimer(owner, token)).status).toBe(200);
+  expect(await steps()).toMatchObject({
+    cli: { label: "Start a timer with the CLI", done: false },
+  });
+
+  const request = { ...start(owner), gitContext: { state: "detached" } };
+  expect((await transition(owner, request, bearer(token))).status).toBe(200);
+  expect(await steps()).toMatchObject({ cli: { done: true }, timer: { done: false } });
+
+  await db.$executeRaw`
+    UPDATE "ProjectTimer"
+    SET "runningSince" = "runningSince" - interval '1 second',
+        "lastTransitionAt" = "lastTransitionAt" - interval '1 second'
+    WHERE "workspaceId" = ${owner.workspaceId}::uuid
+  `;
+  const stop = await transition(
+    owner,
+    { action: "stop", revision: 1, requestKey: randomUUID() },
+    { cookie: owner.cookie },
+  );
+  expect(stop.status).toBe(200);
+  expect(await db.completedTimerSession.count({ where: { workspaceId: owner.workspaceId } })).toBe(
+    1,
+  );
+  expect(await steps()).toMatchObject({ cli: { done: true }, timer: { done: false } });
+});
 
 describe("project terminal tokens", () => {
   it("issues only to an owner for an active project, discloses once, and requires Origin to revoke", async () => {

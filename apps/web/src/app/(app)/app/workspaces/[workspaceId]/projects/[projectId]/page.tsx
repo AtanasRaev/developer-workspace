@@ -145,13 +145,15 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
       ) : null}
       {repositoryLinks && githubRepository && terminalTokens ? (
         <>
-          <ManualLinksSection
-            kind="repository"
-            links={repositoryLinks}
-            archived={project.archivedAt !== null}
-            pagePath={pagePath}
-            apiPath={`/api/v1/workspaces/${workspaceId}/projects/${projectId}/repository-links`}
-          />
+          <div id="repository-links" tabIndex={-1}>
+            <ManualLinksSection
+              kind="repository"
+              links={repositoryLinks}
+              archived={project.archivedAt !== null}
+              pagePath={pagePath}
+              apiPath={`/api/v1/workspaces/${workspaceId}/projects/${projectId}/repository-links`}
+            />
+          </div>
           <GitHubRepository
             key={`github-repository/${project.id}`}
             apiPath={`/api/v1/workspaces/${workspaceId}/projects/${projectId}/github-repository`}

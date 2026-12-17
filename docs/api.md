@@ -312,6 +312,10 @@ Use `GET /api/v1/workspaces/{id}/time-summary`. Only the actual workspace owner 
 - Use a project cursor for the same workspace, time zone, and week. Use an entry cursor for the same workspace, time zone, and date. A cursor that is outside its scope or refers to an entry that no longer contributes gives `400 VALIDATION_ERROR`. Reload the first page when that occurs.
 - Read `week.earnings` and `selectedDay.earnings` for complete workspace totals. Each project row has `weekEarnings` and `dayEarnings`. Each total gives `billableSeconds`, `noRateSeconds`, and `amounts`. A monetary amount is a decimal string in its specified currency. Each entry row gives the billing choice and whether the entry contains billable time without a rate. (Implemented, v0.1 sixth slice)
 
+## Onboarding preference (Implemented, v0.8)
+
+Send `PATCH /api/v1/account/onboarding` from the app origin with a verified browser session. Send `{"hidden":true}` to hide the checklist or `{"hidden":false}` to show it. The response gives the saved value in `data.hidden`.
+
 ## Data export (Implemented, v0.8)
 
 - Use `GET /api/v1/account/export.zip` for the signed-in account. Use `GET /api/v1/workspaces/{id}/export.zip` for a workspace. Both require a browser session with a verified email address.
