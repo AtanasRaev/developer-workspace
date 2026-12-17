@@ -540,7 +540,7 @@ export function createAuth(env: AuthEnv, db: PrismaClient) {
     const url = new URL(request.url);
     const path = url.pathname.slice(AUTH_BASE_PATH.length);
     const mailRequest = MAIL_REQUEST_LIMITS.has(path);
-    const started = performance.now();
+    const deadline = performance.now() + MAIL_RESPONSE_FLOOR_MS;
     const state: AuthRequestState = { scheduleMail };
     let response: Response;
     try {
@@ -556,7 +556,11 @@ export function createAuth(env: AuthEnv, db: PrismaClient) {
       }
       response = await requestState.run(state, () => handler(trusted));
       if ((mailRequest || path === "/sign-up/email") && response.ok) {
-        await delay(Math.max(0, MAIL_RESPONSE_FLOOR_MS - (performance.now() - started)));
+        let remaining = deadline - performance.now();
+        while (remaining > 0) {
+          await delay(Math.ceil(remaining));
+          remaining = deadline - performance.now();
+        }
       }
     } catch (error) {
       // Unexpected errors (for example database errors). Only the class name and the code.

@@ -30,7 +30,7 @@ Confirmation locks the account before it checks the exact address and consumes t
 - Activation links expire after 24 hours. Reset links expire after 30 minutes. The database stores the token digest, account ID, and address version. A new link replaces the prior link of the same type. One transaction consumes a valid token and sets the password. Activation also verifies the address in this transaction.
 - An address change increases the address version, clears verification, invalidates the tokens, removes all sessions, and revokes terminal tokens and Herdr devices. A password reset also removes all sessions and revokes terminal tokens and Herdr devices for that account.
 - The email links store tokens in URL fragments. Browsers omit fragments from HTTP requests. The browser sends the token in a POST body. Treat links and captured mail as credentials.
-- Registration, resend and reset requests use a fixed success body. The application schedules mail after the response. Resend and reset requests have a 500 ms minimum response time.
+- Registration, resend and reset requests use a fixed success body. The application schedules mail after the response. Successful registration, resend and reset requests take at least 500 ms.
 - The Resend transport uses a configured sender, a fixed endpoint and a three-second timeout. Delivery errors omit the address, link, code, sender, and API key. Startup requires Resend unless the app uses explicit capture with a loopback origin and zero trusted proxy hops outside Vercel.
 
 ## Enabled endpoints (Implemented, v0.0.3 and v0.8)

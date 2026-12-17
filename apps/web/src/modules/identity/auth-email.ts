@@ -37,16 +37,18 @@ export function authEmailPlugin(
   allowActivationMail: (email: string) => Promise<boolean>,
 ) {
   async function issue(email: string, kind: Kind, register = false) {
-    if (kind === "verify" && !(await allowActivationMail(email))) return;
-    const token = randomBytes(32).toString("base64url");
+    const mailAllowed = kind !== "verify" || (await allowActivationMail(email));
+    if (!mailAllowed && !register) return;
     const recipient = await db.$transaction(async (tx) => {
       let users = await findAddressAccounts(tx, email, true);
       if (users.length === 0 && register) {
         await tx.user.createMany({ data: { email, name: "" }, skipDuplicates: true });
         users = await findAddressAccounts(tx, email, true);
       }
+      if (!mailAllowed) return;
       const user = users[0];
       if (users.length !== 1 || user?.emailVerified !== (kind === "reset")) return;
+      const token = randomBytes(32).toString("base64url");
       const data = {
         digest: digest(token),
         addressVersion: user.addressVersion,
@@ -57,9 +59,9 @@ export function authEmailPlugin(
         create: { userId: user.id, kind, ...data },
         update: data,
       });
-      return user.email;
+      return { email: user.email, token };
     });
-    if (recipient) await deliver(kind, recipient, token);
+    if (recipient) await deliver(kind, recipient.email, recipient.token);
   }
 
   async function consume(

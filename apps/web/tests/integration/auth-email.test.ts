@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import * as passwordCrypto from "better-auth/crypto";
 import { afterAll, beforeEach, expect, it, vi } from "vitest";
 import { POST as intake } from "@/app/api/v1/herdr/intake/route";
@@ -30,6 +31,11 @@ import { cookieHeaders, createSignedInUser, PASSWORD, type TestUser } from "../s
 vi.mock("better-auth/crypto", async (importOriginal) => {
   const crypto = await importOriginal<typeof passwordCrypto>();
   return { ...crypto, verifyPassword: vi.fn(crypto.verifyPassword) };
+});
+
+vi.mock("node:timers/promises", async (importOriginal) => {
+  const timers = await importOriginal<typeof import("node:timers/promises")>();
+  return { ...timers, setTimeout: vi.fn(timers.setTimeout) };
 });
 
 const db = getDb();
@@ -150,13 +156,15 @@ it.each(["new", "pending", "verified"])(
     }
 
     const queued: (() => Promise<void>)[] = [];
+    // Let the first timer return early to check that the handler waits again.
+    vi.mocked(delay).mockResolvedValueOnce(undefined);
     const started = performance.now();
     const response = await authRequest("/sign-up/email", {
       body: { email, name: "Owner" },
       scheduleMail: (task) => queued.push(task),
-    });
+    }).finally(() => vi.mocked(delay).mockReset());
 
-    expect(performance.now() - started).toBeGreaterThanOrEqual(490);
+    expect(performance.now() - started).toBeGreaterThanOrEqual(500);
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ status: true });
     await expect(readCapturedMail("verify", email)).rejects.toMatchObject({ code: "ENOENT" });
@@ -202,17 +210,29 @@ it.each(["new", "pending", "verified", "private pending"])(
     const pending = state === "pending" || state === "private pending";
     const token = pending ? await tokenFor("verify") : null;
     if (token) await deleteCapturedMail("verify", email);
-    const stored = await db.authEmailToken.findMany({ select: { digest: true } });
+    const stored = await db.authEmailToken.findMany();
     expect(stored).toHaveLength(pending ? 1 : 0);
 
     for (const ip of [4, 5, 6]) {
       expect(await request(signupPath, email.toUpperCase(), ip)).toEqual(first);
     }
     expect(await request(resendPath, email, 7)).toEqual(first);
-    expect(await db.authEmailToken.findMany({ select: { digest: true } })).toEqual(stored);
+    expect(await db.authEmailToken.findMany()).toEqual(stored);
     await expect(readCapturedMail("verify", email)).rejects.toMatchObject({ code: "ENOENT" });
     if (token) expect((await verify(token)).status).toBe(200);
-    expect(await db.user.count()).toBe(state === "new" ? 0 : 1);
+    if (state === "new") {
+      const { id, emailVerified } = await db.user.findUniqueOrThrow({ where: { email } });
+      expect(emailVerified).toBe(false);
+      await db.rateLimit.updateMany({
+        where: { key: { startsWith: "private-credential|activation|" } },
+        data: { lastRequest: { decrement: 61_000 } },
+      });
+      expect(await request(resendPath, email, 8)).toEqual(first);
+      const resentToken = await tokenFor("verify");
+      expect((await verify(resentToken)).status).toBe(200);
+      expect(await db.user.findUnique({ where: { id } })).toMatchObject({ emailVerified: true });
+    }
+    expect(await db.user.count()).toBe(1);
   },
 );
 

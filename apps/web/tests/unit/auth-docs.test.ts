@@ -9,6 +9,11 @@ it("omits duplicate registration codes from the form documentation", () => {
   expect(docs).not.toContain("`USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL`");
 });
 
+it("includes successful registration in the minimum response time", () => {
+  const docs = readFileSync(new URL("docs/security.md", repo), "utf8");
+  expect(docs).toMatch(/Successful registration, resend and reset requests[^.]*500 ms/);
+});
+
 it("documents registration, activation and sign-in in order", () => {
   const section = readFileSync(new URL("README.md", repo), "utf8")
     .split("### Sign up locally")[1]!
