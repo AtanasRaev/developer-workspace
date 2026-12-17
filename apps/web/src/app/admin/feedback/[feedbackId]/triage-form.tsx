@@ -19,6 +19,7 @@ export function TriageForm({ item }: { item: TriageValues & { id: string } }) {
   const [adminNote, setAdminNote] = useState(item.adminNote ?? "");
   const [pending, setPending] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; message: string }>();
+  const noteTooLong = Array.from(adminNote).length > MAX_FEEDBACK_NOTE_LENGTH;
 
   useEffect(() => {
     if (result) notice.current?.focus();
@@ -26,7 +27,7 @@ export function TriageForm({ item }: { item: TriageValues & { id: string } }) {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending) return;
+    if (pending || noteTooLong) return;
     const nextStatus = status === saved.status ? undefined : status;
     const note = adminNote === "" ? null : adminNote;
     const nextNote = note === saved.adminNote ? undefined : note;
@@ -87,22 +88,29 @@ export function TriageForm({ item }: { item: TriageValues & { id: string } }) {
         ))}
       </select>
       <Label htmlFor="admin-note">Admin note</Label>
-      <textarea
-        id="admin-note"
-        name="adminNote"
-        value={adminNote}
-        onChange={(event) => setAdminNote(event.target.value)}
-        readOnly={pending}
-        maxLength={MAX_FEEDBACK_NOTE_LENGTH}
-        rows={4}
-        className="w-full rounded-md border border-input bg-background p-2"
-      />
+      <div className="w-full">
+        <textarea
+          id="admin-note"
+          name="adminNote"
+          value={adminNote}
+          onChange={(event) => setAdminNote(event.target.value)}
+          readOnly={pending}
+          rows={4}
+          aria-invalid={noteTooLong || undefined}
+          aria-describedby={noteTooLong ? "admin-note-length-error" : undefined}
+          className="w-full rounded-md border border-input bg-background p-2"
+        />
+        <p id="admin-note-length-error" aria-live="assertive" className="text-sm text-destructive">
+          {noteTooLong &&
+            `Use no more than ${MAX_FEEDBACK_NOTE_LENGTH} characters in the admin note.`}
+        </p>
+      </div>
       {result && (
         <p ref={notice} tabIndex={-1} role={result.ok ? "status" : "alert"}>
           {result.message}
         </p>
       )}
-      <Button type="submit" disabled={pending}>
+      <Button type="submit" disabled={pending || noteTooLong}>
         {pending ? "Saving…" : "Save feedback"}
       </Button>
     </form>

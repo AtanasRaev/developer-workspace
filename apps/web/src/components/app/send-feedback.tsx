@@ -15,20 +15,19 @@ const selectStyle = "min-h-9 rounded-md border border-input bg-background px-2";
 const myFeedbackPath = "/app/settings/feedback";
 const requestTimeoutMs = 15_000;
 const unknownResult = Symbol();
+const myFeedbackNewTab = (
+  <a
+    className="underline underline-offset-4"
+    href={myFeedbackPath}
+    target="_blank"
+    rel="noopener"
+    aria-label="My feedback (opens in a new tab)"
+  >
+    My feedback
+  </a>
+);
 const unknownResultWarning = (
-  <>
-    Check{" "}
-    <a
-      className="underline underline-offset-4"
-      href={myFeedbackPath}
-      target="_blank"
-      rel="noopener"
-      aria-label="My feedback (opens in a new tab)"
-    >
-      My feedback
-    </a>{" "}
-    before you send again. The server may have saved your message.
-  </>
+  <>Check {myFeedbackNewTab} before you send again. The server may have saved your message.</>
 );
 
 export function SendFeedback() {
@@ -39,6 +38,8 @@ export function SendFeedback() {
   const submissionId = useRef<string>(null);
   const [pending, setPending] = useState(false);
   const [sent, setSent] = useState(false);
+  const [editedReplay, setEditedReplay] = useState(false);
+  const [messageTooLong, setMessageTooLong] = useState(false);
   const [error, setError] = useState<string | typeof unknownResult>("");
   const [closedWithUnknownResult, setClosedWithUnknownResult] = useState(false);
 
@@ -51,8 +52,8 @@ export function SendFeedback() {
   }, []);
 
   useEffect(() => {
-    if (error || sent) notice.current?.focus();
-  }, [error, sent]);
+    if (error || sent || editedReplay) notice.current?.focus();
+  }, [error, sent, editedReplay]);
 
   function refreshFirstPage() {
     const { pathname, search } = window.location;
@@ -78,6 +79,11 @@ export function SendFeedback() {
     if (activeRequest.current) return;
     const form = event.currentTarget;
     const data = new FormData(form);
+    const category = data.get("category");
+    const message = data.get("message");
+    if (typeof message !== "string" || Array.from(message).length > MAX_FEEDBACK_MESSAGE_LENGTH) {
+      return;
+    }
     const pagePath = data.has("includePath") ? window.location.pathname : undefined;
     if (pagePath && pagePath.length > MAX_FEEDBACK_PATH_LENGTH) {
       setError("The page path is too long. Clear Include current page path and try again.");
@@ -96,18 +102,29 @@ export function SendFeedback() {
         referrerPolicy: "origin",
         signal: controller.signal,
         body: JSON.stringify({
-          category: data.get("category"),
-          message: data.get("message"),
+          category,
+          message,
           pagePath,
           submissionId: submissionId.current,
         }),
       });
-      await response.text();
+      const replay: { data: { message: string; category: string } } | undefined =
+        response.status === 200 ? await response.json() : undefined;
+      if (!replay) await response.text();
       if (activeRequest.current !== controller) return;
       if (response.ok) {
-        form.reset();
-        submissionId.current = null;
-        setSent(true);
+        if (
+          replay &&
+          (replay.data.message !== message.trim() || replay.data.category !== category)
+        ) {
+          submissionId.current = crypto.randomUUID();
+          setEditedReplay(true);
+        } else {
+          form.reset();
+          submissionId.current = null;
+          setEditedReplay(false);
+          setSent(true);
+        }
         refreshFirstPage();
       } else if (response.status === 429) {
         setError("You sent too much feedback. Try again in the next minute.");
@@ -197,19 +214,38 @@ export function SendFeedback() {
                 id="feedback-message"
                 name="message"
                 onChange={(event) => {
-                  if (event.currentTarget.value === "") submissionId.current = null;
+                  const value = event.currentTarget.value;
+                  setMessageTooLong(Array.from(value).length > MAX_FEEDBACK_MESSAGE_LENGTH);
+                  if (value === "") {
+                    submissionId.current = null;
+                    setEditedReplay(false);
+                  }
                 }}
                 required
                 readOnly={pending}
-                maxLength={MAX_FEEDBACK_MESSAGE_LENGTH}
                 rows={5}
-                aria-describedby="feedback-message-hint"
+                aria-invalid={messageTooLong || undefined}
+                aria-describedby={
+                  messageTooLong
+                    ? "feedback-message-hint feedback-message-length-error"
+                    : "feedback-message-hint"
+                }
                 className="w-full rounded-md border border-input bg-background p-2"
               />
-              <p id="feedback-message-hint" className="text-sm text-muted-foreground">
-                Use up to {MAX_FEEDBACK_MESSAGE_LENGTH} characters. Keep passwords and other private
-                data out of your message.
-              </p>
+              <div>
+                <p id="feedback-message-hint" className="text-sm text-muted-foreground">
+                  Use up to {MAX_FEEDBACK_MESSAGE_LENGTH} characters. Keep passwords and other
+                  private data out of your message.
+                </p>
+                <p
+                  id="feedback-message-length-error"
+                  aria-live="assertive"
+                  className="text-sm text-destructive"
+                >
+                  {messageTooLong &&
+                    `Use no more than ${MAX_FEEDBACK_MESSAGE_LENGTH} characters in the message.`}
+                </p>
+              </div>
             </div>
             <label className="flex items-start gap-2 text-sm">
               <input
@@ -221,14 +257,22 @@ export function SendFeedback() {
               />
               Include current page path
             </label>
+            {editedReplay && (
+              <div>
+                <p ref={error ? undefined : notice} tabIndex={-1} role="status">
+                  The earlier version was already saved. This retry did not send your edits.
+                </p>
+                {myFeedbackNewTab}
+              </div>
+            )}
             {error && (
               <p ref={notice} tabIndex={-1} role="alert" className="text-destructive">
                 {error === unknownResult ? unknownResultWarning : error}
               </p>
             )}
             <div className="flex flex-wrap gap-2">
-              <Button type="submit" disabled={pending}>
-                {pending ? "Sending…" : "Send"}
+              <Button type="submit" disabled={pending || messageTooLong}>
+                {pending ? "Sending…" : editedReplay ? "Send edits as new feedback" : "Send"}
               </Button>
               <Button type="button" variant="outline" onClick={close}>
                 Cancel

@@ -37,8 +37,9 @@ export const CreateFeedbackInput = z.strictObject({
     .string()
     .trim()
     .min(1)
-    .max(MAX_FEEDBACK_MESSAGE_LENGTH)
-    .refine((value) => !value.includes("\u0000")),
+    .refine((value) => Array.from(value).length <= MAX_FEEDBACK_MESSAGE_LENGTH)
+    .refine((value) => !value.includes("\u0000"))
+    .meta({ maxLength: MAX_FEEDBACK_MESSAGE_LENGTH }),
   pagePath: PagePath.optional(),
 });
 export type CreateFeedbackInput = z.infer<typeof CreateFeedbackInput>;

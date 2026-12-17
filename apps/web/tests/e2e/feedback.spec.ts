@@ -82,76 +82,220 @@ test("Escape, Cancel and the client timeout abort a pending feedback request", a
   }
 });
 
-test("dismissing a saved submission refreshes My feedback and a retry keeps one record", async ({
+for (const { change, user } of [
+  { change: "unchanged", user: E2E_USERS.feedbackRetry },
+  { change: "message edited", user: E2E_USERS.feedbackTextEdit },
+  { change: "category edited", user: E2E_USERS.feedbackCategoryEdit },
+]) {
+  test(`a saved feedback retry keeps one record (${change})`, async ({ page }) => {
+    await signUp(page, user);
+    const myFeedback = "/app/settings/feedback";
+    await page.goto(myFeedback);
+    await expect(page.getByText("You have no feedback on this page.")).toBeVisible();
+    const dialog = page.getByRole("dialog", { name: "Send feedback" });
+    const open = page.getByRole("button", { name: "Send feedback" });
+    const draft = "Saved before the browser received a response";
+    const rawDraft = `  ${draft}  `;
+    const message = dialog.getByLabel("Message");
+    const category = dialog.getByLabel("Category");
+    let markSaved!: (result: { status: number; submissionId: string }) => void;
+    const serverSaved = new Promise<{ status: number; submissionId: string }>((resolve) => {
+      markSaved = resolve;
+    });
+    let release!: () => void;
+    const holdResponse = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(
+      "**/api/v1/feedback",
+      async (route) => {
+        const response = await route.fetch();
+        markSaved({
+          status: response.status(),
+          submissionId: route.request().postDataJSON().submissionId,
+        });
+        await holdResponse;
+        await route.abort();
+      },
+      { times: 1 },
+    );
+    try {
+      await open.click();
+      await message.fill(rawDraft);
+      await category.selectOption("OTHER");
+      await dialog.getByRole("button", { name: "Send", exact: true }).click();
+      const saved = await serverSaved;
+      expect(saved.status).toBe(201);
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
+      await expect(open).toBeFocused();
+      await expect(page.getByRole("listitem").filter({ hasText: draft })).toHaveCount(1);
+
+      const warning = page.getByRole("alert").filter({ hasText: "The server may have saved" });
+      const freshTab = page.waitForEvent("popup");
+      await warning.getByRole("link", { name: /My feedback/ }).click();
+      const freshPage = await freshTab;
+      try {
+        await expect(freshPage).toHaveURL(myFeedback);
+        await expect(freshPage.getByRole("listitem").filter({ hasText: draft })).toHaveCount(1);
+      } finally {
+        await freshPage.close();
+      }
+
+      await open.click();
+      await expect(message).toHaveValue(rawDraft);
+      await expect(category).toHaveValue("OTHER");
+      const retriedMessage = change === "message edited" ? `${draft} with a correction` : rawDraft;
+      const retriedCategory = change === "category edited" ? "BUG" : "OTHER";
+      if (change === "message edited") await message.fill(retriedMessage);
+      if (change === "category edited") await category.selectOption(retriedCategory);
+      const replay = page.waitForResponse(
+        (response) =>
+          response.url().endsWith("/api/v1/feedback") && response.request().method() === "POST",
+      );
+      await dialog.getByRole("button", { name: "Send", exact: true }).click();
+      const response = await replay;
+      expect(response.status()).toBe(200);
+      expect(response.request().postDataJSON()).toMatchObject({
+        submissionId: saved.submissionId,
+        message: retriedMessage,
+        category: retriedCategory,
+      });
+      const { data: original } = await response.json();
+      expect(original).toMatchObject({ message: draft, category: "OTHER" });
+      expect(await countFeedbackSubmissions(user.email)).toBe(1);
+
+      if (change !== "unchanged") {
+        const status = dialog.getByRole("status");
+        await expect(status).toHaveText(
+          "The earlier version was already saved. This retry did not send your edits.",
+        );
+        await expect(status).toBeFocused();
+        await expect(message).toHaveValue(retriedMessage);
+        await expect(category).toHaveValue(retriedCategory);
+        const feedbackTab = page.waitForEvent("popup");
+        await dialog.getByRole("link", { name: /My feedback/ }).click();
+        const feedbackPage = await feedbackTab;
+        try {
+          await expect(feedbackPage).toHaveURL(myFeedback);
+          await expect(feedbackPage.getByRole("listitem").filter({ hasText: draft })).toHaveCount(
+            1,
+          );
+        } finally {
+          await feedbackPage.close();
+        }
+        const edited = page.waitForResponse(
+          (response) =>
+            response.url().endsWith("/api/v1/feedback") && response.request().method() === "POST",
+        );
+        await dialog.getByRole("button", { name: "Send edits as new feedback" }).click();
+        const editedResponse = await edited;
+        expect(editedResponse.status()).toBe(201);
+        const request = editedResponse.request().postDataJSON();
+        expect(request.submissionId).toEqual(expect.any(String));
+        expect(request.submissionId).not.toBe(saved.submissionId);
+        const { data: added } = await editedResponse.json();
+        expect(added).toMatchObject({ message: retriedMessage.trim(), category: retriedCategory });
+        expect(added.id).not.toBe(original.id);
+      }
+      await expect(dialog.getByRole("status")).toHaveText("Feedback sent.");
+      await dialog.getByRole("button", { name: "Close" }).click();
+      const expectedCount = change === "unchanged" ? 1 : 2;
+      await expect(page.getByRole("listitem").filter({ hasText: draft })).toHaveCount(
+        expectedCount,
+      );
+      expect(await countFeedbackSubmissions(user.email)).toBe(expectedCount);
+      await open.click();
+      await expect(message).toHaveValue("");
+      await expect(category).toHaveValue("BUG");
+    } finally {
+      release();
+    }
+  });
+}
+
+test("feedback fields keep astral characters and block submission above their limits", async ({
   page,
 }) => {
-  await signUp(page, E2E_USERS.feedbackRetry);
-  const myFeedback = "/app/settings/feedback";
-  await page.goto(myFeedback);
-  await expect(page.getByText("You have no feedback on this page.")).toBeVisible();
+  const user = E2E_USERS.feedbackLength;
+  await signUp(page, user);
+  await page.goto("/app/settings");
+  await page.getByRole("button", { name: "Send feedback" }).click();
   const dialog = page.getByRole("dialog", { name: "Send feedback" });
-  const open = page.getByRole("button", { name: "Send feedback" });
-  const draft = "Saved before the browser received a response";
-  let markSaved!: (result: { status: number; submissionId: string }) => void;
-  const serverSaved = new Promise<{ status: number; submissionId: string }>((resolve) => {
-    markSaved = resolve;
-  });
-  let release!: () => void;
-  const holdResponse = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  await page.route(
-    "**/api/v1/feedback",
-    async (route) => {
-      const response = await route.fetch();
-      markSaved({
-        status: response.status(),
-        submissionId: route.request().postDataJSON().submissionId,
-      });
-      await holdResponse;
-      await route.abort();
-    },
-    { times: 1 },
-  );
-  try {
-    await open.click();
-    await dialog.getByLabel("Message").fill(draft);
-    await dialog.getByRole("button", { name: "Send", exact: true }).click();
-    const saved = await serverSaved;
-    expect(saved.status).toBe(201);
-    await page.keyboard.press("Escape");
-    await expect(dialog).toBeHidden();
-    await expect(open).toBeFocused();
-    await expect(page.getByRole("listitem").filter({ hasText: draft })).toHaveCount(1);
-
-    const warning = page.getByRole("alert").filter({ hasText: "The server may have saved" });
-    const freshTab = page.waitForEvent("popup");
-    await warning.getByRole("link", { name: /My feedback/ }).click();
-    const freshPage = await freshTab;
-    try {
-      await expect(freshPage).toHaveURL(myFeedback);
-      await expect(freshPage.getByRole("listitem").filter({ hasText: draft })).toHaveCount(1);
-    } finally {
-      await freshPage.close();
+  const message = dialog.getByLabel("Message");
+  const send = dialog.getByRole("button", { name: "Send", exact: true });
+  const maxMessage = "🧭".repeat(2000);
+  const posts: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().endsWith("/api/v1/feedback")) {
+      posts.push(request.postDataJSON().message);
     }
+  });
+  await message.focus();
+  await page.keyboard.insertText(maxMessage);
+  await expect(message).toHaveValue(maxMessage);
+  await expect(send).toBeEnabled();
+  await page.keyboard.insertText("🧭");
+  await expect(message).toHaveValue(`${maxMessage}🧭`);
+  const messageError = "Use no more than 2000 characters in the message.";
+  await expect(dialog.locator('[aria-live="assertive"]')).toHaveText(messageError);
+  await expect(message).toHaveAccessibleDescription(new RegExp(messageError));
+  await expect(message).toHaveAttribute("aria-invalid", "true");
+  await expect(send).toBeDisabled();
+  await message.evaluate((element: HTMLTextAreaElement) => element.form!.requestSubmit());
+  await message.press("Backspace");
+  await expect(message).toHaveValue(maxMessage);
+  await expect(dialog.locator('[aria-live="assertive"]')).toBeEmpty();
+  const post = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/api/v1/feedback") && response.request().method() === "POST",
+  );
+  await send.click();
+  const saved = await post;
+  expect(saved.status()).toBe(201);
+  expect(posts).toEqual([maxMessage]);
+  const { data: item } = await saved.json();
+  expect(item.message).toBe(maxMessage);
 
-    await open.click();
-    await expect(dialog.getByLabel("Message")).toHaveValue(draft);
-    const replay = page.waitForResponse(
-      (response) =>
-        response.url().endsWith("/api/v1/feedback") && response.request().method() === "POST",
-    );
-    await dialog.getByRole("button", { name: "Send", exact: true }).click();
-    const response = await replay;
-    expect(response.status()).toBe(200);
-    expect(response.request().postDataJSON().submissionId).toBe(saved.submissionId);
-    await expect(dialog.getByRole("status")).toHaveText("Feedback sent.");
-    await dialog.getByRole("button", { name: "Close" }).click();
-    await expect(page.getByRole("listitem").filter({ hasText: draft })).toHaveCount(1);
-    expect(await countFeedbackSubmissions(E2E_USERS.feedbackRetry.email)).toBe(1);
-  } finally {
-    release();
-  }
+  await setE2ePlatformRole("ADMIN", user.email);
+  const detailPath = `/admin/feedback/${item.id}`;
+  await page.goto(detailPath);
+  const note = page.getByLabel("Admin note");
+  const save = page.getByRole("button", { name: "Save feedback" });
+  const maxNote = "🧭".repeat(1000);
+  const patches: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PATCH" && request.url().endsWith(`/api/v1${detailPath}`)) {
+      patches.push(request.postDataJSON().adminNote);
+    }
+  });
+  await note.focus();
+  await page.keyboard.insertText(maxNote);
+  await expect(note).toHaveValue(maxNote);
+  await expect(save).toBeEnabled();
+  await page.keyboard.insertText("🧭");
+  await expect(note).toHaveValue(`${maxNote}🧭`);
+  const noteError = "Use no more than 1000 characters in the admin note.";
+  const noteAlert = page.getByRole("main").locator('[aria-live="assertive"]');
+  await expect(noteAlert).toHaveText(noteError);
+  await expect(note).toHaveAccessibleDescription(noteError);
+  await expect(note).toHaveAttribute("aria-invalid", "true");
+  await expect(save).toBeDisabled();
+  await note.evaluate((element: HTMLTextAreaElement) => element.form!.requestSubmit());
+  await note.press("Backspace");
+  await expect(note).toHaveValue(maxNote);
+  await expect(noteAlert).toBeEmpty();
+  const patch = page.waitForResponse(
+    (response) =>
+      response.url().endsWith(`/api/v1${detailPath}`) && response.request().method() === "PATCH",
+  );
+  await save.click();
+  const updated = await patch;
+  expect(updated.status()).toBe(200);
+  expect(patches).toEqual([maxNote]);
+  await expect(page.getByRole("status")).toHaveText("Feedback updated.");
+  await page.reload();
+  await expect(note).toHaveValue(maxNote);
 });
 
 test("a user sees saved feedback and two admin tabs preserve its latest status", async ({

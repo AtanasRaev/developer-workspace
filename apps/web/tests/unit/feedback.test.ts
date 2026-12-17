@@ -16,6 +16,7 @@ describe("feedback contracts", () => {
     { category: "INVALID", message: "message" },
     { category: "BUG", message: "   " },
     { category: "BUG", message: "a".repeat(2001) },
+    { category: "BUG", message: "🧭".repeat(2001) },
     { category: "BUG", message: "a\0b" },
     { category: "BUG", message: "message", status: "CLOSED" },
     { category: "BUG", message: "message", submissionId: "invalid" },
@@ -28,6 +29,13 @@ describe("feedback contracts", () => {
     { category: "BUG", message: "message", pagePath: "/" + "a".repeat(2048) },
   ])("rejects malformed or oversized submissions (%#)", (value) => {
     expect(CreateFeedbackInput.safeParse(value).success).toBe(false);
+  });
+
+  it("counts message code points after it trims outer whitespace", () => {
+    const message = "🧭".repeat(2000);
+    expect(CreateFeedbackInput.parse({ category: "BUG", message: ` ${message} ` }).message).toBe(
+      message,
+    );
   });
 
   it.each([
