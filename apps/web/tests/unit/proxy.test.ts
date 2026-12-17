@@ -76,6 +76,21 @@ describe("proxy: optimistic session check", () => {
 
 describe("proxy: platform access", () => {
   it.each(["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"])(
+    "redirects %s before it checks platform access",
+    async (method) => {
+      readPlatformAdmin.mockReset().mockResolvedValue(null);
+      for (const path of ["/admin", "/admin/users/invalid"]) {
+        const response = await proxy(
+          new NextRequest(`${BASE}${path}/`, { method, headers: { cookie: "session=fixture" } }),
+        );
+        expect(response.status).toBe(308);
+        expect(getRedirectUrl(response)).toBe(`${BASE}${path}`);
+      }
+      expect(readPlatformAdmin).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"])(
     "checks platform access once before routing %s in the admin pages",
     async (method) => {
       readPlatformAdmin.mockReset().mockResolvedValue(null);

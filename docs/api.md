@@ -517,7 +517,7 @@ Each route exports handlers for `OPTIONS` and for unsupported methods. The handl
 - The `Allow` header contains `GET, HEAD, OPTIONS` and the write method if the route supports one.
 - Each route needs an explicit `OPTIONS` handler. The automatic `OPTIONS` answer of Next.js lists each exported method in `Allow`, also `POST`, `PUT`, `PATCH` and `DELETE`.
 
-The proxy returns `308 Permanent Redirect` for a path with a slash at the end (for example `/api/v1/me/`). It checks access to admin pages before it redirects. It sends the security headers and a destination without the slash. The response has no `x-request-id`.
+The proxy returns `308 Permanent Redirect` for paths with a trailing slash, except `/`. It sends the security headers and a `Location` without the trailing slash. The response has no `x-request-id`. The proxy checks access to admin pages on the request without the trailing slash, before the page validates input or renders.
 
 Next.js also answers a method that is not a standard HTTP method (for example `PROPFIND`) itself, before a route runs. The answer is `400 Bad Request` with an empty body. It has no error envelope and no `x-request-id`. This is also true for `/api/auth`.
 

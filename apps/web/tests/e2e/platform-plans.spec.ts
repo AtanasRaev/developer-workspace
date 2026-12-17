@@ -37,7 +37,7 @@ async function responseDetails(response: APIResponse) {
 
 async function expectUnknownAdminRoutes(
   request: APIRequestContext,
-  userPath = "/admin/users/invalid",
+  userPath = "/admin/users/00000000-0000-4000-8000-000000000033",
 ) {
   const headers = {
     accept: "text/html",
@@ -61,14 +61,25 @@ async function expectUnknownAdminRoutes(
       ).toEqual(unknownApi);
     }
 
-    const unknownPage = await responseDetails(await request.fetch("/page-not-found", options));
-    expect(unknownPage.status).toBe(404);
-    if (method === "GET") {
-      expect(unknownPage.body).toContain("<h1");
-      expect(unknownPage.body).toContain("<title>");
-      expect(unknownPage.body).not.toContain("Platform administration");
-    }
     for (const path of ["/admin", userPath]) {
+      const missingPath = path.replace(/^\/admin/, "/missing-page");
+      const missingRedirect = await request.fetch(`${missingPath}/`, options);
+      expect(missingRedirect.status()).toBe(308);
+      expect(missingRedirect.headers().location).toBe(missingPath);
+      const redirectCsp = missingRedirect.headers()["content-security-policy"];
+      expect(redirectCsp).toContain("default-src 'none'");
+      const redirect = await request.fetch(`${path}/`, options);
+      expect(redirect.status(), `${method} ${path}/`).toBe(missingRedirect.status());
+      expect(redirect.headers().location).toBe(path);
+      expect(redirect.headers()["content-security-policy"]).toBe(redirectCsp);
+
+      const unknownPage = await responseDetails(await request.fetch(missingPath, options));
+      expect(unknownPage.status).toBe(404);
+      if (method === "GET") {
+        expect(unknownPage.body).toContain("<h1");
+        expect(unknownPage.body).toContain("<title>");
+        expect(unknownPage.body).not.toContain("Platform administration");
+      }
       expect(
         await responseDetails(await request.fetch(path, options)),
         `${method} ${path}`,
@@ -115,8 +126,11 @@ test("a platform admin can grant and revoke Pro and the recipient can see the pl
     expect((await admin.request.get("/api/v1/admin/users", forwarded)).status()).toBe(404);
     await admin.goto("/app/settings");
     await expect(admin.getByRole("link", { name: "Platform administration" })).toBeVisible();
-    const adminResponse = await admin.goto("/admin");
+    const adminResponse = await admin.goto("/admin/");
+    const adminRedirect = await adminResponse?.request().redirectedFrom()?.response();
+    expect(adminRedirect?.status()).toBe(308);
     expect(adminResponse?.status()).toBe(200);
+    await expect(admin).toHaveURL("/admin");
     await expectPageCsp(admin, adminResponse);
     await admin.getByLabel("Email prefix").fill("E2E-PLAN-RECIPIENT");
     await admin.getByRole("button", { name: "Search users" }).click();

@@ -34,6 +34,15 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
 
 async function routeRequest(request: NextRequest): Promise<NextResponse> {
   const { pathname } = request.nextUrl;
+  if (pathname !== "/" && pathname.endsWith("/")) {
+    const target = new URL(request.url);
+    target.pathname = pathname.slice(0, -1);
+    return NextResponse.redirect(target, {
+      status: 308,
+      headers: { "Content-Security-Policy": RESTRICTIVE_CSP },
+    });
+  }
+
   let requestHeaders: Headers | undefined;
   if (pathname === "/admin" || pathname.startsWith("/admin/")) {
     requestHeaders = new Headers(request.headers);
@@ -43,15 +52,6 @@ async function routeRequest(request: NextRequest): Promise<NextResponse> {
       requestHeaders.set(ADMIN_DENIAL_HEADER, "1");
       return htmlResponse(requestHeaders);
     }
-  }
-
-  if (pathname !== "/" && pathname.endsWith("/")) {
-    const target = new URL(request.url);
-    target.pathname = pathname.slice(0, -1);
-    return NextResponse.redirect(target, {
-      status: 308,
-      headers: { "Content-Security-Policy": RESTRICTIVE_CSP },
-    });
   }
 
   if (isAppPath(pathname)) {
