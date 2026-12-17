@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { E2E_USERS } from "./support/env";
 import { expect, signUp, test } from "./support/fixtures";
-import { seedExportTeams } from "./support/test-db";
+import { seedWorkspacePageTeams } from "./support/test-db";
 
 test("downloads the personal and workspace ZIP files from settings", async ({ page }) => {
   await signUp(page, E2E_USERS.dataExport);
@@ -39,7 +39,7 @@ test("downloads the personal and workspace ZIP files from settings", async ({ pa
   await expect(page.getByRole("heading", { name: "Workspace settings" })).toBeVisible();
   await checkDownload("workspace");
 
-  await seedExportTeams();
+  await seedWorkspacePageTeams("dataExport", "Export Team");
   await page.goto("/app");
   const oldest = page
     .getByRole("list", { name: "Workspaces", exact: true })

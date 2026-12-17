@@ -40,14 +40,17 @@ export function countRateLimits(): Promise<number> {
   });
 }
 
-export function seedExportTeams(): Promise<void> {
+export function seedWorkspacePageTeams(
+  owner: keyof typeof E2E_USERS,
+  prefix: string,
+): Promise<void> {
   const start = Date.UTC(2025, 0, 2);
   const ids = Array.from({ length: 21 }, (_, index) => uuidv7(start + index));
   return withTestDatabase(async (client) => {
     const { rowCount } = await client.query(
       `WITH teams AS (
          INSERT INTO "Workspace" (id, name, slug, type, "ownerId", "createdAt", "updatedAt")
-         SELECT team.id, 'Export Team ' || team.number, 't-' || team.id, 'TEAM', u.id,
+         SELECT team.id, $4::text || ' ' || team.number, 't-' || team.id, 'TEAM', u.id,
            $3::timestamptz + team.number * interval '1 millisecond', now()
          FROM "User" u CROSS JOIN unnest($1::uuid[]) WITH ORDINALITY AS team(id, number)
          WHERE u.email = $2
@@ -55,9 +58,9 @@ export function seedExportTeams(): Promise<void> {
        )
        INSERT INTO "WorkspaceMember" ("workspaceId", "userId", role, "updatedAt")
        SELECT id, "ownerId", 'OWNER', now() FROM teams`,
-      [ids, E2E_USERS.dataExport.email, new Date(start)],
+      [ids, E2E_USERS[owner].email, new Date(start), prefix],
     );
-    if (rowCount !== 21) throw new Error("Missing synthetic export workspaces.");
+    if (rowCount !== 21) throw new Error("Missing synthetic Team workspaces.");
   });
 }
 
