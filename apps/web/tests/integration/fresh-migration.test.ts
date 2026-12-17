@@ -359,6 +359,8 @@ describe("fresh migration", () => {
           "OutboxEvent",
           "OutboxConsumerCompletion",
           "OutboxReplay",
+          "PlanGrant",
+          "PlatformAuditEvent",
           "Project",
           "ProjectRate",
           "ProjectRepositoryLink",
@@ -567,7 +569,7 @@ describe("v0.0.7 migration upgrade", () => {
         const snapshot = () =>
           client.user.findUniqueOrThrow({
             where: { email },
-            omit: { addressVersion: true },
+            omit: { addressVersion: true, platformRole: true },
             include: {
               preferences: { omit: { onboardingHidden: true } },
               memberships: { select: baselineMembership },
@@ -585,6 +587,12 @@ describe("v0.0.7 migration upgrade", () => {
         expect(await appliedMigrations(UPGRADE_SCHEMA)).toEqual(MIGRATIONS);
         expect(before.emailVerified).toBe(false);
         expect(await snapshot()).toEqual({ ...before, emailVerified: true });
+        expect(
+          await client.user.findUniqueOrThrow({
+            where: { id: userId },
+            select: { platformRole: true },
+          }),
+        ).toEqual({ platformRole: "USER" });
         expect(
           await client.userPreferences.findUniqueOrThrow({
             where: { userId },
@@ -645,7 +653,7 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
       await seedBaselineAccount(client, email, "Projects Migration Owner");
       const user = await client.user.findUniqueOrThrow({
         where: { email },
-        omit: { addressVersion: true },
+        omit: { addressVersion: true, platformRole: true },
         include: { ownedWorkspaces: true },
       });
       const workspaceId = user.ownedWorkspaces[0]!.id;
@@ -970,7 +978,7 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
       const snapshot = () =>
         client.user.findUniqueOrThrow({
           where: { email },
-          omit: { addressVersion: true },
+          omit: { addressVersion: true, platformRole: true },
           include: {
             accounts: { orderBy: { id: "asc" } },
             memberships: { orderBy: { workspaceId: "asc" }, select: baselineMembership },

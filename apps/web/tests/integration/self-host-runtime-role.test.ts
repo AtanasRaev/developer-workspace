@@ -143,6 +143,9 @@ it("uses the restricted login for registration, project work, time tracking and 
   ]);
 
   const { userId, cookie } = await createSignedInUser(db, "runtime-writes@example.com");
+  expect(
+    await db.user.findUniqueOrThrow({ where: { id: userId }, select: { platformRole: true } }),
+  ).toEqual({ platformRole: "USER" });
   const { id } = await db.workspace.findFirstOrThrow({ where: { ownerId: userId } });
 
   async function write(
@@ -403,6 +406,9 @@ it("denies schema changes and access to tables outside the app grants", async ()
       "UPDATE public.\"UserPreferences\" SET timezone = 'UTC' WHERE false",
       'UPDATE public."Account" SET "providerId" = "providerId" WHERE false',
       'DELETE FROM public."Account" WHERE false',
+      `INSERT INTO public."User" ("platformRole") SELECT 'ADMIN'::"PlatformRole" WHERE false`,
+      'UPDATE public."User" SET "platformRole" = "platformRole" WHERE false',
+      'DELETE FROM public."PlatformAuditEvent" WHERE false',
     ]) {
       try {
         await expect(client.query(`BEGIN; ${statement}; ROLLBACK;`)).rejects.toMatchObject({

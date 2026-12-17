@@ -435,3 +435,12 @@ The app runtime gains column-level SELECT on `HerdrSubmission.attentionPositions
 ## Onboarding preference (Implemented, v0.8)
 
 The migration adds `UserPreferences.onboardingHidden` with a default of `false`. The app derives checklist status from Personal workspace records. The runtime can update only `onboardingHidden` and `updatedAt` on this table. The role setup scripts apply the same grants.
+
+## Platform roles and plans (Implemented, v0.9 slice 1)
+
+- `User.platformRole` defaults to `USER`. `ADMIN` gives access to platform administration. Workspace roles stay in `WorkspaceMember`.
+- `PlanGrant` holds the target user, plan, source, start time, optional end time, revocation fields, reason, and timestamps. The reason is at most 240 characters. The migration adds an index for current grants and an index for the grant history. A case-insensitive email prefix index supports the admin search.
+- The active interval includes the start and excludes the end. The query selects the latest active grant by start time and then ID. Revoked grants do not apply. If no grant applies, the effective plan is Free.
+- Admin grant and revoke transactions take the same advisory lock for the target user. A different active grant blocks creation. The normal writer starts each grant immediately and does not create overlapping grants. Use the same lock for future grant writers.
+- `PlatformAuditEvent` records role, grant, and revoke changes in the same transaction as the change. It stores IDs and action-specific fields. The table trigger rejects updates and deletes. The application role can insert events. It cannot change a platform role or delete or truncate the event table.
+- `ADMIN_GRANT` is the current source. A later migration can add `STRIPE` to the source enum and keep existing grant rows.

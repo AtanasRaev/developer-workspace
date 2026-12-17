@@ -50,10 +50,10 @@ File: `.github/workflows/ci.yml`. Triggers: each `push` (all branches) and each 
 | Migrations on the empty service database          | `pnpm --filter @devws/web db:test:deploy` (with the test database guard)                                                                                                                                                                                                                  |
 | Unit tests                                        | `pnpm test`                                                                                                                                                                                                                                                                               |
 | Integration tests (with the fresh-migration test) | `pnpm test:integration`                                                                                                                                                                                                                                                                   |
-| Build without secrets                             | `env -i PATH=... HOME=... CI=true NEXT_TELEMETRY_DISABLED=1 pnpm build`                                                                                                                                                                                                                   |
+| Build without secrets                             | `env -i PATH=... HOME=... CI=true NEXT_TELEMETRY_DISABLED=1 node apps/web/scripts/with-font-fixture.ts pnpm build`                                                                                                                                                                        |
 | First-load JavaScript budget                      | `pnpm --filter @devws/web exec node scripts/check-js-budget.ts`                                                                                                                                                                                                                           |
 | Chromium for Playwright                           | `pnpm --filter @devws/web exec playwright install --with-deps chromium`                                                                                                                                                                                                                   |
-| E2E tests                                         | `pnpm test:e2e` (after the integration tests, never at the same time)                                                                                                                                                                                                                     |
+| E2E tests                                         | `node apps/web/scripts/with-font-fixture.ts pnpm test:e2e` (after the integration tests)                                                                                                                                                                                                  |
 | Playwright results of a failed run                | Artifact `playwright-results`, kept for 7 days                                                                                                                                                                                                                                            |
 
 Rules:
@@ -89,7 +89,7 @@ The `Compose smoke` job builds the images and starts a separate Compose project 
 
 ### Build without secrets (Implemented, v0.0.7)
 
-The step `Build without secrets` starts `pnpm build` with `env -i`. The build gets only `PATH`, `HOME`, `CI`, `NEXT_TELEMETRY_DISABLED` and `COREPACK_ENABLE_DOWNLOAD_PROMPT`. It does not get `TEST_DATABASE_URL` or another value of the job. Definition of done, item 4, requires this.
+The step `Build without secrets` starts the local font fixture and `pnpm build` with `env -i`. The step passes only `PATH`, `HOME`, `CI`, `NEXT_TELEMETRY_DISABLED`, and `COREPACK_ENABLE_DOWNLOAD_PROMPT`. The fixture supplies the installed Geist font over loopback. The build receives no test database URL or credentials.
 
 `pnpm test:e2e` makes a second build with the synthetic E2E values (refer to [docs/testing.md](testing.md)). This build replaces `apps/web/.next`.
 
@@ -513,6 +513,27 @@ The migration `20261217120000_require_verified_email` marks all users present at
 4. In the Vercel dashboard, confirm that the stable domain serves the expected deployment. Open `/api/v1/ready` and `/sign-in` at the production origin. Check that the generated deployment URL requires Vercel Authentication. Use a private database session with the runtime URL to confirm `SELECT current_user, current_database();` returns `devws_app_runtime` and `devws_prod`. Check that the role can read `"Workspace"` and that it cannot read `"_prisma_migrations"`.
 5. Run the backup and restore test below before you add production data.
 6. Send the production `/sign-up` URL privately to the person whose email address is on the allowlist. Ask the user to register, open the verification link and set a password. Check that the user can sign in and see the **Personal** workspace. With an approved test account, request a reset from **Forgot password?**. Check that the link works one time and that the old session no longer has access. To add or remove addresses, change `SIGNUP_ALLOWED_EMAILS` in Vercel and run **Deploy production** again. Removal prevents new registration with the address. It does not revoke an existing account.
+
+7. After the owner registers, use [Platform admin bootstrap](#platform-admin-bootstrap-implemented-v09-slice-1). Sign in as the owner and open `/admin`. Check that a user with the default role gets a 404.
+
+#### Platform admin bootstrap (Implemented, v0.9 slice 1)
+
+1. Apply the platform roles migration before you use the script. Use a private terminal at the repository root.
+2. Set `ADMIN_ROLE_DATABASE_URL` to the direct `devws_prod_migrate` connection URL from your password manager. Use the production hostname and `sslmode=verify-full`. Do not put the URL in the command line or in the repository.
+3. Independently confirm the hostname and database in the approved production setup. Set `ADMIN_ROLE_CONFIRM_TARGET` to `<direct-host>:5432/devws_prod`. Use the lowercase direct host and actual port. For an IPv6 host, use brackets.
+4. Set `owner_email` to the owner's registered address in the private terminal. Run the dry run. The script prints the user ID. Check that it is the intended account.
+
+   ```sh
+   pnpm --silent --filter web admin:role -- --email "$owner_email" --role ADMIN
+   ```
+
+5. Run the script with `--apply`. The output gives the user ID and the new audit event ID if the role changed. Use `--role USER` with the same procedure to remove platform admin access.
+
+   ```sh
+   pnpm --silent --filter web admin:role -- --email "$owner_email" --role ADMIN --apply
+   ```
+
+6. Unset the two environment variables and the email variable when you finish.
 
 ### 5. Check the encrypted backup and restore (Implemented in the repository, v0.8)
 

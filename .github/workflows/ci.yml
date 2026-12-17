@@ -149,7 +149,8 @@ jobs:
         # A new environment with system variables only: no database URL, no auth values.
         run: >-
           env -i PATH="${PATH}" HOME="${HOME}" CI=true NEXT_TELEMETRY_DISABLED=1
-          COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm build
+          COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+          node apps/web/scripts/with-font-fixture.ts pnpm build
 
       - name: Check first-load JavaScript budget
         run: pnpm --filter @devws/web exec node scripts/check-js-budget.ts
@@ -158,7 +159,7 @@ jobs:
         run: pnpm --filter @devws/web exec playwright install --with-deps chromium
 
       - name: E2E tests (after the integration tests, never at the same time)
-        run: pnpm test:e2e
+        run: node apps/web/scripts/with-font-fixture.ts pnpm test:e2e
 
       - name: Keep the Playwright results of a failed run
         if: failure()
@@ -190,7 +191,7 @@ jobs:
           persist-credentials: false
 
       - name: Build the Compose images
-        run: docker compose build
+        run: docker compose build --build-arg DEVWS_LOCAL_FONT_FIXTURE=1
 
       - name: Reject sensitive files in the public directory
         run: |
@@ -201,7 +202,8 @@ jobs:
           for name in backup.DUMP.GZ ID_RSA ID_ED25519 .ENV.local; do
             fixture="${assets}/nested/${name}"
             touch "${fixture}"
-            if BUILDKIT_PROGRESS=plain docker compose build web > "${RUNNER_TEMP}/compose-asset-check.log" 2>&1; then
+            if BUILDKIT_PROGRESS=plain docker compose build --build-arg DEVWS_LOCAL_FONT_FIXTURE=1 \
+              web > "${RUNNER_TEMP}/compose-asset-check.log" 2>&1; then
               echo "The web build accepted ${name}"
               exit 1
             fi

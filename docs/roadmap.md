@@ -211,9 +211,13 @@ Follow the [production setup procedure](deployment.md#production-implemented-in-
 
 Completion criterion: a developer who does not know the project can install or register, connect a project and start work without help.
 
-## v0.9 and v1.0 (Planned)
+## v0.9 slice 1 — Platform roles and plans (Implemented)
 
-v0.9: public beta and feedback. v1.0: stable APIs, reliable integrations, documented deployment options, tested security boundaries and a maintenance process.
+The owner can assign the platform admin role with the guarded database script. A platform admin can find users, grant Free or Pro, revoke grants, and read the grant history. Account settings show the current plan and grant end time. Both plans allow the existing features and limits. [Admin API](api.md#platform-administration-implemented-v09-slice-1)
+
+## Remaining v0.9 work and v1.0 (Planned)
+
+v0.9 includes public beta and feedback. Paid billing can add a new grant source. v1.0 includes stable APIs, reliable integrations, documented deployment options, tested security boundaries, and a maintenance process.
 
 ## Not built in v0.0
 

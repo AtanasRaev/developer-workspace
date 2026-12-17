@@ -17,6 +17,7 @@
     "test:integration": "vitest run --project integration",
     "test:e2e": "playwright test",
     "postinstall": "prisma generate",
+    "admin:role": "node scripts/admin-role.ts",
     "db:generate": "prisma generate",
     "db:validate": "prisma validate",
     "db:migrate": "prisma migrate dev",

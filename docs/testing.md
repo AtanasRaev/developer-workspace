@@ -65,7 +65,14 @@ Run these commands in the repository root.
    pnpm test:e2e
    ```
 
-`pnpm test:e2e` makes a production build first. Thus it needs network access for the font download (see "Known limitations" in `README.md`).
+`pnpm test:e2e` makes a production build first. Use the local font fixture for verification builds and browser tests.
+
+```sh
+node apps/web/scripts/with-font-fixture.ts pnpm build
+node apps/web/scripts/with-font-fixture.ts pnpm test:e2e
+```
+
+The CI verification and Compose smoke builds use this fixture. It reads Geist from the installed Next.js package.
 
 **Caution:** `pnpm test:e2e` runs `next build` in `apps/web`. The build replaces the production build in `apps/web/.next`. After an E2E run, `pnpm start` uses the build of the E2E run. Run `pnpm build` again before you use `pnpm start` for other work.
 

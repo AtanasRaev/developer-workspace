@@ -35,7 +35,13 @@ RUN mkdir -p apps/web/public \
     && test -z "$blocked" \
     || { echo "Remove unsupported files, hidden entries and links from apps/web/public before building." >&2; exit 1; }
 RUN pnpm --filter @devws/web db:generate
-RUN CI=true NEXT_TELEMETRY_DISABLED=1 DEVWS_STANDALONE=1 pnpm build
+ARG DEVWS_LOCAL_FONT_FIXTURE
+RUN export CI=true NEXT_TELEMETRY_DISABLED=1 DEVWS_STANDALONE=1 \
+    && if [ "$DEVWS_LOCAL_FONT_FIXTURE" = 1 ]; then \
+      node apps/web/scripts/with-font-fixture.ts pnpm build; \
+    else \
+      pnpm build; \
+    fi
 # Copy the startup check and its runtime dependencies outside Next.js file tracing.
 RUN cd apps/web \
     && mkdir -p /startup/node_modules \

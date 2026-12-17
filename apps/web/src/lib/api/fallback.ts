@@ -1,10 +1,11 @@
 import "server-only";
-import { errorResponse } from "@/lib/api/errors";
-import { getLogger } from "@/lib/logger";
+import { ApiError, errorResponse } from "@/lib/api/errors";
+import { getLogger, reduceLogArg } from "@/lib/logger";
 import { REQUEST_ID_HEADER, resolveRequestId, runWithRequestContext } from "@/lib/request-context";
 
-// This module must not import authentication, the database client or business logic. Its
-// handlers answer a request before any of these runs.
+// Keep authentication and database imports out of this module. Admin routes supply their own guard.
+
+type Authorize = (request: Request) => Promise<void>;
 
 type FallbackHandler = (request: Request) => Promise<Response>;
 
@@ -19,17 +20,30 @@ function fixedResponse(
   route: string,
   respond: (requestId: string) => Response,
   allow?: string,
+  authorize?: Authorize,
 ): FallbackHandler {
   return async (request) => {
     const start = performance.now();
     const requestId = resolveRequestId(request.headers);
-    return runWithRequestContext({ requestId }, () => {
-      const response = respond(requestId);
+    return runWithRequestContext({ requestId }, async () => {
+      let response: Response;
+      try {
+        await authorize?.(request);
+        response = respond(requestId);
+        if (allow !== undefined) response.headers.set("allow", allow);
+      } catch (error) {
+        if (error instanceof ApiError) {
+          response = errorResponse(error.code, requestId, error.details);
+        } else {
+          getLogger().error(
+            { event: "api.unhandled_error", route, error: reduceLogArg(error) },
+            "Unhandled error",
+          );
+          response = errorResponse("INTERNAL_ERROR", requestId);
+        }
+      }
       response.headers.set(REQUEST_ID_HEADER, requestId);
       response.headers.set("cache-control", "no-store");
-      if (allow !== undefined) {
-        response.headers.set("allow", allow);
-      }
       getLogger().info(
         {
           event: "api.request",
@@ -51,26 +65,35 @@ function fixedResponse(
  * - `OPTIONS` returns 204.
  * Each response has `Allow: GET, HEAD, OPTIONS`. An explicit `OPTIONS` handler is necessary:
  * the automatic `OPTIONS` answer of Next.js lists each exported method, also the 405 methods.
- * No handler checks the session or uses the database.
+ * A route can supply an authorization check before the fixed response.
  */
-export function getOnlyRouteHandlers(route: string) {
-  return getRouteFallbackHandlers(route);
+export function getOnlyRouteHandlers(route: string, authorize?: Authorize) {
+  return getRouteFallbackHandlers(route, undefined, authorize);
 }
 
 /** Gives an explicit `Allow` header for a route with GET and an optional write method. */
-export function getRouteFallbackHandlers(route: string, writeMethod?: "POST" | "PATCH") {
+export function getRouteFallbackHandlers(
+  route: string,
+  writeMethod?: "POST" | "PATCH",
+  authorize?: Authorize,
+) {
   const allow = writeMethod ? `${GET_ONLY_ALLOW}, ${writeMethod}` : GET_ONLY_ALLOW;
-  return getExplicitRouteFallbackHandlers(route, allow);
+  return getExplicitRouteFallbackHandlers(route, allow, authorize);
 }
 
 /** Gives an explicit `Allow` header for a route with its own method set. */
-export function getExplicitRouteFallbackHandlers(route: string, allow: string) {
+export function getExplicitRouteFallbackHandlers(
+  route: string,
+  allow: string,
+  authorize?: Authorize,
+) {
   const methodNotAllowed = fixedResponse(
     route,
     (requestId) => errorResponse("METHOD_NOT_ALLOWED", requestId),
     allow,
+    authorize,
   );
-  const options = fixedResponse(route, () => new Response(null, { status: 204 }), allow);
+  const options = fixedResponse(route, () => new Response(null, { status: 204 }), allow, authorize);
   return {
     OPTIONS: options,
     GET: methodNotAllowed,

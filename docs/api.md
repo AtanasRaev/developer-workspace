@@ -584,3 +584,18 @@ Use a browser session as the current Personal or Team workspace owner with the `
 Use the same UTC dates and saved-entry rule as the [timesheet export](#timesheet-csv-export-implemented-v06-first-slice). Both dates are included. Invalid dates, reversed dates, and ranges longer than 366 days give `400 VALIDATION_ERROR`. If more than 500 projects match, the response gives `400 DEVELOPMENT_COST_REPORT_LIMIT`. Select a shorter date range.
 
 The response gives the dates and a `projects` array in `data`. An empty result gives an empty array. Each project has the current name, a unique `projectLabel`, a stable ID, an archive flag, a duplicate name flag, total tracked seconds, and unrated billable seconds. When project names match after normalization, the label includes a short ID suffix. Each currency row gives priced billable seconds, the billable amount, the finalized invoice total, net paid, and outstanding. Money and budget percentages are decimal strings. The `budget` field has the current amount and the period usage percentage for a matching currency. It is null for all other currencies. Refer to the [report rules](v0.6-closeout.md#report-rules-implemented).
+
+## Platform administration (Implemented, v0.9 slice 1)
+
+| Method and path                                        | Result                                                                                                     |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/admin/users`                              | A page of users by ID. Each item contains `id`, `name`, `email`, `role`, `effectivePlan`, and `createdAt`. |
+| `GET /api/v1/admin/users/{userId}/grants`              | The user and a page of grant history, newest first.                                                        |
+| `POST /api/v1/admin/users/{userId}/grants`             | The new grant or the identical active grant. A different active grant gives `409 CONFLICT`.                |
+| `DELETE /api/v1/admin/users/{userId}/grants/{grantId}` | The revoked grant. A repeat returns the same saved grant.                                                  |
+
+The server checks the current platform role before it validates the request. A caller without a current platform admin session gets `404 NOT_FOUND`. It matches the error for an unknown API route. Admin writes use the exact Origin check.
+
+Both lists accept `limit` (1 to 100, default 20) and the response `pagination.nextCursor`. Keep the same search prefix when you request the next page. The user list accepts `emailPrefix` (up to 254 characters). The search compares the start of the address without regard to case. Percent and underscore are ordinary characters.
+
+The grant body is JSON with up to 4096 bytes. Set `plan` to `FREE` or `PRO`. Set `reason` to 1 to 240 characters after the server removes outer whitespace. If you set `endsAt`, use an ISO 8601 timestamp with an offset and a date and time in the future. The grant starts when the server saves it. To change an active grant, revoke it first. An expired grant stays in the history and does not prevent a new grant. Send the revocation request without a body. A request with a body gives `413 PAYLOAD_TOO_LARGE`.
