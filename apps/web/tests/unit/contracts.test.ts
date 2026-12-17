@@ -5,11 +5,12 @@ import {
   GitHubPullRequestPage,
   GitHubPullRequestQuery,
   ListWorkspacesQuery,
+  UpdateFeedbackInput,
   WorkspaceIdParams,
   buildOpenApiDocument,
 } from "@devws/contracts";
+import { Ajv2020 } from "ajv/dist/2020";
 import { describe, expect, it } from "vitest";
-import { z } from "zod";
 
 describe("error codes", () => {
   it("defines an HTTP status for each API error code", () => {
@@ -240,10 +241,34 @@ describe("buildOpenApiDocument", () => {
     });
     const schema = doc.components.schemas.UpdateFeedbackInput!;
     expect(schema).toMatchObject({ minProperties: 1, additionalProperties: false });
-    const validator = z.fromJSONSchema(schema);
-    expect(validator.safeParse({}).success).toBe(false);
-    expect(validator.safeParse({ status: "CLOSED" }).success).toBe(true);
-    expect(validator.safeParse({ adminNote: null }).success).toBe(true);
+    expect(operation.parameters).toContainEqual(
+      expect.objectContaining({ name: "X-Feedback-Updated-At", in: "header", required: true }),
+    );
+    const validate = new Ajv2020().compile(schema);
+    for (const [body, valid] of [
+      [{}, false],
+      [{ extra: true }, false],
+      [{ status: "CLOSED" }, true],
+      [{ adminNote: null }, true],
+      [{ adminNote: "" }, false],
+      [{ adminNote: " \t\n\u00a0" }, false],
+      [{ adminNote: "a\0b" }, false],
+      [{ adminNote: " " + "a".repeat(1000) }, false],
+      [{ adminNote: "a".repeat(1000) }, true],
+      [{ adminNote: "😀".repeat(1000) }, true],
+      [{ adminNote: "😀".repeat(1001) }, false],
+    ] as const) {
+      expect(validate(body)).toBe(valid);
+      expect(UpdateFeedbackInput.safeParse(body).success).toBe(valid);
+    }
+  });
+
+  it("publishes the feedback retry ID and the same response schema for a retry", () => {
+    const operation = doc.paths["/api/v1/feedback"].post;
+    expect(doc.components.schemas.CreateFeedbackInput).toMatchObject({
+      properties: { submissionId: { type: "string", format: "uuid" } },
+    });
+    expect(operation.responses["200"].content).toEqual(operation.responses["201"].content);
   });
 
   it("has no $schema or $id keys inside components", () => {

@@ -37,16 +37,12 @@ export const PATCH = apiHandler({
   maxBodyBytes: FEEDBACK_UPDATE_MAX_BYTES,
   response: AdminFeedbackDetail,
   handle: async ({ principal, params, body, request }) => {
-    let expectedUpdatedAt: string | undefined;
-    if (body.status !== undefined) {
-      const expected = FeedbackUpdatedAt.safeParse(
-        request.headers.get(EXPECTED_FEEDBACK_UPDATED_AT_HEADER),
-      );
-      if (!expected.success) throw validationError(expected.error.issues);
-      expectedUpdatedAt = expected.data;
-    }
+    const expected = FeedbackUpdatedAt.safeParse(
+      request.headers.get(EXPECTED_FEEDBACK_UPDATED_AT_HEADER),
+    );
+    if (!expected.success) throw validationError(expected.error.issues);
     return {
-      data: await updateFeedback(principal.userId, params.feedbackId, body, expectedUpdatedAt),
+      data: await updateFeedback(principal.userId, params.feedbackId, body, expected.data),
     };
   },
 });

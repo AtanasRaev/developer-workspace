@@ -10,7 +10,7 @@ export async function updateFeedback(
   actorId: string,
   id: string,
   input: UpdateFeedbackInput,
-  expectedUpdatedAt: string | undefined,
+  expectedUpdatedAt: string,
 ) {
   return getDb().$transaction(async (tx) => {
     await lockPlatformAdmin(tx, actorId);
@@ -22,18 +22,21 @@ export async function updateFeedback(
       FROM "Feedback" WHERE id = ${id}::uuid FOR NO KEY UPDATE
     `;
     if (!current) throw new ApiError("NOT_FOUND");
-    if (input.status !== undefined && expectedUpdatedAt !== current.updatedAt.toISOString()) {
+    if (expectedUpdatedAt !== current.updatedAt.toISOString()) {
       throw new ApiError("CONFLICT");
     }
+    const adminNote =
+      typeof input.adminNote === "string" ? input.adminNote.trim() : input.adminNote;
     const statusChanged = input.status !== undefined && input.status !== current.status;
-    const noteChanged = input.adminNote !== undefined && input.adminNote !== current.adminNote;
+    const noteChanged = adminNote !== undefined && adminNote !== current.adminNote;
     const changed = statusChanged || noteChanged;
     const row = changed
       ? await tx.feedback.update({
           where: { id },
           // Each write advances the timestamp, even within the same millisecond.
           data: {
-            ...input,
+            status: input.status,
+            adminNote,
             updatedAt: new Date(Math.max(Date.now(), current.updatedAt.getTime() + 1)),
           },
           select: adminDetailSelect,

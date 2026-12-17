@@ -18,6 +18,7 @@ describe("feedback contracts", () => {
     { category: "BUG", message: "a".repeat(2001) },
     { category: "BUG", message: "a\0b" },
     { category: "BUG", message: "message", status: "CLOSED" },
+    { category: "BUG", message: "message", submissionId: "invalid" },
     { category: "BUG", message: "message", pagePath: "https://example.test/app" },
     { category: "BUG", message: "message", pagePath: "//example.test/app" },
     { category: "BUG", message: "message", pagePath: "/\\example.test" },
@@ -46,7 +47,7 @@ describe("feedback contracts", () => {
   it("checks the update and filter fields", () => {
     expect(UpdateFeedbackInput.parse({ status: "CLOSED" })).toEqual({ status: "CLOSED" });
     expect(UpdateFeedbackInput.parse({ adminNote: "  Fixed in test. " })).toEqual({
-      adminNote: "Fixed in test.",
+      adminNote: "  Fixed in test. ",
     });
     expect(UpdateFeedbackInput.parse({ adminNote: null })).toEqual({ adminNote: null });
     for (const input of [

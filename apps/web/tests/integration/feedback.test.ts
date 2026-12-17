@@ -62,7 +62,7 @@ function update(
   });
 }
 
-function statusHeaders(updatedAt: string) {
+function updateHeaders(updatedAt: string) {
   return { ...headers, [EXPECTED_FEEDBACK_UPDATED_AT_HEADER]: updatedAt };
 }
 
@@ -114,6 +114,46 @@ it("limits each account independently and resets the limit in the next UTC windo
   expect((await post(user.cookie)).status).toBe(201);
 });
 
+it("returns the saved feedback for concurrent retries and skips the account limit for replays", async () => {
+  const { user } = await setupUsers();
+  const submissionId = randomUUID();
+  const value = { ...input, submissionId };
+  const responses = await Promise.all([post(user.cookie, value), post(user.cookie, value)]);
+  expect(responses.map(({ status }) => status).sort()).toEqual([200, 201]);
+  const saved = await responses.find((response) => response.status === 201)!.json();
+  expect(await responses.find((response) => response.status === 200)!.json()).toEqual(saved);
+  expect(await db.feedback.count({ where: { userId: user.userId, submissionId } })).toBe(1);
+  const key = `feedback|${user.userId}`;
+  expect(await db.rateLimit.findUnique({ where: { key } })).toMatchObject({ count: 1 });
+  await db.rateLimit.update({
+    where: { key },
+    data: { count: FEEDBACK_PER_MINUTE, lastRequest: BigInt(Date.now() + 60_000) },
+  });
+  const replay = await post(user.cookie, { ...value, submissionId: submissionId.toUpperCase() });
+  expect(replay.status).toBe(200);
+  expect(await replay.json()).toEqual(saved);
+  expect(await db.rateLimit.findUnique({ where: { key } })).toMatchObject({
+    count: FEEDBACK_PER_MINUTE,
+  });
+  expect((await post(user.cookie, { ...value, submissionId: randomUUID() })).status).toBe(429);
+});
+
+it("treats the same submission ID from a different account as new feedback", async () => {
+  const { admin, user } = await setupUsers();
+  const value = { ...input, submissionId: randomUUID() };
+  const first = await post(user.cookie, value);
+  const second = await post(admin.cookie, { ...value, message: "Other user's feedback" });
+  expect(first.status).toBe(201);
+  expect(second.status).toBe(201);
+  const { data: userFeedback } = await first.json();
+  const { data: adminFeedback } = await second.json();
+  expect(adminFeedback.message).toBe("Other user's feedback");
+  expect(adminFeedback.id).not.toBe(userFeedback.id);
+  const replay = await post(admin.cookie, value);
+  expect(replay.status).toBe(200);
+  expect(await replay.json()).toEqual({ data: adminFeedback });
+});
+
 it("stores only the pathname and exports the user's own feedback without internal notes", async () => {
   const { admin, user } = await setupUsers();
   vi.stubEnv("VERCEL_GIT_COMMIT_SHA", "e".repeat(40));
@@ -138,7 +178,7 @@ it("stores only the pathname and exports the user's own feedback without interna
           saved.id,
           admin.cookie,
           { status: "TRIAGED", adminNote: "Internal fixture note" },
-          statusHeaders(saved.updatedAt.toISOString()),
+          updateHeaders(saved.updatedAt.toISOString()),
         )
       ).status,
     ).toBe(200);
@@ -272,9 +312,9 @@ it("rejects stale status writes and records events only for saved status changes
   expect((await update(id, admin.cookie, { adminNote: "a".repeat(8500) })).status).toBe(413);
   expect((await update(id, admin.cookie, { status: "CLOSED" })).status).toBe(400);
   expect(
-    (await update(id, admin.cookie, { status: "CLOSED" }, statusHeaders("invalid"))).status,
+    (await update(id, admin.cookie, { status: "CLOSED" }, updateHeaders("invalid"))).status,
   ).toBe(400);
-  const originalHeaders = statusHeaders(initial.updatedAt);
+  const originalHeaders = updateHeaders(initial.updatedAt);
   expect(
     (await update(randomUUID(), admin.cookie, { status: "CLOSED" }, originalHeaders)).status,
   ).toBe(404);
@@ -284,7 +324,12 @@ it("rejects stale status writes and records events only for saved status changes
   ]);
   expect(responses.map(({ status }) => status).sort()).toEqual([200, 409]);
   const { data: triaged } = await responses.find((response) => response.ok)!.json();
-  const note = await update(id, admin.cookie, { adminNote: "Note only" });
+  const note = await update(
+    id,
+    admin.cookie,
+    { adminNote: " Note only " },
+    updateHeaders(triaged.updatedAt),
+  );
   expect(note.status).toBe(200);
   const { data: withNote } = await note.json();
   expect(withNote).toMatchObject({ status: "TRIAGED", adminNote: "Note only" });
@@ -293,7 +338,7 @@ it("rejects stale status writes and records events only for saved status changes
     id,
     admin.cookie,
     { status: "CLOSED", adminNote: null },
-    statusHeaders(triaged.updatedAt),
+    updateHeaders(triaged.updatedAt),
   );
   expect(stale.status).toBe(409);
   expect((await stale.json()).error.code).toBe("CONFLICT");
@@ -301,7 +346,9 @@ it("rejects stale status writes and records events only for saved status changes
     status: "TRIAGED",
     adminNote: "Note only",
   });
-  expect((await update(id, admin.cookie, { adminNote: null })).status).toBe(200);
+  expect(
+    (await update(id, admin.cookie, { adminNote: null }, updateHeaders(withNote.updatedAt))).status,
+  ).toBe(200);
   const cleared = await db.feedback.findUniqueOrThrow({ where: { id } });
   expect(cleared.adminNote).toBeNull();
   expect(
@@ -310,7 +357,7 @@ it("rejects stale status writes and records events only for saved status changes
         id,
         admin.cookie,
         { status: "CLOSED" },
-        statusHeaders(cleared.updatedAt.toISOString()),
+        updateHeaders(cleared.updatedAt.toISOString()),
       )
     ).status,
   ).toBe(200);
@@ -329,4 +376,50 @@ it("rejects stale status writes and records events only for saved status changes
     previousFeedbackStatus: "TRIAGED",
     newFeedbackStatus: "CLOSED",
   });
+});
+
+it("rejects a note-only edit from a second admin after the record closes", async () => {
+  const { admin, user } = await setupUsers();
+  const otherAdmin = await createSignedInUser(db, "feedback-other-admin@example.test");
+  await db.user.update({ where: { id: otherAdmin.userId }, data: { platformRole: "ADMIN" } });
+  const {
+    data: { id },
+  } = await (await post(user.cookie)).json();
+  const read = (cookie: string) =>
+    apiRequest(detail, `${route}/${id}`, {
+      cookie,
+      params: { feedbackId: id },
+    });
+  const { data: first } = await (await read(admin.cookie)).json();
+  const { data: second } = await (await read(otherAdmin.cookie)).json();
+  const closed = await update(
+    id,
+    admin.cookie,
+    { status: "CLOSED", adminNote: "Closing decision" },
+    updateHeaders(first.updatedAt),
+  );
+  expect(closed.status).toBe(200);
+  const stale = await update(
+    id,
+    otherAdmin.cookie,
+    { adminNote: "Old draft" },
+    updateHeaders(second.updatedAt),
+  );
+  expect(stale.status).toBe(409);
+  expect((await stale.json()).error.code).toBe("CONFLICT");
+  const { data: saved } = await (await read(otherAdmin.cookie)).json();
+  expect(await closed.json()).toEqual({ data: saved });
+  expect(saved).toMatchObject({ status: "CLOSED", adminNote: "Closing decision" });
+  expect(await db.platformAuditEvent.count({ where: { feedbackId: id } })).toBe(1);
+});
+
+it("requires the concurrency header for a note-only edit", async () => {
+  const { admin, user } = await setupUsers();
+  const {
+    data: { id },
+  } = await (await post(user.cookie)).json();
+  const response = await update(id, admin.cookie, { adminNote: "Note without a token" });
+  expect(response.status).toBe(400);
+  expect((await response.json()).error.code).toBe("VALIDATION_ERROR");
+  expect(await db.feedback.findUnique({ where: { id } })).toMatchObject({ adminNote: null });
 });

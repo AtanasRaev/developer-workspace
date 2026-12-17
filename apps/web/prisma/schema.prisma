@@ -127,18 +127,20 @@ model User {
 }
 
 model Feedback {
-  id         String           @id @default(uuid(7)) @db.Uuid
-  userId     String           @db.Uuid
-  category   FeedbackCategory
-  message    String           @db.VarChar(2000)
-  pagePath   String?          @db.VarChar(2048)
-  appVersion String?          @db.VarChar(128)
-  status     FeedbackStatus   @default(dbgenerated("'NEW'::\"FeedbackStatus\""))
-  adminNote  String?          @db.VarChar(1000)
-  createdAt  DateTime         @default(now()) @db.Timestamptz(3)
-  updatedAt  DateTime         @updatedAt @db.Timestamptz(3)
-  user       User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id           String           @id @default(uuid(7)) @db.Uuid
+  userId       String           @db.Uuid
+  submissionId String?          @db.Uuid
+  category     FeedbackCategory
+  message      String           @db.VarChar(2000)
+  pagePath     String?          @db.VarChar(2048)
+  appVersion   String?          @db.VarChar(128)
+  status       FeedbackStatus   @default(dbgenerated("'NEW'::\"FeedbackStatus\""))
+  adminNote    String?          @db.VarChar(1000)
+  createdAt    DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime         @updatedAt @db.Timestamptz(3)
+  user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  @@unique([userId, submissionId])
   @@index([createdAt(sort: Desc), id(sort: Desc)])
   @@index([userId, createdAt(sort: Desc), id(sort: Desc)])
   @@index([status, createdAt(sort: Desc), id(sort: Desc)])

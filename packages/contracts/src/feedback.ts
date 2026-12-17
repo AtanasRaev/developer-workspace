@@ -32,6 +32,7 @@ const PagePath = z
 
 export const CreateFeedbackInput = z.strictObject({
   category: FeedbackCategory,
+  submissionId: z.uuid().describe("Reuse this UUID when you retry the same draft.").optional(),
   message: z
     .string()
     .trim()
@@ -47,10 +48,10 @@ export const UpdateFeedbackInput = z
     status: FeedbackStatus.optional(),
     adminNote: z
       .string()
-      .trim()
-      .min(1)
-      .max(MAX_FEEDBACK_NOTE_LENGTH)
-      .refine((value) => !value.includes("\u0000"))
+      .regex(/^(?![\s\S]*\u0000)\s*\S/)
+      .refine((value) => Array.from(value).length <= MAX_FEEDBACK_NOTE_LENGTH)
+      .meta({ maxLength: MAX_FEEDBACK_NOTE_LENGTH })
+      .describe("The server removes outer whitespace after it checks the submitted text.")
       .nullable()
       .optional(),
   })

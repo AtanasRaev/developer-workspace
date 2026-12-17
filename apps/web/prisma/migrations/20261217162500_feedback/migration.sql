@@ -7,6 +7,7 @@ CREATE TYPE "FeedbackStatus" AS ENUM ('NEW', 'TRIAGED', 'CLOSED');
 CREATE TABLE "Feedback" (
     "id" UUID NOT NULL PRIMARY KEY,
     "userId" UUID NOT NULL,
+    "submissionId" UUID,
     "category" "FeedbackCategory" NOT NULL,
     "message" VARCHAR(2000) NOT NULL,
     "pagePath" VARCHAR(2048),
@@ -24,6 +25,7 @@ CREATE TABLE "Feedback" (
     )
 );
 
+CREATE UNIQUE INDEX "Feedback_userId_submissionId_key" ON "Feedback" ("userId", "submissionId");
 CREATE INDEX "Feedback_createdAt_id_idx" ON "Feedback" ("createdAt" DESC, "id" DESC);
 CREATE INDEX "Feedback_userId_createdAt_id_idx" ON "Feedback" ("userId", "createdAt" DESC, "id" DESC);
 CREATE INDEX "Feedback_status_createdAt_id_idx" ON "Feedback" ("status", "createdAt" DESC, "id" DESC);
@@ -36,7 +38,7 @@ BEGIN
     IF EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'devws_app_runtime') THEN
         REVOKE ALL ON "Feedback" FROM devws_app_runtime;
         GRANT SELECT ON "Feedback" TO devws_app_runtime;
-        GRANT INSERT ("id", "userId", "category", "message", "pagePath", "appVersion", "createdAt", "updatedAt")
+        GRANT INSERT ("id", "userId", "submissionId", "category", "message", "pagePath", "appVersion", "createdAt", "updatedAt")
             ON "Feedback" TO devws_app_runtime;
         GRANT UPDATE ("status", "adminNote", "updatedAt") ON "Feedback" TO devws_app_runtime;
     END IF;

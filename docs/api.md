@@ -604,15 +604,17 @@ The grant body is JSON with up to 4096 bytes. Set `plan` to `FREE` or `PRO`. Set
 
 | Method and path                             | Result                                                                                |
 | ------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `POST /api/v1/feedback`                     | `201` with the saved feedback ID, category, message, status, and creation time.       |
+| `POST /api/v1/feedback`                     | `201` for a new submission or `200` for a retry. Both return the saved feedback.      |
 | `GET /api/v1/admin/feedback`                | A page with feedback IDs, message previews, categories, statuses, and creation times. |
 | `GET /api/v1/admin/feedback/{feedbackId}`   | The feedback record with the submitter's ID, name, and email.                         |
 | `PATCH /api/v1/admin/feedback/{feedbackId}` | The saved record after a change to the status, admin note, or both.                   |
 
-Submission requires a browser session and the exact Origin. Send `category` as `BUG`, `IDEA`, or `OTHER`. Send a `message` with 1 to 2,000 characters after the server removes outer whitespace. You can also send `pagePath`. The server removes the query string and fragment and checks that the result is a local path of at most 2,048 characters. The body limit is 32,768 bytes. The server accepts five valid submission requests per user per UTC minute. Further requests give `429 RATE_LIMITED`.
+Submission requires a browser session and the exact Origin. Send `category` as `BUG`, `IDEA`, or `OTHER`. Send a `message` with 1 to 2,000 characters after the server removes outer whitespace. You can also send `pagePath`. The server removes the query string and fragment and checks that the result is a local path of at most 2,048 characters. The body limit is 32,768 bytes.
+
+To make a submission safe to retry, send a client-generated UUID as `submissionId`. Use the same UUID for retries of the same draft. If the signed-in user already saved feedback with that UUID, the server returns the saved record with `200`. Both success responses include the feedback ID, category, message, status, and creation time. Another user can use the same UUID for their own submission. The limit is five new submissions per user per UTC minute. Further new submissions give `429 RATE_LIMITED`. Retries of saved submissions do not count against this limit.
 
 The admin routes use the platform administration access check and unknown-route response. Supply `status` and `category` to filter the list. The order is descending by creation time, then descending by ID. The list takes `limit` (1 to 100, default 20). To get the next page, send `pagination.nextCursor` as `cursor` with the same filters.
 
-An admin write requires the exact Origin and a JSON body of up to 8,192 bytes. Set `status` to `NEW`, `TRIAGED`, or `CLOSED`. Set `adminNote` to 1 to 1,000 characters or to `null` to clear it. Supply at least one of these fields.
+An admin write requires the exact Origin and a JSON body of up to 8,192 bytes. Set `status` to `NEW`, `TRIAGED`, or `CLOSED`. Set `adminNote` to text or to `null` to clear it. Supply at least one of these fields. Note text must contain at least one character other than whitespace. The server rejects the NUL character. The limit is 1,000 Unicode code points in the submitted text, including outer whitespace. After validation, the server removes outer whitespace before it stores the note.
 
-If you send `status`, set the `X-Feedback-Updated-At` header to the saved record's `updatedAt` value. If the record changed, the server returns `409 CONFLICT`. Read the record again before you retry. A status change adds one audit event in the same transaction. A request that saves the current status adds no event.
+For each PATCH, set the `X-Feedback-Updated-At` header to the saved record's `updatedAt` value. A missing or invalid header gives `400 VALIDATION_ERROR`. If the record changed, the server returns `409 CONFLICT`. Read the record again before you retry. A status change adds one audit event in the same transaction. A request that saves the current status adds no event.

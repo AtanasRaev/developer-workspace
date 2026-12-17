@@ -28,7 +28,7 @@ export function TriageForm({ item }: { item: TriageValues & { id: string } }) {
     event.preventDefault();
     if (pending) return;
     const nextStatus = status === saved.status ? undefined : status;
-    const note = adminNote.trim() || null;
+    const note = adminNote === "" ? null : adminNote;
     const nextNote = note === saved.adminNote ? undefined : note;
     if (nextStatus === undefined && nextNote === undefined) {
       setResult({ ok: true, message: "There are no changes to save." });
@@ -37,12 +37,12 @@ export function TriageForm({ item }: { item: TriageValues & { id: string } }) {
     setPending(true);
     setResult(undefined);
     try {
-      const headers = new Headers({ "Content-Type": "application/json" });
-      if (nextStatus !== undefined)
-        headers.set(EXPECTED_FEEDBACK_UPDATED_AT_HEADER, saved.updatedAt);
       const response = await fetch(`/api/v1/admin/feedback/${item.id}`, {
         method: "PATCH",
-        headers,
+        headers: {
+          "Content-Type": "application/json",
+          [EXPECTED_FEEDBACK_UPDATED_AT_HEADER]: saved.updatedAt,
+        },
         body: JSON.stringify({ status: nextStatus, adminNote: nextNote }),
       });
       if (response.ok) {

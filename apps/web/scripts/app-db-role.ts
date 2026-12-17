@@ -165,6 +165,7 @@ export const runtimeGrants: Grant[] = [
     columns: [
       "id",
       "userId",
+      "submissionId",
       "category",
       "message",
       "pagePath",

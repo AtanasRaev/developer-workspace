@@ -14,17 +14,32 @@ const categories = { BUG: "Bug", IDEA: "Idea", OTHER: "Other" };
 const selectStyle = "min-h-9 rounded-md border border-input bg-background px-2";
 const myFeedbackPath = "/app/settings/feedback";
 const requestTimeoutMs = 15_000;
-const unknownResult =
-  "Check My feedback before you send again. The server may have saved your message.";
+const unknownResult = Symbol();
+const unknownResultWarning = (
+  <>
+    Check{" "}
+    <a
+      className="underline underline-offset-4"
+      href={myFeedbackPath}
+      target="_blank"
+      rel="noopener"
+      aria-label="My feedback (opens in a new tab)"
+    >
+      My feedback
+    </a>{" "}
+    before you send again. The server may have saved your message.
+  </>
+);
 
 export function SendFeedback() {
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
   const notice = useRef<HTMLParagraphElement>(null);
   const activeRequest = useRef<AbortController>(null);
+  const submissionId = useRef<string>(null);
   const [pending, setPending] = useState(false);
   const [sent, setSent] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<string | typeof unknownResult>("");
   const [closedWithUnknownResult, setClosedWithUnknownResult] = useState(false);
 
   useEffect(() => {
@@ -39,6 +54,13 @@ export function SendFeedback() {
     if (error || sent) notice.current?.focus();
   }, [error, sent]);
 
+  function refreshFirstPage() {
+    const { pathname, search } = window.location;
+    if (pathname === myFeedbackPath && !new URLSearchParams(search).has("cursor")) {
+      router.refresh();
+    }
+  }
+
   function close() {
     const request = activeRequest.current;
     activeRequest.current = null;
@@ -48,6 +70,7 @@ export function SendFeedback() {
     setSent(false);
     setError("");
     dialog.current?.close();
+    if (request) refreshFirstPage();
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -61,6 +84,7 @@ export function SendFeedback() {
       return;
     }
     const controller = new AbortController();
+    submissionId.current ??= crypto.randomUUID();
     activeRequest.current = controller;
     const timeout = window.setTimeout(() => controller.abort(), requestTimeoutMs);
     setPending(true);
@@ -75,26 +99,29 @@ export function SendFeedback() {
           category: data.get("category"),
           message: data.get("message"),
           pagePath,
+          submissionId: submissionId.current,
         }),
       });
       await response.text();
       if (activeRequest.current !== controller) return;
       if (response.ok) {
         form.reset();
+        submissionId.current = null;
         setSent(true);
-        const { pathname, search } = window.location;
-        if (pathname === myFeedbackPath && !new URLSearchParams(search).has("cursor")) {
-          router.refresh();
-        }
+        refreshFirstPage();
       } else if (response.status === 429) {
         setError("You sent too much feedback. Try again in the next minute.");
       } else if (response.status === 400) {
         setError("Enter a message and check the category.");
       } else {
         setError(unknownResult);
+        refreshFirstPage();
       }
     } catch {
-      if (activeRequest.current === controller) setError(unknownResult);
+      if (activeRequest.current === controller) {
+        setError(unknownResult);
+        refreshFirstPage();
+      }
     } finally {
       window.clearTimeout(timeout);
       if (activeRequest.current === controller) {
@@ -119,7 +146,7 @@ export function SendFeedback() {
       </button>
       {closedWithUnknownResult && (
         <p role="alert" className="w-full text-sm text-destructive">
-          {unknownResult}
+          {unknownResultWarning}
         </p>
       )}
       <dialog
@@ -169,6 +196,9 @@ export function SendFeedback() {
               <textarea
                 id="feedback-message"
                 name="message"
+                onChange={(event) => {
+                  if (event.currentTarget.value === "") submissionId.current = null;
+                }}
                 required
                 readOnly={pending}
                 maxLength={MAX_FEEDBACK_MESSAGE_LENGTH}
@@ -193,7 +223,7 @@ export function SendFeedback() {
             </label>
             {error && (
               <p ref={notice} tabIndex={-1} role="alert" className="text-destructive">
-                {error}
+                {error === unknownResult ? unknownResultWarning : error}
               </p>
             )}
             <div className="flex flex-wrap gap-2">

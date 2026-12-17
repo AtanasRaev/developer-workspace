@@ -51,6 +51,17 @@ export function countFeedbackStatusEvents(feedbackId: string): Promise<number> {
   });
 }
 
+export function countFeedbackSubmissions(email: string): Promise<number> {
+  return withTestDatabase(async (client) => {
+    const { rows } = await client.query<{ count: number }>(
+      `SELECT count(*)::int FROM "Feedback" f JOIN "User" u ON u.id = f."userId"
+       WHERE u.email = $1`,
+      [email],
+    );
+    return rows[0]!.count;
+  });
+}
+
 export function seedWorkspacePageTeams(
   owner: keyof typeof E2E_USERS,
   prefix: string,

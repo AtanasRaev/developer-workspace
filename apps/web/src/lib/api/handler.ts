@@ -33,7 +33,7 @@ export interface ApiHandlerInput<P, Q, A extends boolean, B> {
 }
 
 /** A result in the success envelope, or a complete response (for example the OpenAPI document). */
-export type ApiResult = { data: unknown; pagination?: Pagination } | Response;
+export type ApiResult = { data: unknown; pagination?: Pagination; status?: 200 | 201 } | Response;
 
 export interface ApiRouteConfig<P, Q, A extends boolean, B> {
   /** Fixed route pattern for the request log, for example `/api/v1/workspaces/[id]`. */
@@ -177,7 +177,7 @@ export function apiHandler<P = undefined, Q = undefined, A extends boolean = fal
           const data = config.response ? config.response.parse(result.data) : result.data;
           response = Response.json(
             result.pagination === undefined ? { data } : { data, pagination: result.pagination },
-            { status: config.successStatus ?? 200 },
+            { status: result.status ?? config.successStatus ?? 200 },
           );
         }
       } catch (error) {

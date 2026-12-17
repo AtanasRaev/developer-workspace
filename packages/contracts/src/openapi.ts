@@ -870,6 +870,10 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           parameters: [originParameter],
           requestBody: writeBody("CreateFeedbackInput", FEEDBACK_SUBMIT_MAX_BYTES),
           responses: {
+            "200": successResponse(
+              "Feedback already saved for this submission ID.",
+              "FeedbackEnvelope",
+            ),
             "201": successResponse("Feedback saved.", "FeedbackEnvelope"),
             "400": errorResponse("The request is not valid."),
             "403": errorResponse("The origin is not allowed."),
@@ -927,8 +931,8 @@ export function buildOpenApiDocument(sessionCookieName: string) {
             {
               name: EXPECTED_FEEDBACK_UPDATED_AT_HEADER,
               in: "header",
-              required: false,
-              description: "When you send status, include the record's updatedAt value.",
+              required: true,
+              description: "Set this header to the record's updatedAt value for each update.",
               schema: parameterSchema(FeedbackUpdatedAt),
             },
           ],

@@ -449,7 +449,7 @@ The migration adds `UserPreferences.onboardingHidden` with a default of `false`.
 
 ## Feedback (Implemented, v0.9 slice 2)
 
-`Feedback` stores account submissions. Its foreign key removes feedback when the account record is deleted. Its indexes sort by creation time and ID. Separate indexes support reads by user, status, and category. The runtime can select records and insert submissions. It can update only status, admin note, and the update time.
+`Feedback` stores account submissions. Its foreign key removes feedback when the account record is deleted. The list indexes sort by creation time and ID. Separate indexes support reads by user, status, and category. A unique index allows one record per user and submission ID. The submission ID can be null. The runtime can select records and insert submissions. It can update only status, admin note, and the update time.
 
 The feedback table and its indexes start empty. Each migration uses a two-second local lock timeout.
 

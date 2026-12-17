@@ -404,13 +404,21 @@ it("submits and triages feedback with the restricted runtime login", async () =>
   const admin = await createSignedInUser(runtimeDb!, "runtime-feedback-admin@example.test");
   await fixtureDb.user.update({ where: { id: admin.userId }, data: { platformRole: "ADMIN" } });
   const headers = { origin: BASE_URL, "content-type": "application/json" };
-  const submission = await apiRequest(submitFeedback, "/feedback", {
+  const makeSubmission = {
     method: "POST",
     cookie: user.cookie,
     headers,
-    body: JSON.stringify({ category: "BUG", message: "Synthetic feedback" }),
-  });
+    body: JSON.stringify({
+      category: "BUG",
+      message: "Synthetic feedback",
+      submissionId: randomUUID(),
+    }),
+  };
+  const submission = await apiRequest(submitFeedback, "/feedback", makeSubmission);
   expect(submission.status).toBe(201);
+  const replay = await apiRequest(submitFeedback, "/feedback", makeSubmission);
+  expect(replay.status).toBe(200);
+  expect(await replay.json()).toEqual(await submission.clone().json());
   const {
     data: { id },
   } = await submission.json();

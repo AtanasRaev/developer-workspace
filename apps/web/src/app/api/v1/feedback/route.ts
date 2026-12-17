@@ -11,8 +11,7 @@ export const POST = apiHandler({
   body: CreateFeedbackInput,
   maxBodyBytes: FEEDBACK_SUBMIT_MAX_BYTES,
   response: FeedbackItem,
-  successStatus: 201,
-  handle: async ({ principal, body }) => ({ data: await submitFeedback(principal.userId, body) }),
+  handle: async ({ principal, body }) => submitFeedback(principal.userId, body),
 });
 
 export const { GET, HEAD, PUT, PATCH, DELETE, OPTIONS } = getExplicitRouteFallbackHandlers(
