@@ -257,7 +257,7 @@ export function SendFeedback() {
               />
               Include current page path
             </label>
-            {editedReplay && (
+            {editedReplay && error !== unknownResult && (
               <div>
                 <p ref={error ? undefined : notice} tabIndex={-1} role="status">
                   The earlier version was already saved. This retry did not send your edits.
