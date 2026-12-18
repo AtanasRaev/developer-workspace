@@ -90,6 +90,7 @@ const document = buildOpenApiDocument("better-auth.session_token");
 type Schema = Record<string, unknown>;
 type Operation = {
   security?: Record<string, unknown>[];
+  parameters?: Record<string, unknown>[];
   requestBody?: { "x-max-body-bytes": number; content: Record<string, { schema: Schema }> };
   responses: Record<string, { content?: Record<string, { schema: Schema }> }>;
 };
@@ -398,16 +399,27 @@ describe("terminal bearer operations", () => {
   it("uses the timer credential and the real handler for reads and writes", async () => {
     const getOp = operation(timerPath, "GET");
     const patchOp = operation(timerPath, "PATCH");
+    const timerQueryPath = `/workspaces/${workspaceId}/timer?projectId=${projectId}`;
     const authorization = token("TIMER");
     expect(getOp.security).toContainEqual({ terminalBearer: [] });
     expect(patchOp.security).toContainEqual({ terminalBearer: [] });
+    expect(getOp.parameters).toContainEqual(
+      expect.objectContaining({ name: "projectId", in: "query" }),
+    );
+    expect(patchOp.parameters).toContainEqual(
+      expect.objectContaining({ name: "projectId", in: "query" }),
+    );
     storage.getTimer.mockResolvedValue(timer);
     await checkResponse(
-      await call(timerGet, timerPath, { headers: { authorization } }),
+      await apiRequest(timerGet, timerQueryPath, {
+        headers: { authorization },
+        params: { id: workspaceId },
+      }),
       getOp,
       200,
       { data: timer },
     );
+    expect(storage.getTimer.mock.calls[0]?.[2]).toBe(projectId);
     const input = { action: "stop", revision: 0, requestKey: deviceId, billable: false };
     validate(patchOp.requestBody!.content["application/json"]!.schema, input);
     const limit = patchOp.requestBody!["x-max-body-bytes"];
@@ -419,7 +431,13 @@ describe("terminal bearer operations", () => {
       headers: { authorization, "content-type": "application/json" },
       body,
     };
-    await checkResponse(await call(timerPatch, timerPath, options), patchOp, 200, { data: result });
+    await checkResponse(
+      await apiRequest(timerPatch, timerQueryPath, { ...options, params: { id: workspaceId } }),
+      patchOp,
+      200,
+      { data: result },
+    );
+    expect(storage.updateTimer.mock.calls[0]?.[2]).toBe(projectId);
     await checkError(
       await call(timerPatch, timerPath, { ...options, body: body + " " }),
       patchOp,
