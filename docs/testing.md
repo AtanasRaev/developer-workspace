@@ -215,6 +215,7 @@ Most integration tests delete data before each test. The next reset deletes any 
 | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | All files in `tests/integration/` except the files below | `resetTestDatabase` in `beforeEach`: before each test                                                                                                |
 | `authorization-matrix.test.ts`                           | `resetTestDatabase` in `beforeAll`. Each group has its own records for writes.                                                                       |
+| `authorization-matrix-sessions.test.ts`                  | `resetTestDatabase` once in `beforeAll`. The tests share read fixtures and use separate records for permitted writes.                                |
 | `authorization-matrix-controls.test.ts`                  | `resetTestDatabase` in `beforeAll`. Each operation resets the business records in the guarded test database and preserves synthetic signed-in users. |
 | `auth-endpoints.test.ts`                                 | `resetTestDatabase` in `beforeAll`: one time, before the first test of the file                                                                      |
 | `page-session.test.ts`, `report-intake.test.ts`          | `resetTestDatabase` in `beforeEach` and `afterAll`.                                                                                                  |
