@@ -1,11 +1,12 @@
 "use client";
 
 import type { BillingSession } from "@devws/contracts";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
 import { billingErrorMessage } from "@/modules/billing/presentation";
 
 type BillingAction = "checkout" | "portal";
+const subscribeToHydration = () => () => {};
 
 export function BillingActions({
   showUpgrade,
@@ -14,6 +15,11 @@ export function BillingActions({
   showUpgrade: boolean;
   showManage: boolean;
 }) {
+  const ready = useSyncExternalStore(
+    subscribeToHydration,
+    () => true,
+    () => false,
+  );
   const inFlight = useRef(false);
   const [pending, setPending] = useState<BillingAction | null>(null);
   const [message, setMessage] = useState("");
@@ -24,7 +30,7 @@ export function BillingActions({
   }, [message]);
 
   async function openBilling(action: BillingAction) {
-    if (inFlight.current) return;
+    if (!ready || inFlight.current) return;
     inFlight.current = true;
     setPending(action);
     setMessage("");
@@ -51,14 +57,17 @@ export function BillingActions({
     <div className="grid gap-2">
       <div className="flex flex-wrap gap-2">
         {showUpgrade && (
-          <Button disabled={pending !== null} onClick={() => void openBilling("checkout")}>
+          <Button
+            disabled={!ready || pending !== null}
+            onClick={() => void openBilling("checkout")}
+          >
             {pending === "checkout" ? "Opening Checkout…" : "Upgrade to Pro"}
           </Button>
         )}
         {showManage && (
           <Button
             variant="outline"
-            disabled={pending !== null}
+            disabled={!ready || pending !== null}
             onClick={() => void openBilling("portal")}
           >
             {pending === "portal" ? "Opening billing…" : "Manage billing"}

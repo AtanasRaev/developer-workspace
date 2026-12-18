@@ -14,7 +14,7 @@ test("billing controls open sessions, display errors, and leave the plan to Stri
   const billing = page.getByRole("region", { name: "Billing" });
   const upgrade = billing.getByRole("button", { name: "Upgrade to Pro" });
   const manage = billing.getByRole("button", { name: "Manage billing" });
-  await expect(upgrade).toBeVisible();
+  await expect(upgrade).toBeEnabled();
   await expect(manage).toHaveCount(0);
 
   const responses = [409, 429, 502, 503];
@@ -48,9 +48,22 @@ test("billing controls open sessions, display errors, and leave the plan to Stri
     );
   }
 
-  await upgrade.click();
-  await expect(billing.getByRole("button", { name: "Opening Checkout…" })).toBeDisabled();
-  releaseFirst();
+  // Hold a real intercepted request until the pending state is visible. Always release it
+  // before test teardown, also when the assertion fails.
+  try {
+    await Promise.all([
+      page.waitForRequest(
+        (request) =>
+          request.url() === `${BASE_URL}/api/v1/account/billing/checkout` &&
+          request.method() === "POST",
+      ),
+      upgrade.click(),
+    ]);
+    await expect(billing.getByRole("button", { name: "Opening Checkout…" })).toBeDisabled();
+    await expect.poll(() => requests).toBe(1);
+  } finally {
+    releaseFirst();
+  }
   await expect(billing.getByRole("alert")).toHaveText(
     "You already have Pro. Refresh the page to see your current plan.",
   );
@@ -59,6 +72,7 @@ test("billing controls open sessions, display errors, and leave the plan to Stri
     "We could not connect to Stripe. Try again later.",
     "Billing is unavailable right now. Try again later.",
   ]) {
+    await expect(upgrade).toBeEnabled();
     await upgrade.click();
     await expect(billing.getByRole("alert")).toHaveText(message);
   }
@@ -75,8 +89,8 @@ test("billing controls open sessions, display errors, and leave the plan to Stri
   await expect(billing.getByRole("status")).toHaveText("Checkout was canceled.");
   await seedE2eStripeBilling("billingUser", false);
   await page.reload();
-  await expect(upgrade).toBeVisible();
-  await expect(manage).toBeVisible();
+  await expect(upgrade).toBeEnabled();
+  await expect(manage).toBeEnabled();
   await manage.click();
   await expect(page).toHaveURL(portalUrl);
 
@@ -85,5 +99,5 @@ test("billing controls open sessions, display errors, and leave the plan to Stri
   await expect(billing.getByText("Stripe subscription", { exact: true })).toBeVisible();
   await expect(billing.getByText("Active", { exact: true })).toBeVisible();
   await expect(upgrade).toHaveCount(0);
-  await expect(manage).toBeVisible();
+  await expect(manage).toBeEnabled();
 });

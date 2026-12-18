@@ -1,5 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { parseBillingEnv } from "@/lib/env/billing";
+import { createStripeBillingClient } from "@/modules/billing/stripe-client";
 import { serverEnv } from "../e2e/support/env";
 import {
   childEnv,
@@ -72,6 +74,30 @@ describe("E2E server environment", () => {
       /must be the same test database URL/,
     );
     expect(() => childEnv({ [SERVER_ENV_KEY]: "[]" })).toThrow(/not a JSON object/);
+  });
+
+  it("keeps Stripe keys out of the default browser run and prevents SDK access when billing is enabled", () => {
+    const shell = {
+      ...SHELL,
+      STRIPE_SECRET_KEY: "sk_test_shell",
+      STRIPE_WEBHOOK_SECRET: "whsec_shell",
+      STRIPE_PRO_PRICE_ID: "price_shell",
+    };
+    vi.stubEnv("DEVWS_E2E_BILLING_ENABLED", "0");
+    const disabled = childEnv({ ...shell, [SERVER_ENV_KEY]: JSON.stringify(serverEnv(TEST_URL)) });
+    expect(parseBillingEnv(disabled)).toEqual({ enabled: false });
+    expect(disabled).not.toHaveProperty("STRIPE_SECRET_KEY");
+
+    vi.stubEnv("DEVWS_E2E_BILLING_ENABLED", "1");
+    const enabled = childEnv({ ...shell, [SERVER_ENV_KEY]: JSON.stringify(serverEnv(TEST_URL)) });
+    expect(enabled.STRIPE_SECRET_KEY).not.toBe(shell.STRIPE_SECRET_KEY);
+    expect(enabled.STRIPE_WEBHOOK_SECRET).not.toBe(shell.STRIPE_WEBHOOK_SECRET);
+    expect(enabled.STRIPE_PRO_PRICE_ID).not.toBe(shell.STRIPE_PRO_PRICE_ID);
+    const config = parseBillingEnv(enabled);
+    if (!config.enabled) throw new Error("Expected synthetic billing configuration.");
+    expect(() => createStripeBillingClient(config)).toThrow(
+      "A Stripe test-mode API key is required.",
+    );
   });
 });
 

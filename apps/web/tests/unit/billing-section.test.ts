@@ -28,6 +28,11 @@ function render(billing: AccountBilling, checkoutReturn?: string | string[]) {
   return renderToStaticMarkup(createElement(BillingSection, { billing, checkoutReturn }));
 }
 
+it("keeps billing controls disabled until the browser hydrates", () => {
+  const html = render({ ...free, hasCustomer: true });
+  expect(html.match(/<button[^>]*disabled=""/g)).toHaveLength(2);
+});
+
 it.each([
   [free, true, false],
   [{ ...free, hasCustomer: true }, true, true],

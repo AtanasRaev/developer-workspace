@@ -206,9 +206,11 @@ export function serverEnv(databaseUrl: string = runtimeDatabaseUrl()): Record<st
     GITHUB_PILOT_BINDING: JSON.stringify(E2E_GITHUB_BINDING),
     // The browser test intercepts the listing API. An unparseable key prevents any real calls.
     GITHUB_PILOT_PRIVATE_KEY: "e2e-unparseable-key-for-browser-tests",
+    // Enable the controls without a usable API key. The server rejects it before constructing
+    // the Stripe SDK if a browser request reaches the real billing routes.
     ...(process.env.DEVWS_E2E_BILLING_ENABLED === "1"
       ? {
-          STRIPE_SECRET_KEY: "sk_test_e2e",
+          STRIPE_SECRET_KEY: "e2e-no-stripe",
           STRIPE_WEBHOOK_SECRET: "whsec_e2e",
           STRIPE_PRO_PRICE_ID: "price_e2e",
         }

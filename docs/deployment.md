@@ -55,6 +55,7 @@ File: `.github/workflows/ci.yml`. Triggers: each `push` (all branches) and each 
 | First-load JavaScript budget                      | `pnpm --filter @devws/web exec node scripts/check-js-budget.ts`                                                                                                                                                                                                                           |
 | Chromium for Playwright                           | `pnpm --filter @devws/web exec playwright install --with-deps chromium`                                                                                                                                                                                                                   |
 | E2E tests                                         | `node apps/web/scripts/with-font-fixture.ts pnpm test:e2e` (after the integration tests)                                                                                                                                                                                                  |
+| E2E billing controls                              | `DEVWS_E2E_BILLING_ENABLED=1 node apps/web/scripts/with-font-fixture.ts pnpm test:e2e billing.spec.ts` (after the default browser suite)                                                                                                                                                  |
 | Playwright results of a failed run                | Artifact `playwright-results`, kept for 7 days                                                                                                                                                                                                                                            |
 
 Rules:
@@ -92,7 +93,7 @@ The `Compose smoke` job builds the images and starts a separate Compose project 
 
 The step `Build without secrets` starts the local font fixture and `pnpm build` with `env -i`. The step passes only `PATH`, `HOME`, `CI`, `NEXT_TELEMETRY_DISABLED`, and `COREPACK_ENABLE_DOWNLOAD_PROMPT`. The fixture supplies the installed Geist font over loopback. The build receives no test database URL or credentials.
 
-`pnpm test:e2e` makes a second build with the synthetic E2E values (refer to [docs/testing.md](testing.md)). This build replaces `apps/web/.next`.
+Each `pnpm test:e2e` run makes a build with the synthetic E2E values (refer to [docs/testing.md](testing.md)). This build replaces `apps/web/.next`. The default browser run has billing disabled. The enabled billing run intercepts the session requests and uses a synthetic API key that the server refuses before it creates a Stripe client. The unit and integration tests use fake Stripe clients and the local webhook signature functions. CI makes no Stripe API calls.
 
 ## Deploy workflow (Implemented, v0.0.7)
 
@@ -331,7 +332,7 @@ Do not set `DIRECT_URL`, `TEST_DATABASE_URL`, `BETTER_AUTH_TRUSTED_ORIGINS`, `BE
 
 ### Stripe billing configuration (Implemented in the repository, v1.0)
 
-The billing configuration is optional. Set all three variables to enable billing when the billing feature is available. Use Stripe test mode only. Keep the actual values outside Git.
+The billing configuration is optional. Set all three variables to enable test-mode billing. Keep the actual values outside Git.
 
 | Name                    | Type   | Placeholder           |
 | ----------------------- | ------ | --------------------- |
@@ -341,7 +342,41 @@ The billing configuration is optional. Set all three variables to enable billing
 
 The production configuration check rejects values that start with `sk_live_`, `rk_live_` or `pk_live_`. The server also checks the actual Secret values when it starts. An unset or empty variable disables billing.
 
-The Stripe SDK version `23.2.0` uses API version `2026-11-18.endive` by default. The app sets `apiVersion` to `2025-12-15.clover` for billing requests. The planned webhook uses snapshot payloads with the same API version.
+The app pins billing requests to Stripe API version `2025-12-15.clover`. Use the same version for webhook snapshot payloads.
+
+#### Stripe test-mode setup (Planned, owner)
+
+After the owner merges and deploys a verified build, use a Stripe sandbox or test-mode account for the approved test deployment.
+
+1. Create a Pro product with a recurring price in the test catalog. Save the Price ID for `STRIPE_PRO_PRICE_ID`. [Stripe product and price setup](https://docs.stripe.com/products-prices/manage-prices)
+2. Obtain a server-side test secret key for `STRIPE_SECRET_KEY`. The app accepts keys with the `sk_test_` or `rk_test_` prefix. A restricted key must permit the customer, Checkout, billing portal, and subscription operations that the app uses. [Stripe API keys](https://docs.stripe.com/keys)
+3. Configure the test-mode [customer portal](https://docs.stripe.com/customer-management/configure-portal) so the test customer can manage and cancel the subscription. Use the same test account as the product and price.
+4. In Stripe Workbench, create an event destination for the account. Select **Snapshot** and API version `2025-12-15.clover`. Select the webhook endpoint destination type and register `https://<host>/api/stripe/webhook` using the stable HTTPS host of the test deployment. Select only these three events.
+
+   - `checkout.session.completed`
+   - `customer.subscription.updated`
+   - `customer.subscription.deleted`
+
+   Copy the signing secret for this endpoint to `STRIPE_WEBHOOK_SECRET`. [Stripe webhook setup](https://docs.stripe.com/webhooks)
+
+5. Set the three environment variables in the approved environment. Save the secret key and signing secret as Vercel Secret variables. Use the real test Price ID in the Config variable. Deploy a verified build so the runtime receives the values. Leave the variables unset in environments where billing must remain disabled.
+6. With a permitted test account on that deployment, open **Account settings**. Complete a test Checkout and verify the corresponding webhook delivery gives `200`. Refresh settings to read the saved plan. Open **Manage billing**, cancel the test subscription, and check its saved status and the effective plan after Stripe sends the subscription event. A duplicate delivery must cause no second grant or audit event. The Checkout return page only shows a notice. The signed webhook controls changes to Stripe grants.
+
+#### Vercel Deployment Protection for Stripe webhooks (Planned, owner)
+
+Stripe must be able to send a POST to the webhook without a Vercel browser session. An already-public HTTPS host needs no protection bypass. The protected development host uses **All Deployments** protection, so Stripe needs a permitted way to reach the application on that host.
+
+Vercel's OPTIONS Allowlist applies only to preflight requests. Its Deployment Protection Exceptions apply to entire domains. Preserve the existing deployment protection scope. The owner must approve the following procedure for a protected test host.
+
+1. In the Vercel project, open **Settings → Deployment Protection → Protection Bypass for Automation**.
+2. Create a separate secret for the Stripe test webhook. Register the URL `https://<host>/api/stripe/webhook?x-vercel-protection-bypass=<BYPASS_SECRET>` in the private Stripe event destination settings. Replace the placeholder there only. Keep the secret separate from the deployment workflow bypass secret.
+3. Send a test event from Stripe. Check that the signed POST reaches the app and returns `200`. The app still verifies the Stripe signature for each request. Revoke the dedicated bypass secret when the endpoint is no longer needed, or rotate it and update the endpoint if it is exposed.
+
+An automation bypass secret grants access through Deployment Protection across the project and can bypass some Vercel system and bot protections. Treat the full webhook URL with that query parameter as a secret. Keep it out of Git, logs, screenshots and review text. [Vercel bypass options](https://vercel.com/docs/deployment-protection/methods-to-bypass-deployment-protection), [Protection Bypass for Automation](https://vercel.com/docs/deployment-protection/methods-to-bypass-deployment-protection/protection-bypass-automation)
+
+#### Plan grant coexistence (Implemented in the repository, v1.0)
+
+The effective plan is Pro while at least one active Pro grant exists from either `STRIPE` or `ADMIN_GRANT`. An active or trialing subscription for the configured price gets an open `STRIPE` grant. Other statuses and subscription deletions revoke only `STRIPE` grants. Existing admin grants keep their dates and revocation state. The webhook and admin writes share the per-user advisory lock. Each automatic grant or revocation has a plan audit event with the reserved `STRIPE_SYSTEM_ACTOR_ID` (`00000000-0000-4000-8000-000000000000`). Refer to [database grant rules](database.md#platform-roles-and-plans-implemented-v09-slice-1) and [Stripe security controls](security.md#stripe-test-mode-billing-implemented-in-the-repository-v10).
 
 ## Migration policy (Implemented, v0.0.7)
 
@@ -753,7 +788,7 @@ These changes reduce minutes. Some reduce the CI coverage. The agent did not mak
 ## Limits and risks (Implemented, v0.0.7)
 
 - The deployed development environment and local development share `devws_dev`. A local `db:migrate` changes the database of the deployed app. Use `db:migrate --create-only` and let the deploy workflow apply the migration, or make sure that the migration is compatible with the deployed version.
-- The bypass secret skips Deployment Protection for each deployment of the project. Keep it only in the repository secrets. Regenerate it when it can be known by others, then update the GitHub secret.
+- The deployment-workflow bypass secret skips Deployment Protection for each deployment of the project. Keep this secret only in the repository secrets. Regenerate it when it can be known by others, then update the GitHub secret. A protected Stripe test webhook uses a separate bypass secret with the same project-wide access. Keep the Stripe endpoint URL private.
 - Repository secrets are available to workflow runs on each branch. Only people with write access can start such runs. Refer to "Residual risk".
 - The Vercel token can deploy and change the development project. Keep its scope limited to this project, use an expiration date and rotate it.
 - `NEON_DEVELOPMENT_DIRECT_URL` uses the owner role of the development branch. A role with fewer permissions is Planned (v0.8).
