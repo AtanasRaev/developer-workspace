@@ -1,6 +1,6 @@
 # GitHub merge webhook
 
-## Behavior (Implemented locally)
+## Behavior (Implemented, v0.3)
 
 The development receiver accepts the GitHub App `pull_request` event when the action is `closed` and the pull request is merged. A signed `ping` does not write data. Other events do not change the app.
 
@@ -8,7 +8,7 @@ On the project Time page, the owner can see **Merged** and the merge time for an
 
 An accepted merge fact stays in the project after archive, disconnect, or confirmed loss of access. The marker stays on the saved association. The existing link checks determine if the destination is available. If the owner removes the association, its marker is no longer visible. Reconnecting does not rewrite a merge fact or move it to a different project. A merge accepted for one project never appears in another project. A new merge requires an active connection and a matching active session association. An ignored delivery does not store a receipt or a merge fact. There is no automatic backfill.
 
-## Intake and local setup (Implemented locally)
+## Intake and local setup (Implemented, v0.3)
 
 The receiver is a separate process with one POST route. Verify the SHA-256 HMAC on the raw request body before JSON parsing. Limit the body to 1 MiB. Bound request, database connection, and statement times. Use fixed responses. Keep payloads, headers, keys, connection strings, and raw errors out of diagnostics.
 
@@ -16,7 +16,9 @@ Use a webhook signing secret distinct from the GitHub App private key. Give the 
 
 Store the first accepted delivery receipt and the merge fact in one transaction. The first accepted fact fixes the merge timestamp. An exact accepted delivery retry succeeds without an additional write, even if the project later disconnects. A reused accepted delivery ID with a different body digest conflicts. A new delivery ID for the same merge returns a duplicate outcome without writing a receipt or a fact. Return success for a write after the database commits. After a temporary failure, inspect the fixed outcome and use GitHub's manual redelivery control. GitHub does not automatically redeliver failed deliveries.
 
-## Database roles (Implemented locally)
+<a name="database-roles-implemented-locally"></a>
+
+## Database roles (Implemented, v0.3)
 
 Use an isolated PostgreSQL 17 or later database for tests. The ordinary migration adds empty tables and an index. It does not create roles, create the ingest function, or grant access. The index build can briefly block writes to the association table. The previous application can use the expanded schema.
 
@@ -28,7 +30,7 @@ Provisioning preserves existing `PUBLIC` grants in the application database, inc
 
 The login roles can create objects in their own temporary schemas when the database grants `TEMPORARY`. Those objects can use storage during the session. Catalog visibility and normal PostgreSQL built-in routines, including the large-object API, also remain available. These capabilities do not grant access to application tables. Provisioning sets the search path of the four existing timer and billing routines to `pg_catalog, public, pg_temp` to prevent temporary tables from shadowing application tables. It checks the exact routine signatures, owner, invoker mode, and fixed path. The existing timer overlap routine still requires the caller's own table access. The ingest function uses only `pg_catalog, pg_temp` and qualified application tables.
 
-## Operator procedure (Implemented locally)
+## Operator procedure (Implemented, v0.3)
 
 1. Verify the isolated database and its migration ledger. Use an operator login that owns the database and application objects. The login needs `CREATEROLE` when it first creates the dedicated roles, or admin access to the pre-provisioned roles. PostgreSQL superuser access is unnecessary. Use a direct connection.
 2. Apply the migration with the guarded migration command. Verify that the application schema is `public`.
@@ -58,23 +60,25 @@ Set `GITHUB_WEBHOOK_TRUSTED_PROXY=1` on a production-mode local receiver only if
 
 Integration role tests require a disposable loopback cluster and an operator that can create roles. The tests assign synthetic passwords and use separate connections for the app and receiver. Never use a shared or hosted database for these role tests. For browser tests, `DEVWS_TEST_RUNTIME_DATABASE_URL` runs the web server as the test app login. The fixture connection still uses `TEST_DATABASE_URL`.
 
-## Existing installation transition (Planned)
+## Existing installation transition (Implemented, v0.3, development)
 
-Hosted provisioning needs approval. First verify the database endpoint and inventory its roles and clients. Verify that the existing migration login has the required operator privileges. Use `DIRECT_URL` and `--development` for the reviewed development target. Use `DATABASE_URL` for the candidate app runtime connection during `check` and `enable`. Keep the direct migration connection separate. On a managed service, create limited roles with SQL. A dashboard-created administrator role has too many privileges for runtime or receiver use.
+The development transition is recorded in the handoffs below. For a new installation, hosted provisioning needs approval. First verify the database endpoint and inventory its roles and clients. Verify that the existing migration login has the required operator privileges. Use `DIRECT_URL` and `--development` for the reviewed development target. Use `DATABASE_URL` for the candidate app runtime connection during `check` and `enable`. Keep the direct migration connection separate. On a managed service, create limited roles with SQL. A dashboard-created administrator role has too many privileges for runtime or receiver use.
 
 Apply the data-only migration before you run `provision`. Before hosted provisioning, record the application database and schema grants, the four current routine paths, and the role inventory. Confirm the operator owns the database and application routines. Confirm the scope of the dedicated roles and verify that no existing client loses access. After provisioning, compare the grants and confirm the ingest schema is absent. If the command fails, check that the transaction left the recorded grants and paths unchanged before requesting any corrective action. After a successful commit, restoring prior routine paths requires separate approval. Keep the fixed paths while the limited roles can use temporary objects and have app access.
 
 Move the application to the new runtime login first. Verify the active runtime identity and app operations. Stop or retire any app instance that still uses the migration login and remove its access to that credential. Then install the function and run the read-only preflight. Keep receiver execution disabled until these checks pass. If required privileges are unavailable, stop before activation.
 
-## Hosted ingress and recovery (Planned)
+<a name="hosted-ingress-and-recovery-planned"></a>
 
-Get the owner's approval before each hosted change. The owner enters passwords in private. Use an isolated HTTPS receiver that cannot access the app's general database interface. Keep the GitHub webhook URL free of Vercel automation bypass credentials. Keep browser Deployment Protection in place.
+## Hosted ingress and recovery (Implemented, v0.3, development)
+
+Development ingress is active in the recorded deployment. Get the owner's approval before each hosted change. The owner enters passwords in private. Use an isolated HTTPS receiver that cannot access the app's general database interface. Keep the GitHub webhook URL free of Vercel automation bypass credentials. Keep browser Deployment Protection in place.
 
 Request the first approval for the browser app deployment and the additive `20261211120000_github_merge_webhook` migration only. Leave the existing runtime credential in place. If the migration succeeds and the deployment fails, inspect the serving build, ledger, and schema. Keep the expanded schema and the existing data. The previous browser build is compatible with the expanded schema at this stage. Stop and report the state before any retry or recovery change.
 
-If migration succeeds and deployment fails, check the serving build, migration ledger, checksum, and database objects before retrying. Keep the expanded schema and saved facts. Before an application rollback, disable webhook delivery and stop the receiver. Run the operator disable command and verify receiver execution is denied. Keep the separate runtime login, the expanded schema, the receipts, and the merge facts. Use a verified compatible build that passes checks with the limited runtime login. If the role transition fails before function installation, keep delivery disabled. Restore the last verified app configuration. After function installation, keep migration credentials out of the app. If a rollback build cannot use the limited runtime login, stop for operator recovery. Do not reverse the migration. Queues, an outbox, scheduled retries, and synchronization are deferred.
+If migration succeeds and deployment fails, check the serving build, migration ledger, checksum, and database objects before retrying. Keep the expanded schema and saved facts. Before an application rollback, disable webhook delivery and stop the receiver. Run the operator disable command and verify receiver execution is denied. Keep the separate runtime login, the expanded schema, the receipts, and the merge facts. Use a verified compatible build that passes checks with the limited runtime login. If the role transition fails before function installation, keep delivery disabled. Restore the last verified app configuration. After function installation, keep migration credentials out of the app. If a rollback build cannot use the limited runtime login, stop for operator recovery. Do not reverse the migration. At v0.3, queues and synchronization were deferred. The v0.5 [outbox](v0.5-outbox.md) implements background delivery and retries.
 
-### Receiver database isolation (Planned)
+### Receiver database isolation (Implemented, v0.3, development)
 
 The approved boundary for application data limits the receiver to the reviewed ingest operation in `devws_dev`. The owner accepts residual access to Neon-owned sibling databases on the development compute. This decision used guidance from Neon's docs-based AI. Neon Support has not confirmed that guidance. The decision applies only to development and authorizes no hosted change.
 
@@ -88,7 +92,7 @@ The development operator owns `neondb`. Confirm its approved clients and the exa
 
 **Stop before handing out a receiver credential** if the `neondb` change cannot be made safely or the receiver still has effective `CONNECT` there. Keep the provisioned receiver login without a password until the privilege check passes. After separate approval, the owner sets the password privately. Use the same valid credential to verify connection to `devws_dev` and denial on `neondb` through the direct and pooled endpoints where available. Verify execute-only access to the application ingest function before giving the credential to Vercel. Keep GitHub delivery off until all remaining rollout checks pass and the owner approves activation.
 
-### Prepare the limited runtime credential (Implemented locally)
+### Prepare the limited runtime credential (Implemented, v0.3)
 
 The operator can prepare the existing development login `devws_app_runtime` and update the existing Production Secret named `DATABASE_URL` on `nasko5/devws-development`. Get explicit owner approval for one run and its temporary-password exposure before use. The tool does not deploy. The serving build still uses its existing credential. Keep the GitHub migration credential and receiver login as they are.
 
@@ -116,7 +120,7 @@ env -i PATH="$PATH" \
 
 Enter the existing direct owner database URL, the Neon API key, then the authorized Vercel REST API token at the three hidden prompts. Use a [project-scoped Neon organization API key](https://neon.com/docs/manage/api-keys#create-project-scoped-organization-api-keys) for the configured Neon project. It grants Editor access to that project, including branches outside this run's scope. Neon does not document branch-only scope or expiry for these keys. Use a key for this run and revoke it when the run and any approved recovery finish. The Vercel identity needs read access to project, alias, and setting metadata and write access to this existing Secret. Enter both API credentials at the hidden prompts. After the read-only checks, type `accept temporary password exposure on devws_dev` at the confirmation prompt only if the owner approved the run.
 
-#### Partial completion (Planned)
+#### Partial completion (Planned, owner)
 
 The database write, reset, and Vercel update are separate operations. After a confirmed first commit, the tool proceeds with the reset even if cancellation arrives. Cancellation still blocks the Vercel update if it has not started. The tool never automatically repeats a write. Only `both_confirmed` permits preparation for a separate deployment approval.
 
@@ -130,7 +134,7 @@ The database write, reset, and Vercel update are separate operations. After a co
 
 Keep the serving deployment in place. For recovery, first confirm the state of any pending database, Neon API, and Vercel operations. Confirm that no deployment uses the limited login. Obtain separate approval to invalidate any potentially exposed runtime password immediately. If an initial commit is uncertain, check the PostgreSQL backend and the Neon control plane before any recovery write. Neon can forward role changes during pre-commit. A locally aborted commit does not establish the control-plane state. If the reset outcome or deployment consumers are unknown, stop and escalate for owner recovery. When returning to the initial state, restore the verified legacy pooled URL privately if the Vercel setting changed. Return only the limited login to passwordless under a separate approved recovery action. Do not change the migration login.
 
-#### Local verification (Implemented)
+#### Local verification (Implemented, v0.3)
 
 Use a fresh disposable PostgreSQL cluster on literal loopback with SCRAM for TCP connections. Use a private socket directory named `/tmp/devws-runtime-credential.XXXXXX` and an unused unprivileged port. The test creates a dedicated synthetic database and roles. It never uses the application's environment file. Set only the socket path and port for the test process and run:
 
@@ -140,7 +144,7 @@ pnpm --filter @devws/web exec node --test scripts/runtime-credential-operator.te
 
 Use `DEVWS_CREDENTIAL_TEST_SOCKET` and `DEVWS_CREDENTIAL_TEST_PORT` for the socket path and port. Start PostgreSQL with `lc_messages=C` and `log_min_error_statement=error`. Send its output to `server.log` in the private socket directory. Fake Neon and Vercel responses, and use real PostgreSQL authentication with synthetic passwords. Check fixed diagnostics and local error context. Use the same loopback server for both authentication paths. Stop and discard the temporary cluster after the run. The real Neon direct and pooled authentication paths, hosted logging, and Vercel write remain unverified.
 
-### Retire older browser credentials (Planned)
+### Retire older browser credentials (Implemented, v0.3, development)
 
 Vercel environment variable changes apply to new deployments. Removing a URL from project settings, moving the stable alias, or stopping delivery does not invalidate a database password held by an older deployment.
 
@@ -152,15 +156,15 @@ Vercel environment variable changes apply to new deployments. Removing a URL fro
 
 Neon's [password reset procedure](https://neon.com/docs/reference/api/branches/reset-project-branch-role-password) says the reset drops compute endpoint connections and the old password remains valid until the operation completes. Schedule a short interruption for all clients on this development compute, including the limited runtime. `pg_stat_activity` shows PostgreSQL backends. It cannot prove that the pooler invalidated every idle client socket. Rejection of the old password for new connections also cannot prove that. The owner accepts this uncertainty for development after the checks above pass.
 
-#### Development runtime cutover handoff (Implemented)
+#### Development runtime cutover handoff (Implemented, v0.3)
 
 On 2026-12-08, the owner reported `both_confirmed` for the runtime credential operator at `08d40c1b0b21188744f69e1aa6e9355401df6ed4` and began revoking the temporary API credentials. Deploy development run `<github-actions-run-id>` built a fresh artifact at that commit. The signed-in relay confirmed READY deployment `<vercel-deployment-id>` on `<vercel-app-hostname>` and `<vercel-app-deployment-hostname>`. Both URLs passed the protection and health checks. Readiness and the sign-in page passed on the stable URL. PostgreSQL recorded the readiness query under `devws_app_runtime` during the workflow smoke check.
 
 The signed-in relay checked the Personal workspace overview and Projects page. The relay created and archived only the temporary project `relay-smoke-08d40c1` (`01a2568d-90fd-76cb-ad3e-6291d652eac0`). The database comparison confirmed that this archived project was the only change across the 22 tables in the preservation baseline. All 14 migration checksums matched, and no migration was pending. The private baseline was removed after the comparison.
 
-Use this deployment as the verified limited-runtime build. Review the inventory of legacy credential consumers before asking for separate approval to rotate the development migration credential and verify its replacement. Ingest is absent. Keep receiver execution and webhook delivery disabled.
+At the time of this handoff, this was the verified limited-runtime build. The next step was to review the inventory of legacy credential consumers before asking for separate approval to rotate the development migration credential and verify its replacement. Ingest is absent. Keep receiver execution and webhook delivery disabled.
 
-#### Development legacy owner reset handoff (Implemented)
+#### Development legacy owner reset handoff (Implemented, v0.3)
 
 On 2026-12-08, the owner completed the `neondb_owner` password reset in the Neon Console on the development branch. The owner reported that GitHub CLI set `NEON_DEVELOPMENT_DIRECT_URL`. A separate GitHub metadata check confirmed that its update timestamp advanced from `2026-12-02T07:50:24Z` to `2026-12-08T17:31:36Z`. The owner authenticated with the new direct credential and confirmed all 14 migration checksums. Fresh direct and pooled connections with the old credential both returned PostgreSQL authentication error `28P01`.
 
@@ -168,7 +172,9 @@ Before the reset, the signed-in relay confirmed that deployment `<vercel-deploym
 
 The relay ran the read-only backend query in the Neon SQL Editor on development `devws_dev`. It found zero other `neondb_owner` client backends, including zero that started before the GitHub secret update. No session was terminated. PostgreSQL activity cannot prove that every idle pooler client socket was invalidated. This uncertainty remains accepted for development. The legacy credential retirement checks are complete. Deployment and webhook activation still require separate approval.
 
-#### Legacy owner retirement procedure (Planned)
+<a name="legacy-owner-retirement-procedure-planned"></a>
+
+#### Legacy owner retirement procedure (Implemented, v0.3, development)
 
 The read-only inventory found no active GitHub **Deploy development** run and no other `neondb_owner` client backend on the development compute. This is a point-in-time check. Known consumers are the GitHub repository secret `NEON_DEVELOPMENT_DIRECT_URL`, owner-backed Vercel deployments before the runtime cutover, and the direct and pooled URLs in the operator checkout's `apps/web/.env`. The current deployment uses `devws_app_runtime`. The test URL targets a different database. The owner previously confirmed private access to the working pooled owner URL in Neon. Confirm access to the exact development branch in the signed-in Neon Console and CLI before reset. Confirm other operator machines, scheduled jobs, and sibling database clients with the owner. Stop if a consumer is unknown or cannot tolerate the interruption. Hold manual deployments, migrations, and concurrent credential changes throughout the maintenance window.
 
@@ -284,7 +290,7 @@ psql -X -W "host=$DEVELOPMENT_POOLER_DB_HOST dbname=devws_dev user=neondb_owner 
 
 Recheck the stable deployment's health as `devws_app_runtime`. Resume manual deploy eligibility only after the secret replacement and the session checks pass. Keep ingest and the receiver disabled.
 
-#### Development database maintenance preflight (Planned)
+#### Development database maintenance preflight (Implemented, v0.3, development)
 
 The `neondb` restriction and the ingest installation have separate prerequisites. Keep the receiver without a password and keep delivery disabled. Hold deployments, migrations, and other role changes during maintenance.
 
@@ -341,7 +347,7 @@ pnpm --filter @devws/web exec node scripts/webhook-db-roles.ts check --developme
 
 Run the second command only if the first succeeds. Require the exact result `webhook_db_roles: check complete (receiver execution disabled)`. The function must be owned by `devws_webhook_owner` with `search_path=pg_catalog, pg_temp`. PUBLIC, the runtime, and the receiver must have no EXECUTE privilege. If installation fails or its commit is uncertain, check the schema, grants, and binding before seeking approval for recovery. Do not run `enable`. Keep delivery disabled and preserve the migration and all application data.
 
-##### Development catalog evidence for install and check (Implemented, hosted use planned)
+##### Development catalog evidence for install and check (Implemented, v0.3)
 
 Use this mode if the runtime credential exists only in Vercel. Set `DIRECT_URL` to the private direct operator URL. Set `WEBHOOK_DEVELOPMENT_DB_HOST` to the approved direct hostname from private configuration. The command checks the URL against that hostname, port 5432, database `devws_dev`, role `neondb_owner`, and `sslmode=verify-full`. Keep the hostname and the operator credential in private configuration.
 
@@ -401,13 +407,13 @@ COMMIT;
 
 Read back the singleton row and compare all stored fields with the approved values. Check that the migration ledger is unchanged and that receiver execution is still disabled. Stop on any difference. If the binding commit is uncertain, inspect the row without writing. Leave the installed function disabled and retain saved data during recovery.
 
-##### Development maintenance record (Implemented)
+##### Development maintenance record (Implemented, v0.3)
 
 On 2026-12-08 the relay reported that the approved `neondb` transaction removed PUBLIC CONNECT with no new grants. Its checks preserved CONNECT for `neondb_owner`, `neon_service`, and `cloud_admin` and denied it for the runtime and receiver roles. The owner reported successful catalog-mode ingest installation at `8376fbd954d0039ad07fc8f88bb53ffe7cb4fce0`. The relay reported a successful insert of the approved singleton binding. The owner then reported `webhook_db_roles: check complete (receiver execution disabled)`. The signed-in readiness request returned HTTP 200 before each evidence read.
 
 The relay confirmed the final read-back in the Neon SQL Editor on development `devws_dev` as `neondb_owner`. The `neondb` CONNECT ACL contained only `neondb_owner` and `neon_superuser`. Effective CONNECT remained available to `neondb_owner`, `neon_service`, and `cloud_admin`. The runtime and receiver roles could not connect to `neondb`. The ingest function was owned by `devws_webhook_owner` and had SECURITY DEFINER, `search_path=pg_catalog, pg_temp`, and `lock_timeout=2s`. PUBLIC, the runtime, and the receiver could not execute it. The exact singleton row matched the approved binding above. The ledger had 14 records and zero incomplete migrations. Its digest matched `cd480f56b0a8ca0f5c5eb168c86373f6842caa40ea1116c9bb0e0a6b726dcd74`. The receiver login remained passwordless. This record attributes the checks to the owner and relay.
 
-### Vercel adapter (Implemented locally)
+### Vercel adapter (Implemented, v0.3)
 
 Use a separate receiver-only Vercel project. Set its root directory to `apps/github-webhook`. Use the default Node.js function builder and Node.js 24 as specified in `package.json`. Enable system environment variables for the receiver project. The entry point is `POST /api/github/webhook`. The receiver project can accept public HTTPS requests. Keep Deployment Protection on the existing browser project.
 
@@ -421,9 +427,9 @@ Before each checkout, the receiver checks that the full 3.25-second connection t
 
 The receiver starts to monitor client errors in the checkout callback. It sends the ingest statement at most once. It releases each client once and discards it after a client error, query failure, or timeout. When it discards a client, it closes the local socket immediately. If the receiver cannot complete ingest, it returns HTTP 503 with `{"outcome":"temporarily_unavailable"}`. Use manual redelivery after a temporary failure.
 
-The hosted pool can reuse a client after a successful operation. It removes the client after 5 seconds of idle time. When the pool ends a client connection, the receiver gives the database up to 100 ms to close it. The receiver then closes the local socket if it is still open. Confirm cold and warm response times after an approved receiver deployment. The revised timeout budget has local verification only.
+The hosted pool can reuse a client after a successful operation. It removes the client after 5 seconds of idle time. When the pool ends a client connection, the receiver gives the database up to 100 ms to close it. The receiver then closes the local socket if it is still open. Confirm cold and warm response times after an approved receiver deployment. The timeout budget has local tests. The 2026-12-16 receiver check below records two successful live deliveries after the revised adapter deployment.
 
-##### Receiver project handoff (Planned)
+##### Receiver project handoff (Implemented, v0.3, development)
 
 The owner approved this exact request.
 
@@ -431,7 +437,7 @@ The owner approved this exact request.
 
 The owner released the pause. The pinned CLI created `nasko5/devws-webhook-development` (`<vercel-project-id>`) on Hobby with Git disconnected and no deploy hooks. It deployed only files tracked at the approved SHA. Vercel reported READY for `<vercel-deployment-id>` and assigned `<vercel-receiver-hostname>`. The build used the workspace lockfile and pnpm 10.34.9. The unsigned POST returned HTTP 500 `FUNCTION_INVOCATION_FAILED` instead of the expected fixed HTTP 503. The runtime log reported `ERR_MODULE_NOT_FOUND` for `src/vercel.ts`. The build also logged TypeScript errors on the Fetch `Request` properties. The first verification stopped at this failure. Both secrets remain absent and receiver execution and GitHub delivery remain disabled.
 
-##### Receiver package check (Implemented locally)
+##### Receiver package check (Implemented, v0.3)
 
 The default Node.js function builder emitted JavaScript but kept the relative `.ts` imports. The package now tells TypeScript to rewrite those imports. Its TypeScript configuration includes the Fetch declarations. The receiver has an empty `public` directory so that the Other framework preset does not publish receiver source files as static assets.
 
@@ -479,13 +485,13 @@ The operator sets the temporary password and requires a confirmed commit before 
 
 The operations are not atomic. A failed or uncertain reset can leave the temporary password usable and exposed in provider telemetry. Stop before Vercel and obtain immediate owner-approved recovery. If a Vercel operation fails or is uncertain, the role can have a replacement password and either setting can already exist. Hold deployment and check the role's password status, provider operation state, and setting metadata without decrypting the value. Do not retry or remove a setting automatically. Recovery must address only this role and these two settings under separate approval. The credential operator tests use synthetic PostgreSQL roles and mocked APIs.
 
-##### Receiver credential handoff (Implemented)
+##### Receiver credential handoff (Implemented, v0.3)
 
 The owner ran the operator once at `1993e5807a5828fcdec726585132fd48886cc3ea` and reported `receiver_credential: both_confirmed`. This outcome requires a fresh direct TLS login to development `devws_dev` as `devws_webhook_receiver`, rejection of the temporary password, and checks that the receiver has no application table access or ingest EXECUTE. These database results come from the owner run. The independent Neon catalog lookup could not access the project. Do not retrieve the saved URL or run the operator again to repeat these checks.
 
 A separate read-only Vercel metadata check confirmed that `GITHUB_WEBHOOK_DATABASE_HOST` and `GITHUB_WEBHOOK_DATABASE_URL` are both Production Sensitive settings on `nasko5/devws-webhook-development`. `GITHUB_WEBHOOK_SECRET` was absent. The stable domain still served READY deployment `<vercel-deployment-id>`. An unsigned POST to `/api/github/webhook` returned HTTP 503 with `Cache-Control: no-store` and `{"outcome":"temporarily_unavailable"}`. Hosted receiver database connectivity and latency still require verification after a separate deployment approval.
 
-##### Signing-secret staging (Implemented locally)
+##### Signing-secret staging (Implemented, v0.3)
 
 The [GitHub App webhook API](https://docs.github.com/en/rest/apps/webhooks#update-a-webhook-configuration-for-an-app) accepts a URL and secret. It does not expose the active state or document that an update keeps an inactive webhook disabled. The staging tool uses Vercel only. The later [GitHub App settings procedure](https://docs.github.com/en/apps/maintaining-github-apps/modifying-a-github-app-registration#activating-or-deactivating-the-github-app-webhook) requires a separate activation approval. The owner enters the same secret and receiver URL at that time. Keep the App private key out of the receiver.
 
@@ -506,7 +512,7 @@ The tool intentionally displays the secret only on the private controlling termi
 - `handoff_unconfirmed`: Vercel confirmed the setting, but the owner may not have received the secret. If the owner securely retained the complete value, confirm that privately without sending it. If the value was lost or exposed, hold deployment and activation and request separate recovery approval for that exact setting. The tool does not repeat the write, show the value again, or generate a replacement.
 - If the terminal closes without a result, treat the write as uncertain until the metadata and the owner receipt are reconciled. Vercel Sensitive values cannot be read back. Do not attempt recovery from a deployment bundle.
 
-##### Signing-secret staging handoff (Implemented)
+##### Signing-secret staging handoff (Implemented, v0.3)
 
 The owner ran the tool at `da22fad07e4e55e382b305f27294284daa41b31b` and reported `webhook_signing_secret: staged_and_received`. The owner holds the secret privately. Two earlier invocations used the host's default Node.js 26 and stopped with `operator_stopped_check_state` before the token prompt or a write. The successful invocation used `mise exec node@24 -- node`. Check the Node.js version before running either credential operator or the signing-secret staging tool. If the default is different, use the installed Node.js 24 toolchain explicitly.
 
@@ -518,7 +524,7 @@ An unsigned JSON POST to the stable receiver URL returned HTTP 401 with `Cache-C
 
 The owner sent a signed ping from a private terminal. An earlier attempt returned an invalid signature. After the owner re-entered the secret privately, the receiver returned HTTP 200 with `{"outcome":"ping"}`. This verifies that the owner and the deployed receiver use the same signing secret. The ping does not call ingest.
 
-##### Receiver execution maintenance (Implemented)
+##### Receiver execution maintenance (Implemented, v0.3)
 
 The relay granted EXECUTE in the Neon SQL Editor on the development branch, in `devws_dev` as `neondb_owner`. The first attempt omitted `SET ROLE`, failed with SQLSTATE `42501`, and rolled back.
 
@@ -576,19 +582,23 @@ SELECT current_database() = 'devws_dev' AND session_user = 'neondb_owner'
 FROM f CROSS JOIN ledger;
 ```
 
-##### GitHub delivery activation (Implemented)
+##### GitHub delivery activation (Implemented, v0.3)
 
 The owner confirmed webhook activation for GitHub App `6077506` on the development receiver at `https://<vercel-receiver-hostname>/api/github/webhook`. The owner also confirmed that the receiver accepted GitHub's signed ping. The ping does not call ingest or verify database connectivity.
 
 A separate approval is necessary before an operator triggers or redelivers an eligible `pull_request` event for verification.
 
-##### First live merge result (Implemented)
+<a name="first-live-merge-result-implemented"></a>
+
+##### First live merge result (Implemented, v0.3)
 
 GitHub merged [PR #1](https://github.com/AtanasRaev/developer-workspace/pull/1) at commit `3550566f724a6dfec3db948b913554c2f4ead0fd`. The owner confirmed that the **Merged** marker appeared on the linked 13-second non-billable session in the `developer-workspace` project in the bound Personal workspace. This verifies GitHub delivery through the development receiver, Neon ingest, and app display for this merge.
 
 The status in GitHub App **Recent Deliveries** and the delivery latency remain unverified.
 
-##### Receiver and outbox check on 2026-12-16 (Implemented in development)
+<a name="receiver-and-outbox-check-on-2026-12-16-implemented-in-development"></a>
+
+##### Receiver and outbox check on 2026-12-16 (Implemented in development, v0.5)
 
 The owner approved a receiver-only deployment of `main` at `9ad837c63b5918f079b3233bd3bf866317c54435` to `nasko5/devws-webhook-development`. The deployment used a clean export of tracked files, Node 24, and `vercel@65.16.0`. Deployment `<vercel-deployment-id>` reached `READY` at the stable alias `<vercel-receiver-hostname>`.
 
@@ -596,7 +606,7 @@ The owner approved a receiver-only deployment of `main` at `9ad837c63b5918f079b3
 - GitHub manual redelivery `47dea3b4-f88b-11f1-86a1-958ee6b59fbe` (`pull_request.closed`, PR #30) completed at `2026-12-16T13:06:36Z` in 1.71 s. It returned HTTP 200 with `{"outcome":"accepted","marker":"pending"}`. The first delivery returned HTTP 503 on the previous build. The [manual outbox run](v0.5-outbox.md#live-merge-delivery-on-2026-12-16-implemented-in-development) delivered the event.
 - GitHub manual redelivery `10930794-f942-11f1-98fa-62fdf333a315` (PR #37 merge) returned HTTP 200 with `{"outcome":"ignored"}` in 1.4 s. The first delivery returned HTTP 503 on the previous build. The result matched the expected result for a pull request with no linked session.
 
-##### Live merge check procedure (Implemented)
+##### Live merge check procedure (Implemented, v0.3)
 
 Before merging the test pull request, confirm that it is linked to a completed timer session on an active project in the bound Personal workspace. Confirm that the project has a verified connection that matches the current binding and still has access to the repository. The receiver can return HTTP 200 with `{"outcome":"ignored"}` when it finds no matching association. That response does not record a merge.
 

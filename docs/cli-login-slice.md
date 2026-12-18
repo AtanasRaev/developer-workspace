@@ -23,7 +23,7 @@ Login checks the token with the existing timer status or task list route before 
 
 The CLI stores one timer credential and one task read credential for each server origin, workspace, and project. A read/start token and a control token use the same timer slot. Worktrees with the same target use the same keyring slots. A different target uses different slots.
 
-## Use and removal (Implemented)
+## Use and removal (Implemented, v0.2)
 
 Add `--saved` at the end of a timer or task command to read the matching credential. For example, run `workspace status --saved` or `workspace tasks show <task-id> --saved`. A saved timer token must have control permission for pause, resume, or stop. Stop still saves worked time as non-billable. Commands without `--saved` still ask for a token at the hidden prompt. If a saved credential is missing or rejected, the CLI stops.
 
@@ -35,10 +35,10 @@ Use **Terminal tokens** in the browser to revoke the token and prevent new reque
 
 The CLI passes the token to the keyring tool through a private pipe. It does not put the token in command arguments, environment variables, logs, the worktree, or local CLI state files. The keyring controls access to the saved token.
 
-## Pending requests (Implemented)
+## Pending requests (Implemented, v0.2)
 
 Login and logout do not change a saved timer request. Retry the original command with `--saved` and a valid saved token, or without `--saved` and a valid token at the hidden prompt. The CLI uses the original target, request key, revision, payload, and branch snapshot. It does not send a new mutation to replace an unconfirmed request.
 
-## Limits (Planned)
+## Limits (Implemented, v0.2)
 
 The Linux keyring adapter does not provide saved credentials on macOS or Windows. Use the existing hidden prompt on those platforms. For the approved hosted development origin and hidden-prompt check, see [Hosted development access](terminal-start-slice.md#hosted-development-access-implemented). This slice does not change the server API, database schema, or token issuance and revocation rules.

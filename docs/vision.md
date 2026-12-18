@@ -75,9 +75,9 @@ A developer can:
 
 Rule: build for the end goal architecturally, but build only for the next release functionally.
 
-## AI agents on developer machines (Planned)
+## AI agents on developer machines (Implemented, v0.7)
 
-Devaxis will give developers one place to monitor AI coding agents on their own machines. In v0.7, the optional integration collects authorized metadata for read-only monitoring and analytics. Remote development and agent control require separate security design, explicit local authorization, and isolated execution. See the [v0.7 integration plan](v0.7-herdr.md).
+Devaxis gives developers a place to monitor supported AI coding agents on their own machines. The optional Herdr integration collects authorized metadata for read-only monitoring, observed activity summaries and attention alerts. Remote development and agent control require separate security design, explicit local authorization, and isolated execution. See the [v0.7 integration plan](v0.7-herdr.md).
 
 ## Open decisions
 

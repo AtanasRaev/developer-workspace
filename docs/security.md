@@ -215,7 +215,9 @@ The functions are in `apps/web/src/modules/workspaces/authorization.ts`. The `/a
 
 To add an API operation, add its `operationId` and access rule to the API matrix. Add domain tests with valid inputs for each newly permitted credential or role. Add checks for the documented denials. To add a page, add its file-system path and access rule to the page matrix. If it has new path parameters, add synthetic records for those parameters to the browser test. Run the unit, integration and browser tests in [docs/testing.md](testing.md).
 
-### Authorization coverage limits (Planned)
+<a name="authorization-coverage-limits-planned"></a>
+
+### Authorization coverage limits (Implemented, v1.0 preparation slice 3)
 
 The matrix lists all published operations and app pages. The session tests execute one request for each operation and session principal in the inventory. They use the operation input and resource state for that case. The domain tests check other inputs, resource states and workspace role conditions. The matching machine cases do not cover every permitted action and input. For example, they do not check a start with a control token. The permitted timer transitions have response checks. The device and report positive cases also check saved records. The checks of denied writes cover saved business records and events. Changes to the four excluded tables, mail delivery and external side effects remain outside these snapshot checks. Domain tests cover additional business conditions, including invitation state, task assignment, archived projects, pagination cursors, timer transitions, and report binding, changed content and stale requests. Keep the domain-specific authorization tests.
 
@@ -407,12 +409,13 @@ The sentence "No code reads the body" in v0.0.6 was not correct. Next.js reads t
   node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
   ```
 
-## Deployment Protection (Implemented, v0.0.7)
+<a name="deployment-protection-implemented-v007"></a>
 
-- The deployed development environment uses Vercel Deployment Protection with the scope **All Deployments** and **Vercel Authentication**. Only logged-in Vercel users with access to the project can open it. Standard Protection is not sufficient, because it does not protect the production domain of the Vercel project, and the stable origin is that domain. Refer to [docs/deployment.md](deployment.md), "Stable origin and Deployment Protection".
+## Deployment Protection (Implemented, v0.4)
+
+- The original development setup used **All Deployments** protection with **Vercel Authentication**. The owner later approved Standard Protection. The development workflow checks that the generated deployment URL requires Vercel Authentication. The stable origin requires app authentication for private operations. Refer to [Stable origin and Deployment Protection](deployment.md#stable-origin-and-deployment-protection-implemented-v007).
 - The deploy workflow uses Protection Bypass for Automation (header `x-vercel-protection-bypass`) for the smoke tests. Store this value as a GitHub repository secret. The workflow writes the header to a file with mode 600, not to the command line or the log.
-- Each deployment checks that a request without the bypass header does not get the app response.
-- Status: the configuration is in the repository. The protection is active after the external setup by the owner.
+- Each deployment checks the generated URL without the bypass header. It checks that an unauthenticated workspace request on the stable origin returns HTTP 401. The recorded development deployment checks are historical evidence. The owner must approve each settings change.
 - The deploy workflow hides the Vercel CLI output, the deployment URL, the development origin and the Vercel IDs from the Actions logs (refer to "Logs" in [docs/deployment.md](deployment.md)). The repository is public.
 - The deployment is manual (`workflow_dispatch`). The workflow refuses a run that is not on `main`, a commit that is not the tip of `main`, and a commit without a successful CI `Verify` run on a push to `main`. These checks protect against mistakes, not against a person with write access: repository secrets are available to runs on each branch. Do not add collaborators with write access (refer to "Residual risk" in [docs/deployment.md](deployment.md)).
 - CI uses `permissions: contents: read`. The deploy job uses `contents: read` and `actions: read` (to read the CI runs). Each third-party action has a full commit SHA. Secrets go to steps only through environment variables, never through `${{ }}` in a script.
@@ -425,19 +428,15 @@ The integration tests use only a separate test database and a test-only role (`d
 
 Compose gives the database owner URL to the migration service. The web app receives only the runtime URL. The runtime role has no superuser access, role memberships, or ownership of database objects. It has access to the application tables and columns that its operations need. See [Self-hosting with Docker Compose](self-hosting.md).
 
-### Hosted production (Planned, v0.8)
+### Hosted production (Planned, owner)
 
 The owner will configure a restricted runtime login and a separate migration login. The owner will verify the login that the serving app uses and check representative operations with that login.
 
-## Agent monitoring boundary (Planned, v0.7)
+## Agent monitoring boundary (Implemented, v0.7)
 
-The local connector reads only the approved Herdr methods and sends only the separately approved metadata fields. The Herdr socket stays local and can control agents if another process has access to it. The connector uses outbound HTTPS and accepts no remote instructions. The developer authorizes collection and can stop it on the device. Read the [connector threat model](v0.7-herdr.md#threat-model-planned) for the controls and their limits under a compromised Devaxis account or backend.
+The local connector reads only the approved Herdr methods and sends only the separately approved metadata fields. The Herdr socket stays local and can control agents if another process has access to it. The connector uses outbound HTTPS and accepts no remote instructions. The developer authorizes collection and can stop it on the device. Read the [connector threat model](v0.7-herdr.md#threat-model-planned) for the implemented controls, planned requirements and their limits under a compromised Devaxis account or backend.
 
-## Planned
-
-| Item        | Version |
-| ----------- | ------- |
-| Invitations | v0.4    |
+Team invitations were implemented in v0.4. See [Team invitation routes](api.md#team-invitation-routes-implemented-v04).
 
 ## Hosted production controls (Implemented in the repository, v0.8)
 

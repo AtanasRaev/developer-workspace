@@ -253,7 +253,7 @@ Use `POST .../tasks/{taskId}/pull-request-links/from-github`. Send `number`, `co
 
 An exact retry reads the creation receipt with current workspace and task authorization. The PR can be closed and the repository can be disconnected. A removed link returns a conflict. A stale connection, missing permission, or unavailable PR also returns a conflict. A temporary provider failure returns `503 SERVICE_UNAVAILABLE`. No provider failure changes the saved connection.
 
-## Herdr device routes (Implemented locally, v0.7 slice 3)
+## Herdr device routes (Implemented, v0.7 slice 3)
 
 - `GET /api/v1/workspaces/{id}/herdr-devices` lists the signed-in owner's Personal devices. The response includes `id`, `createdAt`, and `revokedAt`.
 - `POST /api/v1/workspaces/{id}/herdr-devices` requires the permitted Origin and `{"enroll":true}`. It returns HTTP 201 with the device fields and `credential`. Save the credential on the selected device. The response has `Cache-Control: no-store`.
@@ -261,7 +261,7 @@ An exact retry reads the creation receipt with current workspace and task author
 - `POST /api/v1/herdr/intake` accepts a device bearer credential and a version 1 JSON submission. Send no cookies or query parameters. The body limit is 96 KiB and the read deadline is 2.5 seconds. A batch has at most 256 observations. Use `baseline`, `observations`, `heartbeat`, or `gap`. The service allows 600 intake requests per minute in one shared counter and 90 requests per minute per authenticated device. The minute starts at a UTC minute boundary.
 - HTTP 204 acknowledges a new submission or a retry with the same normalized content. HTTP 409 indicates a conflict with the saved receipt or stream, or a send time outside the allowed interval. Errors use the standard fixed envelope. [Stream rules and credential use](v0.7-herdr.md#personal-device-enrollment-and-outbound-intake-implemented-v07-slice-3)
 
-## Herdr monitoring routes (Implemented locally, v0.7 slices 4–5)
+## Herdr monitoring routes (Implemented, v0.7 slices 4–5)
 
 Each route starts with `/api/v1/workspaces/{id}/herdr-monitoring`. Use a browser session with current Personal owner access. Write requests require the permitted Origin.
 
@@ -270,7 +270,7 @@ Each route starts with `/api/v1/workspaces/{id}/herdr-monitoring`. Use a browser
 - `POST /associations` accepts `agent` with `deviceId`, `streamId`, and `agentSessionId`. Send `target` with `type` and `projectId`. Add `taskId` for a task or `workSessionId` for a work session. HTTP 201 returns the new link ID. HTTP 409 indicates a duplicate link or a source or target that is no longer eligible.
 - `DELETE /associations/{associationId}` accepts `{}` and returns the removed link ID. A removed or inaccessible link returns HTTP 404. Archived targets give HTTP 409.
 
-## External report routes (Implemented locally, v0.5)
+## External report routes (Implemented, v0.5)
 
 - `POST /api/v1/reports` accepts a signed report for one configured project.
 - `POST /api/v1/reports/status` gives the current task status and revision for one report. The route requires the status sync setting, a signature for the configured project and owner, and current owner access.
@@ -508,7 +508,9 @@ Each response from the `/api/v1` handler has `Cache-Control: no-store`. The `/ap
 - The response schemas do not forbid unknown keys (no `additionalProperties: false`). A later version can add fields to a response. A client must ignore fields that it does not know.
 - The JSON schemas describe field types and constraints. The server also checks rules that use more than one field, normalization, authorization, and saved data. For example, the server checks the order of time entry timestamps, the uniqueness of IDs after normalization, and Herdr observation order. Clients must use the runtime rules in the API documentation.
 
-## V1 stability and deprecation policy (Implemented)
+<a name="v1-stability-and-deprecation-policy-implemented"></a>
+
+## V1 stability and deprecation policy (Implemented, v1.0 preparation slice 1)
 
 - Keep `/api/v1` compatible with existing clients. Add operations, optional request fields, and response fields. Do not remove fields, routes, methods, or accepted values. Do not make a request field mandatory, change a field type or meaning, or change the meaning of an existing status code. Use a new API version for an incompatible change.
 - Clients must ignore new response fields. Keep the error envelope `error.code`, `error.message`, `error.requestId`, and optional `error.details`. Keep the meaning and HTTP status of each existing error code. Clients use the code for decisions. Message text can change.

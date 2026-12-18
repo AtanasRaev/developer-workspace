@@ -146,9 +146,9 @@ Compose starts the migration service after PostgreSQL is healthy. The migration 
 3. Run `docker compose up --wait`. The migration service sets the new password. Compose replaces the web container with one that uses the new value.
 4. Sign in to check the connection.
 
-## Backups (Planned, v0.8)
+## Backups (Implemented, v0.8, manual procedure)
 
-Backup and restore procedures come in a later v0.8 slice. Until then, use your PostgreSQL backup procedure before an upgrade or volume removal. Keep a separate copy of the configuration in a secure location.
+Use your PostgreSQL backup procedure before an upgrade or volume removal. Keep a separate copy of the configuration in a secure location. Test a restore in a separate database. Refer to [the maintenance procedure](maintenance.md#backup-and-restore-checks-implemented-v10-preparation-slice-1). Compose has no automatic backup service. The [encrypted backup workflow](deployment.md#5-check-the-encrypted-backup-and-restore-implemented-in-the-repository-v08) is for hosted production.
 
 ## Stop or remove (Implemented, v0.8)
 

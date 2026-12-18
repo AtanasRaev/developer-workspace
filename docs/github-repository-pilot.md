@@ -49,11 +49,11 @@ Only the signed-in Personal workspace owner can load a page. The server verifies
 
 The signed-in relay validated lazy loading and keyboard pagination on development build `d06ff2d50405be15b7d7ec05f00aa78fe5c936c1`. All 30 displayed names matched GitHub in order across two pages. Synthetic tests cover the 50-page limit. The live check did not reach that limit.
 
-### Permission rollout and rollback (Planned)
+### Permission rollout and rollback (Implemented, v0.3)
 
 Deploy compatible code before you approve Contents access. This build accepts three installation permission sets: **Metadata: read** only, **Metadata: read** with **Pull requests: read**, or those two permissions with **Contents: read**. It rejects other permissions and write access. Repository verification keeps Metadata-only tokens. Pull-request operations keep their current token permissions. Branch requests use only Metadata and Contents read on the configured repository.
 
-**Contents: Read-only** grants access to repository contents beyond branch names. Obtain separate approval before you add it to the private App and approve it on the existing installation. Keep the sole selected repository and the disabled webhook settings. Check the repository connection and pull-request list before you load branches. [GitHub branch API](https://docs.github.com/en/rest/branches/branches#list-branches)
+**Contents: Read-only** grants access to repository contents beyond branch names. Obtain separate approval before you add it to the private App and approve it on the existing installation. Keep the sole selected repository. This procedure preceded the separately approved development webhook activation. Check the repository connection and pull-request list before you load branches. [GitHub branch API](https://docs.github.com/en/rest/branches/branches#list-branches)
 
 Before an approved rollback to build `b044d636daeedb694b943f7c7c0166bd8c02a7b4`, restore the App and installation to **Metadata: read** plus **Pull requests: read**. Verify that set on the installation before the rollback. The older build rejects the Contents grant. Keep the database and saved links.
 
@@ -73,17 +73,17 @@ On an active project with a verified connection, select **Load issues**. The pro
 
 The server requests one GitHub page of up to 20 results, in order from newest to oldest creation time. The GitHub endpoint includes pull requests. The server removes them from the page. A page can show fewer than 20 issues or no issues. If GitHub indicates that another page exists, use **Next** to read it, even if the current page shows no issues. **Previous** and **Next** refer to GitHub pages. The app stops at page 50 and shows a message if more results exist. Changes on GitHub can move results between pages. [GitHub List repository issues API](https://docs.github.com/en/rest/issues/issues#list-repository-issues)
 
-### Issues permission rollout and rollback (Planned)
+### Issues permission rollout and rollback (Implemented, v0.3)
 
-Deploy code that supports Issues read before you approve the permission. With separate approval, add only **Issues: Read-only** on the private App and approve it on the existing installation. Keep the sole selected repository and leave webhooks disabled.
+Deploy code that supports Issues read before you approve the permission. With separate approval, add only **Issues: Read-only** on the private App and approve it on the existing installation. Keep the sole selected repository. This procedure preceded the separately approved development webhook activation.
 
 The first build with the issues list accepts the three earlier sets and one new exact set: **Metadata: read**, **Pull requests: read**, **Contents: read**, and **Issues: read**. It rejects other combinations and write access. Issue tokens request only Metadata and Issues read for the configured repository. The other operations keep their current token permissions.
 
 Before an approved rollback to build `3ea985193dd9e18cb4b80d6d9843f6865117e116`, remove Issues read from the App. Confirm the installation has exactly Metadata, Pull requests, and Contents read. For older builds that reject Contents read, follow the branch permission rollback procedure. This slice needs no database migration. A rollback keeps the repository connection and existing links.
 
-## Verification diagnostics (Implemented in this branch)
+## Verification diagnostics (Implemented, v0.3)
 
-After an approved deployment of this patch, open **Logs** for **Nasko → devws-development** in the signed-in Vercel dashboard. Filter for the deployment and the time of the failed request. Search for `github.pilot_verification_failure` in the runtime log. Use `correlationId` to group the failure records from one verification attempt. The server generates this ID for the attempt. Read the `stage`, `outcome`, and `httpStatus` fields. The HTTP status is present only when the server received a valid status. [Vercel runtime logs](https://vercel.com/docs/logs/runtime)
+After an approved deployment, open **Logs** for **Nasko → devws-development** in the signed-in Vercel dashboard. Filter for the deployment and the time of the failed request. Search for `github.pilot_verification_failure` in the runtime log. Use `correlationId` to group the failure records from one verification attempt. The server generates this ID for the attempt. Read the `stage`, `outcome`, and `httpStatus` fields. The HTTP status is present only when the server received a valid status. [Vercel runtime logs](https://vercel.com/docs/logs/runtime)
 
 The stage shows where the failure occurred. It can identify PEM parsing or signing, installation lookup or validation, token issuance, repository lookup or validation, or token cleanup. Cleanup failures do not change the verification result. The browser continues to show the existing error.
 
@@ -93,7 +93,7 @@ The Vercel connector currently returns HTTP 403 for these logs. If it does, ask 
 
 ## Limits (Planned)
 
-The [development merge webhook](github-merge-webhook.md#first-live-merge-result-implemented) marked PR #1 as **Merged** on its linked 13-second timer session. The delivery status in GitHub App **Recent Deliveries** and the delivery latency remain unverified. General sync, activity collection, automatic linking, and onboarding for multiple workspaces are later work. Before onboarding other workspaces, verify the GitHub user's authority to grant access and store each verified grant in its workspace.
+The [development merge webhook](github-merge-webhook.md#first-live-merge-result-implemented) marked PR #1 as **Merged** on its linked 13-second timer session. The delivery status and latency for PR #1 remain unverified. The later [development receiver record](github-merge-webhook.md#receiver-and-outbox-check-on-2026-12-16-implemented-in-development) includes these checks for other deliveries. General repository sync, activity collection, automatic linking, and onboarding for multiple workspaces are later work. Before onboarding other workspaces, verify the GitHub user's authority to grant access and store each verified grant in its workspace.
 
 ## v0.3 owner acceptance checklist (Implemented)
 

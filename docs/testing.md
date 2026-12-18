@@ -97,7 +97,7 @@ Chromium needs system libraries (for example `libnss3`, `libgbm1` and `libasound
 
 To keep the browsers in a different directory, set `PLAYWRIGHT_BROWSERS_PATH` for the install command and for the test command.
 
-### Herdr identity read-count test (Implemented)
+### Herdr identity read-count test (Implemented, v0.9)
 
 The test `checks a known identity without reading later receipts` in `tests/integration/herdr-monitoring.test.ts` measures the heap rows that the association guard reads. A database connection can keep a query plan from an earlier request. A change to `enable_seqscan` does not replace that cached plan. The test prepares a generic sequential-scan plan on the same connection. It then sets the planner options for the indexed check and runs `DISCARD PLANS` before the measurement. The test keeps the same positive and negative checks and the limit of two rows per table. Refer to [PostgreSQL plan caching](https://www.postgresql.org/docs/17/plpgsql-implementation.html#PLPGSQL-PLAN-CACHING) and [DISCARD](https://www.postgresql.org/docs/17/sql-discard.html).
 
@@ -229,7 +229,7 @@ Most integration tests delete data before each test. The next reset deletes any 
 
 The E2E tests do not truncate tables. They delete only the E2E users (with their workspaces) and the `RateLimit` rows. Refer to "Run rules".
 
-### Large integration fixtures (Implemented)
+### Large integration fixtures (Implemented, v0.6)
 
 Vitest runs integration files in sequence against one database (`fileParallelism: false`). Keep this setting. The next file can start while PostgreSQL still runs a query after a client-side timeout. That query can hold locks that block `resetTestDatabase`.
 
@@ -347,9 +347,9 @@ node apps/web/scripts/with-font-fixture.ts pnpm test:e2e
 DEVWS_E2E_BILLING_ENABLED=1 node apps/web/scripts/with-font-fixture.ts pnpm test:e2e billing.spec.ts
 ```
 
-## Planned
+## Time tracking and finance tests (Implemented, v0.1 to v1.0)
 
-- (Planned, v0.1) Tests for time tracking, finance and their authorization rules.
+The integration tests check manual entries, timers, summaries, earnings, Team timers, budgets, invoices and manual payments. The browser tests check the time and finance flows. The authorization matrix checks access for the published operations. See [the authorization matrix](security.md#authorization-matrix-implemented-v10-preparation-slice-2).
 
 ## Accessibility and performance checks (Implemented, v0.8)
 
