@@ -24,13 +24,8 @@ import {
   type WorkspaceFixture,
 } from "../setup/authorization-fixtures";
 import { apiAuthorizationMatrix, publishedOperations } from "../setup/authorization-matrix";
-import {
-  configureGitHubPilot,
-  installation,
-  mockGitHub,
-  repositoryUrl,
-  token,
-} from "../setup/github-pilot";
+import { commitSha, connectRepository } from "../setup/authorization-github";
+import { repositoryUrl } from "../setup/github-pilot";
 import { resetTestDatabase } from "../setup/reset-db";
 import { checkoutUrl, configureBillingTest, fakeCustomerId, portalUrl } from "../setup/billing";
 import { exportFiles } from "../setup/export-zip";
@@ -48,7 +43,6 @@ let owner: TestUser;
 let otherOwner: TestUser;
 let teamMember: TestUser;
 const newUrl = "https://github.com/example/matrix-2";
-const commitSha = "1".repeat(40);
 const interval = { startsAt: `${date}T13:00:00Z`, endsAt: `${date}T14:00:00Z` };
 const includes = (expected: object) => expect.arrayContaining([expect.objectContaining(expected)]);
 const record = (expected: object) => expect.objectContaining(expected);
@@ -226,62 +220,6 @@ const extendedOperations = new Set([
   "createHerdrAssociation",
   "removeHerdrAssociation",
 ]);
-
-// The GitHub controls use the same local provider fixture as the domain tests.
-async function connectRepository(fixture: WorkspaceFixture, owner: TestUser) {
-  configureGitHubPilot(fixture.id);
-  const permissions = { metadata: "read", pull_requests: "read", contents: "read", issues: "read" };
-  const baseFetch = mockGitHub({
-    installation: () => Response.json({ ...installation, permissions }),
-    branches: () => Response.json([{ name: "main" }]),
-    commits: () =>
-      Response.json([
-        {
-          sha: commitSha,
-          commit: { message: "Matrix commit", committer: { date: `${date}T12:00:00Z` } },
-        },
-      ]),
-    issues: () => Response.json([{ number: 42, title: "Matrix issue", state: "open" }]),
-  });
-  const pull = {
-    number: 31,
-    title: "Matrix pull request",
-    state: "open",
-    draft: false,
-    base: { repo: { id: 44 } },
-    html_url: `${repositoryUrl}/pull/31`,
-  };
-  vi.stubGlobal(
-    "fetch",
-    vi.fn((url: string, init?: RequestInit) => {
-      const path = new URL(url).pathname;
-      if (path === "/app/installations/22/access_tokens") {
-        expect(new URL(url).origin).toBe("https://api.github.com");
-        const { permissions } = JSON.parse(String(init?.body));
-        return Response.json(
-          { token, expires_at: new Date(Date.now() + 60_000).toISOString(), permissions },
-          { status: 201 },
-        );
-      }
-      if (path === "/repos/TestOwner/TestRepo/pulls") return Response.json([pull]);
-      if (path === "/repos/TestOwner/TestRepo/pulls/31") return Response.json(pull);
-      return baseFetch(url, init);
-    }),
-  );
-  const options = { cookie: owner.cookie, params: paramsFor(fixture, ""), headers: writeHeaders };
-  const preview = await call("changeGitHubRepositoryConnection", {
-    ...options,
-    body: JSON.stringify({ action: "preview", revision: 0 }),
-  });
-  await call("changeGitHubRepositoryConnection", {
-    ...options,
-    body: JSON.stringify({
-      action: "connect",
-      revision: 0,
-      confirmation: preview.preview.confirmation,
-    }),
-  });
-}
 
 interface SavedEffect {
   table: Prisma.ModelName;
