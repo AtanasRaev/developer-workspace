@@ -4,9 +4,7 @@ import { ERROR_MESSAGES, ERROR_STATUS, type ErrorCode } from "@devws/contracts";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { GET as exportPersonalData } from "@/app/api/v1/account/export.zip/route";
 import { PATCH as setOnboardingPreference } from "@/app/api/v1/account/onboarding/route";
-import { GET as getAdminFeedback } from "@/app/api/v1/admin/feedback/[feedbackId]/route";
 import { GET as listAdminFeedback } from "@/app/api/v1/admin/feedback/route";
-import { GET as listPlanGrants } from "@/app/api/v1/admin/users/[userId]/grants/route";
 import { GET as listAdminUsers } from "@/app/api/v1/admin/users/route";
 import { POST as submitFeedback } from "@/app/api/v1/feedback/route";
 import { GET as getMe } from "@/app/api/v1/me/route";
@@ -224,10 +222,10 @@ afterAll(async () => {
 });
 
 // Call the repository's route handler in-process. The request has no real network destination.
-// A fixed ID of the correct shape lets the common handler reach the Origin check.
+// Use a fixed ID when a case does not need a saved record.
 async function request(
   operation: (typeof operations)[number],
-  options: Pick<ApiRequestOptions, "cookie" | "headers"> = {},
+  options: Pick<ApiRequestOptions, "cookie" | "headers" | "params"> = {},
 ) {
   const relativePath = operation.path.slice("/api/v1".length);
   const directory = relativePath.slice(1).replace(/\{([^}]+)\}/g, "[$1]");
@@ -236,13 +234,14 @@ async function request(
   );
   const params: Record<string, string> = {};
   const path = relativePath.replace(/\{([^}]+)\}/g, (_, name: string) => {
-    params[name] = fixtureId;
-    return fixtureId;
+    const id = options.params?.[name] ?? fixtureId;
+    params[name] = id;
+    return id;
   });
   return apiRequest(route[operation.method]!, path, {
+    ...options,
     method: operation.method,
     params,
-    ...options,
   });
 }
 
@@ -261,7 +260,9 @@ async function expectDenied(response: Response, code: ErrorCode) {
 describe("published API authentication boundary", () => {
   it.each(operations)("$method $path: anonymous", async (operation) => {
     const rule = apiAuthorizationMatrix[operation.operationId]!;
-    const response = await request(operation);
+    const params =
+      rule.session === "platformAdmin" ? { feedbackId, userId: user.userId } : undefined;
+    const response = await request(operation, { params });
     if (rule.anonymous === 200) {
       expect(response.status).toBe(200);
     } else {
@@ -273,8 +274,33 @@ describe("published API authentication boundary", () => {
     (operation) => apiAuthorizationMatrix[operation.operationId]?.session === "platformAdmin",
   );
   it.each(adminOperations)("$method $path: current platform role", async (operation) => {
-    await expectDenied(await request(operation, { cookie: user.cookie }), "NOT_FOUND");
-    await expectDenied(await request(operation, { cookie: demoted.cookie }), "NOT_FOUND");
+    const params = { feedbackId, userId: user.userId };
+    if (operation.operationId === "getAdminFeedback") {
+      const response = await request(operation, { cookie: admin.cookie, params });
+      expect(response.status).toBe(200);
+      expect((await response.json()).data).toMatchObject({
+        id: feedbackId,
+        user: { id: user.userId },
+      });
+    }
+    if (operation.operationId === "listPlanGrants") {
+      const response = await request(operation, { cookie: admin.cookie, params });
+      expect(response.status).toBe(200);
+      expect((await response.json()).data).toMatchObject({
+        user: { id: user.userId },
+        grants: [],
+      });
+    }
+    await expectDenied(await request(operation, { cookie: user.cookie, params }), "NOT_FOUND");
+    await expectDenied(await request(operation, { cookie: demoted.cookie, params }), "NOT_FOUND");
+  });
+
+  const adminDetailReads = adminOperations.filter(
+    (operation) =>
+      operation.operationId === "getAdminFeedback" || operation.operationId === "listPlanGrants",
+  );
+  it.each(adminDetailReads)("$method $path: missing record", async (operation) => {
+    await expectDenied(await request(operation, { cookie: admin.cookie }), "NOT_FOUND");
   });
 });
 
@@ -745,24 +771,6 @@ it("current platform admin reads the synthetic account and feedback", async () =
     expect.arrayContaining([expect.objectContaining({ id: user.userId })]),
   );
   expect(
-    await permittedData(
-      principal,
-      "listPlanGrants",
-      listPlanGrants,
-      `/admin/users/${user.userId}/grants`,
-      { params: { userId: user.userId } },
-    ),
-  ).toMatchObject({ user: { id: user.userId }, grants: [] });
-  expect(
     await permittedData(principal, "listAdminFeedback", listAdminFeedback, "/admin/feedback"),
   ).toEqual(expect.arrayContaining([expect.objectContaining({ id: feedbackId })]));
-  expect(
-    await permittedData(
-      principal,
-      "getAdminFeedback",
-      getAdminFeedback,
-      `/admin/feedback/${feedbackId}`,
-      { params: { feedbackId } },
-    ),
-  ).toMatchObject({ id: feedbackId, user: { id: user.userId } });
 });

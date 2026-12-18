@@ -10,16 +10,36 @@ const projectName = "Matrix private project";
 const taskTitle = "Matrix private task";
 const clientName = "Matrix private client";
 const feedbackMessage = "Matrix private feedback";
+const teamName = "Matrix Team";
+const notFoundMarker = "NEXT_HTTP_ERROR_FALLBACK;404";
 
 async function expectHidden(request: APIRequestContext, path: string, admin: boolean) {
   const response = await request.get(path, options);
   expect(admin ? [404] : [404, 200], path).toContain(response.status());
   const body = await response.text();
   // Next.js can start streaming the app layout before the page returns notFound().
-  expect(body, path).toMatch(/NEXT_HTTP_ERROR_FALLBACK;404|This page does not exist/);
-  for (const value of [projectName, taskTitle, clientName, feedbackMessage]) {
+  if (response.status() === 200) {
+    expect(body, path).toContain(notFoundMarker);
+  } else {
+    expect(body, path).toMatch(/NEXT_HTTP_ERROR_FALLBACK;404|This page does not exist/);
+  }
+  for (const value of [
+    projectName,
+    taskTitle,
+    clientName,
+    feedbackMessage,
+    teamName,
+    E2E_USERS.matrixOwner.name,
+    E2E_USERS.matrixOwner.email,
+  ]) {
     expect(body, path).not.toContain(value);
   }
+}
+
+async function expectVisible(request: APIRequestContext, path: string) {
+  const response = await request.get(path, options);
+  expect(response.status(), path).toBe(200);
+  expect(await response.text(), path).not.toContain(notFoundMarker);
 }
 
 test("app and admin pages enforce the session boundary", async ({ browser, page }) => {
@@ -36,7 +56,7 @@ test("app and admin pages enforce the session boundary", async ({ browser, page 
     ).id as string;
     const team = await page.request.post("/api/v1/workspaces", {
       headers,
-      data: { name: "Matrix Team", creationKey: randomUUID() },
+      data: { name: teamName, creationKey: randomUUID() },
     });
     expect(team.status()).toBe(201);
     const teamId = (await team.json()).data.id as string;
@@ -119,20 +139,24 @@ test("app and admin pages enforce the session boundary", async ({ browser, page 
         expect(response.status()).toBe(307);
         expect(new URL(response.headers().location!, BASE_URL).pathname).toBe("/sign-in");
         if (rule === "account") {
-          expect((await outsider.request.get(path, options)).status()).toBe(200);
+          await expectVisible(outsider.request, path);
         } else {
           await expectHidden(outsider.request, path, false);
-          const ownerResponse = await page.request.get(path, options);
-          expect(ownerResponse.status()).toBe(200);
-          expect(await ownerResponse.text()).not.toContain("NEXT_HTTP_ERROR_FALLBACK;404");
+          await expectVisible(page.request, path);
         }
       });
     }
 
+    await test.step("Hidden-page check rejects the successful Team owner page", async () => {
+      await expect(
+        expectHidden(page.request, `/app/workspaces/${teamId}/members`, false),
+      ).rejects.toThrow(notFoundMarker);
+    });
+
     await setE2ePlatformRole("ADMIN", E2E_USERS.matrixOwner.email);
     const adminPaths = paths.filter(({ rule }) => rule === "platformAdmin");
     for (const { path } of adminPaths) {
-      expect((await page.request.get(path, options)).status(), path).toBe(200);
+      await expectVisible(page.request, path);
     }
     await setE2ePlatformRole("USER", E2E_USERS.matrixOwner.email);
     expect(await countSessions(E2E_USERS.matrixOwner.email)).toBeGreaterThan(0);
