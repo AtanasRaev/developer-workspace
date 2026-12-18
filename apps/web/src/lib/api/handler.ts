@@ -33,7 +33,8 @@ export interface ApiHandlerInput<P, Q, A extends boolean, B> {
 }
 
 /** A result in the success envelope, or a complete response (for example the OpenAPI document). */
-export type ApiResult = { data: unknown; pagination?: Pagination; status?: 200 | 201 } | Response;
+export type ApiResult =
+  { data: unknown; pagination?: Pagination; status?: 200 | 201 | 202 } | Response;
 
 export interface ApiRouteConfig<P, Q, A extends boolean, B> {
   /** Fixed route pattern for the request log, for example `/api/v1/workspaces/[id]`. */

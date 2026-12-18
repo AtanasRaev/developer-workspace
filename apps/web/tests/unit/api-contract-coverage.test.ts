@@ -1,5 +1,5 @@
 import { readdirSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   buildOpenApiDocument,
@@ -7,10 +7,12 @@ import {
   ErrorResponse,
   REPORT_STATUS_MAX_BODY_BYTES,
   ReportInput,
-  ReportReceipt,
+  dataEnvelope,
+  Pagination,
   ReportStatusInput,
 } from "@devws/contracts";
 import { HerdrSubmissionInput, HERDR_MAX_BODY_BYTES } from "@devws/contracts/herdr-values";
+import { HerdrMonitoringQuery } from "@devws/contracts/herdr-monitoring";
 import { TASK_WRITE_MAX_BODY_BYTES } from "@devws/contracts/task-values";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -36,6 +38,8 @@ vi.mock("@/lib/api/fallback", async (importOriginal) => {
   };
   return {
     ...original,
+    notFoundHandler: (...args: Parameters<typeof original.notFoundHandler>) =>
+      Object.assign(original.notFoundHandler(...args), { notFound: true }),
     getOnlyRouteHandlers: (...args: Parameters<typeof original.getOnlyRouteHandlers>) =>
       mark(original.getOnlyRouteHandlers(...args)),
     getRouteFallbackHandlers: (...args: Parameters<typeof original.getRouteFallbackHandlers>) =>
@@ -61,7 +65,11 @@ type Operation = {
     { content?: Record<string, { schema: Schema }>; headers?: Record<string, unknown> }
   >;
 };
-type Captured = { fallback?: true; config?: ApiRouteConfig<unknown, unknown, boolean, unknown> };
+type Captured = {
+  notFound?: true;
+  fallback?: true;
+  config?: ApiRouteConfig<unknown, unknown, boolean, unknown>;
+};
 const root = fileURLToPath(new URL("../../src/app/api/v1/", import.meta.url));
 const document = buildOpenApiDocument("better-auth.session_token");
 const paths = document.paths as Record<string, Record<string, Operation>>;
@@ -106,7 +114,6 @@ const machine = {
   "/api/v1/reports": {
     security: "reportSignature",
     body: ReportInput,
-    response: ReportReceipt,
     maxBodyBytes: TASK_WRITE_MAX_BODY_BYTES,
     status: [200, 202],
   },
@@ -121,18 +128,46 @@ const machine = {
   {
     security: string;
     body: z.ZodType;
-    response?: z.ZodType;
     maxBodyBytes: number;
     status: number[];
   }
 >;
 
-function responseData(schema: Schema): Schema {
-  if (Array.isArray(schema.anyOf))
-    return { anyOf: schema.anyOf.map((item) => responseData(item as Schema)) };
-  const data = (schema.properties as Record<string, Schema> | undefined)?.data;
-  expect(data, "response data").toBeDefined();
-  return data!;
+// These handlers return the list envelope from the domain module.
+const paginated = new Set([
+  "listWorkspaces",
+  "listTeamMembers",
+  "listProjects",
+  "listTasks",
+  "listInvoices",
+  "listTimeEntries",
+  "listProjectRates",
+  "listCompletedTimerSessions",
+  "listAdminFeedback",
+  "listAdminUsers",
+  "listPlanGrants",
+]);
+
+function responseEnvelope(response: z.ZodType, operationId: string): Schema {
+  const envelope = dataEnvelope(response);
+  if (paginated.has(operationId)) {
+    return runtimeSchema(envelope.extend({ pagination: Pagination }), "output");
+  }
+  if (operationId === "listClients") {
+    return runtimeSchema(envelope.extend({ pagination: Pagination.optional() }), "output");
+  }
+  return runtimeSchema(envelope, "output");
+}
+
+function verifyEnvelope(schema: Schema, response: z.ZodType, operationId: string) {
+  // Timer operations publish a union of envelopes. Compare every full envelope.
+  if (Array.isArray(schema.anyOf) && response instanceof z.ZodUnion) {
+    expect(schema).toEqual({
+      anyOf: response.options.map((variant) => responseEnvelope(variant as z.ZodType, operationId)),
+    });
+  } else {
+    expect(schema).toEqual(responseEnvelope(response, operationId));
+  }
 }
 
 const id = "00000000-0000-4000-8000-000000000001";
@@ -344,18 +379,26 @@ const expectedErrors = new Map(
 
 const discovered = new Set<string>();
 const routes = readdirSync(root, { recursive: true, encoding: "utf8" })
-  .filter((file) => file.endsWith("route.ts"))
+  .filter((file) => /^route\./.test(basename(file)))
   .sort();
+expect(routes.filter((file) => file.startsWith("[[...path]]/route."))).toHaveLength(1);
 const operations: { path: string; method: string; config: NonNullable<Captured["config"]> }[] = [];
 for (const file of routes) {
+  // Fail explicitly for any route extension outside the Next.js defaults.
+  expect(basename(file), file).toMatch(/^route\.(?:ts|tsx|js|jsx)$/);
   const route = (await import(join(root, file))) as Record<string, Captured>;
-  if (file === "[[...path]]/route.ts") {
+  if (file.startsWith("[[...path]]/route.")) {
     // The global 404 handler is described in the document introduction.
     expect(document.info.description).toContain("NOT_FOUND");
-    for (const method of methods) expect(route[method]).toBeDefined();
+    for (const method of methods) {
+      expect(route[method]?.notFound, method).toBe(true);
+      expect(route[method], method).toBe(route.GET);
+    }
     continue;
   }
-  const path = `/api/v1/${file.replace(/\/route\.ts$/, "").replace(/\[([^\]]+)\]/g, "{$1}")}`;
+  const directory = dirname(file);
+  const path =
+    directory === "." ? "/api/v1" : `/api/v1/${directory.replace(/\[([^\]]+)\]/g, "{$1}")}`;
   for (const method of methods) {
     const handler = route[method];
     if (handler?.config) {
@@ -483,16 +526,103 @@ describe("published API route coverage", () => {
     } else {
       expect(op!.requestBody).toBeUndefined();
     }
-    const response = special?.response ?? config.response;
-    if (response) {
-      for (const status of success) {
-        const schema = expand(
-          op!.responses[status]?.content?.["application/json"]?.schema,
-        ) as Schema;
-        expect(responseData(schema)).toEqual(runtimeSchema(response, "output"));
+    for (const status of success) {
+      const published = op!.responses[status];
+      const json = published?.content?.["application/json"];
+      if (json && op!.operationId !== "getOpenApiDocument") {
+        expect(config.response, "JSON response validator").toBeDefined();
+        verifyEnvelope(expand(json.schema) as Schema, config.response!, op!.operationId);
+      } else if (json) {
+        // The real raw document handler is checked in api-machine-contract.test.ts.
+        expect(expand(json.schema)).toEqual({ type: "object" });
+      } else if (!published?.content) {
+        expect([204, 303]).toContain(status);
+        expect(config.response).toBeUndefined();
+      } else {
+        expect(config.response).toBeUndefined();
+        const rawMedia = {
+          exportTimesheetCsv: "text/csv",
+          exportPersonalData: "application/zip",
+          exportWorkspaceData: "application/zip",
+        } as Record<string, string>;
+        expect(rawMedia[op!.operationId]).toBeDefined();
+        expect(Object.keys(published.content)).toEqual([rawMedia[op!.operationId]]);
       }
-    } else if (success.includes(204)) {
-      expect(op!.responses[204]?.content).toBeUndefined();
+    }
+  });
+});
+
+describe("published field boundaries", () => {
+  const ajv = new Ajv2020({ strict: false, validateFormats: false });
+
+  it.each([
+    [
+      "report title",
+      "ReportInput",
+      ReportInput,
+      "title",
+      [
+        [" ", false],
+        ["\u00a0\n", false],
+        [" x ", true],
+        ["x".repeat(200), true],
+        ["x".repeat(201), false],
+        ["🧭".repeat(100), true],
+        ["🧭".repeat(101), false],
+        ["🧭".repeat(50) + "x".repeat(100), true],
+        ["🧭".repeat(50) + "x".repeat(101), false],
+        ["x".repeat(200) + " ", false],
+        ["\u0000x", false],
+        ["\ud800x", false],
+      ],
+    ],
+    [
+      "submission ID",
+      "HerdrSubmissionInput",
+      HerdrSubmissionInput,
+      "submissionId",
+      [
+        ["abcdef01-0000-4000-8000-000000000001", true],
+        ["ABCDEF01-0000-4000-8000-000000000001", false],
+        ["abcdef01-0000-5000-8000-000000000001", false],
+      ],
+    ],
+  ] as const)("matches %s validation", (_, name, runtime, field, cases) => {
+    const validate = ajv.compile(expand(document.components.schemas[name]) as Schema);
+    for (const [value, valid] of cases) {
+      const example = { ...requestExamples[name], [field]: value };
+      expect(runtime.safeParse(example).success, String(value)).toBe(valid);
+      expect(validate(example), String(value)).toBe(valid);
+    }
+  });
+
+  it("matches the device limit and lowercase device ID query constraints", () => {
+    const op = document.paths["/api/v1/workspaces/{id}/herdr-monitoring"].get;
+    for (const [name, cases] of [
+      [
+        "deviceLimit",
+        [
+          ["1", true],
+          ["20", true],
+          ["21", false],
+          ["01", false],
+          ["0", false],
+        ],
+      ],
+      [
+        "deviceId",
+        [
+          ["abcdef01-0000-4000-8000-000000000001", true],
+          ["ABCDEF01-0000-4000-8000-000000000001", false],
+        ],
+      ],
+    ] as const) {
+      const parameter = op.parameters.find((parameter) => parameter.name === name)!;
+      const validate = ajv.compile(parameter.schema);
+      for (const [value, valid] of cases) {
+        expect(HerdrMonitoringQuery.safeParse({ [name]: value }).success).toBe(valid);
+        expect(validate(value)).toBe(valid);
+      }
     }
   });
 });

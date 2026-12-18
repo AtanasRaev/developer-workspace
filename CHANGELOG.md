@@ -4,11 +4,13 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
-<!-- api-breaking-change-approved: Document the existing terminal control response and the feedback message limit after trim. -->
+<!-- api-breaking-change-approved: sha256:c5470e28e57f6b330c0ee0c0f30759d85b53402eece56ce36975530ca2b72d14 Document the existing terminal control response, feedback message limit after trim, and task title validation. -->
 
 ### Fixed
 
 - OpenAPI includes the report and Herdr routes, terminal timer control responses and query parameter, the 400 response for mixed authentication on account and invitation reads, and the feedback message limit after trim.
+
+- The feedback form counts Unicode code points after it removes leading and trailing whitespace. OpenAPI specifies the existing title, Herdr identifier, and device limit rules.
 
 - The webhook ledger runbook test checks the current revision in a shallow clone and skips only historical cases with missing commits.
 

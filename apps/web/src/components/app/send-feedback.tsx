@@ -93,7 +93,10 @@ export function SendFeedback() {
     const data = new FormData(form);
     const category = data.get("category");
     const message = data.get("message");
-    if (typeof message !== "string" || Array.from(message).length > MAX_FEEDBACK_MESSAGE_LENGTH) {
+    if (
+      typeof message !== "string" ||
+      Array.from(message.trim()).length > MAX_FEEDBACK_MESSAGE_LENGTH
+    ) {
       return;
     }
     const pagePath = data.has("includePath") ? window.location.pathname : undefined;
@@ -232,7 +235,7 @@ export function SendFeedback() {
                 name="message"
                 onChange={(event) => {
                   const value = event.currentTarget.value;
-                  setMessageTooLong(Array.from(value).length > MAX_FEEDBACK_MESSAGE_LENGTH);
+                  setMessageTooLong(Array.from(value.trim()).length > MAX_FEEDBACK_MESSAGE_LENGTH);
                   if (value === "") {
                     submissionId.current = null;
                     setSendEditsAsNew(false);

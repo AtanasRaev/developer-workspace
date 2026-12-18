@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { findBreakingChanges, hasApprovalMarker } from "../../scripts/openapi-compatibility";
+import { Ajv2020 } from "ajv/dist/2020";
+import { z } from "zod";
+import { UpdateTimerInput } from "@devws/contracts";
+import {
+  breakingChangesDigest,
+  findBreakingChanges,
+  hasApprovalMarker,
+} from "../../scripts/openapi-compatibility";
 
 function baseDocument() {
   const schema = {
@@ -151,16 +158,84 @@ describe("OpenAPI compatibility", () => {
     const schema = candidate.components.schemas.Result;
     Object.assign(schema, { anyOf: [structuredClone(schema), { type: "string" }] });
     expect(findBreakingChanges(base, candidate)).toContainEqual(
-      expect.stringContaining("anyOf changed"),
+      expect.stringContaining("anyOf alternatives changed"),
     );
   });
 
-  it("requires a new standalone marker with a reason", () => {
-    const marker = "<!-- api-breaking-change-approved: Correct the published response. -->";
-    expect(hasApprovalMarker(`+${marker}\n`)).toBe(true);
-    expect(hasApprovalMarker(` ${marker}\n`)).toBe(false);
-    expect(hasApprovalMarker(`-${marker}\n`)).toBe(false);
-    expect(hasApprovalMarker(`+Text ${marker}\n`)).toBe(false);
-    expect(hasApprovalMarker("+<!-- api-breaking-change-approved:  -->\n")).toBe(false);
+  it("requires review for a new success response on an existing operation", () => {
+    const base = baseDocument();
+    const candidate = structuredClone(base);
+    Object.assign(candidate.paths["/resource"].post.responses, {
+      "204": { description: "No content" },
+    });
+    expect(findBreakingChanges(base, candidate)).toContainEqual(
+      expect.stringContaining("204: success response added"),
+    );
+  });
+
+  it("allows additional documented error responses", () => {
+    const base = baseDocument();
+    const candidate = structuredClone(base);
+    Object.assign(candidate.paths["/resource"].post.responses, {
+      "409": { description: "Conflict" },
+    });
+    expect(findBreakingChanges(base, candidate)).toEqual([]);
+  });
+
+  it("requires review if the UpdateTimerInput alternatives overlap", () => {
+    const base = baseDocument();
+    const candidate = structuredClone(base);
+    const timer = z.toJSONSchema(UpdateTimerInput, { io: "input" });
+    const overlap = structuredClone(timer);
+    const alternatives = overlap.oneOf as { properties: { action: { enum?: string[] } } }[];
+    alternatives[1]!.properties.action.enum!.push("stop");
+    const stop = {
+      action: "stop",
+      revision: 0,
+      requestKey: "00000000-0000-4000-8000-000000000001",
+    };
+    const ajv = new Ajv2020({ strict: false, validateFormats: false });
+    expect(ajv.compile(timer)(stop)).toBe(true);
+    expect(ajv.compile(overlap)(stop)).toBe(false);
+    Object.assign(base.paths["/resource"].post.requestBody.content["application/json"], {
+      schema: timer,
+    });
+    Object.assign(candidate.paths["/resource"].post.requestBody.content["application/json"], {
+      schema: overlap,
+    });
+    expect(findBreakingChanges(base, candidate)).toContainEqual(
+      expect.stringContaining("oneOf alternatives changed"),
+    );
+  });
+
+  it("binds a new standalone approval to the exact differences", () => {
+    const base = baseDocument();
+    const candidate = structuredClone(base);
+    candidate.components.schemas.Result.properties.name.type = "integer";
+    const findings = findBreakingChanges(base, candidate);
+    const digest = breakingChangesDigest(findings);
+    const marker = `<!-- api-breaking-change-approved: sha256:${digest} Correct the published response. -->`;
+    const old = `## Old release\n${marker}\n`;
+    expect(hasApprovalMarker("", marker, digest)).toBe(true);
+    expect(hasApprovalMarker(old, `## New release\n${marker}\n${old}`, digest)).toBe(false);
+    expect(hasApprovalMarker(old, `${marker}\n## Old release`, digest)).toBe(false);
+    expect(hasApprovalMarker(old, marker.replace("Correct", "Update"), digest)).toBe(false);
+    expect(hasApprovalMarker("", marker, "0".repeat(64))).toBe(false);
+    expect(hasApprovalMarker("", `Text ${marker}`, digest)).toBe(false);
+    expect(
+      hasApprovalMarker("", `<!-- api-breaking-change-approved: sha256:${digest}  -->`, digest),
+    ).toBe(false);
+    expect(
+      hasApprovalMarker("", "<!-- api-breaking-change-approved: Older exception. -->", digest),
+    ).toBe(false);
+    candidate.components.schemas.Result.properties.name.type = "boolean";
+    expect(
+      hasApprovalMarker("", marker, breakingChangesDigest(findBreakingChanges(base, candidate))),
+    ).toBe(false);
+    candidate.components.schemas.Result.properties.name.type = "integer";
+    candidate.components.schemas.Result.properties.count.type = "string";
+    const extra = findBreakingChanges(base, candidate);
+    expect(hasApprovalMarker("", marker, breakingChangesDigest(extra))).toBe(false);
+    expect(breakingChangesDigest(extra)).toBe(breakingChangesDigest([...extra].reverse()));
   });
 });

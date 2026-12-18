@@ -102,7 +102,9 @@ export const HerdrMonitoringQuery = z
     olderAlerts: AlertCursorQuery.optional(),
     newerAlerts: AlertCursorQuery.optional(),
     deviceId: HerdrId.optional(),
-    deviceLimit: cursorInteger(herdrDeviceListLimit).optional(),
+    deviceLimit: cursorInteger(herdrDeviceListLimit)
+      .meta({ pattern: "^(?:[1-9]|1[0-9]|20)$" })
+      .optional(),
   })
   .refine(({ olderAlerts, newerAlerts }) => !olderAlerts || !newerAlerts)
   .refine(({ deviceId, deviceLimit }) => !deviceId || deviceLimit === undefined);

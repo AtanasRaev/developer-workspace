@@ -5,6 +5,8 @@ export function deprecationHeaders(deprecatedAt: Date, sunsetAt: Date): Headers 
   if (
     !Number.isFinite(deprecatedSeconds) ||
     !Number.isFinite(sunsetSeconds) ||
+    sunsetAt.getUTCFullYear() < 0 ||
+    sunsetAt.getUTCFullYear() > 9999 ||
     sunsetAt.getTime() < deprecatedAt.getTime()
   ) {
     throw new RangeError("Invalid API deprecation or sunset date.");

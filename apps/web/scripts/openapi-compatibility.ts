@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
 type JsonObject = Record<string, unknown>;
@@ -44,7 +45,7 @@ function compareSchema(
 ) {
   if (same(before, after)) return;
   if (!before || !after || typeof before !== "object" || typeof after !== "object") {
-    findings.push(`${location}: schema changed`);
+    findings.push(change(`${location}: schema changed`, before, after));
     return;
   }
   const old = object(before);
@@ -54,24 +55,39 @@ function compareSchema(
   const oldRequired = strings(old.required);
   const newRequired = strings(next.required);
   for (const [name, schema] of Object.entries(oldProps)) {
-    if (!(name in newProps)) findings.push(`${location}.${name}: property removed`);
+    if (!(name in newProps))
+      findings.push(change(`${location}.${name}: property removed`, schema, undefined));
     else compareSchema(schema, newProps[name], direction, `${location}.${name}`, findings);
   }
   if (direction === "request") {
     for (const name of newRequired) {
       if (!oldRequired.includes(name))
-        findings.push(`${location}.${name}: request property became required`);
+        findings.push(
+          change(
+            `${location}.${name}: request property became required`,
+            oldProps[name],
+            newProps[name],
+          ),
+        );
     }
   } else {
     for (const name of oldRequired) {
       if (!newRequired.includes(name))
-        findings.push(`${location}.${name}: response property became optional`);
+        findings.push(
+          change(
+            `${location}.${name}: response property became optional`,
+            oldProps[name],
+            newProps[name],
+          ),
+        );
     }
     if (
       old.additionalProperties === false &&
       Object.keys(newProps).some((name) => !(name in oldProps))
     ) {
-      findings.push(`${location}: new field in a closed response object`);
+      findings.push(
+        change(`${location}: new field in a closed response object`, oldProps, newProps),
+      );
     }
   }
   const keys = new Set([...Object.keys(old), ...Object.keys(next)]);
@@ -95,34 +111,13 @@ function compareSchema(
       )
     ) {
       continue;
-    } else if (
-      (key === "anyOf" || key === "oneOf") &&
-      Array.isArray(old[key]) &&
-      Array.isArray(next[key])
-    ) {
-      const previous = old[key] as unknown[];
-      const candidates = next[key] as unknown[];
-      const unmatched = [...candidates];
-      const compatible = previous.every((variant) => {
-        const index = unmatched.findIndex((candidate) => {
-          const differences: string[] = [];
-          compareSchema(variant, candidate, direction, location, differences);
-          return differences.length === 0;
-        });
-        if (index === -1) return false;
-        unmatched.splice(index, 1);
-        return true;
-      });
-      if (
-        !compatible ||
-        (candidates.length !== previous.length && (direction === "response" || key === "oneOf"))
-      ) {
-        findings.push(`${location}: ${key} alternatives changed`);
-      }
+    } else if (key === "anyOf" || key === "oneOf") {
+      // A changed alternative can overlap another alternative or change the wire contract.
+      findings.push(change(`${location}: ${key} alternatives changed`, old[key], next[key]));
     } else {
       // Constraints, defaults, format, type, and unknown schema keywords can change
       // the meaning of a value. Require explicit review of these changes.
-      findings.push(`${location}: ${key} changed`);
+      findings.push(change(`${location}: ${key} changed`, old[key], next[key]));
     }
   }
 }
@@ -138,7 +133,7 @@ function compareOptions(
 ) {
   for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
     if (!annotations.has(key) && !knownKeys.includes(key) && !same(before[key], after[key])) {
-      findings.push(`${location}: ${key} changed`);
+      findings.push(change(`${location}: ${key} changed`, before[key], after[key]));
     }
   }
 }
@@ -152,7 +147,8 @@ function compareContent(
 ) {
   const next = object(after);
   for (const [media, content] of Object.entries(object(before))) {
-    if (!(media in next)) findings.push(`${location}: media type ${media} removed`);
+    if (!(media in next))
+      findings.push(change(`${location}: media type ${media} removed`, content, undefined));
     else {
       const previousMedia = object(content);
       const nextMedia = object(next[media]);
@@ -167,7 +163,7 @@ function compareContent(
     }
   }
   if (before === undefined && after !== undefined)
-    findings.push(`${location}: response or request content added`);
+    findings.push(change(`${location}: response or request content added`, before, after));
 }
 
 function parameterMap(value: unknown) {
@@ -198,16 +194,20 @@ function compareOperation(
     location,
     findings,
   );
-  if (before.operationId !== after.operationId) findings.push(`${location}: operationId changed`);
-  if (!same(before.security, after.security)) findings.push(`${location}: authentication changed`);
+  if (before.operationId !== after.operationId)
+    findings.push(
+      change(`${location}: operationId changed`, before.operationId, after.operationId),
+    );
+  if (!same(before.security, after.security))
+    findings.push(change(`${location}: authentication changed`, before.security, after.security));
   const oldParams = parameterMap(before.parameters);
   const newParams = parameterMap(after.parameters);
   for (const [name, param] of oldParams) {
     const next = newParams.get(name);
-    if (!next) findings.push(`${location}: parameter ${name} removed`);
+    if (!next) findings.push(change(`${location}: parameter ${name} removed`, param, undefined));
     else {
       if (!param.required && next.required)
-        findings.push(`${location}: parameter ${name} became required`);
+        findings.push(change(`${location}: parameter ${name} became required`, param, next));
       compareSchema(param.schema, next.schema, "request", `${location} ${name}`, findings);
       compareOptions(
         param,
@@ -220,19 +220,26 @@ function compareOperation(
   }
   for (const [name, param] of newParams) {
     if (!oldParams.has(name) && param.required)
-      findings.push(`${location}: required parameter ${name} added`);
+      findings.push(change(`${location}: required parameter ${name} added`, undefined, param));
   }
   const oldBody = object(before.requestBody);
   const newBody = object(after.requestBody);
-  if (before.requestBody && !after.requestBody) findings.push(`${location}: request body removed`);
+  if (before.requestBody && !after.requestBody)
+    findings.push(change(`${location}: request body removed`, oldBody, undefined));
   if (!oldBody.required && newBody.required)
-    findings.push(`${location}: request body became required`);
+    findings.push(change(`${location}: request body became required`, oldBody, newBody));
   if (
     typeof oldBody["x-max-body-bytes"] === "number" &&
     (typeof newBody["x-max-body-bytes"] !== "number" ||
       newBody["x-max-body-bytes"] < oldBody["x-max-body-bytes"])
   ) {
-    findings.push(`${location}: request body limit decreased or was removed`);
+    findings.push(
+      change(
+        `${location}: request body limit decreased or was removed`,
+        oldBody["x-max-body-bytes"],
+        newBody["x-max-body-bytes"],
+      ),
+    );
   }
   if (before.requestBody) {
     compareContent(oldBody.content, newBody.content, "request", `${location} request`, findings);
@@ -244,11 +251,17 @@ function compareOperation(
       findings,
     );
   }
+  const oldResponses = object(before.responses);
   const newResponses = object(after.responses);
-  for (const [status, response] of Object.entries(object(before.responses))) {
+  for (const [status, response] of Object.entries(newResponses)) {
+    if (/^2(?:[0-9]{2}|XX)$/.test(status) && !(status in oldResponses)) {
+      findings.push(change(`${location} ${status}: success response added`, undefined, response));
+    }
+  }
+  for (const [status, response] of Object.entries(oldResponses)) {
     const responseLocation = `${location} ${status}`;
     if (!(status in newResponses)) {
-      findings.push(`${responseLocation}: response removed`);
+      findings.push(change(`${responseLocation}: response removed`, response, undefined));
       continue;
     }
     const oldResponse = object(response);
@@ -263,7 +276,8 @@ function compareOperation(
     );
     for (const [header, value] of Object.entries(object(oldResponse.headers))) {
       const headers = object(newResponse.headers);
-      if (!(header in headers)) findings.push(`${responseLocation}: header ${header} removed`);
+      if (!(header in headers))
+        findings.push(change(`${responseLocation}: header ${header} removed`, value, undefined));
       else {
         const previousHeader = object(value);
         const nextHeader = object(headers[header]);
@@ -288,26 +302,45 @@ function compareOperation(
 
 export function findBreakingChanges(base: JsonObject, candidate: JsonObject): string[] {
   const findings: string[] = [];
-  if (base.openapi !== candidate.openapi) findings.push("OpenAPI version changed");
-  if (!same(base.security, candidate.security)) findings.push("Global authentication changed");
-  if (!same(base.servers, candidate.servers)) findings.push("API servers changed");
+  if (base.openapi !== candidate.openapi)
+    findings.push(change("OpenAPI version changed", base.openapi, candidate.openapi));
+  if (!same(base.security, candidate.security))
+    findings.push(change("Global authentication changed", base.security, candidate.security));
+  if (!same(base.servers, candidate.servers))
+    findings.push(change("API servers changed", base.servers, candidate.servers));
   const previous = object(base.components);
   const next = object(candidate.components);
   for (const name of Object.keys(object(previous.schemas))) {
-    if (!(name in object(next.schemas))) findings.push(`Component ${name} removed`);
+    if (!(name in object(next.schemas)))
+      findings.push(
+        change(
+          `Component ${name} removed`,
+          resolveSchema(object(previous.schemas)[name], base),
+          undefined,
+        ),
+      );
   }
   for (const [name, scheme] of Object.entries(object(previous.securitySchemes))) {
     const stripDescription = (value: unknown) =>
       Object.fromEntries(Object.entries(object(value)).filter(([key]) => key !== "description"));
     if (!same(stripDescription(scheme), stripDescription(object(next.securitySchemes)[name])))
-      findings.push(`Security scheme ${name} changed or was removed`);
+      findings.push(
+        change(
+          `Security scheme ${name} changed or was removed`,
+          stripDescription(scheme),
+          stripDescription(object(next.securitySchemes)[name]),
+        ),
+      );
   }
   const paths = object(candidate.paths);
   for (const [path, methods] of Object.entries(object(base.paths))) {
     for (const [method, operation] of Object.entries(object(methods))) {
       const location = `${method.toUpperCase()} ${path}`;
       const replacement = object(paths[path])[method];
-      if (!replacement) findings.push(`${location}: operation removed`);
+      if (!replacement)
+        findings.push(
+          change(`${location}: operation removed`, resolveSchema(operation, base), undefined),
+        );
       else
         compareOperation(
           object(resolveSchema(operation, base)),
@@ -320,7 +353,37 @@ export function findBreakingChanges(base: JsonObject, candidate: JsonObject): st
   return findings;
 }
 
-/** Only a marker added by this change can approve an exception. */
-export function hasApprovalMarker(diff: string): boolean {
-  return /^\+<!-- api-breaking-change-approved: \S[^\r\n]* -->\r?$/m.test(diff);
+/** Sort object keys before serializing the exact values of each affected contract element. */
+function normalize(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(normalize);
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([key, item]) => [key, normalize(item)]),
+  );
+}
+
+function change(message: string, before: unknown, after: unknown): string {
+  return `${message} (${JSON.stringify(normalize(before))} -> ${JSON.stringify(normalize(after))})`;
+}
+
+export function breakingChangesDigest(findings: string[]): string {
+  return createHash("sha256")
+    .update(JSON.stringify([...findings].sort()))
+    .digest("hex");
+}
+
+/** A digest identifies an approval even when its line or reason changes. */
+export function hasApprovalMarker(base: string, candidate: string, digest: string): boolean {
+  const markers = (changelog: string) =>
+    new Set(
+      Array.from(
+        changelog.matchAll(
+          /^<!-- api-breaking-change-approved: sha256:([a-f0-9]{64}) \S[^\r\n]* -->\r?$/gm,
+        ),
+        (match) => match[1],
+      ),
+    );
+  return !markers(base).has(digest) && markers(candidate).has(digest);
 }

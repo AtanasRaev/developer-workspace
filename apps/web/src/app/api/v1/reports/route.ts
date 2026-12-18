@@ -11,13 +11,11 @@ export const POST = apiHandler({
   auth: false,
   originExempt: true,
   logRequest: false,
+  response: ReportReceipt,
   async handle({ request }) {
     const { target, report } = await readReportRequest(request);
     const outcome = await receiveReport(target, report);
-    return Response.json(
-      { data: ReportReceipt.parse({ outcome }) },
-      { status: outcome === "accepted" ? 202 : 200 },
-    );
+    return { data: { outcome }, status: outcome === "accepted" ? 202 : 200 };
   },
 });
 

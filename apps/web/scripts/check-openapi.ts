@@ -1,8 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { findBreakingChanges, hasApprovalMarker } from "./openapi-compatibility.ts";
+import {
+  breakingChangesDigest,
+  findBreakingChanges,
+  hasApprovalMarker,
+} from "./openapi-compatibility.ts";
 
 const git = (args: string[]) => execFileSync("git", args, { encoding: "utf8" });
 const root = git(["rev-parse", "--show-toplevel"]).trim();
@@ -62,7 +66,15 @@ function main() {
       return;
     }
     for (const finding of findings) console.error(finding);
-    if (hasApprovalMarker(git(["diff", "--unified=0", base, "--", "CHANGELOG.md"]))) {
+    const digest = breakingChangesDigest(findings);
+    console.error(`Breaking change digest: sha256:${digest}`);
+    if (
+      hasApprovalMarker(
+        readFileSync(join(checkout, "CHANGELOG.md"), "utf8"),
+        readFileSync(join(root, "CHANGELOG.md"), "utf8"),
+        digest,
+      )
+    ) {
       console.log(
         "OpenAPI compatibility exception declared in CHANGELOG.md. Owner review required.",
       );

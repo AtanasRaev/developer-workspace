@@ -392,6 +392,10 @@ test("feedback fields keep astral characters and block submission above their li
   await message.press("Backspace");
   await expect(message).toHaveValue(maxMessage);
   await expect(dialog.locator('[aria-live="assertive"]')).toBeEmpty();
+  const paddedMessage = `  ${maxMessage}  `;
+  await message.fill(paddedMessage);
+  await expect(send).toBeEnabled();
+  await expect(dialog.locator('[aria-live="assertive"]')).toBeEmpty();
   const post = page.waitForResponse(
     (response) =>
       response.url().endsWith("/api/v1/feedback") && response.request().method() === "POST",
@@ -399,7 +403,7 @@ test("feedback fields keep astral characters and block submission above their li
   await send.click();
   const saved = await post;
   expect(saved.status()).toBe(201);
-  expect(posts).toEqual([maxMessage]);
+  expect(posts).toEqual([paddedMessage]);
   const { data: item } = await saved.json();
   expect(item.message).toBe(maxMessage);
 
