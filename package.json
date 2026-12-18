@@ -19,7 +19,7 @@
     "format:check": "prettier --check ."
   },
   "devDependencies": {
-    "prettier": "3.10.1",
+    "prettier": "3.10.3",
     "prettier-plugin-tailwindcss": "0.8.1"
   },
   "pnpm": {
