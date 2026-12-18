@@ -1,7 +1,5 @@
 import { createHmac, randomUUID } from "node:crypto";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { ERROR_MESSAGES, ERROR_STATUS, type ErrorCode } from "@devws/contracts";
+import type { ErrorCode } from "@devws/contracts";
 import { EXPECTED_FEEDBACK_UPDATED_AT_HEADER } from "@devws/contracts/feedback-values";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { GET as exportPersonalData } from "@/app/api/v1/account/export.zip/route";
@@ -24,10 +22,7 @@ import { GET as listCompletedSessions } from "@/app/api/v1/workspaces/[id]/proje
 import { GET as getRepositoryConnection } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/github-repository/route";
 import { GET as getInvoice } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/invoices/[invoiceId]/route";
 import { GET as listInvoiceEntries } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/invoices/eligible-entries/route";
-import {
-  GET as listInvoices,
-  POST as createInvoice,
-} from "@/app/api/v1/workspaces/[id]/projects/[projectId]/invoices/route";
+import { GET as listInvoices } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/invoices/route";
 import { GET as listProjectRates } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/rates/route";
 import { GET as listRepositoryLinks } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/repository-links/route";
 import { GET as getProject } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/route";
@@ -36,10 +31,7 @@ import { GET as getTask } from "@/app/api/v1/workspaces/[id]/projects/[projectId
 import { GET as listTasks } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/tasks/route";
 import { GET as listTerminalTokens } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/terminal-tokens/route";
 import { GET as getTimeEntry } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/time-entries/[entryId]/route";
-import {
-  GET as listTimeEntries,
-  POST as createTimeEntry,
-} from "@/app/api/v1/workspaces/[id]/projects/[projectId]/time-entries/route";
+import { GET as listTimeEntries } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/time-entries/route";
 import { GET as listProjects } from "@/app/api/v1/workspaces/[id]/projects/route";
 import { GET as getTimeSummary } from "@/app/api/v1/workspaces/[id]/time-summary/route";
 import { GET as getProjectTimer } from "@/app/api/v1/workspaces/[id]/timer/route";
@@ -51,22 +43,36 @@ import { GET as getWorkspace } from "@/app/api/v1/workspaces/[id]/route";
 import { GET as listTeamMembers } from "@/app/api/v1/workspaces/[id]/members/route";
 import { getDb } from "@/lib/db";
 import { uuidv7 } from "@/lib/uuidv7";
-import * as verificationMail from "@/modules/identity/verification-mail";
-import { apiRequest, type ApiRequestOptions } from "../setup/api-request";
+import type { ApiRequestOptions } from "../setup/api-request";
+import {
+  apiRequest,
+  createWorkspaceFixture,
+  createPersonalResources,
+  createTeamResources,
+  date,
+  enrollDevice,
+  expectDenied,
+  expectEquivalentDenials,
+  fixtureId,
+  operationRequest,
+  request,
+  submitBaseline,
+  writeHeaders,
+  type WorkspaceFixture,
+  type PersonalResources,
+  type TeamResources,
+} from "../setup/authorization-fixtures";
 import {
   apiAuthorizationMatrix,
   publishedOperations,
   sessionAccess,
   type SessionPrincipal,
 } from "../setup/authorization-matrix";
-import { BASE_URL } from "../setup/auth-request";
 import { resetTestDatabase } from "../setup/reset-db";
 import { createSignedInUser, createTeamWorkspace, type TestUser } from "../setup/users";
 
 const db = getDb();
 const operations = publishedOperations();
-const root = fileURLToPath(new URL("../../src/app/api/v1/", import.meta.url));
-const fixtureId = "00000000-0000-4000-8000-000000000001";
 const reportSecret = "a".repeat(64);
 let user: TestUser;
 let admin: TestUser;
@@ -78,86 +84,6 @@ let personalFixture: WorkspaceFixture;
 let teamFixture: WorkspaceFixture;
 let feedbackId: string;
 let personalWorkspaceIds: Map<string, string>;
-
-interface WorkspaceFixture {
-  id: string;
-  projectId: string;
-  projectName: string;
-  taskId: string;
-  clientId: string;
-  entryId: string;
-  invoiceId: string;
-}
-
-const writeHeaders = { origin: BASE_URL, "content-type": "application/json" };
-const date = "2026-01-02";
-
-async function createWorkspaceFixture(id: string, owner: TestUser, projectName: string) {
-  const client = await db.client.create({
-    data: { workspaceId: id, name: `${projectName} client` },
-  });
-  const project = await db.project.create({
-    data: {
-      workspaceId: id,
-      name: projectName,
-      creationKey: uuidv7(),
-      clientId: client.id,
-      revision: 1,
-    },
-  });
-  await db.projectRate.create({
-    data: {
-      workspaceId: id,
-      projectId: project.id,
-      revision: 1,
-      amount: "60",
-      currency: "EUR",
-      effectiveAt: new Date("2026-01-01T00:00:00Z"),
-    },
-  });
-  const task = await db.task.create({
-    data: {
-      workspaceId: id,
-      projectId: project.id,
-      creationKey: uuidv7(),
-      title: `${projectName} task`,
-      type: "FEATURE",
-    },
-  });
-  const path = `/workspaces/${id}/projects/${project.id}`;
-  const options = {
-    cookie: owner.cookie,
-    params: { id, projectId: project.id },
-    method: "POST",
-    headers: writeHeaders,
-  };
-  const entry = await apiRequest(createTimeEntry, `${path}/time-entries`, {
-    ...options,
-    body: JSON.stringify({
-      creationKey: uuidv7(),
-      startsAt: `${date}T09:00:00Z`,
-      endsAt: `${date}T10:00:00Z`,
-      billable: true,
-    }),
-  });
-  expect(entry.status).toBe(201);
-  const entryId = (await entry.json()).data.id as string;
-  const invoice = await apiRequest(createInvoice, `${path}/invoices`, {
-    ...options,
-    body: JSON.stringify({ clientId: client.id, entryIds: [entryId] }),
-  });
-  expect(invoice.status).toBe(201);
-  const invoiceId = (await invoice.json()).data.id as string;
-  return {
-    id,
-    projectId: project.id,
-    projectName,
-    taskId: task.id,
-    clientId: client.id,
-    entryId,
-    invoiceId,
-  };
-}
 
 beforeAll(async () => {
   await resetTestDatabase(db);
@@ -225,37 +151,6 @@ afterAll(async () => {
   await db.$disconnect();
 });
 
-// Call the repository's route handler in-process. The request has no real network destination.
-// Use a fixed ID when a case does not need a saved record.
-async function request(
-  operation: (typeof operations)[number],
-  options: Omit<ApiRequestOptions, "method"> & { query?: string } = {},
-) {
-  const { query = "", ...requestOptions } = options;
-  const relativePath = operation.path.slice("/api/v1".length);
-  const directory = relativePath.slice(1).replace(/\{([^}]+)\}/g, "[$1]");
-  const route: Record<string, Parameters<typeof apiRequest>[0]> = await import(
-    join(root, directory, "route.ts")
-  );
-  const params: Record<string, string> = {};
-  const path = relativePath.replace(/\{([^}]+)\}/g, (_, name: string) => {
-    const id = options.params?.[name] ?? fixtureId;
-    params[name] = id;
-    return id;
-  });
-  return apiRequest(route[operation.method]!, `${path}${query}`, {
-    ...requestOptions,
-    method: operation.method,
-    params,
-  });
-}
-
-function operationRequest(operationId: string, options: Parameters<typeof request>[1] = {}) {
-  const operation = operations.find((item) => item.operationId === operationId);
-  expect(operation, operationId).toBeDefined();
-  return request(operation!, options);
-}
-
 function signedReportOptions(body: string, purpose: string) {
   const digest = createHmac("sha256", Buffer.from(reportSecret, "hex"))
     .update(`${purpose}\n${personalId}\n${personalFixture.projectId}\n`)
@@ -268,58 +163,6 @@ function signedReportOptions(body: string, purpose: string) {
       "x-report-signature-256": `sha256=${digest}`,
     },
   };
-}
-
-async function enrollDevice(id: string, owner: TestUser) {
-  const response = await operationRequest("enrollHerdrDevice", {
-    cookie: owner.cookie,
-    params: { id },
-    headers: writeHeaders,
-    body: JSON.stringify({ enroll: true }),
-  });
-  expect(response.status).toBe(201);
-  return (await response.json()).data as { id: string; credential: string };
-}
-
-function submitBaseline(credential: string, streamId = randomUUID(), agentSessionId?: string) {
-  const sentAt = new Date().toISOString();
-  return operationRequest("receiveHerdrSubmission", {
-    headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
-    body: JSON.stringify({
-      version: 1,
-      submissionId: randomUUID(),
-      streamId,
-      sequence: 0,
-      kind: "baseline",
-      sentAt,
-      gapBeforeBaseline: false,
-      observations: agentSessionId
-        ? [
-            {
-              provider: "herdr",
-              agentSessionId,
-              observationId: randomUUID(),
-              observedAt: sentAt,
-              agentType: "codex",
-              status: "working",
-              order: 1,
-            },
-          ]
-        : [],
-    }),
-  });
-}
-
-async function expectDenied(response: Response, code: ErrorCode) {
-  expect(response.status).toBe(ERROR_STATUS[code]);
-  expect(await response.json()).toEqual({
-    error: {
-      code,
-      message: ERROR_MESSAGES[code],
-      requestId: response.headers.get("x-request-id"),
-    },
-  });
-  expect(response.headers.get("cache-control")).toBe("no-store");
 }
 
 describe("published API authentication boundary", () => {
@@ -842,9 +685,17 @@ it("current platform admin reads the synthetic account and feedback", async () =
 
 describe("machine credential access", () => {
   it("checks the purpose, control permission and revocation of project tokens", async () => {
-    const { id, projectId, taskId } = personalFixture;
+    const tokenOwner = await createSignedInUser(db, "matrix-token-owner@example.com");
+    const workspace = await db.workspace.findFirstOrThrow({
+      where: { ownerId: tokenOwner.userId, type: "PERSONAL" },
+    });
+    const { id, projectId, taskId } = await createWorkspaceFixture(
+      workspace.id,
+      tokenOwner,
+      "Matrix token project",
+    );
     const params = { id, projectId, taskId };
-    const owner = { cookie: people.personalOwner.cookie, params, headers: writeHeaders };
+    const owner = { cookie: tokenOwner.cookie, params, headers: writeHeaders };
     async function issue(body: object) {
       const response = await operationRequest("issueProjectTerminalToken", {
         ...owner,
@@ -874,19 +725,26 @@ describe("machine credential access", () => {
         body: JSON.stringify(body),
       });
     };
+    const idle = await readTimer(timer.token);
+    expect(idle.status).toBe(200);
+    const idleData = (await idle.json()).data;
+    expect(idleData).toMatchObject({ state: "idle", control: false });
+    const revision = idleData.revision as number;
     const start = {
       action: "start",
-      revision: 0,
+      revision,
       requestKey: randomUUID(),
       projectId,
       gitContext: { state: "detached" },
     };
-    const pause = { action: "pause", revision: 1, requestKey: randomUUID() };
-    const stop = { action: "stop", revision: 2, requestKey: randomUUID(), billable: false };
+    const pause = { action: "pause", revision: revision + 1, requestKey: randomUUID() };
+    const stop = {
+      action: "stop",
+      revision: revision + 2,
+      requestKey: randomUUID(),
+      billable: false,
+    };
 
-    const idle = await readTimer(timer.token);
-    expect(idle.status).toBe(200);
-    expect((await idle.json()).data).toMatchObject({ state: "idle", control: false });
     await expectDenied(await readTimer(task.token), "UNAUTHENTICATED");
     await expectDenied(await changeTimer(task.token, start), "UNAUTHENTICATED");
     expect((await changeTimer(timer.token, start, "https://example.net")).status).toBe(200);
@@ -931,28 +789,40 @@ describe("machine credential access", () => {
   });
 
   it("binds each Herdr device to its own workspace and rejects a revoked device", async () => {
-    const secondId = personalWorkspaceIds.get(user.userId)!;
-    const first = await enrollDevice(personalId, people.personalOwner);
-    const second = await enrollDevice(secondId, user);
+    const firstOwner = await createSignedInUser(db, "matrix-device-first@example.com");
+    const secondOwner = await createSignedInUser(db, "matrix-device-second@example.com");
+    const firstWorkspace = await db.workspace.findFirstOrThrow({
+      where: { ownerId: firstOwner.userId, type: "PERSONAL" },
+    });
+    const secondWorkspace = await db.workspace.findFirstOrThrow({
+      where: { ownerId: secondOwner.userId, type: "PERSONAL" },
+    });
+    const first = await enrollDevice(firstWorkspace.id, firstOwner);
+    const second = await enrollDevice(secondWorkspace.id, secondOwner);
     expect((await submitBaseline(first.credential)).status).toBe(204);
     expect((await submitBaseline(second.credential)).status).toBe(204);
     const revoked = await operationRequest("revokeHerdrDevice", {
-      cookie: people.personalOwner.cookie,
-      params: { id: personalId, deviceId: first.id },
+      cookie: firstOwner.cookie,
+      params: { id: firstWorkspace.id, deviceId: first.id },
       headers: writeHeaders,
       body: "{}",
     });
     expect(revoked.status).toBe(200);
     await expectDenied(await submitBaseline(first.credential), "UNAUTHENTICATED");
     expect(
-      await db.herdrSubmission.findMany({ select: { deviceId: true, workspaceId: true } }),
+      await db.herdrSubmission.findMany({
+        where: { deviceId: { in: [first.id, second.id] } },
+        select: { deviceId: true, workspaceId: true },
+      }),
     ).toEqual(
       expect.arrayContaining([
-        { deviceId: first.id, workspaceId: personalId },
-        { deviceId: second.id, workspaceId: secondId },
+        { deviceId: first.id, workspaceId: firstWorkspace.id },
+        { deviceId: second.id, workspaceId: secondWorkspace.id },
       ]),
     );
-    expect(await db.herdrSubmission.count()).toBe(2);
+    expect(
+      await db.herdrSubmission.count({ where: { deviceId: { in: [first.id, second.id] } } }),
+    ).toBe(2);
   });
 
   it("checks signed report intake and status, including a valid retry", async () => {
@@ -1010,267 +880,52 @@ describe("machine credential access", () => {
   });
 });
 
-describe("other machine credential types", () => {
-  type MachineAccess = NonNullable<(typeof apiAuthorizationMatrix)[string]["machine"]>;
-  let credentials: { allowed: MachineAccess[]; options: Parameters<typeof request>[1] }[];
-
-  beforeAll(async () => {
-    const { id, projectId } = personalFixture;
-    const options = {
-      cookie: people.personalOwner.cookie,
-      params: { id, projectId },
-      headers: writeHeaders,
-    };
-    async function token(body: object) {
-      const response = await operationRequest("issueProjectTerminalToken", {
-        ...options,
-        body: JSON.stringify(body),
-      });
-      expect(response.status).toBe(201);
-      return (await response.json()).data.token as string;
-    }
-    const timer = await token({ control: false });
-    const control = await token({ control: true });
-    const task = await token({ purpose: "TASK_READ" });
-    const device = await enrollDevice(id, people.personalOwner);
-    const bearer = (credential: string) => ({ headers: { authorization: `Bearer ${credential}` } });
-    const externalId = "matrix:credential-type";
-    credentials = [
-      { allowed: ["timer", "timerControl"], options: bearer(timer) },
-      { allowed: ["timer", "timerControl"], options: bearer(control) },
-      { allowed: ["taskRead"], options: bearer(task) },
-      { allowed: ["herdr"], options: bearer(device.credential) },
-      {
-        allowed: ["report"],
-        options: signedReportOptions(
-          JSON.stringify({
-            externalId,
-            title: "Synthetic report",
-            description: "Matrix credential",
-          }),
-          "report.v1",
-        ),
-      },
-      {
-        allowed: ["reportStatus"],
-        options: signedReportOptions(
-          JSON.stringify({ externalId, sentAt: Math.floor(Date.now() / 1000) }),
-          `report.status.v1\n${people.personalOwner.userId}`,
-        ),
-      },
-    ];
-  });
-
-  it.each(operations)(
-    "$operationId rejects credential types outside its access rule",
-    async (operation) => {
-      const rule = apiAuthorizationMatrix[operation.operationId]!;
-      const { id, projectId, taskId, entryId, invoiceId, clientId } = personalFixture;
-      const params = {
-        id,
-        projectId,
-        taskId,
-        entryId,
-        invoiceId,
-        clientId,
-        feedbackId,
-        userId: user.userId,
-      };
-      for (const { allowed, options } of credentials) {
-        if (rule.machine && allowed.includes(rule.machine)) continue;
-        const response = await request(operation, {
-          ...options,
-          params,
-          body: operation.method === "GET" ? undefined : options?.body,
-        });
-        if (rule.anonymous === 200) expect(response.status).toBe(200);
-        else await expectDenied(response, rule.anonymous);
-      }
-    },
-  );
-});
-
-async function createPersonalResources(fixture: WorkspaceFixture, owner: TestUser) {
-  const { id: workspaceId, projectId, taskId } = fixture;
-  const params = { id: workspaceId, projectId, taskId, invoiceId: fixture.invoiceId };
-  const options = { cookie: owner.cookie, headers: writeHeaders, params };
-  async function save(operationId: string, body: object, status = 201) {
-    const response = await operationRequest(operationId, {
-      ...options,
-      body: JSON.stringify(body),
-    });
-    expect(response.status, operationId).toBe(status);
-    return (await response.json()).data.id as string;
-  }
-  const repositoryLinkId = await save("createRepositoryLink", {
-    creationKey: uuidv7(),
-    url: "https://github.com/example/matrix",
-  });
-  const pullRequestLinkId = await save("createPullRequestLink", {
-    creationKey: uuidv7(),
-    url: "https://github.com/example/matrix/pull/1",
-  });
-  const tokenId = await save("issueProjectTerminalToken", { purpose: "TASK_READ" });
-  const eligibleEntryId = await save("createTimeEntry", {
-    creationKey: uuidv7(),
-    startsAt: `${date}T11:00:00Z`,
-    endsAt: `${date}T12:00:00Z`,
-    billable: true,
-  });
-  await save("finalizeInvoice", { action: "finalize" }, 200);
-  const paymentId = await save("recordInvoicePayment", {
-    requestId: uuidv7(),
-    amount: "1",
-    paymentDate: date,
-  });
-
-  const start = await db.projectTimerRequest.create({
-    data: { workspaceId, projectId, requestKey: uuidv7(), action: "start", inputRevision: 0 },
-  });
-  const session = await db.completedTimerSession.create({
-    data: {
-      workspaceId,
-      projectId,
-      startRequestKey: start.requestKey,
-      stoppedAt: new Date(`${date}T12:00:00Z`),
-    },
-  });
-  const link = await db.completedTimerSessionPullRequest.create({
-    data: {
-      workspaceId,
-      projectId,
-      sessionId: session.id,
-      repositoryId: "44",
-      repositoryName: "example/matrix",
-      number: 1n,
-      connectionRevision: 1,
-      creationKey: uuidv7(),
-    },
-  });
-
-  const device = await enrollDevice(workspaceId, owner);
-  const streamId = randomUUID();
-  const agentSessionId = randomUUID();
-  expect((await submitBaseline(device.credential, streamId, agentSessionId)).status).toBe(204);
-  const heartbeat = await operationRequest("receiveHerdrSubmission", {
-    headers: { authorization: `Bearer ${device.credential}`, "content-type": "application/json" },
-    body: JSON.stringify({
-      version: 1,
-      submissionId: randomUUID(),
-      streamId,
-      sequence: 1,
-      kind: "heartbeat",
-      sentAt: new Date().toISOString(),
-    }),
-  });
-  expect(heartbeat.status).toBe(204);
-  const agent = { deviceId: device.id, streamId, agentSessionId };
-  const herdrAssociationId = await save("createHerdrAssociation", {
-    agent,
-    target: { type: "project", projectId },
-  });
-  return {
-    ...fixture,
-    repositoryLinkId,
-    pullRequestLinkId,
-    tokenId,
-    eligibleEntryId,
-    paymentId,
-    sessionId: session.id,
-    sessionAssociationId: link.id,
-    herdrAssociationId,
-    agent,
-  };
-}
-
-async function createTeamResources(
-  fixture: WorkspaceFixture,
-  owner: TestUser,
-  member: TestUser,
-  invitee: TestUser,
-) {
-  const membership = await db.workspaceMember.findUniqueOrThrow({
-    where: { workspaceId_userId: { workspaceId: fixture.id, userId: member.userId } },
-  });
-  const mail = vi
-    .fn<(message: { to: string; code: string }) => Promise<void>>()
-    .mockResolvedValue(undefined);
-  const mailer = vi.spyOn(verificationMail, "getVerificationMailer").mockReturnValue(mail);
-  try {
-    const options = { cookie: invitee.cookie, headers: writeHeaders };
-    const verification = await operationRequest("verifyAccountEmail", {
-      ...options,
-      body: JSON.stringify({ action: "request" }),
-    });
-    expect(verification.status).toBe(200);
-    expect(mail.mock.lastCall?.[0].to).toBe(invitee.email);
-    const confirmed = await operationRequest("verifyAccountEmail", {
-      ...options,
-      body: JSON.stringify({ action: "confirm", code: mail.mock.lastCall![0].code }),
-    });
-    expect(confirmed.status).toBe(200);
-    expect(await confirmed.json()).toEqual({ data: { status: "verified" } });
-  } finally {
-    mailer.mockRestore();
-  }
-  const invitation = await operationRequest("issueTeamInvitation", {
-    cookie: owner.cookie,
-    params: { id: fixture.id },
-    headers: writeHeaders,
-    body: JSON.stringify({ email: invitee.email }),
-  });
-  expect(invitation.status).toBe(201);
-  return {
-    ...fixture,
-    memberId: member.userId,
-    membershipVersion: membership.membershipVersion,
-    invitationId: (await invitation.json()).data.id as string,
-  };
-}
-
-type PersonalResources = Awaited<ReturnType<typeof createPersonalResources>>;
-type TeamResources = Awaited<ReturnType<typeof createTeamResources>>;
-
-async function expectEquivalentDenials(foreign: Response, absent: Response, status = 404) {
-  expect(foreign.status).toBe(status);
-  expect(absent.status).toBe(status);
-  const foreignBody = await foreign.json();
-  const absentBody = await absent.json();
-  expect(foreignBody).toEqual(absentBody);
-  const code = foreignBody.error.code as ErrorCode;
-  expect(ERROR_STATUS[code]).toBe(status);
-  expect(foreignBody).toEqual({
-    error: { code, requestId: foreign.headers.get("x-request-id"), message: ERROR_MESSAGES[code] },
-  });
-  for (const header of ["cache-control", "content-type", "x-request-id"]) {
-    expect(foreign.headers.get(header)).toBe(absent.headers.get(header));
-  }
-  expect(foreign.headers.get("cache-control")).toBe("no-store");
-}
-
 describe("resource ID boundaries", () => {
   let personal: PersonalResources;
   let otherPersonal: PersonalResources;
   let team: TeamResources;
   let otherTeam: TeamResources;
+  let owner: TestUser;
+  let otherOwner: TestUser;
+  let teamOwner: TestUser;
+  let teamMember: TestUser;
+  let otherMember: TestUser;
+  let invitee: TestUser;
   let siblingProject: { id: string; taskId: string };
 
   beforeAll(async () => {
+    owner = await createSignedInUser(db, "matrix-id-owner@example.com");
+    otherOwner = await createSignedInUser(db, "matrix-id-foreign@example.com");
+    teamOwner = await createSignedInUser(db, "matrix-id-team-owner@example.com");
+    teamMember = await createSignedInUser(db, "matrix-id-team-member@example.com");
+    otherMember = await createSignedInUser(db, "matrix-id-other-member@example.com");
+    invitee = await createSignedInUser(db, "matrix-id-invitee@example.com");
+    const ownWorkspace = await db.workspace.findFirstOrThrow({
+      where: { ownerId: owner.userId, type: "PERSONAL" },
+    });
+    const foreignWorkspace = await db.workspace.findFirstOrThrow({
+      where: { ownerId: otherOwner.userId, type: "PERSONAL" },
+    });
+    const own = await createWorkspaceFixture(ownWorkspace.id, owner, "Matrix ID project");
     const foreign = await createWorkspaceFixture(
-      personalWorkspaceIds.get(user.userId)!,
-      user,
-      "Matrix other Personal project",
+      foreignWorkspace.id,
+      otherOwner,
+      "Matrix foreign project",
     );
-    const foreignTeamId = await createTeamWorkspace(db, user.userId, [
-      { userId: people.removedMember.userId, role: "MEMBER" },
+    const ownTeamId = await createTeamWorkspace(db, teamOwner.userId, [
+      { userId: teamMember.userId, role: "MEMBER" },
     ]);
+    const foreignTeamId = await createTeamWorkspace(db, otherOwner.userId, [
+      { userId: otherMember.userId, role: "MEMBER" },
+    ]);
+    const ownTeam = await createWorkspaceFixture(ownTeamId, teamOwner, "Matrix ID Team project");
     const foreignTeam = await createWorkspaceFixture(
       foreignTeamId,
-      user,
+      otherOwner,
       "Matrix other Team project",
     );
-    personal = await createPersonalResources(personalFixture, people.personalOwner);
-    otherPersonal = await createPersonalResources(foreign, user);
+    personal = await createPersonalResources(own, owner);
+    otherPersonal = await createPersonalResources(foreign, otherOwner);
     const sibling = await db.project.create({
       data: { workspaceId: personal.id, name: "Matrix second project", creationKey: uuidv7() },
     });
@@ -1284,175 +939,8 @@ describe("resource ID boundaries", () => {
       },
     });
     siblingProject = { id: sibling.id, taskId: siblingTask.id };
-    team = await createTeamResources(
-      teamFixture,
-      people.teamOwner,
-      people.teamMember,
-      people.personalOwner,
-    );
-    otherTeam = await createTeamResources(foreignTeam, user, people.removedMember, admin);
-  });
-
-  const workspaceOperations = operations.filter((operation) =>
-    operation.path.includes("/workspaces/{id}"),
-  );
-
-  function parameters(
-    operationId: string,
-    fixture: PersonalResources | TeamResources,
-  ): Record<string, string> {
-    const params: Record<string, string> = {
-      id: fixture.id,
-      projectId: fixture.projectId,
-      taskId: fixture.taskId,
-      entryId: fixture.entryId,
-      clientId: fixture.clientId,
-      invoiceId: fixture.invoiceId,
-    };
-    if ("agent" in fixture) {
-      Object.assign(params, {
-        tokenId: fixture.tokenId,
-        deviceId: fixture.agent.deviceId,
-        sessionId: fixture.sessionId,
-        paymentId: fixture.paymentId,
-        linkId: operationId.includes("RepositoryLink")
-          ? fixture.repositoryLinkId
-          : fixture.pullRequestLinkId,
-        associationId: operationId.includes("Herdr")
-          ? fixture.herdrAssociationId
-          : fixture.sessionAssociationId,
-      });
-    }
-    return params;
-  }
-
-  function bodyFor(operationId: string, fixture: PersonalResources | TeamResources) {
-    const interval = { startsAt: `${date}T13:00:00Z`, endsAt: `${date}T14:00:00Z` };
-    const selection = { number: 1, connectionRevision: 1, creationKey: uuidv7() };
-    const repositoryUrl = "https://github.com/example/matrix-2";
-    const pullRequestUrl = `${repositoryUrl}/pull/2`;
-    const bodies: Record<string, object> = {
-      createClient: { name: "Matrix client" },
-      renameClient: { name: "Matrix renamed client" },
-      createProject: { name: "Matrix new project", creationKey: uuidv7() },
-      updateProject: { revision: 1, clientId: fixture.clientId },
-      createInvoice: {
-        clientId: fixture.clientId,
-        entryIds: ["eligibleEntryId" in fixture ? fixture.eligibleEntryId : fixture.entryId],
-      },
-      finalizeInvoice: { action: "finalize" },
-      discardInvoice: { action: "discard" },
-      recordInvoicePayment: { requestId: uuidv7(), amount: "1", paymentDate: date },
-      reverseInvoicePayment: { action: "reverse" },
-      setProjectRate: { revision: 1, amount: "70", currency: "EUR" },
-      createTask: { title: "Matrix new task", type: "FEATURE", creationKey: uuidv7() },
-      updateTask: { revision: 0, title: "Matrix renamed task" },
-      updateTeamTaskStatus: { revision: 0, status: "IN_PROGRESS" },
-      changeGitHubRepositoryConnection: { action: "disconnect", revision: 0 },
-      createRepositoryLink: { url: repositoryUrl, creationKey: uuidv7() },
-      updateRepositoryLink: { url: repositoryUrl, revision: 0 },
-      removeRepositoryLink: { revision: 0 },
-      createPullRequestLink: { url: pullRequestUrl, creationKey: uuidv7() },
-      updatePullRequestLink: { url: pullRequestUrl, revision: 0 },
-      removePullRequestLink: { revision: 0 },
-      createConnectedPullRequestLink: selection,
-      createCompletedSessionAssociation: selection,
-      createTimeEntry: { ...interval, creationKey: uuidv7() },
-      updateTimeEntry: { ...interval, revision: 0 },
-      issueProjectTerminalToken: { purpose: "TASK_READ" },
-      revokeProjectTerminalToken: {},
-      updateProjectTimer: {
-        action: "start",
-        projectId: fixture.projectId,
-        revision: 0,
-        requestKey: uuidv7(),
-      },
-      enrollHerdrDevice: { enroll: true },
-      revokeHerdrDevice: {},
-      removeHerdrAssociation: {},
-    };
-    if ("agent" in fixture) {
-      bodies.removeCompletedSessionAssociation = { associationId: fixture.sessionAssociationId };
-      bodies.createHerdrAssociation = {
-        agent: fixture.agent,
-        target: { type: "project", projectId: fixture.projectId },
-      };
-    } else {
-      const membership = { membershipVersion: fixture.membershipVersion };
-      bodies.removeTeamMember = { ...membership, userId: fixture.memberId };
-      bodies.transferTeamOwnership = bodies.removeTeamMember;
-      bodies.leaveTeam = membership;
-      bodies.setWorkStatusSharing = { ...membership, shareWorkStatus: true };
-      bodies.setTeamPresencePreference = { ...membership, shareOnlinePresence: true };
-      bodies.recordTeamPresence = membership;
-      bodies.issueTeamInvitation = { email: "matrix-invitation@example.com" };
-      bodies.revokeTeamInvitation = { invitationId: fixture.invitationId };
-      bodies.setTeamTaskAssignee = { userId: fixture.memberId };
-    }
-    return bodies[operationId];
-  }
-
-  function queryFor(operationId: string) {
-    if (["exportTimesheetCsv", "getDevelopmentCostReport"].includes(operationId))
-      return `?start=${date}&end=${date}`;
-    if (operationId === "getTimeSummary") return `?date=${date}`;
-    if (operationId === "listHerdrTargets") return "?type=project";
-    if (
-      [
-        "listGitHubPullRequests",
-        "listGitHubBranches",
-        "listGitHubCommits",
-        "listGitHubIssues",
-      ].includes(operationId)
-    )
-      return "?revision=0";
-    return "";
-  }
-
-  it.each(workspaceOperations)("$operationId: saved and absent path IDs", async (operation) => {
-    const { operationId } = operation;
-    const role = apiAuthorizationMatrix[operationId]!.session;
-    const isTeam = ["teamOwner", "teamMember", "leaveTeam", "assigned"].includes(role);
-    const own = isTeam ? team : personal;
-    const other = isTeam ? otherTeam : otherPersonal;
-    const ownParams = parameters(operationId, own);
-    const otherParams = parameters(operationId, other);
-    const headers = { ...writeHeaders, "x-request-id": randomUUID() };
-    const caller =
-      role === "leaveTeam" || role === "teamMember"
-        ? people.teamMember
-        : isTeam
-          ? people.teamOwner
-          : people.personalOwner;
-    const fields = [...operation.path.matchAll(/\{([^}]+)\}/g)].map((match) => match[1]!);
-    for (const [index, name] of fields.entries()) {
-      expect(ownParams[name], name).toBeDefined();
-      expect(otherParams[name], name).toBeDefined();
-      // The descendant IDs must identify saved records in the other workspace.
-      // Keep them the same when the selected ID changes to an absent value.
-      const foreignParams = { ...ownParams };
-      for (const field of fields.slice(index)) foreignParams[field] = otherParams[field]!;
-      const foreignBody =
-        name === "id" ||
-        (name === "projectId" && operationId === "createInvoice") ||
-        (["projectId", "sessionId"].includes(name) &&
-          operationId === "removeCompletedSessionAssociation");
-      const body = bodyFor(operationId, foreignBody ? other : own);
-      if (operation.method !== "GET") expect(body, operationId).toBeDefined();
-      const options = {
-        cookie: caller.cookie,
-        headers,
-        query: queryFor(operationId),
-        body: body === undefined ? undefined : JSON.stringify(body),
-      };
-      await expectEquivalentDenials(
-        await request(operation, {
-          ...options,
-          params: foreignParams,
-        }),
-        await request(operation, { ...options, params: { ...foreignParams, [name]: fixtureId } }),
-      );
-    }
+    team = await createTeamResources(ownTeam, teamOwner, teamMember, invitee);
+    otherTeam = await createTeamResources(foreignTeam, otherOwner, otherMember, owner);
   });
 
   async function compareBodies(
@@ -1461,7 +949,7 @@ describe("resource ID boundaries", () => {
     owner: TestUser,
     foreignBody: object,
     missingBody: object,
-    status = 404,
+    code: ErrorCode,
   ) {
     const options = {
       cookie: owner.cookie,
@@ -1471,23 +959,24 @@ describe("resource ID boundaries", () => {
     await expectEquivalentDenials(
       await operationRequest(operationId, { ...options, body: JSON.stringify(foreignBody) }),
       await operationRequest(operationId, { ...options, body: JSON.stringify(missingBody) }),
-      status,
+      code,
     );
   }
 
   it("checks client and entry IDs in project and invoice writes", async () => {
-    const owner = people.personalOwner;
+    const caller = owner;
     const params = { id: personal.id, projectId: personal.projectId };
     const project = { revision: 1 };
     await compareBodies(
       "updateProject",
       params,
-      owner,
+      caller,
       { ...project, clientId: otherPersonal.clientId },
       { ...project, clientId: fixtureId },
+      "NOT_FOUND",
     );
     const assigned = await operationRequest("updateProject", {
-      cookie: owner.cookie,
+      cookie: caller.cookie,
       params,
       headers: writeHeaders,
       body: JSON.stringify({ ...project, clientId: personal.clientId }),
@@ -1502,21 +991,21 @@ describe("resource ID boundaries", () => {
     await compareBodies(
       "createInvoice",
       params,
-      owner,
+      caller,
       { ...invoice, clientId: otherPersonal.clientId },
       { ...invoice, clientId: fixtureId },
-      409,
+      "CONFLICT",
     );
     await compareBodies(
       "createInvoice",
       params,
-      owner,
+      caller,
       { ...invoice, entryIds: [otherPersonal.eligibleEntryId] },
       { ...invoice, entryIds: [fixtureId] },
-      409,
+      "CONFLICT",
     );
     const created = await operationRequest("createInvoice", {
-      cookie: owner.cookie,
+      cookie: caller.cookie,
       params,
       headers: writeHeaders,
       body: JSON.stringify(invoice),
@@ -1529,7 +1018,7 @@ describe("resource ID boundaries", () => {
   });
 
   it("checks member and invitation IDs against the selected Team", async () => {
-    const owner = people.teamOwner;
+    const caller = teamOwner;
     const params = { id: team.id, projectId: team.projectId, taskId: team.taskId };
     for (const operationId of [
       "removeTeamMember",
@@ -1543,14 +1032,14 @@ describe("resource ID boundaries", () => {
       await compareBodies(
         operationId,
         params,
-        owner,
+        caller,
         { ...version, userId: otherTeam.memberId },
         { ...version, userId: fixtureId },
-        409,
+        "CONFLICT",
       );
     }
     const assigned = await operationRequest("setTeamTaskAssignee", {
-      cookie: owner.cookie,
+      cookie: caller.cookie,
       params,
       headers: writeHeaders,
       body: JSON.stringify({ userId: team.memberId }),
@@ -1560,19 +1049,21 @@ describe("resource ID boundaries", () => {
     await compareBodies(
       "revokeTeamInvitation",
       params,
-      owner,
+      caller,
       { invitationId: otherTeam.invitationId },
       { invitationId: fixtureId },
+      "NOT_FOUND",
     );
     await compareBodies(
       "acceptTeamInvitation",
       {},
-      people.personalOwner,
+      invitee,
       { invitationId: otherTeam.invitationId },
       { invitationId: fixtureId },
+      "NOT_FOUND",
     );
     const accepted = await operationRequest("acceptTeamInvitation", {
-      cookie: people.personalOwner.cookie,
+      cookie: invitee.cookie,
       headers: writeHeaders,
       body: JSON.stringify({ invitationId: team.invitationId }),
     });
@@ -1581,7 +1072,7 @@ describe("resource ID boundaries", () => {
     expect(
       await db.workspaceMember.findUnique({
         where: {
-          workspaceId_userId: { workspaceId: team.id, userId: people.personalOwner.userId },
+          workspaceId_userId: { workspaceId: team.id, userId: invitee.userId },
         },
       }),
     ).toMatchObject({ role: "MEMBER" });
@@ -1589,10 +1080,10 @@ describe("resource ID boundaries", () => {
 
   it("permits workspace Admin export without platform administration", async () => {
     const workspaceId = team.id;
-    const userId = demoted.userId;
+    const userId = otherMember.userId;
     await db.workspaceMember.create({ data: { workspaceId, userId, role: "ADMIN" } });
     try {
-      const options = { cookie: demoted.cookie, params: { id: workspaceId } };
+      const options = { cookie: otherMember.cookie, params: { id: workspaceId } };
       const archive = await operationRequest("exportWorkspaceData", options);
       expect(archive.status).toBe(200);
       expect(archive.headers.get("content-type")).toContain("application/zip");
@@ -1614,12 +1105,13 @@ describe("resource ID boundaries", () => {
     await compareBodies(
       "removeCompletedSessionAssociation",
       params,
-      people.personalOwner,
+      owner,
       { associationId: otherPersonal.sessionAssociationId },
       { associationId: fixtureId },
+      "NOT_FOUND",
     );
     const removed = await operationRequest("removeCompletedSessionAssociation", {
-      cookie: people.personalOwner.cookie,
+      cookie: owner.cookie,
       params,
       headers: writeHeaders,
       body: JSON.stringify({ associationId: personal.sessionAssociationId }),
@@ -1629,9 +1121,9 @@ describe("resource ID boundaries", () => {
   });
 
   it("checks the project binding of timer reads and transitions", async () => {
-    const owner = people.personalOwner;
+    const caller = owner;
     const params = { id: personal.id, projectId: personal.projectId };
-    const options = { cookie: owner.cookie, params, headers: writeHeaders };
+    const options = { cookie: caller.cookie, params, headers: writeHeaders };
     const timer = await operationRequest("getProjectTimer", options);
     expect(timer.status).toBe(200);
     const { revision, state } = (await timer.json()).data;
@@ -1640,9 +1132,10 @@ describe("resource ID boundaries", () => {
     await compareBodies(
       "updateProjectTimer",
       params,
-      owner,
+      caller,
       { ...start, projectId: otherPersonal.projectId },
       { ...start, projectId: fixtureId },
+      "NOT_FOUND",
     );
 
     const issued = await operationRequest("issueProjectTerminalToken", {
@@ -1669,6 +1162,7 @@ describe("resource ID boundaries", () => {
         ...credentialOptions,
         body: JSON.stringify({ ...terminalStart, projectId: fixtureId }),
       }),
+      "NOT_FOUND",
     );
     const running = await operationRequest("updateProjectTimer", {
       ...options,
@@ -1694,6 +1188,7 @@ describe("resource ID boundaries", () => {
           body,
           query: `?projectId=${fixtureId}`,
         }),
+        "NOT_FOUND",
       );
       await expectEquivalentDenials(
         await operationRequest(operationId, {
@@ -1706,6 +1201,7 @@ describe("resource ID boundaries", () => {
           body,
           query: `?projectId=${fixtureId}`,
         }),
+        "NOT_FOUND",
       );
       await expectEquivalentDenials(
         await operationRequest(operationId, {
@@ -1720,6 +1216,7 @@ describe("resource ID boundaries", () => {
           query: `?projectId=${personal.projectId}`,
           params: { ...params, id: fixtureId },
         }),
+        "WORKSPACE_NOT_FOUND",
       );
     }
     const ownQuery = `?projectId=${personal.projectId}`;
@@ -1753,7 +1250,7 @@ describe("resource ID boundaries", () => {
     const { id, projectId, taskId } = personal;
     const params = { id, projectId, taskId };
     const issued = await operationRequest("issueProjectTerminalToken", {
-      cookie: people.personalOwner.cookie,
+      cookie: owner.cookie,
       params,
       headers: writeHeaders,
       body: JSON.stringify({ purpose: "TASK_READ" }),
@@ -1782,6 +1279,7 @@ describe("resource ID boundaries", () => {
             headers,
             params: { ...params, [field]: fixtureId },
           }),
+          field === "id" ? "WORKSPACE_NOT_FOUND" : "NOT_FOUND",
         );
       }
       await expectEquivalentDenials(
@@ -1793,23 +1291,24 @@ describe("resource ID boundaries", () => {
           headers,
           params: { id, projectId: fixtureId, taskId: siblingProject.taskId },
         }),
+        "NOT_FOUND",
       );
     }
   });
 
   it("checks Herdr target and agent IDs against saved records", async () => {
     const params = { id: personal.id };
-    const owner = people.personalOwner;
+    const caller = owner;
     const { agent, projectId, taskId, sessionId } = personal;
     for (const field of ["deviceId", "streamId", "agentSessionId"] as const) {
       const target = { type: "project", projectId };
       await compareBodies(
         "createHerdrAssociation",
         params,
-        owner,
+        caller,
         { target, agent: { ...agent, [field]: otherPersonal.agent[field] } },
         { target, agent: { ...agent, [field]: fixtureId } },
-        409,
+        "CONFLICT",
       );
     }
     const targets = [
@@ -1826,9 +1325,10 @@ describe("resource ID boundaries", () => {
       await compareBodies(
         "createHerdrAssociation",
         params,
-        owner,
+        caller,
         { agent, target },
         { agent, target: missing[index] },
+        "NOT_FOUND",
       );
     }
     for (const target of [
@@ -1836,7 +1336,7 @@ describe("resource ID boundaries", () => {
       { type: "workSession", projectId, workSessionId: sessionId },
     ]) {
       const created = await operationRequest("createHerdrAssociation", {
-        cookie: owner.cookie,
+        cookie: caller.cookie,
         params,
         headers: writeHeaders,
         body: JSON.stringify({ agent, target }),
@@ -1851,7 +1351,7 @@ describe("resource ID boundaries", () => {
 
     for (const deviceId of [otherPersonal.agent.deviceId, fixtureId]) {
       const response = await operationRequest("getHerdrMonitoring", {
-        cookie: owner.cookie,
+        cookie: caller.cookie,
         params,
         query: `?deviceId=${deviceId}`,
       });
@@ -1868,7 +1368,7 @@ describe("resource ID boundaries", () => {
       });
     }
     const visible = await operationRequest("getHerdrMonitoring", {
-      cookie: owner.cookie,
+      cookie: caller.cookie,
       params,
       query: `?deviceId=${agent.deviceId}`,
     });
@@ -1880,7 +1380,11 @@ describe("resource ID boundaries", () => {
 });
 
 it("checks saved and absent admin IDs with the current platform role", async () => {
-  const savedFeedback = await db.feedback.findUniqueOrThrow({ where: { id: feedbackId } });
+  const target = await createSignedInUser(db, "matrix-admin-target@example.com");
+  const savedFeedback = await db.feedback.create({
+    data: { userId: target.userId, category: "BUG", message: "Matrix admin target" },
+  });
+  const feedbackId = savedFeedback.id;
   const headers = {
     ...writeHeaders,
     "x-request-id": randomUUID(),
@@ -1889,22 +1393,22 @@ it("checks saved and absent admin IDs with the current platform role", async () 
   const grantBody = JSON.stringify({ plan: "PRO", reason: "Synthetic grant" });
   const grantResponse = await operationRequest("createPlanGrant", {
     cookie: admin.cookie,
-    params: { userId: user.userId },
+    params: { userId: target.userId },
     headers,
     body: grantBody,
   });
   expect(grantResponse.status).toBe(200);
   const grantId = (await grantResponse.json()).data.id as string;
   const grant = await db.planGrant.findUniqueOrThrow({ where: { id: grantId } });
-  expect(grant.userId).toBe(user.userId);
+  expect(grant.userId).toBe(target.userId);
   const listed = await operationRequest("listPlanGrants", {
     cookie: admin.cookie,
-    params: { userId: user.userId },
+    params: { userId: target.userId },
     headers,
   });
   expect(listed.status).toBe(200);
   expect((await listed.json()).data).toMatchObject({
-    user: { id: user.userId },
+    user: { id: target.userId },
     grants: [expect.objectContaining({ id: grantId })],
   });
   const feedbackBody = JSON.stringify({ adminNote: "Matrix reviewed" });
@@ -1928,20 +1432,20 @@ it("checks saved and absent admin IDs with the current platform role", async () 
     },
     {
       operationId: "listPlanGrants",
-      params: { userId: user.userId },
+      params: { userId: target.userId },
       missing: { userId: fixtureId },
       body: undefined,
     },
     {
       operationId: "createPlanGrant",
-      params: { userId: user.userId },
+      params: { userId: target.userId },
       missing: { userId: fixtureId },
       body: grantBody,
     },
     {
       operationId: "revokePlanGrant",
-      params: { userId: user.userId, grantId },
-      missing: { userId: user.userId, grantId: fixtureId },
+      params: { userId: target.userId, grantId },
+      missing: { userId: target.userId, grantId: fixtureId },
       body: undefined,
     },
   ];
@@ -1958,6 +1462,7 @@ it("checks saved and absent admin IDs with the current platform role", async () 
       await expectEquivalentDenials(
         await operationRequest(operationId, { ...options, params }),
         await operationRequest(operationId, { ...options, params: missing }),
+        "NOT_FOUND",
       );
     }
     await expectDenied(
@@ -1987,6 +1492,7 @@ it("checks saved and absent admin IDs with the current platform role", async () 
       params: { userId: demoted.userId, grantId: fixtureId },
       headers,
     }),
+    "NOT_FOUND",
   );
   await expectEquivalentDenials(
     await operationRequest("revokePlanGrant", {
@@ -1999,10 +1505,11 @@ it("checks saved and absent admin IDs with the current platform role", async () 
       params: { userId: fixtureId, grantId },
       headers,
     }),
+    "NOT_FOUND",
   );
   const revoked = await operationRequest("revokePlanGrant", {
     cookie: admin.cookie,
-    params: { userId: user.userId, grantId },
+    params: { userId: target.userId, grantId },
     headers,
   });
   expect(revoked.status).toBe(200);

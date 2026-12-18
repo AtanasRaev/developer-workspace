@@ -205,16 +205,18 @@ Do these steps:
 
 Most integration tests delete data before each test. The next reset deletes any rows that stay in the test database.
 
-| File                                                     | Cleanup                                                                                            |
-| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| All files in `tests/integration/` except the files below | `resetTestDatabase` in `beforeEach`: before each test                                              |
-| `auth-endpoints.test.ts`                                 | `resetTestDatabase` in `beforeAll`: one time, before the first test of the file                    |
-| `page-session.test.ts`, `report-intake.test.ts`          | `resetTestDatabase` in `beforeEach` and `afterAll`.                                                |
-| `fresh-migration.test.ts`                                | The Herdr upgrade test drops its schema in `finally`. The `afterAll` hook drops the other schemas. |
-| `self-host-runtime-role.test.ts`                         | `resetTestDatabase` once in `beforeAll`.                                                           |
-| `outbox-worker-db-role.test.ts`                          | It rolls back the transaction in `finally`. It does not call `resetTestDatabase`.                  |
-| `ready-unreachable.test.ts`                              | No `resetTestDatabase`. It connects only to an address that refuses the connection                 |
-| `onboarding-timer-evidence.test.ts`                      | PostgreSQL drops the temporary tables when the test closes its connection in `finally`.            |
+| File                                                     | Cleanup                                                                                                                                              |
+| -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| All files in `tests/integration/` except the files below | `resetTestDatabase` in `beforeEach`: before each test                                                                                                |
+| `authorization-matrix.test.ts`                           | `resetTestDatabase` in `beforeAll`. Each group has its own records for writes.                                                                       |
+| `authorization-matrix-controls.test.ts`                  | `resetTestDatabase` in `beforeAll`. Each operation resets the business records in the guarded test database and preserves synthetic signed-in users. |
+| `auth-endpoints.test.ts`                                 | `resetTestDatabase` in `beforeAll`: one time, before the first test of the file                                                                      |
+| `page-session.test.ts`, `report-intake.test.ts`          | `resetTestDatabase` in `beforeEach` and `afterAll`.                                                                                                  |
+| `fresh-migration.test.ts`                                | The Herdr upgrade test drops its schema in `finally`. The `afterAll` hook drops the other schemas.                                                   |
+| `self-host-runtime-role.test.ts`                         | `resetTestDatabase` once in `beforeAll`.                                                                                                             |
+| `outbox-worker-db-role.test.ts`                          | It rolls back the transaction in `finally`. It does not call `resetTestDatabase`.                                                                    |
+| `ready-unreachable.test.ts`                              | No `resetTestDatabase`. It connects only to an address that refuses the connection                                                                   |
+| `onboarding-timer-evidence.test.ts`                      | PostgreSQL drops the temporary tables when the test closes its connection in `finally`.                                                              |
 
 `resetTestDatabase` (`apps/web/tests/setup/reset-db.ts`) truncates all application tables (`TRUNCATE ... CASCADE`).
 
