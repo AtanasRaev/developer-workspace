@@ -1,0 +1,40 @@
+# Maintenance
+
+## Release procedure (Implemented)
+
+1. Select the release scope in [roadmap.md](roadmap.md). Use a milestone branch.
+2. Use semantic version numbers `MAJOR.MINOR.PATCH`. Use a new major version for an incompatible public API or release change. Use a minor version for compatible features. Use a patch version for compatible corrections.
+3. Record user-visible changes in `CHANGELOG.md` under `Unreleased`. Before a release, move the entries to a section with the release version and date. Set the versions of the release packages to the same release version.
+4. Follow [Review before merge](deployment.md#review-before-merge-implemented-v007-procedure). Check the API compatibility report and the migration report. Check `Verify` for the exact branch commit. Get an independent review.
+5. The owner merges the reviewed branch. After `Verify` passes on `main`, the owner makes an annotated `vMAJOR.MINOR.PATCH` tag for that commit and publishes the release notes from `CHANGELOG.md`.
+6. Use the approved [deployment procedure](deployment.md) or [self-hosting procedure](self-hosting.md). Check health, readiness, and the changed features. Record the deployed version and commit. Use the recovery procedure in the deployment document if a check fails.
+
+## Supported versions (Planned for v1.0)
+
+The latest stable release is the supported release. Fix security problems in that release and in the current development branch. Keep the v1 API compatible in all v1 releases. See the [API stability policy](api.md#v1-stability-and-deprecation-policy-implemented).
+
+Before v1.0, beta versions can change. Upgrade to the latest reviewed beta version to get corrections. If a later major release replaces v1, announce its support dates and migration procedure in the changelog before the end of v1 support.
+
+## Dependency updates (Implemented)
+
+- Review the weekly Dependabot groups for packages and GitHub Actions. Check release notes, peer dependencies, supported runtime versions, and advisories.
+- Use pnpm and exact versions. Prefer versions that are at least 14 days old. Update the lockfile with the dependency change. Keep actions and containers pinned as specified in `AGENTS.md`.
+- For a major version update, use a separate reviewed branch. Check API compatibility, migrations, and the complete test suite. For each update, run the checks in [testing.md](testing.md). Review the CI dependency audit before merge.
+
+## Security patches (Implemented procedure)
+
+1. Use the private reporting procedure in [SECURITY.md](../SECURITY.md). Keep the report and its details private during the investigation.
+2. Identify the affected versions. Give priority to a confirmed security problem. Prepare a patch on a review branch. Use synthetic data for verification. A security patch can use a dependency version less than 14 days old if the fix needs it.
+3. Run the required checks and get an independent review. The owner approves the release and any deployment. Record the corrected version in the changelog. Agree on disclosure with the maintainers.
+
+## Backup and restore checks (Implemented procedure)
+
+- Check the backup run history each week. Keep an offline copy of a verified encrypted backup.
+- Every three months, and after a database upgrade or backup key change, use the [encrypted backup and restore procedure](deployment.md#5-check-the-encrypted-backup-and-restore-implemented-in-the-repository-v08). Restore into the isolated cluster. Record the date, backup version, result, and recovery time. Correct failures and repeat the check.
+- For a self-hosted installation, the operator uses the PostgreSQL backup procedure and tests a restore in a separate database. See [self-hosting](self-hosting.md).
+
+## Owner actions (Planned)
+
+- Verify private vulnerability reporting before public use.
+- Decide if repository rules must require review and successful CI. Keep the documented review and fast-forward merge procedure until a rule change has approval.
+- Complete the approved production backup setup. Check that the scheduled job runs and that the restore procedure works before public use.

@@ -227,9 +227,13 @@ The Herdr pages show readable UTC times, durations, device labels, and grouped h
 
 The link guard uses an indexed record of accepted agent identities. The intake transaction updates the record and retains observations in history. The accessibility tests wait for page metadata before the title check. See [Herdr agent identity index](database.md#herdr-agent-identity-index-implemented-v09).
 
+## v1.0 preparation slice 1 — API stability and maintenance (Implemented)
+
+The OpenAPI document includes the report and Herdr operations. The route coverage test checks each API operation, authentication, status codes, and schemas. CI compares the generated API document with the base commit. The [API stability policy](api.md#v1-stability-and-deprecation-policy-implemented) and [maintenance procedure](maintenance.md) define compatible changes, deprecation, releases, dependency updates, security patches, and restore checks.
+
 ## Remaining v0.9 work and v1.0 (Planned)
 
-Paid billing can add a new grant source. v1.0 includes stable APIs, reliable integrations, documented deployment options, tested security boundaries, and a maintenance process.
+Paid billing can add a new grant source. The remaining v1.0 preparation includes reliable integrations, documented deployment options, and tested security boundaries. The owner must accept the release before v1.0 is complete.
 
 ## Not built in v0.0
 

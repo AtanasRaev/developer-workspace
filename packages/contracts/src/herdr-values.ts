@@ -6,7 +6,12 @@ export const HERDR_MAX_BATCH = 256;
 export const herdrAgentTypes = ["claude", "codex", "opencode", "pi", "unknown"] as const;
 export const herdrAgentStatuses = ["idle", "working", "blocked", "done", "unknown"] as const;
 
-export const HerdrId = z.uuidv4().refine((value) => value === value.toLowerCase());
+export const HerdrId = z
+  .uuidv4()
+  .refine((value) => value === value.toLowerCase())
+  .meta({
+    pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+  });
 export const HerdrCredential = z
   .string()
   .regex(

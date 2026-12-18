@@ -4,7 +4,13 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+<!-- api-breaking-change-approved: sha256:c5470e28e57f6b330c0ee0c0f30759d85b53402eece56ce36975530ca2b72d14 Document the existing terminal control response, feedback message limit after trim, and task title validation. -->
+
 ### Fixed
+
+- OpenAPI includes the report and Herdr routes, terminal timer control responses and query parameter, the 400 response for mixed authentication on account and invitation reads, and the feedback message limit after trim.
+
+- The feedback form counts Unicode code points after it removes leading and trailing whitespace. OpenAPI specifies the existing title, Herdr identifier, and device limit rules.
 
 - The webhook ledger runbook test checks the current revision in a shallow clone and skips only historical cases with missing commits.
 
@@ -17,6 +23,8 @@ All notable changes to this project are in this file. The format is based on [Ke
 - The Herdr pages show readable UTC times, durations, device labels, and headings for history and activity groups. Saved links show the current agent type, the type from the current reading at link creation, or the generic Agent label. Device revocation requires confirmation, and web enrollment and CLI login show a consent statement.
 
 ### Added
+
+- API route and schema coverage tests, an OpenAPI compatibility check in CI, deprecation header support, and a release and maintenance procedure.
 
 - Added Herdr CLI fault tests for offline operation, an in-flight upload, HTTP 503, a connection reset, revocation, local stop, and restart. The tests also check queue recovery after process termination before acknowledgment.
 - The app header shows a Beta notice and opens a feedback form. Users can see their submissions and status in Account settings and the personal export. Platform admins can review submissions, add notes, and change status with an audit record.

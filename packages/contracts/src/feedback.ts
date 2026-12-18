@@ -39,7 +39,11 @@ export const CreateFeedbackInput = z.strictObject({
     .min(1)
     .refine((value) => Array.from(value).length <= MAX_FEEDBACK_MESSAGE_LENGTH)
     .refine((value) => !value.includes("\u0000"))
-    .meta({ maxLength: MAX_FEEDBACK_MESSAGE_LENGTH }),
+    .meta({
+      pattern: `^(?![\\s\\S]*\\u0000)\\s*\\S(?:[\\s\\S]{0,${MAX_FEEDBACK_MESSAGE_LENGTH - 2}}\\S)?\\s*$`,
+      description:
+        "The server removes outer whitespace. The remaining message has 1 to 2000 Unicode code points and no null character.",
+    }),
   pagePath: PagePath.optional(),
 });
 export type CreateFeedbackInput = z.infer<typeof CreateFeedbackInput>;

@@ -1,12 +1,7 @@
 import "server-only";
 import { createHmac, timingSafeEqual } from "node:crypto";
-import {
-  TASK_WRITE_MAX_BODY_BYTES,
-  TaskDescription,
-  TaskRevision,
-  TaskStatus,
-  TaskTitle,
-} from "@devws/contracts/task-values";
+import { ReportInput, ReportStatusInput, REPORT_STATUS_MAX_BODY_BYTES } from "@devws/contracts";
+import { TASK_WRITE_MAX_BODY_BYTES } from "@devws/contracts/task-values";
 import { z } from "zod";
 import { ApiError } from "@/lib/api/errors";
 import { readBodyBytes } from "@/lib/api/mutation-body";
@@ -16,23 +11,10 @@ const bindingSchema = reportProjectSchema.extend({
   secret: z.string().regex(/^[a-f0-9]{64}$/),
 });
 
-const externalId = z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/);
-const reportSchema = z.strictObject({
-  externalId,
-  title: TaskTitle,
-  description: TaskDescription.transform((description) => description || null),
-});
-
-const reportStatusSchema = z.strictObject({
-  externalId,
-  sentAt: z.int().nonnegative(),
-  known: z.strictObject({ status: TaskStatus, revision: TaskRevision }).optional(),
-});
 const statusOwnerId = z.uuid();
 const statusRequestMaxAgeSeconds = 300;
 
-export type ReportInput = z.infer<typeof reportSchema>;
-export type ReportStatusInput = z.infer<typeof reportStatusSchema>;
+export type { ReportInput, ReportStatusInput } from "@devws/contracts";
 
 async function readSignedRequest<T>(
   request: Request,
@@ -84,7 +66,7 @@ export async function readReportRequest(request: Request) {
   const { target, input } = await readSignedRequest(
     request,
     "report.v1",
-    reportSchema,
+    ReportInput,
     TASK_WRITE_MAX_BODY_BYTES,
   );
   return { target, report: input };
@@ -97,8 +79,8 @@ export async function readReportStatusRequest(request: Request) {
   const { target, input } = await readSignedRequest(
     request,
     `report.status.v1\n${owner}`,
-    reportStatusSchema,
-    1024,
+    ReportStatusInput,
+    REPORT_STATUS_MAX_BODY_BYTES,
   );
   if (Math.abs(Math.floor(Date.now() / 1000) - input.sentAt) > statusRequestMaxAgeSeconds) {
     throw new ApiError("UNAUTHENTICATED");

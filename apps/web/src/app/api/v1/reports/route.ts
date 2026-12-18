@@ -1,3 +1,4 @@
+import { ReportReceipt } from "@devws/contracts";
 import { getExplicitRouteFallbackHandlers } from "@/lib/api/fallback";
 import { apiHandler } from "@/lib/api/handler";
 import { readReportRequest } from "@/modules/integrations/report-request";
@@ -10,10 +11,11 @@ export const POST = apiHandler({
   auth: false,
   originExempt: true,
   logRequest: false,
+  response: ReportReceipt,
   async handle({ request }) {
     const { target, report } = await readReportRequest(request);
     const outcome = await receiveReport(target, report);
-    return Response.json({ data: { outcome } }, { status: outcome === "accepted" ? 202 : 200 });
+    return { data: { outcome }, status: outcome === "accepted" ? 202 : 200 };
   },
 });
 

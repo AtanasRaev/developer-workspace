@@ -25,6 +25,14 @@ export const TASK_WRITE_MAX_BODY_BYTES = 64 * 1024;
 // The Unicode flag treats a paired surrogate as one code point outside this range.
 const wellFormedTaskText = /^[^\u0000\uD800-\uDFFF]*$/u;
 
+// JSON Schema counts code points. Each supplementary code point adds one UTF-16 code unit.
+const supplementary = "[\\u{10000}-\\u{10FFFF}]";
+const bmp = "[^\\u{10000}-\\u{10FFFF}]";
+const titleLengthChecks = Array.from({ length: TASK_TITLE_MAX_LENGTH / 2 }, (_, index) => {
+  const count = index + 1;
+  return `(?!(?=[\\s\\S]{${TASK_TITLE_MAX_LENGTH + 1 - count}})(?:${bmp}*${supplementary}){${count}})`;
+}).join("");
+
 export const TaskTitle = z
   .string()
   .refine((value) => value.length <= TASK_TITLE_MAX_LENGTH)
@@ -33,6 +41,7 @@ export const TaskTitle = z
   .min(1)
   .meta({
     maxLength: TASK_TITLE_MAX_LENGTH,
+    pattern: `^(?=[\\s\\S]*\\S)${titleLengthChecks}${wellFormedTaskText.source.slice(1)}`,
     description: "At most 200 UTF-16 code units before trimming. Must contain a title.",
   });
 
