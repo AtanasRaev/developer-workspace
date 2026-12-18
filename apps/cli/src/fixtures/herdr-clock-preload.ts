@@ -1,8 +1,8 @@
 import { syncBuiltinESMExports } from "node:module";
 import timers from "node:timers/promises";
 
-// Advance the connector's wall clock and scheduled waits from the test process.
-// Network I/O and its abort signals still use the real event loop.
+// Advance the connector's wall clock, scheduled waits and HTTPS deadlines from the test process.
+// Network I/O and local cancellation still use the real event loop.
 let now = Number(process.env.HERDR_TEST_TIME);
 const waits = new Map<() => void, number>();
 const report = () => process.send?.({ waits: [...waits.values()].map((end) => end - now) });
@@ -35,6 +35,13 @@ Object.defineProperty(timers, "setTimeout", {
   },
 });
 syncBuiltinESMExports();
+AbortSignal.timeout = (ms: number) => {
+  const deadline = new AbortController();
+  void timers.setTimeout(ms).then(() => {
+    deadline.abort(new DOMException("The operation timed out.", "TimeoutError"));
+  });
+  return deadline.signal;
+};
 
 process.on("message", (ms: number) => {
   now += ms;
