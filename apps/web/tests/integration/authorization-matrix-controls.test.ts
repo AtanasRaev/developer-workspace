@@ -177,6 +177,30 @@ const pathDenialCodes: Record<string, Record<string, ErrorCode>> = {
   removePullRequestLink: workspaceErrors("projectId", "taskId", "linkId"),
 };
 
+const relatedBodyFields: Record<string, string[]> = {
+  updateProject: ["id"],
+  createInvoice: ["id", "projectId"],
+  setTeamTaskAssignee: ["id"],
+  removeCompletedSessionAssociation: ["id", "projectId", "sessionId"],
+};
+
+function pathFields(operation: Operation) {
+  return [...operation.path.matchAll(/\{([^}]+)\}/g)].map((match) => match[1]!);
+}
+
+function pathDenialPairs(operation: Operation) {
+  if (!operation.path.includes("/workspaces/{id}")) return [];
+  const fields = pathFields(operation);
+  return fields.flatMap((field, index) => {
+    const pairs = [{ field, foreignFields: [field], relatedBody: false }];
+    const relatedBody = relatedBodyFields[operation.operationId]?.includes(field) ?? false;
+    if (index < fields.length - 1 || relatedBody) {
+      pairs.push({ field, foreignFields: fields.slice(index), relatedBody });
+    }
+    return pairs;
+  });
+}
+
 const extendedOperations = new Set([
   "createInvoice",
   "listInvoiceEntries",
@@ -286,6 +310,7 @@ interface Control {
   status?: number;
   data?: unknown;
   body?: object;
+  foreignBody?: object;
   query?: string;
   changes?: Prisma.ModelName[];
   effects?: SavedEffect[];
@@ -715,6 +740,7 @@ async function prepare(operation: Operation) {
     getProject: { data: record(project) },
     updateProject: {
       body: { revision: 1, name: newName },
+      foreignBody: { revision: 1, clientId: otherParams.clientId },
       data: record({ ...project, name: newName, revision: 2 }),
       changes: ["Project"],
       effects: [
@@ -727,6 +753,7 @@ async function prepare(operation: Operation) {
     listInvoices: { data: includes({ id: invoiceId }) },
     createInvoice: {
       body: { clientId, entryIds: [entryId] },
+      foreignBody: { clientId: otherParams.clientId, entryIds: [otherParams.entryId] },
       status: 201,
       data: record({ clientId, projectId }),
       changes: ["Invoice", "InvoiceLine"],
@@ -821,6 +848,7 @@ async function prepare(operation: Operation) {
     },
     setTeamTaskAssignee: {
       body: member,
+      foreignBody: { userId: otherOwner.userId },
       data: record({ assignee: record(member) }),
       changes: ["TeamTaskAssignment"],
       effects: [
@@ -974,6 +1002,7 @@ async function prepare(operation: Operation) {
     },
     removeCompletedSessionAssociation: {
       body: { associationId: params.associationId },
+      foreignBody: { associationId: otherParams.associationId },
       data: record({ id: params.associationId }),
       changes: ["CompletedTimerSessionPullRequest"],
       effects: [
@@ -1288,6 +1317,17 @@ afterEach(() => {
 });
 afterAll(() => db.$disconnect());
 
+it("keeps the single-field and parent-field denial pairs", () => {
+  const pairs = operations.map(pathDenialPairs);
+  const parentPairs = pairs.map((items) => items.filter((pair) => pair.foreignFields.length > 1));
+  expect(parentPairs.flat()).toHaveLength(73);
+  expect(parentPairs.filter((items) => items.length > 0)).toHaveLength(47);
+  expect(
+    pairs.flat().filter((pair) => pair.foreignFields.length === 1 && !pair.relatedBody),
+  ).toHaveLength(150);
+  expect(pairs.flat().filter((pair) => pair.relatedBody)).toHaveLength(7);
+});
+
 it.each(operations)(
   "$operationId: valid control, credential types and path IDs",
   async (operation) => {
@@ -1322,21 +1362,33 @@ it.each(operations)(
         await request(operation, { ...options, cookie: otherOwner.cookie }),
         "WORKSPACE_NOT_FOUND",
       );
-      const fields = [...operation.path.matchAll(/\{([^}]+)\}/g)].map((match) => match[1]!);
+      const fields = pathFields(operation);
       const codes = pathDenialCodes[operation.operationId];
       expect(codes, operation.operationId).toBeDefined();
       expect(Object.keys(codes!).sort()).toEqual([...fields].sort());
-      for (const field of fields) {
-        expect(otherParams[field], `${operation.operationId}: ${field}`).toBeDefined();
+      for (const { field, foreignFields, relatedBody } of pathDenialPairs(operation)) {
+        // Use the same descendant records and body in both requests.
+        const foreignParams = { ...options?.params };
+        for (const foreignField of foreignFields) {
+          expect(
+            otherParams[foreignField],
+            `${operation.operationId}: ${foreignField}`,
+          ).toBeDefined();
+          foreignParams[foreignField] = otherParams[foreignField]!;
+        }
+        if (relatedBody) expect(prepared.expected.foreignBody, operation.operationId).toBeDefined();
+        const body = relatedBody ? JSON.stringify(prepared.expected.foreignBody) : options?.body;
         const code = codes![field]!;
         await expectEquivalentDenials(
           await request(operation, {
             ...options,
-            params: { ...options?.params, [field]: otherParams[field]! },
+            body,
+            params: foreignParams,
           }),
           await request(operation, {
             ...options,
-            params: { ...options?.params, [field]: fixtureId },
+            body,
+            params: { ...foreignParams, [field]: fixtureId },
           }),
           code,
         );
