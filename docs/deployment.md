@@ -340,7 +340,7 @@ The billing configuration is optional. Set all three variables to enable test-mo
 | `STRIPE_WEBHOOK_SECRET` | Secret | `whsec_PLACEHOLDER`   |
 | `STRIPE_PRO_PRICE_ID`   | Config | `price_PLACEHOLDER`   |
 
-The production configuration check rejects values that start with `sk_live_`, `rk_live_` or `pk_live_`. The server also checks the actual Secret values when it starts. An unset or empty variable disables billing.
+The production configuration check rejects visible values that start with `sk_live_`, `rk_live_` or `pk_live_`. Vercel does not return Secret values to that check, so it cannot tell a live key from a test key before migrations run. Production billing is not enabled in v1.0: the production release stops before migration while `STRIPE_SECRET_KEY` or `STRIPE_WEBHOOK_SECRET` exists in the Vercel production settings. Set the Stripe variables only on the development (test) project. The server also checks the actual Secret values when it starts. An unset or empty variable disables billing.
 
 The app pins billing requests to Stripe API version `2025-12-15.clover`. Use the same version for webhook snapshot payloads.
 

@@ -76,6 +76,18 @@ export async function checkProductionConfig(
         return `Set exactly one ${name} Secret for Production only in Vercel.`;
       }
     }
+    // Vercel never returns Secret values to this check, so a live Stripe key stored as a
+    // Secret could only be detected at runtime, after migrations. Production billing is not
+    // enabled in v1.0 (test mode only), so refuse the release while Stripe Secrets exist.
+    for (const name of ["STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"]) {
+      if (
+        variables.some(
+          ({ key, target }) => key === name && [target].flat().includes("production"),
+        ) ||
+        Object.hasOwn(settings, name)
+      )
+        return `Remove ${name} from the Vercel production settings. Its Secret value cannot be checked before migration, and production billing is not enabled.`;
+    }
     for (const name of [
       "ALLOW_OPEN_REGISTRATION",
       "EMAIL_CAPTURE_DIR",

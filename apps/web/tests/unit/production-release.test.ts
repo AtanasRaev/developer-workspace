@@ -71,6 +71,35 @@ describe("production Stripe configuration", () => {
     },
   );
 
+  it.each(["STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"])(
+    "stops the release before migration when %s is a production Secret it cannot read",
+    async (name) => {
+      const message = `Remove ${name} from the Vercel production settings. Its Secret value cannot be checked before migration, and production billing is not enabled.`;
+      const withSecret = {
+        envs: [...secrets, { key: name, target: ["production"], type: "sensitive" }],
+        hiddenProductionEnvCount: 0,
+      };
+      // Metadata only: the value is hidden, so a live key could not be detected here.
+      await expect(checkSettings(withSecret)).resolves.toBe(message);
+      // A pulled placeholder entry alone also stops the release.
+      await expect(
+        checkProductionConfig(
+          env,
+          "vercel",
+          async () => Response.json({ envs: secrets, hiddenProductionEnvCount: 0 }),
+          () => `${settings()}\n${name}=`,
+        ),
+      ).resolves.toBe(message);
+      // A Preview-only variable does not affect production.
+      await expect(
+        checkSettings({
+          envs: [...secrets, { key: name, target: ["preview"], type: "sensitive" }],
+          hiddenProductionEnvCount: 0,
+        }),
+      ).resolves.toBeUndefined();
+    },
+  );
+
   it("accepts optional test-mode settings", async () => {
     await expect(
       checkProductionConfig(
