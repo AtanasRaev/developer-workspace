@@ -5,6 +5,7 @@ import {
   sensitiveProduction,
 } from "../../apps/web/scripts/vercel-env-metadata.ts";
 import { productionDatabaseUrl } from "../../apps/web/src/lib/env/production.ts";
+import { BillingEnvValidationError, parseBillingEnv } from "../../apps/web/src/lib/env/billing.ts";
 
 export async function checkProductionConfig(
   env: Readonly<Record<string, string | undefined>>,
@@ -12,10 +13,17 @@ export async function checkProductionConfig(
   request: typeof fetch = fetch,
   readSettings = () => readFileSync(".vercel/.env.production.local", "utf8"),
 ) {
-  if (mode === "vercel") {
+  const settings = mode === "vercel" ? parseEnv(readSettings()) : undefined;
+  try {
+    parseBillingEnv(env);
+    if (settings) parseBillingEnv(settings);
+  } catch (error) {
+    if (error instanceof BillingEnvValidationError) return error.message;
+    throw error;
+  }
+  if (settings) {
     const { mailSender } = await import("../../apps/web/src/lib/env/mail.ts");
     // Pull exposes Config values. Vercel supplies Secret values to the app at runtime.
-    const settings = parseEnv(readSettings());
     if (settings.DEVWS_DEPLOYMENT !== "production")
       return "Set DEVWS_DEPLOYMENT=production in Vercel.";
     if (

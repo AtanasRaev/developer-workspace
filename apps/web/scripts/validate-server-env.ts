@@ -1,4 +1,5 @@
 import { MailEnvValidationError, validateMailEnv } from "../src/lib/env/mail.ts";
+import { BillingEnvValidationError, parseBillingEnv } from "../src/lib/env/billing.ts";
 import { EnvValidationError, parseAuthEnv, parseDatabaseEnv } from "../src/lib/env/server.ts";
 
 try {
@@ -6,6 +7,7 @@ try {
   const auth = parseAuthEnv(process.env);
   parseDatabaseEnv(process.env);
   validateMailEnv(process.env);
+  parseBillingEnv(process.env);
   if (auth.AUTH_TRUSTED_PROXY !== "vercel" && auth.TRUSTED_PROXY_HOPS === 0) {
     process.stderr.write(
       "Warning: TRUSTED_PROXY_HOPS=0 is for private single-user access only. " +
@@ -15,7 +17,9 @@ try {
 } catch (error) {
   // The schema reports variable names and rules only. Send the startup error to stderr.
   const message =
-    error instanceof EnvValidationError || error instanceof MailEnvValidationError
+    error instanceof EnvValidationError ||
+    error instanceof MailEnvValidationError ||
+    error instanceof BillingEnvValidationError
       ? error.message
       : "Server environment validation failed.";
   process.stderr.write(`${message}\n`);

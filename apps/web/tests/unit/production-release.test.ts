@@ -47,6 +47,42 @@ function checkSettings(payload: unknown) {
   return checkProductionConfig(env, "vercel", async () => Response.json(payload), settings);
 }
 
+describe("production Stripe configuration", () => {
+  const names = ["STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "STRIPE_PRO_PRICE_ID"];
+  const prefixes = ["sk_live_", "rk_live_", "pk_live_"];
+
+  it.each(names.flatMap((name) => prefixes.map((prefix) => [name, prefix] as const)))(
+    "rejects %s with prefix %s in workflow inputs and Vercel settings",
+    async (name, prefix) => {
+      const value = `${prefix}synthetic`;
+      const message = `${name} must not contain a Stripe live-mode key.`;
+      const request = vi.fn<typeof fetch>();
+      await expect(
+        checkProductionConfig(
+          { ...env, PRODUCTION_ENABLED: "true", [name]: value },
+          undefined,
+          request,
+        ),
+      ).resolves.toBe(message);
+      await expect(
+        checkProductionConfig(env, "vercel", request, () => `${settings()}\n${name}=${value}`),
+      ).resolves.toBe(message);
+      expect(request).not.toHaveBeenCalled();
+    },
+  );
+
+  it("accepts optional test-mode settings", async () => {
+    await expect(
+      checkProductionConfig(
+        env,
+        "vercel",
+        async () => Response.json({ envs: secrets, hiddenProductionEnvCount: 0 }),
+        () => `${settings()}\nSTRIPE_PRO_PRICE_ID=price_synthetic`,
+      ),
+    ).resolves.toBeUndefined();
+  });
+});
+
 it(
   "runs the first production config check from a checkout without dependencies",
   { timeout: 30_000 },
@@ -60,6 +96,7 @@ it(
         "apps/web/scripts/vercel-env-metadata.ts",
         "apps/web/src/lib/env/production.ts",
         "apps/web/src/lib/env/mail.ts",
+        "apps/web/src/lib/env/billing.ts",
       ]) {
         mkdirSync(dirname(join(checkout, file)), { recursive: true });
         cpSync(join(root, file), join(checkout, file));

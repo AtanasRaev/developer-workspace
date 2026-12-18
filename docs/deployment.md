@@ -329,6 +329,20 @@ Do not set `DIRECT_URL`, `TEST_DATABASE_URL`, `BETTER_AUTH_TRUSTED_ORIGINS`, `BE
 
 `vercel pull` writes the Production variables to `.vercel/.env.production.local` on the runner (https://vercel.com/docs/cli/pull). The file contains the Config values. It can also contain an entry for each Secret variable with a placeholder value, not the real value: Vercel does not give the value of a Secret variable to the CLI, and for `vercel env pull` the documentation says "the CLI writes a placeholder" (https://vercel.com/docs/cli/env). The `vercel pull` page does not describe this case, so the file is not "Config values only". The build does not use these values: the app reads `DATABASE_URL` and the authentication variables only at runtime, and Vercel gives the real values to the deployment at runtime. The workflow deletes the directory at the end.
 
+### Stripe billing configuration (Implemented in the repository, v1.0)
+
+The billing configuration is optional. Set all three variables to enable billing when the billing feature is available. Use Stripe test mode only. Keep the actual values outside Git.
+
+| Name                    | Type   | Placeholder           |
+| ----------------------- | ------ | --------------------- |
+| `STRIPE_SECRET_KEY`     | Secret | `sk_test_PLACEHOLDER` |
+| `STRIPE_WEBHOOK_SECRET` | Secret | `whsec_PLACEHOLDER`   |
+| `STRIPE_PRO_PRICE_ID`   | Config | `price_PLACEHOLDER`   |
+
+The production configuration check rejects values that start with `sk_live_`, `rk_live_` or `pk_live_`. The server also checks the actual Secret values when it starts. An unset or empty variable disables billing.
+
+The Stripe SDK version `23.2.0` has API version `2026-11-18.endive`. The planned webhook uses snapshot payloads with API version `2025-12-15.clover`.
+
 ## Migration policy (Implemented, v0.0.7)
 
 ### Expand and contract
