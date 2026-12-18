@@ -13,6 +13,17 @@ export interface StripeSubscriptionSnapshot {
   metadata: { userId?: string };
 }
 
+/** An open subscription Checkout Session with the fields needed to decide whether to reuse it. */
+export interface OpenCheckoutSession {
+  url: string | null;
+  livemode: boolean;
+  clientReferenceId: string | null;
+  successUrl: string | null;
+  cancelUrl: string | null;
+  /** Empty when Stripe reports more line items than it returned. */
+  lineItems: { price: string | null; quantity: number | null }[];
+}
+
 export interface StripeBillingClient {
   createCustomer(
     params: Stripe.CustomerCreateParams,
@@ -22,9 +33,7 @@ export interface StripeBillingClient {
     params: Stripe.Checkout.SessionCreateParams,
     options: { idempotencyKey: string },
   ): Promise<Pick<Stripe.Checkout.Session, "url" | "livemode">>;
-  findOpenCheckoutSession(
-    customer: string,
-  ): Promise<Pick<Stripe.Checkout.Session, "url" | "livemode"> | null>;
+  listOpenCheckoutSessions(customer: string): Promise<OpenCheckoutSession[]>;
   createPortalSession(
     params: Stripe.BillingPortal.SessionCreateParams,
     options: { idempotencyKey: string },
@@ -53,13 +62,31 @@ export function createStripeBillingClient(config: EnabledBillingEnv): StripeBill
       const { url, livemode } = await stripe.checkout.sessions.create(params, options);
       return { url, livemode };
     },
-    async findOpenCheckoutSession(customer) {
-      for await (const session of stripe.checkout.sessions.list({ customer, status: "open" })) {
-        if (session.mode === "subscription") {
-          return { url: session.url, livemode: session.livemode };
-        }
+    async listOpenCheckoutSessions(customer) {
+      const sessions: OpenCheckoutSession[] = [];
+      for await (const session of stripe.checkout.sessions.list({
+        customer,
+        status: "open",
+        expand: ["data.line_items"],
+      })) {
+        if (session.mode !== "subscription") continue;
+        const items = session.line_items;
+        sessions.push({
+          url: session.url,
+          livemode: session.livemode,
+          clientReferenceId: session.client_reference_id,
+          successUrl: session.success_url,
+          cancelUrl: session.cancel_url,
+          lineItems:
+            !items || items.has_more
+              ? []
+              : items.data.map((item) => ({
+                  price: item.price?.id ?? null,
+                  quantity: item.quantity ?? null,
+                })),
+        });
       }
-      return null;
+      return sessions;
     },
     async createPortalSession(params, options) {
       const { url, livemode } = await stripe.billingPortal.sessions.create(params, options);

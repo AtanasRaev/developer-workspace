@@ -90,9 +90,21 @@ export async function createCheckoutSession(
       if (grant?.plan === "PRO") {
         throw new ApiError("CONFLICT", { details: [{ path: [], code: "already_pro" }] });
       }
-      const open = await callStripe(() => stripe.findOpenCheckoutSession(customer));
-      if (open) return sessionUrl(open);
       const origin = getAuthEnv().BETTER_AUTH_URL;
+      const successUrl = new URL("/app/settings?billing=success", origin).href;
+      const cancelUrl = new URL("/app/settings?billing=cancelled", origin).href;
+      // Reuse only a session that matches this account, the current price and the current
+      // return URLs. A session from an older price or origin would not grant Pro.
+      const open = (await callStripe(() => stripe.listOpenCheckoutSessions(customer))).find(
+        (candidate) =>
+          candidate.clientReferenceId === userId &&
+          candidate.successUrl === successUrl &&
+          candidate.cancelUrl === cancelUrl &&
+          candidate.lineItems.length === 1 &&
+          candidate.lineItems[0]?.price === config.STRIPE_PRO_PRICE_ID &&
+          candidate.lineItems[0]?.quantity === 1,
+      );
+      if (open) return sessionUrl(open);
       const session = await callStripe(() =>
         stripe.createCheckoutSession(
           {
@@ -102,8 +114,8 @@ export async function createCheckoutSession(
             client_reference_id: userId,
             metadata: { userId },
             subscription_data: { metadata: { userId } },
-            success_url: new URL("/app/settings?billing=success", origin).href,
-            cancel_url: new URL("/app/settings?billing=cancelled", origin).href,
+            success_url: successUrl,
+            cancel_url: cancelUrl,
           },
           { idempotencyKey: `devws-checkout:${userId}:${requestId}` },
         ),

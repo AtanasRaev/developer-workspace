@@ -1,6 +1,7 @@
 import { vi } from "vitest";
 import {
   createStripeBillingClient,
+  type OpenCheckoutSession,
   type StripeBillingClient,
 } from "@/modules/billing/stripe-client";
 
@@ -23,8 +24,8 @@ export function fakeStripeClient() {
       url: checkoutUrl,
       livemode: false,
     })),
-    findOpenCheckoutSession: vi.fn<StripeBillingClient["findOpenCheckoutSession"]>(
-      async () => null,
+    listOpenCheckoutSessions: vi.fn<StripeBillingClient["listOpenCheckoutSessions"]>(
+      async () => [],
     ),
     createPortalSession: vi.fn<StripeBillingClient["createPortalSession"]>(async () => ({
       url: portalUrl,
@@ -34,6 +35,23 @@ export function fakeStripeClient() {
       throw new Error("Configure the synthetic subscription for this test.");
     }),
   } satisfies StripeBillingClient;
+}
+
+/** An open session that matches what the checkout route would create for this user. */
+export function openCheckoutSession(
+  userId: string,
+  origin: string,
+  overrides: Partial<OpenCheckoutSession> = {},
+): OpenCheckoutSession {
+  return {
+    url: checkoutUrl,
+    livemode: false,
+    clientReferenceId: userId,
+    successUrl: `${origin}/app/settings?billing=success`,
+    cancelUrl: `${origin}/app/settings?billing=cancelled`,
+    lineItems: [{ price: "price_synthetic", quantity: 1 }],
+    ...overrides,
+  };
 }
 
 export function configureBillingTest(client = fakeStripeClient()) {

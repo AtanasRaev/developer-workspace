@@ -59,20 +59,55 @@ it("creates the test-mode client with the pinned API version and projects provid
   });
   expect(sdk.checkout.sessions.create).toHaveBeenCalledWith(checkoutParams, options);
 
+  const urls = {
+    success_url: "https://app.example.invalid/app/settings?billing=success",
+    cancel_url: "https://app.example.invalid/app/settings?billing=cancelled",
+  };
   sdk.checkout.sessions.list.mockReturnValue([
     { mode: "payment", url: "https://checkout.example.invalid/other", livemode: false },
-    { mode: "subscription", url: "https://checkout.example.invalid/session", livemode: false },
+    {
+      mode: "subscription",
+      url: "https://checkout.example.invalid/session",
+      livemode: false,
+      client_reference_id: "user_synthetic",
+      customer_email: "private@example.invalid",
+      ...urls,
+      line_items: { has_more: false, data: [{ price: { id: "price_synthetic" }, quantity: 1 }] },
+    },
+    {
+      mode: "subscription",
+      url: "https://checkout.example.invalid/truncated",
+      livemode: false,
+      client_reference_id: "user_synthetic",
+      ...urls,
+      line_items: { has_more: true, data: [{ price: { id: "price_synthetic" }, quantity: 1 }] },
+    },
   ]);
-  expect(await stripe.findOpenCheckoutSession("cus_synthetic")).toEqual({
-    url: "https://checkout.example.invalid/session",
-    livemode: false,
-  });
+  expect(await stripe.listOpenCheckoutSessions("cus_synthetic")).toEqual([
+    {
+      url: "https://checkout.example.invalid/session",
+      livemode: false,
+      clientReferenceId: "user_synthetic",
+      successUrl: urls.success_url,
+      cancelUrl: urls.cancel_url,
+      lineItems: [{ price: "price_synthetic", quantity: 1 }],
+    },
+    {
+      url: "https://checkout.example.invalid/truncated",
+      livemode: false,
+      clientReferenceId: "user_synthetic",
+      successUrl: urls.success_url,
+      cancelUrl: urls.cancel_url,
+      lineItems: [],
+    },
+  ]);
   expect(sdk.checkout.sessions.list).toHaveBeenCalledWith({
     customer: "cus_synthetic",
     status: "open",
+    expand: ["data.line_items"],
   });
   sdk.checkout.sessions.list.mockReturnValue([]);
-  expect(await stripe.findOpenCheckoutSession("cus_synthetic")).toBeNull();
+  expect(await stripe.listOpenCheckoutSessions("cus_synthetic")).toEqual([]);
 
   const portalParams = { customer: "cus_synthetic" };
   sdk.billingPortal.sessions.create.mockResolvedValue({

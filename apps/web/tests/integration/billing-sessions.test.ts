@@ -6,10 +6,19 @@ import { POST as portal } from "@/app/api/v1/account/billing/portal/route";
 import { getDb } from "@/lib/db";
 import { getAccountBilling } from "@/modules/billing/account";
 import { BILLING_REQUESTS_PER_MINUTE } from "@/modules/billing/sessions";
-import { createStripeBillingClient } from "@/modules/billing/stripe-client";
+import {
+  createStripeBillingClient,
+  type OpenCheckoutSession,
+} from "@/modules/billing/stripe-client";
 import { apiRequest, type ApiRequestOptions } from "../setup/api-request";
 import { BASE_URL } from "../setup/auth-request";
-import { checkoutUrl, configureBillingTest, fakeCustomerId, portalUrl } from "../setup/billing";
+import {
+  checkoutUrl,
+  configureBillingTest,
+  fakeCustomerId,
+  openCheckoutSession,
+  portalUrl,
+} from "../setup/billing";
 import { captureLogs } from "../setup/logs";
 import { resetTestDatabase } from "../setup/reset-db";
 import { createSignedInUser, type TestUser } from "../setup/users";
@@ -202,14 +211,75 @@ it("creates the caller's customer, uses configured URLs and reuses the saved cus
   };
   const sessionOptions = { idempotencyKey: `devws-checkout:${user.userId}:${requestId}` };
   expect(stripe.createCheckoutSession).toHaveBeenCalledWith(sessionParams, sessionOptions);
-  stripe.findOpenCheckoutSession.mockResolvedValue({ url: checkoutUrl, livemode: false });
+  stripe.listOpenCheckoutSessions.mockResolvedValue([openCheckoutSession(user.userId, BASE_URL)]);
   const retry = await send(checkoutPath, checkout, { headers, body });
   expect(retry.status).toBe(200);
   expect(await retry.json()).toEqual({ data: { url: checkoutUrl } });
   expect(stripe.createCustomer).toHaveBeenCalledOnce();
   expect(stripe.createCheckoutSession).toHaveBeenCalledOnce();
-  expect(stripe.findOpenCheckoutSession).toHaveBeenCalledWith(fakeCustomerId(user.userId));
+  expect(stripe.listOpenCheckoutSessions).toHaveBeenCalledWith(fakeCustomerId(user.userId));
   expect(stripe.createCheckoutSession).toHaveBeenLastCalledWith(sessionParams, sessionOptions);
+});
+
+it.each([
+  ["an older Pro price", { lineItems: [{ price: "price_previous", quantity: 1 }] }],
+  ["a different quantity", { lineItems: [{ price: "price_synthetic", quantity: 2 }] }],
+  [
+    "extra line items",
+    {
+      lineItems: [
+        { price: "price_synthetic", quantity: 1 },
+        { price: "price_addon", quantity: 1 },
+      ],
+    },
+  ],
+  ["unknown line items", { lineItems: [] }],
+  [
+    "a previous app origin",
+    {
+      successUrl: "https://previous.example.invalid/app/settings?billing=success",
+      cancelUrl: "https://previous.example.invalid/app/settings?billing=cancelled",
+    },
+  ],
+  ["a different cancel URL", { cancelUrl: `${BASE_URL}/app/settings?billing=other` }],
+  ["another account", { clientReferenceId: randomUUID() }],
+] satisfies [string, Partial<OpenCheckoutSession>][])(
+  "creates a new session instead of reusing one with %s",
+  async (_, overrides) => {
+    await saveCustomer();
+    const stale = "https://checkout.example.invalid/stale";
+    stripe.listOpenCheckoutSessions.mockResolvedValue([
+      openCheckoutSession(user.userId, BASE_URL, { url: stale, ...overrides }),
+    ]);
+    const response = await send(checkoutPath, checkout);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ data: { url: checkoutUrl } });
+    expect(stripe.createCheckoutSession).toHaveBeenCalledOnce();
+    expect(stripe.createCheckoutSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        line_items: [{ price: "price_synthetic", quantity: 1 }],
+        success_url: `${BASE_URL}/app/settings?billing=success`,
+        cancel_url: `${BASE_URL}/app/settings?billing=cancelled`,
+      }),
+      expect.any(Object),
+    );
+  },
+);
+
+it("reuses the matching session when an incompatible one is listed first", async () => {
+  await saveCustomer();
+  const current = "https://checkout.example.invalid/current";
+  stripe.listOpenCheckoutSessions.mockResolvedValue([
+    openCheckoutSession(user.userId, BASE_URL, {
+      url: "https://checkout.example.invalid/stale",
+      lineItems: [{ price: "price_previous", quantity: 1 }],
+    }),
+    openCheckoutSession(user.userId, BASE_URL, { url: current }),
+  ]);
+  const response = await send(checkoutPath, checkout);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ data: { url: current } });
+  expect(stripe.createCheckoutSession).not.toHaveBeenCalled();
 });
 
 it("uses the existing customer when a separate checkout attempt starts", async () => {
@@ -239,9 +309,8 @@ it("re-reads the winning customer and reuses one open session for simultaneous r
   });
   stripe.createCheckoutSession.mockImplementation(async () => {
     await checkoutGate;
-    const open = { url: checkoutUrl, livemode: false };
-    stripe.findOpenCheckoutSession.mockResolvedValue(open);
-    return open;
+    stripe.listOpenCheckoutSessions.mockResolvedValue([openCheckoutSession(user.userId, BASE_URL)]);
+    return { url: checkoutUrl, livemode: false };
   });
   const pending = [send(checkoutPath, checkout), send(checkoutPath, checkout)] as const;
   let results: [Response, Response];
@@ -257,7 +326,7 @@ it("re-reads the winning customer and reuses one open session for simultaneous r
         SELECT EXISTS (SELECT FROM pg_locks WHERE locktype = 'advisory' AND NOT granted) AS waiting
       `;
         expect(lock.waiting).toBe(true);
-        expect(stripe.findOpenCheckoutSession).toHaveBeenCalledOnce();
+        expect(stripe.listOpenCheckoutSessions).toHaveBeenCalledOnce();
       },
       { timeout: 10_000 },
     );
@@ -280,7 +349,7 @@ it("re-reads the winning customer and reuses one open session for simultaneous r
   expect(stripe.createCheckoutSession.mock.calls.map(([params]) => params.customer)).toEqual([
     saved.stripeCustomerId,
   ]);
-  expect(stripe.findOpenCheckoutSession.mock.calls).toEqual([
+  expect(stripe.listOpenCheckoutSessions.mock.calls).toEqual([
     [saved.stripeCustomerId],
     [saved.stripeCustomerId],
   ]);
@@ -309,7 +378,7 @@ it("opens the portal only for the signed-in account's own customer", async () =>
 
 it.each([
   "createCustomer",
-  "findOpenCheckoutSession",
+  "listOpenCheckoutSessions",
   "createCheckoutSession",
   "createPortalSession",
 ] as const)("maps a Stripe %s failure to a fixed 502 without leaking data", async (method) => {
