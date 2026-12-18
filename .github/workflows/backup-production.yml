@@ -39,7 +39,12 @@ jobs:
 
       - name: Install PostgreSQL 17 tools and age
         run: |
+          # Ubuntu 24.04 ships only PostgreSQL 16 clients, and the runner image no longer
+          # includes the PGDG repository. postgresql-common carries the PGDG signing key, so
+          # the helper adds the repository without downloading a key.
           sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install -y --no-install-recommends age postgresql-client-17
           /usr/lib/postgresql/17/bin/pg_dump --version
           age --version
