@@ -233,7 +233,7 @@ The OpenAPI document includes the report and Herdr operations. The route coverag
 
 ## v1.0 preparation slice 2 — Security boundary inventory (Implemented)
 
-The [authorization matrix](security.md#authorization-matrix-implemented-v10-preparation-slice-2) records the access rules of the published API operations and the app and admin pages. Unit tests check the inventory. Integration and browser tests check the common authentication, platform role, workspace access and Origin boundaries with synthetic data. Complete execution of every resource and principal combination remains planned.
+The [authorization matrix](security.md#authorization-matrix-implemented-v10-preparation-slice-2) records the access rules of the published API operations and the app and admin pages. Unit tests check the inventory. Integration and browser tests check the common authentication, platform role, workspace access and Origin boundaries with synthetic data. The integration suite also checks successful calls to 39 additional operations with the applicable signed-in accounts. Complete execution of every resource and principal combination remains planned.
 
 ## Remaining v0.9 work and v1.0 (Planned)
 
