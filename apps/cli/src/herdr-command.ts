@@ -1,5 +1,6 @@
 import { isAbsolute } from "node:path";
 import { addAbortSignal, type Readable, type Writable } from "node:stream";
+import { herdrConsent } from "@devws/contracts/herdr-consent";
 import { HerdrId } from "@devws/contracts/herdr-values";
 import { createHerdrCredentialStore } from "./credential-store.ts";
 import { CliError, ProtocolOutputAbandonedError } from "./error.ts";
@@ -101,7 +102,7 @@ export async function runHerdrCommand(
   const shareHooks = command === "run" && commandArgs.at(-1) === "--hooks";
   const rest = shareHooks ? commandArgs.slice(0, -1) : commandArgs;
   if (command === undefined || (command === "--help" && !rest.length)) {
-    output(usage);
+    output(`${usage}\n\n${herdrConsent}`);
     return;
   }
   if (command !== "run" && command !== "login" && command !== "logout") throw new CliError(usage);
@@ -129,7 +130,9 @@ export async function runHerdrCommand(
     return;
   }
   if (command === "login") {
-    output(`Server ${server}\nDevice ${target.deviceId}`);
+    io.stderr.write(
+      `Server ${server}\nDevice ${target.deviceId}\n\n${herdrConsent}\nEnter the device credential to agree.\n`,
+    );
     const credential = await promptToken("Herdr device credential");
     checkHerdrCredential(target.deviceId, credential);
     await store.save(target, credential);

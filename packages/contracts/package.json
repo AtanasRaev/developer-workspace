@@ -12,6 +12,7 @@
     "./manual-link-values": "./src/manual-link-values.ts",
     "./project-values": "./src/project-values.ts",
     "./terminal": "./src/terminal.ts",
+    "./herdr-consent": "./src/herdr-consent.ts",
     "./herdr-values": "./src/herdr-values.ts",
     "./herdr-monitoring": "./src/herdr-monitoring.ts",
     "./herdr-target-values": "./src/herdr-target-values.ts",

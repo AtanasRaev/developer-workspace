@@ -8,6 +8,12 @@ The suite covers registration, sign-in, email verification, password recovery, a
 
 The pages follow the browser light or dark preference. The tests scan both schemes and check the reduced-motion preference.
 
+## Herdr pages (Implemented, v0.9 slice 3)
+
+The device list has labels for the device ID, enrollment time, and state. Each revoke button includes the first eight characters of its device ID. Select **Revoke device** to open the confirmation controls. Focus moves to **Cancel**. Cancel returns focus to the revoke button. A successful revocation moves focus to the device heading.
+
+The monitor uses headings for each group of history and activity. The tests open the groups and scan the monitor and device pages with axe. They also scan the open revoke confirmation and check the keyboard flow.
+
 ## Coverage limits (Implemented, v0.8)
 
 Axe tests the rules it can evaluate in the loaded document. An automated pass does not establish WCAG conformance. The app uses inline confirmation controls. The tests check focus when an inline confirmation opens and closes. Manual checks with a screen reader, magnification, touch, and other browsers remain open.

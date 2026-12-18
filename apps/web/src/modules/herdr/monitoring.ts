@@ -195,13 +195,47 @@ async function listDevices(
   return { items, truncated };
 }
 
-export async function getHerdrMonitoring(
+// The page can identify a saved link even when its stream is outside the history window.
+// Read only the latest retained observation for the exact saved identity.
+async function savedLinkAgentTypes(
+  db: Prisma.TransactionClient,
+  { workspaceId, userId }: WorkspaceAccess,
+  associations: Awaited<ReturnType<typeof listAssociations>>,
+) {
+  if (!associations.length) return {};
+  const ids = associations.map(({ id }) => id).join(",");
+  const rows = await db.$queryRaw<{ id: string; value: unknown }[]>`
+    SELECT a.id, reading.value
+    FROM "HerdrAssociation" a
+    CROSS JOIN LATERAL (
+      SELECT observation.value
+      FROM "HerdrSubmission" s
+      CROSS JOIN LATERAL jsonb_array_elements(s.observations) observation(value)
+      WHERE s."workspaceId" = a."workspaceId" AND s."deviceId" = a."deviceId"
+        AND s."streamId" = a."streamId"
+        AND observation.value->>'agentSessionId' = a."agentSessionId"::text
+      ORDER BY s.sequence DESC
+      LIMIT 1
+    ) reading
+    WHERE a."workspaceId" = ${workspaceId}::uuid AND a."userId" = ${userId}::uuid
+      AND a.id = ANY(string_to_array(${ids}, ',')::uuid[])
+  `;
+  return Object.fromEntries(
+    rows.flatMap(({ id, value }) => {
+      const [reading] = readings([value]);
+      return reading ? [[id, reading.agentType]] : [];
+    }),
+  );
+}
+
+async function loadHerdrMonitoring(
   principal: Principal,
   requestedWorkspaceId: string,
-  query: HerdrMonitoringQuery = {},
+  query: HerdrMonitoringQuery,
+  includeLinkTypes: boolean,
 ) {
   return getDb().$transaction(
-    async (db): Promise<HerdrMonitoring> => {
+    async (db) => {
       const access = await requirePersonalWorkspaceOwner(principal, requestedWorkspaceId, db);
       const [clock] = await db.$queryRaw<
         { checkedAt: Date }[]
@@ -220,7 +254,7 @@ export async function getHerdrMonitoring(
       );
       const associations = query.deviceId ? links.slice(0, herdrMonitoringLinkLimit) : links;
       const devices = await listDevices(db, access, checkedAt, associations, query, rows);
-      return {
+      const data: HerdrMonitoring = {
         checkedAt: checkedAt.toISOString(),
         devices: devices.items,
         ...(query.deviceLimit === undefined ? {} : { devicesTruncated: devices.truncated }),
@@ -233,9 +267,29 @@ export async function getHerdrMonitoring(
           archived,
         })),
       };
+      const linkAgentTypes = includeLinkTypes
+        ? await savedLinkAgentTypes(db, access, associations)
+        : {};
+      return { data, linkAgentTypes };
     },
     { isolationLevel: "RepeatableRead" },
   );
+}
+
+export async function getHerdrMonitoring(
+  principal: Principal,
+  requestedWorkspaceId: string,
+  query: HerdrMonitoringQuery = {},
+) {
+  return (await loadHerdrMonitoring(principal, requestedWorkspaceId, query, false)).data;
+}
+
+export function getHerdrMonitoringPageData(
+  principal: Principal,
+  requestedWorkspaceId: string,
+  query: HerdrMonitoringQuery,
+) {
+  return loadHerdrMonitoring(principal, requestedWorkspaceId, query, true);
 }
 
 export async function getHerdrMonitoringSummary(

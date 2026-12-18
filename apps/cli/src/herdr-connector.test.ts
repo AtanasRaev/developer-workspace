@@ -18,6 +18,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
+import { herdrConsent } from "@devws/contracts/herdr-consent";
 import { HerdrSubmissionInput } from "@devws/contracts/herdr-values";
 import { test, type TestContext } from "node:test";
 import { getCACertificates, setDefaultCACertificates } from "node:tls";
@@ -1070,6 +1071,25 @@ function mockHerdrKeyring(t: TestContext, credential: string) {
     else process.env.DBUS_SESSION_BUS_ADDRESS = previousBus;
   });
 }
+
+test("the Herdr login command shows consent before the credential prompt", { skip }, async (t) => {
+  const deviceId = randomUUID();
+  mockHerdrKeyring(t, `herdr1.${deviceId}.${"A".repeat(43)}`);
+  const stderr = new PassThrough();
+  const messages: string[] = [];
+  stderr.on("data", (value: Buffer) => messages.push(value.toString()));
+  await assert.rejects(
+    runHerdrCommand(
+      ["login", "--server", "https://example.com", "--device", deviceId],
+      () => assert.fail("Unexpected CLI output"),
+      { input: new PassThrough(), stdout: new PassThrough(), stderr },
+    ),
+    /Use an interactive terminal to enter the herdr device credential/,
+  );
+  assert.deepEqual(messages, [
+    `Server https://example.com\nDevice ${deviceId}\n\n${herdrConsent}\nEnter the device credential to agree.\n`,
+  ]);
+});
 
 for (const problem of ["non-private directory", "missing socket", "non-private socket"]) {
   test(

@@ -12,6 +12,8 @@ import {
 import { useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useId, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { agentKey, agentLabel, removeLinkName, shortTargetId } from "./herdr-agent-labels";
+import { formatHerdrTimestamp } from "./herdr-format";
 
 const targetLabels = { project: "Project", task: "Task", workSession: "Work session" };
 const fieldClass = "w-full min-w-0 rounded-md border border-input bg-background px-2 py-1";
@@ -19,14 +21,6 @@ const fieldClass = "w-full min-w-0 rounded-md border border-input bg-background 
 type Agent = HerdrLinkInput["agent"];
 type Target = HerdrLinkInput["target"];
 type TargetType = Target["type"];
-
-function agentKey(agent: Agent) {
-  return `${agent.deviceId}/${agent.streamId}/${agent.agentSessionId}`;
-}
-
-function agentLabel(agent: Agent, type: string = "Agent") {
-  return `${type} ${agent.agentSessionId.slice(0, 8)} · device ${agent.deviceId.slice(0, 8)} · stream ${agent.streamId.slice(0, 8)}`;
-}
 
 function targetId(target: Target) {
   switch (target.type) {
@@ -39,10 +33,34 @@ function targetId(target: Target) {
   }
 }
 
+function workSessionLabel(label: string) {
+  // The target API returns the project name followed by the ISO stop time.
+  const separator = label.lastIndexOf(" / ");
+  const timestamp = label.slice(separator + 3);
+  return { project: label.slice(0, separator), timestamp };
+}
+
+function workSessionText(label: string) {
+  const { project, timestamp } = workSessionLabel(label);
+  return `${project} / ${formatHerdrTimestamp(timestamp)}`;
+}
+
 function targetLabel(target: Target, label: string) {
-  return target.type === "workSession"
-    ? label
-    : `${label}${herdrTargetIdSeparator}${targetId(target)}`;
+  if (target.type === "workSession") {
+    return `${workSessionText(label)} · ID ${shortTargetId(target.workSessionId)}`;
+  }
+  return `${label}${herdrTargetIdSeparator}${targetId(target)}`;
+}
+
+function TargetReference({ target, label }: { target: Target; label: string }) {
+  if (target.type !== "workSession") return targetLabel(target, label);
+  const { project, timestamp } = workSessionLabel(label);
+  return (
+    <>
+      {project} / <time dateTime={timestamp}>{formatHerdrTimestamp(timestamp)}</time> · ID{" "}
+      {shortTargetId(target.workSessionId)}
+    </>
+  );
 }
 
 function LinkForm({
@@ -218,7 +236,7 @@ function LinkForm({
         </label>
         {selected && (
           <p id={selectedReferenceId} className="wrap-anywhere">
-            {targetLabel(selected.target, selected.label)}
+            <TargetReference target={selected.target} label={selected.label} />
           </p>
         )}
         <Button type="submit" className="w-fit" disabled={!agent || !target || pending}>
@@ -232,6 +250,7 @@ function LinkForm({
 export function HerdrMonitoring({
   data,
   apiPath,
+  linkAgentTypes,
   children,
 }: {
   data: Pick<MonitoringData, "associations" | "associationsTruncated"> & {
@@ -241,6 +260,7 @@ export function HerdrMonitoring({
     >[];
   };
   apiPath: string;
+  linkAgentTypes: Record<string, string>;
   children: ReactNode;
 }) {
   const router = useRouter();
@@ -313,13 +333,13 @@ export function HerdrMonitoring({
         {!data.associations.length && <p>No saved links.</p>}
         <ul className="grid gap-2" aria-label="Saved agent links">
           {data.associations.map(({ id, agent, target, label, archived }) => {
-            const source = labels.get(agentKey(agent)) ?? agentLabel(agent);
-            const destination = `${targetLabels[target.type]} · ${targetLabel(target, label)}`;
+            const source = labels.get(agentKey(agent)) ?? agentLabel(agent, linkAgentTypes[id]);
+            const destination = `${targetLabels[target.type]} · ${target.type === "workSession" ? workSessionText(label) : label}`;
             return (
               <li key={id} className="grid min-w-0 gap-1 rounded-lg border p-3 wrap-anywhere">
                 <span>{source}</span>
                 <span>
-                  {destination}
+                  {targetLabels[target.type]} · <TargetReference target={target} label={label} />
                   {archived ? " · Archived" : ""}
                 </span>
                 {!archived && (
@@ -328,7 +348,7 @@ export function HerdrMonitoring({
                     variant="outline"
                     className="w-fit"
                     disabled={pending}
-                    aria-label={`Remove link to ${destination} for ${source}`}
+                    aria-label={removeLinkName(destination, targetId(target), source)}
                     onClick={() => void change(id)}
                   >
                     Remove link
