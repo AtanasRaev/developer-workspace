@@ -4,14 +4,17 @@ import { BillingEnvValidationError, parseBillingEnv, type BillingEnv } from "@/l
 
 export type EnabledBillingEnv = Extract<BillingEnv, { enabled: true }>;
 
-export function requireBillingConfig(): EnabledBillingEnv {
-  let config: BillingEnv;
+export function getBillingConfig(): BillingEnv {
   try {
-    config = parseBillingEnv(process.env);
+    return parseBillingEnv(process.env);
   } catch (error) {
     if (!(error instanceof BillingEnvValidationError)) throw error;
-    config = { enabled: false };
+    return { enabled: false };
   }
+}
+
+export function requireBillingConfig(): EnabledBillingEnv {
+  const config = getBillingConfig();
   if (!config.enabled) {
     throw new ApiError("SERVICE_UNAVAILABLE", {
       details: [{ path: [], code: "billing_not_configured" }],

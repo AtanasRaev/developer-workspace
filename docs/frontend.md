@@ -136,6 +136,14 @@ The Herdr pages display times in UTC with the full ISO time in the `datetime` at
 - In the browser, the user interface uses the REST API like other clients: `SessionKeepAlive` sends `GET /api/v1/me` and reads the response body to its end, so that the request finishes (refer to "Page sessions" in [docs/security.md](security.md)).
 - The forms call the Better Auth endpoints under `/api/auth` with plain `fetch`.
 
+## Account billing (Implemented in the repository, v1.0)
+
+Open **Account settings** to read the effective plan and its source. If the account has a Stripe subscription, the Billing section shows the saved status and current period end in UTC. When the test-mode billing configuration is complete, **Upgrade to Pro** is available for Free accounts. **Manage billing** is available for accounts that have a saved Stripe customer. The buttons open the corresponding Stripe session. A pending request disables both buttons.
+
+After Checkout, the account settings page shows a success or cancel notice. The plan comes from the saved plan grants. The webhook updates the Stripe grant when Stripe confirms the subscription. When billing is disabled, the buttons and return notices are hidden.
+
+The platform admin user page shows the source of each grant and labels the reserved Stripe service actor as **Stripe**. An active admin grant has a revoke control regardless of which grant gives the effective plan.
+
 ## Forms (Implemented, v0.0.5)
 
 - Each field has a label and an `autocomplete` value (`name`, `email`, `new-password`, `current-password`).

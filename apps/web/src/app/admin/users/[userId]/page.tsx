@@ -2,13 +2,18 @@ import { AdminUserParams, ListPlanGrantsQuery, MAX_PLAN_REASON_LENGTH } from "@d
 import { notFound } from "next/navigation";
 import { ApiError } from "@/lib/api/errors";
 import { withPageErrors } from "@/lib/page-errors";
-import { getAdminUserGrants } from "@/modules/plans/admin";
+import { getAdminUserGrantHistory } from "@/modules/plans/admin";
 import { PLAN_CATALOG } from "@/modules/plans/catalog";
+import { STRIPE_SYSTEM_ACTOR_ID } from "@/modules/plans/stripe-grants";
 import { PlanForm } from "../../plan-form";
 import { requireAdminPage } from "../../require-admin-page";
 
 function DateTime({ value }: { value: string }) {
   return <time dateTime={value}>{value.slice(0, 16).replace("T", " ")} UTC</time>;
+}
+
+function actorLabel(actorId: string) {
+  return actorId === STRIPE_SYSTEM_ACTOR_ID ? "Stripe" : actorId;
 }
 
 export default async function AdminUserPage({
@@ -29,7 +34,7 @@ export default async function AdminUserPage({
     pagination,
   } = await withPageErrors(async () => {
     try {
-      return await getAdminUserGrants(userId, query.data);
+      return await getAdminUserGrantHistory(userId, query.data);
     } catch (error) {
       if (error instanceof ApiError && ["NOT_FOUND", "VALIDATION_ERROR"].includes(error.code))
         notFound();
@@ -84,13 +89,25 @@ export default async function AdminUserPage({
               <li key={grant.id} className="grid gap-2 rounded-md border p-3 wrap-anywhere">
                 <p className="font-medium">{PLAN_CATALOG[grant.plan].label}</p>
                 <p>{grant.reason}</p>
+                <dl className="grid gap-1">
+                  <dt className="font-medium">Source</dt>
+                  <dd>{grant.source}</dd>
+                  <dt className="font-medium">Granted by</dt>
+                  <dd>{actorLabel(grant.grantedBy)}</dd>
+                  {grant.revokedBy && (
+                    <>
+                      <dt className="font-medium">Revoked by</dt>
+                      <dd>{actorLabel(grant.revokedBy)}</dd>
+                    </>
+                  )}
+                </dl>
                 <p>
-                  Start <DateTime value={grant.startsAt} />
+                  Start <DateTime value={grant.startsAt.toISOString()} />
                 </p>
                 <p>
                   {grant.endsAt ? (
                     <>
-                      End <DateTime value={grant.endsAt} />
+                      End <DateTime value={grant.endsAt.toISOString()} />
                     </>
                   ) : (
                     "No end date"
@@ -98,12 +115,11 @@ export default async function AdminUserPage({
                 </p>
                 {grant.revokedAt ? (
                   <p>
-                    Revoked <DateTime value={grant.revokedAt} />
+                    Revoked <DateTime value={grant.revokedAt.toISOString()} />
                   </p>
                 ) : (
-                  user.effectivePlan.grantId === grant.id && (
-                    <PlanForm userId={userId} grantId={grant.id} />
-                  )
+                  grant.source === "ADMIN_GRANT" &&
+                  grant.active && <PlanForm userId={userId} grantId={grant.id} />
                 )}
               </li>
             ))}

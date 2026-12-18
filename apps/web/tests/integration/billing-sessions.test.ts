@@ -4,6 +4,7 @@ import { BILLING_PROVIDER_ERROR_MESSAGE, BillingProviderErrorResponse } from "@d
 import { POST as checkout } from "@/app/api/v1/account/billing/checkout/route";
 import { POST as portal } from "@/app/api/v1/account/billing/portal/route";
 import { getDb } from "@/lib/db";
+import { getAccountBilling } from "@/modules/billing/account";
 import { BILLING_REQUESTS_PER_MINUTE } from "@/modules/billing/sessions";
 import { createStripeBillingClient } from "@/modules/billing/stripe-client";
 import { apiRequest, type ApiRequestOptions } from "../setup/api-request";
@@ -59,6 +60,51 @@ async function expectError(response: Response, status: number, code: string, det
     },
   });
 }
+
+it("reads the account's effective grant source and saved subscription without sending a Stripe request", async () => {
+  expect(await getAccountBilling(user.userId)).toEqual({
+    enabled: true,
+    plan: { plan: "FREE", grantId: null, endsAt: null },
+    source: null,
+    hasCustomer: false,
+    subscription: null,
+  });
+  await saveCustomer();
+  expect(await getAccountBilling(user.userId)).toMatchObject({
+    hasCustomer: true,
+    subscription: null,
+  });
+  const periodEnd = new Date("2027-01-15T12:30:00Z");
+  await db.billingCustomer.update({
+    where: { userId: user.userId },
+    data: {
+      stripeSubscriptionId: "sub_fixture",
+      subscriptionStatus: "trialing",
+      currentPeriodEnd: periodEnd,
+    },
+  });
+  const grant = await db.planGrant.create({
+    data: {
+      userId: user.userId,
+      plan: "PRO",
+      source: "STRIPE",
+      startsAt: new Date(Date.now() - 60_000),
+      grantedBy: user.userId,
+      reason: "Synthetic grant",
+    },
+  });
+  const summary = {
+    enabled: true,
+    plan: { plan: "PRO", grantId: grant.id, endsAt: null },
+    source: "STRIPE",
+    hasCustomer: true,
+    subscription: { status: "trialing", currentPeriodEnd: periodEnd.toISOString() },
+  };
+  expect(await getAccountBilling(user.userId)).toEqual(summary);
+  vi.stubEnv("STRIPE_SECRET_KEY", "");
+  expect(await getAccountBilling(user.userId)).toEqual({ ...summary, enabled: false });
+  expect(createStripeBillingClient).not.toHaveBeenCalled();
+});
 
 it.each(routes)("%s fails closed when billing is disabled", async (path, handler) => {
   for (const name of ["STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "STRIPE_PRO_PRICE_ID"]) {

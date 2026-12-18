@@ -34,11 +34,16 @@ function userItem(
 
 function grantItem(grant: PlanGrant): PlanGrantItem {
   return {
-    ...grant,
+    id: grant.id,
+    userId: grant.userId,
+    plan: grant.plan,
     source: PlanGrantSource.parse(grant.source),
     startsAt: grant.startsAt.toISOString(),
     endsAt: grant.endsAt?.toISOString() ?? null,
     revokedAt: grant.revokedAt?.toISOString() ?? null,
+    revokedBy: grant.revokedBy,
+    grantedBy: grant.grantedBy,
+    reason: grant.reason,
     createdAt: grant.createdAt.toISOString(),
     updatedAt: grant.updatedAt.toISOString(),
   };
@@ -105,7 +110,13 @@ export async function listAdminUsers(query: ListAdminUsersQuery, db = getDb()) {
   };
 }
 
-export async function getAdminUserGrants(userId: string, query: ListPlanGrantsQuery, db = getDb()) {
+/** Read the page history from one snapshot. The REST API requests admin grants only. */
+export async function getAdminUserGrantHistory(
+  userId: string,
+  query: ListPlanGrantsQuery,
+  db = getDb(),
+  source?: "ADMIN_GRANT",
+) {
   const limit = query.limit ?? DEFAULT_PAGE_LIMIT;
   const after = query.cursor ? decodeHistoryCursor(query.cursor) : undefined;
   return db.$transaction(
@@ -117,10 +128,12 @@ export async function getAdminUserGrants(userId: string, query: ListPlanGrantsQu
       });
       if (!user) throw new ApiError("NOT_FOUND");
       const effectivePlan = await resolveCurrentPlan(user.id, tx);
-      const grants = await tx.$queryRaw<PlanGrant[]>`
-      SELECT *
+      const grants = await tx.$queryRaw<(PlanGrant & { active: boolean })[]>`
+      SELECT *, ("revokedAt" IS NULL AND "startsAt" <= now()
+        AND ("endsAt" IS NULL OR "endsAt" > now())) AS active
       FROM "PlanGrant"
-      WHERE "userId" = ${userId}::uuid AND source = 'ADMIN_GRANT'
+      WHERE "userId" = ${userId}::uuid
+      ${source ? Prisma.sql`AND source = ${source}::"PlanGrantSource"` : Prisma.empty}
       ${after ? Prisma.sql`AND ("startsAt", id) < (${after.startsAt}::timestamptz, ${after.id}::uuid)` : Prisma.empty}
       ORDER BY "startsAt" DESC, id DESC
       LIMIT ${limit + 1}
@@ -128,7 +141,7 @@ export async function getAdminUserGrants(userId: string, query: ListPlanGrantsQu
       return {
         data: {
           user: userItem(user, effectivePlan),
-          grants: grants.slice(0, limit).map(grantItem),
+          grants: grants.slice(0, limit),
         },
         pagination: {
           nextCursor: grants.length > limit ? encodeHistoryCursor(grants[limit - 1]!) : null,
@@ -137,6 +150,11 @@ export async function getAdminUserGrants(userId: string, query: ListPlanGrantsQu
     },
     { isolationLevel: "RepeatableRead" },
   );
+}
+
+export async function getAdminUserGrants(userId: string, query: ListPlanGrantsQuery, db = getDb()) {
+  const { data, pagination } = await getAdminUserGrantHistory(userId, query, db, "ADMIN_GRANT");
+  return { data: { user: data.user, grants: data.grants.map(grantItem) }, pagination };
 }
 
 /** Hold the actor's current role through the write. Serialize all grant changes for the target. */

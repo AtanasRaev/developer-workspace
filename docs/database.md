@@ -455,7 +455,7 @@ The migration adds `UserPreferences.onboardingHidden` with a default of `false`.
 - `PlatformAuditEvent` records role, grant, and revoke changes in the same transaction as the change. It stores IDs and action-specific fields. The table trigger rejects updates and deletes. The application role can insert events. It cannot change a platform role or delete or truncate the event table.
 - `ADMIN_GRANT` identifies grants that a platform admin creates. `STRIPE` identifies grants that the test-mode Stripe webhook creates. Both writers take the same advisory lock for the account.
 - Active or trialing subscriptions for the configured Pro price get an open Pro grant. Other subscription statuses and subscription deletions revoke only `STRIPE` grants. The webhook records the revocation time in `revokedAt`. The reserved UUID `00000000-0000-4000-8000-000000000000` identifies the Stripe service in `grantedBy`, `revokedBy`, and the corresponding plan audit events. Account IDs use UUID version 7.
-- The plan audit events and billing customer changes commit in the same transaction as the processed Stripe event ID. The admin grant history API returns `ADMIN_GRANT` records. Its effective plan includes both sources.
+- The plan audit events and billing customer changes commit in the same transaction as the processed Stripe event ID. The admin grant history API returns `ADMIN_GRANT` records. Its effective plan includes both sources. The admin user page reads both grant sources from the same history query.
 
 ## Feedback (Implemented, v0.9 slice 2)
 

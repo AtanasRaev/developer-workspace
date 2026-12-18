@@ -3,7 +3,12 @@ import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import { POST as post } from "@/app/api/stripe/webhook/route";
 import { getDb } from "@/lib/db";
 import { STRIPE_WEBHOOK_MAX_BYTES } from "@/modules/billing/webhook-request";
-import { getAdminUserGrants, grantPlan, revokePlan } from "@/modules/plans/admin";
+import {
+  getAdminUserGrantHistory,
+  getAdminUserGrants,
+  grantPlan,
+  revokePlan,
+} from "@/modules/plans/admin";
 import { resolveCurrentPlan } from "@/modules/plans/resolver";
 import { STRIPE_SYSTEM_ACTOR_ID } from "@/modules/plans/stripe-grants";
 import { BASE_URL } from "../setup/auth-request";
@@ -192,6 +197,19 @@ it("preserves an admin grant when Stripe access ends and keeps admin operations 
   const history = await getAdminUserGrants(userId, {});
   expect(history.data.grants.map(({ id }) => id)).toEqual([adminGrant.id]);
   expect(history.data.user.effectivePlan.plan).toBe("PRO");
+  const page = await getAdminUserGrantHistory(userId, { limit: 1 });
+  expect(page.pagination.nextCursor).not.toBeNull();
+  const secondPage = await getAdminUserGrantHistory(userId, {
+    limit: 1,
+    cursor: page.pagination.nextCursor!,
+  });
+  expect([...page.data.grants, ...secondPage.data.grants]).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ id: adminGrant.id, source: "ADMIN_GRANT", active: true }),
+      expect.objectContaining({ id: stripeGrant.id, source: "STRIPE", active: true }),
+    ]),
+  );
+  expect(secondPage.pagination.nextCursor).toBeNull();
   await deliver(update("past_due"));
   expect(await db.planGrant.findUnique({ where: { id: adminGrant.id } })).toEqual(adminBefore);
   expect(await resolveCurrentPlan(userId)).toMatchObject({ plan: "PRO", grantId: adminGrant.id });

@@ -68,6 +68,12 @@ Run these commands in the repository root.
    node apps/web/scripts/with-font-fixture.ts pnpm test:e2e
    ```
 
+   The default browser run uses disabled billing. To test the enabled billing controls, run the billing test separately. The test uses synthetic environment values and intercepts the session requests and Stripe page navigations.
+
+   ```sh
+   DEVWS_E2E_BILLING_ENABLED=1 node apps/web/scripts/with-font-fixture.ts pnpm test:e2e billing.spec.ts
+   ```
+
 The CI verification and Compose smoke builds use this fixture. It reads Geist from the installed Next.js package.
 
 **Caution:** `pnpm test:e2e` runs `next build` in `apps/web`. The build replaces the production build in `apps/web/.next`. After an E2E run, `pnpm start` uses the build of the E2E run. Run the command in step 4 again before you use `pnpm start` for other work.

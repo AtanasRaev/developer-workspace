@@ -176,6 +176,43 @@ export function setE2ePlatformRole(
   });
 }
 
+/** Saves a synthetic customer and, if active, a Stripe grant for an E2E account. */
+export function seedE2eStripeBilling(user: keyof typeof E2E_USERS, active: boolean): Promise<void> {
+  return withTestDatabase(async (client) => {
+    const result = await client.query<{ id: string }>('SELECT id FROM "User" WHERE email = $1', [
+      E2E_USERS[user].email,
+    ]);
+    const userId = result.rows[0]?.id;
+    if (!userId) throw new Error("Missing synthetic billing account.");
+    await client.query("BEGIN");
+    try {
+      await client.query(
+        `INSERT INTO "BillingCustomer" ("userId", "stripeCustomerId", "stripeSubscriptionId", "subscriptionStatus", "currentPeriodEnd")
+        VALUES ($1, $2, $3, $4, $5) ON CONFLICT ("userId") DO UPDATE SET
+        "stripeSubscriptionId" = EXCLUDED."stripeSubscriptionId", "subscriptionStatus" = EXCLUDED."subscriptionStatus", "currentPeriodEnd" = EXCLUDED."currentPeriodEnd"`,
+        [
+          userId,
+          `cus_${userId}`,
+          active ? `sub_${userId}` : null,
+          active ? "active" : null,
+          active ? new Date("2027-01-15T12:30:00Z") : null,
+        ],
+      );
+      if (active) {
+        await client.query(
+          `INSERT INTO "PlanGrant" (id, "userId", plan, source, "startsAt", "grantedBy", reason, "updatedAt")
+          VALUES ($1, $2, 'PRO', 'STRIPE', now(), $3, 'Stripe subscription', now())`,
+          [uuidv7(), userId, "00000000-0000-4000-8000-000000000000"],
+        );
+      }
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    }
+  });
+}
+
 export function setMatrixTeamMemberRole(
   workspaceId: string,
   role: "MEMBER" | "ADMIN",
