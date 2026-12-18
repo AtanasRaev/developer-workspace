@@ -260,8 +260,8 @@ test("monitors a private device and manages exact links with the keyboard", asyn
     expect((await connector.post(intake, { headers, data: changed })).status()).toBe(204);
     await refresh.press("Enter");
     const removeLink = links.getByRole("button", { name: /^Remove link/ });
-    const savedAgentLabel = new RegExp(`^claude .*stream ${base.streamId.slice(0, 8)}`);
-    await expect(links.getByText(savedAgentLabel)).toBeVisible();
+    const currentAgentLabel = new RegExp(`^claude .*stream ${base.streamId.slice(0, 8)}`);
+    await expect(links.getByText(currentAgentLabel)).toBeVisible();
     await expect(removeLink).toHaveAccessibleName(
       new RegExp(`ID ${projectId.slice(-8)} for claude`),
     );
@@ -285,9 +285,10 @@ test("monitors a private device and manages exact links with the keyboard", asyn
     await refresh.press("Enter");
     await expect(page.getByText("Current stream", { exact: true })).toBeVisible();
     await expect(links.getByRole("listitem")).toHaveCount(1);
+    const savedAgentLabel = new RegExp(`^codex .*stream ${base.streamId.slice(0, 8)}`);
     await expect(links.getByText(savedAgentLabel)).toBeVisible();
     await expect(removeLink).toHaveAccessibleName(
-      new RegExp(`ID ${projectId.slice(-8)} for claude`),
+      new RegExp(`ID ${projectId.slice(-8)} for codex`),
     );
     await expect(removeLink).not.toHaveAccessibleName(new RegExp(projectId));
     const history = page

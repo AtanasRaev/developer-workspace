@@ -1,6 +1,7 @@
 import "server-only";
 import { type HerdrLinkInput, type HerdrTargetQuery } from "@devws/contracts/herdr-monitoring";
 import { herdrTargetIdSeparator } from "@devws/contracts/herdr-target-values";
+import { herdrAgentTypes } from "@devws/contracts/herdr-values";
 import { z } from "zod";
 import { Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
@@ -55,6 +56,7 @@ export async function listAssociations(
       deviceId: string;
       streamId: string;
       agentSessionId: string;
+      agentType: string | null;
       archived: boolean;
     })[]
   >`
@@ -66,9 +68,14 @@ export async function listAssociations(
       LIMIT ${limit ?? null}::int
     )
     SELECT a.id, a."deviceId", a."streamId", a."agentSessionId", a."projectId", a."taskId", a."workSessionId",
+        coalesce(state."latestReading"->>'agentType', a."agentType") AS "agentType",
         p.name AS "projectName", t.title AS "taskTitle", s."stoppedAt",
         (p."archivedAt" IS NOT NULL OR t."archivedAt" IS NOT NULL) AS archived
     FROM links a
+    LEFT JOIN "HerdrCoverage" c ON c."workspaceId" = a."workspaceId" AND c."deviceId" = a."deviceId"
+        AND c."streamId" = a."streamId"
+    LEFT JOIN "HerdrAgentState" state ON state."workspaceId" = c."workspaceId" AND state."deviceId" = c."deviceId"
+        AND state."agentSessionId" = a."agentSessionId"::text
     JOIN "Project" p ON p."workspaceId" = a."workspaceId" AND p.id = a."projectId"
     LEFT JOIN "Task" t ON t."workspaceId" = a."workspaceId" AND t."projectId" = p.id AND t.id = a."taskId"
     LEFT JOIN "CompletedTimerSession" s ON s."workspaceId" = a."workspaceId" AND s."projectId" = p.id
@@ -76,9 +83,10 @@ export async function listAssociations(
     WHERE (a."taskId" IS NULL OR t.id IS NOT NULL) AND (a."workSessionId" IS NULL OR s.id IS NOT NULL)
     ORDER BY a.id
   `;
-  return rows.map(({ id, deviceId, streamId, agentSessionId, archived, ...target }) => ({
+  return rows.map(({ id, deviceId, streamId, agentSessionId, agentType, archived, ...target }) => ({
     id,
     agent: { deviceId, streamId, agentSessionId },
+    agentType: herdrAgentTypes.find((type) => type === agentType),
     archived,
     projectLabel: target.projectName,
     ...targetDetails(target),
@@ -175,11 +183,46 @@ export async function createHerdrAssociation(
     )
       throw new ApiError("NOT_FOUND");
 
+    // Keep intake and stream changes out of the interval between reading the type and saving it.
+    const [device] = await db.$queryRaw<{ id: string }[]>`
+      SELECT id FROM "HerdrDevice"
+      WHERE "workspaceId" = ${workspaceId}::uuid AND "userId" = ${userId}::uuid
+        AND id = ${agent.deviceId}::uuid AND "streamId" = ${agent.streamId}::uuid
+      FOR SHARE
+    `;
+    if (!device) throw new ApiError("CONFLICT");
+
+    const [reading] = await db.$queryRaw<{ agentType: string | null }[]>`
+      SELECT coalesce(
+        (SELECT a."latestReading"->>'agentType'
+         FROM "HerdrAgentState" a
+         JOIN "HerdrCoverage" c ON c."workspaceId" = a."workspaceId" AND c."deviceId" = a."deviceId"
+         WHERE a."workspaceId" = ${workspaceId}::uuid AND a."deviceId" = ${device.id}::uuid
+           AND c."streamId" = ${agent.streamId}::uuid AND a."agentSessionId" = ${agent.agentSessionId}),
+        (SELECT observation.value->>'agentType'
+         FROM (
+           SELECT s.observations FROM "HerdrSubmission" s
+           WHERE s."workspaceId" = ${workspaceId}::uuid AND s."deviceId" = ${device.id}::uuid
+             AND s."streamId" = ${agent.streamId}::uuid AND s.kind <> 'heartbeat'
+             AND s.observations @> jsonb_build_array(jsonb_build_object(
+               'provider', 'herdr', 'agentSessionId', ${agent.agentSessionId}::text))
+           ORDER BY s.sequence DESC
+           LIMIT 1
+         ) receipt
+         CROSS JOIN LATERAL jsonb_array_elements(receipt.observations) WITH ORDINALITY AS observation(value, position)
+         WHERE observation.value->>'provider' = 'herdr'
+           AND observation.value->>'agentSessionId' = ${agent.agentSessionId}
+         ORDER BY observation.position DESC
+         LIMIT 1)
+      ) AS "agentType"
+    `;
+    const agentType = herdrAgentTypes.find((type) => type === reading?.agentType) ?? null;
+
     const [saved] = await db.$queryRaw<{ id: string }[]>`
       INSERT INTO "HerdrAssociation" ("workspaceId", "userId", "deviceId", "streamId",
-          "agentSessionId", "projectId", "taskId", "workSessionId")
+          "agentSessionId", "agentType", "projectId", "taskId", "workSessionId")
       VALUES (${workspaceId}::uuid, ${userId}::uuid, ${agent.deviceId}::uuid, ${agent.streamId}::uuid,
-          ${agent.agentSessionId}::uuid, ${project.id}::uuid, ${taskId}::uuid, ${workSessionId}::uuid)
+          ${agent.agentSessionId}::uuid, ${agentType}, ${project.id}::uuid, ${taskId}::uuid, ${workSessionId}::uuid)
       ON CONFLICT DO NOTHING
       RETURNING id
     `;

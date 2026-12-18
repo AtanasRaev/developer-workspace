@@ -174,6 +174,7 @@ export const exportSelect = {
     deviceId: true,
     streamId: true,
     agentSessionId: true,
+    agentType: true,
     projectId: true,
     taskId: true,
     workSessionId: true,

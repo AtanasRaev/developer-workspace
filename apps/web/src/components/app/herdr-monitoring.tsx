@@ -276,7 +276,6 @@ export function HerdrMonitoring({
       return { agent, label: agentLabel(agent, agentType) };
     });
   });
-  const labels = new Map(agents.map(({ agent, label }) => [agentKey(agent), label]));
 
   function refresh() {
     setRefreshCount((count) => count + 1);
@@ -333,7 +332,7 @@ export function HerdrMonitoring({
         {!data.associations.length && <p>No saved links.</p>}
         <ul className="grid gap-2" aria-label="Saved agent links">
           {data.associations.map(({ id, agent, target, label, archived }) => {
-            const source = labels.get(agentKey(agent)) ?? agentLabel(agent, linkAgentTypes[id]);
+            const source = agentLabel(agent, linkAgentTypes[id]);
             const destination = `${targetLabels[target.type]} · ${target.type === "workSession" ? workSessionText(label) : label}`;
             return (
               <li key={id} className="grid min-w-0 gap-1 rounded-lg border p-3 wrap-anywhere">

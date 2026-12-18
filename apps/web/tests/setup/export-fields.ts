@@ -44,7 +44,7 @@ const workspace = {
   completedTimerSessionPullRequests:
     "id workspaceId projectId sessionId repositoryId repositoryName number connectionRevision removedAt",
   herdrAssociations:
-    "id workspaceId userId deviceId streamId agentSessionId projectId taskId workSessionId",
+    "id workspaceId userId deviceId streamId agentSessionId agentType projectId taskId workSessionId",
   budgets: "id workspaceId budgetAmount budgetCurrency",
 };
 

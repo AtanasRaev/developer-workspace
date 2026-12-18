@@ -1007,6 +1007,7 @@ model HerdrAssociation {
   deviceId       String  @db.Uuid
   streamId       String  @db.Uuid
   agentSessionId String  @db.Uuid
+  agentType      String?
   projectId      String  @db.Uuid
   taskId         String? @db.Uuid
   workSessionId  String? @db.Uuid

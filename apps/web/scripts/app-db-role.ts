@@ -135,6 +135,7 @@ export const runtimeGrants: Grant[] = [
       "deviceId",
       "streamId",
       "agentSessionId",
+      "agentType",
       "projectId",
       "taskId",
       "workSessionId",
