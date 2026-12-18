@@ -223,6 +223,10 @@ The app header links to a public beta notice and opens a feedback form for signe
 
 The Herdr pages show readable UTC times, durations, device labels, and grouped history and activity. Revoke controls identify the device and require confirmation. Enrollment in the web app and CLI includes a consent statement. See [Herdr pages](accessibility.md#herdr-pages-implemented-v09-slice-3) and [enrollment consent](v0.7-herdr.md#enrollment-consent-implemented-v09-slice-3).
 
+## v0.9 — Herdr identity lookup (Implemented)
+
+The link guard uses an indexed record of accepted agent identities. The intake transaction updates the record and retains observations in history. The accessibility tests wait for page metadata before the title check. See [Herdr agent identity index](database.md#herdr-agent-identity-index-implemented-v09).
+
 ## Remaining v0.9 work and v1.0 (Planned)
 
 Paid billing can add a new grant source. v1.0 includes stable APIs, reliable integrations, documented deployment options, tested security boundaries, and a maintenance process.

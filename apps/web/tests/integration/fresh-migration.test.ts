@@ -349,6 +349,7 @@ describe("fresh migration", () => {
           "GitHubWebhookDelivery",
           "Invoice",
           "InvoiceLine",
+          "HerdrAgentIdentity",
           "HerdrAgentState",
           "HerdrAssociation",
           "HerdrCoverage",
@@ -1972,7 +1973,24 @@ it(
           },
           at(-2_000),
         ],
-        [{ ...herdrSignal(earlier, 2), kind: "gap", sentAt: at(-1_000) }, at(-1_000)],
+        ...Array.from(
+          { length: 130 },
+          (_, index) =>
+            [
+              {
+                ...herdrObservation(
+                  earlier,
+                  { ...earlier.observations[0]!, agentType: index === 129 ? "pi" : "codex" },
+                  index + 2,
+                  "working",
+                  at(-1_500),
+                ),
+                sentAt: at(-1_500),
+              },
+              at(-1_500),
+            ] as const,
+        ),
+        [{ ...herdrSignal(earlier, 132), kind: "gap", sentAt: at(-1_000) }, at(-1_000)],
         [backfillBase, at(500)],
         [{ ...herdrSignal(backfillBase, 1), sentAt: at(1_000) }, at(1_500)],
         [reading(source, 2, "blocked", 2_000), at(2_500)],
@@ -2072,6 +2090,67 @@ it(
             attentionSequence: true,
           },
         });
+
+      const identities = (deviceId: string) =>
+        ownerDb.herdrAgentIdentity.findMany({
+          where: { deviceId },
+          orderBy: [{ streamId: "asc" }, { agentSessionId: "asc" }],
+          omit: { deviceId: true },
+        });
+      const backfilled = await identities(backfillDevice.id);
+      expect(backfilled).toEqual(await identities(triggerDevice.id));
+      expect(backfilled).toHaveLength(4);
+      expect(backfilled).toContainEqual(
+        expect.objectContaining({
+          streamId: earlier.streamId,
+          agentSessionId: earlier.observations[0]!.agentSessionId,
+          agentType: "pi",
+          sequence: 131,
+          position: 1,
+        }),
+      );
+      expect(backfilled).toContainEqual(
+        expect.objectContaining({
+          streamId: backfillBase.streamId,
+          agentSessionId: source.agentSessionId,
+          sequence: 5,
+          position: 1,
+        }),
+      );
+      const backfill = await readFile(
+        "prisma/migrations/20261218131000_backfill_herdr_agent_identity/migration.sql",
+        "utf8",
+      );
+      const locker = new pg.Client(poolConfig(process.env.TEST_DATABASE_URL!));
+      await locker.connect();
+      try {
+        assertConnectedToTestDatabase(
+          (await locker.query("SELECT current_database() AS name")).rows[0].name,
+        );
+        await locker.query("BEGIN");
+        await locker.query(`LOCK TABLE "${schema}"."HerdrSubmission" IN ACCESS EXCLUSIVE MODE`);
+        await connection.query("SET lock_timeout = 0; SET statement_timeout = '5s'");
+        try {
+          await expect(connection.query(backfill)).rejects.toMatchObject({ code: "55P03" });
+        } finally {
+          await connection.query("RESET lock_timeout; RESET statement_timeout");
+        }
+      } finally {
+        await locker.end();
+      }
+      await connection.query(backfill);
+      expect(await identities(backfillDevice.id)).toEqual(backfilled);
+      expect(await identities(triggerDevice.id)).toEqual(backfilled);
+      const identityPrivileges = await connection.query(
+        `SELECT has_table_privilege('devws_app_runtime', '"HerdrAgentIdentity"', 'SELECT,INSERT,UPDATE,DELETE') AS runtime,
+                has_table_privilege($1, '"HerdrAgentIdentity"', 'SELECT,INSERT,UPDATE,DELETE') AS reader,
+                has_function_privilege('devws_app_runtime', 'save_herdr_agent_identities()', 'EXECUTE') AS "runtimeTrigger",
+                has_function_privilege($1, 'record_herdr_agent_identities("HerdrSubmission")', 'EXECUTE') AS "readerFunction"`,
+        [reader],
+      );
+      expect(identityPrivileges.rows).toEqual([
+        { runtime: false, reader: false, runtimeTrigger: false, readerFunction: false },
+      ]);
 
       const coverage = await coverageState(backfillDevice.id);
       expect(coverage).toEqual(await coverageState(triggerDevice.id));

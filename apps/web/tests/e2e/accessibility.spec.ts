@@ -194,6 +194,9 @@ test("authentication states have accessible controls and keyboard order", async 
   await page.getByLabel("New password").fill(E2E_PASSWORD);
   await page.getByRole("button", { name: "Set password" }).click();
   await expect(page.getByRole("heading", { name: "Email verified" })).toBeVisible();
+  await expect(page).toHaveURL("/verify-email?result=success");
+  // The success heading can render before the streamed page metadata arrives.
+  await expect(page).toHaveTitle("Set password · Developer Workspace");
   await scan(page, "Email verified");
 
   await page.goto("/forgot-password");
