@@ -2,8 +2,13 @@ import { randomUUID } from "node:crypto";
 import type { APIRequestContext } from "@playwright/test";
 import { pageAuthorizationMatrix } from "../setup/page-authorization-matrix";
 import { BASE_URL, E2E_USERS } from "./support/env";
-import { expect, signUp, test } from "./support/fixtures";
-import { countSessions, seedInvoiceProject, setE2ePlatformRole } from "./support/test-db";
+import { capturedMail, expect, signUp, test } from "./support/fixtures";
+import {
+  countSessions,
+  seedInvoiceProject,
+  setE2ePlatformRole,
+  setMatrixTeamMemberRole,
+} from "./support/test-db";
 
 const options = { maxRedirects: 0, headers: { accept: "text/html" } };
 const projectName = "Matrix private project";
@@ -11,9 +16,30 @@ const taskTitle = "Matrix private task";
 const clientName = "Matrix private client";
 const feedbackMessage = "Matrix private feedback";
 const teamName = "Matrix Team";
+const teamProjectName = "Matrix Team project";
+const teamTaskTitle = "Matrix Team task";
+const teamClientName = "Matrix Team client";
 const notFoundMarker = "NEXT_HTTP_ERROR_FALLBACK;404";
 
-async function expectHidden(request: APIRequestContext, path: string, admin: boolean) {
+const privateValues = [
+  projectName,
+  taskTitle,
+  clientName,
+  feedbackMessage,
+  teamName,
+  teamProjectName,
+  teamTaskTitle,
+  teamClientName,
+  E2E_USERS.matrixOwner.name,
+  E2E_USERS.matrixOwner.email,
+];
+
+async function expectHidden(
+  request: APIRequestContext,
+  path: string,
+  admin: boolean,
+  hiddenValues = privateValues,
+) {
   const response = await request.get(path, options);
   expect(admin ? [404] : [404, 200], path).toContain(response.status());
   const body = await response.text();
@@ -23,17 +49,68 @@ async function expectHidden(request: APIRequestContext, path: string, admin: boo
   } else {
     expect(body, path).toMatch(/NEXT_HTTP_ERROR_FALLBACK;404|This page does not exist/);
   }
-  for (const value of [
-    projectName,
-    taskTitle,
-    clientName,
-    feedbackMessage,
-    teamName,
-    E2E_USERS.matrixOwner.name,
-    E2E_USERS.matrixOwner.email,
-  ]) {
+  for (const value of hiddenValues) {
     expect(body, path).not.toContain(value);
   }
+}
+
+async function createProjectFixture(
+  request: APIRequestContext,
+  workspaceId: string,
+  names: { projectName: string; clientName: string; taskTitle: string },
+) {
+  const headers = { origin: BASE_URL };
+  const workspacePath = `/api/v1/workspaces/${workspaceId}`;
+  const project = await request.post(`${workspacePath}/projects`, {
+    headers,
+    data: { name: names.projectName, creationKey: randomUUID() },
+  });
+  expect(project.status()).toBe(201);
+  const projectId = (await project.json()).data.id as string;
+  const projectPath = `${workspacePath}/projects/${projectId}`;
+  const client = await request.post(`${workspacePath}/clients`, {
+    headers,
+    data: { name: names.clientName },
+  });
+  expect(client.status()).toBe(201);
+  const clientId = (await client.json()).data.id as string;
+  const assignment = await request.patch(projectPath, { headers, data: { revision: 0, clientId } });
+  expect(assignment.status()).toBe(200);
+  await seedInvoiceProject(projectId, "2026-01-02", "matrixOwner");
+  const task = await request.post(`${projectPath}/tasks`, {
+    headers,
+    data: { title: names.taskTitle, type: "FEATURE", creationKey: randomUUID() },
+  });
+  expect(task.status()).toBe(201);
+  const taskId = (await task.json()).data.id as string;
+  const entry = await request.post(`${projectPath}/time-entries`, {
+    headers,
+    data: {
+      creationKey: randomUUID(),
+      startsAt: "2026-01-02T09:00:00Z",
+      endsAt: "2026-01-02T10:00:00Z",
+      billable: true,
+    },
+  });
+  expect(entry.status()).toBe(201);
+  const entryId = (await entry.json()).data.id as string;
+  const invoice = await request.post(`${projectPath}/invoices`, {
+    headers,
+    data: { clientId, entryIds: [entryId] },
+  });
+  expect(invoice.status()).toBe(201);
+  const invoiceId = (await invoice.json()).data.id as string;
+  return { workspaceId, projectId, taskId, entryId, invoiceId };
+}
+
+function workspacePagePath(
+  route: string,
+  fixture: Awaited<ReturnType<typeof createProjectFixture>>,
+) {
+  return `/${route.replace(/^\(app\)\//, "")}`.replace(
+    /\[([^\]]+)\]/g,
+    (_, field: keyof typeof fixture) => fixture[field],
+  );
 }
 
 async function expectVisible(request: APIRequestContext, path: string) {
@@ -60,49 +137,17 @@ test("app and admin pages enforce the session boundary", async ({ browser, page 
     });
     expect(team.status()).toBe(201);
     const teamId = (await team.json()).data.id as string;
-    const workspacePath = `/api/v1/workspaces/${workspaceId}`;
-    const project = await page.request.post(`${workspacePath}/projects`, {
-      headers,
-      data: { name: projectName, creationKey: randomUUID() },
+    const personalFixture = await createProjectFixture(page.request, workspaceId, {
+      projectName,
+      clientName,
+      taskTitle,
     });
-    expect(project.status()).toBe(201);
-    const projectId = (await project.json()).data.id as string;
-    const projectPath = `${workspacePath}/projects/${projectId}`;
-    const client = await page.request.post(`${workspacePath}/clients`, {
-      headers,
-      data: { name: clientName },
+    const { projectId, taskId, entryId, invoiceId } = personalFixture;
+    const teamFixture = await createProjectFixture(page.request, teamId, {
+      projectName: teamProjectName,
+      clientName: teamClientName,
+      taskTitle: teamTaskTitle,
     });
-    expect(client.status()).toBe(201);
-    const clientId = (await client.json()).data.id as string;
-    const assignment = await page.request.patch(projectPath, {
-      headers,
-      data: { revision: 0, clientId },
-    });
-    expect(assignment.status()).toBe(200);
-    await seedInvoiceProject(projectId, "2026-01-02", "matrixOwner");
-    const task = await page.request.post(`${projectPath}/tasks`, {
-      headers,
-      data: { title: taskTitle, type: "FEATURE", creationKey: randomUUID() },
-    });
-    expect(task.status()).toBe(201);
-    const taskId = (await task.json()).data.id as string;
-    const entry = await page.request.post(`${projectPath}/time-entries`, {
-      headers,
-      data: {
-        creationKey: randomUUID(),
-        startsAt: "2026-01-02T09:00:00Z",
-        endsAt: "2026-01-02T10:00:00Z",
-        billable: true,
-      },
-    });
-    expect(entry.status()).toBe(201);
-    const entryId = (await entry.json()).data.id as string;
-    const invoice = await page.request.post(`${projectPath}/invoices`, {
-      headers,
-      data: { clientId, entryIds: [entryId] },
-    });
-    expect(invoice.status()).toBe(201);
-    const invoiceId = (await invoice.json()).data.id as string;
     const feedback = await page.request.post("/api/v1/feedback", {
       headers,
       data: { category: "BUG", message: feedbackMessage },
@@ -161,6 +206,120 @@ test("app and admin pages enforce the session boundary", async ({ browser, page 
     await setE2ePlatformRole("USER", E2E_USERS.matrixOwner.email);
     expect(await countSessions(E2E_USERS.matrixOwner.email)).toBeGreaterThan(0);
     for (const { path } of adminPaths) await expectHidden(page.request, path, true);
+
+    const workspaceRoutes = Object.entries(pageAuthorizationMatrix).filter(([route]) =>
+      route.includes("[workspaceId]"),
+    );
+    await test.step("Team owner access and wrong workspace types", async () => {
+      for (const [route, rule] of workspaceRoutes) {
+        const teamPath = workspacePagePath(route, teamFixture);
+        if (rule === "personalOwner") {
+          await expectHidden(page.request, teamPath, false, [teamClientName]);
+        } else {
+          await expectVisible(page.request, teamPath);
+        }
+        if (rule === "teamMember" || rule === "teamOwner") {
+          await expectHidden(page.request, workspacePagePath(route, personalFixture), false, [
+            teamName,
+            teamClientName,
+          ]);
+        }
+      }
+    });
+
+    await test.step("Unrelated platform roles cannot read workspace pages", async () => {
+      for (const platformRole of ["ADMIN", "USER"] as const) {
+        await setE2ePlatformRole(platformRole, E2E_USERS.matrixOutsider.email);
+        for (const [route] of workspaceRoutes) {
+          await expectHidden(outsider.request, workspacePagePath(route, personalFixture), false);
+          await expectHidden(outsider.request, workspacePagePath(route, teamFixture), false);
+        }
+      }
+    });
+
+    await test.step("Nested resource IDs remain bound to the workspace and project", async () => {
+      for (const [route] of workspaceRoutes) {
+        for (const field of ["projectId", "taskId", "entryId", "invoiceId"] as const) {
+          if (!route.includes(`[${field}]`)) continue;
+          const personalPathFixture =
+            field === "projectId"
+              ? { ...teamFixture, workspaceId: personalFixture.workspaceId }
+              : { ...personalFixture, [field]: teamFixture[field] };
+          const teamPathFixture =
+            field === "projectId"
+              ? { ...personalFixture, workspaceId: teamFixture.workspaceId }
+              : { ...teamFixture, [field]: personalFixture[field] };
+          await expectHidden(page.request, workspacePagePath(route, personalPathFixture), false, [
+            teamProjectName,
+            teamTaskTitle,
+            teamClientName,
+          ]);
+          await expectHidden(page.request, workspacePagePath(route, teamPathFixture), false, [
+            projectName,
+            taskTitle,
+            clientName,
+          ]);
+        }
+      }
+    });
+
+    await test.step("Team membership grants shared page access until removal", async () => {
+      const emailVerification = "/api/v1/account/email-verification";
+      expect(
+        (
+          await outsider.request.post(emailVerification, { headers, data: { action: "request" } })
+        ).status(),
+      ).toBe(200);
+      const code = await capturedMail("invitation", E2E_USERS.matrixOutsider.email);
+      expect(
+        (
+          await outsider.request.post(emailVerification, {
+            headers,
+            data: { action: "confirm", code },
+          })
+        ).status(),
+      ).toBe(200);
+      const invitation = await page.request.post(`/api/v1/workspaces/${teamId}/invitations`, {
+        headers,
+        data: { email: E2E_USERS.matrixOutsider.email },
+      });
+      expect(invitation.status()).toBe(201);
+      const invitationId = (await invitation.json()).data.id as string;
+      const accepted = await outsider.request.post("/api/v1/team-invitations", {
+        headers,
+        data: { invitationId },
+      });
+      expect(accepted.status()).toBe(200);
+      for (const [route, rule] of workspaceRoutes) {
+        const path = workspacePagePath(route, teamFixture);
+        if (rule === "member" || rule === "teamMember") {
+          await expectVisible(outsider.request, path);
+        } else {
+          await expectHidden(outsider.request, path, false, [teamClientName]);
+        }
+      }
+      await setMatrixTeamMemberRole(teamId, "ADMIN");
+      await expectVisible(outsider.request, `/app/workspaces/${teamId}/settings`);
+      await setMatrixTeamMemberRole(teamId, "MEMBER");
+      const membersPath = `/api/v1/workspaces/${teamId}/members`;
+      const roster = await page.request.get(membersPath);
+      expect(roster.status()).toBe(200);
+      const member = (await roster.json()).data.find(
+        (item: { name: string }) => item.name === E2E_USERS.matrixOutsider.name,
+      );
+      expect(member).toMatchObject({ role: "MEMBER" });
+      const removed = await page.request.delete(membersPath, {
+        headers,
+        data: { userId: member.userId, membershipVersion: member.membershipVersion },
+      });
+      expect(removed.status()).toBe(200);
+      for (const [route] of workspaceRoutes) {
+        await expectHidden(outsider.request, workspacePagePath(route, teamFixture), false);
+      }
+      for (const { path, rule } of paths) {
+        if (rule === "account") await expectVisible(outsider.request, path);
+      }
+    });
   } finally {
     await outsider.close();
     await anonymous.close();

@@ -24,7 +24,7 @@
 
 ## Access-rule verification (Implemented)
 
-The [authorization matrix](security.md#authorization-matrix-implemented-v10-preparation-slice-2) checks the API and page inventory. Integration tests check the session and Origin boundaries with synthetic records. Browser tests check access to the app and admin pages. Refer to the domain tests and [coverage limits](security.md#authorization-coverage-limits-planned) for workspace and machine credentials.
+The [authorization matrix](security.md#authorization-matrix-implemented-v10-preparation-slice-2) checks the API and page inventory. Integration tests check session, Origin and machine credential boundaries with synthetic records. They compare responses for foreign and absent resource IDs. Browser tests check access to the app and admin pages with current and removed memberships. Refer to the domain tests and [coverage limits](security.md#authorization-coverage-limits-planned) for additional business conditions.
 
 ## State-changing routes (Implemented inventory)
 

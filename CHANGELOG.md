@@ -27,6 +27,7 @@ All notable changes to this project are in this file. The format is based on [Ke
 ### Added
 
 - An authorization matrix for the published API operations and app pages, with integration tests for the common authentication and Origin checks and browser tests for page access. The integration tests also check successful calls to 39 additional operations with the applicable signed-in accounts.
+- Authorization tests for machine credential types and revocation, signed report retries, foreign and absent resource IDs, and Team and platform roles on app pages.
 
 - API route and schema coverage tests, an OpenAPI compatibility check in CI, deprecation header support, and a release and maintenance procedure.
 

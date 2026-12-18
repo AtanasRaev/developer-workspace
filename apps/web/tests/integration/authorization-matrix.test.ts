@@ -1,6 +1,6 @@
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { ERROR_MESSAGES, ERROR_STATUS, type ErrorCode } from "@devws/contracts";
+import { createHmac, randomUUID } from "node:crypto";
+import type { ErrorCode } from "@devws/contracts";
+import { EXPECTED_FEEDBACK_UPDATED_AT_HEADER } from "@devws/contracts/feedback-values";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { GET as exportPersonalData } from "@/app/api/v1/account/export.zip/route";
 import { PATCH as setOnboardingPreference } from "@/app/api/v1/account/onboarding/route";
@@ -22,10 +22,7 @@ import { GET as listCompletedSessions } from "@/app/api/v1/workspaces/[id]/proje
 import { GET as getRepositoryConnection } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/github-repository/route";
 import { GET as getInvoice } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/invoices/[invoiceId]/route";
 import { GET as listInvoiceEntries } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/invoices/eligible-entries/route";
-import {
-  GET as listInvoices,
-  POST as createInvoice,
-} from "@/app/api/v1/workspaces/[id]/projects/[projectId]/invoices/route";
+import { GET as listInvoices } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/invoices/route";
 import { GET as listProjectRates } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/rates/route";
 import { GET as listRepositoryLinks } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/repository-links/route";
 import { GET as getProject } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/route";
@@ -34,10 +31,7 @@ import { GET as getTask } from "@/app/api/v1/workspaces/[id]/projects/[projectId
 import { GET as listTasks } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/tasks/route";
 import { GET as listTerminalTokens } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/terminal-tokens/route";
 import { GET as getTimeEntry } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/time-entries/[entryId]/route";
-import {
-  GET as listTimeEntries,
-  POST as createTimeEntry,
-} from "@/app/api/v1/workspaces/[id]/projects/[projectId]/time-entries/route";
+import { GET as listTimeEntries } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/time-entries/route";
 import { GET as listProjects } from "@/app/api/v1/workspaces/[id]/projects/route";
 import { GET as getTimeSummary } from "@/app/api/v1/workspaces/[id]/time-summary/route";
 import { GET as getProjectTimer } from "@/app/api/v1/workspaces/[id]/timer/route";
@@ -49,21 +43,37 @@ import { GET as getWorkspace } from "@/app/api/v1/workspaces/[id]/route";
 import { GET as listTeamMembers } from "@/app/api/v1/workspaces/[id]/members/route";
 import { getDb } from "@/lib/db";
 import { uuidv7 } from "@/lib/uuidv7";
-import { apiRequest, type ApiRequestOptions } from "../setup/api-request";
+import type { ApiRequestOptions } from "../setup/api-request";
+import {
+  apiRequest,
+  createWorkspaceFixture,
+  createPersonalResources,
+  createTeamResources,
+  date,
+  enrollDevice,
+  expectDenied,
+  expectEquivalentDenials,
+  fixtureId,
+  operationRequest,
+  request,
+  submitBaseline,
+  writeHeaders,
+  type WorkspaceFixture,
+  type PersonalResources,
+  type TeamResources,
+} from "../setup/authorization-fixtures";
 import {
   apiAuthorizationMatrix,
   publishedOperations,
   sessionAccess,
   type SessionPrincipal,
 } from "../setup/authorization-matrix";
-import { BASE_URL } from "../setup/auth-request";
 import { resetTestDatabase } from "../setup/reset-db";
 import { createSignedInUser, createTeamWorkspace, type TestUser } from "../setup/users";
 
 const db = getDb();
 const operations = publishedOperations();
-const root = fileURLToPath(new URL("../../src/app/api/v1/", import.meta.url));
-const fixtureId = "00000000-0000-4000-8000-000000000001";
+const reportSecret = "a".repeat(64);
 let user: TestUser;
 let admin: TestUser;
 let demoted: TestUser;
@@ -74,86 +84,6 @@ let personalFixture: WorkspaceFixture;
 let teamFixture: WorkspaceFixture;
 let feedbackId: string;
 let personalWorkspaceIds: Map<string, string>;
-
-interface WorkspaceFixture {
-  id: string;
-  projectId: string;
-  projectName: string;
-  taskId: string;
-  clientId: string;
-  entryId: string;
-  invoiceId: string;
-}
-
-const writeHeaders = { origin: BASE_URL, "content-type": "application/json" };
-const date = "2026-01-02";
-
-async function createWorkspaceFixture(id: string, owner: TestUser, projectName: string) {
-  const client = await db.client.create({
-    data: { workspaceId: id, name: `${projectName} client` },
-  });
-  const project = await db.project.create({
-    data: {
-      workspaceId: id,
-      name: projectName,
-      creationKey: uuidv7(),
-      clientId: client.id,
-      revision: 1,
-    },
-  });
-  await db.projectRate.create({
-    data: {
-      workspaceId: id,
-      projectId: project.id,
-      revision: 1,
-      amount: "60",
-      currency: "EUR",
-      effectiveAt: new Date("2026-01-01T00:00:00Z"),
-    },
-  });
-  const task = await db.task.create({
-    data: {
-      workspaceId: id,
-      projectId: project.id,
-      creationKey: uuidv7(),
-      title: `${projectName} task`,
-      type: "FEATURE",
-    },
-  });
-  const path = `/workspaces/${id}/projects/${project.id}`;
-  const options = {
-    cookie: owner.cookie,
-    params: { id, projectId: project.id },
-    method: "POST",
-    headers: writeHeaders,
-  };
-  const entry = await apiRequest(createTimeEntry, `${path}/time-entries`, {
-    ...options,
-    body: JSON.stringify({
-      creationKey: uuidv7(),
-      startsAt: `${date}T09:00:00Z`,
-      endsAt: `${date}T10:00:00Z`,
-      billable: true,
-    }),
-  });
-  expect(entry.status).toBe(201);
-  const entryId = (await entry.json()).data.id as string;
-  const invoice = await apiRequest(createInvoice, `${path}/invoices`, {
-    ...options,
-    body: JSON.stringify({ clientId: client.id, entryIds: [entryId] }),
-  });
-  expect(invoice.status).toBe(201);
-  const invoiceId = (await invoice.json()).data.id as string;
-  return {
-    id,
-    projectId: project.id,
-    projectName,
-    taskId: task.id,
-    clientId: client.id,
-    entryId,
-    invoiceId,
-  };
-}
 
 beforeAll(async () => {
   await resetTestDatabase(db);
@@ -212,7 +142,7 @@ beforeAll(async () => {
   feedbackId = feedback.id;
   vi.stubEnv("REPORT_INTAKE_WORKSPACE_ID", workspace.id);
   vi.stubEnv("REPORT_INTAKE_PROJECT_ID", personalFixture.projectId);
-  vi.stubEnv("REPORT_INTAKE_SECRET", "a".repeat(64));
+  vi.stubEnv("REPORT_INTAKE_SECRET", reportSecret);
   vi.stubEnv("REPORT_STATUS_SYNC_OWNER_ID", personalOwner.userId);
 });
 
@@ -221,40 +151,18 @@ afterAll(async () => {
   await db.$disconnect();
 });
 
-// Call the repository's route handler in-process. The request has no real network destination.
-// Use a fixed ID when a case does not need a saved record.
-async function request(
-  operation: (typeof operations)[number],
-  options: Pick<ApiRequestOptions, "cookie" | "headers" | "params"> = {},
-) {
-  const relativePath = operation.path.slice("/api/v1".length);
-  const directory = relativePath.slice(1).replace(/\{([^}]+)\}/g, "[$1]");
-  const route: Record<string, Parameters<typeof apiRequest>[0]> = await import(
-    join(root, directory, "route.ts")
-  );
-  const params: Record<string, string> = {};
-  const path = relativePath.replace(/\{([^}]+)\}/g, (_, name: string) => {
-    const id = options.params?.[name] ?? fixtureId;
-    params[name] = id;
-    return id;
-  });
-  return apiRequest(route[operation.method]!, path, {
-    ...options,
-    method: operation.method,
-    params,
-  });
-}
-
-async function expectDenied(response: Response, code: ErrorCode) {
-  expect(response.status).toBe(ERROR_STATUS[code]);
-  expect(await response.json()).toEqual({
-    error: {
-      code,
-      message: ERROR_MESSAGES[code],
-      requestId: response.headers.get("x-request-id"),
+function signedReportOptions(body: string, purpose: string) {
+  const digest = createHmac("sha256", Buffer.from(reportSecret, "hex"))
+    .update(`${purpose}\n${personalId}\n${personalFixture.projectId}\n`)
+    .update(body)
+    .digest("hex");
+  return {
+    body,
+    headers: {
+      "content-type": "application/json",
+      "x-report-signature-256": `sha256=${digest}`,
     },
-  });
-  expect(response.headers.get("cache-control")).toBe("no-store");
+  };
 }
 
 describe("published API authentication boundary", () => {
@@ -773,4 +681,837 @@ it("current platform admin reads the synthetic account and feedback", async () =
   expect(
     await permittedData(principal, "listAdminFeedback", listAdminFeedback, "/admin/feedback"),
   ).toEqual(expect.arrayContaining([expect.objectContaining({ id: feedbackId })]));
+});
+
+describe("machine credential access", () => {
+  it("checks the purpose, control permission and revocation of project tokens", async () => {
+    const tokenOwner = await createSignedInUser(db, "matrix-token-owner@example.com");
+    const workspace = await db.workspace.findFirstOrThrow({
+      where: { ownerId: tokenOwner.userId, type: "PERSONAL" },
+    });
+    const { id, projectId, taskId } = await createWorkspaceFixture(
+      workspace.id,
+      tokenOwner,
+      "Matrix token project",
+    );
+    const params = { id, projectId, taskId };
+    const owner = { cookie: tokenOwner.cookie, params, headers: writeHeaders };
+    async function issue(body: object) {
+      const response = await operationRequest("issueProjectTerminalToken", {
+        ...owner,
+        body: JSON.stringify(body),
+      });
+      expect(response.status).toBe(201);
+      return (await response.json()).data as { id: string; token: string };
+    }
+    const timer = await issue({ control: false });
+    const control = await issue({ control: true });
+    const task = await issue({ purpose: "TASK_READ" });
+    const tokenOptions = (token: string) => ({
+      params,
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    });
+    const readTimer = (token: string) =>
+      operationRequest("getProjectTimer", {
+        ...tokenOptions(token),
+        query: `?projectId=${projectId}`,
+      });
+    const changeTimer = (token: string, body: object, origin?: string) => {
+      const options = tokenOptions(token);
+      return operationRequest("updateProjectTimer", {
+        ...options,
+        headers: { ...options.headers, ...(origin ? { origin } : {}) },
+        query: `?projectId=${projectId}`,
+        body: JSON.stringify(body),
+      });
+    };
+    const idle = await readTimer(timer.token);
+    expect(idle.status).toBe(200);
+    const idleData = (await idle.json()).data;
+    expect(idleData).toMatchObject({ state: "idle", control: false });
+    const revision = idleData.revision as number;
+    const start = {
+      action: "start",
+      revision,
+      requestKey: randomUUID(),
+      projectId,
+      gitContext: { state: "detached" },
+    };
+    const pause = { action: "pause", revision: revision + 1, requestKey: randomUUID() };
+    const stop = {
+      action: "stop",
+      revision: revision + 2,
+      requestKey: randomUUID(),
+      billable: false,
+    };
+
+    await expectDenied(await readTimer(task.token), "UNAUTHENTICATED");
+    await expectDenied(await changeTimer(task.token, start), "UNAUTHENTICATED");
+    expect((await changeTimer(timer.token, start, "https://example.net")).status).toBe(200);
+    await expectDenied(await changeTimer(timer.token, pause), "FORBIDDEN");
+    expect((await changeTimer(control.token, pause)).status).toBe(200);
+    await expectDenied(await changeTimer(control.token, { ...stop, billable: true }), "FORBIDDEN");
+    expect((await changeTimer(control.token, stop)).status).toBe(200);
+
+    for (const operationId of ["listTasks", "getTask"]) {
+      const response = await operationRequest(operationId, tokenOptions(task.token));
+      expect(response.status).toBe(200);
+      const { data } = await response.json();
+      expect(operationId === "getTask" ? [data] : data).toEqual([
+        expect.objectContaining({ id: taskId }),
+      ]);
+      for (const credential of [timer, control]) {
+        await expectDenied(
+          await operationRequest(operationId, tokenOptions(credential.token)),
+          "UNAUTHENTICATED",
+        );
+      }
+    }
+
+    for (const credential of [timer, control, task]) {
+      const response = await operationRequest("revokeProjectTerminalToken", {
+        ...owner,
+        params: { ...params, tokenId: credential.id },
+        body: "{}",
+      });
+      expect(response.status).toBe(200);
+    }
+    for (const credential of [timer, control]) {
+      await expectDenied(await readTimer(credential.token), "UNAUTHENTICATED");
+      await expectDenied(await changeTimer(credential.token, start), "UNAUTHENTICATED");
+    }
+    for (const operationId of ["listTasks", "getTask"]) {
+      await expectDenied(
+        await operationRequest(operationId, tokenOptions(task.token)),
+        "UNAUTHENTICATED",
+      );
+    }
+  });
+
+  it("binds each Herdr device to its own workspace and rejects a revoked device", async () => {
+    const firstOwner = await createSignedInUser(db, "matrix-device-first@example.com");
+    const secondOwner = await createSignedInUser(db, "matrix-device-second@example.com");
+    const firstWorkspace = await db.workspace.findFirstOrThrow({
+      where: { ownerId: firstOwner.userId, type: "PERSONAL" },
+    });
+    const secondWorkspace = await db.workspace.findFirstOrThrow({
+      where: { ownerId: secondOwner.userId, type: "PERSONAL" },
+    });
+    const first = await enrollDevice(firstWorkspace.id, firstOwner);
+    const second = await enrollDevice(secondWorkspace.id, secondOwner);
+    expect((await submitBaseline(first.credential)).status).toBe(204);
+    expect((await submitBaseline(second.credential)).status).toBe(204);
+    const revoked = await operationRequest("revokeHerdrDevice", {
+      cookie: firstOwner.cookie,
+      params: { id: firstWorkspace.id, deviceId: first.id },
+      headers: writeHeaders,
+      body: "{}",
+    });
+    expect(revoked.status).toBe(200);
+    await expectDenied(await submitBaseline(first.credential), "UNAUTHENTICATED");
+    expect(
+      await db.herdrSubmission.findMany({
+        where: { deviceId: { in: [first.id, second.id] } },
+        select: { deviceId: true, workspaceId: true },
+      }),
+    ).toEqual(
+      expect.arrayContaining([
+        { deviceId: first.id, workspaceId: firstWorkspace.id },
+        { deviceId: second.id, workspaceId: secondWorkspace.id },
+      ]),
+    );
+    expect(
+      await db.herdrSubmission.count({ where: { deviceId: { in: [first.id, second.id] } } }),
+    ).toBe(2);
+  });
+
+  it("checks signed report intake and status, including a valid retry", async () => {
+    const externalId = "matrix:report";
+    const body = JSON.stringify({
+      externalId,
+      title: "Matrix report",
+      description: "Synthetic report",
+    });
+    const statusBody = JSON.stringify({ externalId, sentAt: Math.floor(Date.now() / 1000) });
+    const intake = signedReportOptions(body, "report.v1");
+    const invalid = {
+      ...intake,
+      headers: { ...intake.headers, "x-report-signature-256": `sha256=${"0".repeat(64)}` },
+    };
+    await expectDenied(await operationRequest("receiveReport", invalid), "UNAUTHENTICATED");
+    const accepted = await operationRequest("receiveReport", intake);
+    expect(accepted.status).toBe(202);
+    expect(await accepted.json()).toEqual({ data: { outcome: "accepted" } });
+    const duplicate = await operationRequest("receiveReport", intake);
+    expect(duplicate.status).toBe(200);
+    expect(await duplicate.json()).toEqual({ data: { outcome: "duplicate" } });
+    const saved = await db.externalReport.findMany({ where: { externalId } });
+    expect(saved).toEqual([
+      expect.objectContaining({
+        workspaceId: personalId,
+        projectId: personalFixture.projectId,
+        externalId,
+      }),
+    ]);
+    expect(await db.outboxEvent.count({ where: { reportId: saved[0]!.id } })).toBe(1);
+
+    const status = signedReportOptions(
+      statusBody,
+      `report.status.v1\n${people.personalOwner.userId}`,
+    );
+    await expectDenied(
+      await operationRequest("syncReportStatus", {
+        ...status,
+        headers: { ...status.headers, "x-report-signature-256": `sha256=${"0".repeat(64)}` },
+      }),
+      "UNAUTHENTICATED",
+    );
+    await expectDenied(
+      await operationRequest("syncReportStatus", signedReportOptions(statusBody, "report.v1")),
+      "UNAUTHENTICATED",
+    );
+    for (const delivery of [status, status]) {
+      const response = await operationRequest("syncReportStatus", delivery);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        data: { outcome: "waiting", processingStatus: "Pending" },
+      });
+    }
+  });
+});
+
+describe("resource ID boundaries", () => {
+  let personal: PersonalResources;
+  let otherPersonal: PersonalResources;
+  let team: TeamResources;
+  let otherTeam: TeamResources;
+  let owner: TestUser;
+  let otherOwner: TestUser;
+  let teamOwner: TestUser;
+  let teamMember: TestUser;
+  let otherMember: TestUser;
+  let invitee: TestUser;
+  let siblingProject: { id: string; taskId: string };
+
+  beforeAll(async () => {
+    owner = await createSignedInUser(db, "matrix-id-owner@example.com");
+    otherOwner = await createSignedInUser(db, "matrix-id-foreign@example.com");
+    teamOwner = await createSignedInUser(db, "matrix-id-team-owner@example.com");
+    teamMember = await createSignedInUser(db, "matrix-id-team-member@example.com");
+    otherMember = await createSignedInUser(db, "matrix-id-other-member@example.com");
+    invitee = await createSignedInUser(db, "matrix-id-invitee@example.com");
+    const ownWorkspace = await db.workspace.findFirstOrThrow({
+      where: { ownerId: owner.userId, type: "PERSONAL" },
+    });
+    const foreignWorkspace = await db.workspace.findFirstOrThrow({
+      where: { ownerId: otherOwner.userId, type: "PERSONAL" },
+    });
+    const own = await createWorkspaceFixture(ownWorkspace.id, owner, "Matrix ID project");
+    const foreign = await createWorkspaceFixture(
+      foreignWorkspace.id,
+      otherOwner,
+      "Matrix foreign project",
+    );
+    const ownTeamId = await createTeamWorkspace(db, teamOwner.userId, [
+      { userId: teamMember.userId, role: "MEMBER" },
+    ]);
+    const foreignTeamId = await createTeamWorkspace(db, otherOwner.userId, [
+      { userId: otherMember.userId, role: "MEMBER" },
+    ]);
+    const ownTeam = await createWorkspaceFixture(ownTeamId, teamOwner, "Matrix ID Team project");
+    const foreignTeam = await createWorkspaceFixture(
+      foreignTeamId,
+      otherOwner,
+      "Matrix other Team project",
+    );
+    personal = await createPersonalResources(own, owner);
+    otherPersonal = await createPersonalResources(foreign, otherOwner);
+    const sibling = await db.project.create({
+      data: { workspaceId: personal.id, name: "Matrix second project", creationKey: uuidv7() },
+    });
+    const siblingTask = await db.task.create({
+      data: {
+        workspaceId: personal.id,
+        projectId: sibling.id,
+        creationKey: uuidv7(),
+        title: "Matrix second task",
+        type: "FEATURE",
+      },
+    });
+    siblingProject = { id: sibling.id, taskId: siblingTask.id };
+    team = await createTeamResources(ownTeam, teamOwner, teamMember, invitee);
+    otherTeam = await createTeamResources(foreignTeam, otherOwner, otherMember, owner);
+  });
+
+  async function compareBodies(
+    operationId: string,
+    params: Record<string, string>,
+    owner: TestUser,
+    foreignBody: object,
+    missingBody: object,
+    code: ErrorCode,
+  ) {
+    const options = {
+      cookie: owner.cookie,
+      params,
+      headers: { ...writeHeaders, "x-request-id": randomUUID() },
+    };
+    await expectEquivalentDenials(
+      await operationRequest(operationId, { ...options, body: JSON.stringify(foreignBody) }),
+      await operationRequest(operationId, { ...options, body: JSON.stringify(missingBody) }),
+      code,
+    );
+  }
+
+  it("checks client and entry IDs in project and invoice writes", async () => {
+    const caller = owner;
+    const params = { id: personal.id, projectId: personal.projectId };
+    const project = { revision: 1 };
+    await compareBodies(
+      "updateProject",
+      params,
+      caller,
+      { ...project, clientId: otherPersonal.clientId },
+      { ...project, clientId: fixtureId },
+      "NOT_FOUND",
+    );
+    const assigned = await operationRequest("updateProject", {
+      cookie: caller.cookie,
+      params,
+      headers: writeHeaders,
+      body: JSON.stringify({ ...project, clientId: personal.clientId }),
+    });
+    expect(assigned.status).toBe(200);
+    expect((await assigned.json()).data.id).toBe(personal.projectId);
+    expect(await db.project.findUniqueOrThrow({ where: { id: personal.projectId } })).toMatchObject(
+      { clientId: personal.clientId },
+    );
+
+    const invoice = { clientId: personal.clientId, entryIds: [personal.eligibleEntryId] };
+    await compareBodies(
+      "createInvoice",
+      params,
+      caller,
+      { ...invoice, clientId: otherPersonal.clientId },
+      { ...invoice, clientId: fixtureId },
+      "CONFLICT",
+    );
+    await compareBodies(
+      "createInvoice",
+      params,
+      caller,
+      { ...invoice, entryIds: [otherPersonal.eligibleEntryId] },
+      { ...invoice, entryIds: [fixtureId] },
+      "CONFLICT",
+    );
+    const created = await operationRequest("createInvoice", {
+      cookie: caller.cookie,
+      params,
+      headers: writeHeaders,
+      body: JSON.stringify(invoice),
+    });
+    expect(created.status).toBe(201);
+    expect((await created.json()).data).toMatchObject({
+      projectId: personal.projectId,
+      clientId: personal.clientId,
+    });
+  });
+
+  it("checks member and invitation IDs against the selected Team", async () => {
+    const caller = teamOwner;
+    const params = { id: team.id, projectId: team.projectId, taskId: team.taskId };
+    for (const operationId of [
+      "removeTeamMember",
+      "transferTeamOwnership",
+      "setTeamTaskAssignee",
+    ]) {
+      const version =
+        operationId === "setTeamTaskAssignee"
+          ? {}
+          : { membershipVersion: otherTeam.membershipVersion };
+      await compareBodies(
+        operationId,
+        params,
+        caller,
+        { ...version, userId: otherTeam.memberId },
+        { ...version, userId: fixtureId },
+        "CONFLICT",
+      );
+    }
+    const assigned = await operationRequest("setTeamTaskAssignee", {
+      cookie: caller.cookie,
+      params,
+      headers: writeHeaders,
+      body: JSON.stringify({ userId: team.memberId }),
+    });
+    expect(assigned.status).toBe(200);
+    expect((await assigned.json()).data).toMatchObject({ assignee: { userId: team.memberId } });
+    await compareBodies(
+      "revokeTeamInvitation",
+      params,
+      caller,
+      { invitationId: otherTeam.invitationId },
+      { invitationId: fixtureId },
+      "NOT_FOUND",
+    );
+    await compareBodies(
+      "acceptTeamInvitation",
+      {},
+      invitee,
+      { invitationId: otherTeam.invitationId },
+      { invitationId: fixtureId },
+      "NOT_FOUND",
+    );
+    const accepted = await operationRequest("acceptTeamInvitation", {
+      cookie: invitee.cookie,
+      headers: writeHeaders,
+      body: JSON.stringify({ invitationId: team.invitationId }),
+    });
+    expect(accepted.status).toBe(200);
+    expect((await accepted.json()).data).toMatchObject({ id: team.invitationId });
+    expect(
+      await db.workspaceMember.findUnique({
+        where: {
+          workspaceId_userId: { workspaceId: team.id, userId: invitee.userId },
+        },
+      }),
+    ).toMatchObject({ role: "MEMBER" });
+  });
+
+  it("permits workspace Admin export without platform administration", async () => {
+    const workspaceId = team.id;
+    const userId = otherMember.userId;
+    await db.workspaceMember.create({ data: { workspaceId, userId, role: "ADMIN" } });
+    try {
+      const options = { cookie: otherMember.cookie, params: { id: workspaceId } };
+      const archive = await operationRequest("exportWorkspaceData", options);
+      expect(archive.status).toBe(200);
+      expect(archive.headers.get("content-type")).toContain("application/zip");
+      expect(new Uint8Array(await archive.arrayBuffer()).slice(0, 2)).toEqual(
+        new Uint8Array([0x50, 0x4b]),
+      );
+      await expectDenied(await operationRequest("listTeamMembers", options), "FORBIDDEN");
+    } finally {
+      await db.workspaceMember.delete({ where: { workspaceId_userId: { workspaceId, userId } } });
+    }
+  });
+
+  it("checks the completed session association ID in the delete body", async () => {
+    const params = {
+      id: personal.id,
+      projectId: personal.projectId,
+      sessionId: personal.sessionId,
+    };
+    await compareBodies(
+      "removeCompletedSessionAssociation",
+      params,
+      owner,
+      { associationId: otherPersonal.sessionAssociationId },
+      { associationId: fixtureId },
+      "NOT_FOUND",
+    );
+    const removed = await operationRequest("removeCompletedSessionAssociation", {
+      cookie: owner.cookie,
+      params,
+      headers: writeHeaders,
+      body: JSON.stringify({ associationId: personal.sessionAssociationId }),
+    });
+    expect(removed.status).toBe(200);
+    expect((await removed.json()).data.id).toBe(personal.sessionAssociationId);
+  });
+
+  it("checks the project binding of timer reads and transitions", async () => {
+    const caller = owner;
+    const params = { id: personal.id, projectId: personal.projectId };
+    const options = { cookie: caller.cookie, params, headers: writeHeaders };
+    const timer = await operationRequest("getProjectTimer", options);
+    expect(timer.status).toBe(200);
+    const { revision, state } = (await timer.json()).data;
+    expect(state).toBe("idle");
+    const start = { action: "start", revision, requestKey: uuidv7() };
+    await compareBodies(
+      "updateProjectTimer",
+      params,
+      caller,
+      { ...start, projectId: otherPersonal.projectId },
+      { ...start, projectId: fixtureId },
+      "NOT_FOUND",
+    );
+
+    const issued = await operationRequest("issueProjectTerminalToken", {
+      ...options,
+      body: JSON.stringify({ control: true }),
+    });
+    expect(issued.status).toBe(201);
+    const { token } = (await issued.json()).data as { token: string };
+    const credentialOptions = {
+      params,
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${token}`,
+        "x-request-id": randomUUID(),
+      },
+    };
+    const terminalStart = { ...start, gitContext: { state: "detached" } };
+    await expectEquivalentDenials(
+      await operationRequest("updateProjectTimer", {
+        ...credentialOptions,
+        body: JSON.stringify({ ...terminalStart, projectId: otherPersonal.projectId }),
+      }),
+      await operationRequest("updateProjectTimer", {
+        ...credentialOptions,
+        body: JSON.stringify({ ...terminalStart, projectId: fixtureId }),
+      }),
+      "NOT_FOUND",
+    );
+    const running = await operationRequest("updateProjectTimer", {
+      ...options,
+      body: JSON.stringify({ ...start, projectId: personal.projectId }),
+    });
+    expect(running.status).toBe(200);
+    expect((await running.json()).data).toMatchObject({
+      state: "running",
+      projectId: personal.projectId,
+      revision: revision + 1,
+    });
+    const pause = { action: "pause", revision: revision + 1, requestKey: uuidv7() };
+    for (const operationId of ["getProjectTimer", "updateProjectTimer"]) {
+      const body = operationId === "getProjectTimer" ? undefined : JSON.stringify(pause);
+      await expectEquivalentDenials(
+        await operationRequest(operationId, {
+          ...credentialOptions,
+          body,
+          query: `?projectId=${otherPersonal.projectId}`,
+        }),
+        await operationRequest(operationId, {
+          ...credentialOptions,
+          body,
+          query: `?projectId=${fixtureId}`,
+        }),
+        "NOT_FOUND",
+      );
+      await expectEquivalentDenials(
+        await operationRequest(operationId, {
+          ...credentialOptions,
+          body,
+          query: `?projectId=${siblingProject.id}`,
+        }),
+        await operationRequest(operationId, {
+          ...credentialOptions,
+          body,
+          query: `?projectId=${fixtureId}`,
+        }),
+        "NOT_FOUND",
+      );
+      await expectEquivalentDenials(
+        await operationRequest(operationId, {
+          ...credentialOptions,
+          body,
+          query: `?projectId=${personal.projectId}`,
+          params: { ...params, id: otherPersonal.id },
+        }),
+        await operationRequest(operationId, {
+          ...credentialOptions,
+          body,
+          query: `?projectId=${personal.projectId}`,
+          params: { ...params, id: fixtureId },
+        }),
+        "WORKSPACE_NOT_FOUND",
+      );
+    }
+    const ownQuery = `?projectId=${personal.projectId}`;
+    const visible = await operationRequest("getProjectTimer", {
+      ...credentialOptions,
+      query: ownQuery,
+    });
+    expect(visible.status).toBe(200);
+    expect((await visible.json()).data).toMatchObject({ state: "running", projectMatches: true });
+    const paused = await operationRequest("updateProjectTimer", {
+      ...credentialOptions,
+      query: ownQuery,
+      body: JSON.stringify(pause),
+    });
+    expect(paused.status).toBe(200);
+    expect((await paused.json()).data).toMatchObject({ state: "paused", projectMatches: true });
+    const stopped = await operationRequest("updateProjectTimer", {
+      ...credentialOptions,
+      query: ownQuery,
+      body: JSON.stringify({
+        action: "stop",
+        revision: revision + 2,
+        requestKey: uuidv7(),
+        billable: false,
+      }),
+    });
+    expect(stopped.status).toBe(200);
+  });
+
+  it("checks task-read token bindings to workspace, project and saved task IDs", async () => {
+    const { id, projectId, taskId } = personal;
+    const params = { id, projectId, taskId };
+    const issued = await operationRequest("issueProjectTerminalToken", {
+      cookie: owner.cookie,
+      params,
+      headers: writeHeaders,
+      body: JSON.stringify({ purpose: "TASK_READ" }),
+    });
+    expect(issued.status).toBe(201);
+    const { token } = (await issued.json()).data as { token: string };
+    const headers = { authorization: `Bearer ${token}`, "x-request-id": randomUUID() };
+    for (const operationId of ["listTasks", "getTask"]) {
+      const visible = await operationRequest(operationId, { params, headers });
+      expect(visible.status).toBe(200);
+      const { data } = await visible.json();
+      expect(operationId === "getTask" ? [data] : data).toEqual([
+        expect.objectContaining({ id: taskId }),
+      ]);
+      const fields =
+        operationId === "getTask"
+          ? (["id", "projectId", "taskId"] as const)
+          : (["id", "projectId"] as const);
+      for (const field of fields) {
+        await expectEquivalentDenials(
+          await operationRequest(operationId, {
+            headers,
+            params: { ...params, [field]: otherPersonal[field] },
+          }),
+          await operationRequest(operationId, {
+            headers,
+            params: { ...params, [field]: fixtureId },
+          }),
+          field === "id" ? "WORKSPACE_NOT_FOUND" : "NOT_FOUND",
+        );
+      }
+      await expectEquivalentDenials(
+        await operationRequest(operationId, {
+          headers,
+          params: { id, projectId: siblingProject.id, taskId: siblingProject.taskId },
+        }),
+        await operationRequest(operationId, {
+          headers,
+          params: { id, projectId: fixtureId, taskId: siblingProject.taskId },
+        }),
+        "NOT_FOUND",
+      );
+    }
+  });
+
+  it("checks Herdr target and agent IDs against saved records", async () => {
+    const params = { id: personal.id };
+    const caller = owner;
+    const { agent, projectId, taskId, sessionId } = personal;
+    for (const field of ["deviceId", "streamId", "agentSessionId"] as const) {
+      const target = { type: "project", projectId };
+      await compareBodies(
+        "createHerdrAssociation",
+        params,
+        caller,
+        { target, agent: { ...agent, [field]: otherPersonal.agent[field] } },
+        { target, agent: { ...agent, [field]: fixtureId } },
+        "CONFLICT",
+      );
+    }
+    const targets = [
+      { type: "project", projectId: otherPersonal.projectId },
+      { type: "task", projectId, taskId: otherPersonal.taskId },
+      { type: "workSession", projectId, workSessionId: otherPersonal.sessionId },
+    ];
+    const missing = [
+      { type: "project", projectId: fixtureId },
+      { type: "task", projectId, taskId: fixtureId },
+      { type: "workSession", projectId, workSessionId: fixtureId },
+    ];
+    for (const [index, target] of targets.entries()) {
+      await compareBodies(
+        "createHerdrAssociation",
+        params,
+        caller,
+        { agent, target },
+        { agent, target: missing[index] },
+        "NOT_FOUND",
+      );
+    }
+    for (const target of [
+      { type: "task", projectId, taskId },
+      { type: "workSession", projectId, workSessionId: sessionId },
+    ]) {
+      const created = await operationRequest("createHerdrAssociation", {
+        cookie: caller.cookie,
+        params,
+        headers: writeHeaders,
+        body: JSON.stringify({ agent, target }),
+      });
+      expect(created.status).toBe(201);
+      expect(
+        await db.herdrAssociation.findUniqueOrThrow({
+          where: { id: (await created.json()).data.id },
+        }),
+      ).toMatchObject({ workspaceId: personal.id, projectId, ...agent });
+    }
+
+    for (const deviceId of [otherPersonal.agent.deviceId, fixtureId]) {
+      const response = await operationRequest("getHerdrMonitoring", {
+        cookie: caller.cookie,
+        params,
+        query: `?deviceId=${deviceId}`,
+      });
+      expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(response.headers.get("content-type")).toContain("application/json");
+      expect(await response.json()).toEqual({
+        data: {
+          checkedAt: expect.any(String),
+          devices: [],
+          associations: [],
+          associationsTruncated: false,
+        },
+      });
+    }
+    const visible = await operationRequest("getHerdrMonitoring", {
+      cookie: caller.cookie,
+      params,
+      query: `?deviceId=${agent.deviceId}`,
+    });
+    expect(visible.status).toBe(200);
+    expect((await visible.json()).data.devices).toEqual([
+      expect.objectContaining({ id: agent.deviceId }),
+    ]);
+  });
+});
+
+it("checks saved and absent admin IDs with the current platform role", async () => {
+  const target = await createSignedInUser(db, "matrix-admin-target@example.com");
+  const savedFeedback = await db.feedback.create({
+    data: { userId: target.userId, category: "BUG", message: "Matrix admin target" },
+  });
+  const feedbackId = savedFeedback.id;
+  const headers = {
+    ...writeHeaders,
+    "x-request-id": randomUUID(),
+    [EXPECTED_FEEDBACK_UPDATED_AT_HEADER]: savedFeedback.updatedAt.toISOString(),
+  };
+  const grantBody = JSON.stringify({ plan: "PRO", reason: "Synthetic grant" });
+  const grantResponse = await operationRequest("createPlanGrant", {
+    cookie: admin.cookie,
+    params: { userId: target.userId },
+    headers,
+    body: grantBody,
+  });
+  expect(grantResponse.status).toBe(200);
+  const grantId = (await grantResponse.json()).data.id as string;
+  const grant = await db.planGrant.findUniqueOrThrow({ where: { id: grantId } });
+  expect(grant.userId).toBe(target.userId);
+  const listed = await operationRequest("listPlanGrants", {
+    cookie: admin.cookie,
+    params: { userId: target.userId },
+    headers,
+  });
+  expect(listed.status).toBe(200);
+  expect((await listed.json()).data).toMatchObject({
+    user: { id: target.userId },
+    grants: [expect.objectContaining({ id: grantId })],
+  });
+  const feedbackBody = JSON.stringify({ adminNote: "Matrix reviewed" });
+  const cases: {
+    operationId: string;
+    params: Record<string, string>;
+    missing: Record<string, string>;
+    body?: string;
+  }[] = [
+    {
+      operationId: "getAdminFeedback",
+      params: { feedbackId },
+      missing: { feedbackId: fixtureId },
+      body: undefined,
+    },
+    {
+      operationId: "updateAdminFeedback",
+      params: { feedbackId },
+      missing: { feedbackId: fixtureId },
+      body: feedbackBody,
+    },
+    {
+      operationId: "listPlanGrants",
+      params: { userId: target.userId },
+      missing: { userId: fixtureId },
+      body: undefined,
+    },
+    {
+      operationId: "createPlanGrant",
+      params: { userId: target.userId },
+      missing: { userId: fixtureId },
+      body: grantBody,
+    },
+    {
+      operationId: "revokePlanGrant",
+      params: { userId: target.userId, grantId },
+      missing: { userId: target.userId, grantId: fixtureId },
+      body: undefined,
+    },
+  ];
+  for (const { operationId, params, missing, body } of cases) {
+    for (const caller of [
+      people.personalOwner,
+      people.teamOwner,
+      people.teamMember,
+      people.removedMember,
+      user,
+      demoted,
+    ]) {
+      const options = { cookie: caller.cookie, headers, body };
+      await expectEquivalentDenials(
+        await operationRequest(operationId, { ...options, params }),
+        await operationRequest(operationId, { ...options, params: missing }),
+        "NOT_FOUND",
+      );
+    }
+    await expectDenied(
+      await operationRequest(operationId, { cookie: admin.cookie, headers, body, params: missing }),
+      "NOT_FOUND",
+    );
+  }
+  const updated = await operationRequest("updateAdminFeedback", {
+    cookie: admin.cookie,
+    params: { feedbackId },
+    headers,
+    body: feedbackBody,
+  });
+  expect(updated.status).toBe(200);
+  expect((await updated.json()).data).toMatchObject({
+    id: feedbackId,
+    adminNote: "Matrix reviewed",
+  });
+  await expectEquivalentDenials(
+    await operationRequest("revokePlanGrant", {
+      cookie: admin.cookie,
+      params: { userId: demoted.userId, grantId },
+      headers,
+    }),
+    await operationRequest("revokePlanGrant", {
+      cookie: admin.cookie,
+      params: { userId: demoted.userId, grantId: fixtureId },
+      headers,
+    }),
+    "NOT_FOUND",
+  );
+  await expectEquivalentDenials(
+    await operationRequest("revokePlanGrant", {
+      cookie: admin.cookie,
+      params: { userId: demoted.userId, grantId },
+      headers,
+    }),
+    await operationRequest("revokePlanGrant", {
+      cookie: admin.cookie,
+      params: { userId: fixtureId, grantId },
+      headers,
+    }),
+    "NOT_FOUND",
+  );
+  const revoked = await operationRequest("revokePlanGrant", {
+    cookie: admin.cookie,
+    params: { userId: target.userId, grantId },
+    headers,
+  });
+  expect(revoked.status).toBe(200);
+  expect((await revoked.json()).data).toMatchObject({ id: grantId, revokedAt: expect.any(String) });
 });
