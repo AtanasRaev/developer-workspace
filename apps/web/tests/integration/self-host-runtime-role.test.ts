@@ -476,6 +476,20 @@ it("creates billing records and updates only the subscription fields with the ru
     stripeCustomerId: "cus_runtime",
     ...subscription,
   });
+  const saved = await db.billingSubscription.create({
+    data: { userId: user.id, ...subscription, givesPro: true },
+  });
+  expect(saved).toMatchObject({ userId: user.id, givesPro: true, deleted: false });
+  await db.billingSubscription.upsert({
+    where: { stripeSubscriptionId: saved.stripeSubscriptionId, userId: user.id },
+    create: { userId: user.id, ...subscription, givesPro: true },
+    update: { subscriptionStatus: "canceled", givesPro: false, deleted: true },
+  });
+  expect(
+    await db.billingSubscription.findUnique({
+      where: { stripeSubscriptionId: saved.stripeSubscriptionId },
+    }),
+  ).toMatchObject({ subscriptionStatus: "canceled", givesPro: false, deleted: true });
   const data = { stripeEventId: "evt_runtime", eventType: "customer.subscription.updated" };
   const event = await db.processedStripeEvent.create({ data });
   expect(event.processedAt).toBeInstanceOf(Date);
@@ -493,11 +507,33 @@ it("gives an existing runtime role the same billing privileges during migration"
     "prisma/migrations/20261218141000_stripe_billing/migration.sql",
     "utf8",
   );
+  const subscriptions = await readFile(
+    "prisma/migrations/20261218193000_stripe_subscriptions/migration.sql",
+    "utf8",
+  );
   try {
     await operator.query(`CREATE SCHEMA ${identifier(schema)}`);
     await operator.query(`SET search_path TO ${identifier(schema)}`);
     await operator.query('CREATE TABLE "User" (id UUID PRIMARY KEY)');
     await operator.query(sql);
+    const userId = "00000000-0000-4000-8000-000000000001";
+    await operator.query('INSERT INTO "User" (id) VALUES ($1)', [userId]);
+    await operator.query(
+      `INSERT INTO "BillingCustomer" ("userId", "stripeCustomerId", "stripeSubscriptionId", "subscriptionStatus", "currentPeriodEnd")
+        VALUES ($1, 'cus_runtime', 'sub_runtime', 'active', '2027-01-01T00:00:00Z')`,
+      [userId],
+    );
+    await operator.query(subscriptions);
+    expect((await operator.query('SELECT * FROM "BillingSubscription"')).rows).toEqual([
+      {
+        stripeSubscriptionId: "sub_runtime",
+        userId,
+        subscriptionStatus: "active",
+        currentPeriodEnd: new Date("2027-01-01T00:00:00Z"),
+        givesPro: true,
+        deleted: false,
+      },
+    ]);
     const tables = await operator.query<{ table_name: string; privilege_type: string }>(
       `SELECT table_name, privilege_type FROM information_schema.table_privileges
       WHERE table_schema = $1 AND grantee IN ('devws_app_runtime', 'PUBLIC')
@@ -507,6 +543,8 @@ it("gives an existing runtime role the same billing privileges during migration"
     expect(tables.rows).toEqual([
       { table_name: "BillingCustomer", privilege_type: "INSERT" },
       { table_name: "BillingCustomer", privilege_type: "SELECT" },
+      { table_name: "BillingSubscription", privilege_type: "INSERT" },
+      { table_name: "BillingSubscription", privilege_type: "SELECT" },
       { table_name: "ProcessedStripeEvent", privilege_type: "INSERT" },
       { table_name: "ProcessedStripeEvent", privilege_type: "SELECT" },
     ]);
@@ -520,6 +558,10 @@ it("gives an existing runtime role the same billing privileges during migration"
       { table_name: "BillingCustomer", column_name: "currentPeriodEnd" },
       { table_name: "BillingCustomer", column_name: "stripeSubscriptionId" },
       { table_name: "BillingCustomer", column_name: "subscriptionStatus" },
+      { table_name: "BillingSubscription", column_name: "currentPeriodEnd" },
+      { table_name: "BillingSubscription", column_name: "deleted" },
+      { table_name: "BillingSubscription", column_name: "givesPro" },
+      { table_name: "BillingSubscription", column_name: "subscriptionStatus" },
     ]);
   } finally {
     await operator.query("ROLLBACK; RESET search_path");
@@ -549,6 +591,10 @@ it("denies schema changes and access to tables outside the app grants", async ()
       'DELETE FROM public."BillingCustomer" WHERE false',
       'UPDATE public."BillingCustomer" SET "userId" = "userId" WHERE false',
       'UPDATE public."BillingCustomer" SET "stripeCustomerId" = "stripeCustomerId" WHERE false',
+      'DELETE FROM public."BillingSubscription" WHERE false',
+      'TRUNCATE public."BillingSubscription"',
+      'UPDATE public."BillingSubscription" SET "userId" = "userId" WHERE false',
+      'UPDATE public."BillingSubscription" SET "stripeSubscriptionId" = "stripeSubscriptionId" WHERE false',
       'DELETE FROM public."ProcessedStripeEvent" WHERE false',
       'UPDATE public."ProcessedStripeEvent" SET "eventType" = "eventType" WHERE false',
       'TRUNCATE public."ProcessedStripeEvent"',
@@ -677,6 +723,7 @@ it("enforces the production grants for existing runtime and backup roles", async
       }
       await app.query('SELECT * FROM public."Verification" LIMIT 0');
       await app.query('SELECT * FROM public."BillingCustomer" LIMIT 0');
+      await app.query('SELECT * FROM public."BillingSubscription" LIMIT 0');
       await app.query('SELECT * FROM public."ProcessedStripeEvent" LIMIT 0');
       await app.query('DELETE FROM public."Verification" WHERE false');
       await app.query(

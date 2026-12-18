@@ -9,7 +9,8 @@ import { ApiError } from "@/lib/api/errors";
 import { limitRequestsPerMinute } from "@/lib/api/rate-limit";
 import { getDb } from "@/lib/db";
 import { getAuthEnv } from "@/lib/env/server";
-import { resolveCurrentPlan } from "@/modules/plans/resolver";
+import { lockPlanGrants, planDatabaseTime } from "@/modules/plans/grant-lock";
+import { findActiveGrant, resolveCurrentPlan } from "@/modules/plans/resolver";
 import { requireBillingConfig } from "./config";
 import { createStripeBillingClient, type StripeBillingClient } from "./stripe-client";
 
@@ -82,23 +83,35 @@ export async function createCheckoutSession(
   }
   const stripe = await callStripe(() => createStripeBillingClient(config));
   const customer = await findOrCreateCustomer(userId, stripe);
-  const origin = getAuthEnv().BETTER_AUTH_URL;
-  const session = await callStripe(() =>
-    stripe.createCheckoutSession(
-      {
-        mode: "subscription",
-        customer,
-        line_items: [{ price: config.STRIPE_PRO_PRICE_ID, quantity: 1 }],
-        client_reference_id: userId,
-        metadata: { userId },
-        subscription_data: { metadata: { userId } },
-        success_url: new URL("/app/settings?billing=success", origin).href,
-        cancel_url: new URL("/app/settings?billing=cancelled", origin).href,
-      },
-      { idempotencyKey: `devws-checkout:${userId}:${requestId}` },
-    ),
+  return getDb().$transaction(
+    async (tx) => {
+      await lockPlanGrants(tx, userId);
+      const grant = await findActiveGrant(userId, await planDatabaseTime(tx), tx);
+      if (grant?.plan === "PRO") {
+        throw new ApiError("CONFLICT", { details: [{ path: [], code: "already_pro" }] });
+      }
+      const open = await callStripe(() => stripe.findOpenCheckoutSession(customer));
+      if (open) return sessionUrl(open);
+      const origin = getAuthEnv().BETTER_AUTH_URL;
+      const session = await callStripe(() =>
+        stripe.createCheckoutSession(
+          {
+            mode: "subscription",
+            customer,
+            line_items: [{ price: config.STRIPE_PRO_PRICE_ID, quantity: 1 }],
+            client_reference_id: userId,
+            metadata: { userId },
+            subscription_data: { metadata: { userId } },
+            success_url: new URL("/app/settings?billing=success", origin).href,
+            cancel_url: new URL("/app/settings?billing=cancelled", origin).href,
+          },
+          { idempotencyKey: `devws-checkout:${userId}:${requestId}` },
+        ),
+      );
+      return sessionUrl(session);
+    },
+    { timeout: 30_000 },
   );
-  return sessionUrl(session);
 }
 
 export async function createPortalSession(

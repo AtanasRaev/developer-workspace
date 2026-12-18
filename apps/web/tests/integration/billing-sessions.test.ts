@@ -202,11 +202,13 @@ it("creates the caller's customer, uses configured URLs and reuses the saved cus
   };
   const sessionOptions = { idempotencyKey: `devws-checkout:${user.userId}:${requestId}` };
   expect(stripe.createCheckoutSession).toHaveBeenCalledWith(sessionParams, sessionOptions);
+  stripe.findOpenCheckoutSession.mockResolvedValue({ url: checkoutUrl, livemode: false });
   const retry = await send(checkoutPath, checkout, { headers, body });
   expect(retry.status).toBe(200);
   expect(await retry.json()).toEqual({ data: { url: checkoutUrl } });
   expect(stripe.createCustomer).toHaveBeenCalledOnce();
-  expect(stripe.createCheckoutSession).toHaveBeenCalledTimes(2);
+  expect(stripe.createCheckoutSession).toHaveBeenCalledOnce();
+  expect(stripe.findOpenCheckoutSession).toHaveBeenCalledWith(fakeCustomerId(user.userId));
   expect(stripe.createCheckoutSession).toHaveBeenLastCalledWith(sessionParams, sessionOptions);
 });
 
@@ -220,7 +222,7 @@ it("uses the existing customer when a separate checkout attempt starts", async (
   );
 });
 
-it("re-reads the winning mapping when simultaneous requests create different customers", async () => {
+it("re-reads the winning customer and reuses one open session for simultaneous requests", async () => {
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
     release = resolve;
@@ -231,15 +233,40 @@ it("re-reads the winning mapping when simultaneous requests create different cus
     await gate;
     return { id, livemode: false };
   });
-  const pending = [send(checkoutPath, checkout), send(checkoutPath, checkout)];
+  let releaseCheckout!: () => void;
+  const checkoutGate = new Promise<void>((resolve) => {
+    releaseCheckout = resolve;
+  });
+  stripe.createCheckoutSession.mockImplementation(async () => {
+    await checkoutGate;
+    const open = { url: checkoutUrl, livemode: false };
+    stripe.findOpenCheckoutSession.mockResolvedValue(open);
+    return open;
+  });
+  const pending = [send(checkoutPath, checkout), send(checkoutPath, checkout)] as const;
+  let results: [Response, Response];
   try {
     await vi.waitFor(() => expect(stripe.createCustomer).toHaveBeenCalledTimes(2), {
       timeout: 10_000,
     });
+    release();
+    await vi.waitFor(
+      async () => {
+        expect(stripe.createCheckoutSession).toHaveBeenCalledOnce();
+        const [lock] = await db.$queryRaw<[{ waiting: boolean }]>`
+        SELECT EXISTS (SELECT FROM pg_locks WHERE locktype = 'advisory' AND NOT granted) AS waiting
+      `;
+        expect(lock.waiting).toBe(true);
+        expect(stripe.findOpenCheckoutSession).toHaveBeenCalledOnce();
+      },
+      { timeout: 10_000 },
+    );
   } finally {
     release();
+    releaseCheckout();
+    results = await Promise.all(pending);
   }
-  const results = await Promise.all(pending);
+  expect(results[0].headers.get("x-request-id")).not.toBe(results[1].headers.get("x-request-id"));
   for (const result of results) {
     expect(result.status).toBe(200);
     expect(await result.json()).toEqual({ data: { url: checkoutUrl } });
@@ -252,7 +279,10 @@ it("re-reads the winning mapping when simultaneous requests create different cus
   ]);
   expect(stripe.createCheckoutSession.mock.calls.map(([params]) => params.customer)).toEqual([
     saved.stripeCustomerId,
-    saved.stripeCustomerId,
+  ]);
+  expect(stripe.findOpenCheckoutSession.mock.calls).toEqual([
+    [saved.stripeCustomerId],
+    [saved.stripeCustomerId],
   ]);
 });
 
@@ -277,38 +307,40 @@ it("opens the portal only for the signed-in account's own customer", async () =>
   );
 });
 
-it.each(["createCustomer", "createCheckoutSession", "createPortalSession"] as const)(
-  "maps a Stripe %s failure to a fixed 502 without leaking data",
-  async (method) => {
-    if (method !== "createCustomer") await saveCustomer();
-    const sensitive = "synthetic private@example.invalid sk_test_private cus_private";
-    stripe[method].mockRejectedValue(Object.assign(new Error(sensitive), { raw: { sensitive } }));
-    const logs = captureLogs();
-    try {
-      const response =
-        method === "createPortalSession"
-          ? await send(portalPath, portal)
-          : await send(checkoutPath, checkout);
-      expect(response.status).toBe(502);
-      expect(response.headers.get("cache-control")).toBe("no-store");
-      const raw = await response.text();
-      const body = JSON.parse(raw);
-      expect(BillingProviderErrorResponse.parse(body)).toEqual(body);
-      expect(body).toEqual({
-        error: {
-          code: "BILLING_PROVIDER_ERROR",
-          message: BILLING_PROVIDER_ERROR_MESSAGE,
-          requestId: response.headers.get("x-request-id"),
-        },
-      });
-      const output = raw + logs.text();
-      for (const value of ["private@example.invalid", "sk_test_private", "cus_private"])
-        expect(output).not.toContain(value);
-    } finally {
-      logs.restore();
-    }
-  },
-);
+it.each([
+  "createCustomer",
+  "findOpenCheckoutSession",
+  "createCheckoutSession",
+  "createPortalSession",
+] as const)("maps a Stripe %s failure to a fixed 502 without leaking data", async (method) => {
+  if (method !== "createCustomer") await saveCustomer();
+  const sensitive = "synthetic private@example.invalid sk_test_private cus_private";
+  stripe[method].mockRejectedValue(Object.assign(new Error(sensitive), { raw: { sensitive } }));
+  const logs = captureLogs();
+  try {
+    const response =
+      method === "createPortalSession"
+        ? await send(portalPath, portal)
+        : await send(checkoutPath, checkout);
+    expect(response.status).toBe(502);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    const raw = await response.text();
+    const body = JSON.parse(raw);
+    expect(BillingProviderErrorResponse.parse(body)).toEqual(body);
+    expect(body).toEqual({
+      error: {
+        code: "BILLING_PROVIDER_ERROR",
+        message: BILLING_PROVIDER_ERROR_MESSAGE,
+        requestId: response.headers.get("x-request-id"),
+      },
+    });
+    const output = raw + logs.text();
+    for (const value of ["private@example.invalid", "sk_test_private", "cus_private"])
+      expect(output).not.toContain(value);
+  } finally {
+    logs.restore();
+  }
+});
 
 it("returns a safe error instead of a session URL from live mode or a missing URL", async () => {
   stripe.createCustomer.mockResolvedValueOnce({ id: "cus_live_synthetic", livemode: true });

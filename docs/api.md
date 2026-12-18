@@ -98,7 +98,7 @@ Each route requires a browser session and current Team membership. A Personal wo
 
 ## Billing session routes (Implemented in the repository, v1.0)
 
-- `POST /api/v1/account/billing/checkout` opens Stripe test-mode Checkout for the Pro plan. The account must have a current session and the permitted Origin. The server reads the current plan. An active Pro plan gives `409 CONFLICT` with detail code `already_pro`.
+- `POST /api/v1/account/billing/checkout` opens Stripe test-mode Checkout for the Pro plan. The account must have a current session and the permitted Origin. The server checks the current plan under the account grant lock. An active Pro plan gives `409 CONFLICT` with detail code `already_pro`. If an open subscription Checkout session exists for the customer, the server returns its URL.
 - `POST /api/v1/account/billing/portal` opens the Stripe billing portal for the account. The account must have a saved Stripe customer. A missing customer gives `404 NOT_FOUND`.
 - Each route returns `200` with `{ "data": { "url": "..." } }`. The session URL uses HTTPS. Checkout success and cancel URLs and the portal return URL use `BETTER_AUTH_URL` and return to `/app/settings`.
 - The routes need no request body. They use the signed-in user ID. Reuse the same UUID in `x-request-id` if you retry a request with an unknown result. The server uses this UUID and the account ID for the Stripe session idempotency key.

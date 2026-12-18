@@ -4,7 +4,7 @@ import { createStripeBillingClient } from "@/modules/billing/stripe-client";
 
 const sdk = vi.hoisted(() => ({
   customers: { create: vi.fn() },
-  checkout: { sessions: { create: vi.fn() } },
+  checkout: { sessions: { create: vi.fn(), list: vi.fn() } },
   billingPortal: { sessions: { create: vi.fn() } },
   subscriptions: { retrieve: vi.fn() },
 }));
@@ -58,6 +58,21 @@ it("creates the test-mode client with the pinned API version and projects provid
     livemode: false,
   });
   expect(sdk.checkout.sessions.create).toHaveBeenCalledWith(checkoutParams, options);
+
+  sdk.checkout.sessions.list.mockReturnValue([
+    { mode: "payment", url: "https://checkout.example.invalid/other", livemode: false },
+    { mode: "subscription", url: "https://checkout.example.invalid/session", livemode: false },
+  ]);
+  expect(await stripe.findOpenCheckoutSession("cus_synthetic")).toEqual({
+    url: "https://checkout.example.invalid/session",
+    livemode: false,
+  });
+  expect(sdk.checkout.sessions.list).toHaveBeenCalledWith({
+    customer: "cus_synthetic",
+    status: "open",
+  });
+  sdk.checkout.sessions.list.mockReturnValue([]);
+  expect(await stripe.findOpenCheckoutSession("cus_synthetic")).toBeNull();
 
   const portalParams = { customer: "cus_synthetic" };
   sdk.billingPortal.sessions.create.mockResolvedValue({

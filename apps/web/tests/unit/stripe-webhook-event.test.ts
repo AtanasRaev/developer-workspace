@@ -27,7 +27,11 @@ const config = {
 const periodEnd = 1_800_000_000;
 const stripe = fakeStripeClient();
 const findUnique = vi.fn();
-const tx = { billingCustomer: { findUnique } } as unknown as Prisma.TransactionClient;
+const findSubscription = vi.fn();
+const tx = {
+  billingCustomer: { findUnique },
+  billingSubscription: { findUnique: findSubscription },
+} as unknown as Prisma.TransactionClient;
 
 function subscription(status = "active") {
   return {
@@ -52,6 +56,7 @@ function event(type: string, object: unknown): StripeWebhookEvent {
 beforeEach(() => {
   vi.resetAllMocks();
   findUnique.mockResolvedValue(customer);
+  findSubscription.mockResolvedValue(null);
   vi.mocked(createStripeBillingClient).mockReturnValue(stripe);
   stripe.retrieveSubscription.mockResolvedValue(subscription());
 });
@@ -72,6 +77,7 @@ it("resolves a Checkout reference and reads the period of the configured Pro ite
     status: "active",
     periodEnd: new Date(periodEnd * 1000),
     givesPro: true,
+    deleted: false,
   });
   expect(lockPlanGrants).toHaveBeenCalledWith(tx, userId);
   expect(stripe.retrieveSubscription).toHaveBeenCalledWith(customer.stripeSubscriptionId);
@@ -126,12 +132,42 @@ it("ignores an unknown customer and an inconsistent Checkout user without a Stri
   expect(stripe.retrieveSubscription).not.toHaveBeenCalled();
 });
 
-it("ignores a deletion for a different subscription than the one the account tracks", async () => {
+it("records a deletion for a different subscription of the same customer", async () => {
   const deleted = event("customer.subscription.deleted", {
     object: "subscription",
     ...subscription("canceled"),
     id: "sub_old",
   });
-  expect(await resolveStripeEventEffect(tx, deleted, config)).toEqual({ kind: "ignored" });
+  expect(await resolveStripeEventEffect(tx, deleted, config)).toMatchObject({
+    kind: "subscription",
+    subscriptionId: "sub_old",
+    givesPro: false,
+    deleted: true,
+  });
+  expect(stripe.retrieveSubscription).not.toHaveBeenCalled();
+});
+
+it("ignores stale updates and Checkout completions for a deleted subscription", async () => {
+  findSubscription.mockResolvedValue({ userId, deleted: true });
+  expect(
+    await resolveStripeEventEffect(
+      tx,
+      event("customer.subscription.updated", { object: "subscription", ...subscription() }),
+      config,
+    ),
+  ).toEqual({ kind: "ignored" });
+  expect(
+    await resolveStripeEventEffect(
+      tx,
+      event("checkout.session.completed", {
+        object: "checkout.session",
+        mode: "subscription",
+        customer: customer.stripeCustomerId,
+        subscription: customer.stripeSubscriptionId,
+        client_reference_id: userId,
+      }),
+      config,
+    ),
+  ).toEqual({ kind: "ignored" });
   expect(stripe.retrieveSubscription).not.toHaveBeenCalled();
 });

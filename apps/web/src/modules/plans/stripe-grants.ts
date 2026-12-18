@@ -7,11 +7,8 @@ import { activeGrantAt } from "./resolver";
 export const STRIPE_SYSTEM_ACTOR_ID = "00000000-0000-4000-8000-000000000000";
 
 /** The caller must hold the per-user plan grant lock in this transaction. */
-export async function reconcileStripeGrant(
-  tx: Prisma.TransactionClient,
-  userId: string,
-  givesPro: boolean,
-) {
+export async function reconcileStripeGrant(tx: Prisma.TransactionClient, userId: string) {
+  const givesPro = (await tx.billingSubscription.count({ where: { userId, givesPro: true } })) > 0;
   const now = await planDatabaseTime(tx);
   const grants = await tx.planGrant.findMany({
     where: { userId, source: "STRIPE", ...activeGrantAt(now) },

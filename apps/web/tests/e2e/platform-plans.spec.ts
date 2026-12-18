@@ -177,6 +177,15 @@ test("a platform admin can grant and revoke Pro and the recipient can see the pl
     await expect(admin.getByText("STRIPE", { exact: true })).toBeVisible();
     await expect(admin.getByText("Stripe", { exact: true })).toBeVisible();
     await expect(admin.getByRole("button", { name: "Revoke grant" })).toHaveCount(0);
+    await admin.getByLabel("End date and time (UTC, optional)").fill(until);
+    await admin.getByLabel("Reason").fill("Timed admin access");
+    await admin.getByRole("button", { name: "Grant plan" }).click();
+    await expect(admin.getByText("Timed admin access")).toBeVisible();
+    await expect(admin.getByRole("definition").filter({ hasText: /^Pro$/ })).toBeVisible();
+    await expect(admin.getByRole("definition").filter({ hasText: /Pro until/ })).toHaveCount(0);
+    await page.reload();
+    await expect(billing.getByText("Admin grant", { exact: true })).toBeVisible();
+    await expect(billing.getByRole("definition").filter({ hasText: /Pro until/ })).toHaveCount(0);
     await setE2ePlatformRole("USER");
     expect(await countSessions(E2E_USERS.platformAdmin.email)).toBeGreaterThan(0);
     await expectUnknownAdminRoutes(admin.request, userPath);

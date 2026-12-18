@@ -130,12 +130,25 @@ model User {
 
 /// Stripe customer and current subscription of one account.
 model BillingCustomer {
-  userId               String    @id @db.Uuid
-  stripeCustomerId     String    @unique
+  userId               String                @id @db.Uuid
+  stripeCustomerId     String                @unique
   stripeSubscriptionId String?
   subscriptionStatus   String?
-  currentPeriodEnd     DateTime? @db.Timestamptz(3)
-  user                 User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  currentPeriodEnd     DateTime?             @db.Timestamptz(3)
+  user                 User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subscriptions        BillingSubscription[]
+}
+
+model BillingSubscription {
+  stripeSubscriptionId String          @id
+  userId               String          @db.Uuid
+  subscriptionStatus   String
+  currentPeriodEnd     DateTime?       @db.Timestamptz(3)
+  givesPro             Boolean
+  deleted              Boolean         @default(false)
+  customer             BillingCustomer @relation(fields: [userId], references: [userId], onDelete: Cascade)
+
+  @@index([userId, givesPro])
 }
 
 /// One record per processed Stripe event.

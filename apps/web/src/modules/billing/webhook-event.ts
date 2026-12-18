@@ -67,6 +67,7 @@ export type StripeSubscriptionChange = {
   status: string;
   periodEnd: Date | null;
   givesPro: boolean;
+  deleted: boolean;
 };
 
 export type StripeEventEffect = StripeSubscriptionChange | { kind: "ignored" | "unhandled" };
@@ -129,14 +130,14 @@ export async function resolveStripeEventEffect(
   if (!candidate || (reference.userId && reference.userId !== candidate.userId))
     return { kind: "ignored" };
   await lockPlanGrants(tx, candidate.userId);
-  // The account or its current subscription can change while the lock is pending.
+  // The account can change while the lock is pending.
   const customer = await tx.billingCustomer.findUnique({ where: { userId: candidate.userId } });
   if (!customer || customer.stripeCustomerId !== reference.customerId) return { kind: "ignored" };
-  if (
-    customer.stripeSubscriptionId !== null &&
-    customer.stripeSubscriptionId !== reference.subscriptionId &&
-    (reference.kind !== "checkout" || activeStatus(customer.subscriptionStatus))
-  ) {
+  const saved = await tx.billingSubscription.findUnique({
+    where: { stripeSubscriptionId: reference.subscriptionId },
+    select: { userId: true, deleted: true },
+  });
+  if (saved && (saved.userId !== customer.userId || saved.deleted)) {
     return { kind: "ignored" };
   }
 
@@ -161,8 +162,7 @@ export async function resolveStripeEventEffect(
     return { kind: "ignored" };
   }
   const proItem = state.items.data.find((item) => item.price.id === config.STRIPE_PRO_PRICE_ID);
-  if (!proItem && customer.stripeSubscriptionId !== reference.subscriptionId)
-    return { kind: "ignored" };
+  if (!proItem && !saved) return { kind: "ignored" };
   return {
     kind: "subscription",
     userId: customer.userId,
@@ -170,5 +170,6 @@ export async function resolveStripeEventEffect(
     status: state.status,
     periodEnd: proItem ? new Date(proItem.current_period_end * 1000) : null,
     givesPro: reference.kind !== "deleted" && activeStatus(state.status) && !!proItem,
+    deleted: reference.kind === "deleted",
   };
 }

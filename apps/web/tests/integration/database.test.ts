@@ -176,8 +176,17 @@ describe("Stripe billing records", () => {
     const event = await db.processedStripeEvent.create({
       data: { stripeEventId: "evt_synthetic", eventType: "checkout.session.completed" },
     });
+    await db.billingSubscription.create({
+      data: {
+        userId: first.id,
+        stripeSubscriptionId: "sub_synthetic",
+        subscriptionStatus: "active",
+        givesPro: true,
+      },
+    });
     await db.user.delete({ where: { id: first.id } });
     expect(await db.billingCustomer.count()).toBe(0);
+    expect(await db.billingSubscription.count()).toBe(0);
     expect(
       await db.processedStripeEvent.findUnique({ where: { stripeEventId: event.stripeEventId } }),
     ).toEqual(event);
@@ -199,12 +208,19 @@ describe("Stripe billing records", () => {
       SELECT table_name, column_name, data_type, datetime_precision
       FROM information_schema.columns WHERE table_schema = 'public'
         AND ((table_name = 'BillingCustomer' AND column_name = 'currentPeriodEnd')
+          OR (table_name = 'BillingSubscription' AND column_name = 'currentPeriodEnd')
           OR (table_name = 'ProcessedStripeEvent' AND column_name = 'processedAt'))
       ORDER BY table_name, column_name
     `,
     ).toEqual([
       {
         table_name: "BillingCustomer",
+        column_name: "currentPeriodEnd",
+        data_type: "timestamp with time zone",
+        datetime_precision: 3,
+      },
+      {
+        table_name: "BillingSubscription",
         column_name: "currentPeriodEnd",
         data_type: "timestamp with time zone",
         datetime_precision: 3,

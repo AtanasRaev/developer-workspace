@@ -23,6 +23,9 @@ export function fakeStripeClient() {
       url: checkoutUrl,
       livemode: false,
     })),
+    findOpenCheckoutSession: vi.fn<StripeBillingClient["findOpenCheckoutSession"]>(
+      async () => null,
+    ),
     createPortalSession: vi.fn<StripeBillingClient["createPortalSession"]>(async () => ({
       url: portalUrl,
       livemode: false,

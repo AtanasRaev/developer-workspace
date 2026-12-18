@@ -22,6 +22,9 @@ export interface StripeBillingClient {
     params: Stripe.Checkout.SessionCreateParams,
     options: { idempotencyKey: string },
   ): Promise<Pick<Stripe.Checkout.Session, "url" | "livemode">>;
+  findOpenCheckoutSession(
+    customer: string,
+  ): Promise<Pick<Stripe.Checkout.Session, "url" | "livemode"> | null>;
   createPortalSession(
     params: Stripe.BillingPortal.SessionCreateParams,
     options: { idempotencyKey: string },
@@ -49,6 +52,14 @@ export function createStripeBillingClient(config: EnabledBillingEnv): StripeBill
     async createCheckoutSession(params, options) {
       const { url, livemode } = await stripe.checkout.sessions.create(params, options);
       return { url, livemode };
+    },
+    async findOpenCheckoutSession(customer) {
+      for await (const session of stripe.checkout.sessions.list({ customer, status: "open" })) {
+        if (session.mode === "subscription") {
+          return { url: session.url, livemode: session.livemode };
+        }
+      }
+      return null;
     },
     async createPortalSession(params, options) {
       const { url, livemode } = await stripe.billingPortal.sessions.create(params, options);

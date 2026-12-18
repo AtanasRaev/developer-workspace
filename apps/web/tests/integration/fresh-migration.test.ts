@@ -383,6 +383,7 @@ describe("fresh migration", () => {
         [
           "Account",
           "BillingCustomer",
+          "BillingSubscription",
           "Client",
           "CompletedTimerSession",
           "CompletedTimerSessionPullRequest",
@@ -778,6 +779,7 @@ it(
       expect(await appliedMigrations(schema)).toEqual(MIGRATIONS);
       expect(await client.planGrant.findUnique({ where: { id: grant.id } })).toEqual(grant);
       expect(await client.billingCustomer.count()).toBe(0);
+      expect(await client.billingSubscription.count()).toBe(0);
       expect(await client.processedStripeEvent.count()).toBe(0);
       expect(
         await client.$queryRaw`SELECT enum_range(NULL::"PlanGrantSource")::text[] AS sources`,

@@ -38,13 +38,32 @@ export function findActiveGrant(
 }
 
 export async function resolveEffectivePlan(userId: string, now: Date, db = getDb()) {
-  return effectivePlanOf(await findActiveGrant(userId, now, db));
+  const grants = await db.planGrant.findMany({
+    where: { userId, ...activeGrantAt(now) },
+    orderBy: currentGrantOrder,
+  });
+  const grant = grants[0];
+  if (!grant || grant.plan !== "PRO") return effectivePlanOf(grant ?? null);
+  let endsAt = grant.endsAt;
+  for (const pro of grants.filter((item) => item.plan === "PRO")) {
+    if (!endsAt || !pro.endsAt) {
+      endsAt = null;
+      break;
+    }
+    if (pro.endsAt > endsAt) endsAt = pro.endsAt;
+  }
+  return effectivePlanOf({ ...grant, endsAt });
 }
 
 /** Select the current grant for one user. Use PostgreSQL time in each read. */
 export function currentGrantForUser(userId: Prisma.Sql) {
   return Prisma.sql`
-    SELECT id, plan, "endsAt", source
+    SELECT id, plan, source,
+      CASE
+        WHEN plan <> 'PRO' THEN "endsAt"
+        WHEN bool_or("endsAt" IS NULL) OVER (PARTITION BY plan) THEN NULL
+        ELSE max("endsAt") OVER (PARTITION BY plan)
+      END AS "endsAt"
     FROM "PlanGrant"
     WHERE "userId" = ${userId}
       AND "revokedAt" IS NULL

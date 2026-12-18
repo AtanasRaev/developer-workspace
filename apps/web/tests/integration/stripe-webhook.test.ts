@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import { POST as post } from "@/app/api/stripe/webhook/route";
 import { getDb } from "@/lib/db";
+import { getAccountBilling } from "@/modules/billing/account";
 import { STRIPE_WEBHOOK_MAX_BYTES } from "@/modules/billing/webhook-request";
 import {
   getAdminUserGrantHistory,
@@ -40,9 +41,9 @@ beforeEach(async () => {
 afterEach(() => vi.unstubAllEnvs());
 afterAll(() => db.$disconnect());
 
-function subscription(status = "active") {
+function subscription(status = "active", id = "sub_synthetic") {
   return {
-    id: "sub_synthetic",
+    id,
     customer: fakeCustomerId(userId),
     status,
     livemode: false,
@@ -51,24 +52,73 @@ function subscription(status = "active") {
   };
 }
 
-function checkout(reference = userId) {
+function checkout(reference = userId, id = "sub_synthetic") {
   return stripeEvent("checkout.session.completed", {
     object: "checkout.session",
     mode: "subscription",
     customer: fakeCustomerId(userId),
-    subscription: "sub_synthetic",
+    subscription: id,
     client_reference_id: reference,
     metadata: { userId: reference },
   });
 }
 
-function update(status: string) {
-  stripe.retrieveSubscription.mockResolvedValue(subscription(status));
+function update(status: string, id = "sub_synthetic") {
+  stripe.retrieveSubscription.mockResolvedValue(subscription(status, id));
   return stripeEvent("customer.subscription.updated", {
     object: "subscription",
-    ...subscription(status),
+    ...subscription(status, id),
   });
 }
+
+it.each(["end-first", "active-first"] as const)(
+  "keeps one Stripe grant while the second subscription qualifies (%s)",
+  async (order) => {
+    const first = "sub_first";
+    const second = "sub_second";
+    stripe.retrieveSubscription.mockResolvedValue(subscription("active", first));
+    const checkoutA = checkout(userId, first);
+    await deliver(checkoutA);
+    stripe.retrieveSubscription.mockResolvedValue(subscription("trialing", second));
+    const checkoutB = checkout(userId, second);
+    await deliver(checkoutB);
+    const grant = await db.planGrant.findFirstOrThrow({ where: { userId, source: "STRIPE" } });
+    const endA = stripeEvent("customer.subscription.deleted", {
+      object: "subscription",
+      ...subscription("canceled", first),
+    });
+    const activeB = update("active", second);
+    for (const event of order === "end-first" ? [endA, activeB] : [activeB, endA]) {
+      await deliver(event);
+      expect(await resolveCurrentPlan(userId)).toMatchObject({ plan: "PRO", grantId: grant.id });
+      await deliver(event);
+    }
+    // A prior active update and a late checkout for the deleted subscription cannot restore it.
+    await deliver(update("active", first));
+    await deliver(checkout(userId, first));
+    expect(
+      await db.billingSubscription.findUnique({ where: { stripeSubscriptionId: first } }),
+    ).toMatchObject({ deleted: true, givesPro: false });
+    expect(await db.billingCustomer.findUnique({ where: { userId } })).toMatchObject({
+      stripeSubscriptionId: second,
+      subscriptionStatus: "active",
+    });
+    expect(await db.planGrant.count({ where: { userId, source: "STRIPE" } })).toBe(1);
+    expect(await db.platformAuditEvent.count({ where: { action: "PLAN_REVOKED" } })).toBe(0);
+
+    await deliver(update("past_due", second));
+    // Deliver an old active snapshot while Stripe still reports past due.
+    await deliver(
+      stripeEvent("customer.subscription.updated", {
+        object: "subscription",
+        ...subscription("active", second),
+      }),
+    );
+    expect(await resolveCurrentPlan(userId)).toMatchObject({ plan: "FREE" });
+    expect(await db.planGrant.count({ where: { userId, source: "STRIPE" } })).toBe(1);
+    expect(await db.platformAuditEvent.count({ where: { action: "PLAN_REVOKED" } })).toBe(1);
+  },
+);
 
 async function deliver(event: ReturnType<typeof stripeEvent>) {
   const response = await post(stripeWebhookRequest(event));
@@ -188,6 +238,7 @@ it("preserves an admin grant when Stripe access ends and keeps admin operations 
   const adminGrant = await grantPlan(admin.id, userId, {
     plan: "PRO",
     reason: "Synthetic admin grant",
+    endsAt: new Date(Date.now() + 86_400_000).toISOString(),
   });
   const adminBefore = await db.planGrant.findUniqueOrThrow({ where: { id: adminGrant.id } });
   const stripeGrant = await db.planGrant.findFirstOrThrow({ where: { userId, source: "STRIPE" } });
@@ -197,6 +248,8 @@ it("preserves an admin grant when Stripe access ends and keeps admin operations 
   const history = await getAdminUserGrants(userId, {});
   expect(history.data.grants.map(({ id }) => id)).toEqual([adminGrant.id]);
   expect(history.data.user.effectivePlan.plan).toBe("PRO");
+  expect(history.data.user.effectivePlan.endsAt).toBeNull();
+  expect((await getAccountBilling(userId)).plan.endsAt).toBeNull();
   const page = await getAdminUserGrantHistory(userId, { limit: 1 });
   expect(page.pagination.nextCursor).not.toBeNull();
   const secondPage = await getAdminUserGrantHistory(userId, {
@@ -211,6 +264,10 @@ it("preserves an admin grant when Stripe access ends and keeps admin operations 
   );
   expect(secondPage.pagination.nextCursor).toBeNull();
   await deliver(update("past_due"));
+  expect((await getAccountBilling(userId)).plan.endsAt).toBe(adminGrant.endsAt);
+  expect((await getAdminUserGrantHistory(userId, {})).data.user.effectivePlan.endsAt).toBe(
+    adminGrant.endsAt,
+  );
   expect(await db.planGrant.findUnique({ where: { id: adminGrant.id } })).toEqual(adminBefore);
   expect(await resolveCurrentPlan(userId)).toMatchObject({ plan: "PRO", grantId: adminGrant.id });
   await expect(revokePlan(admin.id, userId, stripeGrant.id)).rejects.toMatchObject({

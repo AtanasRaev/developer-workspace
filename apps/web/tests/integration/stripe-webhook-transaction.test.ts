@@ -61,7 +61,8 @@ it("processes a verified event only once, also when the same delivery arrives co
     currentPeriodEnd: new Date(periodEnd * 1000),
   });
   expect(reconcile).toHaveBeenCalledOnce();
-  expect(reconcile).toHaveBeenCalledWith(expect.anything(), userId, true);
+  expect(reconcile).toHaveBeenCalledWith(expect.anything(), userId);
+  expect(await db.billingSubscription.count()).toBe(1);
   expect(stripe.retrieveSubscription).toHaveBeenCalledOnce();
 });
 
@@ -72,6 +73,7 @@ it("rolls back the receipt and customer update when the grant effect fails, and 
     "Synthetic grant failure",
   );
   expect(await db.processedStripeEvent.count()).toBe(0);
+  expect(await db.billingSubscription.count()).toBe(0);
   expect(await db.billingCustomer.findUnique({ where: { userId } })).toMatchObject({
     stripeSubscriptionId: null,
     subscriptionStatus: null,
