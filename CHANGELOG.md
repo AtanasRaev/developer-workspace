@@ -6,7 +6,7 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Changed
 
-- The Herdr pages show readable UTC times, durations, device labels, and headings for history and activity groups. Saved links show the current agent type or the type that the server saved with the link. Device revocation requires confirmation, and web enrollment and CLI login show a consent statement.
+- The Herdr pages show readable UTC times, durations, device labels, and headings for history and activity groups. Saved links show the current agent type, the type from the current reading at link creation, or the generic Agent label. Device revocation requires confirmation, and web enrollment and CLI login show a consent statement.
 
 ### Added
 

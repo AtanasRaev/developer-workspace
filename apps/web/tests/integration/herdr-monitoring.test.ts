@@ -422,7 +422,7 @@ it("links each type, serializes duplicate attempts, and unlinks only the selecte
 });
 
 it.each([true, false])(
-  "saves the latest link type by sequence and array position (current reading: %s)",
+  "saves the link type from the current reading only (current reading: %s)",
   async (hasCurrentReading) => {
     const { id: deviceId, credential } = await device();
     const base = herdrBaseline([randomUUID()]);
@@ -452,22 +452,39 @@ it.each([true, false])(
 
     const agent = { deviceId, streamId: base.streamId, agentSessionId: source.agentSessionId };
     const target = { type: "project", projectId: (await project()).id };
-    const response = await link(browser("POST", { agent, target }), context());
+    const queries: string[] = [];
+    const client = db.$extends({
+      query: {
+        async $queryRaw({ args, query }) {
+          queries.push((args as unknown as { text: string }).text);
+          return query(args);
+        },
+      },
+    });
+    const connection = vi
+      .spyOn(database, "getDb")
+      .mockReturnValue(client as unknown as PrismaClient);
+    const response = await link(browser("POST", { agent, target }), context()).finally(() =>
+      connection.mockRestore(),
+    );
     expect(response.status).toBe(201);
+    expect(queries.some((sql) => sql.includes('"HerdrAgentState"'))).toBe(true);
+    expect(queries.some((sql) => sql.includes('"HerdrSubmission"'))).toBe(false);
     const { id } = (await response.json()).data;
+    const savedType = hasCurrentReading ? "claude" : null;
     expect(await db.herdrAssociation.findUniqueOrThrow({ where: { id } })).toMatchObject({
-      agentType: "claude",
+      agentType: savedType,
     });
 
     const principal = { authMethod: "session", userId, sessionId: randomUUID() } as const;
-    async function checkType(agentType: string) {
+    async function checkType(agentType: string | null) {
       const result = await getHerdrMonitoringPageData(principal, workspaceId, {});
-      expect(result.linkAgentTypes).toEqual({ [id]: agentType });
+      expect(result.linkAgentTypes).toEqual(agentType ? { [id]: agentType } : {});
       expect(result.data.associations).toEqual([
         { id, agent, target, label: "Synthetic project", archived: false },
       ]);
     }
-    await checkType("claude");
+    await checkType(savedType);
     await submit(
       credential,
       herdrObservationBatch(base, [{ ...source, agentType: "opencode" }], 4, "working"),
@@ -478,7 +495,7 @@ it.each([true, false])(
     next.observations[0]!.agentType = "pi";
     await submit(credential, next);
     await submit(credential, herdrSignal(next, 1));
-    await checkType("claude");
+    await checkType(savedType);
   },
 );
 
@@ -585,6 +602,7 @@ it("loads links from 100 previous streams without a historical type lookup", asy
         ),
       );
       expect(queries.some((sql) => sql.includes("jsonb_array_elements"))).toBe(false);
+      expect(queries.some((sql) => sql.includes("observations @>"))).toBe(false);
       expect(queries.some((sql) => sql.includes('"HerdrAssociation"'))).toBe(true);
       return queries;
     } finally {

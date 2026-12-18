@@ -193,28 +193,11 @@ export async function createHerdrAssociation(
     if (!device) throw new ApiError("CONFLICT");
 
     const [reading] = await db.$queryRaw<{ agentType: string | null }[]>`
-      SELECT coalesce(
-        (SELECT a."latestReading"->>'agentType'
-         FROM "HerdrAgentState" a
-         JOIN "HerdrCoverage" c ON c."workspaceId" = a."workspaceId" AND c."deviceId" = a."deviceId"
-         WHERE a."workspaceId" = ${workspaceId}::uuid AND a."deviceId" = ${device.id}::uuid
-           AND c."streamId" = ${agent.streamId}::uuid AND a."agentSessionId" = ${agent.agentSessionId}),
-        (SELECT observation.value->>'agentType'
-         FROM (
-           SELECT s.observations FROM "HerdrSubmission" s
-           WHERE s."workspaceId" = ${workspaceId}::uuid AND s."deviceId" = ${device.id}::uuid
-             AND s."streamId" = ${agent.streamId}::uuid AND s.kind <> 'heartbeat'
-             AND s.observations @> jsonb_build_array(jsonb_build_object(
-               'provider', 'herdr', 'agentSessionId', ${agent.agentSessionId}::text))
-           ORDER BY s.sequence DESC
-           LIMIT 1
-         ) receipt
-         CROSS JOIN LATERAL jsonb_array_elements(receipt.observations) WITH ORDINALITY AS observation(value, position)
-         WHERE observation.value->>'provider' = 'herdr'
-           AND observation.value->>'agentSessionId' = ${agent.agentSessionId}
-         ORDER BY observation.position DESC
-         LIMIT 1)
-      ) AS "agentType"
+      SELECT a."latestReading"->>'agentType' AS "agentType"
+      FROM "HerdrAgentState" a
+      JOIN "HerdrCoverage" c ON c."workspaceId" = a."workspaceId" AND c."deviceId" = a."deviceId"
+      WHERE a."workspaceId" = ${workspaceId}::uuid AND a."deviceId" = ${device.id}::uuid
+        AND c."streamId" = ${agent.streamId}::uuid AND a."agentSessionId" = ${agent.agentSessionId}
     `;
     const agentType = herdrAgentTypes.find((type) => type === reading?.agentType) ?? null;
 
