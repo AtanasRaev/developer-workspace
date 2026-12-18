@@ -233,11 +233,17 @@ The OpenAPI document includes the report and Herdr operations. The route coverag
 
 ## v1.0 preparation slice 2 — Security boundary inventory (Implemented)
 
-The [authorization matrix](security.md#authorization-matrix-implemented-v10-preparation-slice-2) records the access rules of the published API operations and the app and admin pages. Unit tests check the inventory. Integration and browser tests check the common authentication, platform role, workspace access and Origin boundaries with synthetic data. The integration suite checks successful calls to 39 additional operations with the applicable signed-in accounts. It also checks machine credentials and pairs saved foreign IDs with absent IDs across the workspace operations. Browser tests check Team membership changes, workspace types and nested resource IDs. Complete execution of every session principal for every operation remains planned.
+The [authorization matrix](security.md#authorization-matrix-implemented-v10-preparation-slice-2) records the access rules of the published API operations and the app and admin pages. Unit tests check the inventory. Integration and browser tests check the common authentication, platform role, workspace access and Origin boundaries with synthetic data. The integration suite checks successful calls to 39 additional operations with the applicable signed-in accounts. It also checks machine credentials and pairs saved foreign IDs with absent IDs across the workspace operations. Browser tests check Team membership changes, workspace types and nested resource IDs.
+
+## v1.0 preparation slice 3 (Implemented)
+
+The session tests execute 808 authorization cases. They cover all 101 published API operations for the eight session principals in the [authorization matrix](security.md#authorization-matrix-implemented-v10-preparation-slice-2). They check response status, error codes, successful response schemas, and the business and event records after denied writes. The domain tests continue to check operation-specific access rules.
 
 ## Remaining v0.9 work and v1.0 (Planned)
 
-Paid billing can add a new grant source. The remaining v1.0 preparation includes reliable integrations, documented deployment options, and tested security boundaries. The owner must accept the release before v1.0 is complete.
+Stripe test-mode billing is implemented in the repository (PRs #63 and #64). It uses Stripe Checkout, the customer portal, and verified webhook events as a grant source. Production billing is not enabled. See [Stripe test-mode billing](security.md#stripe-test-mode-billing-implemented-in-the-repository-v10).
+
+The remaining v1.0 preparation includes reliable integrations, documented deployment options, and tested security boundaries. The owner must accept the release before v1.0 is complete.
 
 ## Not built in v0.0
 

@@ -77,7 +77,12 @@ export interface WorkspaceFixture {
 export const writeHeaders = { origin: BASE_URL, "content-type": "application/json" };
 export const date = "2026-01-02";
 
-export async function createWorkspaceFixture(id: string, owner: TestUser, projectName: string) {
+export async function createWorkspaceFixture(
+  id: string,
+  owner: TestUser,
+  projectName: string,
+  entryDate = date,
+) {
   const client = await db.client.create({
     data: { workspaceId: id, name: `${projectName} client` },
   });
@@ -123,8 +128,8 @@ export async function createWorkspaceFixture(id: string, owner: TestUser, projec
       ...options,
       body: JSON.stringify({
         creationKey: uuidv7(),
-        startsAt: `${date}T09:00:00Z`,
-        endsAt: `${date}T10:00:00Z`,
+        startsAt: `${entryDate}T09:00:00Z`,
+        endsAt: `${entryDate}T10:00:00Z`,
         billable: true,
       }),
     },
@@ -268,7 +273,11 @@ export async function expectEquivalentDenials(
   }
 }
 
-export async function createPersonalResources(fixture: WorkspaceFixture, owner: TestUser) {
+export async function createPersonalResources(
+  fixture: WorkspaceFixture,
+  owner: TestUser,
+  entryDate = date,
+) {
   const { id: workspaceId, projectId, taskId } = fixture;
   const params = { id: workspaceId, projectId, taskId, invoiceId: fixture.invoiceId };
   const options = { cookie: owner.cookie, headers: writeHeaders, params };
@@ -295,15 +304,15 @@ export async function createPersonalResources(fixture: WorkspaceFixture, owner: 
   const tokenId = await save("issueProjectTerminalToken", { purpose: "TASK_READ" });
   const eligibleEntryId = await save("createTimeEntry", {
     creationKey: uuidv7(),
-    startsAt: `${date}T11:00:00Z`,
-    endsAt: `${date}T12:00:00Z`,
+    startsAt: `${entryDate}T11:00:00Z`,
+    endsAt: `${entryDate}T12:00:00Z`,
     billable: true,
   });
   await save("finalizeInvoice", { action: "finalize" }, 200);
   const paymentId = await save("recordInvoicePayment", {
     requestId: uuidv7(),
     amount: "1",
-    paymentDate: date,
+    paymentDate: entryDate,
   });
 
   const start = await db.projectTimerRequest.create({
@@ -314,7 +323,7 @@ export async function createPersonalResources(fixture: WorkspaceFixture, owner: 
       workspaceId,
       projectId,
       startRequestKey: start.requestKey,
-      stoppedAt: new Date(`${date}T12:00:00Z`),
+      stoppedAt: new Date(`${entryDate}T12:00:00Z`),
     },
   });
   const link = await db.completedTimerSessionPullRequest.create({

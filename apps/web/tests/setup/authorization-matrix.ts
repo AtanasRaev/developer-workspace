@@ -264,6 +264,33 @@ export const machineAccess = {
   },
 } as const satisfies Record<MachineAccess, { scheme: string; outcomes: MachineOutcomes }>;
 
+// The session columns describe requests with a valid workspace, resource and operation input.
+// A missing workspace membership and a hidden admin resource have different error codes.
+export function sessionDenialCode(
+  operation: Pick<ReturnType<typeof publishedOperations>[number], "operationId" | "path">,
+  principal: SessionPrincipal | "anonymous",
+): ErrorCode | undefined {
+  const rule = apiAuthorizationMatrix[operation.operationId];
+  if (!rule) throw new Error("Missing operation access rule");
+  if (principal === "anonymous") return rule.anonymous === 200 ? undefined : rule.anonymous;
+  switch (sessionAccess[rule.session][principal]) {
+    case "allowed":
+    case "assignedMember":
+    case "pendingInvitation":
+      return undefined;
+    case 401:
+      return "UNAUTHENTICATED";
+    case 403:
+      return "FORBIDDEN";
+    case 404:
+      return operation.path.includes("/workspaces/{id}") ? "WORKSPACE_NOT_FOUND" : "NOT_FOUND";
+    case 409:
+      return "CONFLICT";
+    default:
+      throw new Error("Missing session outcome");
+  }
+}
+
 interface PublishedOperation {
   operationId: string;
   security?: Record<string, unknown>[];
