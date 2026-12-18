@@ -94,7 +94,8 @@ export async function createCheckoutSession(
       const successUrl = new URL("/app/settings?billing=success", origin).href;
       const cancelUrl = new URL("/app/settings?billing=cancelled", origin).href;
       // Reuse only a session that matches this account, the current price and the current
-      // return URLs. A session from an older price or origin would not grant Pro.
+      // return URLs. A session with an older price can leave the account on Free after payment.
+      // A session with an older origin still grants Pro, but returns the browser to the wrong site.
       const open = (await callStripe(() => stripe.listOpenCheckoutSessions(customer))).find(
         (candidate) =>
           candidate.clientReferenceId === userId &&
