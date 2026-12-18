@@ -533,16 +533,30 @@ it("checks a known identity without reading later receipts", async () => {
 
   // Count actual heap rows read by the guard, including the negative lookup.
   // The baseline check can read one receipt. The identity lookup reads at most one row.
+  const warmup = await project(workspaceId, "Plan warmup project");
   const second = await project(workspaceId, "Second project");
   await db.$transaction(async (tx) => {
-    const insert = (agentSessionId: string) => tx.$executeRaw`
+    const insert = (agentSessionId: string, projectId = second.id) => tx.$executeRaw`
       INSERT INTO "HerdrAssociation" ("workspaceId", "userId", "deviceId", "streamId",
           "agentSessionId", "projectId")
       VALUES (${workspaceId}::uuid, ${userId}::uuid, ${deviceId}::uuid, ${base.streamId}::uuid,
-          ${agentSessionId}::uuid, ${second.id}::uuid)
+          ${agentSessionId}::uuid, ${projectId}::uuid)
     `;
-    // A small synthetic fixture may favor a sequential scan. Test the indexed plan.
+    // Prepare a generic sequential-scan plan on this connection, as an earlier request can do.
+    await tx.$executeRaw`SET LOCAL plan_cache_mode = force_generic_plan`;
+    await tx.$executeRaw`SET LOCAL enable_seqscan = on`;
+    await tx.$executeRaw`SET LOCAL enable_indexscan = off`;
+    await tx.$executeRaw`SET LOCAL enable_indexonlyscan = off`;
+    await tx.$executeRaw`SET LOCAL enable_bitmapscan = off`;
+    await tx.$executeRaw`DISCARD PLANS`;
+    expect(await insert(source.agentSessionId, warmup.id)).toBe(1);
+
+    // Test the indexed plan. The new planner settings do not invalidate cached plans.
+    await tx.$executeRaw`SET LOCAL enable_indexscan = on`;
+    await tx.$executeRaw`SET LOCAL enable_indexonlyscan = on`;
+    await tx.$executeRaw`SET LOCAL enable_bitmapscan = on`;
     await tx.$executeRaw`SET LOCAL enable_seqscan = off`;
+    await tx.$executeRaw`DISCARD PLANS`;
     const readCounts = () => tx.$queryRaw<{ table: string; rows: number }[]>`
       SELECT relname AS "table", (seq_tup_read + idx_tup_fetch)::int AS rows
       FROM pg_stat_xact_user_tables

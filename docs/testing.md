@@ -91,6 +91,10 @@ Chromium needs system libraries (for example `libnss3`, `libgbm1` and `libasound
 
 To keep the browsers in a different directory, set `PLAYWRIGHT_BROWSERS_PATH` for the install command and for the test command.
 
+### Herdr identity read-count test (Implemented)
+
+The test `checks a known identity without reading later receipts` in `tests/integration/herdr-monitoring.test.ts` measures the heap rows that the association guard reads. A database connection can keep a query plan from an earlier request. A change to `enable_seqscan` does not replace that cached plan. The test prepares a generic sequential-scan plan on the same connection. It then sets the planner options for the indexed check and runs `DISCARD PLANS` before the measurement. The test keeps the same positive and negative checks and the limit of two rows per table. Refer to [PostgreSQL plan caching](https://www.postgresql.org/docs/17/plpgsql-implementation.html#PLPGSQL-PLAN-CACHING) and [DISCARD](https://www.postgresql.org/docs/17/sql-discard.html).
+
 ## E2E test server (Implemented, v0.0.6)
 
 `apps/web/playwright.config.ts` starts the server with `node tests/e2e/support/start-server.ts 3100`. This launcher runs `next build` and then `next start`. The values come from `serverEnv()` in `apps/web/tests/e2e/support/env.ts`.

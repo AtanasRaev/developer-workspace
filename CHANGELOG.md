@@ -8,6 +8,8 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Fixed
 
+- The Herdr identity read-count test clears cached query plans before it measures indexed reads. The test prepares a sequential-scan plan first and keeps its two-row limit.
+
 - OpenAPI includes the report and Herdr routes, terminal timer control responses and query parameter, the 400 response for mixed authentication on account and invitation reads, and the feedback message limit after trim.
 
 - The feedback form counts Unicode code points after it removes leading and trailing whitespace. OpenAPI specifies the existing title, Herdr identifier, and device limit rules.
@@ -23,6 +25,8 @@ All notable changes to this project are in this file. The format is based on [Ke
 - The Herdr pages show readable UTC times, durations, device labels, and headings for history and activity groups. Saved links show the current agent type, the type from the current reading at link creation, or the generic Agent label. Device revocation requires confirmation, and web enrollment and CLI login show a consent statement.
 
 ### Added
+
+- An authorization matrix for the published API operations and app pages, with integration tests for the common authentication and Origin checks and browser tests for page access. The integration tests also check successful calls to 39 additional operations with the applicable signed-in accounts.
 
 - API route and schema coverage tests, an OpenAPI compatibility check in CI, deprecation header support, and a release and maintenance procedure.
 

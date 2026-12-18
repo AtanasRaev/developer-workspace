@@ -16,6 +16,8 @@ export const BASE_URL = `http://localhost:${E2E_PORT}`;
 
 /** The E2E users. Only these emails are in the allowlist of the E2E server. */
 export const E2E_USERS = {
+  matrixOwner: { name: "Matrix Owner", email: "e2e-matrix-owner@example.test" },
+  matrixOutsider: { name: "Matrix Outsider", email: "e2e-matrix-outsider@example.test" },
   feedbackAdmin: { name: "Feedback Admin", email: "e2e-feedback-admin@example.test" },
   feedbackUser: { name: "Feedback User", email: "e2e-feedback-user@example.test" },
   feedbackPending: { name: "Feedback Pending", email: "e2e-feedback-pending@example.test" },

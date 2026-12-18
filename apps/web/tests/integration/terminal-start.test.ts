@@ -271,7 +271,10 @@ describe("terminal starts", () => {
     const logs = captureLogs();
     let running: Response;
     try {
-      running = await transition(owner, request, bearer(token));
+      // A project token does not use browser Origin for authorization.
+      running = await transition(owner, request, {
+        headers: { ...bearer(token).headers, origin: crossOrigin.origin },
+      });
       expect(logs.text()).not.toContain(token);
       expect(logs.text()).not.toContain(request.gitContext.branch);
     } finally {
