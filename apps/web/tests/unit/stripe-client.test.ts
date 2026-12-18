@@ -6,6 +6,7 @@ const sdk = vi.hoisted(() => ({
   customers: { create: vi.fn() },
   checkout: { sessions: { create: vi.fn() } },
   billingPortal: { sessions: { create: vi.fn() } },
+  subscriptions: { retrieve: vi.fn() },
 }));
 vi.mock("stripe", () => ({
   default: vi.fn(function StripeMock() {
@@ -69,6 +70,31 @@ it("creates the test-mode client with the pinned API version and projects provid
     livemode: false,
   });
   expect(sdk.billingPortal.sessions.create).toHaveBeenCalledWith(portalParams, options);
+
+  sdk.subscriptions.retrieve.mockResolvedValue({
+    id: "sub_synthetic",
+    customer: { id: "cus_synthetic", email: "private@example.invalid" },
+    status: "active",
+    livemode: false,
+    items: {
+      data: [
+        {
+          price: { id: "price_synthetic", private: "synthetic" },
+          current_period_end: 1_800_000_000,
+        },
+      ],
+    },
+    metadata: { userId: "synthetic-user", private: "synthetic" },
+  });
+  expect(await stripe.retrieveSubscription("sub_synthetic")).toEqual({
+    id: "sub_synthetic",
+    customer: "cus_synthetic",
+    status: "active",
+    livemode: false,
+    items: { data: [{ price: { id: "price_synthetic" }, current_period_end: 1_800_000_000 }] },
+    metadata: { userId: "synthetic-user" },
+  });
+  expect(sdk.subscriptions.retrieve).toHaveBeenCalledWith("sub_synthetic");
 });
 
 it.each(["sk_live_synthetic", "rk_live_synthetic", "pk_live_synthetic", "unknown"])(

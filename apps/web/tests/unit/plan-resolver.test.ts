@@ -28,7 +28,7 @@ function fixture(rows: Grant[]) {
       where: ReturnType<typeof activeGrantAt>;
       orderBy: typeof currentGrantOrder;
     }) => {
-      expect(orderBy).toEqual([{ startsAt: "desc" }, { id: "desc" }]);
+      expect(orderBy).toEqual([{ plan: "desc" }, { startsAt: "desc" }, { id: "desc" }]);
       const start = where.startsAt as { lte: Date };
       const end = where.OR?.[1]?.endsAt as { gt: Date };
       return (
@@ -40,7 +40,10 @@ function fixture(rows: Grant[]) {
               (row.endsAt === where.OR?.[0]?.endsAt ||
                 (row.endsAt !== null && row.endsAt > end.gt)),
           )
-          .sort((a, b) => +b.startsAt - +a.startsAt || b.id.localeCompare(a.id))[0] ?? null
+          .sort(
+            (a, b) =>
+              b.plan.localeCompare(a.plan) || +b.startsAt - +a.startsAt || b.id.localeCompare(a.id),
+          )[0] ?? null
       );
     },
   );
@@ -77,11 +80,22 @@ it("includes the exact start and the millisecond before expiry", async () => {
   expect(findFirst.mock.calls[0]?.[0].where).toHaveProperty("userId", "user-id");
 });
 
-it("takes the latest active grant and breaks ties by ID", async () => {
-  const latest = planGrant(now, { id: "00000000-0000-4000-8000-000000000002", plan: "FREE" });
+it("gives an active Pro grant priority over a later Free grant", async () => {
+  const pro = planGrant(before);
+  const free = planGrant(now, { id: "00000000-0000-4000-8000-000000000002", plan: "FREE" });
+  const { db } = fixture([pro, free]);
+  expect(await resolveEffectivePlan("user-id", now, db)).toEqual({
+    plan: "PRO",
+    endsAt: null,
+    grantId: pro.id,
+  });
+});
+
+it("takes the latest active grant for the highest plan and breaks ties by ID", async () => {
+  const latest = planGrant(now, { id: "00000000-0000-4000-8000-000000000002" });
   const { db } = fixture([planGrant(before), planGrant(now), latest]);
   expect(await resolveEffectivePlan("user-id", now, db)).toEqual({
-    plan: "FREE",
+    plan: "PRO",
     endsAt: null,
     grantId: latest.id,
   });

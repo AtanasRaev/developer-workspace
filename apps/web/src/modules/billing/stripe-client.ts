@@ -1,9 +1,17 @@
 import "server-only";
 import Stripe from "stripe";
-import type { BillingEnv } from "@/lib/env/billing";
+import type { EnabledBillingEnv } from "./config";
 
 export const STRIPE_API_VERSION = "2025-12-15.clover";
-export type EnabledBillingEnv = Extract<BillingEnv, { enabled: true }>;
+
+export interface StripeSubscriptionSnapshot {
+  id: string;
+  customer: string;
+  status: string;
+  livemode: boolean;
+  items: { data: { price: { id: string }; current_period_end: number }[] };
+  metadata: { userId?: string };
+}
 
 export interface StripeBillingClient {
   createCustomer(
@@ -18,6 +26,7 @@ export interface StripeBillingClient {
     params: Stripe.BillingPortal.SessionCreateParams,
     options: { idempotencyKey: string },
   ): Promise<Pick<Stripe.BillingPortal.Session, "url" | "livemode">>;
+  retrieveSubscription(id: string): Promise<StripeSubscriptionSnapshot>;
 }
 
 export function createStripeBillingClient(config: EnabledBillingEnv): StripeBillingClient {
@@ -44,6 +53,25 @@ export function createStripeBillingClient(config: EnabledBillingEnv): StripeBill
     async createPortalSession(params, options) {
       const { url, livemode } = await stripe.billingPortal.sessions.create(params, options);
       return { url, livemode };
+    },
+    async retrieveSubscription(id) {
+      const subscription = await stripe.subscriptions.retrieve(id);
+      return {
+        id: subscription.id,
+        customer:
+          typeof subscription.customer === "string"
+            ? subscription.customer
+            : subscription.customer.id,
+        status: subscription.status,
+        livemode: subscription.livemode,
+        items: {
+          data: subscription.items.data.map((item) => ({
+            price: { id: item.price.id },
+            current_period_end: item.current_period_end,
+          })),
+        },
+        metadata: { userId: subscription.metadata.userId },
+      };
     },
   };
 }

@@ -1,9 +1,10 @@
 import "server-only";
 import type { EffectivePlan, Plan } from "@devws/contracts";
-import { Prisma } from "@/generated/prisma/client";
+import { Prisma, type PlanGrantSource } from "@/generated/prisma/client";
 import { getDb } from "@/lib/db";
 
 export const currentGrantOrder = [
+  { plan: "desc" },
   { startsAt: "desc" },
   { id: "desc" },
 ] satisfies Prisma.PlanGrantOrderByWithRelationInput[];
@@ -28,9 +29,10 @@ export function findActiveGrant(
   userId: string,
   now: Date,
   db: Pick<Prisma.TransactionClient, "planGrant">,
+  source?: PlanGrantSource,
 ) {
   return db.planGrant.findFirst({
-    where: { userId, ...activeGrantAt(now) },
+    where: { userId, ...activeGrantAt(now), ...(source ? { source } : {}) },
     orderBy: currentGrantOrder,
   });
 }
@@ -48,7 +50,7 @@ export function currentGrantForUser(userId: Prisma.Sql) {
       AND "revokedAt" IS NULL
       AND "startsAt" <= now()
       AND ("endsAt" IS NULL OR "endsAt" > now())
-    ORDER BY "startsAt" DESC, id DESC
+    ORDER BY plan DESC, "startsAt" DESC, id DESC
     LIMIT 1
   `;
 }

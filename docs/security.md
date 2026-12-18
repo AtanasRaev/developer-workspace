@@ -461,7 +461,7 @@ Each admin page and API request reads the current platform role from the databas
 
 The runtime database role can read the platform role. It cannot add it to a new account or update it. Use the [database operator procedure](deployment.md#platform-admin-bootstrap-implemented-v09-slice-1) to change a role. Admin API writes use the app Origin and the standard JSON body limit. Admin pages use the same nonce policy as other pages.
 
-The audit event records user IDs, action, timestamp, and the grant ID or role change. A null actor ID identifies the database operator. Keep personal information out of grant reasons. Request logs omit the query, body, and reason.
+The audit event records actor and target IDs, action, timestamp, and the grant ID or role change. A null actor ID identifies the database operator. The reserved Stripe service UUID identifies automated `STRIPE` grants and revocations. Keep personal information out of grant reasons. Request logs omit the query, body, and reason.
 
 ## Feedback access and retention (Implemented, v0.9 slice 2)
 

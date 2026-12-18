@@ -8,14 +8,10 @@ import { Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
 import { limitRequestsPerMinute } from "@/lib/api/rate-limit";
 import { getDb } from "@/lib/db";
-import { BillingEnvValidationError, parseBillingEnv, type BillingEnv } from "@/lib/env/billing";
 import { getAuthEnv } from "@/lib/env/server";
 import { resolveCurrentPlan } from "@/modules/plans/resolver";
-import {
-  createStripeBillingClient,
-  type EnabledBillingEnv,
-  type StripeBillingClient,
-} from "./stripe-client";
+import { requireBillingConfig } from "./config";
+import { createStripeBillingClient, type StripeBillingClient } from "./stripe-client";
 
 export const BILLING_REQUESTS_PER_MINUTE = 5;
 
@@ -23,22 +19,6 @@ class BillingProviderError extends Error {
   constructor() {
     super(BILLING_PROVIDER_ERROR_MESSAGE);
   }
-}
-
-function requireBillingConfig(): EnabledBillingEnv {
-  let config: BillingEnv;
-  try {
-    config = parseBillingEnv(process.env);
-  } catch (error) {
-    if (!(error instanceof BillingEnvValidationError)) throw error;
-    config = { enabled: false };
-  }
-  if (!config.enabled) {
-    throw new ApiError("SERVICE_UNAVAILABLE", {
-      details: [{ path: [], code: "billing_not_configured" }],
-    });
-  }
-  return config;
 }
 
 async function callStripe<T>(operation: () => T | Promise<T>): Promise<T> {

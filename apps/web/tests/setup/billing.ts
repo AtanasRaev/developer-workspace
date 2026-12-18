@@ -27,6 +27,9 @@ export function fakeStripeClient() {
       url: portalUrl,
       livemode: false,
     })),
+    retrieveSubscription: vi.fn<StripeBillingClient["retrieveSubscription"]>(async () => {
+      throw new Error("Configure the synthetic subscription for this test.");
+    }),
   } satisfies StripeBillingClient;
 }
 

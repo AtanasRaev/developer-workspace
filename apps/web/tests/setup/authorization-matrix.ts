@@ -86,6 +86,18 @@ const machineOnly = (machine: MachineAccess): AccessRule => ({
   anonymous: "UNAUTHENTICATED",
 });
 
+// External provider callbacks use their own verified credentials outside the client API.
+export const externalWebhookAuthorizationMatrix = {
+  stripeWebhook: {
+    path: "/api/stripe/webhook",
+    method: "POST",
+    signatureHeader: "Stripe-Signature",
+    origin: "Exempt",
+    anonymous: "VALIDATION_ERROR",
+    cookie: "UNAUTHENTICATED",
+  },
+} as const;
+
 // One reviewed entry for each published operationId. An entry describes access to a valid
 // resource, subject to the business rules for that operation (for example revision checks).
 export const apiAuthorizationMatrix: Record<string, AccessRule> = {

@@ -252,7 +252,7 @@ it("serializes concurrent grant and revoke requests and records each change once
   await expect(db.platformAuditEvent.deleteMany()).rejects.toThrow("append-only");
 });
 
-it("resolves overlapping rows and allows a new grant after expiry", async () => {
+it("keeps Pro while an overlapping Pro grant is active and allows a new grant after expiry", async () => {
   const { admin, user } = await setupUsers();
   const start = new Date("2026-01-01T00:00:00Z");
   const end = new Date("2026-01-01T00:00:01Z");
@@ -264,12 +264,12 @@ it("resolves overlapping rows and allows a new grant after expiry", async () => 
     endsAt: end,
   } as const;
   const older = await db.planGrant.create({ data: { ...data, startsAt: start, plan: "PRO" } });
-  const newer = await db.planGrant.create({
+  await db.planGrant.create({
     data: { ...data, startsAt: new Date(+start + 500), plan: "FREE" },
   });
   expect((await resolver.resolveEffectivePlan(user.userId, start)).grantId).toBe(older.id);
   expect((await resolver.resolveEffectivePlan(user.userId, new Date(+end - 1))).grantId).toBe(
-    newer.id,
+    older.id,
   );
   expect((await resolver.resolveEffectivePlan(user.userId, end)).grantId).toBeNull();
   expect((await grant(user.userId, admin.cookie)).status).toBe(200);

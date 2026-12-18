@@ -2,6 +2,7 @@ import { createHmac, randomUUID } from "node:crypto";
 import type { ErrorCode } from "@devws/contracts";
 import { EXPECTED_FEEDBACK_UPDATED_AT_HEADER } from "@devws/contracts/feedback-values";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { POST as stripeWebhook } from "@/app/api/stripe/webhook/route";
 import { GET as exportPersonalData } from "@/app/api/v1/account/export.zip/route";
 import { POST as createCheckout } from "@/app/api/v1/account/billing/checkout/route";
 import { POST as createPortal } from "@/app/api/v1/account/billing/portal/route";
@@ -66,12 +67,14 @@ import {
 } from "../setup/authorization-fixtures";
 import {
   apiAuthorizationMatrix,
+  externalWebhookAuthorizationMatrix,
   publishedOperations,
   sessionAccess,
   type SessionPrincipal,
 } from "../setup/authorization-matrix";
 import { resetTestDatabase } from "../setup/reset-db";
 import { checkoutUrl, configureBillingTest, fakeCustomerId, portalUrl } from "../setup/billing";
+import { stripeEvent, stripeWebhookRequest } from "../setup/stripe-webhook";
 import { createSignedInUser, createTeamWorkspace, type TestUser } from "../setup/users";
 
 const db = getDb();
@@ -153,6 +156,25 @@ beforeAll(async () => {
 afterAll(async () => {
   vi.unstubAllEnvs();
   await db.$disconnect();
+});
+
+it("authenticates the public Stripe webhook with the signature and permits external origins", async () => {
+  const rule = externalWebhookAuthorizationMatrix.stripeWebhook;
+  const event = stripeEvent("invoice.paid", {});
+  const unsigned = stripeWebhookRequest(event);
+  unsigned.headers.delete(rule.signatureHeader);
+  const anonymous = await stripeWebhook(unsigned);
+  expect(anonymous.status).toBe(400);
+  expect((await anonymous.json()).error.code).toBe(rule.anonymous);
+  const cookies = await stripeWebhook(stripeWebhookRequest(event, { cookie: user.cookie }));
+  expect(cookies.status).toBe(401);
+  expect((await cookies.json()).error.code).toBe(rule.cookie);
+  expect(await db.processedStripeEvent.count({ where: { stripeEventId: event.id } })).toBe(0);
+  const external = stripeWebhookRequest(event, { origin: "https://stripe.example.invalid" });
+  expect(new URL(external.url).pathname).toBe(rule.path);
+  expect(external.method).toBe(rule.method);
+  expect((await stripeWebhook(external)).status).toBe(200);
+  expect(await db.processedStripeEvent.count({ where: { stripeEventId: event.id } })).toBe(1);
 });
 
 function signedReportOptions(body: string, purpose: string) {
