@@ -2117,12 +2117,28 @@ it(
           position: 1,
         }),
       );
-      await connection.query(
-        await readFile(
-          "prisma/migrations/20261218131000_backfill_herdr_agent_identity/migration.sql",
-          "utf8",
-        ),
+      const backfill = await readFile(
+        "prisma/migrations/20261218131000_backfill_herdr_agent_identity/migration.sql",
+        "utf8",
       );
+      const locker = new pg.Client(poolConfig(process.env.TEST_DATABASE_URL!));
+      await locker.connect();
+      try {
+        assertConnectedToTestDatabase(
+          (await locker.query("SELECT current_database() AS name")).rows[0].name,
+        );
+        await locker.query("BEGIN");
+        await locker.query(`LOCK TABLE "${schema}"."HerdrSubmission" IN ACCESS EXCLUSIVE MODE`);
+        await connection.query("SET lock_timeout = 0; SET statement_timeout = '5s'");
+        try {
+          await expect(connection.query(backfill)).rejects.toMatchObject({ code: "55P03" });
+        } finally {
+          await connection.query("RESET lock_timeout; RESET statement_timeout");
+        }
+      } finally {
+        await locker.end();
+      }
+      await connection.query(backfill);
       expect(await identities(backfillDevice.id)).toEqual(backfilled);
       expect(await identities(triggerDevice.id)).toEqual(backfilled);
       const identityPrivileges = await connection.query(
