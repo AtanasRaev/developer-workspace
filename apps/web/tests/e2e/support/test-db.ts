@@ -176,6 +176,22 @@ export function setE2ePlatformRole(
   });
 }
 
+export function setMatrixTeamMemberRole(
+  workspaceId: string,
+  role: "MEMBER" | "ADMIN",
+): Promise<void> {
+  return withTestDatabase(async (client) => {
+    const { rowCount } = await client.query(
+      `UPDATE "WorkspaceMember" m SET role = $2, "membershipVersion" = gen_random_uuid(), "updatedAt" = now()
+       FROM "Workspace" w JOIN "User" owner ON owner.id = w."ownerId", "User" member
+       WHERE m."workspaceId" = w.id AND m."userId" = member.id
+         AND w.id = $1 AND w.type = 'TEAM' AND owner.email = $3 AND member.email = $4`,
+      [workspaceId, role, E2E_USERS.matrixOwner.email, E2E_USERS.matrixOutsider.email],
+    );
+    if (rowCount !== 1) throw new Error("Missing synthetic Team membership.");
+  });
+}
+
 /** The number of `User` rows with this email (case-insensitive). */
 export function countUsers(email: string): Promise<number> {
   return withTestDatabase(async (client) => {
