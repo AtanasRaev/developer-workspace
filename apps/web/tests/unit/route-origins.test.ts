@@ -275,7 +275,7 @@ it("lists every write handler with its origin control or documented exemption", 
   const documented = new Map(
     [
       ...inventory.matchAll(
-        /^\| `((?:POST|PATCH|PUT|DELETE) \/api\/(?:v1|auth)\/[^\x60]+)`\s*\|[^|]*\| ([^|]+)\|/gm,
+        /^\| `((?:POST|PATCH|PUT|DELETE) \/api\/(?:v1|auth|stripe)\/[^\x60]+)`\s*\|[^|]*\| ([^|]+)\|/gm,
       ),
     ].map(([, route, origin]) => [route, origin?.trim()]),
   );

@@ -461,7 +461,17 @@ Each admin page and API request reads the current platform role from the databas
 
 The runtime database role can read the platform role. It cannot add it to a new account or update it. Use the [database operator procedure](deployment.md#platform-admin-bootstrap-implemented-v09-slice-1) to change a role. Admin API writes use the app Origin and the standard JSON body limit. Admin pages use the same nonce policy as other pages.
 
-The audit event records user IDs, action, timestamp, and the grant ID or role change. A null actor ID identifies the database operator. Keep personal information out of grant reasons. Request logs omit the query, body, and reason.
+The audit event records actor and target IDs, action, timestamp, and the grant ID or role change. A null actor ID identifies the database operator. The reserved Stripe service UUID identifies automated `STRIPE` grants and revocations. Keep personal information out of grant reasons. Request logs omit the query, body, and reason.
+
+## Stripe test-mode billing (Implemented in the repository, v1.0)
+
+- The checkout and billing portal routes require an account session and the configured app Origin. The account ID comes from the session. Each route permits five requests per account per UTC minute. The server builds return URLs from `BETTER_AUTH_URL`.
+- The public `POST /api/stripe/webhook` route uses the Stripe signature as its credential. It is exempt from the browser Origin and CSRF check. It requires no session and rejects requests with cookies. The server verifies the original request body with `STRIPE_WEBHOOK_SECRET` and the Stripe SDK's default signature tolerance before it uses the event. An invalid, missing, or expired signature gives a generic `400`. Live-mode events are rejected. Disabled billing gives `503`.
+- The webhook limits each body to 1 MiB and applies a shared ingress limit of 600 requests per UTC minute. The event ledger has a unique event ID. The server records the ID and applies the subscription and grant changes in one transaction. Duplicate, unknown, and unhandled events give `200` with no additional grant changes. A failed transaction records no receipt, so Stripe can retry.
+- The server checks the signed customer and user references against the saved customer mapping. The server reads the current subscription state for Checkout completion and subscription updates. A subscription must have the configured Pro price and an active or trialing status to give Pro. Redirects only display notices.
+- Stripe and admin changes share the per-account advisory lock. The webhook can revoke only `STRIPE` grants, and an active `ADMIN_GRANT` continues to apply. The effective plan is Pro while any active Pro grant exists. Automated grant and revocation events use the reserved `STRIPE_SYSTEM_ACTOR_ID` (`00000000-0000-4000-8000-000000000000`). This is the service identity for audit records. Account IDs use UUID version 7. The admin page identifies this actor as Stripe.
+- Keep the API key and signing secret on the server. Configuration checks reject live-key prefixes. Logs omit Stripe keys, signatures, payloads, complete objects and customer email addresses. For ignored references, the log includes only the verified event ID and type in addition to the fixed log metadata. The runtime can insert and read processed event records. It cannot update or delete these records.
+- CI uses synthetic values, fake Stripe clients and local signature tests. The browser test intercepts the billing session requests and the returned URL navigations. The enabled-browser configuration uses a value that the app rejects as an API key before constructing the SDK. No CI test sends a Stripe API request.
 
 ## Feedback access and retention (Implemented, v0.9 slice 2)
 

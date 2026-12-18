@@ -15,6 +15,16 @@ describe("Compose startup environment check", () => {
   };
   const script = resolve(import.meta.dirname, "../../scripts/validate-server-env.ts");
 
+  it("rejects a live key at Compose startup", { timeout: 30_000 }, () => {
+    const result = spawnSync(process.execPath, ["--conditions=react-server", script], {
+      env: { ...validEnv, STRIPE_WEBHOOK_SECRET: "rk_live_synthetic" },
+      encoding: "utf8",
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toBe("STRIPE_WEBHOOK_SECRET must not contain a Stripe live-mode key.\n");
+    expect(result.stdout).toBe("");
+  });
+
   it.each([
     [
       { BETTER_AUTH_SECRET: "short-test-value" },

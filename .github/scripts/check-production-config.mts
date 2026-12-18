@@ -5,6 +5,7 @@ import {
   sensitiveProduction,
 } from "../../apps/web/scripts/vercel-env-metadata.ts";
 import { productionDatabaseUrl } from "../../apps/web/src/lib/env/production.ts";
+import { BillingEnvValidationError, parseBillingEnv } from "../../apps/web/src/lib/env/billing.ts";
 
 export async function checkProductionConfig(
   env: Readonly<Record<string, string | undefined>>,
@@ -12,10 +13,17 @@ export async function checkProductionConfig(
   request: typeof fetch = fetch,
   readSettings = () => readFileSync(".vercel/.env.production.local", "utf8"),
 ) {
-  if (mode === "vercel") {
+  const settings = mode === "vercel" ? parseEnv(readSettings()) : undefined;
+  try {
+    parseBillingEnv(env);
+    if (settings) parseBillingEnv(settings);
+  } catch (error) {
+    if (error instanceof BillingEnvValidationError) return error.message;
+    throw error;
+  }
+  if (settings) {
     const { mailSender } = await import("../../apps/web/src/lib/env/mail.ts");
     // Pull exposes Config values. Vercel supplies Secret values to the app at runtime.
-    const settings = parseEnv(readSettings());
     if (settings.DEVWS_DEPLOYMENT !== "production")
       return "Set DEVWS_DEPLOYMENT=production in Vercel.";
     if (
@@ -67,6 +75,18 @@ export async function checkProductionConfig(
       if (rows.length !== 1 || !sensitiveProduction(rows[0], false, name)) {
         return `Set exactly one ${name} Secret for Production only in Vercel.`;
       }
+    }
+    // Vercel never returns Secret values to this check, so a live Stripe key stored as a
+    // Secret could only be detected at runtime, after migrations. Production billing is not
+    // enabled in v1.0 (test mode only), so refuse the release while Stripe Secrets exist.
+    for (const name of ["STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"]) {
+      if (
+        variables.some(
+          ({ key, target }) => key === name && [target].flat().includes("production"),
+        ) ||
+        Object.hasOwn(settings, name)
+      )
+        return `Remove ${name} from the Vercel production settings. Its Secret value cannot be checked before migration, and production billing is not enabled.`;
     }
     for (const name of [
       "ALLOW_OPEN_REGISTRATION",

@@ -2,7 +2,7 @@ import type { APIRequestContext, APIResponse } from "@playwright/test";
 import { BASE_URL, E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
 import { scanAccessibility } from "./support/scan-accessibility";
-import { countSessions, setE2ePlatformRole } from "./support/test-db";
+import { countSessions, seedE2eStripeBilling, setE2ePlatformRole } from "./support/test-db";
 
 const methods = ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"];
 
@@ -117,6 +117,10 @@ test("a platform admin can grant and revoke Pro and the recipient can see the pl
   await expectUnknownAdminRoutes(page.request);
   await page.goto("/app/settings");
   await expect(page.getByRole("definition").filter({ hasText: /^Free$/ })).toBeVisible();
+  const billing = page.getByRole("region", { name: "Billing" });
+  await expect(billing.getByText("Free plan", { exact: true })).toBeVisible();
+  await expect(billing.getByRole("button", { name: "Upgrade to Pro" })).toHaveCount(0);
+  await expect(billing.getByRole("button", { name: "Manage billing" })).toHaveCount(0);
 
   const context = await browser.newContext({ baseURL: BASE_URL });
   try {
@@ -150,17 +154,38 @@ test("a platform admin can grant and revoke Pro and the recipient can see the pl
     await admin.getByRole("button", { name: "Grant plan" }).click();
     await expect(admin.getByRole("definition").filter({ hasText: /Pro until/ })).toBeVisible();
     await expect(admin.getByText("Beta access")).toBeVisible();
+    await expect(admin.getByText("ADMIN_GRANT", { exact: true })).toBeVisible();
 
     await page.reload();
     await expect(page.getByRole("definition").filter({ hasText: /Pro until/ })).toBeVisible();
+    await expect(billing.getByText("Admin grant", { exact: true })).toBeVisible();
     const userPath = new URL(admin.url()).pathname;
     expect((await page.goto(userPath))?.status()).toBe(404);
 
     await admin.getByRole("button", { name: "Revoke grant" }).click();
-    await expect(admin.getByText(/^Revoked /)).toBeVisible();
+    await expect(admin.getByText(/^Revoked \d{4}-/)).toBeVisible();
     await expect(admin.getByRole("definition").filter({ hasText: /^Free$/ })).toBeVisible();
     await page.goto("/app/settings");
     await expect(page.getByRole("definition").filter({ hasText: /^Free$/ })).toBeVisible();
+    await seedE2eStripeBilling("planRecipient", true);
+    await page.reload();
+    await expect(billing.getByText("Stripe subscription", { exact: true })).toBeVisible();
+    await expect(billing.getByText("Active", { exact: true })).toBeVisible();
+    await expect(billing.getByText("2027-01-15 12:30 UTC", { exact: true })).toBeVisible();
+    await expect(billing.getByRole("button", { name: "Manage billing" })).toHaveCount(0);
+    await admin.reload();
+    await expect(admin.getByText("STRIPE", { exact: true })).toBeVisible();
+    await expect(admin.getByText("Stripe", { exact: true })).toBeVisible();
+    await expect(admin.getByRole("button", { name: "Revoke grant" })).toHaveCount(0);
+    await admin.getByLabel("End date and time (UTC, optional)").fill(until);
+    await admin.getByLabel("Reason").fill("Timed admin access");
+    await admin.getByRole("button", { name: "Grant plan" }).click();
+    await expect(admin.getByText("Timed admin access")).toBeVisible();
+    await expect(admin.getByRole("definition").filter({ hasText: /^Pro$/ })).toBeVisible();
+    await expect(admin.getByRole("definition").filter({ hasText: /Pro until/ })).toHaveCount(0);
+    await page.reload();
+    await expect(billing.getByText("Admin grant", { exact: true })).toBeVisible();
+    await expect(billing.getByRole("definition").filter({ hasText: /Pro until/ })).toHaveCount(0);
     await setE2ePlatformRole("USER");
     expect(await countSessions(E2E_USERS.platformAdmin.email)).toBeGreaterThan(0);
     await expectUnknownAdminRoutes(admin.request, userPath);

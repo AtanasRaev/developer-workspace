@@ -92,6 +92,7 @@ describe("self-hosting with Compose", () => {
       "src/lib/env/server.ts",
       "src/lib/env/production.ts",
       "src/lib/env/mail.ts",
+      "src/lib/env/billing.ts",
     ]);
     expect(dockerfile).toContain("COPY apps/web/src/lib/env/production.ts ./src/lib/env/");
     expect(dockerfile).toContain(
@@ -116,11 +117,17 @@ describe("self-hosting with Compose", () => {
     );
     expect(web.environment?.AUTH_TRUSTED_PROXY).toBe("none");
     expect(web.environment?.TRUSTED_PROXY_HOPS).toBe("${TRUSTED_PROXY_HOPS-0}");
-    for (const key of ["GITHUB_PILOT_PRIVATE_KEY", "RESEND_API_KEY"]) {
+    for (const key of [
+      "GITHUB_PILOT_PRIVATE_KEY",
+      "RESEND_API_KEY",
+      "STRIPE_SECRET_KEY",
+      "STRIPE_WEBHOOK_SECRET",
+      "STRIPE_PRO_PRICE_ID",
+    ]) {
       expect(web.environment?.[key]).toBe(`${"${"}${key}:-}`);
     }
     expect(dockerfile).not.toMatch(
-      /\b(POSTGRES_PASSWORD|RUNTIME_DATABASE_PASSWORD|DATABASE_URL|DIRECT_URL|BETTER_AUTH_SECRET)\b/,
+      /\b(POSTGRES_PASSWORD|RUNTIME_DATABASE_PASSWORD|DATABASE_URL|DIRECT_URL|BETTER_AUTH_SECRET|STRIPE_SECRET_KEY|STRIPE_WEBHOOK_SECRET|STRIPE_PRO_PRICE_ID)\b/,
     );
   });
 });

@@ -56,6 +56,18 @@ describe("ci.yml", () => {
   it("keeps the job name Verify for the deploy guard and the owner review", () => {
     expect(values(ci, "name")).toContain("Verify");
   });
+
+  it("runs the enabled billing browser test after the default E2E suite", () => {
+    const steps = ci.split("\n      - name: ");
+    const regular = steps.findIndex((step) => step.startsWith("E2E tests (after"));
+    const billing = steps.findIndex((step) => step.startsWith("E2E billing controls"));
+    expect(regular).toBeGreaterThanOrEqual(0);
+    expect(billing).toBe(regular + 1);
+    expect(steps[regular]).toContain('DEVWS_E2E_BILLING_ENABLED: "0"');
+    expect(steps[billing]).toContain('DEVWS_E2E_BILLING_ENABLED: "1"');
+    expect(steps[billing]).toContain("pnpm test:e2e billing.spec.ts");
+    expect(steps[billing]).not.toMatch(/^\s*if:/m);
+  });
 });
 
 describe("all workflows", () => {

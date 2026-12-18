@@ -2,7 +2,10 @@ import { createHmac, randomUUID } from "node:crypto";
 import type { ErrorCode } from "@devws/contracts";
 import { EXPECTED_FEEDBACK_UPDATED_AT_HEADER } from "@devws/contracts/feedback-values";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { POST as stripeWebhook } from "@/app/api/stripe/webhook/route";
 import { GET as exportPersonalData } from "@/app/api/v1/account/export.zip/route";
+import { POST as createCheckout } from "@/app/api/v1/account/billing/checkout/route";
+import { POST as createPortal } from "@/app/api/v1/account/billing/portal/route";
 import { PATCH as setOnboardingPreference } from "@/app/api/v1/account/onboarding/route";
 import { GET as listAdminFeedback } from "@/app/api/v1/admin/feedback/route";
 import { GET as listAdminUsers } from "@/app/api/v1/admin/users/route";
@@ -64,11 +67,14 @@ import {
 } from "../setup/authorization-fixtures";
 import {
   apiAuthorizationMatrix,
+  externalWebhookAuthorizationMatrix,
   publishedOperations,
   sessionAccess,
   type SessionPrincipal,
 } from "../setup/authorization-matrix";
 import { resetTestDatabase } from "../setup/reset-db";
+import { checkoutUrl, configureBillingTest, fakeCustomerId, portalUrl } from "../setup/billing";
+import { stripeEvent, stripeWebhookRequest } from "../setup/stripe-webhook";
 import { createSignedInUser, createTeamWorkspace, type TestUser } from "../setup/users";
 
 const db = getDb();
@@ -87,6 +93,7 @@ let personalWorkspaceIds: Map<string, string>;
 
 beforeAll(async () => {
   await resetTestDatabase(db);
+  configureBillingTest();
   user = await createSignedInUser(db, "matrix-user@example.com");
   admin = await createSignedInUser(db, "matrix-admin@example.com");
   demoted = await createSignedInUser(db, "matrix-demoted@example.com");
@@ -149,6 +156,25 @@ beforeAll(async () => {
 afterAll(async () => {
   vi.unstubAllEnvs();
   await db.$disconnect();
+});
+
+it("authenticates the public Stripe webhook with the signature and permits external origins", async () => {
+  const rule = externalWebhookAuthorizationMatrix.stripeWebhook;
+  const event = stripeEvent("invoice.paid", {});
+  const unsigned = stripeWebhookRequest(event);
+  unsigned.headers.delete(rule.signatureHeader);
+  const anonymous = await stripeWebhook(unsigned);
+  expect(anonymous.status).toBe(400);
+  expect((await anonymous.json()).error.code).toBe(rule.anonymous);
+  const cookies = await stripeWebhook(stripeWebhookRequest(event, { cookie: user.cookie }));
+  expect(cookies.status).toBe(401);
+  expect((await cookies.json()).error.code).toBe(rule.cookie);
+  expect(await db.processedStripeEvent.count({ where: { stripeEventId: event.id } })).toBe(0);
+  const external = stripeWebhookRequest(event, { origin: "https://stripe.example.invalid" });
+  expect(new URL(external.url).pathname).toBe(rule.path);
+  expect(external.method).toBe(rule.method);
+  expect((await stripeWebhook(external)).status).toBe(200);
+  expect(await db.processedStripeEvent.count({ where: { stripeEventId: event.id } })).toBe(1);
 });
 
 function signedReportOptions(body: string, purpose: string) {
@@ -322,6 +348,36 @@ describe("authorized account operations", () => {
     expect(new Uint8Array(await archive.arrayBuffer()).slice(0, 2)).toEqual(
       new Uint8Array([0x50, 0x4b]),
     );
+
+    expect(
+      await permittedData(
+        principal,
+        "createBillingCheckoutSession",
+        createCheckout,
+        "/account/billing/checkout",
+        {
+          method: "POST",
+          headers: writeHeaders,
+        },
+      ),
+    ).toEqual({ url: checkoutUrl });
+    expect(await db.billingCustomer.findUnique({ where: { userId: person.userId } })).toMatchObject(
+      {
+        stripeCustomerId: fakeCustomerId(person.userId),
+      },
+    );
+    expect(
+      await permittedData(
+        principal,
+        "createBillingPortalSession",
+        createPortal,
+        "/account/billing/portal",
+        {
+          method: "POST",
+          headers: writeHeaders,
+        },
+      ),
+    ).toEqual({ url: portalUrl });
 
     expect(
       await permittedData(

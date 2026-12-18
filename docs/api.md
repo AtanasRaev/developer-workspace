@@ -96,6 +96,20 @@ Each route requires a browser session and current Team membership. A Personal wo
 - All routes require a browser session. Writes require the permitted Origin. IDs are random UUIDs in response or request bodies. They grant no access by themselves. The app logs only the fixed API route pattern.
 - Matching ignores case and treats all other email characters literally. Invitations expire after seven 24-hour days. Each Team and each invitee can have up to 50 pending invitations. A duplicate invitation or ineligible address gives a generic `409`. Reload the owner list after an uncertain issue response before trying again.
 
+## Billing session routes (Implemented in the repository, v1.0)
+
+- `POST /api/v1/account/billing/checkout` opens Stripe test-mode Checkout for the Pro plan. The account must have a current session and the permitted Origin. The server checks the current plan under the account grant lock. An active Pro plan gives `409 CONFLICT` with detail code `already_pro`. If an open subscription Checkout session exists for the customer, the server returns its URL.
+- `POST /api/v1/account/billing/portal` opens the Stripe billing portal for the account. The account must have a saved Stripe customer. A missing customer gives `404 NOT_FOUND`.
+- Each route returns `200` with `{ "data": { "url": "..." } }`. The session URL uses HTTPS. Checkout success and cancel URLs and the portal return URL use `BETTER_AUTH_URL` and return to `/app/settings`.
+- The routes need no request body. They use the signed-in user ID. Reuse the same UUID in `x-request-id` if you retry a request with an unknown result. The server uses this UUID and the account ID for the Stripe session idempotency key.
+- Each route permits five requests per minute per account. An incomplete billing configuration gives `503 SERVICE_UNAVAILABLE` with detail code `billing_not_configured`. A Stripe failure gives `502` with code `BILLING_PROVIDER_ERROR` and a fixed message.
+
+## Stripe webhook (Implemented in the repository, v1.0)
+
+Stripe sends test-mode events to `POST /api/stripe/webhook`. The server verifies the `Stripe-Signature` header against the original request body with the Stripe SDK. The route permits requests without a browser session or Origin header. It rejects cookies, invalid signatures, and live-mode events. The body limit is 1 MiB. The shared ingress limit is 600 requests per UTC minute.
+
+The route returns `200` with an empty body after a successful transaction. It also returns `200` for duplicate events, unhandled event types, and unknown or mismatched customer references. An incomplete billing configuration gives `503`. An invalid or expired signature gives `400`. A transaction failure leaves the event unprocessed so Stripe can retry.
+
 ## Project routes (Implemented, v0.1 first slice)
 
 Each route starts with `/api/v1/workspaces/{id}/projects`. These rules apply to the Personal workspace. Only its owner can use these routes. The owner must have `OWNER` membership. Rate access has a separate check. Project list and detail responses contain no rate data.
@@ -599,12 +613,12 @@ The response gives the dates and a `projects` array in `data`. An empty result g
 
 ## Platform administration (Implemented, v0.9 slice 1)
 
-| Method and path                                        | Result                                                                                                     |
-| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
-| `GET /api/v1/admin/users`                              | A page of users by ID. Each item contains `id`, `name`, `email`, `role`, `effectivePlan`, and `createdAt`. |
-| `GET /api/v1/admin/users/{userId}/grants`              | The user and a page of grant history, newest first.                                                        |
-| `POST /api/v1/admin/users/{userId}/grants`             | The new grant or the identical active grant. A different active grant gives `409 CONFLICT`.                |
-| `DELETE /api/v1/admin/users/{userId}/grants/{grantId}` | The revoked grant. A repeat returns the same saved grant.                                                  |
+| Method and path                                        | Result                                                                                                        |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/admin/users`                              | A page of users by ID. Each item contains `id`, `name`, `email`, `role`, `effectivePlan`, and `createdAt`.    |
+| `GET /api/v1/admin/users/{userId}/grants`              | The user and a page of `ADMIN_GRANT` history, newest first.                                                   |
+| `POST /api/v1/admin/users/{userId}/grants`             | The new admin grant or the identical active admin grant. A different active admin grant gives `409 CONFLICT`. |
+| `DELETE /api/v1/admin/users/{userId}/grants/{grantId}` | The revoked grant. A repeat returns the same saved grant.                                                     |
 
 The server checks the current platform role before it validates admin API input or renders an admin page. For a caller without a current platform admin session, the server uses the same response path as for an unknown URL. Each API method gives the same status, headers, and body as an unknown API route. The admin pages give the same 404 HTML and metadata as an unknown page. Admin writes use the exact Origin check.
 

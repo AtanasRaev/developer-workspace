@@ -4,6 +4,7 @@ import {
   type CreatePlanGrantInput,
   DEFAULT_PAGE_LIMIT,
   Plan,
+  PlanGrantSource,
   type ListAdminUsersQuery,
   type ListPlanGrantsQuery,
   type PlanGrantItem,
@@ -14,6 +15,7 @@ import { decodeCursor, encodeCursor } from "@/lib/api/cursor";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
 import { lockPlatformAdmin } from "./authorization";
+import { lockPlanGrants, planDatabaseTime } from "./grant-lock";
 import {
   currentGrantForUser,
   effectivePlanOf,
@@ -32,10 +34,16 @@ function userItem(
 
 function grantItem(grant: PlanGrant): PlanGrantItem {
   return {
-    ...grant,
+    id: grant.id,
+    userId: grant.userId,
+    plan: grant.plan,
+    source: PlanGrantSource.parse(grant.source),
     startsAt: grant.startsAt.toISOString(),
     endsAt: grant.endsAt?.toISOString() ?? null,
     revokedAt: grant.revokedAt?.toISOString() ?? null,
+    revokedBy: grant.revokedBy,
+    grantedBy: grant.grantedBy,
+    reason: grant.reason,
     createdAt: grant.createdAt.toISOString(),
     updatedAt: grant.updatedAt.toISOString(),
   };
@@ -102,7 +110,13 @@ export async function listAdminUsers(query: ListAdminUsersQuery, db = getDb()) {
   };
 }
 
-export async function getAdminUserGrants(userId: string, query: ListPlanGrantsQuery, db = getDb()) {
+/** Read the page history from one snapshot. The REST API requests admin grants only. */
+export async function getAdminUserGrantHistory(
+  userId: string,
+  query: ListPlanGrantsQuery,
+  db = getDb(),
+  source?: "ADMIN_GRANT",
+) {
   const limit = query.limit ?? DEFAULT_PAGE_LIMIT;
   const after = query.cursor ? decodeHistoryCursor(query.cursor) : undefined;
   return db.$transaction(
@@ -114,10 +128,12 @@ export async function getAdminUserGrants(userId: string, query: ListPlanGrantsQu
       });
       if (!user) throw new ApiError("NOT_FOUND");
       const effectivePlan = await resolveCurrentPlan(user.id, tx);
-      const grants = await tx.$queryRaw<PlanGrant[]>`
-      SELECT *
+      const grants = await tx.$queryRaw<(PlanGrant & { active: boolean })[]>`
+      SELECT *, ("revokedAt" IS NULL AND "startsAt" <= now()
+        AND ("endsAt" IS NULL OR "endsAt" > now())) AS active
       FROM "PlanGrant"
       WHERE "userId" = ${userId}::uuid
+      ${source ? Prisma.sql`AND source = ${source}::"PlanGrantSource"` : Prisma.empty}
       ${after ? Prisma.sql`AND ("startsAt", id) < (${after.startsAt}::timestamptz, ${after.id}::uuid)` : Prisma.empty}
       ORDER BY "startsAt" DESC, id DESC
       LIMIT ${limit + 1}
@@ -125,7 +141,7 @@ export async function getAdminUserGrants(userId: string, query: ListPlanGrantsQu
       return {
         data: {
           user: userItem(user, effectivePlan),
-          grants: grants.slice(0, limit).map(grantItem),
+          grants: grants.slice(0, limit),
         },
         pagination: {
           nextCursor: grants.length > limit ? encodeHistoryCursor(grants[limit - 1]!) : null,
@@ -136,20 +152,15 @@ export async function getAdminUserGrants(userId: string, query: ListPlanGrantsQu
   );
 }
 
+export async function getAdminUserGrants(userId: string, query: ListPlanGrantsQuery, db = getDb()) {
+  const { data, pagination } = await getAdminUserGrantHistory(userId, query, db, "ADMIN_GRANT");
+  return { data: { user: data.user, grants: data.grants.map(grantItem) }, pagination };
+}
+
 /** Hold the actor's current role through the write. Serialize all grant changes for the target. */
 async function lockGrantWrite(tx: Prisma.TransactionClient, actorId: string, userId: string) {
   await lockPlatformAdmin(tx, actorId);
-  await tx.$executeRaw`
-    SELECT pg_advisory_xact_lock(hashtextextended('plan-grant:' || (${userId}::uuid)::text, 0))
-  `;
-}
-
-// The lock can wait for an earlier write. Read the database time of this statement.
-async function databaseTime(tx: Prisma.TransactionClient) {
-  const [row] = await tx.$queryRaw<
-    [{ now: Date }]
-  >`SELECT date_trunc('milliseconds', GREATEST(now(), statement_timestamp())) AS now`;
-  return row.now;
+  await lockPlanGrants(tx, userId);
 }
 
 export async function grantPlan(actorId: string, userId: string, input: CreatePlanGrantInput) {
@@ -158,16 +169,15 @@ export async function grantPlan(actorId: string, userId: string, input: CreatePl
     await lockGrantWrite(tx, actorId, userId);
     const target = await tx.user.findUnique({ where: { id: userId }, select: { id: true } });
     if (!target) throw new ApiError("NOT_FOUND");
-    const now = await databaseTime(tx);
+    const now = await planDatabaseTime(tx);
     if (endsAt && (!Number.isFinite(endsAt.getTime()) || endsAt <= now)) {
       throw new ApiError("VALIDATION_ERROR", {
         details: [{ path: ["endsAt"], code: "must_be_future" }],
       });
     }
-    const current = await findActiveGrant(target.id, now, tx);
+    const current = await findActiveGrant(target.id, now, tx, "ADMIN_GRANT");
     if (current) {
       if (
-        current.source === "ADMIN_GRANT" &&
         current.plan === input.plan &&
         current.endsAt?.getTime() === endsAt?.getTime() &&
         current.reason === input.reason
@@ -207,9 +217,9 @@ export async function revokePlan(actorId: string, userId: string, grantId: strin
     await lockGrantWrite(tx, actorId, userId);
     const grant = await tx.planGrant.findUnique({ where: { id: grantId, userId } });
     if (!grant) throw new ApiError("NOT_FOUND");
-    if (grant.revokedAt) return grantItem(grant);
     if (grant.source !== "ADMIN_GRANT") throw new ApiError("CONFLICT");
-    const now = await databaseTime(tx);
+    if (grant.revokedAt) return grantItem(grant);
+    const now = await planDatabaseTime(tx);
     const revoked = await tx.planGrant.update({
       where: { id: grant.id },
       data: { revokedAt: now, revokedBy: actorId, updatedAt: now },

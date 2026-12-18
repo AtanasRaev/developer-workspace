@@ -180,7 +180,14 @@ jobs:
         run: pnpm --filter @devws/web exec playwright install --with-deps chromium
 
       - name: E2E tests (after the integration tests, never at the same time)
+        env:
+          DEVWS_E2E_BILLING_ENABLED: "0"
         run: node apps/web/scripts/with-font-fixture.ts pnpm test:e2e
+
+      - name: E2E billing controls (synthetic configuration)
+        env:
+          DEVWS_E2E_BILLING_ENABLED: "1"
+        run: node apps/web/scripts/with-font-fixture.ts pnpm test:e2e billing.spec.ts
 
       - name: Keep the Playwright results of a failed run
         if: failure()

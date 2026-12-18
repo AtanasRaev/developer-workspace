@@ -28,6 +28,16 @@ process.env.SIGNUP_ALLOWED_EMAILS = "owner@example.com, Second@Example.COM ";
 // single-value X-Forwarded-For header as on Vercel. auth-client-ip.test.ts covers both modes.
 process.env.AUTH_TRUSTED_PROXY = "vercel";
 process.env.TRUSTED_PROXY_HOPS = "0";
+// Each billing test enables the feature with synthetic values and injects its own client.
+process.env.STRIPE_SECRET_KEY = "";
+process.env.STRIPE_WEBHOOK_SECRET = "";
+process.env.STRIPE_PRO_PRICE_ID = "";
+vi.mock("@/modules/billing/stripe-client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/modules/billing/stripe-client")>()),
+  createStripeBillingClient: vi.fn(() => {
+    throw new Error("Inject a fake Stripe client for billing tests.");
+  }),
+}));
 
 const capture = mkdtempSync(join(tmpdir(), "devws-integration-mail-"));
 process.env.DEVWS_TEST_MAIL_DIR = capture;

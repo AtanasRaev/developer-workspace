@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
+import { BillingSection } from "@/components/app/billing-section";
 import { readWorkspacePageCursor, WorkspacePageLinks } from "@/components/app/workspace-page-links";
 import { buttonVariants } from "@/components/ui/button";
 import { withPageErrors } from "@/lib/page-errors";
 import { requirePageSession } from "@/lib/page-session";
+import { getAccountBilling } from "@/modules/billing/account";
 import { isPlatformAdmin } from "@/modules/plans/authorization";
-import { PLAN_CATALOG } from "@/modules/plans/catalog";
-import { resolveCurrentPlan } from "@/modules/plans/resolver";
 import { listWorkspacesForUser } from "@/modules/workspaces/queries";
 
 export const metadata: Metadata = { title: "Account settings · Developer Workspace" };
@@ -13,11 +13,12 @@ export const metadata: Metadata = { title: "Account settings · Developer Worksp
 export default async function AccountSettingsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ cursor?: string | string[] }>;
+  searchParams: Promise<{ cursor?: string | string[]; billing?: string | string[] }>;
 }) {
   const principal = await requirePageSession();
-  const after = readWorkspacePageCursor((await searchParams).cursor);
-  const [{ items, pagination }, plan, isAdmin] = await withPageErrors(() =>
+  const query = await searchParams;
+  const after = readWorkspacePageCursor(query.cursor);
+  const [{ items, pagination }, billing, isAdmin] = await withPageErrors(() =>
     Promise.all([
       listWorkspacesForUser(principal, {
         limit: 20,
@@ -25,28 +26,14 @@ export default async function AccountSettingsPage({
         after,
         roles: ["OWNER", "ADMIN"],
       }),
-      resolveCurrentPlan(principal.userId),
+      getAccountBilling(principal.userId),
       isPlatformAdmin(principal.userId),
     ]),
   );
   return (
     <main id="main-content" tabIndex={-1} className="grid gap-6">
       <h1 className="text-2xl font-semibold tracking-tight">Account settings</h1>
-      <dl className="flex flex-wrap gap-2">
-        <dt className="font-medium">Plan</dt>
-        <dd>
-          {PLAN_CATALOG[plan.plan].label}
-          {plan.endsAt ? (
-            <>
-              {" "}
-              until{" "}
-              <time dateTime={plan.endsAt}>{plan.endsAt.slice(0, 16).replace("T", " ")} UTC</time>
-            </>
-          ) : plan.grantId ? (
-            " · No end date"
-          ) : null}
-        </dd>
-      </dl>
+      <BillingSection billing={billing} checkoutReturn={query.billing} />
       {isAdmin && (
         <a href="/admin" className="w-fit underline underline-offset-4">
           Platform administration

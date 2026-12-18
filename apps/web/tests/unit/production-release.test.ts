@@ -47,6 +47,71 @@ function checkSettings(payload: unknown) {
   return checkProductionConfig(env, "vercel", async () => Response.json(payload), settings);
 }
 
+describe("production Stripe configuration", () => {
+  const names = ["STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "STRIPE_PRO_PRICE_ID"];
+  const prefixes = ["sk_live_", "rk_live_", "pk_live_"];
+
+  it.each(names.flatMap((name) => prefixes.map((prefix) => [name, prefix] as const)))(
+    "rejects %s with prefix %s in workflow inputs and Vercel settings",
+    async (name, prefix) => {
+      const value = `${prefix}synthetic`;
+      const message = `${name} must not contain a Stripe live-mode key.`;
+      const request = vi.fn<typeof fetch>();
+      await expect(
+        checkProductionConfig(
+          { ...env, PRODUCTION_ENABLED: "true", [name]: value },
+          undefined,
+          request,
+        ),
+      ).resolves.toBe(message);
+      await expect(
+        checkProductionConfig(env, "vercel", request, () => `${settings()}\n${name}=${value}`),
+      ).resolves.toBe(message);
+      expect(request).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"])(
+    "stops the release before migration when %s is a production Secret it cannot read",
+    async (name) => {
+      const message = `Remove ${name} from the Vercel production settings. Its Secret value cannot be checked before migration, and production billing is not enabled.`;
+      const withSecret = {
+        envs: [...secrets, { key: name, target: ["production"], type: "sensitive" }],
+        hiddenProductionEnvCount: 0,
+      };
+      // Metadata only: the value is hidden, so a live key could not be detected here.
+      await expect(checkSettings(withSecret)).resolves.toBe(message);
+      // A pulled placeholder entry alone also stops the release.
+      await expect(
+        checkProductionConfig(
+          env,
+          "vercel",
+          async () => Response.json({ envs: secrets, hiddenProductionEnvCount: 0 }),
+          () => `${settings()}\n${name}=`,
+        ),
+      ).resolves.toBe(message);
+      // A Preview-only variable does not affect production.
+      await expect(
+        checkSettings({
+          envs: [...secrets, { key: name, target: ["preview"], type: "sensitive" }],
+          hiddenProductionEnvCount: 0,
+        }),
+      ).resolves.toBeUndefined();
+    },
+  );
+
+  it("accepts optional test-mode settings", async () => {
+    await expect(
+      checkProductionConfig(
+        env,
+        "vercel",
+        async () => Response.json({ envs: secrets, hiddenProductionEnvCount: 0 }),
+        () => `${settings()}\nSTRIPE_PRO_PRICE_ID=price_synthetic`,
+      ),
+    ).resolves.toBeUndefined();
+  });
+});
+
 it(
   "runs the first production config check from a checkout without dependencies",
   { timeout: 30_000 },
@@ -60,6 +125,7 @@ it(
         "apps/web/scripts/vercel-env-metadata.ts",
         "apps/web/src/lib/env/production.ts",
         "apps/web/src/lib/env/mail.ts",
+        "apps/web/src/lib/env/billing.ts",
       ]) {
         mkdirSync(dirname(join(checkout, file)), { recursive: true });
         cpSync(join(root, file), join(checkout, file));

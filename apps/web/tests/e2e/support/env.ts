@@ -42,6 +42,7 @@ export const E2E_USERS = {
   feedbackLength: { name: "Feedback Length", email: "e2e-feedback-length@example.test" },
   platformAdmin: { name: "Platform Admin", email: "e2e-platform-admin@example.test" },
   planRecipient: { name: "Plan Recipient", email: "e2e-plan-recipient@example.test" },
+  billingUser: { name: "Billing User", email: "e2e-billing-user@example.test" },
   accessibility: { name: "Accessibility Tester", email: "e2e-a11y@example.test" },
   accessibilityTeam: { name: "Team Owner", email: "e2e-a11y-team@example.test" },
   accessibilityAuth: { name: "Account Tester", email: "e2e-a11y-auth@example.test" },
@@ -205,6 +206,15 @@ export function serverEnv(databaseUrl: string = runtimeDatabaseUrl()): Record<st
     GITHUB_PILOT_BINDING: JSON.stringify(E2E_GITHUB_BINDING),
     // The browser test intercepts the listing API. An unparseable key prevents any real calls.
     GITHUB_PILOT_PRIVATE_KEY: "e2e-unparseable-key-for-browser-tests",
+    // Enable the controls without a usable API key. The server rejects it before constructing
+    // the Stripe SDK if a browser request reaches the real billing routes.
+    ...(process.env.DEVWS_E2E_BILLING_ENABLED === "1"
+      ? {
+          STRIPE_SECRET_KEY: "e2e-no-stripe",
+          STRIPE_WEBHOOK_SECRET: "whsec_e2e",
+          STRIPE_PRO_PRICE_ID: "price_e2e",
+        }
+      : {}),
   };
 }
 

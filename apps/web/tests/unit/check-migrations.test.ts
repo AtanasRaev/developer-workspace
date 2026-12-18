@@ -294,6 +294,25 @@ describe("the migrations in the repository", () => {
     expect(compareWithApplied(disk, []).problems).toEqual([]);
   });
 
+  it("commits the Stripe enum addition separately from the table migration", () => {
+    const disk = readMigrations(MIGRATIONS_DIR);
+    const source = disk.get("20261218140000_stripe_plan_grant_source")!;
+    const billing = disk.get("20261218141000_stripe_billing")!;
+    expect(source).toContain(`ALTER TYPE "PlanGrantSource" ADD VALUE 'STRIPE';`);
+    expect(splitStatements(source)).toEqual([
+      "BEGIN",
+      "SET LOCAL lock_timeout = '2s'",
+      `ALTER TYPE "" ADD VALUE 'STRIPE'`,
+      "COMMIT",
+    ]);
+    expect(splitStatements(billing).slice(0, 2)).toEqual([
+      "BEGIN",
+      "SET LOCAL lock_timeout = '2s'",
+    ]);
+    expect(splitStatements(billing).at(-1)).toBe("COMMIT");
+    expect(findBreakingStatements(billing)).toEqual([]);
+  });
+
   it("are not changed after they were applied (checksums of the applied files)", () => {
     // SHA-256 of the files as they were applied to the Neon databases in v0.0.2 and v0.0.3. The
     // same values are in `_prisma_migrations.checksum`. Never change an applied migration.

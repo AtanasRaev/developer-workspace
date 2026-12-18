@@ -45,6 +45,7 @@ import {
 } from "./plans";
 import { DevelopmentCostReport } from "./development-cost-report";
 import { OnboardingPreference } from "./onboarding";
+import { BillingProviderErrorResponse, BillingSession } from "./billing";
 import { z } from "zod";
 import {
   CompletedSessionAssociationParams,
@@ -189,6 +190,8 @@ const components = {
   AdminUserListEnvelope: listEnvelope(AdminUserItem),
   AdminUserGrantsEnvelope: dataEnvelope(AdminUserGrants).extend({ pagination: Pagination }),
   PlanGrantEnvelope: dataEnvelope(PlanGrantItem),
+  BillingSessionEnvelope: dataEnvelope(BillingSession),
+  BillingProviderErrorResponse,
   CompletedTimerSessionListEnvelope: listEnvelope(CompletedTimerSessionItem),
   CompletedSessionAssociationEnvelope: dataEnvelope(CompletedSessionAssociationResult),
   ErrorCode,
@@ -497,6 +500,13 @@ const originParameter = {
   required: true,
   description: "Must match the configured application origin.",
   schema: { type: "string" },
+};
+const billingRequestIdParameter = {
+  name: "x-request-id",
+  in: "header",
+  required: false,
+  description: "Reuse the same UUID to retry one billing session request.",
+  schema: { type: "string", format: "uuid" },
 };
 
 const PROJECT_ERRORS = {
@@ -1115,6 +1125,56 @@ export function buildOpenApiDocument(sessionCookieName: string) {
             "403": errorResponse("The origin is not allowed."),
             "409": errorResponse("The account cannot request a code yet or the code is invalid."),
             "503": errorResponse("Email delivery is unavailable."),
+            ...AUTH_ERRORS,
+          },
+        },
+      },
+      "/api/v1/account/billing/checkout": {
+        post: {
+          operationId: "createBillingCheckoutSession",
+          summary: "Open Stripe test-mode Checkout for the signed-in account.",
+          security: SESSION_SECURITY,
+          parameters: [originParameter, billingRequestIdParameter],
+          responses: {
+            "200": successResponse("The Checkout session URL.", "BillingSessionEnvelope"),
+            "400": errorResponse("The request is not valid."),
+            "403": errorResponse("The origin is not allowed."),
+            "409": errorResponse(
+              "The account already has the Pro plan. Detail code `already_pro`.",
+            ),
+            "413": payloadTooLarge,
+            "429": errorResponse("The account billing request limit was reached."),
+            "502": response(
+              "Stripe could not complete the request.",
+              jsonContent("BillingProviderErrorResponse"),
+            ),
+            "503": errorResponse(
+              "Billing is not configured. Detail code `billing_not_configured`.",
+            ),
+            ...AUTH_ERRORS,
+          },
+        },
+      },
+      "/api/v1/account/billing/portal": {
+        post: {
+          operationId: "createBillingPortalSession",
+          summary: "Open the Stripe test-mode billing portal for the signed-in account.",
+          security: SESSION_SECURITY,
+          parameters: [originParameter, billingRequestIdParameter],
+          responses: {
+            "200": successResponse("The billing portal session URL.", "BillingSessionEnvelope"),
+            "400": errorResponse("The request is not valid."),
+            "403": errorResponse("The origin is not allowed."),
+            "404": errorResponse("The account has no billing customer."),
+            "413": payloadTooLarge,
+            "429": errorResponse("The account billing request limit was reached."),
+            "502": response(
+              "Stripe could not complete the request.",
+              jsonContent("BillingProviderErrorResponse"),
+            ),
+            "503": errorResponse(
+              "Billing is not configured. Detail code `billing_not_configured`.",
+            ),
             ...AUTH_ERRORS,
           },
         },

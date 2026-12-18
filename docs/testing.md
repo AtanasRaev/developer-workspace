@@ -68,6 +68,12 @@ Run these commands in the repository root.
    node apps/web/scripts/with-font-fixture.ts pnpm test:e2e
    ```
 
+   The default browser run uses disabled billing. To test the enabled billing controls, run the billing test separately. The test uses synthetic environment values and intercepts the session requests and Stripe page navigations. The supplied API key causes the server to reject Stripe client creation if the request reaches the real billing route. CI runs both browser configurations in sequence.
+
+   ```sh
+   DEVWS_E2E_BILLING_ENABLED=1 node apps/web/scripts/with-font-fixture.ts pnpm test:e2e billing.spec.ts
+   ```
+
 The CI verification and Compose smoke builds use this fixture. It reads Geist from the installed Next.js package.
 
 **Caution:** `pnpm test:e2e` runs `next build` in `apps/web`. The build replaces the production build in `apps/web/.next`. After an E2E run, `pnpm start` uses the build of the E2E run. Run the command in step 4 again before you use `pnpm start` for other work.
@@ -337,6 +343,7 @@ pnpm test:integration
 env -i PATH="$PATH" HOME="$HOME" CI=true NEXT_TELEMETRY_DISABLED=1 node apps/web/scripts/with-font-fixture.ts pnpm build
 pnpm --filter @devws/web exec node scripts/check-js-budget.ts
 node apps/web/scripts/with-font-fixture.ts pnpm test:e2e
+DEVWS_E2E_BILLING_ENABLED=1 node apps/web/scripts/with-font-fixture.ts pnpm test:e2e billing.spec.ts
 ```
 
 ## Planned
