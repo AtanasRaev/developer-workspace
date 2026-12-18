@@ -4,6 +4,7 @@ import {
   type CreatePlanGrantInput,
   DEFAULT_PAGE_LIMIT,
   Plan,
+  PlanGrantSource,
   type ListAdminUsersQuery,
   type ListPlanGrantsQuery,
   type PlanGrantItem,
@@ -33,6 +34,7 @@ function userItem(
 function grantItem(grant: PlanGrant): PlanGrantItem {
   return {
     ...grant,
+    source: PlanGrantSource.parse(grant.source),
     startsAt: grant.startsAt.toISOString(),
     endsAt: grant.endsAt?.toISOString() ?? null,
     revokedAt: grant.revokedAt?.toISOString() ?? null,

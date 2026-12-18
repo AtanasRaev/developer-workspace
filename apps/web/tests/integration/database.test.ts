@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { Prisma } from "@/generated/prisma/client";
 import { getDb } from "@/lib/db";
@@ -143,5 +144,77 @@ describe("database foundation", () => {
       SELECT data_type FROM information_schema.columns
       WHERE table_schema = 'public' AND table_name = 'RateLimit' AND column_name = 'lastRequest'`;
     expect(row?.data_type).toBe("bigint");
+  });
+});
+
+describe("Stripe billing records", () => {
+  it("requires one customer per user and one user per Stripe customer", async () => {
+    const first = await createUser();
+    const second = await createUser("second@example.com");
+    const customer = await db.billingCustomer.create({
+      data: { userId: first.id, stripeCustomerId: "cus_synthetic" },
+    });
+    expect(customer).toEqual({
+      userId: first.id,
+      stripeCustomerId: "cus_synthetic",
+      stripeSubscriptionId: null,
+      subscriptionStatus: null,
+      currentPeriodEnd: null,
+    });
+    await expect(
+      db.billingCustomer.create({ data: { userId: first.id, stripeCustomerId: "cus_other" } }),
+    ).rejects.toMatchObject({ code: "P2002" });
+    await expect(
+      db.billingCustomer.create({ data: { userId: second.id, stripeCustomerId: "cus_synthetic" } }),
+    ).rejects.toMatchObject({ code: "P2002" });
+    await expect(
+      db.billingCustomer.create({
+        data: { userId: randomUUID(), stripeCustomerId: "cus_missing" },
+      }),
+    ).rejects.toMatchObject({ code: "P2003" });
+
+    const event = await db.processedStripeEvent.create({
+      data: { stripeEventId: "evt_synthetic", eventType: "checkout.session.completed" },
+    });
+    await db.user.delete({ where: { id: first.id } });
+    expect(await db.billingCustomer.count()).toBe(0);
+    expect(
+      await db.processedStripeEvent.findUnique({ where: { stripeEventId: event.stripeEventId } }),
+    ).toEqual(event);
+  });
+
+  it("prevents duplicate event records and uses millisecond timestamp columns", async () => {
+    const data = { stripeEventId: "evt_synthetic", eventType: "customer.subscription.updated" };
+    const event = await db.processedStripeEvent.create({ data });
+    expect(event.processedAt).toBeInstanceOf(Date);
+    await expect(db.processedStripeEvent.create({ data })).rejects.toMatchObject({ code: "P2002" });
+    expect(await db.processedStripeEvent.createMany({ data, skipDuplicates: true })).toEqual({
+      count: 0,
+    });
+    expect(
+      await db.processedStripeEvent.findUnique({ where: { stripeEventId: data.stripeEventId } }),
+    ).toEqual(event);
+    expect(
+      await db.$queryRaw`
+      SELECT table_name, column_name, data_type, datetime_precision
+      FROM information_schema.columns WHERE table_schema = 'public'
+        AND ((table_name = 'BillingCustomer' AND column_name = 'currentPeriodEnd')
+          OR (table_name = 'ProcessedStripeEvent' AND column_name = 'processedAt'))
+      ORDER BY table_name, column_name
+    `,
+    ).toEqual([
+      {
+        table_name: "BillingCustomer",
+        column_name: "currentPeriodEnd",
+        data_type: "timestamp with time zone",
+        datetime_precision: 3,
+      },
+      {
+        table_name: "ProcessedStripeEvent",
+        column_name: "processedAt",
+        data_type: "timestamp with time zone",
+        datetime_precision: 3,
+      },
+    ]);
   });
 });

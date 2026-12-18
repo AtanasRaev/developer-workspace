@@ -453,7 +453,7 @@ The migration adds `UserPreferences.onboardingHidden` with a default of `false`.
 - The active interval includes the start and excludes the end. The query selects the latest active grant by start time and then ID. Revoked grants do not apply. If no grant applies, the effective plan is Free. Current reads use PostgreSQL time. The user, current plan, and history page use the same snapshot in a read-only repeatable-read transaction.
 - Admin grant and revoke transactions take the same advisory lock for the target user. A different active grant blocks creation. The writer reads PostgreSQL time after it gets the lock. Use the same lock for future grant writers.
 - `PlatformAuditEvent` records role, grant, and revoke changes in the same transaction as the change. It stores IDs and action-specific fields. The table trigger rejects updates and deletes. The application role can insert events. It cannot change a platform role or delete or truncate the event table.
-- `ADMIN_GRANT` is the current source. A later migration can add `STRIPE` to the source enum and keep existing grant rows.
+- `ADMIN_GRANT` identifies grants that a platform admin creates. The Stripe billing migrations add a second source.
 
 ## Feedback (Implemented, v0.9 slice 2)
 
@@ -465,3 +465,10 @@ The feedback table and its indexes start empty. Each migration uses a two-second
 2. `20261217164000_feedback_audit_metadata` adds nullable columns and a replacement metadata check with `NOT VALID`. The replacement check applies to new writes. The old check also applies.
 3. `20261217165000_validate_feedback_audit` validates the replacement check in a separate transaction. The database can continue normal writes during validation.
 4. `20261217166000_finish_feedback_audit_check` removes the old check after validation. The replacement preserves the rules for role and plan events. The append-only trigger and table privileges still apply.
+
+## Stripe billing records (Implemented in the repository, v1.0)
+
+- `20261218140000_stripe_plan_grant_source` adds `STRIPE` to `PlanGrantSource` and commits the change. Existing grant records keep their source. `20261218141000_stripe_billing` adds the two billing tables. Each migration uses a two-second local lock timeout.
+- `BillingCustomer` has one record per user. Its primary key is `userId`. The foreign key removes the record when the user is deleted. `stripeCustomerId` has a unique index. `stripeSubscriptionId`, `subscriptionStatus` and `currentPeriodEnd` can be null.
+- `ProcessedStripeEvent` has one record per Stripe event ID. The primary key prevents two records for the same event. The database supplies the default `processedAt` timestamp. Event records have no reference to a user.
+- The runtime can select and insert records in both tables. It can update only the subscription ID, status and period end in `BillingCustomer`. It has no direct delete grant on either table and no update grant on `ProcessedStripeEvent`.

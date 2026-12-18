@@ -1304,7 +1304,7 @@ beforeAll(async () => {
 async function resetOperationRecords() {
   const [row] = await db.$queryRaw<{ name: string }[]>`SELECT current_database() AS name`;
   assertConnectedToTestDatabase(row?.name ?? "");
-  await db.$executeRaw`TRUNCATE TABLE "Workspace", "UserPreferences", "Feedback", "PlanGrant", "PlatformAuditEvent", "AccountEmailVerification", "AuthEmailToken", "RateLimit", "InvoicePaymentRecordId" CASCADE`;
+  await db.$executeRaw`TRUNCATE TABLE "Workspace", "UserPreferences", "Feedback", "PlanGrant", "PlatformAuditEvent", "AccountEmailVerification", "AuthEmailToken", "RateLimit", "InvoicePaymentRecordId", "BillingCustomer", "ProcessedStripeEvent" CASCADE`;
   await db.user.updateMany({ data: { platformRole: "USER" } });
   for (const person of [owner, otherOwner, teamMember])
     await ensurePersonalWorkspace(person.userId, db);

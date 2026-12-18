@@ -18,6 +18,11 @@ import { uuidv7 } from "@/lib/uuidv7";
 import { ensurePersonalWorkspace } from "@/modules/identity/bootstrap";
 import { getHerdrMonitoring } from "@/modules/herdr/monitoring";
 import { assertConnectedToTestDatabase } from "../../prisma/db-target-guard";
+import {
+  compareWithApplied,
+  readMigrations,
+  type AppliedMigration,
+} from "../../scripts/check-migrations";
 import { herdrBaseline, herdrObservation, herdrSignal } from "../fixtures/herdr-monitoring";
 import { authRequest, sessionCookie } from "../setup/auth-request";
 import { PASSWORD } from "../setup/users";
@@ -332,6 +337,44 @@ describe("fresh migration", () => {
 
       await deployMigrations(SCHEMA);
       expect(await appliedMigrations(SCHEMA)).toEqual(MIGRATIONS);
+      const applied = await db.$queryRawUnsafe<AppliedMigration[]>(
+        `SELECT migration_name AS name, checksum, finished_at IS NOT NULL AS finished,
+           rolled_back_at IS NOT NULL AS "rolledBack" FROM "${SCHEMA}"."_prisma_migrations"`,
+      );
+      expect(compareWithApplied(readMigrations("prisma/migrations"), applied)).toEqual({
+        newMigrations: [],
+        problems: [],
+      });
+
+      // Prisma reports the existing database-owned defaults as differences from dbgenerated().
+      // Require the rest of the deployed schema to match the Prisma schema.
+      const { stdout: drift } = await run(
+        "node_modules/.bin/prisma",
+        [
+          "migrate",
+          "diff",
+          "--from-config-datasource",
+          "--to-schema",
+          "prisma/schema.prisma",
+          "--script",
+        ],
+        { env: prismaEnv(SCHEMA), timeout: 30_000 },
+      ).catch(() => {
+        throw new Error("prisma migrate diff failed (output not shown)");
+      });
+      expect(
+        drift
+          .split("\n")
+          .map((line) => line.trim())
+          .filter((line) => line && !line.startsWith("--")),
+      ).toEqual([
+        `ALTER TABLE "Feedback" ALTER COLUMN "status" SET DEFAULT 'NEW'::"FeedbackStatus";`,
+        'ALTER TABLE "HerdrDevice" ALTER COLUMN "needsBaseline" SET DEFAULT true;',
+        `ALTER TABLE "User" ALTER COLUMN "platformRole" SET DEFAULT 'USER'::"PlatformRole";`,
+        'ALTER TABLE "UserPreferences" ALTER COLUMN "onboardingHidden" SET DEFAULT false;',
+        'ALTER TABLE "WorkspaceMember" ALTER COLUMN "shareWorkStatus" SET DEFAULT false,',
+        'ALTER COLUMN "shareOnlinePresence" SET DEFAULT false;',
+      ]);
 
       const tables = await db.$queryRaw<{ table_name: string }[]>`
         SELECT table_name FROM information_schema.tables
@@ -339,6 +382,7 @@ describe("fresh migration", () => {
       expect(tables.map((t) => t.table_name)).toEqual(
         [
           "Account",
+          "BillingCustomer",
           "Client",
           "CompletedTimerSession",
           "CompletedTimerSessionPullRequest",
@@ -363,6 +407,7 @@ describe("fresh migration", () => {
           "OutboxReplay",
           "PlanGrant",
           "PlatformAuditEvent",
+          "ProcessedStripeEvent",
           "Project",
           "ProjectRate",
           "ProjectRepositoryLink",
@@ -693,6 +738,50 @@ it(
       await client.user.delete({ where: { id: user.id } });
       expect(await client.feedback.count()).toBe(0);
       expect(await client.platformAuditEvent.count()).toBe(2);
+    } finally {
+      await client.$disconnect();
+      await assertTestDatabase();
+      await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+it(
+  "adds Stripe billing to a populated plan schema and preserves the admin grant",
+  { timeout: 180_000 },
+  async () => {
+    await assertTestDatabase();
+    const schema = `stripe_upgrade_${randomBytes(6).toString("hex")}`;
+    const directory = await mkdtemp(join(tmpdir(), "devws-stripe-upgrade-"));
+    const client = schemaClient(schema);
+    try {
+      await db.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`);
+      await deployBaseline(
+        schema,
+        directory,
+        MIGRATIONS.slice(0, MIGRATIONS.indexOf("20261218140000_stripe_plan_grant_source")),
+      );
+      const user = await insertBaselineUser(client, "migration-stripe@example.test", "Plan user");
+      const grant = await client.planGrant.create({
+        data: {
+          userId: user.id,
+          grantedBy: user.id,
+          plan: "PRO",
+          source: "ADMIN_GRANT",
+          startsAt: new Date("2026-01-01T00:00:00Z"),
+          reason: "Synthetic admin grant",
+        },
+      });
+
+      await deployMigrations(schema);
+      expect(await appliedMigrations(schema)).toEqual(MIGRATIONS);
+      expect(await client.planGrant.findUnique({ where: { id: grant.id } })).toEqual(grant);
+      expect(await client.billingCustomer.count()).toBe(0);
+      expect(await client.processedStripeEvent.count()).toBe(0);
+      expect(
+        await client.$queryRaw`SELECT enum_range(NULL::"PlanGrantSource")::text[] AS sources`,
+      ).toEqual([{ sources: ["ADMIN_GRANT", "STRIPE"] }]);
     } finally {
       await client.$disconnect();
       await assertTestDatabase();
