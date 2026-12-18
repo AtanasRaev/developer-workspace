@@ -27,27 +27,36 @@ function git(cwd: string, ...args: string[]) {
   return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 }
 
-it.each([
+it.for([
   { revision: "08d40c1b0b21188744f69e1aa6e9355401df6ed4", migrationCount: 14, hasHelper: false },
   { revision: "b071e46cc3f980d1799ca119bc9e150272a32cd1", migrationCount: 37, hasHelper: false },
   { revision: "HEAD", hasHelper: true },
 ])(
   "gates the reset and transfer on the migration ledger at $revision",
   { timeout: 30_000 },
-  ({ revision, migrationCount, hasHelper }) => {
+  ({ revision, migrationCount, hasHelper }, context) => {
     expect(verifier).toBeDefined();
     expect(reset).toBeDefined();
     expect(transfer).toBeDefined();
 
-    expect(
-      git(repo, "rev-parse", "--is-shallow-repository"),
-      "The webhook ledger test needs historical migrations. Run git fetch --unshallow and retry.",
-    ).toBe("false");
+    const shallow = git(repo, "rev-parse", "--is-shallow-repository") === "true";
+    if (
+      revision !== "HEAD" &&
+      shallow &&
+      spawnSync("git", ["cat-file", "-e", revision], {
+        cwd: repo,
+        stdio: "ignore",
+      }).status === 1
+    ) {
+      context.skip(
+        `Revision ${revision} is absent in this shallow clone. Run git fetch --unshallow.`,
+      );
+    }
 
     const sandbox = mkdtempSync(join(tmpdir(), "webhook-ledger-"));
     try {
       const checkout = join(sandbox, "checkout");
-      const reviewedSha = git(repo, "rev-parse", revision);
+      const reviewedSha = git(repo, "rev-parse", "--verify", `${revision}^{commit}`);
       git(
         sandbox,
         "clone",
@@ -59,6 +68,10 @@ it.each([
         repo,
         checkout,
       );
+      if (shallow && revision !== "HEAD") {
+        // A single-branch clone can omit a historical commit fetched by SHA.
+        git(checkout, "fetch", "--quiet", "--depth", "1", repo, reviewedSha);
+      }
       git(
         checkout,
         "sparse-checkout",

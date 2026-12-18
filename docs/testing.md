@@ -12,6 +12,7 @@ This document describes the automated tests, the commands that run them, and the
 
 - Unit tests do not connect to a database. The tests of `packages/contracts` are in `apps/web/tests/unit/contracts.test.ts`.
 - Set a 30-second timeout on each unit test that starts a child process or creates a temporary Git repository. This gives Git and Node.js time to start on slow CI runners. Keep the default timeout for the unit suite.
+- The webhook ledger runbook test checks the current revision in all clones. In a shallow clone, it skips a historical case only when the commit is absent. Run `git fetch --unshallow` to make the other revisions available.
 - Integration tests use the real PostgreSQL test database (`TEST_DATABASE_URL`). The files run one after the other (`fileParallelism: false`). Refer to "Database cleanup" for the time when the tests delete data.
 - E2E tests use Chromium against a production build of the web app (`next build`, then `next start` on port 3100). The server uses the test database.
 - Shared test helpers are in `apps/web/tests/setup/` (Vitest) and `apps/web/tests/e2e/support/` (Playwright).
@@ -37,6 +38,8 @@ Run these commands in the repository root.
    ```
 
    The GitHub webhook unit tests use `openssl` to make TLS certificates for the loopback server.
+
+   The CLI tests in `apps/cli/src/herdr-connector.test.ts` start separate CLI processes with `--hooks`, a fake Herdr socket, and a loopback HTTPS intake. They use a fake clock for retry and inventory waits and HTTPS deadlines. The fault tests check SIGINT before the first successful upload, with queued observations, and while a response is pending. Separate tests give delayed HTTP 204 and HTTP 503 responses to the stopped connector and check for no new reads, uploads, or retries. The fault tests also check HTTP 503, a connection reset, HTTP 401 after revocation, and a restart after each fault. Two more checks terminate the process with SIGKILL after the fake intake saves an observation but gives no successful acknowledgment. The tests check the saved queue, temporary files, receipt IDs, order, gap flags, fresh baseline contents, subsequent observations, exit status, and stop messages. They need no hosted service. Run these tests separately with `pnpm --filter @devws/cli test`.
 
 2. For each complete integration run, start a fresh disposable loopback cluster with PostgreSQL 17 or later. The webhook tests leave a schema and roles in the cluster. Set `TEST_DATABASE_URL` to a superuser login that owns the test database. Use SCRAM password authentication (`scram-sha-256`) for loopback connections. Trust authentication accepts stale passwords, so the role tests cannot verify password rotation. Apply the migrations to the guarded test database. The GitHub webhook tests provision synthetic roles. Refer to [Database roles](github-merge-webhook.md#database-roles-implemented-locally).
 
