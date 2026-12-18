@@ -7,7 +7,7 @@ import {
   herdrMonitoringLinkLimit,
 } from "@devws/contracts/herdr-monitoring";
 import { HERDR_MAX_BATCH as agentLimit } from "@devws/contracts/herdr-values";
-import type { Prisma } from "@/generated/prisma/client";
+import { Prisma } from "@/generated/prisma/client";
 import { getDb } from "@/lib/db";
 import {
   requirePersonalWorkspaceOwner,
@@ -195,13 +195,14 @@ async function listDevices(
   return { items, truncated };
 }
 
-export async function getHerdrMonitoring(
+async function loadHerdrMonitoring(
   principal: Principal,
   requestedWorkspaceId: string,
-  query: HerdrMonitoringQuery = {},
+  query: HerdrMonitoringQuery,
+  includeLinkTypes: boolean,
 ) {
   return getDb().$transaction(
-    async (db): Promise<HerdrMonitoring> => {
+    async (db) => {
       const access = await requirePersonalWorkspaceOwner(principal, requestedWorkspaceId, db);
       const [clock] = await db.$queryRaw<
         { checkedAt: Date }[]
@@ -220,7 +221,7 @@ export async function getHerdrMonitoring(
       );
       const associations = query.deviceId ? links.slice(0, herdrMonitoringLinkLimit) : links;
       const devices = await listDevices(db, access, checkedAt, associations, query, rows);
-      return {
+      const data: HerdrMonitoring = {
         checkedAt: checkedAt.toISOString(),
         devices: devices.items,
         ...(query.deviceLimit === undefined ? {} : { devicesTruncated: devices.truncated }),
@@ -233,9 +234,31 @@ export async function getHerdrMonitoring(
           archived,
         })),
       };
+      const linkAgentTypes = includeLinkTypes
+        ? Object.fromEntries(
+            associations.flatMap(({ id, agentType }) => (agentType ? [[id, agentType]] : [])),
+          )
+        : {};
+      return { data, linkAgentTypes };
     },
     { isolationLevel: "RepeatableRead" },
   );
+}
+
+export async function getHerdrMonitoring(
+  principal: Principal,
+  requestedWorkspaceId: string,
+  query: HerdrMonitoringQuery = {},
+) {
+  return (await loadHerdrMonitoring(principal, requestedWorkspaceId, query, false)).data;
+}
+
+export function getHerdrMonitoringPageData(
+  principal: Principal,
+  requestedWorkspaceId: string,
+  query: HerdrMonitoringQuery,
+) {
+  return loadHerdrMonitoring(principal, requestedWorkspaceId, query, true);
 }
 
 export async function getHerdrMonitoringSummary(

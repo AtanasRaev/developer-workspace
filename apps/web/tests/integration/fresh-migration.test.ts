@@ -2159,6 +2159,7 @@ it(
       expect(associationGrants.rows).toEqual(
         [
           "agentSessionId",
+          "agentType",
           "deviceId",
           "projectId",
           "streamId",
@@ -2498,8 +2499,15 @@ it(
         ),
       ).rejects.toMatchObject({ code: "23514" });
 
-      const linked = await connection.query(insert, association);
+      const linked = await connection.query(
+        insert
+          .replace('"projectId")', '"projectId", "agentType")')
+          .replace("$6)", "$6, $7)")
+          .replace("RETURNING id", 'RETURNING id, "agentType"'),
+        [...association, "codex"],
+      );
       expect(linked.rows[0].id).toMatch(/^[a-f0-9-]{36}$/);
+      expect(linked.rows[0].agentType).toBe("codex");
       await expect(connection.query(insert, association)).rejects.toMatchObject({ code: "23505" });
       await expect(
         connection.query('UPDATE "HerdrAssociation" SET "projectId" = $1', [project.id]),

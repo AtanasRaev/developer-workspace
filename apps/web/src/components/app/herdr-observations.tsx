@@ -3,6 +3,7 @@ import type {
   HerdrMonitoringQuery,
 } from "@devws/contracts/herdr-monitoring";
 import Link from "next/link";
+import { formatHerdrDuration, formatHerdrTimestamp, shortHerdrId } from "./herdr-format";
 
 const freshnessLabels = { online: "Online", offline: "Offline", revoked: "Revoked" };
 const coverageLabels = {
@@ -20,19 +21,28 @@ const statusLabels = {
 
 type ActivityTotals = MonitoringData["devices"][number]["activity"]["byAgentType"];
 
-function ActivityTotalsList({ totals }: { totals: ActivityTotals }) {
+function ActivityTotalsList({
+  totals,
+  heading: Heading,
+}: {
+  totals: ActivityTotals;
+  heading: "h5" | "h6";
+}) {
   return (
     <ul className="grid gap-2">
       {totals.map(
         ({ agentType, sessions, observations, attentionEvents, observedMilliseconds }) => (
           <li key={agentType}>
-            <strong>{agentType}</strong> · {sessions} {sessions === 1 ? "session" : "sessions"} ·{" "}
-            {observations} {observations === 1 ? "observation" : "observations"} · {attentionEvents}{" "}
-            {attentionEvents === 1 ? "attention event" : "attention events"}
+            <Heading className="font-semibold">{agentType}</Heading>
+            <p>
+              {sessions} {sessions === 1 ? "session" : "sessions"} · {observations}{" "}
+              {observations === 1 ? "observation" : "observations"} · {attentionEvents}{" "}
+              {attentionEvents === 1 ? "attention event" : "attention events"}
+            </p>
             <ul className="ms-3 grid gap-1">
               {Object.entries(observedMilliseconds).map(([state, ms]) => (
                 <li key={state}>
-                  {statusLabels[state as keyof typeof statusLabels]} {(ms / 1000).toFixed(3)} s
+                  {statusLabels[state as keyof typeof statusLabels]} {formatHerdrDuration(ms)}
                 </li>
               ))}
             </ul>
@@ -41,6 +51,18 @@ function ActivityTotalsList({ totals }: { totals: ActivityTotals }) {
       )}
     </ul>
   );
+}
+
+type HistoryItem = MonitoringData["devices"][number]["history"][number];
+
+function historyGroups(history: HistoryItem[]) {
+  const groups = new Map<string, HistoryItem[]>();
+  for (const item of history) {
+    const group = groups.get(item.streamId) ?? [];
+    group.push(item);
+    groups.set(item.streamId, group);
+  }
+  return [...groups];
 }
 
 type DeviceFilter = Pick<HerdrMonitoringQuery, "deviceId" | "deviceLimit">;
@@ -62,7 +84,7 @@ function DeviceAlerts({
               <p>
                 {agentType} {agentSessionId.slice(0, 8)} · Observed Blocked
               </p>
-              <time dateTime={observedAt}>{observedAt}</time>
+              <time dateTime={observedAt}>{formatHerdrTimestamp(observedAt)}</time>
             </li>
           ))}
         </ul>
@@ -107,7 +129,7 @@ export function HerdrObservations({
         Device observations
       </h2>
       <p>
-        Checked at <time dateTime={data.checkedAt}>{data.checkedAt}</time>
+        Checked at <time dateTime={data.checkedAt}>{formatHerdrTimestamp(data.checkedAt)}</time>
       </p>
       {!data.devices.length && (
         <p>
@@ -128,7 +150,9 @@ export function HerdrObservations({
           {device.lastHeartbeatAt && (
             <p>
               Accepted heartbeat{" "}
-              <time dateTime={device.lastHeartbeatAt}>{device.lastHeartbeatAt}</time>
+              <time dateTime={device.lastHeartbeatAt}>
+                {formatHerdrTimestamp(device.lastHeartbeatAt)}
+              </time>
             </p>
           )}
           {device.readings.length ? (
@@ -137,7 +161,9 @@ export function HerdrObservations({
                 <li key={reading.agentSessionId}>
                   {reading.agentType} {reading.agentSessionId.slice(0, 8)} · Last observed{" "}
                   {statusLabels[reading.status]} ·{" "}
-                  <time dateTime={reading.observedAt}>{reading.observedAt}</time>
+                  <time dateTime={reading.observedAt}>
+                    {formatHerdrTimestamp(reading.observedAt)}
+                  </time>
                 </li>
               ))}
             </ul>
@@ -153,17 +179,21 @@ export function HerdrObservations({
           <details>
             <summary className="cursor-pointer">Recent observed activity</summary>
             <div className="mt-2 grid gap-2">
+              <h4 className="font-semibold">Activity by agent type</h4>
               <p>Last hour. Gaps and incomplete intervals can reduce coverage.</p>
               {device.activity.limited && <p>Shows activity from the latest 256 submissions.</p>}
               {device.activity.byAgentType.length ? (
-                <ActivityTotalsList totals={device.activity.byAgentType} />
+                <ActivityTotalsList totals={device.activity.byAgentType} heading="h5" />
               ) : (
                 <p>No observations in this window.</p>
               )}
+              {!!device.activity.byProject.length && (
+                <h4 className="font-semibold">Activity by project</h4>
+              )}
               {device.activity.byProject.map(({ projectId, label, byAgentType }) => (
                 <div key={projectId} className="grid gap-1 border-s ps-3">
-                  <strong>{label}</strong>
-                  <ActivityTotalsList totals={byAgentType} />
+                  <h5 className="font-semibold">{label}</h5>
+                  <ActivityTotalsList totals={byAgentType} heading="h6" />
                 </div>
               ))}
             </div>
@@ -171,24 +201,36 @@ export function HerdrObservations({
           <details>
             <summary className="cursor-pointer">Recent history</summary>
             {device.history.length ? (
-              <ul className="mt-2 grid gap-1 border-s pl-3">
-                {device.history.map((item, index) => (
-                  <li key={index}>
-                    {item.kind === "observation" ? (
-                      <>
-                        {item.agentType} {item.agentSessionId.slice(0, 8)} · Stream{" "}
-                        {item.streamId.slice(0, 8)} · Observed {statusLabels[item.status]} ·{" "}
-                        <time dateTime={item.observedAt}>{item.observedAt}</time>
-                      </>
-                    ) : (
-                      <>
-                        {item.kind === "gap" ? "Observation gap" : "Baseline accepted"} ·{" "}
-                        <time dateTime={item.receivedAt}>{item.receivedAt}</time>
-                      </>
-                    )}
-                  </li>
+              <div className="mt-2 grid gap-2">
+                {historyGroups(device.history).map(([streamId, items]) => (
+                  <div key={streamId} className="grid gap-1 border-s ps-3">
+                    <h4 className="font-semibold">Stream {shortHerdrId(streamId)}</h4>
+                    <ul className="grid gap-1">
+                      {items.map((item, index) => (
+                        <li key={index}>
+                          {item.kind === "observation" ? (
+                            <>
+                              {item.agentType} {shortHerdrId(item.agentSessionId)} · Observed{" "}
+                              {statusLabels[item.status]} ·{" "}
+                              <time dateTime={item.observedAt}>
+                                {formatHerdrTimestamp(item.observedAt)}
+                              </time>
+                            </>
+                          ) : (
+                            <>
+                              {item.kind === "gap" ? "Observation gap" : "Baseline accepted"} ·{" "}
+                              <time dateTime={item.receivedAt}>
+                                {formatHerdrTimestamp(item.receivedAt)}
+                              </time>
+                            </>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                 ))}
-              </ul>
+                {device.historyTruncated && <p>Shows the latest 50 history entries.</p>}
+              </div>
             ) : (
               <p>No recent activity.</p>
             )}

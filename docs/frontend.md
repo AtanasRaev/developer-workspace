@@ -123,6 +123,12 @@ On the workspace card, open **Time overview** for a Personal workspace or **Time
 - The timer state is shown separately from the totals. Select the timer's project name to open its **Time** page.
 - The dashboard loads current data when you open it or return to it. Select **Refresh** to update the snapshot in an open tab.
 
+## Herdr monitor and enrollment (Implemented, v0.9 slice 3)
+
+Open **Herdr devices** to read the consent statement and enroll a device. Select **Back to Herdr monitoring** to return to the monitor. The device list has a heading for each device and labels for its ID, enrollment time, and state. Select **Revoke device**, then **Confirm revoke device** to stop new uploads. Select **Cancel** to keep the device active.
+
+The Herdr pages display times in UTC with the full ISO time in the `datetime` attribute. The target selector displays readable work session stop times. Durations use days, hours, minutes, and seconds. Positive intervals below one second show `< 1 s`. The monitor groups up to 50 history entries per device by stream in the saved order. When the server creates a link, it saves the agent type from the current reading or saves a null type if there is no current reading. Saved links show the current agent type when available. If there is no current reading, they show the saved type or the generic Agent label. Remove buttons use the last eight characters of target IDs and the first eight characters of agent, device, and stream IDs. The displayed project and task references keep the full IDs for search and selection.
+
 ## Data access (Implemented, v0.0.5)
 
 - Server components call the module functions directly: `getMe` (`src/modules/identity/me.ts`) and `listWorkspacesForUser` (`src/modules/workspaces/queries.ts`). The `/api/v1` routes use the same functions. Thus the user interface does not duplicate business logic (`AGENTS.md`: "Do not duplicate business logic between clients").

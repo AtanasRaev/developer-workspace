@@ -18,15 +18,21 @@ import { DELETE as unlink } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/
 import { POST as link } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/associations/route";
 import { GET as monitor } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/route";
 import { GET as targets } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/targets/route";
-import { getDb } from "@/lib/db";
-import { getHerdrMonitoring } from "@/modules/herdr/monitoring";
+import type { PrismaClient } from "@/generated/prisma/client";
+import * as database from "@/lib/db";
+import { getHerdrMonitoring, getHerdrMonitoringPageData } from "@/modules/herdr/monitoring";
 import { requireAuth } from "@/modules/workspaces/authorization";
-import { herdrBaseline, herdrObservation, herdrSignal } from "../fixtures/herdr-monitoring";
+import {
+  herdrBaseline,
+  herdrObservation,
+  herdrObservationBatch,
+  herdrSignal,
+} from "../fixtures/herdr-monitoring";
 import { BASE_URL } from "../setup/auth-request";
 import { resetTestDatabase } from "../setup/reset-db";
 import { cookieHeaders, createSignedInUser, createTeamWorkspace } from "../setup/users";
 
-const db = getDb();
+const db = database.getDb();
 let cookie: string;
 let userId: string;
 let workspaceId: string;
@@ -305,10 +311,23 @@ it("links each type, serializes duplicate attempts, and unlinks only the selecte
       gitBranch: "SENSITIVE_local_branch",
     },
   });
-  const stoppedAt = new Date();
-  stoppedAt.setUTCMilliseconds(123);
+  const stoppedAt = new Date("2026-12-17T13:07:20.924Z");
   const { id: workSessionId } = await db.completedTimerSession.create({
     data: { workspaceId, projectId, startRequestKey: requestKey, stoppedAt },
+  });
+  const secondRequestKey = randomUUID();
+  await db.projectTimerRequest.create({
+    data: {
+      workspaceId,
+      projectId,
+      requestKey: secondRequestKey,
+      inputRevision: 0,
+      action: "start",
+    },
+  });
+  const secondStoppedAt = new Date("2026-12-17T13:07:51.123Z");
+  const { id: secondSessionId } = await db.completedTimerSession.create({
+    data: { workspaceId, projectId, startRequestKey: secondRequestKey, stoppedAt: secondStoppedAt },
   });
   const agent = {
     deviceId: id,
@@ -353,14 +372,29 @@ it("links each type, serializes duplicate attempts, and unlinks only the selecte
       target: { type: "workSession", projectId, workSessionId },
       label: `Synthetic project / ${stoppedAt.toISOString()}`,
     },
+    {
+      target: { type: "workSession", projectId, workSessionId: secondSessionId },
+      label: `Synthetic project / ${secondStoppedAt.toISOString()}`,
+    },
   ]);
-  const displayedTime = items[0].label.split(" / ")[1];
-  const search = new URLSearchParams({ type: "workSession", search: displayedTime });
-  const exactTime = await targets(
-    browser("GET", undefined, cookie, `/targets?${search}`),
-    context(),
-  );
-  expect((await exactTime.json()).data.items).toEqual(items);
+  async function searchSession(search: string) {
+    const query = new URLSearchParams({ type: "workSession", search });
+    const response = await targets(
+      browser("GET", undefined, cookie, `/targets?${query}`),
+      context(),
+    );
+    expect(response.status).toBe(200);
+    return (await response.json()).data.items;
+  }
+  const displayedTime = "17 Dec 2026, 13:07 UTC";
+  expect(await searchSession(displayedTime)).toEqual(items);
+  expect(
+    await searchSession(`Synthetic project / ${displayedTime} · ID ${workSessionId.slice(-8)}`),
+  ).toEqual([items[0]]);
+  expect(
+    await searchSession(`Synthetic project / ${displayedTime} · ID ${secondSessionId.slice(-8)}`),
+  ).toEqual([items[1]]);
+  expect(await searchSession(stoppedAt.toISOString())).toEqual([items[0]]);
 
   const selected = raw.data.associations.find(
     ({ target, agent: source }) =>
@@ -385,6 +419,204 @@ it("links each type, serializes duplicate attempts, and unlinks only the selecte
   const after = (await snapshot()).data;
   expect(after.associations).toEqual(raw.data.associations.filter(({ id }) => id !== selected.id));
   expect(after.associations.every(({ agent }) => agent.streamId !== next.streamId)).toBe(true);
+});
+
+it.each([true, false])(
+  "saves the link type from the current reading only (current reading: %s)",
+  async (hasCurrentReading) => {
+    const { id: deviceId, credential } = await device();
+    const base = herdrBaseline([randomUUID()]);
+    const source = base.observations[0]!;
+    if (!hasCurrentReading) base.observations = [];
+    await submit(credential, base);
+    await submit(credential, herdrSignal(base, 1));
+    const previous = herdrObservationBatch(base, [{ ...source, agentType: "pi" }], 2, "working");
+    const latest = herdrObservationBatch(
+      base,
+      [
+        { ...source, agentType: "unknown", order: 1 },
+        { ...source, agentType: "claude", order: 2 },
+      ],
+      3,
+      "working",
+    );
+    if (!hasCurrentReading) {
+      const earlier = new Date(Date.parse(base.sentAt) - 1).toISOString();
+      for (const sample of [...previous.observations, ...latest.observations]) {
+        sample.observedAt = earlier;
+      }
+    }
+    await submit(credential, previous);
+    await submit(credential, latest);
+    expect(await db.herdrAgentState.count({ where: { deviceId } })).toBe(hasCurrentReading ? 1 : 0);
+
+    const agent = { deviceId, streamId: base.streamId, agentSessionId: source.agentSessionId };
+    const target = { type: "project", projectId: (await project()).id };
+    const queries: string[] = [];
+    const client = db.$extends({
+      query: {
+        async $queryRaw({ args, query }) {
+          queries.push((args as unknown as { text: string }).text);
+          return query(args);
+        },
+      },
+    });
+    const connection = vi
+      .spyOn(database, "getDb")
+      .mockReturnValue(client as unknown as PrismaClient);
+    const response = await link(browser("POST", { agent, target }), context()).finally(() =>
+      connection.mockRestore(),
+    );
+    expect(response.status).toBe(201);
+    expect(queries.some((sql) => sql.includes('"HerdrAgentState"'))).toBe(true);
+    expect(queries.some((sql) => sql.includes('"HerdrSubmission"'))).toBe(false);
+    const { id } = (await response.json()).data;
+    const savedType = hasCurrentReading ? "claude" : null;
+    expect(await db.herdrAssociation.findUniqueOrThrow({ where: { id } })).toMatchObject({
+      agentType: savedType,
+    });
+
+    const principal = { authMethod: "session", userId, sessionId: randomUUID() } as const;
+    async function checkType(agentType: string | null) {
+      const result = await getHerdrMonitoringPageData(principal, workspaceId, {});
+      expect(result.linkAgentTypes).toEqual(agentType ? { [id]: agentType } : {});
+      expect(result.data.associations).toEqual([
+        { id, agent, target, label: "Synthetic project", archived: false },
+      ]);
+    }
+    await checkType(savedType);
+    await submit(
+      credential,
+      herdrObservationBatch(base, [{ ...source, agentType: "opencode" }], 4, "working"),
+    );
+    await checkType("opencode");
+
+    const next = herdrBaseline([source.agentSessionId], new Date().toISOString());
+    next.observations[0]!.agentType = "pi";
+    await submit(credential, next);
+    await submit(credential, herdrSignal(next, 1));
+    await checkType(savedType);
+  },
+);
+
+it("uses a linked agent's current type outside the displayed reading limit", async () => {
+  const { id: deviceId, credential } = await device();
+  const agentSessionId = "ffffffff-ffff-4fff-bfff-ffffffffffff";
+  const base = herdrBaseline([agentSessionId]);
+  await submit(credential, base);
+  await submit(credential, herdrSignal(base, 1));
+  const agent = { deviceId, streamId: base.streamId, agentSessionId };
+  const target = { type: "project", projectId: (await project()).id };
+  const response = await link(browser("POST", { agent, target }), context());
+  expect(response.status).toBe(201);
+  const { id } = (await response.json()).data;
+
+  const otherAgents = herdrBaseline(
+    Array.from(
+      { length: 256 },
+      (_, index) => `00000000-0000-4000-8000-${index.toString(16).padStart(12, "0")}`,
+    ),
+  ).observations;
+  await submit(credential, herdrObservationBatch(base, otherAgents, 2, "working"));
+  await submit(
+    credential,
+    herdrObservationBatch(base, [{ ...base.observations[0]!, agentType: "pi" }], 3, "working"),
+  );
+  const principal = { authMethod: "session", userId, sessionId: randomUUID() } as const;
+  const { data, linkAgentTypes } = await getHerdrMonitoringPageData(principal, workspaceId, {});
+  expect(data.devices[0]!.readingsTruncated).toBe(true);
+  expect(
+    data.devices[0]!.readings.some((reading) => reading.agentSessionId === agentSessionId),
+  ).toBe(false);
+  expect(linkAgentTypes).toEqual({ [id]: "pi" });
+});
+
+it("loads links from 100 previous streams without a historical type lookup", async () => {
+  const { id: deviceId } = await device();
+  const { id: projectId } = await project();
+  const agentSessionId = randomUUID();
+  const startedAt = Date.now() - 3_000;
+  const expectedTypes: Record<string, string> = {};
+  async function startStream(index: number, save: boolean) {
+    const base = herdrBaseline([agentSessionId], new Date(startedAt + index).toISOString());
+    const observation = base.observations[0]!;
+    observation.agentType = index % 2 ? "claude" : "codex";
+    for (const receipt of [base, herdrSignal(base, 1)]) {
+      await db.herdrSubmission.create({
+        data: {
+          workspaceId,
+          deviceId,
+          submissionId: receipt.submissionId,
+          streamId: receipt.streamId,
+          sequence: receipt.sequence,
+          kind: receipt.kind,
+          sentAt: new Date(receipt.sentAt),
+          observations: "observations" in receipt ? receipt.observations : [],
+          digest: Buffer.alloc(32),
+          gapBeforeBaseline: false,
+        },
+      });
+    }
+    if (save) {
+      const agentType = index === 0 ? null : observation.agentType;
+      const { id } = await db.herdrAssociation.create({
+        data: {
+          workspaceId,
+          userId,
+          projectId,
+          deviceId,
+          agentSessionId,
+          streamId: base.streamId,
+          agentType,
+        },
+      });
+      if (agentType) expectedTypes[id] = agentType;
+    }
+  }
+  const principal = { authMethod: "session", userId, sessionId: randomUUID() } as const;
+  async function load(count: number, deviceFilter = false) {
+    const queries: string[] = [];
+    const client = db.$extends({
+      query: {
+        async $queryRaw({ args, query }) {
+          queries.push((args as unknown as { text: string }).text);
+          return query(args);
+        },
+      },
+    });
+    const connection = vi
+      .spyOn(database, "getDb")
+      .mockReturnValueOnce(client as unknown as PrismaClient);
+    try {
+      const result = await getHerdrMonitoringPageData(
+        principal,
+        workspaceId,
+        deviceFilter ? { deviceId } : {},
+      );
+      expect(result.data.associations).toHaveLength(count);
+      expect(result.linkAgentTypes).toEqual(
+        Object.fromEntries(
+          result.data.associations.flatMap(({ id }) =>
+            expectedTypes[id] ? [[id, expectedTypes[id]]] : [],
+          ),
+        ),
+      );
+      expect(queries.some((sql) => sql.includes("jsonb_array_elements"))).toBe(false);
+      expect(queries.some((sql) => sql.includes("observations @>"))).toBe(false);
+      expect(queries.some((sql) => sql.includes('"HerdrAssociation"'))).toBe(true);
+      return queries;
+    } finally {
+      connection.mockRestore();
+    }
+  }
+
+  await startStream(0, true);
+  await startStream(1, false);
+  const control = await load(1);
+  for (let index = 2; index <= 100; index++) await startStream(index, true);
+  await startStream(101, false);
+  expect(await load(100)).toEqual(control);
+  await load(50, true);
 });
 
 it.each([

@@ -2,7 +2,7 @@ import { HerdrMonitoringQuery } from "@devws/contracts/herdr-monitoring";
 import { HerdrMonitoring } from "@/components/app/herdr-monitoring";
 import { HerdrObservations } from "@/components/app/herdr-observations";
 import { requirePageSession } from "@/lib/page-session";
-import { getHerdrMonitoring } from "@/modules/herdr/monitoring";
+import { getHerdrMonitoringPageData } from "@/modules/herdr/monitoring";
 import { loadProjectPage } from "../projects/page-data";
 
 export const metadata = { title: "Herdr monitoring · Developer Workspace" };
@@ -27,7 +27,9 @@ export default async function HerdrMonitoringPage({
 
   const { workspaceId } = await params;
   const query = parsed.data;
-  const data = await loadProjectPage(() => getHerdrMonitoring(principal, workspaceId, query));
+  const { data, linkAgentTypes } = await loadProjectPage(() =>
+    getHerdrMonitoringPageData(principal, workspaceId, query),
+  );
   const { deviceId, deviceLimit } = query;
   const deviceFilter = {
     ...(deviceId && { deviceId }),
@@ -48,6 +50,7 @@ export default async function HerdrMonitoringPage({
             attention,
           })),
         }}
+        linkAgentTypes={linkAgentTypes}
         apiPath={`/api/v1/workspaces/${workspaceId}/herdr-monitoring`}
       >
         <HerdrObservations data={data} deviceFilter={deviceFilter} />

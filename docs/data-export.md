@@ -18,7 +18,7 @@ Open `feedback.json` for the submissions from your account. The file contains th
 2. Select **Workspace settings** for the workspace on the overview page. In **Account settings**, you can also select the workspace under **Workspace export**. Select **Next workspace page** to see more workspaces.
 3. In **Export**, select **Download workspace export**.
 
-The ZIP file contains projects and their budgets, tasks and assignments, time entries and saved rates, clients, invoices and invoice lines, payments and reversals, member names and roles, repository and pull request links, and your Herdr links in the workspace. Invoice lines use `invoiceId` to identify their invoice. The archive includes time entry and invoice CSV files.
+The ZIP file contains projects and their budgets, tasks and assignments, time entries and saved rates, clients, invoices and invoice lines, payments and reversals, member names and roles, repository and pull request links, and your Herdr links in the workspace. Each Herdr link includes its saved agent type. The server saves the type from the current reading when it creates a link. If there is no current reading, it saves a null type. Invoice lines use `invoiceId` to identify their invoice. The archive includes time entry and invoice CSV files.
 
 ## File format and limits (Implemented, v0.8)
 

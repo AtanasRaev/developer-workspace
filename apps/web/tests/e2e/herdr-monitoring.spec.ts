@@ -13,6 +13,7 @@ import {
 } from "../fixtures/herdr-monitoring";
 import { E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
+import { scanAccessibility } from "./support/scan-accessibility";
 import { SERVER_LOG_KEY } from "./support/start-server";
 import { seedHerdrAlertFixtureLinks } from "./support/test-db";
 
@@ -124,6 +125,17 @@ test("MCP reports history truncation only when the server omits entries", async 
   expect(truncated.items).toHaveLength(50);
   expect(truncated.items[0]).toMatchObject({ kind: "observation", status: "blocked" });
   expect(truncated.items.slice(1)).toEqual(complete.items.slice(0, 49));
+  await page.goto(path);
+  await page.locator("summary").filter({ hasText: "Recent history" }).click();
+  const history = page
+    .locator("details")
+    .filter({ has: page.locator("summary", { hasText: "Recent history" }) });
+  await expect(
+    history.getByRole("heading", { name: `Stream ${base.streamId.slice(0, 8)}` }),
+  ).toBeVisible();
+  await expect(history.getByRole("listitem")).toHaveCount(50);
+  await expect(history.getByRole("listitem").first()).toContainText("Observed Blocked");
+  await expect(history.getByText("Shows the latest 50 history entries.")).toBeVisible();
 });
 
 test("monitors a private device and manages exact links with the keyboard", async ({
@@ -222,12 +234,40 @@ test("monitors a private device and manages exact links with the keyboard", asyn
       page.getByRole("list", { name: "Herdr notifications" }).getByText("Needs attention"),
     ).toBeVisible();
     await page.locator("summary").filter({ hasText: "Recent observed activity" }).press("Enter");
-    await expect(page.getByText("2 sessions · 3 observations · 1 attention event")).toBeVisible();
-    await expect(page.getByText(projectName, { exact: true })).toBeVisible();
+    await expect(
+      page.getByText("2 sessions · 3 observations · 1 attention event", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Activity by agent type", level: 4 }),
+    ).toBeVisible();
+    await expect(page.getByRole("heading", { name: "codex", level: 5 })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Activity by project", level: 4 }),
+    ).toBeVisible();
+    await expect(page.getByRole("heading", { name: projectName, level: 5 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "codex", level: 6 })).toBeVisible();
     await expectNoHorizontalScroll(page);
 
+    const changed = herdrObservationBatch(
+      base,
+      base.observations.flatMap((observation, index) => [
+        { ...observation, agentType: "unknown" as const, order: 2 * index + 1 },
+        { ...observation, agentType: "claude" as const, order: 2 * index + 2 },
+      ]),
+      3,
+      "working",
+    );
+    expect((await connector.post(intake, { headers, data: changed })).status()).toBe(204);
+    await refresh.press("Enter");
+    const removeLink = links.getByRole("button", { name: /^Remove link/ });
+    const currentAgentLabel = new RegExp(`^claude .*stream ${base.streamId.slice(0, 8)}`);
+    await expect(links.getByText(currentAgentLabel)).toBeVisible();
+    await expect(removeLink).toHaveAccessibleName(
+      new RegExp(`ID ${projectId.slice(-8)} for claude`),
+    );
+
     expect(
-      (await connector.post(intake, { headers, data: herdrSignal(base, 3, "gap") })).status(),
+      (await connector.post(intake, { headers, data: herdrSignal(base, 4, "gap") })).status(),
     ).toBe(204);
     await refresh.press("Enter");
     await expect(page.getByText("Stale observations", { exact: true })).toBeVisible();
@@ -245,7 +285,35 @@ test("monitors a private device and manages exact links with the keyboard", asyn
     await refresh.press("Enter");
     await expect(page.getByText("Current stream", { exact: true })).toBeVisible();
     await expect(links.getByRole("listitem")).toHaveCount(1);
-    await expect(links.getByText(new RegExp(base.streamId.slice(0, 8)))).toBeVisible();
+    const savedAgentLabel = new RegExp(`^codex .*stream ${base.streamId.slice(0, 8)}`);
+    await expect(links.getByText(savedAgentLabel)).toBeVisible();
+    await expect(removeLink).toHaveAccessibleName(
+      new RegExp(`ID ${projectId.slice(-8)} for codex`),
+    );
+    await expect(removeLink).not.toHaveAccessibleName(new RegExp(projectId));
+    const history = page
+      .locator("details")
+      .filter({ has: page.locator("summary", { hasText: "Recent history" }) });
+    await expect(history.getByRole("heading", { level: 4 })).toHaveText([
+      `Stream ${reconnect.streamId.slice(0, 8)}`,
+      `Stream ${base.streamId.slice(0, 8)}`,
+    ]);
+    await expect(history.getByRole("listitem").first()).toContainText("Baseline accepted");
+    await expect(history.locator("time").first()).toHaveAttribute("datetime", /T.*\.\d{3}Z$/);
+    await expect(history.locator("time").first()).toHaveText(/UTC$/);
+    expect(await scanAccessibility(page)).toEqual([]);
+    // The old link still has its type when its observations are outside the 50-entry view.
+    const newerBaseline = herdrBaseline(
+      Array.from({ length: 50 }, () => randomUUID()),
+      new Date().toISOString(),
+    );
+    expect((await connector.post(intake, { headers, data: newerBaseline })).status()).toBe(204);
+    await refresh.press("Enter");
+    await expect(history.getByRole("heading", { level: 4 })).toHaveText([
+      `Stream ${newerBaseline.streamId.slice(0, 8)}`,
+    ]);
+    await expect(history.getByRole("listitem")).toHaveCount(50);
+    await expect(links.getByText(savedAgentLabel)).toBeVisible();
     await expectNoHorizontalScroll(page);
 
     await links.getByRole("button", { name: "Remove link" }).press("Enter");
@@ -489,7 +557,7 @@ test("shows distinct project and task references as the keyboard selection chang
 
   for (const [remove, keep] of [[first.id, second.id], taskIds]) {
     const removeButton = links.getByRole("button", {
-      name: new RegExp(`^Remove link to .* ${remove}`),
+      name: new RegExp(`^Remove link to .* ID ${remove!.slice(-8)} for `),
     });
     await removeButton.click();
     await expect(links.getByText(new RegExp(remove!))).toHaveCount(0);
