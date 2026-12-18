@@ -16,6 +16,16 @@ test("enrolls and revokes a Herdr device without exposing the credential in raw 
   await expect(page.getByRole("link", { name: "Back to Herdr monitoring" })).toBeVisible();
   const consent = page.locator("#herdr-consent");
   await expect(consent).toContainText(
+    "discards queued observations aged 24 hours or more at its next queue check",
+  );
+  await expect(consent).toContainText(
+    "Files can stay on the device longer while the connector is not running.",
+  );
+  await expect(consent).toContainText(
+    "delete queue.json and any temp-* files in the private directory specified by --state",
+  );
+  await expect(consent).toContainText("Press Ctrl+C");
+  await expect(consent).toContainText(
     "Automatic deletion of observation history is not yet available",
   );
   await expect(consent).toContainText("Revoke the device");

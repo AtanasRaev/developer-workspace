@@ -7,7 +7,7 @@ import {
   herdrMonitoringLinkLimit,
 } from "@devws/contracts/herdr-monitoring";
 import { HERDR_MAX_BATCH as agentLimit } from "@devws/contracts/herdr-values";
-import type { Prisma } from "@/generated/prisma/client";
+import { Prisma } from "@/generated/prisma/client";
 import { getDb } from "@/lib/db";
 import {
   requirePersonalWorkspaceOwner,
@@ -24,6 +24,8 @@ import {
 import { listAssociations } from "./associations";
 
 type Device = HerdrMonitoring["devices"][number];
+type Agent = HerdrMonitoring["associations"][number]["agent"];
+type AgentType = Device["readings"][number]["agentType"];
 
 async function listDeviceRows(
   db: Prisma.TransactionClient,
@@ -195,35 +197,70 @@ async function listDevices(
   return { items, truncated };
 }
 
-// The page can identify a saved link even when its stream is outside the history window.
-// Read only the latest retained observation for the exact saved identity.
+function identityKey({ deviceId, streamId, agentSessionId }: Agent) {
+  return `${deviceId}/${streamId}/${agentSessionId}`;
+}
+
+// Read each stream with missing agent types once, even when many links use it.
+export function savedLinkAgentTypesQuery(workspaceId: string, agents: Agent[]) {
+  return Prisma.sql`
+    WITH streams AS (
+      SELECT "deviceId", "streamId", jsonb_object_agg("agentSessionId", true) AS agents
+      FROM jsonb_to_recordset(${JSON.stringify(agents)}::jsonb)
+        AS agent("deviceId" uuid, "streamId" uuid, "agentSessionId" text)
+      GROUP BY "deviceId", "streamId"
+    )
+    SELECT stream."deviceId", stream."streamId", reading.value
+    FROM streams stream
+    CROSS JOIN LATERAL (
+      SELECT DISTINCT ON (observation.value->>'agentSessionId') observation.value
+      FROM "HerdrSubmission" s
+      CROSS JOIN LATERAL jsonb_array_elements(s.observations) WITH ORDINALITY AS observation(value, position)
+      WHERE s."workspaceId" = ${workspaceId}::uuid AND s."deviceId" = stream."deviceId"
+        AND s."streamId" = stream."streamId" AND s.kind <> 'heartbeat'
+        AND jsonb_exists(stream.agents, observation.value->>'agentSessionId')
+      ORDER BY observation.value->>'agentSessionId', s.sequence DESC, observation.position DESC
+    ) reading
+  `;
+}
+
 async function savedLinkAgentTypes(
   db: Prisma.TransactionClient,
-  { workspaceId, userId }: WorkspaceAccess,
+  { workspaceId }: WorkspaceAccess,
   associations: Awaited<ReturnType<typeof listAssociations>>,
+  devices: Device[],
 ) {
   if (!associations.length) return {};
-  const ids = associations.map(({ id }) => id).join(",");
-  const rows = await db.$queryRaw<{ id: string; value: unknown }[]>`
-    SELECT a.id, reading.value
-    FROM "HerdrAssociation" a
-    CROSS JOIN LATERAL (
-      SELECT observation.value
-      FROM "HerdrSubmission" s
-      CROSS JOIN LATERAL jsonb_array_elements(s.observations) observation(value)
-      WHERE s."workspaceId" = a."workspaceId" AND s."deviceId" = a."deviceId"
-        AND s."streamId" = a."streamId"
-        AND observation.value->>'agentSessionId' = a."agentSessionId"::text
-      ORDER BY s.sequence DESC
-      LIMIT 1
-    ) reading
-    WHERE a."workspaceId" = ${workspaceId}::uuid AND a."userId" = ${userId}::uuid
-      AND a.id = ANY(string_to_array(${ids}, ',')::uuid[])
-  `;
-  return Object.fromEntries(
-    rows.flatMap(({ id, value }) => {
+  const types = new Map<string, AgentType>();
+  for (const { id: deviceId, streamId, readings: current } of devices) {
+    if (!streamId) continue;
+    for (const { agentSessionId, agentType } of current) {
+      types.set(identityKey({ deviceId, streamId, agentSessionId }), agentType);
+    }
+  }
+  const missing = new Map<string, Agent>();
+  for (const { agent } of associations) {
+    const key = identityKey(agent);
+    if (!types.has(key)) missing.set(key, agent);
+  }
+  if (missing.size) {
+    const rows = await db.$queryRaw<{ deviceId: string; streamId: string; value: unknown }[]>(
+      savedLinkAgentTypesQuery(workspaceId, [...missing.values()]),
+    );
+    for (const { deviceId, streamId, value } of rows) {
       const [reading] = readings([value]);
-      return reading ? [[id, reading.agentType]] : [];
+      if (reading) {
+        types.set(
+          identityKey({ deviceId, streamId, agentSessionId: reading.agentSessionId }),
+          reading.agentType,
+        );
+      }
+    }
+  }
+  return Object.fromEntries(
+    associations.flatMap(({ id, agent }) => {
+      const type = types.get(identityKey(agent));
+      return type ? [[id, type]] : [];
     }),
   );
 }
@@ -268,7 +305,7 @@ async function loadHerdrMonitoring(
         })),
       };
       const linkAgentTypes = includeLinkTypes
-        ? await savedLinkAgentTypes(db, access, associations)
+        ? await savedLinkAgentTypes(db, access, associations, devices.items)
         : {};
       return { data, linkAgentTypes };
     },

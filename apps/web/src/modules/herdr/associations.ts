@@ -109,11 +109,13 @@ export async function listHerdrTargets(
       const reference = session
         ? label
         : Prisma.sql`${label} || ${herdrTargetIdSeparator} || ${id}::text`;
+      // The en-GB formatter displays September as "Sept".
+      const displayedStop = Prisma.sql`replace(to_char(s."stoppedAt" AT TIME ZONE 'UTC', 'FMDD Mon YYYY, HH24:MI "UTC"'), ' Sep ', ' Sept ')`;
+      const sessionReference = Prisma.sql`p.name || ' / ' || ${displayedStop} || ${herdrTargetIdSeparator} || right(s.id::text, 8)`;
       const exactId = !session && z.guid().safeParse(query.search).success;
-      const normalizedMatch =
-        session || exactId
-          ? Prisma.empty
-          : Prisma.sql`OR strpos(lower(${normalizeWhitespace(reference)}), lower(${normalizeWhitespace(query.search)})) > 0`;
+      const normalizedMatch = exactId
+        ? Prisma.empty
+        : Prisma.sql`OR strpos(lower(${normalizeWhitespace(session ? sessionReference : reference)}), lower(${normalizeWhitespace(query.search)})) > 0`;
       const match = exactId
         ? Prisma.sql`${id} = ${query.search}::uuid`
         : Prisma.sql`strpos(lower(${reference}), lower(${query.search})) > 0 ${normalizedMatch}`;

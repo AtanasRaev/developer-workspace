@@ -248,8 +248,26 @@ test("monitors a private device and manages exact links with the keyboard", asyn
     await expect(page.getByRole("heading", { name: "codex", level: 6 })).toBeVisible();
     await expectNoHorizontalScroll(page);
 
+    const changed = herdrObservationBatch(
+      base,
+      base.observations.flatMap((observation, index) => [
+        { ...observation, agentType: "unknown" as const, order: 2 * index + 1 },
+        { ...observation, agentType: "claude" as const, order: 2 * index + 2 },
+      ]),
+      3,
+      "working",
+    );
+    expect((await connector.post(intake, { headers, data: changed })).status()).toBe(204);
+    await refresh.press("Enter");
+    const removeLink = links.getByRole("button", { name: /^Remove link/ });
+    const savedAgentLabel = new RegExp(`^claude .*stream ${base.streamId.slice(0, 8)}`);
+    await expect(links.getByText(savedAgentLabel)).toBeVisible();
+    await expect(removeLink).toHaveAccessibleName(
+      new RegExp(`ID ${projectId.slice(-8)} for claude`),
+    );
+
     expect(
-      (await connector.post(intake, { headers, data: herdrSignal(base, 3, "gap") })).status(),
+      (await connector.post(intake, { headers, data: herdrSignal(base, 4, "gap") })).status(),
     ).toBe(204);
     await refresh.press("Enter");
     await expect(page.getByText("Stale observations", { exact: true })).toBeVisible();
@@ -260,7 +278,6 @@ test("monitors a private device and manages exact links with the keyboard", asyn
       [base.observations[0]!.agentSessionId],
       new Date().toISOString(),
     );
-    reconnect.observations[0]!.agentType = "claude";
     expect((await connector.post(intake, { headers, data: reconnect })).status()).toBe(204);
     expect(
       (await connector.post(intake, { headers, data: herdrSignal(reconnect, 1) })).status(),
@@ -268,12 +285,9 @@ test("monitors a private device and manages exact links with the keyboard", asyn
     await refresh.press("Enter");
     await expect(page.getByText("Current stream", { exact: true })).toBeVisible();
     await expect(links.getByRole("listitem")).toHaveCount(1);
-    await expect(
-      links.getByText(new RegExp(`^codex .*stream ${base.streamId.slice(0, 8)}`)),
-    ).toBeVisible();
-    const removeLink = links.getByRole("button", { name: /^Remove link/ });
+    await expect(links.getByText(savedAgentLabel)).toBeVisible();
     await expect(removeLink).toHaveAccessibleName(
-      new RegExp(`ID ${projectId.slice(-8)} for codex`),
+      new RegExp(`ID ${projectId.slice(-8)} for claude`),
     );
     await expect(removeLink).not.toHaveAccessibleName(new RegExp(projectId));
     const history = page
@@ -298,9 +312,7 @@ test("monitors a private device and manages exact links with the keyboard", asyn
       `Stream ${newerBaseline.streamId.slice(0, 8)}`,
     ]);
     await expect(history.getByRole("listitem")).toHaveCount(50);
-    await expect(
-      links.getByText(new RegExp(`^codex .*stream ${base.streamId.slice(0, 8)}`)),
-    ).toBeVisible();
+    await expect(links.getByText(savedAgentLabel)).toBeVisible();
     await expectNoHorizontalScroll(page);
 
     await links.getByRole("button", { name: "Remove link" }).press("Enter");

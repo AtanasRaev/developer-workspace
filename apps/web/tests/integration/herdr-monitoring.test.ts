@@ -18,10 +18,20 @@ import { DELETE as unlink } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/
 import { POST as link } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/associations/route";
 import { GET as monitor } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/route";
 import { GET as targets } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/targets/route";
+import { Prisma } from "@/generated/prisma/client";
 import { getDb } from "@/lib/db";
-import { getHerdrMonitoring } from "@/modules/herdr/monitoring";
+import {
+  getHerdrMonitoring,
+  getHerdrMonitoringPageData,
+  savedLinkAgentTypesQuery,
+} from "@/modules/herdr/monitoring";
 import { requireAuth } from "@/modules/workspaces/authorization";
-import { herdrBaseline, herdrObservation, herdrSignal } from "../fixtures/herdr-monitoring";
+import {
+  herdrBaseline,
+  herdrObservation,
+  herdrObservationBatch,
+  herdrSignal,
+} from "../fixtures/herdr-monitoring";
 import { BASE_URL } from "../setup/auth-request";
 import { resetTestDatabase } from "../setup/reset-db";
 import { cookieHeaders, createSignedInUser, createTeamWorkspace } from "../setup/users";
@@ -305,10 +315,23 @@ it("links each type, serializes duplicate attempts, and unlinks only the selecte
       gitBranch: "SENSITIVE_local_branch",
     },
   });
-  const stoppedAt = new Date();
-  stoppedAt.setUTCMilliseconds(123);
+  const stoppedAt = new Date("2026-12-17T13:07:20.924Z");
   const { id: workSessionId } = await db.completedTimerSession.create({
     data: { workspaceId, projectId, startRequestKey: requestKey, stoppedAt },
+  });
+  const secondRequestKey = randomUUID();
+  await db.projectTimerRequest.create({
+    data: {
+      workspaceId,
+      projectId,
+      requestKey: secondRequestKey,
+      inputRevision: 0,
+      action: "start",
+    },
+  });
+  const secondStoppedAt = new Date("2026-12-17T13:07:51.123Z");
+  const { id: secondSessionId } = await db.completedTimerSession.create({
+    data: { workspaceId, projectId, startRequestKey: secondRequestKey, stoppedAt: secondStoppedAt },
   });
   const agent = {
     deviceId: id,
@@ -353,14 +376,29 @@ it("links each type, serializes duplicate attempts, and unlinks only the selecte
       target: { type: "workSession", projectId, workSessionId },
       label: `Synthetic project / ${stoppedAt.toISOString()}`,
     },
+    {
+      target: { type: "workSession", projectId, workSessionId: secondSessionId },
+      label: `Synthetic project / ${secondStoppedAt.toISOString()}`,
+    },
   ]);
-  const displayedTime = items[0].label.split(" / ")[1];
-  const search = new URLSearchParams({ type: "workSession", search: displayedTime });
-  const exactTime = await targets(
-    browser("GET", undefined, cookie, `/targets?${search}`),
-    context(),
-  );
-  expect((await exactTime.json()).data.items).toEqual(items);
+  async function searchSession(search: string) {
+    const query = new URLSearchParams({ type: "workSession", search });
+    const response = await targets(
+      browser("GET", undefined, cookie, `/targets?${query}`),
+      context(),
+    );
+    expect(response.status).toBe(200);
+    return (await response.json()).data.items;
+  }
+  const displayedTime = "17 Dec 2026, 13:07 UTC";
+  expect(await searchSession(displayedTime)).toEqual(items);
+  expect(
+    await searchSession(`Synthetic project / ${displayedTime} · ID ${workSessionId.slice(-8)}`),
+  ).toEqual([items[0]]);
+  expect(
+    await searchSession(`Synthetic project / ${displayedTime} · ID ${secondSessionId.slice(-8)}`),
+  ).toEqual([items[1]]);
+  expect(await searchSession(stoppedAt.toISOString())).toEqual([items[0]]);
 
   const selected = raw.data.associations.find(
     ({ target, agent: source }) =>
@@ -385,6 +423,73 @@ it("links each type, serializes duplicate attempts, and unlinks only the selecte
   const after = (await snapshot()).data;
   expect(after.associations).toEqual(raw.data.associations.filter(({ id }) => id !== selected.id));
   expect(after.associations.every(({ agent }) => agent.streamId !== next.streamId)).toBe(true);
+});
+
+it("reads saved agent types once per stream and reuses them across targets", async () => {
+  const { id: deviceId, credential } = await device();
+  const base = herdrBaseline(Array.from({ length: 101 }, () => randomUUID()));
+  const linked = base.observations.slice(0, 100);
+  for (const [index, observation] of linked.entries()) {
+    observation.agentType = index % 2 ? "claude" : "codex";
+  }
+  await submit(credential, base);
+  await submit(credential, herdrSignal(base, 1));
+
+  const projects = [await project(), await project()];
+  const agents = linked.map(({ agentSessionId }) => ({
+    deviceId,
+    streamId: base.streamId,
+    agentSessionId,
+  }));
+  await db.herdrAssociation.createMany({
+    data: projects.flatMap(({ id: projectId }) =>
+      agents.map((agent) => ({ workspaceId, userId, projectId, ...agent })),
+    ),
+  });
+  for (let sequence = 2; sequence <= 53; sequence++) {
+    await submit(
+      credential,
+      herdrObservationBatch(base, base.observations.slice(100), sequence, "working"),
+    );
+  }
+
+  const principal = { authMethod: "session", userId, sessionId: randomUUID() } as const;
+  const expectedTypes = new Map(
+    linked.map(({ agentSessionId, agentType }) => [agentSessionId, agentType]),
+  );
+  async function checkSavedTypes() {
+    const { data, linkAgentTypes } = await getHerdrMonitoringPageData(principal, workspaceId, {});
+    expect(data.associations).toHaveLength(200);
+    expect(Object.keys(linkAgentTypes)).toHaveLength(200);
+    for (const { id, agent } of data.associations) {
+      expect(linkAgentTypes[id]).toBe(expectedTypes.get(agent.agentSessionId));
+    }
+    expect(
+      data.devices[0]!.history.some(
+        (entry) => entry.kind === "baseline" && entry.streamId === base.streamId,
+      ),
+    ).toBe(false);
+  }
+  await checkSavedTypes();
+
+  const next = herdrBaseline([agents[0]!.agentSessionId], new Date().toISOString());
+  next.observations[0]!.agentType = "pi";
+  await submit(credential, next);
+  await submit(credential, herdrSignal(next, 1));
+  await checkSavedTypes();
+
+  // Check the number of stream scans, independently of elapsed time and index choice.
+  type Plan = { "Relation Name"?: string; "Actual Loops": number; Plans?: Plan[] };
+  function planNodes(plan: Plan): Plan[] {
+    return [plan, ...(plan.Plans ?? []).flatMap(planNodes)];
+  }
+  const [explain] = await db.$queryRaw<{ "QUERY PLAN": [{ Plan: Plan }] }[]>(
+    Prisma.sql`EXPLAIN (ANALYZE, FORMAT JSON) ${savedLinkAgentTypesQuery(workspaceId, [...agents, ...agents])}`,
+  );
+  const streamScans = planNodes(explain!["QUERY PLAN"][0].Plan).filter(
+    (node) => node["Relation Name"] === "HerdrSubmission",
+  );
+  expect(streamScans.map((scan) => scan["Actual Loops"])).toEqual([1]);
 });
 
 it.each([
