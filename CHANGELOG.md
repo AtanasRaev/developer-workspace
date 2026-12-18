@@ -24,6 +24,8 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Added
 
+- An authorization matrix for the published API operations and app pages, with integration tests for the common authentication and Origin checks and browser tests for page access.
+
 - API route and schema coverage tests, an OpenAPI compatibility check in CI, deprecation header support, and a release and maintenance procedure.
 
 - Added Herdr CLI fault tests for offline operation, an in-flight upload, HTTP 503, a connection reset, revocation, local stop, and restart. The tests also check queue recovery after process termination before acknowledgment.

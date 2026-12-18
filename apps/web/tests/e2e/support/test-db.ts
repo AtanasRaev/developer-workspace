@@ -422,7 +422,7 @@ export function seedReceivedReports(
 export function seedInvoiceProject(
   projectId: string,
   workDate: string,
-  owner: "invoiceOwner" | "accessibility" = "invoiceOwner",
+  owner: "invoiceOwner" | "accessibility" | "matrixOwner" = "invoiceOwner",
 ): Promise<void> {
   return withTestDatabase(async (client) => {
     const { rows } = await client.query<{ workspaceId: string }>(
@@ -439,7 +439,7 @@ export function seedInvoiceProject(
       [projectId, E2E_USERS[owner].email, `${workDate}T00:00:00Z`],
     );
     if (!rows[0]) throw new Error("Missing synthetic invoice project.");
-    if (owner === "accessibility") return;
+    if (owner !== "invoiceOwner") return;
     const { rowCount } = await client.query(
       `INSERT INTO "WorkspaceMember" ("workspaceId", "userId", "role", "updatedAt")
        SELECT $1, id, 'MEMBER', now() FROM "User" WHERE email = $2`,

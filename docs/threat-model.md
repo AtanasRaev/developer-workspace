@@ -22,6 +22,10 @@
 | App and workers to Neon    | Configure separate database identities for runtime, migrations, receiver and outbox work. The receiver can call its ingest function. Restrict its database access and verify TLS before hosted use.                              |
 | Client to Compose          | The published web port binds to loopback by default. A network deployment requires a trusted reverse proxy and HTTPS. The runtime login has fewer permissions than the migration login.                                          |
 
+## Access-rule verification (Implemented)
+
+The [authorization matrix](security.md#authorization-matrix-implemented-v10-preparation-slice-2) checks the API and page inventory. Integration tests check the session and Origin boundaries with synthetic records. Browser tests check access to the app and admin pages. Refer to the domain tests and [coverage limits](security.md#authorization-coverage-limits-planned) for workspace and machine credentials.
+
 ## State-changing routes (Implemented inventory)
 
 Each route row gives the operation, authentication, browser Origin control, application rate limit and audit status. **None** means the app has no route-specific rate limit. **Request log** means the app records a fixed route pattern, status and request ID. The log can identify the account. It is not a permanent mutation ledger. The last column also lists receipts or records when they provide relevant history.

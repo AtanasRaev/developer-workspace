@@ -231,6 +231,10 @@ The link guard uses an indexed record of accepted agent identities. The intake t
 
 The OpenAPI document includes the report and Herdr operations. The route coverage test checks each API operation, authentication, status codes, and schemas. CI compares the generated API document with the base commit. The [API stability policy](api.md#v1-stability-and-deprecation-policy-implemented) and [maintenance procedure](maintenance.md) define compatible changes, deprecation, releases, dependency updates, security patches, and restore checks.
 
+## v1.0 preparation slice 2 — Security boundary inventory (Implemented)
+
+The [authorization matrix](security.md#authorization-matrix-implemented-v10-preparation-slice-2) records the access rules of the published API operations and the app and admin pages. Unit tests check the inventory. Integration and browser tests check the common authentication, platform role, workspace access and Origin boundaries with synthetic data. Complete execution of every resource and principal combination remains planned.
+
 ## Remaining v0.9 work and v1.0 (Planned)
 
 Paid billing can add a new grant source. The remaining v1.0 preparation includes reliable integrations, documented deployment options, and tested security boundaries. The owner must accept the release before v1.0 is complete.
