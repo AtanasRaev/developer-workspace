@@ -42,5 +42,5 @@ export async function syntheticHttps(
   const ready = once(server, "listening");
   server.listen(0, "127.0.0.1");
   await ready;
-  return { cert, origin: `https://127.0.0.1:${(server.address() as AddressInfo).port}` };
+  return { cert, origin: `https://127.0.0.1:${(server.address() as AddressInfo).port}`, server };
 }

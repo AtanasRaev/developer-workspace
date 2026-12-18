@@ -553,7 +553,7 @@ The migration `20261217120000_require_verified_email` marks all users present at
 
 ### 6. Roll back production (Planned, owner)
 
-Before you change the production domain assignment or promote a deployment manually, wait for **Deploy production** to stop. Check Vercel for pending operations. Wait for those operations to finish before you make the change.
+Before you change the production domain assignment or promote a deployment manually, wait for **Deploy production** to stop. If you cancel the workflow, wait for the run to end. Cancellation does not reverse applied migrations or grants. A deployment or promotion request can still finish in Vercel after cancellation. Check the migration ledger and the Vercel domain assignment. Wait for pending Vercel operations to finish before you make the change.
 
 1. Check the failed workflow step, the migration ledger and the Vercel deployment that serves the stable domain. If the migration succeeded and the previous app still works with the expanded schema, keep the schema. If the ledger has an unfinished migration, stop and inspect the failed migration in the private database session before you retry.
 2. For an application rollback, use **Instant Rollback** in the production Vercel project. Hobby permits rollback to the previous production deployment. Check the serving deployment, `/api/v1/health`, `/api/v1/ready` and sign-in after the rollback. Promote a verified deployment to resume automatic domain assignment. Then run **Deploy production** again. [Vercel Instant Rollback](https://vercel.com/docs/instant-rollback)

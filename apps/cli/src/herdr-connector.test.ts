@@ -7,12 +7,14 @@ import {
   link,
   mkdir,
   readFile,
+  readdir,
   rename,
   stat,
   symlink,
   unlink,
   writeFile,
 } from "node:fs/promises";
+import type { ServerResponse } from "node:http";
 import https from "node:https";
 import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
@@ -31,7 +33,7 @@ import { runHerdrCommand } from "./herdr-command.ts";
 import { HerdrConnector } from "./herdr-connector.ts";
 import { lockHerdrEndpoint } from "./herdr-endpoint-lock.ts";
 import { parseLocalObservation, readHerdrHooks } from "./herdr-hooks.ts";
-import { HerdrLocalState } from "./herdr-local-state.ts";
+import { HerdrLocalState, type HerdrRecord } from "./herdr-local-state.ts";
 
 const skip = process.platform !== "linux" || process.geteuid?.() === 0;
 const [approved, excluded] = fixture.inventory.result.agents;
@@ -2087,6 +2089,411 @@ test(
     }
   },
 );
+
+type UploadFault = "offline" | "held" | "5xx" | "reset" | "revoked";
+
+async function faultIntake(t: TestContext, directory: string) {
+  let fault: UploadFault | undefined;
+  const received: HerdrSubmissionInput[] = [];
+  const receipts = new Map<string, HerdrSubmissionInput>();
+  const held: ServerResponse[] = [];
+  const { cert, origin, server } = await syntheticHttps(t, directory, (req, res) => {
+    req.setEncoding("utf8");
+    let body = "";
+    req.on("data", (chunk: string) => {
+      body += chunk;
+    });
+    req.on("end", () => {
+      const submission = HerdrSubmissionInput.parse(JSON.parse(body));
+      received.push(submission);
+      if (fault === "revoked") return res.writeHead(401).end();
+
+      // Model a committed receipt even if the response is lost.
+      const previous = receipts.get(submission.submissionId);
+      if (previous) assert.deepEqual(submission, previous);
+      else receipts.set(submission.submissionId, submission);
+      if (fault === "held") held.push(res);
+      else if (fault === "reset") res.destroy();
+      else res.writeHead(fault === "5xx" ? 503 : 204).end();
+    });
+  });
+  return {
+    cert,
+    origin,
+    received,
+    receipts,
+    held,
+    setFault: async (value?: UploadFault) => {
+      if (value === "offline" && server.listening) {
+        await new Promise<void>((resolve, reject) => {
+          server.close((error) => (error ? reject(error) : resolve()));
+          server.closeAllConnections();
+        });
+      } else if (value !== "offline" && !server.listening) {
+        const listening = once(server, "listening");
+        server.listen(Number(new URL(origin).port), "127.0.0.1");
+        await listening;
+      }
+      fault = value;
+    },
+  };
+}
+
+function assertReceiptOrder(receipts: Iterable<HerdrSubmissionInput>) {
+  let stream: string | undefined;
+  let sequence = 0;
+  let order = 0;
+  let baselineTime = "";
+  const streams = new Set<string>();
+  const observationIds = new Set<string>();
+  for (const receipt of receipts) {
+    if (receipt.kind === "baseline") {
+      assert.ok(!streams.has(receipt.streamId));
+      assert.ok(receipt.sentAt > baselineTime);
+      streams.add(receipt.streamId);
+      baselineTime = receipt.sentAt;
+      stream = receipt.streamId;
+      sequence = 0;
+      order = 0;
+    }
+    assert.equal(receipt.streamId, stream);
+    assert.equal(receipt.sequence, sequence++);
+    if ("observations" in receipt) {
+      for (const observation of receipt.observations) {
+        assert.ok(observation.order > order);
+        assert.ok(!observationIds.has(observation.observationId));
+        order = observation.order;
+        observationIds.add(observation.observationId);
+      }
+    }
+  }
+}
+
+const stopNotice = "Herdr collection stopped.\n";
+const blockedNotice =
+  "Herdr uploads stopped for this run. Check the device enrollment and credential.\n";
+
+async function setupFaultCli(t: TestContext) {
+  const fake = await fakeHerdr(t);
+  const directory = dirname(fake.endpoint);
+  const stateDir = join(directory, "fault-state");
+  const intake = await faultIntake(t, directory);
+  const deviceId = randomUUID();
+  let now = Date.parse("2026-03-01T10:00:00Z");
+
+  const noTemporaryFiles = async () => {
+    assert.ok(!(await readdir(stateDir)).some((name) => name.startsWith("temp-")));
+  };
+  const checkQueue = async () => {
+    const queue = JSON.parse(await readFile(join(stateDir, "queue.json"), "utf8")) as {
+      nextOrder: number;
+      records: HerdrRecord[];
+    };
+    const state = new HerdrLocalState(stateDir, () => now);
+    assert.deepEqual(state.queue(state.approval()!), queue.records);
+    let last = 0;
+    for (const record of queue.records) {
+      assert.ok(record.order > last);
+      last = record.order;
+    }
+    assert.ok(queue.nextOrder > last);
+    await noTemporaryFiles();
+    return queue;
+  };
+
+  const run = () => {
+    const child = fork(
+      fileURLToPath(new URL("./workspace.ts", import.meta.url)),
+      [
+        "herdr",
+        "run",
+        "--server",
+        intake.origin,
+        "--device",
+        deviceId,
+        "--state",
+        stateDir,
+        "--endpoint",
+        fake.endpoint,
+        "--scope",
+        approved!.workspace_id,
+        "--hooks",
+      ],
+      {
+        execArgv: [
+          "--import",
+          fileURLToPath(new URL("./fixtures/herdr-keyring-preload.ts", import.meta.url)),
+          "--import",
+          fileURLToPath(new URL("./fixtures/herdr-clock-preload.ts", import.meta.url)),
+        ],
+        stdio: ["pipe", "pipe", "pipe", "ipc"],
+        env: {
+          PATH: process.env.PATH,
+          NODE_EXTRA_CA_CERTS: intake.cert,
+          DBUS_SESSION_BUS_ADDRESS: "unix:path=/synthetic-herdr-test",
+          HERDR_TEST_CREDENTIAL: `herdr1.${deviceId}.${"A".repeat(43)}`,
+          HERDR_TEST_TIME: String(now),
+        },
+      },
+    );
+    const exited = once(child, "exit");
+    t.after(async () => {
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      await exited;
+    });
+    let waits: number[] = [];
+    let notices = "";
+    let frames = "";
+    child.on("message", (message: { waits: number[] }) => {
+      if (Array.isArray(message.waits)) waits = message.waits;
+    });
+    child.stderr!.setEncoding("utf8").on("data", (chunk: string) => {
+      notices += chunk;
+    });
+    child.stdout!.setEncoding("utf8").on("data", (chunk: string) => {
+      frames += chunk;
+    });
+    child.stdin!.on("error", () => {});
+
+    return {
+      waits: () => waits,
+      notices: () => notices,
+      frames: () => frames,
+      hint: (agentSessionId: string) => {
+        child.stdin!.write(
+          JSON.stringify({ kind: "agent_observed", agentSessionId, status: "idle" }) + "\n",
+        );
+      },
+      advance: async (ms: number) => {
+        await until(() => waits.includes(ms));
+        waits = [];
+        now += ms;
+        child.send(ms);
+      },
+      crash: async () => {
+        assert.ok(child.kill("SIGKILL"));
+        assert.deepEqual(await exited, [null, "SIGKILL"]);
+      },
+      stop: async (expected = stopNotice) => {
+        const calls = fake.calls.length;
+        const requests = intake.received.length;
+        assert.ok(child.kill("SIGINT"));
+        assert.deepEqual(await exited, [0, null]);
+        await until(() => notices === expected);
+        assert.equal(fake.calls.length, calls);
+        assert.equal(intake.received.length, requests);
+        await assert.rejects(readFile(join(stateDir, "queue.json")), { code: "ENOENT" });
+        await noTemporaryFiles();
+        assert.deepEqual(JSON.parse(await readFile(join(stateDir, "consent.json"), "utf8")), {
+          stopped: true,
+          interrupted: true,
+        });
+      },
+    };
+  };
+  return { fake, intake, run, checkQueue };
+}
+
+for (const scenario of [
+  "offline from start",
+  "offline with queued observations",
+  "in-flight observation",
+  "5xx",
+  "reset",
+  "revoked",
+] as const) {
+  test(`the CLI stops and restarts after ${scenario}`, { skip, timeout: 30_000 }, async (t) => {
+    const { fake, intake, run, checkQueue } = await setupFaultCli(t);
+    const fromStart = scenario === "offline from start";
+    if (fromStart) await intake.setFault("offline");
+    const cli = run();
+    const { status } = await baseline(fake);
+    let pending: Awaited<ReturnType<typeof checkQueue>>;
+
+    if (fromStart) {
+      await until(() => cli.waits().includes(250));
+      assert.equal(intake.received.length, 0);
+      assert.equal(intake.receipts.size, 0);
+      pending = await checkQueue();
+      assert.equal(pending.records.length, 1);
+    } else {
+      await until(() => cli.waits().includes(30_000));
+      assert.deepEqual(
+        intake.received.map(({ kind }) => kind),
+        ["baseline", "heartbeat"],
+      );
+      const empty = await checkQueue();
+      assert.deepEqual(empty.records, []);
+      await intake.setFault(
+        scenario === "offline with queued observations"
+          ? "offline"
+          : scenario === "in-flight observation"
+            ? "held"
+            : scenario,
+      );
+      update(status);
+      inventory(await call(fake, 5, "agent.list"), [{ ...approved, agent_status: "done" }]);
+      if (scenario === "offline with queued observations") {
+        await until(() => cli.waits().includes(250));
+        assert.equal(intake.received.length, 2);
+        assert.equal(intake.receipts.size, 2);
+      } else {
+        await until(() => intake.received.length === 3);
+      }
+      pending = await checkQueue();
+      assert.equal(pending.records.length, 1);
+      assert.equal(pending.records[0]!.order, empty.nextOrder);
+      const lost = intake.received[2];
+      if (scenario !== "offline with queued observations") {
+        assert.equal(lost?.kind, "observations");
+        assert.deepEqual(lost.observations, pending.records);
+      }
+
+      if (scenario === "5xx" || scenario === "reset") {
+        assert.equal(lost?.kind, "observations");
+        await cli.advance(250);
+        await cli.advance(500);
+        await until(() => cli.waits().includes(30_000));
+        assert.deepEqual(intake.received.slice(2), [lost, lost, lost]);
+        assert.equal(intake.receipts.size, 3);
+        assert.deepEqual(await checkQueue(), pending);
+
+        await intake.setFault();
+        await cli.advance(30_000);
+        inventory(await call(fake, 6, "agent.list"), [{ ...approved, agent_status: "done" }]);
+        await until(() => cli.waits().includes(30_000) && intake.received.length === 7);
+        const recovered = intake.received[5]!;
+        assert.equal(recovered.kind, "baseline");
+        assert.equal(recovered.gapBeforeBaseline, true);
+        assert.notEqual(recovered.streamId, lost.streamId);
+        assert.equal(recovered.observations[0]!.status, "done");
+        assert.deepEqual((await checkQueue()).records, []);
+      } else if (scenario === "revoked") {
+        assert.equal(lost?.kind, "observations");
+        await until(() => cli.notices() === blockedNotice && cli.waits().includes(30_000));
+        cli.hint(lost.observations[0]!.agentSessionId);
+        await until(() => cli.frames() === '{"status":"unavailable"}\n');
+        await cli.advance(30_000);
+        inventory(await call(fake, 6, "agent.list"), [{ ...approved, agent_status: "blocked" }]);
+        await until(() => cli.waits().includes(30_000));
+        assert.equal(intake.received.length, 3);
+        const queued = await checkQueue();
+        assert.deepEqual(queued.records.slice(0, 1), pending.records);
+        assert.ok(queued.nextOrder > pending.nextOrder);
+      } else if (scenario === "in-flight observation") {
+        assert.equal(intake.held.length, 1);
+        assert.equal(intake.held[0]!.writableEnded, false);
+        assert.equal(intake.receipts.size, 3);
+      }
+    }
+
+    await cli.stop(scenario === "revoked" ? blockedNotice + stopNotice : stopNotice);
+    if (scenario === "in-flight observation") {
+      const response = intake.held[0]!;
+      await until(() => response.destroyed);
+      response.writeHead(204).end();
+    }
+    assertReceiptOrder(intake.receipts.values());
+
+    const oldRequests = intake.received.length;
+    const oldReceipts = intake.receipts.size;
+    const previousIds = new Set(pending.records.map(({ observationId }) => observationId));
+    if (scenario !== "revoked") await intake.setFault();
+    const start = fake.calls.length;
+    const restarted = run();
+    await call(fake, start, "ping");
+    const beforeBaseline = await checkQueue();
+    assert.deepEqual(
+      beforeBaseline.records.map((record) => "kind" in record && record.kind),
+      ["gap"],
+    );
+    const next = await baseline(fake, start);
+    await until(() => restarted.waits().includes(30_000));
+    const fresh = intake.received[oldRequests]!;
+    assert.equal(fresh.kind, "baseline");
+    assert.equal(fresh.gapBeforeBaseline, true);
+    assert.ok(
+      intake.received.slice(0, oldRequests).every(({ streamId }) => streamId !== fresh.streamId),
+    );
+    assert.ok(fresh.observations.every(({ observationId }) => !previousIds.has(observationId)));
+    if (scenario === "revoked") {
+      assert.equal(restarted.notices(), blockedNotice);
+      assert.equal(intake.received.length, oldRequests + 1);
+      assert.equal(intake.receipts.size, oldReceipts);
+    } else {
+      assert.equal(intake.received.length, oldRequests + 2);
+      assert.equal(intake.receipts.size, oldReceipts + 2);
+      const empty = await checkQueue();
+      assert.deepEqual(empty.records, []);
+      update(next.status);
+      inventory(await call(fake, fake.calls.length, "agent.list"), [
+        { ...approved, agent_status: "done" },
+      ]);
+      await until(() => intake.received.length === oldRequests + 3);
+      await until(() => restarted.waits().includes(30_000));
+      const change = intake.received.at(-1)!;
+      assert.equal(change.kind, "observations");
+      assert.equal(change.streamId, fresh.streamId);
+      assert.equal(change.sequence, 2);
+      assert.equal(change.observations[0]!.order, empty.nextOrder);
+      assert.ok(change.observations.every(({ observationId }) => !previousIds.has(observationId)));
+      assert.deepEqual((await checkQueue()).records, []);
+    }
+    assertReceiptOrder(intake.receipts.values());
+    await restarted.stop(scenario === "revoked" ? blockedNotice + stopNotice : stopNotice);
+  });
+}
+
+for (const fault of ["5xx", "reset"] as const) {
+  test(
+    `a process crash after an ambiguous ${fault} response preserves the queue until restart`,
+    { skip, timeout: 30_000 },
+    async (t) => {
+      const { fake, intake, run, checkQueue } = await setupFaultCli(t);
+      const cli = run();
+      const { status } = await baseline(fake);
+      await until(() => cli.waits().includes(30_000));
+      await intake.setFault(fault);
+      update(status);
+      inventory(await call(fake, 5, "agent.list"), [{ ...approved, agent_status: "done" }]);
+      await until(() => cli.waits().includes(250));
+      const submission = intake.received[2]!;
+      assert.equal(submission.kind, "observations");
+      const pending = await checkQueue();
+      assert.deepEqual(pending.records, submission.observations);
+      assert.equal(intake.receipts.size, 3);
+      await cli.crash();
+      assert.deepEqual(await checkQueue(), pending);
+
+      await intake.setFault();
+      const restarted = run();
+      await call(fake, 6, "ping");
+      const beforeBaseline = await checkQueue();
+      assert.deepEqual(beforeBaseline.records.slice(0, -1), pending.records);
+      assert.equal(beforeBaseline.records.at(-1)?.order, pending.nextOrder);
+      const gap = beforeBaseline.records.at(-1)!;
+      assert.ok("kind" in gap && gap.kind === "gap");
+      const next = await baseline(fake, 6);
+      await until(() => restarted.waits().includes(30_000));
+      const fresh = intake.received[3]!;
+      assert.equal(fresh.kind, "baseline");
+      assert.equal(fresh.gapBeforeBaseline, true);
+      assert.notEqual(fresh.streamId, submission.streamId);
+      assert.equal(intake.receipts.size, 5);
+      const queue = await checkQueue();
+      assert.deepEqual(queue.records, []);
+      assert.ok(queue.nextOrder > pending.nextOrder);
+      update(next.status);
+      inventory(await call(fake, 11, "agent.list"), [{ ...approved, agent_status: "done" }]);
+      await until(() => intake.received.length === 6 && restarted.waits().includes(30_000));
+      const change = intake.received[5]!;
+      assert.equal(change.kind, "observations");
+      assert.equal(change.observations[0]!.order, queue.nextOrder);
+      assertReceiptOrder(intake.receipts.values());
+      await restarted.stop();
+    },
+  );
+}
 
 test("the documented hook example is one valid frame", async () => {
   const guide = await readFile(new URL("../../../docs/v0.7-herdr.md", import.meta.url), "utf8");

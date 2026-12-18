@@ -4,8 +4,13 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Fixed
+
+- The webhook ledger runbook test checks the current revision in a shallow clone and skips only historical cases with missing commits.
+
 ### Changed
 
+- The production rollback procedure explains the effect of workflow cancellation on database changes and Vercel operations.
 - The Herdr link guard uses an indexed record of accepted identities. Intake updates the record in the receipt transaction.
 - The email verification accessibility test waits for the success page title before it runs Axe.
 
@@ -13,6 +18,7 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Added
 
+- Added Herdr CLI fault tests for offline operation, an in-flight upload, HTTP 503, a connection reset, revocation, local stop, and restart. The tests also check queue recovery after process termination before acknowledgment.
 - The app header shows a Beta notice and opens a feedback form. Users can see their submissions and status in Account settings and the personal export. Platform admins can review submissions, add notes, and change status with an audit record.
 
 - Platform admins can search users, grant Free or Pro, and revoke grants. Account settings show the effective plan and its end time. Both plans permit the existing features and limits.
