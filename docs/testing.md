@@ -229,7 +229,7 @@ Most integration tests delete data before each test. The next reset deletes any 
 
 The E2E tests do not truncate tables. They delete only the E2E users (with their workspaces) and the `RateLimit` rows. Refer to "Run rules".
 
-### Large integration fixtures (Implemented, v0.6)
+### Large integration fixtures (Implemented, v0.6 to v0.8)
 
 Vitest runs integration files in sequence against one database (`fileParallelism: false`). Keep this setting. The next file can start while PostgreSQL still runs a query after a client-side timeout. That query can hold locks that block `resetTestDatabase`.
 

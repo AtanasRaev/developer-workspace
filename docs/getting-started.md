@@ -27,14 +27,14 @@ chmod 600 .env
 
 5. Open `http://127.0.0.1:3000/sign-up` for the default local configuration. Complete the same registration steps.
 
-## Start work (Implemented, v0.1)
+## Start work (Implemented, v0.1 to v0.8)
 
 1. In **Get started**, open your Personal workspace. Enter a project name. Select **Create project**.
 2. Open **Tasks** for the project. Enter a title and select a type. Select **Create task**.
 3. Return to the project. Open **Time**. Select **Start timer**. When you finish, select **Stop timer** to save the time.
 4. Open **Developer Workspace** to return to the overview. **Get started** shows the completed steps. Select **Hide checklist** to hide it. Select **Help / Get started** to show it again.
 
-## Use the CLI on Linux (Implemented, v0.2, optional)
+## Use the CLI on Linux (Implemented, v0.2 to v0.8, optional)
 
 You need Node.js 24 and pnpm. Run these commands in your Developer Workspace source checkout. Keep this checkout to use the installed command.
 

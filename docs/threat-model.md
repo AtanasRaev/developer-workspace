@@ -1,6 +1,6 @@
 # Threat model
 
-## Assets and threats (Implemented, v1.0 preparation slice 2)
+## Assets and threats (Implemented, v0.8 to v1.0)
 
 - Accounts, password hashes, sessions, activation links and reset links. Protect against credential theft, account takeover and account discovery.
 - Workspace membership, invitations, tasks, timers, rates, invoices, payments and exports. Protect against access across workspaces, unauthorized changes and loss of data.
@@ -9,7 +9,7 @@
 - Stripe credentials, customer mappings, event receipts and plan grants. Protect against false subscription changes, repeat deliveries, cross-account changes and disclosure of billing secrets.
 - Deployment credentials, database roles, backups and logs. Protect against privilege escalation and disclosure.
 
-## Trust boundaries (Implemented, v1.0 preparation slice 2)
+## Trust boundaries (Implemented, v0.8 to v1.0)
 
 | Boundary                   | Controls                                                                                                                                                                                                                         |
 | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -28,7 +28,7 @@
 
 The [authorization matrix](security.md#authorization-matrix-implemented-v10-preparation-slice-2) checks the API and page inventory. Integration tests check session, Origin and machine credential boundaries with synthetic records. They compare responses for foreign and absent resource IDs. Browser tests check access to the app and admin pages with current and removed memberships. Refer to the domain tests and [coverage limits](security.md#authorization-coverage-limits-planned) for additional business conditions.
 
-## State-changing routes (Implemented, v1.0 preparation slice 2)
+## State-changing routes (Implemented, v0.8 to v1.0)
 
 Each route row gives the operation, authentication, browser Origin control, application rate limit and audit status. **None** means the app has no route-specific rate limit. **Request log** means the app records a fixed route pattern, status and request ID. The log can identify the account. It is not a permanent mutation ledger. The last column also lists receipts or records when they provide relevant history.
 

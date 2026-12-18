@@ -56,21 +56,21 @@ Shared infrastructure is in `apps/web/src/lib/`: environment validation, databas
 
 ### Additional modules (Implemented, v0.1 to v1.0)
 
-| Module                      | Version | Responsibility                                                                       |
-| --------------------------- | ------- | ------------------------------------------------------------------------------------ |
-| `projects`, `manual-links`  | v0.1    | Projects, hourly rates, rate history, budgets (v0.6) and manual GitHub links         |
-| `tasks`                     | v0.1    | Features, bugs, priorities, statuses and Team assignments (v0.4)                     |
-| `time-tracking`             | v0.1    | Timers, work intervals and time entries. The server is the source of truth for time. |
-| `finance`                   | v0.1    | Billable hours, earnings and development cost reports (v0.6)                         |
-| `terminal-tokens`           | v0.2    | Scoped tokens for project timer and task operations                                  |
-| `github-repositories`       | v0.3    | GitHub repository connections, branches, pull requests, commits and issues           |
-| `workspaces`                | v0.4    | Team membership, invitations, sharing preferences and online presence                |
-| `integrations`              | v0.5    | External reports, status sync and notifications                                      |
-| `clients`, `invoices`       | v0.6    | Client assignment, invoice preparation and manual payments                           |
-| `herdr`                     | v0.7    | Device enrollment, intake, private monitoring, activity and attention alerts         |
-| `data-export`, `onboarding` | v0.8    | Personal and workspace exports, and first-run checklist                              |
-| `plans`, `feedback`         | v0.9    | Platform roles, plan grants and beta feedback                                        |
-| `billing`                   | v1.0    | Stripe test-mode sessions and webhook handling (hosted activation pending)           |
+| Module                      | Version | Responsibility                                                                                                                                                                                                                  |
+| --------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `projects`, `manual-links`  | v0.1    | Projects, hourly rates, rate history, budgets (v0.6) and manual GitHub links                                                                                                                                                    |
+| `tasks`                     | v0.1    | Features, bugs, priorities, statuses and Team assignments (v0.4)                                                                                                                                                                |
+| `time-tracking`             | v0.1    | Timers, work intervals and time entries. The server is the source of truth for time.                                                                                                                                            |
+| `finance`                   | v0.1    | Billable hours, earnings and development cost reports (v0.6). Use decimal values and ISO 4217 currency precision. See [calculation rules](billable-earnings-slice.md#calculation-and-write-safety-implemented-v01-sixth-slice). |
+| `terminal-tokens`           | v0.2    | Scoped tokens for project timer and task operations                                                                                                                                                                             |
+| `github-repositories`       | v0.3    | GitHub repository connections, branches, pull requests, commits and issues                                                                                                                                                      |
+| `workspaces`                | v0.4    | Team membership, invitations, sharing preferences and online presence                                                                                                                                                           |
+| `integrations`              | v0.5    | External reports, status sync and notifications                                                                                                                                                                                 |
+| `clients`, `invoices`       | v0.6    | Client assignment, invoice preparation and manual payments                                                                                                                                                                      |
+| `herdr`                     | v0.7    | Device enrollment, intake, private monitoring, activity and attention alerts                                                                                                                                                    |
+| `data-export`, `onboarding` | v0.8    | Personal and workspace exports, and first-run checklist                                                                                                                                                                         |
+| `plans`, `feedback`         | v0.9    | Platform roles, plan grants and beta feedback                                                                                                                                                                                   |
+| `billing`                   | v1.0    | Stripe test-mode sessions and webhook handling (hosted activation pending)                                                                                                                                                      |
 
 The initial plan proposed separate `agents`, `presence`, `notifications` and `analytics` modules. The current modules contain the implemented functions. Add separate modules only when necessary.
 

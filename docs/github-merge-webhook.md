@@ -606,8 +606,10 @@ The owner approved a receiver-only deployment of `main` at `9ad837c63b5918f079b3
 - GitHub manual redelivery `47dea3b4-f88b-11f1-86a1-958ee6b59fbe` (`pull_request.closed`, PR #30) completed at `2026-12-16T13:06:36Z` in 1.71 s. It returned HTTP 200 with `{"outcome":"accepted","marker":"pending"}`. The first delivery returned HTTP 503 on the previous build. The [manual outbox run](v0.5-outbox.md#live-merge-delivery-on-2026-12-16-implemented-in-development) delivered the event.
 - GitHub manual redelivery `10930794-f942-11f1-98fa-62fdf333a315` (PR #37 merge) returned HTTP 200 with `{"outcome":"ignored"}` in 1.4 s. The first delivery returned HTTP 503 on the previous build. The result matched the expected result for a pull request with no linked session.
 
-##### Live merge check procedure (Implemented, v0.3)
+##### Live merge check procedure (Implemented, v0.3 to v0.5)
 
 Before merging the test pull request, confirm that it is linked to a completed timer session on an active project in the bound Personal workspace. Confirm that the project has a verified connection that matches the current binding and still has access to the repository. The receiver can return HTTP 200 with `{"outcome":"ignored"}` when it finds no matching association. That response does not record a merge.
 
-After the merge, check the exact delivery in GitHub App **Recent Deliveries**. The first accepted delivery returns HTTP 200 with `{"outcome":"accepted"}`. Record its outcome and the response time if GitHub shows it. Then open the same completed session and confirm that it shows **Merged** with the correct merge time.
+After the merge, check the exact delivery in GitHub App **Recent Deliveries**. The first accepted delivery returns HTTP 200 with `{"outcome":"accepted","marker":"pending"}`. Record its outcome and the response time if GitHub shows it.
+
+Wait for the [Merge outbox worker](v0.5-outbox.md#worker-workflow-implemented-v05) to deliver the event. Check the worker run and its delivery result in the Actions log. The owner can approve a manual recovery run on `main`. After delivery, open the same completed session and confirm that it shows **Merged** with the correct merge time. The v0.3 first live merge result above is historical evidence from before the outbox.

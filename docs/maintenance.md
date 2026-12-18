@@ -33,7 +33,7 @@ Before v1.0, beta versions can change. Upgrade to the latest reviewed beta versi
 
 - Check the backup run history each week. Keep an offline copy of a verified encrypted backup.
 - Every three months, and after a database upgrade or backup key change, use the [encrypted backup and restore procedure](deployment.md#5-check-the-encrypted-backup-and-restore-implemented-in-the-repository-v08). Restore into the isolated cluster. Record the date, backup version, result, and recovery time. Correct failures and repeat the check.
-- For a self-hosted installation, the operator uses the PostgreSQL backup procedure and tests a restore in a separate database. See [self-hosting](self-hosting.md).
+- For a self-hosted installation, the operator uses their own PostgreSQL backup procedure and tests a restore in a separate database. See [backup responsibilities](self-hosting.md#backups-implemented-part-v08-operator-responsibilities). The [project Compose backup and restore procedure](self-hosting.md#project-compose-backup-and-restore-procedure-planned-part) remains planned.
 
 <a name="owner-actions-planned"></a>
 

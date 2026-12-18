@@ -61,9 +61,13 @@ The [development merge webhook](github-merge-webhook.md#first-live-merge-result-
 
 The owner delegated the final acceptance decision to the relay, which accepted v0.3. Developers can select the pull-request links they normally copied for tasks and sessions. The webhook shows merge state automatically. The repository panels show branches, default-branch commits, and issues with GitHub links. This meets the criterion that developers no longer copy most GitHub links manually.
 
-### Planned
+### Background processing and synchronization (Implemented part, v0.5)
 
-Each hosted change requires separate approval. General background processing and synchronization remain in v0.5.
+The [outbox worker](v0.5-outbox.md#worker-workflow-implemented-v05) delivers merge and report events. [Report status sync](v0.5-outbox.md#report-status-sync-implemented-in-development) is implemented in development. Scheduled worker delivery evidence remains planned.
+
+### Repository synchronization and additional links (Planned part)
+
+Each hosted change requires separate approval. General background repository synchronization remains planned.
 
 Tasks and sessions can attach only pull requests. Attachments for issues, branches, and commits are follow-up work. File, line, and comment links are out of scope.
 
@@ -254,6 +258,7 @@ The repository contains the v1.0 API stability checks, authorization matrix, ses
 - Complete [daily-use acceptance for v0.1](#v01--personal-workspace-implemented), [v0.6 development acceptance](v0.6-closeout.md#development-owner-acceptance-planned-owner), and the open [v0.7 development checks](v0.7-closeout.md#development-owner-acceptance-planned-owner). Record the remaining integration evidence, including a [scheduled outbox delivery](v0.5-outbox.md#scheduled-delivery-evidence-planned-owner). Review the [non-blocking Herdr follow-ups](v0.7-closeout.md#non-blocking-follow-ups-planned) before release acceptance. Further hosted CLI access remains deferred.
 - If the owner approves Stripe activation for development, configure and verify the [Stripe test-mode setup](deployment.md#stripe-test-mode-setup-planned-owner) and [protected webhook access](deployment.md#vercel-deployment-protection-for-stripe-webhooks-planned-owner). Production billing remains disabled.
 - Before public production use, complete the [owner production setup](#owner-production-setup-planned-owner), including the separate database and Vercel project, mail, first deployment and platform admin bootstrap. Enable and verify the backup workflow and isolated restore. Complete the [owner production checks](threat-model.md#owner-production-checks-planned-owner) and [maintenance owner actions](maintenance.md#owner-actions-planned-owner). Any additional production integration registration needs separate approval.
+- Before release acceptance, complete the pending owner [development deployment checks](deployment.md#definition-of-done-items-8-to-10-planned-owner), including two consecutive manual deployments. Dispatch the two runs in quick succession. Confirm that the second run waits for the first to complete and that both deployments pass.
 - Accept the v1.0 release scope, check `Verify` for the reviewed commit and follow the [release procedure](maintenance.md#release-procedure-implemented-v10-preparation-slice-1) for the release notes, package versions, tag and approved deployment.
 
 The listed future Herdr features, finance features and preview deployment policy remain planned beyond the implemented scope.
