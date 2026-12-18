@@ -105,19 +105,25 @@ beforeAll(async () => {
 
   const personalOwner = await createSignedInUser(db, "matrix-personal@example.com");
   const teamOwner = await createSignedInUser(db, "matrix-team-owner@example.com");
+  const teamAdmin = await createSignedInUser(db, "matrix-team-admin@example.com");
   const teamMember = await createSignedInUser(db, "matrix-team-member@example.com");
+  const teamViewer = await createSignedInUser(db, "matrix-team-viewer@example.com");
   const removedMember = await createSignedInUser(db, "matrix-removed@example.com");
   people = {
     unrelated: user,
     personalOwner,
     teamOwner,
+    teamAdmin,
     teamMember,
+    teamViewer,
     removedMember,
     platformAdmin: admin,
     demotedAdmin: demoted,
   };
   teamId = await createTeamWorkspace(db, teamOwner.userId, [
+    { userId: teamAdmin.userId, role: "ADMIN" },
     { userId: teamMember.userId, role: "MEMBER" },
+    { userId: teamViewer.userId, role: "VIEWER" },
     { userId: removedMember.userId, role: "MEMBER" },
   ]);
   await db.workspaceMember.delete({
@@ -280,7 +286,12 @@ describe("shared account and workspace access rules", () => {
       expect(roster.status).toBe(200);
       const body = await roster.json();
       expect(body.data.map((member: { userId: string }) => member.userId).sort()).toEqual(
-        [people.teamOwner.userId, people.teamMember.userId].sort(),
+        [
+          people.teamOwner.userId,
+          people.teamAdmin.userId,
+          people.teamMember.userId,
+          people.teamViewer.userId,
+        ].sort(),
       );
     } else {
       await expectDenied(roster, ownerOutcome === 403 ? "FORBIDDEN" : "WORKSPACE_NOT_FOUND");
@@ -320,7 +331,8 @@ describe("authorized account operations", () => {
   it.each(principals)("account reads and normal writes: %s", async (principal) => {
     const person = people[principal];
     const expected = [personalWorkspaceIds.get(person.userId)];
-    if (principal === "teamMember" || principal === "teamOwner") expected.push(teamId);
+    if (["teamOwner", "teamAdmin", "teamMember", "teamViewer"].includes(principal))
+      expected.push(teamId);
     const workspaces = (await permittedData(
       principal,
       "listWorkspaces",

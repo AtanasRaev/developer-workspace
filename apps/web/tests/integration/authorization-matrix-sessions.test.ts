@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { buildOpenApiDocument, ERROR_STATUS } from "@devws/contracts";
+import { buildOpenApiDocument, ERROR_STATUS, WorkspaceRole, WorkspaceType } from "@devws/contracts";
 import { EXPECTED_FEEDBACK_UPDATED_AT_HEADER } from "@devws/contracts/feedback-values";
 import { Ajv2020 } from "ajv/dist/2020";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
@@ -88,7 +88,9 @@ async function call(
 
 async function newTeam(owner: TestUser) {
   const id = await createTeamWorkspace(db, owner.userId, [
+    { userId: people.teamAdmin.userId, role: "ADMIN" },
     { userId: people.teamMember.userId, role: "MEMBER" },
+    { userId: people.teamViewer.userId, role: "VIEWER" },
     { userId: people.removedMember.userId, role: "MEMBER" },
   ]);
   await db.workspaceMember.delete({
@@ -136,7 +138,9 @@ beforeAll(async () => {
     unrelated: await createSignedInUser(db, "matrix-session-unrelated@example.com"),
     personalOwner: await createSignedInUser(db, "matrix-session-personal@example.com"),
     teamOwner: await createSignedInUser(db, "matrix-session-team-owner@example.com"),
+    teamAdmin: await createSignedInUser(db, "matrix-session-team-admin@example.com"),
     teamMember: await createSignedInUser(db, "matrix-session-team-member@example.com"),
+    teamViewer: await createSignedInUser(db, "matrix-session-team-viewer@example.com"),
     removedMember: await createSignedInUser(db, "matrix-session-removed@example.com"),
     platformAdmin: await createSignedInUser(db, "matrix-session-admin@example.com"),
     demotedAdmin: await createSignedInUser(db, "matrix-session-demoted@example.com"),
@@ -198,7 +202,8 @@ afterAll(async () => {
 
 function targetFor(operation: Operation, principal: Principal): Target {
   if (principal === "personalOwner") return "personal";
-  if (["teamOwner", "teamMember", "removedMember"].includes(principal)) return "team";
+  if (["teamOwner", "teamAdmin", "teamMember", "teamViewer", "removedMember"].includes(principal))
+    return "team";
   const access = apiAuthorizationMatrix[operation.operationId]!.session;
   return ["teamOwner", "teamMember", "leaveTeam", "assigned"].includes(access)
     ? "team"
@@ -616,14 +621,56 @@ async function validateSuccess(operation: Operation, response: Response, status:
 
 it("has one case per published operation and session principal", () => {
   expect(operations).toHaveLength(101);
-  expect(principals).toHaveLength(8);
-  expect(cases).toHaveLength(808);
+  expect(principals).toHaveLength(10);
+  expect(cases).toHaveLength(1010);
   expect(
     new Set(cases.map(({ operationId, principal }) => `${operationId}:${principal}`)).size,
   ).toBe(cases.length);
   for (const rule of Object.values(sessionAccess)) {
     expect(Object.keys(rule).sort()).toEqual(Object.keys(sessionAccess.account).sort());
   }
+});
+
+it("covers every workspace role in the contract for each workspace type", async () => {
+  const rolePrincipals: Record<WorkspaceType, Partial<Record<WorkspaceRole, SessionPrincipal>>> = {
+    PERSONAL: { OWNER: "personalOwner" },
+    TEAM: { OWNER: "teamOwner", ADMIN: "teamAdmin", MEMBER: "teamMember", VIEWER: "teamViewer" },
+  };
+  for (const type of WorkspaceType.options) {
+    const id = type === "PERSONAL" ? personalId : team.id;
+    const memberships = await db.workspaceMember.findMany({ where: { workspaceId: id } });
+    for (const role of WorkspaceRole.options) {
+      const principal = rolePrincipals[type][role];
+      if (type === "PERSONAL" && role !== "OWNER") {
+        expect(principal).toBeUndefined();
+        expect(memberships.some((member) => member.role === role)).toBe(false);
+      } else {
+        expect(principal, `${type} ${role}`).toBeDefined();
+        expect(principals).toContain(principal);
+        expect(memberships).toContainEqual(
+          expect.objectContaining({ userId: people[principal!].userId, role }),
+        );
+      }
+    }
+  }
+});
+
+it("does not permit invitations to add members to a Personal workspace", async () => {
+  await proveAddress(invitee);
+  const response = await operationRequest("issueTeamInvitation", {
+    cookie: people.personalOwner.cookie,
+    params: { id: personalId },
+    headers: writeHeaders,
+    body: JSON.stringify({ email: invitee.email }),
+  });
+  await expectDenied(response, "WORKSPACE_NOT_FOUND");
+  expect(await db.teamInvitation.count({ where: { workspaceId: personalId } })).toBe(0);
+  expect(
+    await db.workspaceMember.findMany({
+      where: { workspaceId: personalId },
+      select: { userId: true, role: true },
+    }),
+  ).toEqual([{ userId: people.personalOwner.userId, role: "OWNER" }]);
 });
 
 it.each(cases)("$operationId: $principal", async ({ operation, principal }) => {

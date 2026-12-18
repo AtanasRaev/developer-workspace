@@ -237,7 +237,7 @@ The [authorization matrix](security.md#authorization-matrix-implemented-v10-prep
 
 ## v1.0 preparation slice 3 (Implemented)
 
-The session tests execute 808 authorization cases. They cover all 101 published API operations for the eight session principals in the [authorization matrix](security.md#authorization-matrix-implemented-v10-preparation-slice-2). They check response status, error codes, successful response schemas, and the business and event records after denied writes. The domain tests continue to check operation-specific access rules.
+The session tests execute 1,010 authorization cases. They cover all 101 published API operations for the ten session principals in the [authorization matrix](security.md#authorization-matrix-implemented-v10-preparation-slice-2). They check response status, error codes, successful response schemas, and the business and event records after denied writes. The domain tests continue to check operation-specific access rules.
 
 ## Remaining v0.9 work and v1.0 (Planned)
 

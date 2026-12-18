@@ -6,7 +6,9 @@ export type SessionPrincipal =
   | "unrelated"
   | "personalOwner"
   | "teamOwner"
+  | "teamAdmin"
   | "teamMember"
+  | "teamViewer"
   | "removedMember"
   | "platformAdmin"
   | "demotedAdmin";
@@ -18,7 +20,9 @@ const account: SessionOutcomes = {
   unrelated: "allowed",
   personalOwner: "allowed",
   teamOwner: "allowed",
+  teamAdmin: "allowed",
   teamMember: "allowed",
+  teamViewer: "allowed",
   removedMember: "allowed",
   platformAdmin: "allowed",
   demotedAdmin: "allowed",
@@ -27,7 +31,9 @@ const hidden: SessionOutcomes = {
   unrelated: 404,
   personalOwner: 404,
   teamOwner: 404,
+  teamAdmin: 404,
   teamMember: 404,
+  teamViewer: 404,
   removedMember: 404,
   platformAdmin: 404,
   demotedAdmin: 404,
@@ -40,26 +46,75 @@ export const sessionAccess = {
     unrelated: "pendingInvitation",
     personalOwner: "pendingInvitation",
     teamOwner: "pendingInvitation",
+    teamAdmin: "pendingInvitation",
     teamMember: "pendingInvitation",
+    teamViewer: "pendingInvitation",
     removedMember: "pendingInvitation",
     platformAdmin: "pendingInvitation",
     demotedAdmin: "pendingInvitation",
   },
-  member: { ...hidden, personalOwner: "allowed", teamOwner: "allowed", teamMember: "allowed" },
-  owner: { ...hidden, personalOwner: "allowed", teamOwner: "allowed", teamMember: 403 },
-  personalOwner: { ...hidden, personalOwner: "allowed", teamMember: 403 },
-  teamOwner: { ...hidden, teamOwner: "allowed", teamMember: 403 },
-  teamMember: { ...hidden, teamOwner: "allowed", teamMember: "allowed" },
-  leaveTeam: { ...hidden, teamOwner: 409, teamMember: "allowed" },
-  assigned: { ...hidden, teamOwner: "allowed", teamMember: "assignedMember" },
+  member: {
+    ...hidden,
+    personalOwner: "allowed",
+    teamOwner: "allowed",
+    teamAdmin: "allowed",
+    teamMember: "allowed",
+    teamViewer: "allowed",
+  },
+  owner: {
+    ...hidden,
+    personalOwner: "allowed",
+    teamOwner: "allowed",
+    teamAdmin: 403,
+    teamMember: 403,
+    teamViewer: 403,
+  },
+  personalOwner: {
+    ...hidden,
+    personalOwner: "allowed",
+    teamAdmin: 403,
+    teamMember: 403,
+    teamViewer: 403,
+  },
+  teamOwner: { ...hidden, teamOwner: "allowed", teamAdmin: 403, teamMember: 403, teamViewer: 403 },
+  teamMember: {
+    ...hidden,
+    teamOwner: "allowed",
+    teamAdmin: "allowed",
+    teamMember: "allowed",
+    teamViewer: "allowed",
+  },
+  leaveTeam: {
+    ...hidden,
+    teamOwner: 409,
+    teamAdmin: 409,
+    teamMember: "allowed",
+    teamViewer: 409,
+  },
+  assigned: {
+    ...hidden,
+    teamOwner: "allowed",
+    teamAdmin: 403,
+    teamMember: "assignedMember",
+    teamViewer: 403,
+  },
   // A workspace Admin membership also permits export. Platform administration alone does not.
-  workspaceExport: { ...hidden, personalOwner: "allowed", teamOwner: "allowed", teamMember: 403 },
+  workspaceExport: {
+    ...hidden,
+    personalOwner: "allowed",
+    teamOwner: "allowed",
+    teamAdmin: "allowed",
+    teamMember: 403,
+    teamViewer: 403,
+  },
   platformAdmin: { ...hidden, platformAdmin: "allowed" },
   none: {
     unrelated: 401,
     personalOwner: 401,
     teamOwner: 401,
+    teamAdmin: 401,
     teamMember: 401,
+    teamViewer: 401,
     removedMember: 401,
     platformAdmin: 401,
     demotedAdmin: 401,
