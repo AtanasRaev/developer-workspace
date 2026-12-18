@@ -426,6 +426,14 @@ Authentication runs the bootstrap after each session creation. The first verifie
 - The migration removes grants to PUBLIC and other default grantees on the new table and guard. The runtime can select and delete links. It can insert only the link scope and target columns. The guard runs with the owner's authority. The runtime gains column-level SELECT on stream state and normalized receipt data. Existing UPDATE grants stay in effect.
 - To roll back, restore the previous application build. Keep the migration and its rows.
 
+## Herdr agent identity index (Implemented, v0.9)
+
+The `HerdrAgentIdentity` table has one row for each workspace, device, stream, and agent session. The primary key is the index for this identity. The intake trigger records the last accepted agent type, sequence, and one-based array position in the same transaction as the receipt. An observation can change this record even when its observation time prevents a change to the current reading. Rejecting a receipt or retrying an accepted receipt does not change the record.
+
+The three migrations add the table and intake trigger, backfill the table, and replace the identity lookup in the link guard. The backfill reads a maximum of 128 receipts in primary key order in each transaction. It commits each batch and uses a two-second lock timeout. The intake trigger records new receipts during the backfill. The sequence and array position checks prevent older receipts from changing newer identity records. The backfill can run again after an interruption. If a batch fails, inspect the migration ledger. Get the owner's approval before you resolve the failed migration as rolled back and retry it. The link guard continues to use the previous lookup until the backfill is complete.
+
+The identity table and its functions have no app runtime grants. The link guard uses the indexed identity and keeps the existing membership, target, device, baseline, stream, and freshness checks. Removing a device removes its identity records. The submission history remains the source data for the identity table. The identity record is derived data.
+
 ## Herdr observed activity and attention (Implemented locally, v0.7 slice 5)
 
 The additive migration `20261215200000_herdr_activity` adds a recent-receipt index, an attention column, and a trigger. The column has an empty default. Existing receipts keep their IDs and data and receive no alerts. The trigger runs after intake accepts a submission under the device lock. It stores the one-based batch position of each confirmed transition on the same receipt. Receipt uniqueness prevents a retry from adding markers.

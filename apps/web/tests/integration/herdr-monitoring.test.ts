@@ -499,6 +499,156 @@ it.each([true, false])(
   },
 );
 
+it("checks a known identity without reading later receipts", async () => {
+  const { id: deviceId, credential } = await device();
+  const base = herdrBaseline([randomUUID(), randomUUID()]);
+  const source = base.observations[0]!;
+  base.observations = [];
+  await submit(credential, base);
+  await submit(credential, herdrSignal(base, 1));
+  const early = herdrObservationBatch(base, [{ ...source, agentType: "pi" }], 2, "working");
+  early.observations[0]!.observedAt = new Date(Date.parse(base.sentAt) - 1).toISOString();
+  await submit(credential, early);
+  expect(await db.herdrAgentState.count({ where: { deviceId } })).toBe(0);
+
+  const other = { ...source, agentSessionId: randomUUID() };
+  for (let sequence = 3; sequence <= 72; sequence++) {
+    await submit(
+      credential,
+      sequence % 12 === 0
+        ? herdrSignal(base, sequence)
+        : herdrObservationBatch(
+            base,
+            [{ ...other, agentSessionId: randomUUID() }],
+            sequence,
+            "working",
+          ),
+    );
+  }
+  expect(await db.herdrSubmission.count({ where: { deviceId } })).toBe(73);
+
+  const agent = { deviceId, streamId: base.streamId, agentSessionId: source.agentSessionId };
+  const target = { type: "project", projectId: (await project()).id };
+  expect((await link(browser("POST", { agent, target }), context())).status).toBe(201);
+
+  // Count actual heap rows read by the guard, including the negative lookup.
+  // The baseline check can read one receipt. The identity lookup reads at most one row.
+  const second = await project(workspaceId, "Second project");
+  await db.$transaction(async (tx) => {
+    const insert = (agentSessionId: string) => tx.$executeRaw`
+      INSERT INTO "HerdrAssociation" ("workspaceId", "userId", "deviceId", "streamId",
+          "agentSessionId", "projectId")
+      VALUES (${workspaceId}::uuid, ${userId}::uuid, ${deviceId}::uuid, ${base.streamId}::uuid,
+          ${agentSessionId}::uuid, ${second.id}::uuid)
+    `;
+    // A small synthetic fixture may favor a sequential scan. Test the indexed plan.
+    await tx.$executeRaw`SET LOCAL enable_seqscan = off`;
+    const readCounts = () => tx.$queryRaw<{ table: string; rows: number }[]>`
+      SELECT relname AS "table", (seq_tup_read + idx_tup_fetch)::int AS rows
+      FROM pg_stat_xact_user_tables
+      WHERE relname IN ('HerdrSubmission', 'HerdrAgentIdentity') AND schemaname = current_schema()
+      ORDER BY relname
+    `;
+    const before = await readCounts();
+    expect(await insert(source.agentSessionId)).toBe(1);
+    expect(await insert(randomUUID())).toBe(0);
+    const after = await readCounts();
+    expect(after).toHaveLength(2);
+    for (const [index, read] of after.entries()) {
+      expect(read.rows - before[index]!.rows, read.table).toBeLessThanOrEqual(2);
+    }
+  });
+});
+
+it("keeps the last accepted identity by sequence and batch position across streams", async () => {
+  const { id: deviceId, credential } = await device();
+  const base = herdrBaseline([randomUUID()]);
+  const source = base.observations[0]!;
+  await submit(credential, base);
+  await submit(credential, herdrSignal(base, 1));
+  const earlier = new Date(Date.parse(base.sentAt) - 1).toISOString();
+  const accepted = herdrObservationBatch(
+    base,
+    [
+      { ...source, agentType: "pi" },
+      { ...source, agentType: "claude", order: 2 },
+    ],
+    2,
+    "working",
+  );
+  for (const sample of accepted.observations) sample.observedAt = earlier;
+  await submit(credential, accepted);
+  await submit(credential, accepted);
+
+  const identity = (streamId: string) =>
+    db.herdrAgentIdentity.findUniqueOrThrow({
+      where: {
+        workspaceId_deviceId_streamId_agentSessionId: {
+          workspaceId,
+          deviceId,
+          streamId,
+          agentSessionId: source.agentSessionId,
+        },
+      },
+    });
+  expect(await identity(base.streamId)).toMatchObject({
+    agentType: "claude",
+    sequence: 2,
+    position: 2,
+  });
+  expect(await db.herdrAgentState.findFirstOrThrow({ where: { deviceId } })).toMatchObject({
+    agentType: "codex",
+  });
+
+  await submit(
+    credential,
+    herdrObservationBatch(base, [{ ...source, agentType: "unknown" }], 4, "working"),
+    409,
+  );
+  await submit(
+    credential,
+    herdrObservationBatch(base, [{ ...source, agentType: "unknown" }], 2, "working"),
+    409,
+  );
+  expect(await identity(base.streamId)).toMatchObject({
+    agentType: "claude",
+    sequence: 2,
+    position: 2,
+  });
+  const latest = herdrObservationBatch(base, [{ ...source, agentType: "opencode" }], 3, "working");
+  latest.observations[0]!.observedAt = earlier;
+  await submit(credential, latest);
+  expect(await identity(base.streamId)).toMatchObject({
+    agentType: "opencode",
+    sequence: 3,
+    position: 1,
+  });
+
+  const next = herdrBaseline([source.agentSessionId], new Date().toISOString());
+  await submit(credential, next);
+  await submit(credential, herdrSignal(next, 1));
+  expect(await identity(next.streamId)).toMatchObject({
+    agentType: "codex",
+    sequence: 0,
+    position: 1,
+  });
+  expect(await identity(base.streamId)).toMatchObject({
+    agentType: "opencode",
+    sequence: 3,
+    position: 1,
+  });
+  await submit(
+    credential,
+    herdrObservationBatch(base, [{ ...source, agentType: "unknown" }], 4, "working"),
+    409,
+  );
+  expect(await identity(base.streamId)).toMatchObject({
+    agentType: "opencode",
+    sequence: 3,
+    position: 1,
+  });
+});
+
 it("uses a linked agent's current type outside the displayed reading limit", async () => {
   const { id: deviceId, credential } = await device();
   const agentSessionId = "ffffffff-ffff-4fff-bfff-ffffffffffff";

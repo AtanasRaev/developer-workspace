@@ -6,6 +6,9 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Changed
 
+- The Herdr link guard uses an indexed record of accepted identities. Intake updates the record in the receipt transaction.
+- The email verification accessibility test waits for the success page title before it runs Axe.
+
 - The Herdr pages show readable UTC times, durations, device labels, and headings for history and activity groups. Saved links show the current agent type, the type from the current reading at link creation, or the generic Agent label. Device revocation requires confirmation, and web enrollment and CLI login show a consent statement.
 
 ### Added

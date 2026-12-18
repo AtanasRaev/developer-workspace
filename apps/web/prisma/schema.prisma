@@ -925,8 +925,9 @@ model HerdrDevice {
   freshAt          DateTime? @db.Timestamptz(3)
   needsBaseline    Boolean   @default(dbgenerated("true"))
 
-  member       WorkspaceMember    @relation(fields: [workspaceId, userId], references: [workspaceId, userId], onDelete: Cascade, onUpdate: Restrict)
+  member       WorkspaceMember      @relation(fields: [workspaceId, userId], references: [workspaceId, userId], onDelete: Cascade, onUpdate: Restrict)
   submissions  HerdrSubmission[]
+  identities   HerdrAgentIdentity[]
   associations HerdrAssociation[]
   coverage     HerdrCoverage?
 
@@ -957,6 +958,20 @@ model HerdrSubmission {
   @@unique([deviceId, streamId, sequence])
   @@index([workspaceId, deviceId])
   @@index([workspaceId, deviceId, receivedAt(sort: Desc), streamId, sequence(sort: Desc)], map: "HerdrSubmission_recent_idx")
+}
+
+model HerdrAgentIdentity {
+  workspaceId    String  @db.Uuid
+  deviceId       String  @db.Uuid
+  streamId       String  @db.Uuid
+  agentSessionId String
+  agentType      String?
+  sequence       Int
+  position       Int
+
+  device HerdrDevice @relation(fields: [workspaceId, deviceId], references: [workspaceId, id], onDelete: Cascade, onUpdate: Restrict, map: "HerdrAgentIdentity_device_fkey")
+
+  @@id([workspaceId, deviceId, streamId, agentSessionId])
 }
 
 model HerdrCoverage {
