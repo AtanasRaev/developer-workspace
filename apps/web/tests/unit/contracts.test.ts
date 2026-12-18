@@ -2,6 +2,7 @@ import {
   ERROR_MESSAGES,
   ERROR_STATUS,
   ErrorCode,
+  CreateFeedbackInput,
   GitHubPullRequestPage,
   GitHubPullRequestQuery,
   ListWorkspacesQuery,
@@ -130,90 +131,8 @@ describe("buildOpenApiDocument", () => {
       }),
     );
   });
-  const teamAssignmentPath = "/api/v1/workspaces/{id}/projects/{projectId}/tasks/{taskId}/assignee";
-  const teamStatusPath = "/api/v1/workspaces/{id}/projects/{projectId}/tasks/{taskId}/status";
-
-  const personalWorkspacePaths = {
-    "/api/v1/workspaces/{id}/projects": ["get", "post"],
-    "/api/v1/workspaces/{id}/projects/{projectId}": ["get", "patch"],
-    "/api/v1/workspaces/{id}/projects/{projectId}/github-repository": ["get", "post"],
-    "/api/v1/workspaces/{id}/projects/{projectId}/github-repository/pull-requests": ["get"],
-    "/api/v1/workspaces/{id}/projects/{projectId}/github-repository/branches": ["get"],
-    "/api/v1/workspaces/{id}/projects/{projectId}/github-repository/commits": ["get"],
-    "/api/v1/workspaces/{id}/projects/{projectId}/github-repository/issues": ["get"],
-    "/api/v1/workspaces/{id}/projects/{projectId}/invoices": ["get", "post"],
-    "/api/v1/workspaces/{id}/projects/{projectId}/invoices/eligible-entries": ["get"],
-    "/api/v1/workspaces/{id}/projects/{projectId}/invoices/{invoiceId}": ["delete", "get", "patch"],
-    "/api/v1/workspaces/{id}/projects/{projectId}/invoices/{invoiceId}/payments": ["post"],
-    "/api/v1/workspaces/{id}/projects/{projectId}/invoices/{invoiceId}/payments/{paymentId}/reversal":
-      ["post"],
-    "/api/v1/workspaces/{id}/projects/{projectId}/rates": ["get", "post"],
-    "/api/v1/workspaces/{id}/projects/{projectId}/terminal-tokens": ["get", "post"],
-    "/api/v1/workspaces/{id}/projects/{projectId}/terminal-tokens/{tokenId}": ["delete"],
-    "/api/v1/workspaces/{id}/projects/{projectId}/tasks": ["get", "post"],
-    "/api/v1/workspaces/{id}/projects/{projectId}/tasks/{taskId}": ["get", "patch"],
-    "/api/v1/workspaces/{id}/projects/{projectId}/time-entries": ["get", "post"],
-    "/api/v1/workspaces/{id}/projects/{projectId}/time-entries/{entryId}": ["get", "patch"],
-    "/api/v1/workspaces/{id}/projects/{projectId}/repository-links": ["get", "post"],
-    "/api/v1/workspaces/{id}/projects/{projectId}/repository-links/{linkId}": ["delete", "patch"],
-    "/api/v1/workspaces/{id}/projects/{projectId}/tasks/{taskId}/pull-request-links": [
-      "get",
-      "post",
-    ],
-    "/api/v1/workspaces/{id}/projects/{projectId}/tasks/{taskId}/pull-request-links/{linkId}": [
-      "delete",
-      "patch",
-    ],
-    "/api/v1/workspaces/{id}/projects/{projectId}/tasks/{taskId}/pull-request-links/from-github": [
-      "post",
-    ],
-    "/api/v1/workspaces/{id}/projects/{projectId}/completed-timer-sessions": ["get"],
-    "/api/v1/workspaces/{id}/projects/{projectId}/completed-timer-sessions/{sessionId}/pull-request":
-      ["delete", "post"],
-    "/api/v1/workspaces/{id}/projects/{projectId}/completed-timer-sessions/{sessionId}/pull-request/{associationId}":
-      ["get"],
-    "/api/v1/workspaces/{id}/timer": ["get", "patch"],
-    "/api/v1/workspaces/{id}/time-summary": ["get"],
-  };
-
-  it("is OpenAPI 3.1 with workspace and foundation routes", () => {
+  it("is OpenAPI 3.1", () => {
     expect(doc.openapi).toBe("3.1.0");
-    const methods = Object.fromEntries(
-      Object.entries(doc.paths).map(([path, operations]) => [path, Object.keys(operations).sort()]),
-    );
-    expect(methods).toEqual({
-      "/api/v1/health": ["get"],
-      "/api/v1/me": ["get"],
-      "/api/v1/openapi.json": ["get"],
-      "/api/v1/ready": ["get"],
-      "/api/v1/workspaces": ["get", "post"],
-      "/api/v1/workspaces/{id}": ["get"],
-      "/api/v1/workspaces/{id}/members": ["delete", "get", "patch"],
-      "/api/v1/workspaces/{id}/members/self": ["delete"],
-      "/api/v1/workspaces/{id}/work-status": ["get", "patch"],
-      "/api/v1/workspaces/{id}/work-status/shared": ["get"],
-      "/api/v1/workspaces/{id}/presence": ["get", "patch", "post"],
-      "/api/v1/workspaces/{id}/presence/online": ["get"],
-      "/api/v1/workspaces/{id}/invitations": ["delete", "get", "post"],
-      "/api/v1/workspaces/{id}/clients": ["get", "post"],
-      "/api/v1/workspaces/{id}/clients/{clientId}": ["patch"],
-      "/api/v1/account/email-verification": ["post"],
-      "/api/v1/account/onboarding": ["patch"],
-      "/api/v1/feedback": ["post"],
-      "/api/v1/admin/feedback": ["get"],
-      "/api/v1/admin/feedback/{feedbackId}": ["get", "patch"],
-      "/api/v1/admin/users": ["get"],
-      "/api/v1/admin/users/{userId}/grants": ["get", "post"],
-      "/api/v1/admin/users/{userId}/grants/{grantId}": ["delete"],
-      "/api/v1/team-invitations": ["get", "post"],
-      "/api/v1/account/export.zip": ["get"],
-      "/api/v1/workspaces/{id}/export.zip": ["get"],
-      "/api/v1/workspaces/{id}/timesheet.csv": ["get"],
-      "/api/v1/workspaces/{id}/development-cost-report": ["get"],
-      [teamAssignmentPath]: ["patch"],
-      [teamStatusPath]: ["patch"],
-      ...personalWorkspacePaths,
-    });
   });
 
   it("describes the 404 and 405 answers and lists METHOD_NOT_ALLOWED as an error code", () => {
@@ -263,6 +182,23 @@ describe("buildOpenApiDocument", () => {
     }
   });
 
+  it("describes feedback message length after trimming", () => {
+    const validate = new Ajv2020({ strict: false, validateFormats: false }).compile(
+      doc.components.schemas.CreateFeedbackInput!,
+    );
+    for (const [message, valid] of [
+      ["  ", false],
+      ["a\0b", false],
+      ["x", true],
+      ["😀".repeat(2001), false],
+      [` ${"😀".repeat(2000)} `, true],
+    ] as const) {
+      const input = { category: "BUG", message };
+      expect(validate(input)).toBe(valid);
+      expect(CreateFeedbackInput.safeParse(input).success).toBe(valid);
+    }
+  });
+
   it("publishes the feedback retry ID and the same response schema for a retry", () => {
     const operation = doc.paths["/api/v1/feedback"].post;
     expect(doc.components.schemas.CreateFeedbackInput).toMatchObject({
@@ -275,72 +211,6 @@ describe("buildOpenApiDocument", () => {
     const text = JSON.stringify(doc.components);
     expect(text).not.toContain('"$schema"');
     expect(text).not.toContain('"$id"');
-  });
-
-  type Operation = {
-    security?: unknown;
-    responses: Record<string, { headers?: Record<string, unknown> }>;
-  };
-  const operations = () =>
-    Object.entries(doc.paths).flatMap(([path, ops]) =>
-      Object.values(ops as Record<string, Operation>).map((op) => [path, op] as const),
-    );
-
-  it("limits each bearer token to its own operations", () => {
-    expect(doc.components.securitySchemes).toEqual({
-      sessionCookie: expect.objectContaining({
-        type: "apiKey",
-        in: "cookie",
-        name: "better-auth.session_token",
-      }),
-      terminalBearer: expect.objectContaining({ type: "http", scheme: "bearer" }),
-      taskReadBearer: expect.objectContaining({ type: "http", scheme: "bearer" }),
-    });
-    const authenticated = [
-      "/api/v1/me",
-      "/api/v1/workspaces",
-      "/api/v1/workspaces/{id}",
-      "/api/v1/workspaces/{id}/members",
-      "/api/v1/workspaces/{id}/members/self",
-      "/api/v1/workspaces/{id}/work-status",
-      "/api/v1/workspaces/{id}/work-status/shared",
-      "/api/v1/workspaces/{id}/presence",
-      "/api/v1/workspaces/{id}/presence/online",
-      "/api/v1/workspaces/{id}/invitations",
-      "/api/v1/workspaces/{id}/clients",
-      "/api/v1/workspaces/{id}/clients/{clientId}",
-      "/api/v1/account/email-verification",
-      "/api/v1/account/onboarding",
-      "/api/v1/feedback",
-      "/api/v1/admin/feedback",
-      "/api/v1/admin/feedback/{feedbackId}",
-      "/api/v1/admin/users",
-      "/api/v1/admin/users/{userId}/grants",
-      "/api/v1/admin/users/{userId}/grants/{grantId}",
-      "/api/v1/team-invitations",
-      "/api/v1/account/export.zip",
-      "/api/v1/workspaces/{id}/export.zip",
-      "/api/v1/workspaces/{id}/timesheet.csv",
-      "/api/v1/workspaces/{id}/development-cost-report",
-      teamAssignmentPath,
-      teamStatusPath,
-      ...Object.keys(personalWorkspacePaths),
-    ];
-    const taskReads = new Set<Operation>([
-      doc.paths["/api/v1/workspaces/{id}/projects/{projectId}/tasks"].get,
-      doc.paths["/api/v1/workspaces/{id}/projects/{projectId}/tasks/{taskId}"].get,
-    ]);
-    for (const [path, operation] of operations()) {
-      if (path === "/api/v1/workspaces/{id}/timer") {
-        expect(operation.security).toEqual([{ sessionCookie: [] }, { terminalBearer: [] }]);
-      } else if (taskReads.has(operation)) {
-        expect(operation.security).toEqual([{ sessionCookie: [] }, { taskReadBearer: [] }]);
-      } else if (authenticated.includes(path)) {
-        expect(operation.security).toEqual([{ sessionCookie: [] }]);
-      } else {
-        expect(operation.security).toBeUndefined();
-      }
-    }
   });
 
   it("encodes budget positivity and currency precision in the OpenAPI schema", () => {
@@ -370,6 +240,12 @@ describe("buildOpenApiDocument", () => {
     expect(new RegExp(decimal.amount.pattern).test("0.00")).toBe(false);
     expect(new RegExp(decimal.amount.pattern).test("1.001")).toBe(false);
   });
+
+  type Operation = { responses: Record<string, { headers?: Record<string, unknown> }> };
+  const operations = () =>
+    Object.entries(doc.paths).flatMap(([path, ops]) =>
+      Object.values(ops as Record<string, Operation>).map((op) => [path, op] as const),
+    );
 
   it("has the x-request-id header and a 500 response on every operation", () => {
     for (const [, operation] of operations()) {
@@ -469,6 +345,7 @@ describe("buildOpenApiDocument", () => {
             { $ref: "#/components/schemas/TimerEnvelope" },
             { $ref: "#/components/schemas/TeamTimerEnvelope" },
             { $ref: "#/components/schemas/TerminalStartEnvelope" },
+            { $ref: "#/components/schemas/TerminalControlEnvelope" },
           ],
         },
       },

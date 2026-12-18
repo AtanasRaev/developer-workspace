@@ -135,6 +135,27 @@ jobs:
           fi
           pnpm --filter @devws/web db:check-migrations --base "${base}"
 
+      - name: Check the OpenAPI contract against the base commit
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ "${EVENT_NAME}" = "pull_request" ]; then
+            base="${PR_BASE_SHA}"
+          elif [ "${REF}" = "refs/heads/main" ]; then
+            base="${BEFORE_SHA}"
+          else
+            base="$(git merge-base HEAD origin/main)"
+          fi
+          if [ "${base}" = "0000000000000000000000000000000000000000" ]; then
+            echo "::notice::No base commit for the OpenAPI check (first push of main)."
+            exit 0
+          fi
+          node apps/web/scripts/check-openapi.ts --base "${base}"
+
       - name: Apply the migrations to the empty test database
         # DB_TARGET=test: the test database guard runs before the Prisma CLI connects.
         run: pnpm --filter @devws/web db:test:deploy

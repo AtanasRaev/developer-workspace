@@ -1,3 +1,4 @@
+import { ReportStatusResult } from "@devws/contracts";
 import { getExplicitRouteFallbackHandlers } from "@/lib/api/fallback";
 import { apiHandler } from "@/lib/api/handler";
 import { readReportStatusRequest } from "@/modules/integrations/report-request";
@@ -10,6 +11,7 @@ export const POST = apiHandler({
   auth: false,
   originExempt: true,
   logRequest: false,
+  response: ReportStatusResult,
   async handle({ request }) {
     const { target, ownerId, input } = await readReportStatusRequest(request);
     return { data: await syncReportStatus(target, ownerId, input) };

@@ -36,6 +36,17 @@ describe("ci.yml", () => {
     expect(step.slice(0, step.indexOf("run: |"))).not.toMatch(/^\s*if:/m);
   });
 
+  it("runs the OpenAPI compatibility check for pull requests and pushes", () => {
+    const step = ci
+      .split("\n      - name: ")
+      .find((text) => text.startsWith("Check the OpenAPI contract"));
+    expect(step).toContain('base="${PR_BASE_SHA}"');
+    expect(step).toContain('base="${BEFORE_SHA}"');
+    expect(step).toContain("git merge-base HEAD origin/main");
+    expect(step).toContain('node apps/web/scripts/check-openapi.ts --base "${base}"');
+    expect(step?.slice(0, step.indexOf("run: |"))).not.toMatch(/^\s*if:/m);
+  });
+
   it("gives each commit on main its own concurrency group", () => {
     const [group] = values(ci, "group");
     expect(group).toContain("format('ci-main-{0}', github.sha)");

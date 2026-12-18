@@ -1,4 +1,26 @@
 import {
+  ReportInput,
+  ReportReceipt,
+  ReportStatusInput,
+  ReportStatusResult,
+  REPORT_STATUS_MAX_BODY_BYTES,
+} from "./reports";
+import {
+  HERDR_MAX_BODY_BYTES,
+  HerdrCredential,
+  HerdrDeviceItem,
+  HerdrId,
+  HerdrSubmissionInput,
+} from "./herdr-values";
+import {
+  HerdrLinkInput,
+  HerdrMonitoring,
+  HerdrMonitoringQuery,
+  HerdrMonitoringSummary,
+  HerdrTargetOptions,
+  HerdrTargetQuery,
+} from "./herdr-monitoring";
+import {
   AdminFeedbackDetail,
   AdminFeedbackListItem,
   CreateFeedbackInput,
@@ -108,6 +130,7 @@ import {
 import {
   IssuedTerminalToken,
   TerminalStartResult,
+  TerminalControlResult,
   TerminalTimerQuery,
   TerminalTimerSnapshot,
   TerminalTokenIssueInput,
@@ -239,6 +262,15 @@ const components = {
   TimerEnvelope: dataEnvelope(TimerSnapshot),
   TerminalTimerEnvelope: dataEnvelope(TerminalTimerSnapshot),
   TerminalStartEnvelope: dataEnvelope(TerminalStartResult),
+  TerminalControlEnvelope: dataEnvelope(TerminalControlResult),
+  HerdrDeviceListEnvelope: dataEnvelope(HerdrDeviceItem.array()),
+  HerdrDeviceEnvelope: dataEnvelope(HerdrDeviceItem),
+  HerdrEnrollmentEnvelope: dataEnvelope(HerdrDeviceItem.extend({ credential: HerdrCredential })),
+  HerdrMonitoringEnvelope: dataEnvelope(z.union([HerdrMonitoringSummary, HerdrMonitoring])),
+  HerdrTargetsEnvelope: dataEnvelope(HerdrTargetOptions),
+  HerdrAssociationEnvelope: dataEnvelope(z.object({ id: HerdrId })),
+  ReportReceiptEnvelope: dataEnvelope(ReportReceipt),
+  ReportStatusEnvelope: dataEnvelope(ReportStatusResult),
   TerminalTokenEnvelope: dataEnvelope(TerminalTokenSummary),
   TerminalTokenListEnvelope: dataEnvelope(TerminalTokenList),
   IssuedTerminalTokenEnvelope: dataEnvelope(IssuedTerminalToken),
@@ -248,6 +280,12 @@ const components = {
 } as const;
 
 const writeSchemas = {
+  ReportInput,
+  ReportStatusInput,
+  HerdrSubmissionInput,
+  HerdrLinkInput,
+  HerdrEnrollmentInput: z.strictObject({ enroll: z.literal(true) }),
+  EmptyObject: z.strictObject({}),
   CreateFeedbackInput,
   UpdateFeedbackInput,
   CreatePlanGrantInput,
@@ -374,7 +412,14 @@ const TASK_READ_SECURITY = [...SESSION_SECURITY, { [TASK_READ_BEARER_SCHEME]: []
 const timerResponse = (terminalEnvelope: "TerminalTimerEnvelope" | "TerminalStartEnvelope") =>
   response("The current timer state. The bearer response omits project details.", {
     "application/json": {
-      schema: { anyOf: [ref("TimerEnvelope"), ref("TeamTimerEnvelope"), ref(terminalEnvelope)] },
+      schema: {
+        anyOf: [
+          ref("TimerEnvelope"),
+          ref("TeamTimerEnvelope"),
+          ref(terminalEnvelope),
+          ...(terminalEnvelope === "TerminalStartEnvelope" ? [ref("TerminalControlEnvelope")] : []),
+        ],
+      },
     },
   });
 
@@ -478,6 +523,29 @@ const dataExportResponses = {
   "500": errorResponse("An internal error occurred."),
 };
 
+const MACHINE_ERRORS = {
+  "400": errorResponse("The request is not valid."),
+  "401": errorResponse("The credential is missing or not valid."),
+  "409": errorResponse("The request conflicts with saved data."),
+  "413": payloadTooLarge,
+  ...INTERNAL_ERROR,
+};
+const HERDR_ERRORS = {
+  ...PROJECT_ERRORS,
+  "404": errorResponse("The Personal workspace or resource was not found."),
+};
+const HERDR_WRITE_ERRORS = { ...HERDR_ERRORS, "413": payloadTooLarge };
+const reportSecurity = [{ reportSignature: [] }];
+const herdrSecurity = [{ herdrBearer: [] }];
+const queryParameters = (shape: Record<string, z.ZodType>) =>
+  Object.entries(shape).map(([name, schema]) => ({
+    name,
+    in: "query",
+    required: !schema.isOptional(),
+    schema: parameterSchema(schema),
+  }));
+const noContent = (description: string) => ({ description, headers: RESPONSE_HEADERS });
+
 const TASK_ERRORS = {
   ...PROJECT_ERRORS,
   "404": errorResponse("The workspace, project, or task was not found."),
@@ -493,6 +561,7 @@ const timeOverlapDescription =
 
 const writeBody = (schema: keyof typeof writeSchemas, maxBodyBytes = 4096) => ({
   required: true,
+  "x-max-body-bytes": maxBodyBytes,
   description: `UTF-8 JSON, up to ${maxBodyBytes} bytes.`,
   content: jsonContent(schema),
 });
@@ -641,6 +710,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           security: SESSION_SECURITY,
           responses: {
             "200": successResponse("The current user.", "MeEnvelope"),
+            "400": errorResponse("Do not send both cookie and bearer credentials."),
             ...AUTH_ERRORS,
           },
         },
@@ -1056,6 +1126,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           security: SESSION_SECURITY,
           responses: {
             "200": successResponse("Pending invitations.", "IncomingTeamInvitationsEnvelope"),
+            "400": errorResponse("Do not send both cookie and bearer credentials."),
             ...AUTH_ERRORS,
           },
         },
@@ -1949,7 +2020,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           operationId: "updateProjectTimer",
           summary: "Start, pause, resume, or stop your timer in this workspace.",
           description:
-            "Bearer credentials permit start only for their project and require gitContext. Cookie sessions omit gitContext. Do not send both credentials.",
+            "Bearer credentials permit start for their project and require gitContext. Control-enabled credentials also permit pause, resume, and stop with projectId. Cookie sessions omit gitContext. Do not send both credentials.",
           security: TIMER_SECURITY,
           parameters: [
             workspaceIdParameter,
@@ -1958,6 +2029,13 @@ export function buildOpenApiDocument(sessionCookieName: string) {
               required: false,
               description:
                 "Required with cookie authentication. Must match the configured application origin.",
+            },
+            {
+              name: "projectId",
+              in: "query",
+              required: false,
+              description: "Required for bearer pause, resume, and stop requests.",
+              schema: parameterSchema(TerminalTimerQuery.shape.projectId),
             },
           ],
           requestBody: writeBody("UpdateTimerInput"),
@@ -2089,6 +2167,146 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           },
         },
       },
+      "/api/v1/reports": {
+        post: {
+          operationId: "receiveReport",
+          summary: "Accept a signed report for the configured project.",
+          security: reportSecurity,
+          requestBody: writeBody("ReportInput", TASK_WRITE_MAX_BODY_BYTES),
+          responses: {
+            "200": successResponse("The report was already accepted.", "ReportReceiptEnvelope"),
+            "202": successResponse("The report was accepted.", "ReportReceiptEnvelope"),
+            ...MACHINE_ERRORS,
+            "404": errorResponse("Report intake or its configured project is unavailable."),
+          },
+        },
+      },
+      "/api/v1/reports/status": {
+        post: {
+          operationId: "syncReportStatus",
+          summary: "Read the task status for a signed report.",
+          security: reportSecurity,
+          requestBody: writeBody("ReportStatusInput", REPORT_STATUS_MAX_BODY_BYTES),
+          responses: {
+            "200": successResponse("The current report status.", "ReportStatusEnvelope"),
+            ...MACHINE_ERRORS,
+            "403": errorResponse("The configured owner no longer has access."),
+            "404": errorResponse("Status sync or the report is unavailable."),
+          },
+        },
+      },
+      "/api/v1/herdr/intake": {
+        post: {
+          operationId: "receiveHerdrSubmission",
+          summary: "Accept a submission from an enrolled Herdr device.",
+          security: herdrSecurity,
+          requestBody: writeBody("HerdrSubmissionInput", HERDR_MAX_BODY_BYTES),
+          responses: {
+            "204": noContent("Submission acknowledged."),
+            ...MACHINE_ERRORS,
+            "429": errorResponse("The intake limit was reached."),
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/herdr-devices": {
+        get: {
+          operationId: "listHerdrDevices",
+          summary: "List devices as the Personal workspace owner.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter],
+          responses: {
+            "200": successResponse("Device list.", "HerdrDeviceListEnvelope"),
+            ...HERDR_ERRORS,
+          },
+        },
+        post: {
+          operationId: "enrollHerdrDevice",
+          summary: "Enroll a device as the Personal workspace owner.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, originParameter],
+          requestBody: writeBody("HerdrEnrollmentInput"),
+          responses: {
+            "201": successResponse("Device and credential.", "HerdrEnrollmentEnvelope"),
+            ...HERDR_WRITE_ERRORS,
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/herdr-devices/{deviceId}": {
+        delete: {
+          operationId: "revokeHerdrDevice",
+          summary: "Revoke a device as the Personal workspace owner.",
+          security: SESSION_SECURITY,
+          parameters: [
+            workspaceIdParameter,
+            { name: "deviceId", in: "path", required: true, schema: parameterSchema(HerdrId) },
+            originParameter,
+          ],
+          requestBody: writeBody("EmptyObject"),
+          responses: {
+            "200": successResponse("Revoked device.", "HerdrDeviceEnvelope"),
+            ...HERDR_WRITE_ERRORS,
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/herdr-monitoring": {
+        get: {
+          operationId: "getHerdrMonitoring",
+          summary: "Read Herdr monitoring as the Personal workspace owner.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, ...queryParameters(HerdrMonitoringQuery.shape)],
+          responses: {
+            "200": successResponse(
+              "Monitoring data or the device summary.",
+              "HerdrMonitoringEnvelope",
+            ),
+            ...HERDR_ERRORS,
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/herdr-monitoring/targets": {
+        get: {
+          operationId: "listHerdrTargets",
+          summary: "List targets as the Personal workspace owner.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, ...queryParameters(HerdrTargetQuery.shape)],
+          responses: {
+            "200": successResponse("Target options.", "HerdrTargetsEnvelope"),
+            ...HERDR_ERRORS,
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/herdr-monitoring/associations": {
+        post: {
+          operationId: "createHerdrAssociation",
+          summary: "Link a Herdr agent to a target.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, originParameter],
+          requestBody: writeBody("HerdrLinkInput"),
+          responses: {
+            "201": successResponse("Link ID.", "HerdrAssociationEnvelope"),
+            ...HERDR_WRITE_ERRORS,
+            "409": errorResponse("The source or target is no longer eligible, or the link exists."),
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/herdr-monitoring/associations/{associationId}": {
+        delete: {
+          operationId: "removeHerdrAssociation",
+          summary: "Remove a Herdr link.",
+          security: SESSION_SECURITY,
+          parameters: [
+            workspaceIdParameter,
+            { name: "associationId", in: "path", required: true, schema: parameterSchema(HerdrId) },
+            originParameter,
+          ],
+          requestBody: writeBody("EmptyObject"),
+          responses: {
+            "200": successResponse("Removed link ID.", "HerdrAssociationEnvelope"),
+            ...HERDR_WRITE_ERRORS,
+            "409": errorResponse("The target is archived."),
+          },
+        },
+      },
       "/api/v1/openapi.json": {
         get: {
           operationId: "getOpenApiDocument",
@@ -2105,6 +2323,17 @@ export function buildOpenApiDocument(sessionCookieName: string) {
     components: {
       schemas: buildComponentSchemas(),
       securitySchemes: {
+        reportSignature: {
+          type: "apiKey",
+          in: "header",
+          name: "X-Report-Signature-256",
+          description: "Signature for the configured report operation.",
+        },
+        herdrBearer: {
+          type: "http",
+          scheme: "bearer",
+          description: "An enrolled Herdr device credential.",
+        },
         [TERMINAL_BEARER_SCHEME]: {
           type: "http",
           scheme: "bearer",

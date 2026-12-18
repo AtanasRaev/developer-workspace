@@ -488,9 +488,21 @@ Each response from the `/api/v1` handler has `Cache-Control: no-store`. The `/ap
 
 `GET /api/v1/openapi.json` returns an OpenAPI 3.1 document. `buildOpenApiDocument()` in `@devws/contracts` makes it from the same Zod schemas that the handler uses. It uses the native Zod 4 function `z.toJSONSchema` (target `draft-2020-12`). The paths map is written in `packages/contracts/src/openapi.ts`. The project has no other OpenAPI dependency.
 
+- The security schemes `reportSignature` and `herdrBearer` apply to the report routes and Herdr intake.
 - The security scheme `sessionCookie` is the Better Auth session cookie `better-auth.session_token` (with the `__Host-` prefix when `BETTER_AUTH_URL` uses HTTPS). The user, workspace, project, and rate routes use it.
 - Each response has the header `x-request-id`. Each operation has a `500` response.
 - The response schemas do not forbid unknown keys (no `additionalProperties: false`). A later version can add fields to a response. A client must ignore fields that it does not know.
+- The JSON schemas describe field types and constraints. The server also checks rules that use more than one field, normalization, authorization, and saved data. For example, the server checks the order of time entry timestamps, the uniqueness of IDs after normalization, and Herdr observation order. Clients must use the runtime rules in the API documentation.
+
+## V1 stability and deprecation policy (Implemented)
+
+- Keep `/api/v1` compatible with existing clients. Add operations, optional request fields, and response fields. Do not remove fields, routes, methods, or accepted values. Do not make a request field mandatory, change a field type or meaning, or change the meaning of an existing status code. Use a new API version for an incompatible change.
+- Clients must ignore new response fields. Keep the error envelope `error.code`, `error.message`, `error.requestId`, and optional `error.details`. Keep the meaning and HTTP status of each existing error code. Clients use the code for decisions. Message text can change.
+- To announce a deprecation, mark the operation as deprecated in OpenAPI. Add the date, replacement, migration steps, and planned sunset date to `CHANGELOG.md`. Send `Deprecation` (a structured field date, for example `@1767225600`) and `Sunset` (an HTTP date) with each response of the affected operation. Use `deprecationHeaders` in `apps/web/src/lib/api/deprecation.ts`.
+- Give at least 180 days of notice before sunset. Keep the deprecated operation available during that interval. Remove a public v1 operation only in a new API version. No operation has a deprecation at this time.
+- CI generates the OpenAPI document from the base commit and from the candidate. It checks operation, authentication, parameter, request, response, header, media type, and schema compatibility. Schema changes that the check cannot prove are compatible need review. The check cannot identify a change of meaning in prose or in a runtime refinement. Review these changes by hand.
+- For an exception, add a new line `<!-- api-breaking-change-approved: reason -->` to `CHANGELOG.md` with the reason and migration plan, if applicable. An existing marker does not approve a later change. The owner must review each reported change before merge. A marker permits the CI check to pass. It does not permit a breaking v1 runtime change.
+- Run `node apps/web/scripts/check-openapi.ts --base origin/main` from the repository root before review. The unit test reads every route module, checks its methods and authentication, and compares the published JSON schemas with the route validators. Shared `HEAD`, `OPTIONS`, and fallback responses apply as described below.
 
 ## Contracts package (Implemented, v0.0.4)
 
