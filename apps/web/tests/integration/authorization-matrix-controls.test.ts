@@ -32,6 +32,7 @@ import {
   token,
 } from "../setup/github-pilot";
 import { resetTestDatabase } from "../setup/reset-db";
+import { checkoutUrl, configureBillingTest, fakeCustomerId, portalUrl } from "../setup/billing";
 import { exportFiles } from "../setup/export-zip";
 import { createSignedInUser, createTeamWorkspace, type TestUser } from "../setup/users";
 
@@ -319,6 +320,14 @@ interface Control {
 async function prepare(operation: Operation) {
   const operationId = operation.operationId;
   const rule = apiAuthorizationMatrix[operationId]!;
+  if (["createBillingCheckoutSession", "createBillingPortalSession"].includes(operationId)) {
+    configureBillingTest();
+    if (operationId === "createBillingPortalSession") {
+      await db.billingCustomer.create({
+        data: { userId: owner.userId, stripeCustomerId: fakeCustomerId(owner.userId) },
+      });
+    }
+  }
   const personal = await createWorkspaceFixture(
     (await personalWorkspace(owner)).id,
     owner,
@@ -595,6 +604,26 @@ async function prepare(operation: Operation) {
       changes: ["Feedback"],
       effects: [
         { table: "Feedback", fields: { userId: owner.userId, message: newName }, responseId: true },
+      ],
+    },
+    createBillingCheckoutSession: {
+      data: { url: checkoutUrl },
+      changes: ["BillingCustomer"],
+      effects: [
+        {
+          table: "BillingCustomer",
+          fields: { userId: owner.userId, stripeCustomerId: fakeCustomerId(owner.userId) },
+        },
+      ],
+    },
+    createBillingPortalSession: {
+      data: { url: portalUrl },
+      changes: [],
+      effects: [
+        {
+          table: "BillingCustomer",
+          fields: { userId: owner.userId, stripeCustomerId: fakeCustomerId(owner.userId) },
+        },
       ],
     },
     listAdminFeedback: { data: includes({ id: params.feedbackId }) },

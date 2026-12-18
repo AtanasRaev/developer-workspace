@@ -117,6 +117,8 @@ export const apiAuthorizationMatrix: Record<string, AccessRule> = {
   revokePlanGrant: session("platformAdmin"),
   setOnboardingPreference: session("account"),
   verifyAccountEmail: session("account"),
+  createBillingCheckoutSession: session("account"),
+  createBillingPortalSession: session("account"),
   listIncomingTeamInvitations: session("account"),
   acceptTeamInvitation: session("invitation"),
   listOutgoingTeamInvitations: session("teamOwner"),

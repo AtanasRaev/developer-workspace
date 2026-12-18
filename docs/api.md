@@ -96,6 +96,14 @@ Each route requires a browser session and current Team membership. A Personal wo
 - All routes require a browser session. Writes require the permitted Origin. IDs are random UUIDs in response or request bodies. They grant no access by themselves. The app logs only the fixed API route pattern.
 - Matching ignores case and treats all other email characters literally. Invitations expire after seven 24-hour days. Each Team and each invitee can have up to 50 pending invitations. A duplicate invitation or ineligible address gives a generic `409`. Reload the owner list after an uncertain issue response before trying again.
 
+## Billing session routes (Implemented in the repository, v1.0)
+
+- `POST /api/v1/account/billing/checkout` opens Stripe test-mode Checkout for the Pro plan. The account must have a current session and the permitted Origin. The server reads the current plan. An active Pro plan gives `409 CONFLICT` with detail code `already_pro`.
+- `POST /api/v1/account/billing/portal` opens the Stripe billing portal for the account. The account must have a saved Stripe customer. A missing customer gives `404 NOT_FOUND`.
+- Each route returns `200` with `{ "data": { "url": "..." } }`. The session URL uses HTTPS. Checkout success and cancel URLs and the portal return URL use `BETTER_AUTH_URL` and return to `/app/settings`.
+- The routes need no request body. They use the signed-in user ID. Reuse the same UUID in `x-request-id` if you retry a request with an unknown result. The server uses this UUID and the account ID for the Stripe session idempotency key.
+- Each route permits five requests per minute per account. An incomplete billing configuration gives `503 SERVICE_UNAVAILABLE` with detail code `billing_not_configured`. A Stripe failure gives `502` with code `BILLING_PROVIDER_ERROR` and a fixed message.
+
 ## Project routes (Implemented, v0.1 first slice)
 
 Each route starts with `/api/v1/workspaces/{id}/projects`. These rules apply to the Personal workspace. Only its owner can use these routes. The owner must have `OWNER` membership. Rate access has a separate check. Project list and detail responses contain no rate data.

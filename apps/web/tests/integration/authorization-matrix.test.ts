@@ -3,6 +3,8 @@ import type { ErrorCode } from "@devws/contracts";
 import { EXPECTED_FEEDBACK_UPDATED_AT_HEADER } from "@devws/contracts/feedback-values";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { GET as exportPersonalData } from "@/app/api/v1/account/export.zip/route";
+import { POST as createCheckout } from "@/app/api/v1/account/billing/checkout/route";
+import { POST as createPortal } from "@/app/api/v1/account/billing/portal/route";
 import { PATCH as setOnboardingPreference } from "@/app/api/v1/account/onboarding/route";
 import { GET as listAdminFeedback } from "@/app/api/v1/admin/feedback/route";
 import { GET as listAdminUsers } from "@/app/api/v1/admin/users/route";
@@ -69,6 +71,7 @@ import {
   type SessionPrincipal,
 } from "../setup/authorization-matrix";
 import { resetTestDatabase } from "../setup/reset-db";
+import { checkoutUrl, configureBillingTest, fakeCustomerId, portalUrl } from "../setup/billing";
 import { createSignedInUser, createTeamWorkspace, type TestUser } from "../setup/users";
 
 const db = getDb();
@@ -87,6 +90,7 @@ let personalWorkspaceIds: Map<string, string>;
 
 beforeAll(async () => {
   await resetTestDatabase(db);
+  configureBillingTest();
   user = await createSignedInUser(db, "matrix-user@example.com");
   admin = await createSignedInUser(db, "matrix-admin@example.com");
   demoted = await createSignedInUser(db, "matrix-demoted@example.com");
@@ -322,6 +326,36 @@ describe("authorized account operations", () => {
     expect(new Uint8Array(await archive.arrayBuffer()).slice(0, 2)).toEqual(
       new Uint8Array([0x50, 0x4b]),
     );
+
+    expect(
+      await permittedData(
+        principal,
+        "createBillingCheckoutSession",
+        createCheckout,
+        "/account/billing/checkout",
+        {
+          method: "POST",
+          headers: writeHeaders,
+        },
+      ),
+    ).toEqual({ url: checkoutUrl });
+    expect(await db.billingCustomer.findUnique({ where: { userId: person.userId } })).toMatchObject(
+      {
+        stripeCustomerId: fakeCustomerId(person.userId),
+      },
+    );
+    expect(
+      await permittedData(
+        principal,
+        "createBillingPortalSession",
+        createPortal,
+        "/account/billing/portal",
+        {
+          method: "POST",
+          headers: writeHeaders,
+        },
+      ),
+    ).toEqual({ url: portalUrl });
 
     expect(
       await permittedData(

@@ -341,7 +341,7 @@ The billing configuration is optional. Set all three variables to enable billing
 
 The production configuration check rejects values that start with `sk_live_`, `rk_live_` or `pk_live_`. The server also checks the actual Secret values when it starts. An unset or empty variable disables billing.
 
-The Stripe SDK version `23.2.0` has API version `2026-11-18.endive`. The planned webhook uses snapshot payloads with API version `2025-12-15.clover`.
+The Stripe SDK version `23.2.0` uses API version `2026-11-18.endive` by default. The app sets `apiVersion` to `2025-12-15.clover` for billing requests. The planned webhook uses snapshot payloads with the same API version.
 
 ## Migration policy (Implemented, v0.0.7)
 

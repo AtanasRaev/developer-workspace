@@ -5,6 +5,7 @@ import {
   buildOpenApiDocument,
   ERROR_STATUS,
   ErrorResponse,
+  BillingProviderErrorResponse,
   REPORT_STATUS_MAX_BODY_BYTES,
   ReportInput,
   dataEnvelope,
@@ -337,6 +338,8 @@ const errorGroups: [number[], string[]][] = [
   ],
   [[400, 401, 403, 413, 500], ["setOnboardingPreference"]],
   [[400, 401, 403, 409, 413, 500, 503], ["verifyAccountEmail"]],
+  [[400, 401, 403, 409, 413, 429, 500, 502, 503], ["createBillingCheckoutSession"]],
+  [[400, 401, 403, 404, 413, 429, 500, 502, 503], ["createBillingPortalSession"]],
   [
     [400, 401, 403, 404, 413, 500],
     [
@@ -447,6 +450,9 @@ describe("published API route coverage", () => {
     expect(expand(document.components.schemas.ErrorResponse)).toEqual(
       runtimeSchema(ErrorResponse, "output"),
     );
+    expect(expand(document.components.schemas.BillingProviderErrorResponse)).toEqual(
+      runtimeSchema(BillingProviderErrorResponse, "output"),
+    );
   });
 
   it.each(operations)("$method $path", ({ path, method, config }) => {
@@ -497,9 +503,14 @@ describe("published API route coverage", () => {
     for (const [status, response] of Object.entries(op!.responses)) {
       expect(response.headers).toHaveProperty("x-request-id");
       if (Number(status) >= 400) {
-        expect(Object.values(ERROR_STATUS)).toContain(Number(status));
+        const billingProviderError =
+          status === "502" &&
+          ["createBillingCheckoutSession", "createBillingPortalSession"].includes(op!.operationId);
+        if (!billingProviderError) expect(Object.values(ERROR_STATUS)).toContain(Number(status));
         expect(response.content?.["application/json"]?.schema).toEqual({
-          $ref: "#/components/schemas/ErrorResponse",
+          $ref: billingProviderError
+            ? "#/components/schemas/BillingProviderErrorResponse"
+            : "#/components/schemas/ErrorResponse",
         });
       }
     }
