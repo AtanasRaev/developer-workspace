@@ -420,6 +420,14 @@ Authentication runs the bootstrap after each session creation. The first verifie
 - The migration removes grants to PUBLIC and other default grantees on the two new tables and the guard functions. The runtime can select and insert specified columns. It can update only `HerdrDevice.revokedAt`. The submission trigger updates stream state with the function owner's authority. The migration changes no grant on `Workspace`, `WorkspaceMember`, or `RateLimit`. The role setup script includes the same grants for the new tables.
 - To roll back, restore the previous application build. Keep the migration and its rows.
 
+## Herdr observation IDs (Implemented)
+
+The migration `20261219120000_herdr_observation_ids` adds the `HerdrObservationId` table. Its primary key supplies a unique index on `workspaceId`, `deviceId`, and `observationId`. The device record identifies the developer. The index applies across all streams. Removing a device removes its observation IDs.
+
+The migration locks receipt writes, checks existing receipts for duplicate observation IDs in each binding, and records the IDs. If duplicates exist, the transaction fails and preserves the receipts. No receipt data or alert markers change. The local lock timeout is two seconds. Run the migration when database activity is low. Get the owner's approval before you resolve a failed migration and retry it.
+
+A guard checks the index under the device lock before the accept trigger changes the stream or coverage. A duplicate causes the insert to return no row, which the intake API reports as HTTP 409 `CONFLICT`. An AFTER INSERT trigger adds the IDs only after a receipt insert succeeds. The unique index also prevents duplicate IDs at the database level. The app runtime has no access to the table or its functions. The previous application build uses the same receipt interface and conflict response.
+
 ## Herdr monitoring and links (Implemented, v0.7 slice 4)
 
 - The migration adds `HerdrAssociation` and indexes on the intake tables. It keeps existing intake data. PostgreSQL generates each link ID. The runtime cannot supply or update this ID.

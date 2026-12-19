@@ -1022,7 +1022,13 @@ it("marks one live attention transition under concurrent intake, retries and rep
   await submit(credential, event(5, "blocked", 400));
   await submit(credential, event(6, "blocked", 450, second));
   expect((await snapshot()).data.devices[0]?.attention).toEqual(data.devices[0]?.attention);
-  await submit(credential, { ...blocked, submissionId: randomUUID(), sequence: 7 });
+  const replay = { ...blocked, submissionId: randomUUID(), sequence: 7 };
+  await submit(credential, replay, 409);
+  expect((await snapshot()).data.devices[0]?.attention).toEqual(data.devices[0]?.attention);
+  await submit(credential, {
+    ...replay,
+    observations: [{ ...blocked.observations[0], observationId: randomUUID() }],
+  });
   expect((await snapshot()).data.devices[0]?.attention).toEqual(data.devices[0]?.attention);
   const marks = () => db.$queryRaw<{ sequence: number }[]>`
     SELECT sequence FROM "HerdrSubmission" WHERE "deviceId" = ${id}::uuid

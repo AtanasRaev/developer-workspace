@@ -214,7 +214,7 @@ it.each([
   },
 );
 
-it.each(["one batch", "separate receipts", "replayed observation ID"] as const)(
+it.each(["one batch", "separate receipts"] as const)(
   "keeps the Working interval for equal observation times in %s",
   async (variant) => {
     const { id, base, submit, monitor, time } = await startStream([]);
@@ -243,11 +243,7 @@ it.each(["one batch", "separate receipts", "replayed observation ID"] as const)(
       });
     } else {
       await submit(working);
-      await submit({
-        ...repeated,
-        observations:
-          variant === "replayed observation ID" ? working.observations : repeated.observations,
-      });
+      await submit(repeated);
       await submit(idle);
     }
 
@@ -363,7 +359,7 @@ it.each([false, true])(
             ...herdrSignal(base, sequence),
             kind: "observations",
             sentAt: reviewTime(-130_000),
-            observations: [idle],
+            observations: [{ ...idle, observationId: randomUUID() }],
           },
           at,
         );
@@ -402,7 +398,12 @@ it("uses the same bounded monitor reads with 256 readings per receipt and 450 re
           {
             ...signal,
             kind: "observations",
-            observations: agents.map((agent) => ({ ...agent, status: "idle", observedAt: at })),
+            observations: agents.map((agent) => ({
+              ...agent,
+              status: "idle",
+              observedAt: at,
+              observationId: randomUUID(),
+            })),
           },
           at,
         );
@@ -501,11 +502,25 @@ it("review 234 keeps old observations in history after a replacement baseline", 
   await submit(next, next.sentAt);
   await submit(timedSignal(next, 1, 6_000), reviewTime(6_000));
   await submit(
-    { ...timedSignal(next, 2, 7_000), kind: "observations", observations: working.observations },
+    {
+      ...timedSignal(next, 2, 7_000),
+      kind: "observations",
+      observations: working.observations.map((observation) => ({
+        ...observation,
+        observationId: randomUUID(),
+      })),
+    },
     reviewTime(7_000),
   );
   const replay = await submit(
-    { ...timedSignal(next, 3, 8_000), kind: "observations", observations: blocked.observations },
+    {
+      ...timedSignal(next, 3, 8_000),
+      kind: "observations",
+      observations: blocked.observations.map((observation) => ({
+        ...observation,
+        observationId: randomUUID(),
+      })),
+    },
     reviewTime(8_000),
   );
   expect({
@@ -592,10 +607,10 @@ it.each([
 );
 
 it.each([false, true])(
-  "review 234 keeps cross-receipt observation deduplication deferred (changed times: %s)",
+  "rejects cross-receipt observation ID reuse after alert expiry (changed times: %s)",
   async (changedTimes) => {
     const base = herdrBaseline([randomUUID()], reviewTime(0));
-    const { submit, monitor } = await startReviewStream(base);
+    const { id, submit, monitor } = await startReviewStream(base);
     await submit(timedSignal(base, 1, 50), reviewTime(50));
     const source = base.observations[0]!;
     const working = timedReading(base, source, 2, "working", 100);
@@ -617,23 +632,21 @@ it.each([false, true])(
         observedAt: changedTimes ? reviewTime(ms) : observation.observedAt,
       })),
     });
-    await submit(replayAt(working, 5, 91_000), reviewTime(91_000));
-    const replay = await submit(replayAt(blocked, 6, 92_000), reviewTime(92_000));
-    const repeat = timedReading(base, source, 7, "blocked", 93_000);
-    expect((await submit(repeat, repeat.sentAt)).attentionPositions).toEqual([]);
-    expect(replay.attentionPositions).toEqual(changedTimes ? [1] : []);
-    expect((await monitor(repeat.sentAt)).attention).toEqual(
-      changedTimes
-        ? [
-            {
-              receiptId: replay.id,
-              agentSessionId: source.agentSessionId,
-              agentType: source.agentType,
-              observedAt: reviewTime(92_000),
-            },
-          ]
-        : [],
+    const before = await db.herdrDevice.findUniqueOrThrow({ where: { id } });
+    const coverageBefore = await db.herdrCoverage.findFirstOrThrow({ where: { deviceId: id } });
+    const agentsBefore = await db.herdrAgentState.findMany({ where: { deviceId: id } });
+    for (const replay of [replayAt(working, 5, 91_000), replayAt(blocked, 5, 92_000)]) {
+      await expect(submit(replay, reviewTime(92_000))).rejects.toMatchObject({ code: "CONFLICT" });
+    }
+    expect(await db.herdrDevice.findUniqueOrThrow({ where: { id } })).toEqual(before);
+    expect(await db.herdrCoverage.findFirstOrThrow({ where: { deviceId: id } })).toEqual(
+      coverageBefore,
     );
+    expect(await db.herdrAgentState.findMany({ where: { deviceId: id } })).toEqual(agentsBefore);
+    expect(await db.herdrSubmission.count({ where: { deviceId: id } })).toBe(5);
+    const repeat = timedReading(base, source, 5, "blocked", 93_000);
+    expect((await submit(repeat, repeat.sentAt)).attentionPositions).toEqual([]);
+    expect((await monitor(repeat.sentAt)).attention).toEqual([]);
   },
 );
 
@@ -709,7 +722,10 @@ it.each([true, false])(
       {
         ...timedSignal(next, 2, 7_000 - shift),
         kind: "observations",
-        observations: working.observations,
+        observations: working.observations.map((observation) => ({
+          ...observation,
+          observationId: randomUUID(),
+        })),
       },
       reviewTime(7_000),
     );
@@ -717,7 +733,10 @@ it.each([true, false])(
       {
         ...timedSignal(next, 3, 8_000 - shift),
         kind: "observations",
-        observations: blocked.observations,
+        observations: blocked.observations.map((observation) => ({
+          ...observation,
+          observationId: randomUUID(),
+        })),
       },
       reviewTime(8_000),
     );
@@ -900,12 +919,12 @@ it.each([true, false])(
 );
 
 it.each([
-  { replay: "unchanged", gapSentAt: 1_000, positions: [1] },
+  { replay: "unchanged", gapSentAt: 1_000, positions: [] },
   { replay: "omitted", gapSentAt: 1_000, positions: [] },
   { replay: "unchanged", gapSentAt: 2_001, positions: [] },
   { replay: "new ID", gapSentAt: 1_000, positions: [1] },
 ] as const)(
-  "review 238 records boundary Working evidence ($replay, gap sent at $gapSentAt ms)",
+  "checks observation ID reuse at the coverage start ($replay, gap sent at $gapSentAt ms)",
   async ({ replay, gapSentAt, positions }) => {
     const { id, base, submit, monitor } = await startReviewStream(herdrBaseline([], reviewTime(0)));
     const [agent] = herdrBaseline([randomUUID()]).observations;
@@ -918,23 +937,30 @@ it.each([
     await submit(next, reviewTime(4_000));
     await submit(timedSignal(next, 1, 1_500), reviewTime(5_000));
     if (replay !== "omitted") {
-      await submit(
-        {
-          ...timedSignal(next, 2, 2_000),
-          kind: "observations",
-          observations:
-            replay === "unchanged"
-              ? working.observations
-              : working.observations.map((observation) => ({
-                  ...observation,
-                  observationId: randomUUID(),
-                })),
-        },
-        reviewTime(6_000),
-      );
+      const input = {
+        ...timedSignal(next, 2, 2_000),
+        kind: "observations",
+        observations:
+          replay === "unchanged"
+            ? working.observations
+            : working.observations.map((observation) => ({
+                ...observation,
+                observationId: randomUUID(),
+              })),
+      };
+      if (replay === "unchanged") {
+        const before = await db.herdrCoverage.findFirstOrThrow({ where: { deviceId: id } });
+        await expect(submit(input, reviewTime(6_000))).rejects.toMatchObject({ code: "CONFLICT" });
+        expect(await db.herdrCoverage.findFirstOrThrow({ where: { deviceId: id } })).toEqual(
+          before,
+        );
+        expect(await db.herdrAgentState.count({ where: { deviceId: id } })).toBe(0);
+      } else {
+        await submit(input, reviewTime(6_000));
+      }
     }
 
-    const blocked = timedReading(next, agent!, replay === "omitted" ? 2 : 3, "blocked", 3_000);
+    const blocked = timedReading(next, agent!, replay === "new ID" ? 3 : 2, "blocked", 3_000);
     const receipt = await submit(blocked, reviewTime(7_000));
     expect(await runtime.herdrCoverage.findFirstOrThrow({ where: { deviceId: id } })).toMatchObject(
       {

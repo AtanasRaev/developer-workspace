@@ -399,6 +399,7 @@ describe("fresh migration", () => {
           "HerdrAssociation",
           "HerdrCoverage",
           "HerdrDevice",
+          "HerdrObservationId",
           "HerdrSubmission",
           "InvoicePayment",
           "InvoicePaymentRecordId",
@@ -2134,6 +2135,29 @@ it(
         }
       }
       await appendBackfill(backfillDevice.id);
+      const observationMigration = await readFile(
+        "prisma/migrations/20261219120000_herdr_observation_ids/migration.sql",
+        "utf8",
+      );
+      const [legacyReading] = backfillReceipts[1];
+      const replaceObservationId = (id: string) =>
+        connection.query(
+          `UPDATE "HerdrSubmission" SET observations = jsonb_set(observations, '{0,observationId}', to_jsonb($1::text))
+         WHERE "deviceId" = $2 AND "submissionId" = $3`,
+          [id, backfillDevice.id, legacyReading.submissionId],
+        );
+      await replaceObservationId(earlier.observations[0]!.observationId);
+      try {
+        await expect(connection.query(observationMigration)).rejects.toMatchObject({
+          message: "Existing Herdr observation IDs are not unique within a device binding",
+        });
+      } finally {
+        await connection.query("ROLLBACK");
+        await replaceObservationId(legacyReading.observations[0].observationId);
+      }
+      expect(
+        (await connection.query(`SELECT to_regclass('"HerdrObservationId"') AS ledger`)).rows,
+      ).toEqual([{ ledger: null }]);
       const preservedGrants = (await effectiveExisting()).rows;
       const preservedDevice = await ownerDb.herdrDevice.findUnique({ where: { id: device.id } });
       const receiptQuery = { orderBy: { id: "asc" }, omit: { attentionPositions: true } } as const;
@@ -2147,6 +2171,31 @@ it(
       expect(
         await ownerDb.herdrSubmission.count({ where: { attentionPositions: { isEmpty: false } } }),
       ).toBe(0);
+      const savedObservationIds = backfillReceipts
+        .flatMap(([input]) =>
+          "observations" in input
+            ? input.observations.map(({ observationId }) => observationId)
+            : [],
+        )
+        .sort();
+      expect(
+        (
+          await ownerDb.herdrObservationId.findMany({
+            where: { deviceId: backfillDevice.id },
+            orderBy: { observationId: "asc" },
+          })
+        ).map(({ observationId }) => observationId),
+      ).toEqual(savedObservationIds);
+      const observationPrivileges = await connection.query(
+        `SELECT has_table_privilege('devws_app_runtime', '"HerdrObservationId"', 'SELECT,INSERT,UPDATE,DELETE') AS runtime,
+                has_table_privilege($1, '"HerdrObservationId"', 'SELECT,INSERT,UPDATE,DELETE') AS reader,
+                has_function_privilege('devws_app_runtime', 'guard_herdr_observation_ids()', 'EXECUTE') AS "runtimeGuard",
+                has_function_privilege($1, 'save_herdr_observation_ids()', 'EXECUTE') AS "readerTrigger"`,
+        [reader],
+      );
+      expect(observationPrivileges.rows).toEqual([
+        { runtime: false, reader: false, runtimeGuard: false, readerTrigger: false },
+      ]);
       const upgradedGrants = (await effectiveExisting()).rows;
       expect(upgradedGrants.filter(({ attname }) => attname !== "webStartedAndStopped")).toEqual(
         preservedGrants,
@@ -2447,6 +2496,11 @@ it(
           )
         ).rows,
       ).toEqual([{ attentionPositions: [1] }]);
+      const directReplay = { ...next, submissionId: randomUUID(), sequence: 3 };
+      expect((await save(directReplay, directReplay.observations)).rowCount).toBe(0);
+      expect(
+        (await ownerDb.herdrDevice.findUniqueOrThrow({ where: { id: live.id } })).sequence,
+      ).toBe(2);
       const markGrants = await connection.query(
         `
         SELECT has_column_privilege($1, '"HerdrSubmission"', 'attentionPositions', 'SELECT') AS reader,
@@ -2573,8 +2627,12 @@ it(
             observedAt: status === "blocked" ? older.observedAt : firstBlocked.observedAt,
           },
         ]);
-        expect(await stream.batch(firstReceipt + 1, [older])).toBe(0);
-        expect.soft((await stream.monitor()).attention, `${status} replay`).toEqual(original);
+        expect(
+          await stream.batch(firstReceipt + 1, [{ ...older, observationId: randomUUID() }]),
+        ).toBe(0);
+        expect
+          .soft((await stream.monitor()).attention, `${status} delayed reading`)
+          .toEqual(original);
         expect(await stream.batch(firstReceipt + 2, [stream.observation("blocked", 300)])).toBe(0);
         const current = await stream.monitor();
         expect(current).toMatchObject({
@@ -2583,7 +2641,9 @@ it(
           readings: [{ status: "blocked" }],
           activity: { byAgentType: [{ attentionEvents: 1 }] },
         });
-        expect.soft(current.attention, `${status} replay followed by Blocked`).toEqual(original);
+        expect
+          .soft(current.attention, `${status} delayed reading followed by Blocked`)
+          .toEqual(original);
 
         expect(await stream.batch(firstReceipt + 3, [stream.observation("working", 400)])).toBe(0);
         expect((await stream.monitor()).attention).toEqual([]);
@@ -2599,7 +2659,7 @@ it(
       expect([
         await replay.batch(2, [blocked]),
         await replay.batch(3, [replay.observation("idle", 200)]),
-        await replay.batch(4, [blocked]),
+        await replay.batch(4, [{ ...blocked, observationId: randomUUID() }]),
         await replay.batch(5, [replay.observation("blocked", 300)]),
       ]).toEqual([1, 0, 0, 1]);
 
