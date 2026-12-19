@@ -1057,6 +1057,51 @@ it("marks one live attention transition under concurrent intake, retries and rep
   expect((await snapshot()).data.devices[0]?.activity.byAgentType[0]?.attentionEvents).toBe(2);
 });
 
+it("offers a return from an empty older alert page only while newer alerts exist", async () => {
+  const { credential } = await device();
+  const base = herdrBaseline(Array.from({ length: 21 }, () => randomUUID()));
+  for (const observation of base.observations) observation.status = "working";
+  await submit(credential, base);
+  await submit(credential, herdrSignal(base, 1));
+  await submit(credential, herdrObservationBatch(base, base.observations, 2, "blocked"));
+
+  async function readPage(query: URLSearchParams) {
+    const response = await monitor(browser("GET", undefined, cookie, `?${query}`), context());
+    expect(response.status).toBe(200);
+    return ((await response.json()).data as HerdrMonitoring).devices[0]!;
+  }
+
+  const first = (await snapshot()).data.devices[0]!;
+  expect(first.attention).toHaveLength(20);
+  expect(first.olderAlertCursor).not.toBeNull();
+  const olderQuery = new URLSearchParams({ olderAlerts: first.olderAlertCursor! });
+  const older = await readPage(olderQuery);
+  expect(older.attention.map(({ agentSessionId }) => agentSessionId)).toEqual([
+    base.observations[0]!.agentSessionId,
+  ]);
+
+  // Keep only the alert at the requested cursor boundary.
+  await submit(
+    credential,
+    herdrObservationBatch(base, [base.observations[0]!, ...base.observations.slice(2)], 3, "idle"),
+  );
+  const empty = await readPage(olderQuery);
+  expect(empty).toMatchObject({ attention: [], olderAlertCursor: null });
+  expect(empty.newerAlertCursor).not.toBeNull();
+  const returned = await readPage(new URLSearchParams({ newerAlerts: empty.newerAlertCursor! }));
+  expect(returned.attention.map(({ agentSessionId }) => agentSessionId)).toEqual([
+    base.observations[1]!.agentSessionId,
+  ]);
+
+  await submit(credential, herdrObservationBatch(base, [base.observations[1]!], 4, "idle"));
+  expect(await readPage(olderQuery)).toMatchObject({
+    coverage: "current",
+    attention: [],
+    olderAlertCursor: null,
+    newerAlertCursor: null,
+  });
+});
+
 it("includes project activity only while a matching scoped target link exists", async () => {
   const { id, credential } = await device();
   const base = herdrBaseline([randomUUID()]);

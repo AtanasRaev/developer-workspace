@@ -305,7 +305,9 @@ async function listHerdrAttention(
                 HERDR_MAX_BATCH,
                 lastAgentId,
               ];
-      newerAlertCursor = returnKey.join("~");
+      if ((await readPage(true, 1, returnKey)).length > 0) {
+        newerAlertCursor = returnKey.join("~");
+      }
     }
   }
   return {

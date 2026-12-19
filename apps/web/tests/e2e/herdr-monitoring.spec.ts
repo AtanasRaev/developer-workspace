@@ -682,6 +682,17 @@ for (const [count, owner, clearNewer] of [
         await expect(alertLabels).toHaveText(labels(ids.slice(0, 1)));
         await expect(older).toHaveCount(0);
         await expect(newer).toBeVisible();
+
+        await send(herdrObservationBatch(base, base.observations.slice(0, 1), 4, "idle"));
+        await page.reload();
+        await expect(alerts).toHaveCount(0);
+        await expect(newer).toBeVisible();
+
+        await send(herdrObservationBatch(base, base.observations.slice(1, 21), 5, "idle"));
+        await page.reload();
+        await expect(alerts).toHaveCount(0);
+        await expect(older).toHaveCount(0);
+        await expect(newer).toHaveCount(0);
         return;
       }
       await older.press("Enter");
