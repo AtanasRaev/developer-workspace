@@ -46,7 +46,9 @@ On each Compose startup, the migration service removes routine and sequence gran
 | Development (local and, from v0.0.7, deployed) | Neon branch `development`                      | `devws_dev`   |
 | Testing (local)                                | Neon branch `test`                             | `devws_test`  |
 | Testing (CI, from v0.0.7)                      | PostgreSQL service container, new for each run | `devws_test`  |
-| Production                                     | Not created in v0.0 (Planned, v0.8)            | —             |
+| Production                                     | Separate Neon project (Planned, owner)         | `devws_prod`  |
+
+The production workflow and database role scripts are implemented in the repository. Creation of the production project and database remains an [owner action](deployment.md#1-create-the-production-database-and-roles-planned-owner).
 
 ### Test database guard
 
@@ -411,14 +413,14 @@ Authentication runs the bootstrap after each session creation. The first verifie
 - The net amount paid is the sum of payments that have no reversal. The outstanding balance is the saved invoice total minus the net amount paid. A zero balance gives **Paid**, including when the invoice total is zero. A positive balance with no net payment gives **Unpaid**. A positive balance with a net payment gives **Partially paid**.
 - The migration adds three tables and changes no saved invoice totals. It removes grants from PUBLIC and non-owner default grantees. It gives the runtime SELECT and INSERT on the payment and reversal tables. Only the owner has EXECUTE on the guards. The runtime keeps its existing grants on the invoice and workspace tables.
 
-## Herdr devices and submissions (Implemented locally, v0.7 slice 3)
+## Herdr devices and submissions (Implemented, v0.7 slice 3)
 
 - The additive migration `20261215180000_herdr_device_intake` adds `HerdrDevice` and `HerdrSubmission`. PostgreSQL generates both record IDs. The device points to the enrolling membership. The enrollment guard requires the current Personal owner. A submission points to its device in the same workspace. Removing the membership removes its enrollments and receipts.
 - The intake transaction locks the device row and checks the credential digest, current membership, and revocation. Revocation takes the same lock. A submission trigger checks the scope and active state again. It checks the stream identity, sequence, and time bounds before it advances the device state. It records freshness only for a new valid heartbeat. The unique keys stop submission ID reuse and repeated stream positions.
 - The migration removes grants to PUBLIC and other default grantees on the two new tables and the guard functions. The runtime can select and insert specified columns. It can update only `HerdrDevice.revokedAt`. The submission trigger updates stream state with the function owner's authority. The migration changes no grant on `Workspace`, `WorkspaceMember`, or `RateLimit`. The role setup script includes the same grants for the new tables.
 - To roll back, restore the previous application build. Keep the migration and its rows.
 
-## Herdr monitoring and links (Implemented locally, v0.7 slice 4)
+## Herdr monitoring and links (Implemented, v0.7 slice 4)
 
 - The migration adds `HerdrAssociation` and indexes on the intake tables. It keeps existing intake data. PostgreSQL generates each link ID. The runtime cannot supply or update this ID.
 - Each link refers to a device in the same workspace and owner scope. Its target is a project, a task in that project, or a completed work session in that project. Foreign keys check these relationships. The unique index permits one link from each device, stream, and agent session to each target.
@@ -434,7 +436,7 @@ The three migrations add the table and intake trigger, backfill the table, and r
 
 The identity table and its functions have no app runtime grants. The link guard uses the indexed identity and keeps the existing membership, target, device, baseline, stream, and freshness checks. Removing a device removes its identity records. The submission history remains the source data for the identity table. The identity record is derived data.
 
-## Herdr observed activity and attention (Implemented locally, v0.7 slice 5)
+## Herdr observed activity and attention (Implemented, v0.7 slice 5)
 
 The additive migration `20261215200000_herdr_activity` adds a recent-receipt index, an attention column, and a trigger. The column has an empty default. Existing receipts keep their IDs and data and receive no alerts. The trigger runs after intake accepts a submission under the device lock. It stores the one-based batch position of each confirmed transition on the same receipt. Receipt uniqueness prevents a retry from adding markers.
 

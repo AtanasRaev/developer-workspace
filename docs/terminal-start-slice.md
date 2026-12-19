@@ -58,7 +58,9 @@ The previous application can use the expanded schema with its existing project a
 
 The [second slice](cli-timer-lifecycle-slice.md) adds terminal pause, resume, and stop. Later slices add [task reads](cli-tasks-slice.md), [Linux credential storage](cli-login-slice.md), and a [guided local Codex timer skill](../.agents/skills/workspace-timer/SKILL.md).
 
-## Hosted development access (Implemented)
+<a name="hosted-development-access-implemented"></a>
+
+## Hosted development access (Implemented, v0.2)
 
 Use `https://<vercel-app-hostname>` as the server origin. The owner approved [Vercel Standard Protection](https://vercel.com/docs/deployment-protection#standard-protection) for this development app. Vercel Authentication protects Preview deployments and generated deployment URLs. The app checks scoped bearer tokens on the stable URL. The CLI uses no Vercel credentials.
 

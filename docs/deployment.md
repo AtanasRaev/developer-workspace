@@ -21,19 +21,33 @@ owner: Actions → Deploy development → Run workflow (branch main)
 
 - The deploy workflow deploys the hosted development environment. Vercel does not deploy from Git (`apps/web/vercel.json`: `"git": { "deploymentEnabled": false }`).
 - The application never applies migrations at startup. The deploy workflow applies migrations for hosted development. The Compose migration service applies migrations for self-hosting. Each applies migrations before the new web version starts.
-- There are no preview deployments and no production environment in v0.0.
+- Preview deployments remain planned. The production deployment workflow is in the repository. The owner setup remains pending.
+
+## Deployment options (Implemented)
+
+The app has three supported deployment options. The hosted development installation is active. The production workflow is in the repository. The owner must complete [production setup](#production-implemented-in-the-repository-v08) before use.
+
+| Option                 | Purpose and required services                                                                                                                                                                                                               | Migrations                                                                                                                            | Backups                                                                                                                                                                              | Email                                                                | Billing                                                                                                            |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Hosted Vercel and Neon | Development on `devws-development` and Neon `devws_dev`. Production on a public origin with allowlist registration, on a separate Vercel project and Neon `devws_prod` (Planned, owner). Both use GitHub Actions manual dispatch on `main`. | **Deploy development** or **Deploy production** applies migrations before release. Production also applies runtime and backup grants. | Neon restore history. The production workflow makes daily encrypted backups with a separate backup login and age recipient. Activation and a restore test are pending owner actions. | Resend with a verified sender and server API key.                    | Stripe test mode only on the development project, after owner setup. Production billing is disabled.               |
+| Docker Compose         | A private installation on a computer or server. Docker Engine, Compose, BuildKit and PostgreSQL in a container. A trusted reverse proxy can provide HTTPS for shared access.                                                                | The `migrate` service runs Prisma migrations and sets the runtime role before `web` starts.                                           | Named PostgreSQL volume. The operator makes and tests backups separately.                                                                                                            | Resend for shared access. Local loopback tests can use mail capture. | Leave Stripe variables unset for a normal installation. The app includes optional test-mode billing configuration. |
+| Local development      | Source changes and local checks with Node.js 24, pnpm and PostgreSQL. The documented setup uses Neon development and a separate guarded test database.                                                                                      | Run the Prisma commands in the database guide. Test migrations use the test database guard.                                           | Use the PostgreSQL backup procedure or Neon restore history for the selected development database. The CI test database is disposable.                                               | Local loopback mail capture with synthetic addresses, or Resend.     | Optional local test configuration only. Keep live keys out of all environments.                                    |
+
+- For hosted setup, see [environments](#environments-implemented-v007), [development workflow](#deploy-workflow-implemented-v007), [production setup and restore](#production-implemented-in-the-repository-v08), [mail configuration](#authentication-mail-configuration-implemented-in-the-repository-v08) and [Stripe owner setup](#stripe-test-mode-setup-planned-owner).
+- For Docker Compose, see [self-hosting](self-hosting.md), including [configuration](self-hosting.md#configuration-implemented-v08), [upgrade](self-hosting.md#upgrade-implemented-v08), and [backup responsibilities](self-hosting.md#backups-implemented-part-v08-operator-responsibilities).
+- For local development, see [local setup](../README.md#local-development), [database commands](database.md#commands-implemented-v002), [mail capture](self-hosting.md#capture-mail-without-network-access-implemented-v08) and [test safety](testing.md#safety-rules-implemented-v006).
 
 ## Environments (Implemented, v0.0.7)
 
-| Environment            | Application                                                          | Database                                                              | Access                                                                |
-| ---------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| Local development      | `pnpm dev` on your computer                                          | Neon branch `development`, database `devws_dev`                       | Your computer                                                         |
-| Local tests            | Vitest, Playwright (`next start` on port 3100)                       | Neon branch `test`, database `devws_test`                             | Your computer                                                         |
-| CI                     | GitHub Actions job `Verify`                                          | PostgreSQL service container, database `devws_test`, new for each run | The runner only                                                       |
-| Development (deployed) | Vercel project `devws-development`, production target, stable domain | Neon branch `development`, database `devws_dev`                       | Vercel Deployment Protection (All Deployments, Vercel Authentication) |
-| Preview                | None (Planned)                                                       | Refer to "Preview database policy"                                    | —                                                                     |
-| Production             | Separate Vercel Hobby project (owner setup pending)                  | `devws_prod` on the default branch of a separate Neon Free project    | Public origin with app authentication and invite-only registration    |
-| Self-hosted            | [Docker Compose](self-hosting.md) (Implemented, v0.8)                | PostgreSQL container with a named volume                              | Loopback host port                                                    |
+| Environment            | Application                                                          | Database                                                              | Access                                                                         |
+| ---------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Local development      | `pnpm dev` on your computer                                          | Neon branch `development`, database `devws_dev`                       | Your computer                                                                  |
+| Local tests            | Vitest, Playwright (`next start` on port 3100)                       | Neon branch `test`, database `devws_test`                             | Your computer                                                                  |
+| CI                     | GitHub Actions job `Verify`                                          | PostgreSQL service container, database `devws_test`, new for each run | The runner only                                                                |
+| Development (deployed) | Vercel project `devws-development`, production target, stable domain | Neon branch `development`, database `devws_dev`                       | Standard Protection on generated URLs; app authentication on the stable origin |
+| Preview                | None (Planned)                                                       | Refer to "Preview database policy"                                    | —                                                                              |
+| Production             | Separate Vercel Hobby project (owner setup pending)                  | `devws_prod` on the default branch of a separate Neon Free project    | Public origin with app authentication and invite-only registration             |
+| Self-hosted            | [Docker Compose](self-hosting.md) (Implemented, v0.8)                | PostgreSQL container with a named volume                              | Loopback host port                                                             |
 
 The deployed development environment and local development use the same database (`devws_dev`). A migration that the deploy workflow applies is thus also applied for local development. Pull `main` before you continue local work.
 
@@ -154,18 +168,18 @@ The job uses repository secrets and the repository variable `DEVELOPMENT_ORIGIN`
 9. Make sure that the development origin points to the new deployment (`check-deployment-alias.ts`, Vercel API lookups of both URLs). After an Instant Rollback, this step fails. Refer to "Rollback".
 10. Run the smoke tests. For requests with the bypass header, read the header from a file with mode 600.
 
-| Request                                                        | Expected                             |
-| -------------------------------------------------------------- | ------------------------------------ |
-| `<deployment URL>/api/v1/health`                               | `200`, body contains `"status":"ok"` |
-| `<DEVELOPMENT_ORIGIN>/api/v1/health`                           | `200`, body contains `"status":"ok"` |
-| `<DEVELOPMENT_ORIGIN>/api/v1/ready`                            | `200` (the database answers)         |
-| `<DEVELOPMENT_ORIGIN>/sign-in`                                 | `200`, the page contains `Sign in`   |
-| `<deployment URL>/api/v1/health` without the bypass header     | Vercel Authentication challenge      |
-| `<DEVELOPMENT_ORIGIN>/api/v1/health` without the bypass header | Vercel Authentication challenge      |
+| Request                                                      | Expected                                |
+| ------------------------------------------------------------ | --------------------------------------- |
+| `<deployment URL>/api/v1/health`                             | `200`, body contains `"status":"ok"`    |
+| `<DEVELOPMENT_ORIGIN>/api/v1/health`                         | `200`, body contains `"status":"ok"`    |
+| `<DEVELOPMENT_ORIGIN>/api/v1/ready`                          | `200` (the database answers)            |
+| `<DEVELOPMENT_ORIGIN>/sign-in`                               | `200`, the page contains `Sign in`      |
+| `<deployment URL>/api/v1/health` without the bypass header   | Vercel Authentication challenge         |
+| `<DEVELOPMENT_ORIGIN>/api/v1/workspaces` without credentials | HTTP 401 `UNAUTHENTICATED` from the app |
 
-Requests with the bypass header have up to 6 attempts, 10 seconds apart. A Neon compute that scaled to zero can need some seconds to start. Then `/api/v1/ready` first returns `503`.
+The smoke requests have up to 6 attempts, 10 seconds apart. The generated deployment health check uses the bypass header. The stable origin checks use no bypass header. A Neon compute that scaled to zero can need some seconds to start. Then `/api/v1/ready` first returns `503`.
 
-The two requests without the bypass header send no credentials and follow no redirects. Both must show a Vercel SSO redirect or a Vercel Authentication `401` response. See "Not verified yet" for the response checks.
+The generated URL protection check sends no credentials and follows no redirects. It must show a recognized Vercel Authentication challenge. The stable origin workspace request must return the app error without data.
 
 11. Remove the pulled Vercel settings (`.vercel/`) and the temporary files, also after a failure.
 
@@ -197,7 +211,7 @@ To update the CLI, change `VERCEL_CLI` in `deploy-dev.yml`. Check the version fi
 
 ## Stable origin and Deployment Protection (Implemented, v0.0.7)
 
-The procedure below records the original v0.0.7 setup. The owner later approved [Standard Protection for hosted CLI access](terminal-start-slice.md#hosted-development-access-implemented). The current deployment workflow still expects a Vercel challenge on both URLs. Its stable-origin check must be updated before the next development deployment.
+The original v0.0.7 setup used All Deployments protection. The owner later approved [Standard Protection for hosted CLI access](terminal-start-slice.md#hosted-development-access-implemented). The v0.4 deploy workflow checks for a Vercel Authentication challenge on the generated URL and app authentication on the stable origin. Further hosted CLI access remains deferred.
 
 ### Problem
 
@@ -208,8 +222,8 @@ The procedure below records the original v0.0.7 setup. The owner later approved 
 - Make one Vercel project only for the development environment: `devws-development`.
 - Deploy to the **production target** of this project (`vercel deploy --prebuilt --prod`). Vercel then assigns the stable domain `https://<vercel-app-hostname>` to each new deployment. (When this name is not available, Vercel adds a suffix. Use the domain that Vercel shows.)
 - `BETTER_AUTH_URL` and the GitHub repository variable `DEVELOPMENT_ORIGIN` are this domain.
-- The production target of this Vercel project is the **development** environment of the application. It is not the production of the application. The production of the application will be a different Vercel project and a different database (Planned, v0.8).
-- Deployment Protection: **All Deployments** with **Vercel Authentication**. Do not use Standard Protection: Standard Protection does not protect production domains, and `<vercel-app-hostname>` is a production domain of the project.
+- The production target of `devws-development` serves the development environment of the application. The separate production deployment workflow is implemented in the repository (v0.8). Creation of the production project and database is pending (Planned, owner).
+- Use **Vercel Authentication** with **Standard Protection** for generated deployment URLs. The stable origin uses application authentication. The earlier All Deployments decision applies to the original v0.0.7 deployment.
 
 ### Facts from the Vercel documentation (checked 2026-12-01)
 
@@ -223,7 +237,7 @@ The procedure below records the original v0.0.7 setup. The owner later approved 
 | A request with a valid bypass secret also skips some Vercel Firewall system mitigations and bot protection, but not active DDoS mitigations. | Same page                                                                                                          |
 | Vercel Authentication admits logged-in Vercel users with access to the project. Hobby permits one external user for each account.            | https://vercel.com/docs/deployment-protection/methods-to-protect-deployments/vercel-authentication                 |
 
-Thus the plan requirement "reachable only through Vercel protection" (definition of done, item 9) is possible on the Hobby plan at no cost. The smoke tests require a Vercel Authentication challenge from both URLs on each deployment.
+For the original v0.0.7 requirement "reachable only through Vercel protection" (definition of done, item 9), the smoke tests required a Vercel Authentication challenge from both URLs on each deployment.
 
 ### Other options (not selected)
 
@@ -234,9 +248,9 @@ Thus the plan requirement "reachable only through Vercel protection" (definition
 | Custom environment (for example `staging`) with its own domain | Not necessary for one environment.                                                                                         | Refer to the current Vercel plans                                   |
 | Password Protection instead of Vercel Authentication           | Access with a shared password, without a Vercel account.                                                                   | Pro plan ($20 per month per seat) and $20 per month for the project |
 
-### Not verified yet
+### Deployment verification
 
-- The first hosted deployment must confirm the challenge on the stable origin and the generated deployment URL. The workflow accepts an HTTPS redirect to `vercel.com/sso-api` with an HTTPS return URL on the tested origin. It also accepts HTML or structured JSON `401` responses with Vercel Authentication markers and an SSO URL for that origin. The Vercel docs describe the login redirect. The response details come from Vercel's Eve client and can change. If the response does not match these checks, the step stops. [Vercel Authentication](https://vercel.com/docs/deployment-protection/methods-to-protect-deployments/vercel-authentication), [Vercel Eve challenge detection](https://github.com/vercel/eve/blob/main/packages/eve/src/services/dev-client/vercel-auth-error.ts)
+- The original deployment confirmed protection on both URLs. For the current workflow, confirm the challenge on the generated deployment URL. The workflow accepts an HTTPS redirect to `vercel.com/sso-api` with an HTTPS return URL on the tested origin. It also accepts HTML or structured JSON `401` responses with Vercel Authentication markers and an SSO URL for that origin. The Vercel docs describe the login redirect. The response details come from Vercel's Eve client and can change. If the response does not match these checks, the step stops. [Vercel Authentication](https://vercel.com/docs/deployment-protection/methods-to-protect-deployments/vercel-authentication), [Vercel Eve challenge detection](https://github.com/vercel/eve/blob/main/packages/eve/src/services/dev-client/vercel-auth-error.ts)
 - The Vercel API response for both URLs (the check requires the same READY deployment ID and the expected project).
 
 If a step fails on the first run, report its log lines. The challenge check logs only the URL label and HTTP status or a fixed error.
@@ -364,7 +378,7 @@ After the owner merges and deploys a verified build, use a Stripe sandbox or tes
 
 #### Vercel Deployment Protection for Stripe webhooks (Planned, owner)
 
-Stripe must be able to send a POST to the webhook without a Vercel browser session. An already-public HTTPS host needs no protection bypass. The protected development host uses **All Deployments** protection, so Stripe needs a permitted way to reach the application on that host.
+Stripe must be able to send a POST to the webhook without a Vercel browser session. An already-public HTTPS host needs no protection bypass. The development deploy workflow expects Standard Protection. If the owner selects a protected test host, Stripe needs approved access to that host.
 
 Vercel's OPTIONS Allowlist applies only to preflight requests. Its Deployment Protection Exceptions apply to entire domains. Preserve the existing deployment protection scope. The owner must approve the following procedure for a protected test host.
 
@@ -566,7 +580,9 @@ The migration `20261217120000_require_verified_email` marks all users present at
 
 7. After the owner registers, run the [platform admin bootstrap](#platform-admin-bootstrap-implemented-v09-slice-1) from a local checkout. Sign in as the owner and open `/admin`. Check that a user with the default role gets the same 404 page as for an unknown URL.
 
-#### Platform admin bootstrap (Implemented, v0.9 slice 1)
+<a name="platform-admin-bootstrap-implemented-v09-slice-1"></a>
+
+#### Platform admin bootstrap (Implemented in the repository, v0.9 slice 1)
 
 1. Apply both platform roles and plans migrations before you use the command. Use a private Bash terminal at the root of a local checkout. The command refuses to run in CI, on Vercel, or with a runtime or standalone marker.
 2. Set `ADMIN_ROLE_DATABASE_URL` to the direct `devws_prod_migrate` connection URL from your password manager. Use the production hostname and `sslmode=verify-full`. Do not put the URL in the command line or in the repository.
@@ -600,6 +616,8 @@ The migration `20261217120000_require_verified_email` marks all users present at
 3. Check for `Restore test passed. Table counts and migration checksums match.` The script starts a disposable local PostgreSQL cluster on a private Unix socket. It compares all table counts and the migration ledger to the encrypted manifest. It also checks the applied migration names and checksums against the checkout. The script removes the local cluster at exit. Keep the identity file offline after the test. The dump covers the app schema and its data. It does not contain role passwords, PostgreSQL grants, or Vercel configuration. Keep those recovery inputs separately.
 4. Check the **Backup production** run history regularly. GitHub can delay scheduled jobs. It disables schedules in an inactive public repository after 60 days. Enable the workflow again if GitHub disables it. Run a manual backup and restore test after a database upgrade or key change. Keep an offline copy of a known-good encrypted artifact for recovery after GitHub removes it. [GitHub schedule limits](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
 5. Use the Neon Free restore window as a second recovery layer. Verify in Neon that the project's restore history is set to the available maximum of six hours. Use a scratch branch to inspect a restore point before you change the default branch. [Neon Free restore window](https://neon.com/faqs)
+
+The workflow and restore script are in the repository. The owner must enable backups, verify a scheduled run and complete a restore test before production use (Planned, owner).
 
 ### 6. Roll back production (Planned, owner)
 
@@ -655,7 +673,7 @@ If the ledger has an unfinished failure or the checksum or schema differs, stop 
 
 The migration `20261215140000_invoice_preparation` adds the invoice tables and their guards. The previous application can use the expanded schema. To restore the previous application, keep the migration and all invoice records. After you restore the invoice feature, read the saved invoices before you prepare more invoices. The saved source claims still apply.
 
-## Definition of done, items 8 to 10 (Planned check after the external actions)
+## Definition of done, items 8 to 10 (Planned, owner)
 
 Use the review procedure and manual deployment for the v0.0.7 checks.
 
@@ -665,7 +683,7 @@ Use the review procedure and manual deployment for the v0.0.7 checks.
 | 9    | The development deployment is manual (`workflow_dispatch` on `main`), it is reachable only through Vercel Deployment Protection (Vercel Authentication, All Deployments), and the smoke tests pass. | The run of `Deploy development` passes. The challenge check reports Vercel Authentication for both URLs. In a private browser window, each URL shows the Vercel login.                                                                        |
 | 10   | Two quick manual runs of `Deploy development`: the second run waits in the Actions log until the first run is complete.                                                                             | Click **Run workflow** two times, quickly. The log of the second run shows that it waits for the run in the concurrency group `deploy-development`. It starts after the first run is complete. Both runs deploy (both use the tip of `main`). |
 
-The owner must accept the change to items 8 to 10. Item 8 uses the review procedure. Items 9 and 10 use manual deployment runs.
+The table records the original v0.0.7 criteria. The current workflow checks Standard Protection on generated URLs and app authentication on the stable origin. Item 8 uses the review procedure. The owner checks the current deployment and sequential manual dispatches before release acceptance.
 
 ## Review before merge (Implemented, v0.0.7, procedure)
 
@@ -690,6 +708,8 @@ The owner and each agent follow this procedure:
 
 ## External actions for the owner (Planned, owner)
 
+The development setup below is a procedure for another approved installation or a configuration change. The repository records earlier successful development deployments. Production and Stripe activation have separate owner procedures above.
+
 Do these steps in this order. They create external resources. The agent did not do them. Values are never put in the repository. The Neon branches `development` and `test` already exist: do not change them.
 
 ### 1. GitHub repository
@@ -708,7 +728,7 @@ Do these steps in this order. They create external resources. The agent did not 
 2. Create the project `devws-development` in your Hobby team. Do not connect the Git repository (recommended). For example, run `vercel project add devws-development` on your computer. If you import the Git repository in the dashboard, `apps/web/vercel.json` stops Git deployments.
 3. In **Settings → Build and Deployment**: Framework Preset **Next.js**. Root Directory **`apps/web`**. **Include files outside the root directory in the Build Step**: on (the app uses `packages/contracts`). Node.js Version **24.x**.
 4. In **Settings → Functions**, select a region near the Neon region (for example `fra1` for AWS Europe Central). The default is `iad1` (Washington, D.C.).
-5. In **Settings → Deployment Protection**: Vercel Authentication **on**, scope **All Deployments**. Do not select Standard Protection.
+5. In **Settings → Deployment Protection**, use **Vercel Authentication** with **Standard Protection**, as required by the current development workflow.
 6. In the same page, **Protection Bypass for Automation**: create one secret (name: `github-actions-deploy`). Copy it for step 4.
 7. In **Settings → Environment Variables**, add the variables of "Vercel project `devws-development`, environment Production", for the **Production** environment only.
 8. Copy the stable production domain of the project (for example `<vercel-app-hostname>`). This is `DEVELOPMENT_ORIGIN`, with `https://`.
@@ -738,7 +758,7 @@ Follow "Review before merge" for each milestone.
 3. Open **Actions → Deploy development → Run workflow**. Select the branch `main`. Start the workflow.
 4. Do the check in "`AUTH_TRUSTED_PROXY=vercel`".
 5. Do the checks in "Definition of done, items 8 to 10".
-6. Sign up on `DEVELOPMENT_ORIGIN` with your allowed email. The browser asks for the Vercel login first. Open the verification link and set a password. Sign in.
+6. Sign up on `DEVELOPMENT_ORIGIN` with your allowed email. The stable origin uses application authentication. Open the verification link and set a password. Sign in.
 
 ## Costs of GitHub Actions (Implemented, v0.0.7, estimates)
 

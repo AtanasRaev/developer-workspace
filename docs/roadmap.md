@@ -18,11 +18,11 @@ Goal: the architecture, the development environment, the tests and the deploymen
 
 Completion criterion: the application is deployed to a development environment, users can authenticate, migrations work, the automated tests run and workspaces are isolated. The definition of done has 12 items. Items 8 to 10 need the external setup. Items 8 to 10 require a green CI result on `main`, the review procedure, and a manual deployment behind Vercel Deployment Protection. Start two manual deploy runs in quick succession. Check that the second run waits for the first. Refer to [docs/deployment.md](deployment.md), "Definition of done, items 8 to 10".
 
-## v0.1 — Personal workspace (Implemented and owner-accepted, release pending)
+## v0.1 — Personal workspace (Implemented)
 
 The first version for daily use.
 
-The first slice is [Projects and hourly-rate history](projects-slice.md). The second slice is [Tasks in Projects](tasks-slice.md). The third slice is [Manual time entries and corrections](manual-time-slice.md). The fourth slice is [Project timers](project-timers-slice.md). The fifth slice is [Time summaries and calendar](time-summaries-slice.md). The sixth slice is [Billable hours and estimated earnings](billable-earnings-slice.md). The seventh slice is the Monthly Personal workspace dashboard. It is deployed to the development environment. The owner accepted it. The eighth slice is [Manual repository and pull-request links](manual-links-slice.md). It is implemented and deployed to development. Release is pending.
+The first slice is [Projects and hourly-rate history](projects-slice.md). The second slice is [Tasks in Projects](tasks-slice.md). The third slice is [Manual time entries and corrections](manual-time-slice.md). The fourth slice is [Project timers](project-timers-slice.md). The fifth slice is [Time summaries and calendar](time-summaries-slice.md). The sixth slice is [Billable hours and estimated earnings](billable-earnings-slice.md). The seventh slice is the Monthly Personal workspace dashboard. It is deployed to the development environment. The owner accepted it. The eighth slice is [Manual repository and pull-request links](manual-links-slice.md). It is implemented and deployed to development. The `v0.1.0` tag includes the eighth slice.
 
 - Projects: create, edit, archive, hourly rates with history.
 - Tasks: features, bugs, priorities, descriptions, statuses.
@@ -31,7 +31,7 @@ The first slice is [Projects and hourly-rate history](projects-slice.md). The se
 - Finances: billable hours and estimated earnings.
 - Manual links to pull requests and repositories.
 
-Completion criterion: the application can replace spreadsheets and other time-tracking tools. The owner accepted v0.1 for daily use.
+Completion criterion: the application can replace spreadsheets and other time-tracking tools. The dashboard passed owner acceptance. Daily-use acceptance for the full Personal workspace remains open.
 
 ## v0.2 — CLI, API tokens and agent skills (Implemented and owner-accepted for local Linux)
 
@@ -43,7 +43,7 @@ Completion criterion: the application can replace spreadsheets and other time-tr
 
 The owner verified saved login, task reads, and the timer workflow on local Linux. Saved credentials are available only on Linux. Owner acceptance did not include macOS or Windows.
 
-The owner approved [hosted CLI access](terminal-start-slice.md#hosted-development-access-implemented) through the stable development URL. Vercel Standard Protection keeps Preview deployments protected. The app checks scoped bearer tokens on the stable URL. The owner verified hosted setup and an authenticated timer status read with a project-scoped token. An unauthenticated workspace API request returned HTTP 401. A separate Preview deployment check remains unverified. The local Linux check covered timer changes.
+The owner approved [hosted CLI access](terminal-start-slice.md#hosted-development-access-implemented) through the stable development URL. Vercel Standard Protection keeps Preview deployments protected. The app checks scoped bearer tokens on the stable URL. The owner verified hosted setup and an authenticated timer status read with a project-scoped token at that time. Further hosted CLI access remains deferred. An unauthenticated workspace API request returned HTTP 401. A separate Preview deployment check remains unverified. The local Linux check covered timer changes.
 
 Completion criterion: a developer can manage a complete work session without the web dashboard.
 
@@ -61,13 +61,17 @@ The [development merge webhook](github-merge-webhook.md#first-live-merge-result-
 
 The owner delegated the final acceptance decision to the relay, which accepted v0.3. Developers can select the pull-request links they normally copied for tasks and sessions. The webhook shows merge state automatically. The repository panels show branches, default-branch commits, and issues with GitHub links. This meets the criterion that developers no longer copy most GitHub links manually.
 
-### Planned
+### Background processing and synchronization (Implemented part, v0.5)
 
-Each hosted change requires separate approval. General background processing and synchronization remain in v0.5.
+The [outbox worker](v0.5-outbox.md#worker-workflow-implemented-v05) delivers merge and report events. [Report status sync](v0.5-outbox.md#report-status-sync-implemented-in-development) is implemented in development. Scheduled worker delivery evidence remains planned.
+
+### Repository synchronization and additional links (Planned part)
+
+Each hosted change requires separate approval. General background repository synchronization remains planned.
 
 Tasks and sessions can attach only pull requests. Attachments for issues, branches, and commits are follow-up work. File, line, and comment links are out of scope.
 
-## v0.4 — Teams and collaboration (Planned)
+## v0.4 — Teams and collaboration (Implemented)
 
 Signed-in users can [create a Team workspace](frontend.md#team-workspace-creation-implemented-v04) from the overview. The owner can open the [Team member roster](frontend.md#team-member-roster-implemented-v04) to see member names and roles, remove Members, and transfer ownership to a Member. The former Owner becomes a Member. Members can leave from the overview. A departure clears active assignments and keeps completed task attribution. Owners can issue and revoke [Team invitations](frontend.md#team-invitations-implemented-v04). Invited users can join as Members from the invitation inbox.
 
@@ -79,17 +83,17 @@ Team Owners use the rate, time entry, and earnings summary routes for Team finan
 
 Current Team members can see [task counts by status](frontend.md#team-project-status-overview-implemented-v04) for each active Team project.
 
-### Work status sharing preference (Implemented)
+### Work status sharing preference (Implemented, v0.4)
 
 Each Team member can [set their own sharing preference](frontend.md#work-status-sharing-preference-implemented-v04) for each Team. Sharing is off by default. When a member leaves a Team, the app removes their preference. If they join again, sharing starts off.
 
-### Team project timers (Implemented)
+### Team project timers (Implemented, v0.4)
 
 Each Team member can [run one timer in the Team](frontend.md#team-project-timers-implemented-v04). Team members can work at the same time. The app saves time entries when a member stops a timer. The Team Owner can read Team time and financial data in the Team reports. Owners and Admins can download these records in a [workspace export](data-export.md#workspace-export-implemented-v08). Users can download their own Team timer entries in a [personal export](data-export.md#personal-export-implemented-v08). Current Team members can see **Working** or **Paused** for a member who enabled sharing and has an unfinished Team timer.
 
 When a member leaves a Team or the Team Owner removes the member, the app closes the member's running Team timer. The app saves the worked intervals as non-billable time.
 
-### Online presence (Implemented)
+### Online presence (Implemented, v0.4)
 
 Each Team member can [share online presence](frontend.md#online-presence-implemented-v04) with current members of that Team. Sharing is off by default. Activity in a Team page can show the member as online for five minutes. The app keeps one expiry value for each membership and no activity history.
 
@@ -103,31 +107,31 @@ Transactional outbox, background processing with retries and idempotency, extern
 
 Completion criterion: a report from an external application becomes a workspace task automatically, with reliable synchronization and no duplicates.
 
-The [live receiver and outbox check](v0.5-outbox.md#live-merge-delivery-on-2026-12-16-implemented-in-development) passed on 2026-12-16 (UTC). v0.5 is ready for the v0.5.0 release. The relay creates the release after the merge.
+The [live receiver and outbox check](v0.5-outbox.md#live-merge-delivery-on-2026-12-16-implemented-in-development) passed on 2026-12-16 (UTC). The `v0.5.0` tag includes that record. Scheduled delivery evidence remains planned.
 
 ## v0.6 — Advanced finances (Implemented)
 
-### Timesheet CSV export (Implemented)
+### Timesheet CSV export (Implemented, v0.6)
 
 Personal and Team workspace owners can [download saved time entries for a range of dates](frontend.md#timesheet-csv-export-implemented-v06-first-slice).
 
-### Client records and project assignment (Implemented)
+### Client records and project assignment (Implemented, v0.6)
 
 Personal and Team workspace owners can [manage client names and assign one client to an active project](frontend.md#clients-and-project-assignment-implemented-v06-second-slice).
 
-### Project budgets (Implemented)
+### Project budgets (Implemented, v0.6)
 
 Personal and Team workspace owners can [set, change, or clear a budget on a project](frontend.md#project-budgets-implemented-v06-third-slice).
 
-### Invoice preparation (Implemented)
+### Invoice preparation (Implemented, v0.6)
 
 Personal and Team workspace owners can [prepare, print, discard, or finalize an invoice](frontend.md#invoice-preparation-implemented-v06-fourth-slice) from saved billable time.
 
-### Manual invoice payments (Implemented)
+### Manual invoice payments (Implemented, v0.6)
 
 Personal and Team workspace owners can [record or reverse manual payments](frontend.md#manual-invoice-payments-implemented-v06-fifth-slice) on finalized invoices. The detail page shows the payment history, balance, and payment status.
 
-### Development cost report (Implemented)
+### Development cost report (Implemented, v0.6)
 
 Personal and Team workspace owners can [compare saved time, billable amounts, invoice balances, and budget usage](v0.6-closeout.md#report-rules-implemented) for a range of UTC dates. The report includes up to 500 projects. Chromium verified the billing flow and checked report access after an ownership transfer. [Development owner acceptance is pending.](v0.6-closeout.md#development-owner-acceptance-planned)
 
@@ -135,11 +139,13 @@ Personal and Team workspace owners can [compare saved time, billable amounts, in
 
 Voiding finalized invoices, invoice email, PDF services, tax calculation, bank and payment integrations, currency conversion, and budgets with more than one currency.
 
-## v0.7 — Advanced AI integration (Planned)
+<a name="v07--advanced-ai-integration-planned"></a>
 
-MCP, agent hooks, more than one agent for each session, model statistics, token usage where available, local activity detection, automatic summaries, agent monitoring.
+## v0.7 — Advanced AI integration (Implemented)
 
-Herdr is the first optional external agent-management provider. The [v0.7 integration plan](v0.7-herdr.md) covers read-only monitoring, activity history, analytics, notifications, and links to projects, tasks, and work sessions across connected devices. Remote development and agent control are [unversioned future work](v0.7-herdr.md#remote-development-planned-without-a-release-version).
+Read-only local MCP, opt-in observation hooks, more than one agent for each completed work session, observed activity summaries and private agent monitoring are implemented. Model statistics, token usage, reliable completion and failure signals, automatic links and remote execution remain planned. See the Herdr guide for the limits.
+
+Herdr is the first optional external agent-management provider. The [v0.7 integration guide](v0.7-herdr.md) covers read-only monitoring, activity history, analytics, notifications, and links to projects, tasks, and work sessions across connected devices. Remote development and agent control are [unversioned future work](v0.7-herdr.md#remote-development-planned-without-a-release-version).
 
 See the [Herdr closeout and owner acceptance checklist](v0.7-closeout.md) for the six implemented slices and the pending live checks.
 
@@ -151,19 +157,19 @@ Herdr completion criterion. A developer can connect a machine that runs Herdr an
 
 The local adapter checks approval for one endpoint and a selected workspace set. It uses synthetic Herdr replies to test agent discovery and the observation fields. [Fixture coverage and pending live checks](v0.7-herdr.md#fixture-backed-discovery-implemented-v07-slice-1)
 
-### Herdr connector lifecycle and intake (Implemented locally, v0.7 slices 2–3)
+### Herdr connector lifecycle and intake (Implemented, v0.7 slices 2–3)
 
 The local connector reads Herdr after approval. An owner can enroll or revoke a device in their Personal workspace. The connector sends normalized observations and heartbeats to the configured Devaxis origin. [Setup and verification limits](v0.7-herdr.md#personal-device-enrollment-and-outbound-intake-implemented-v07-slice-3)
 
-### Herdr private monitoring and links (Implemented locally, v0.7 slice 4)
+### Herdr private monitoring and links (Implemented, v0.7 slice 4)
 
 The Personal owner can read device freshness, current observations, and recent history. The owner can link observed sessions to projects, tasks, and completed work sessions. [Monitoring and link behavior](v0.7-herdr.md#private-monitoring-and-links-implemented-locally-v07-slice-4)
 
-### Herdr observed activity and attention (Implemented locally, v0.7 slice 5)
+### Herdr observed activity and attention (Implemented, v0.7 slice 5)
 
 The Personal owner can review recent observed activity by agent type and linked project. The monitor shows private attention notifications for recent confirmed changes to Blocked. [Summary and notification rules](v0.7-herdr.md#recent-observed-activity-and-attention-implemented-locally-v07-slice-5)
 
-### Read-only MCP and local observation hooks (Implemented locally, v0.7 slice 6)
+### Read-only MCP and local observation hooks (Implemented, v0.7 slice 6)
 
 The local MCP process reads private monitoring data through the existing monitor. An opted-in connector accepts typed hints and confirms agent states through its inventory. [Local setup and planned live checks](v0.7-herdr.md#local-mcp-and-observation-hooks-implemented-locally-v07-slice-6)
 
@@ -205,7 +211,7 @@ CI scans the primary pages with axe and checks the production-build JavaScript b
 
 The web app enforces a nonce CSP on pages and a restrictive CSP on other responses. HTTPS sessions use host-prefixed cookies. The API checks write origins and limits request bodies. CI checks the route inventory, dependency advisories and changed lines for secrets. See [Security](security.md), the [threat model](threat-model.md) and the [private reporting procedure](../SECURITY.md).
 
-### Owner production setup (Planned, v0.8)
+### Owner production setup (Planned, owner)
 
 Follow the [production setup procedure](deployment.md#production-implemented-in-the-repository-v08). Check private vulnerability reporting. Decide when to enable public registration.
 
@@ -239,11 +245,23 @@ The [authorization matrix](security.md#authorization-matrix-implemented-v10-prep
 
 The session tests execute 1,010 authorization cases. They cover all 101 published API operations for the ten session principals in the [authorization matrix](security.md#authorization-matrix-implemented-v10-preparation-slice-2). They check response status, error codes, successful response schemas, and the business and event records after denied writes. The domain tests continue to check operation-specific access rules.
 
-## Remaining v0.9 work and v1.0 (Planned)
+## v1.0 preparation slice 4 (Implemented)
+
+The status labels reflect the code, tests, workflows, and recorded development results. The [deployment options](deployment.md#deployment-options-implemented) compare hosted Vercel and Neon, Docker Compose, and local development. Owner-only activation and acceptance remain open.
+
+## Remaining v0.9 work and v1.0 (Planned, owner)
 
 Stripe test-mode billing is implemented in the repository (PRs #63 and #64). It uses Stripe Checkout, the customer portal, and verified webhook events as a grant source. Production billing is not enabled. See [Stripe test-mode billing](security.md#stripe-test-mode-billing-implemented-in-the-repository-v10).
 
-The remaining v1.0 preparation includes reliable integrations, documented deployment options, and tested security boundaries. The owner must accept the release before v1.0 is complete.
+The repository contains the v1.0 API stability checks, authorization matrix, session-principal tests, Stripe test-mode billing and deployment documentation. Production activation remains pending. The owner has the following actions.
+
+- Complete [daily-use acceptance for v0.1](#v01--personal-workspace-implemented), [v0.6 development acceptance](v0.6-closeout.md#development-owner-acceptance-planned-owner), and the open [v0.7 development checks](v0.7-closeout.md#development-owner-acceptance-planned-owner). Record the remaining integration evidence, including a [scheduled outbox delivery](v0.5-outbox.md#scheduled-delivery-evidence-planned-owner). Review the [non-blocking Herdr follow-ups](v0.7-closeout.md#non-blocking-follow-ups-planned) before release acceptance. Further hosted CLI access remains deferred.
+- If the owner approves Stripe activation for development, configure and verify the [Stripe test-mode setup](deployment.md#stripe-test-mode-setup-planned-owner) and [protected webhook access](deployment.md#vercel-deployment-protection-for-stripe-webhooks-planned-owner). Production billing remains disabled.
+- Before public production use, complete the [owner production setup](#owner-production-setup-planned-owner), including the separate database and Vercel project, mail, first deployment and platform admin bootstrap. Enable and verify the backup workflow and isolated restore. Complete the [owner production checks](threat-model.md#owner-production-checks-planned-owner) and [maintenance owner actions](maintenance.md#owner-actions-planned-owner). Any additional production integration registration needs separate approval.
+- Before release acceptance, complete the pending owner [development deployment checks](deployment.md#definition-of-done-items-8-to-10-planned-owner), including two consecutive manual deployments. Dispatch the two runs in quick succession. Confirm that the second run waits for the first to complete and that both deployments pass.
+- Accept the v1.0 release scope, check `Verify` for the reviewed commit and follow the [release procedure](maintenance.md#release-procedure-implemented-v10-preparation-slice-1) for the release notes, package versions, tag and approved deployment.
+
+The listed future Herdr features, finance features and preview deployment policy remain planned beyond the implemented scope.
 
 ## Not built in v0.0
 

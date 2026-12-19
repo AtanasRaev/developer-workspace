@@ -20,8 +20,8 @@ The additive migration adds two link tables and a unique index on the task colum
 
 If deployment fails after migration, identify the build that the stable URL serves. Check the migration ledger and checksum before retrying. Keep the new tables, index, and rows in place. A rollback of the application does not undo the migration. The links are available again when a compatible build serves requests. Follow [the deployment procedure](deployment.md).
 
-## Verification and release (Planned, v0.1 slice 8)
+## Verification (Implemented, v0.1 slice 8)
 
 Check address validation, duplicates, creation retry after removal, stale revisions, owner access, workspace and parent isolation, archive conflicts, link limits under concurrent writes, and rejected requests. Check keyboard operation and layout at 320 px. Apply the migration on an empty test schema and on a populated test schema. Check record preservation and previous build compatibility.
 
-Local implementation is separate from GitHub Verify, the merge, deployment, and owner acceptance. The v0.1 milestone stays open until the roadmap completion criterion is met.
+The integration and browser tests cover the link rules. The `v0.1.0` tag includes this slice. Keep [daily-use acceptance](roadmap.md) open until the owner completes the remaining checks.
