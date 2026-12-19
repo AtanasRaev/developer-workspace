@@ -35,8 +35,8 @@ beforeEach(async () => {
   workspace = (await db.workspace.findFirstOrThrow({ where: { ownerId: owner.userId } })).id;
 });
 
-function browser(method: string, session = cookie, origin = BASE_URL) {
-  return new Request(`${BASE_URL}/api/v1/workspaces/${workspace}/herdr-devices`, {
+function browser(method: string, session = cookie, origin = BASE_URL, workspaceId = workspace) {
+  return new Request(`${BASE_URL}/api/v1/workspaces/${workspaceId}/herdr-devices`, {
     method,
     headers: { cookie: session, origin, "content-type": "application/json" },
     body: method === "GET" ? undefined : JSON.stringify(method === "POST" ? { enroll: true } : {}),
@@ -47,8 +47,11 @@ function context(id = workspace, deviceId?: string) {
   return { params: Promise.resolve({ id, deviceId }) };
 }
 
-async function device() {
-  const response = await enroll(browser("POST"), context());
+async function device(session = cookie, workspaceId = workspace) {
+  const response = await enroll(
+    browser("POST", session, BASE_URL, workspaceId),
+    context(workspaceId),
+  );
   expect(response.status).toBe(201);
   expect(response.headers.get("cache-control")).toBe("no-store");
   return (await response.json()).data as { id: string; credential: string };
@@ -334,6 +337,104 @@ it("serializes concurrent exact retries and conflicts and never refreshes freshn
     accepted.freshAt,
   );
   expect(await db.herdrSubmission.count()).toBe(2);
+});
+
+it("rejects a new receipt with a saved observation ID and keeps receipt retries idempotent", async () => {
+  const { id, credential } = await device();
+  const stream = baseline(-100);
+  expect((await intake(request(credential, stream))).status).toBe(204);
+  expect((await intake(request(credential, signal(stream, 1)))).status).toBe(204);
+  const stateBefore = await db.herdrDevice.findUniqueOrThrow({ where: { id } });
+  const coverageBefore = await db.herdrCoverage.findFirstOrThrow({ where: { deviceId: id } });
+  const agentsBefore = await db.herdrAgentState.findMany({ where: { deviceId: id } });
+  const duplicate = {
+    ...signal(stream, 2),
+    kind: "observations",
+    observations: stream.observations,
+  };
+  const fresh = { ...stream.observations[0]!, observationId: randomUUID(), order: 2 };
+  for (const input of [
+    duplicate,
+    { ...duplicate, observations: [{ ...stream.observations[0]!, status: "blocked" }, fresh] },
+    duplicate,
+  ]) {
+    const response = await intake(request(credential, input));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: { code: "CONFLICT" } });
+  }
+  expect((await intake(request(credential, stream))).status).toBe(204);
+  expect(await db.herdrDevice.findUniqueOrThrow({ where: { id } })).toEqual(stateBefore);
+  expect(await db.herdrCoverage.findFirstOrThrow({ where: { deviceId: id } })).toEqual(
+    coverageBefore,
+  );
+  expect(await db.herdrAgentState.findMany({ where: { deviceId: id } })).toEqual(agentsBefore);
+  expect(await db.herdrSubmission.count({ where: { deviceId: id } })).toBe(2);
+  expect(await db.herdrObservationId.count({ where: { deviceId: id } })).toBe(1);
+  // Rejection consumes neither the next sequence nor the new ID in a mixed batch.
+  const valid = { ...duplicate, observations: [fresh] };
+  expect((await intake(request(credential, valid))).status).toBe(204);
+  expect(await db.herdrObservationId.count({ where: { deviceId: id } })).toBe(2);
+});
+
+it("serializes receipts with the same observation ID and scopes IDs to the device binding", async () => {
+  const first = await device();
+  const earlier = baseline(-200);
+  const later = baseline(-100);
+  later.observations[0]!.observationId = earlier.observations[0]!.observationId;
+  const holder = new Client(poolConfig(process.env.TEST_DATABASE_URL!));
+  const pending: Promise<Response>[] = [];
+  await holder.connect();
+  try {
+    const {
+      rows: [lock],
+    } = await holder.query("SELECT current_database() AS name, pg_backend_pid() AS pid");
+    assertConnectedToTestDatabase(lock.name);
+    await holder.query("BEGIN");
+    await holder.query('SELECT id FROM "HerdrDevice" WHERE id = $1 FOR UPDATE', [first.id]);
+    async function waitForIntakes(count: number) {
+      await expect
+        .poll(async () => {
+          const [row] = await db.$queryRaw<{ count: number }[]>`
+          WITH RECURSIVE blocked(pid) AS (
+            SELECT ${lock.pid}::int
+            UNION
+            SELECT a.pid FROM pg_stat_activity a JOIN blocked b ON b.pid = ANY(pg_blocking_pids(a.pid))
+          )
+          SELECT (count(*) - 1)::int AS count FROM blocked
+        `;
+          return row?.count;
+        })
+        .toBe(count);
+    }
+    pending.push(intake(request(first.credential, earlier)));
+    await waitForIntakes(1);
+    pending.push(intake(request(first.credential, later)));
+    await waitForIntakes(2);
+    await holder.query("COMMIT");
+    expect((await Promise.all(pending)).map(({ status }) => status)).toEqual([204, 409]);
+  } finally {
+    await holder.end();
+    await Promise.allSettled(pending);
+  }
+  expect(await db.herdrSubmission.count({ where: { deviceId: first.id } })).toBe(1);
+  expect(await db.herdrObservationId.count({ where: { deviceId: first.id } })).toBe(1);
+  const replay = baseline();
+  replay.observations[0]!.observationId = earlier.observations[0]!.observationId;
+  expect((await intake(request(first.credential, replay))).status).toBe(409);
+
+  const second = await device();
+  expect((await intake(request(second.credential, earlier))).status).toBe(204);
+  const otherOwner = await createSignedInUser(db, "herdr-other-owner@example.com");
+  const otherWorkspace = await db.workspace.findFirstOrThrow({
+    where: { ownerId: otherOwner.userId },
+  });
+  const third = await device(otherOwner.cookie, otherWorkspace.id);
+  expect((await intake(request(third.credential, earlier))).status).toBe(204);
+  expect(
+    await db.herdrObservationId.count({
+      where: { observationId: earlier.observations[0]!.observationId },
+    }),
+  ).toBe(3);
 });
 
 it("requires a new baseline after a gap and rejects skipped sequences and older streams", async () => {

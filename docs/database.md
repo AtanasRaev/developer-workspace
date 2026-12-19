@@ -420,6 +420,18 @@ Authentication runs the bootstrap after each session creation. The first verifie
 - The migration removes grants to PUBLIC and other default grantees on the two new tables and the guard functions. The runtime can select and insert specified columns. It can update only `HerdrDevice.revokedAt`. The submission trigger updates stream state with the function owner's authority. The migration changes no grant on `Workspace`, `WorkspaceMember`, or `RateLimit`. The role setup script includes the same grants for the new tables.
 - To roll back, restore the previous application build. Keep the migration and its rows.
 
+## Herdr observation IDs (Implemented)
+
+The migration `20261219120000_herdr_observation_ids` adds the `HerdrObservationId` table. Its primary key supplies a unique index on `workspaceId`, `deviceId`, and `observationId`. The device record identifies the developer. The index applies across all streams. Removing a device removes its observation IDs.
+
+The migration installs the empty table and the receipt triggers in a short transaction with a two-second lock timeout. The `sourceReceiptId` column identifies the receipt that supplies each ID.
+
+The deploy workflow applies `20261219121000_backfill_herdr_observation_ids` next. This migration reads the existing receipts in ID order, one receipt per transaction. Each transaction has a two-second lock timeout. It processes a maximum of 256 observation IDs and locks only one device. The device lock releases at the end of the transaction. The triggers record new receipts during the backfill. The backfill checks each ID against its source receipt. If a key has the same source, it can process that receipt again. If a key has a different source, or a receipt contains duplicate IDs, the migration fails. This check also includes IDs that intake records during the backfill. The unique key stays in effect throughout the migration.
+
+The guard can reject only recorded IDs until the backfill is complete. A new receipt that repeats an ID in a receipt which the backfill has yet to process can cause the backfill to fail. The deploy workflow stops if the migration fails. The previous application can continue to accept receipts. The migration preserves all receipts, alert markers, and keys from completed batches. Get the owner's approval before you resolve a failed migration and retry it. A retry checks the receipts again from the start. Successful completion confirms that every stored observation has a unique key.
+
+A guard checks the index under the device lock before the accept trigger changes the stream or coverage. A duplicate causes the insert to return no row, which the intake API reports as HTTP 409 `CONFLICT`. An AFTER INSERT trigger adds the IDs only after a receipt insert succeeds. The unique index also prevents duplicate IDs at the database level. The app runtime has no access to the table or its functions. The previous application build uses the same receipt interface and conflict response.
+
 ## Herdr monitoring and links (Implemented, v0.7 slice 4)
 
 - The migration adds `HerdrAssociation` and indexes on the intake tables. It keeps existing intake data. PostgreSQL generates each link ID. The runtime cannot supply or update this ID.

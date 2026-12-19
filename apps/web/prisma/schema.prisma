@@ -957,11 +957,12 @@ model HerdrDevice {
   freshAt          DateTime? @db.Timestamptz(3)
   needsBaseline    Boolean   @default(dbgenerated("true"))
 
-  member       WorkspaceMember      @relation(fields: [workspaceId, userId], references: [workspaceId, userId], onDelete: Cascade, onUpdate: Restrict)
-  submissions  HerdrSubmission[]
-  identities   HerdrAgentIdentity[]
-  associations HerdrAssociation[]
-  coverage     HerdrCoverage?
+  member         WorkspaceMember      @relation(fields: [workspaceId, userId], references: [workspaceId, userId], onDelete: Cascade, onUpdate: Restrict)
+  submissions    HerdrSubmission[]
+  observationIds HerdrObservationId[]
+  identities     HerdrAgentIdentity[]
+  associations   HerdrAssociation[]
+  coverage       HerdrCoverage?
 
   @@unique([workspaceId, id])
   @@unique([workspaceId, userId, id], map: "HerdrDevice_owner_scope_key")
@@ -990,6 +991,17 @@ model HerdrSubmission {
   @@unique([deviceId, streamId, sequence])
   @@index([workspaceId, deviceId])
   @@index([workspaceId, deviceId, receivedAt(sort: Desc), streamId, sequence(sort: Desc)], map: "HerdrSubmission_recent_idx")
+}
+
+model HerdrObservationId {
+  workspaceId     String @db.Uuid
+  deviceId        String @db.Uuid
+  observationId   String @db.Uuid
+  sourceReceiptId String @db.Uuid
+
+  device HerdrDevice @relation(fields: [workspaceId, deviceId], references: [workspaceId, id], onDelete: Cascade, onUpdate: Restrict, map: "HerdrObservationId_device_fkey")
+
+  @@id([workspaceId, deviceId, observationId])
 }
 
 model HerdrAgentIdentity {
