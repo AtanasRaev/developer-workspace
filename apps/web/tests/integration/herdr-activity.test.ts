@@ -922,6 +922,7 @@ it.each([
   { replay: "unchanged", gapSentAt: 1_000, positions: [] },
   { replay: "omitted", gapSentAt: 1_000, positions: [] },
   { replay: "unchanged", gapSentAt: 2_001, positions: [] },
+  { replay: "new ID", gapSentAt: 2_001, positions: [] },
   { replay: "new ID", gapSentAt: 1_000, positions: [1] },
 ] as const)(
   "checks observation ID reuse at the coverage start ($replay, gap sent at $gapSentAt ms)",

@@ -1,35 +1,16 @@
 BEGIN;
 SET LOCAL lock_timeout = '2s';
 
--- Keep receipt inserts out of the backfill until the guards are installed.
-LOCK TABLE "HerdrSubmission" IN SHARE ROW EXCLUSIVE MODE;
-
+-- Install the ledger and both triggers before the separate backfill starts.
 CREATE TABLE "HerdrObservationId" (
     "workspaceId" uuid NOT NULL,
     "deviceId" uuid NOT NULL,
     "observationId" uuid NOT NULL,
+    "sourceReceiptId" uuid NOT NULL,
     PRIMARY KEY ("workspaceId", "deviceId", "observationId"),
     CONSTRAINT "HerdrObservationId_device_fkey" FOREIGN KEY ("workspaceId", "deviceId")
         REFERENCES "HerdrDevice" ("workspaceId", "id") ON DELETE CASCADE ON UPDATE RESTRICT
 );
-
-DO $backfill$
-BEGIN
-    IF EXISTS (
-        SELECT FROM "HerdrSubmission" s
-        CROSS JOIN LATERAL jsonb_array_elements(s.observations) AS sample(value)
-        GROUP BY s."workspaceId", s."deviceId", (value->>'observationId')::uuid
-        HAVING count(*) > 1
-    ) THEN
-        RAISE EXCEPTION 'Existing Herdr observation IDs are not unique within a device binding';
-    END IF;
-
-    INSERT INTO "HerdrObservationId" ("workspaceId", "deviceId", "observationId")
-    SELECT s."workspaceId", s."deviceId", (value->>'observationId')::uuid
-    FROM "HerdrSubmission" s
-    CROSS JOIN LATERAL jsonb_array_elements(s.observations) AS sample(value);
-END;
-$backfill$;
 
 CREATE FUNCTION guard_herdr_observation_ids() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER AS $$
@@ -63,8 +44,8 @@ EXECUTE FUNCTION guard_herdr_observation_ids();
 CREATE FUNCTION save_herdr_observation_ids() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER AS $$
 BEGIN
-    INSERT INTO "HerdrObservationId" ("workspaceId", "deviceId", "observationId")
-    SELECT NEW."workspaceId", NEW."deviceId", (value->>'observationId')::uuid
+    INSERT INTO "HerdrObservationId" ("workspaceId", "deviceId", "observationId", "sourceReceiptId")
+    SELECT NEW."workspaceId", NEW."deviceId", (value->>'observationId')::uuid, NEW.id
     FROM jsonb_array_elements(NEW.observations) AS sample(value);
     RETURN NEW;
 END;
