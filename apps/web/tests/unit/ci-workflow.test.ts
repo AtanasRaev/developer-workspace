@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { isMap, isScalar, isSeq, parseDocument, type YAMLMap } from "yaml";
+import { isAlias, isMap, isScalar, isSeq, parseDocument, visit } from "yaml";
 
 const WORKFLOWS = join(import.meta.dirname, "..", "..", "..", "..", ".github", "workflows");
 const ci = readFileSync(join(WORKFLOWS, "ci.yml"), "utf8");
@@ -14,38 +14,56 @@ function values(text: string, key: string): string[] {
   return [...text.matchAll(pattern)].map((match) => match[1]!);
 }
 
-function unpinnedActions(text: string): string[] {
+function checkActionPins(text: string, file = "workflow") {
   const doc = parseDocument(text);
   if (doc.errors.length) throw doc.errors[0];
+
+  // Reject indirection before any key lookup, including the lookup for jobs.
+  visit(doc, {
+    Node(position, node) {
+      if (isAlias(node) || node.anchor) {
+        throw new Error(`YAML anchors and aliases are not allowed in ${file}`);
+      }
+      if (position === "key" && isScalar(node) && node.source === "<<") {
+        throw new Error(`YAML merge keys are not allowed in ${file}`);
+      }
+    },
+  });
+
   const jobs = doc.get("jobs", true);
   if (!isMap(jobs)) throw new Error("Expected a mapping of workflow jobs");
 
-  const unpinned: string[] = [];
-  function checkPin(mapping: YAMLMap) {
-    if (!mapping.has("uses")) return;
-    const action = mapping.get("uses", true);
-    if (!isScalar(action) || !action.range) throw new Error("Expected a scalar for uses");
-
-    // The node range includes the quotes and the trailing comment on the same line.
-    const [start, , end] = action.range;
-    const source = text.slice(start, end).trimEnd();
-    if (!/^(["']?)[\w-]+\/[\w.-]+@[0-9a-f]{40}\1 # v\d+\.\d+\.\d+$/.test(source)) {
-      unpinned.push(source);
-    }
-  }
-
+  const stepData = new Set(["env", "with"]);
+  const jobData = new Set([...stepData, "outputs", "secrets", "strategy", "services"]);
+  const references: string[] = [];
   for (const { value: job } of jobs.items) {
     if (!isMap(job)) throw new Error("Expected a workflow job mapping");
-    checkPin(job);
     const steps = job.get("steps", true);
-    if (steps === undefined) continue;
-    if (!isSeq(steps)) throw new Error("Expected a sequence of workflow steps");
-    for (const step of steps.items) {
-      if (!isMap(step)) throw new Error("Expected a workflow step mapping");
-      checkPin(step);
+    if (steps !== undefined) {
+      if (!isSeq(steps)) throw new Error("Expected a sequence of workflow steps");
+      if (!steps.items.every(isMap)) throw new Error("Expected a workflow step mapping");
     }
+
+    // Visit the job and all nested step groups, including parallel and future containers.
+    visit(job, {
+      Pair(_, { key, value }, path) {
+        if (!isScalar(key) || typeof key.value !== "string") return;
+        // These mappings contain user-defined names, which can include "uses".
+        const dataMappings = path.at(-1) === job ? jobData : stepData;
+        if (isMap(value) && dataMappings.has(key.value)) return visit.SKIP;
+        if (key.value !== "uses") return;
+        if (!isScalar(value) || !value.range) throw new Error("Expected a scalar for uses");
+
+        // The range includes quotes and the trailing comment on the same line.
+        const [start, , end] = value.range;
+        references.push(text.slice(start, end).trimEnd());
+      },
+    });
   }
-  return unpinned;
+
+  if (!references.length) throw new Error(`No action references found in ${file}`);
+  const pin = /^(["']?)[\w-]+\/[\w.-]+@[0-9a-f]{40}\1 # v\d+\.\d+\.\d+$/;
+  return { count: references.length, unpinned: references.filter((source) => !pin.test(source)) };
 }
 
 describe("workflow checks", () => {
@@ -62,12 +80,68 @@ describe("workflow checks", () => {
     const text = workflow(`- name: Pinned
         uses: ${ref} # v6.0.0
       - ${key}: actions/checkout@v6`);
-    expect(unpinnedActions(text)).toEqual(["actions/checkout@v6"]);
+    expect(checkActionPins(text)).toEqual({ count: 2, unpinned: ["actions/checkout@v6"] });
+  });
+
+  it("reports an unpinned action in a parallel group after a pinned action", () => {
+    const text = workflow(`- uses: ${ref} # v6.0.0
+      - parallel:
+          - name: Checkout
+            uses: actions/checkout@v6
+          - run: echo ok`);
+    expect(checkActionPins(text)).toEqual({ count: 2, unpinned: ["actions/checkout@v6"] });
+  });
+
+  it("checks nested steps in unknown containers", () => {
+    const text = workflow(`- uses: ${ref} # v6.0.0
+      - group:
+          services:
+            children:
+              - "uses": actions/checkout@v6`);
+    expect(checkActionPins(text)).toEqual({ count: 2, unpinned: ["actions/checkout@v6"] });
+  });
+
+  it("counts a pinned parallel action without counting input or environment names", () => {
+    const text = workflow(`- parallel:
+          - uses: ${ref} # v6.0.0
+            with:
+              uses: input
+            env:
+              uses: variable
+          - run: echo ok`);
+    expect(checkActionPins(text)).toEqual({ count: 1, unpinned: [] });
+  });
+
+  it("ignores a job matrix variable named uses", () => {
+    const text = `jobs:
+  verify:
+    strategy:
+      matrix:
+        uses: [one, two]
+    steps:
+      - uses: ${ref} # v6.0.0`;
+    expect(checkActionPins(text)).toEqual({ count: 1, unpinned: [] });
+  });
+
+  it("rejects a workflow with no action references", () => {
+    expect(() => checkActionPins(workflow("- run: echo ok"))).toThrow("No action references");
+  });
+
+  it("rejects an alias for the uses key", () => {
+    const text = workflow(`- &key uses: ${ref} # v6.0.0
+      - *key : actions/setup-node@v6`);
+    expect(() => checkActionPins(text)).toThrow("YAML anchors and aliases");
+  });
+
+  it("rejects a merge key in a step", () => {
+    const text = workflow(`- uses: ${ref} # v6.0.0
+      - <<: { uses: actions/checkout@v6 }`);
+    expect(() => checkActionPins(text)).toThrow("YAML merge keys");
   });
 
   it("checks job-level references to reusable workflows", () => {
     const action = "owner/repo/.github/workflows/test.yml@main";
-    expect(unpinnedActions(`jobs:\n  verify:\n    uses: ${action}`)).toEqual([action]);
+    expect(checkActionPins(`jobs:\n  verify:\n    uses: ${action}`).unpinned).toEqual([action]);
   });
 
   it("ignores both forms of uses in a shell here-document", () => {
@@ -77,14 +151,14 @@ describe("workflow checks", () => {
           - uses: actions/checkout@v6
           EOF
       - uses: ${ref} # v6.0.0`);
-    expect(unpinnedActions(text)).toEqual([]);
+    expect(checkActionPins(text)).toEqual({ count: 1, unpinned: [] });
   });
 
   it.each(["'", '"'])("checks action references in %s quotes", (quote) => {
     const unpinned = `${quote}actions/checkout@v6${quote}`;
     const text = workflow(`- uses: ${quote}${ref}${quote} # v6.0.0
       - uses: ${unpinned}`);
-    expect(unpinnedActions(text)).toEqual([unpinned]);
+    expect(checkActionPins(text).unpinned).toEqual([unpinned]);
   });
 
   it.each([
@@ -94,11 +168,11 @@ describe("workflow checks", () => {
     ref,
     `"${ref} # v6.0.0"`,
   ])("rejects an invalid action pin: %s", (action) => {
-    expect(unpinnedActions(workflow(`- uses: ${action}`))).toEqual([action]);
+    expect(checkActionPins(workflow(`- uses: ${action}`)).unpinned).toEqual([action]);
   });
 
   it("requires the version comment on the same line", () => {
-    expect(unpinnedActions(workflow(`- uses: ${ref}\n        # v6.0.0`))).toEqual([ref]);
+    expect(checkActionPins(workflow(`- uses: ${ref}\n        # v6.0.0`)).unpinned).toEqual([ref]);
   });
 
   it("reads checkout settings on ordinary lines and list items", () => {
@@ -180,9 +254,22 @@ describe("all workflows", () => {
     expect(text).toMatch(/^permissions:\n {2}contents: read\n/m);
   });
 
-  it.each(files)("%s pins each action to a full commit SHA", (file) => {
-    const text = readFileSync(join(WORKFLOWS, file), "utf8");
-    expect(unpinnedActions(text)).toEqual([]);
+  it("pins each action to a full commit SHA across all workflows", () => {
+    const counts: Record<string, number> = {};
+    for (const file of files) {
+      const text = readFileSync(join(WORKFLOWS, file), "utf8");
+      const { count, unpinned } = checkActionPins(text, file);
+      expect(unpinned, file).toEqual([]);
+      counts[file] = count;
+    }
+
+    expect(counts, "Check each changed workflow and update its expected reference count").toEqual({
+      "backup-production.yml": 3,
+      "ci.yml": 4,
+      "deploy-dev.yml": 2,
+      "deploy-production.yml": 2,
+      "merge-outbox.yml": 2,
+    });
   });
 });
 
