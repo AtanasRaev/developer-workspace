@@ -1,43 +1,87 @@
 # Changelog
 
-All notable changes to this project are in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The versions follow the roadmap in [docs/roadmap.md](docs/roadmap.md). The v0.0.x milestones are internal milestones of v0.0. They are not published releases. Links to the version comparisons are added when the GitHub repository exists.
+All notable changes to this project are in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The versions follow the roadmap in [docs/roadmap.md](docs/roadmap.md). The v0.0.x milestones are internal milestones of v0.0. They are not published releases. The comparison links for published versions follow the order of the tag commits. The v0.6.0 tag precedes the v0.5.0 tag.
 
 ## [Unreleased]
 
 <!-- api-breaking-change-approved: sha256:c5470e28e57f6b330c0ee0c0f30759d85b53402eece56ce36975530ca2b72d14 Document the existing terminal control response, feedback message limit after trim, and task title validation. -->
 
-### Fixed
+### Added
 
-- The Herdr identity read-count test clears cached query plans before it measures indexed reads. The test prepares a sequential-scan plan first and keeps its two-row limit.
-
-- OpenAPI includes the report and Herdr routes, terminal timer control responses and query parameter, the 400 response for mixed authentication on account and invitation reads, and the feedback message limit after trim.
-
-- The feedback form counts Unicode code points after it removes leading and trailing whitespace. OpenAPI specifies the existing title, Herdr identifier, and device limit rules.
-
-- The webhook ledger runbook test checks the current revision in a shallow clone and skips only historical cases with missing commits.
+- Self-host the web app and PostgreSQL with Docker Compose. A separate service applies database migrations. Use a configured reverse proxy for HTTPS access. The [self-hosting guide](docs/self-hosting.md) includes setup and upgrade procedures. (#41–#43)
+- GitHub Actions workflows for manual production deployment and scheduled or manual encrypted backups. The owner runs the separate `.github/scripts/test-production-restore.sh` script locally to verify a backup in an isolated database. Production activation requires owner approval. (#44)
+- Download personal data as a ZIP archive. Workspace Owners and Admins can download workspace data. Archives include JSON records and timesheet and invoice CSV exports where applicable. (#46)
+- A **Get started** checklist for verified accounts, with next actions for empty lists. Hide the checklist or open it again from **Help / Get started**. (#47)
+- Platform admins can search users, grant Free or Pro, revoke grants and review grant history. Account settings show the current plan and grant end time. (#53)
+- A public Beta notice and a feedback form in the signed-in app header. Users can review their feedback in Account settings and download it in their personal export. Platform admins can review submissions, add notes and change status with an audit record. (#54)
+- Optional Stripe test-mode billing with Checkout, a customer portal and subscription-based Pro grants. Account settings show the current plan and subscription. Production billing is disabled. (#63, #64)
 
 ### Changed
 
-- The production rollback procedure explains the effect of workflow cancellation on database changes and Vercel operations.
-- The Herdr link guard uses an indexed record of accepted identities. Intake updates the record in the receipt transaction.
-- The email verification accessibility test waits for the success page title before it runs Axe.
+- Recorded more Herdr development checks for scope filtering, agent status and attention alerts, saved links, local MCP reads, observation hooks and device revocation. The [v0.7 closeout](docs/v0.7-closeout.md) lists the results and the remaining development checks. (#40)
+- Improved keyboard navigation, control names, focus handling and contrast. CI checks accessibility and the first-load JavaScript budget. The client directory loads one page at a time, and Herdr monitoring uses fewer database reads. (#48)
+- Herdr pages show readable UTC times, durations, device labels and grouped history and activity. Saved links show the available agent type. Device revocation requires confirmation, and enrollment in the app and CLI includes a consent statement. (#55)
+- Herdr link lookups use an indexed record of accepted agent identities, including observations in history. (#56)
+- The API documentation includes report and Herdr operations. CI checks API route and schema coverage and compatibility with the base commit. The [API stability policy](docs/api.md#v1-stability-and-deprecation-policy-implemented) and [maintenance procedure](docs/maintenance.md) describe compatible changes, deprecation, releases and restore checks. (#58, #59)
+- The deployment guides describe hosted Vercel and Neon, Docker Compose and local development. The rollback procedure explains the effect of workflow cancellation on database changes and Vercel operations. (#57, #67)
+- Updated Better Auth, Next.js, Stripe, Playwright and development dependencies. Retained the supported ESLint 9 and TypeScript 6 versions and Node.js 24 types until compatible updates are available. (#74, #77)
 
-- The Herdr pages show readable UTC times, durations, device labels, and headings for history and activity groups. Saved links show the current agent type, the type from the current reading at link creation, or the generic Agent label. Device revocation requires confirmation, and web enrollment and CLI login show a consent statement.
+### Fixed
+
+- Corrected the documented terminal timer control response and project query parameter, the HTTP 400 response for mixed authentication on account and invitation reads, and the task title and Herdr input validation rules. The feedback form counts Unicode code points after it removes leading and trailing whitespace. (#58, #59)
+- Herdr connector tests check recovery after offline operation, an in-flight upload, HTTP 503, a connection reset, revocation, local stop, restart and a lost acknowledgment. (#57)
+- The production backup workflow installs PostgreSQL 17 tools from the PostgreSQL package repository. (#62)
+- The Herdr alert list hides **Newer alerts** on an empty older page when no newer alert remains. (#68)
+- Herdr intake rejects duplicate observation IDs in different receipts. A retry of the original receipt remains valid. (#69)
+- The deployment guard can search more than one page of CI runs for a successful **Verify** job on the required commit. The deployment guide describes the paging checks. (#70, #72)
+- The Herdr connector starts a fresh observation stream after a device clock change and reconciles the current inventory when the baseline time is valid. (#71)
+- Herdr monitoring reads, including MCP reads, do not repair account setup, refresh sessions or delete expired sessions. Read-only session checks use the read-only authentication instance even when the caller supplies another instance. (#73, #76)
+- Improved the reliability of the onboarding timer and Herdr identity lookup tests, the email verification accessibility test and the webhook ledger check in shallow clones. (#49, #56, #57, #60)
+
+### Security
+
+- New accounts require email verification before sign-in. Existing accounts keep access after the migration. Users can reset their passwords by email. A successful reset revokes existing sessions. (#45)
+- The self-hosted web app uses a restricted database login. Database migrations use a separate login. (#42)
+- Extended Content Security Policy and HTTP security header coverage. HTTPS sessions use host-prefixed cookies. Users who signed in over HTTPS with the previous cookie name must sign in again after the upgrade. The API checks write origins and limits request bodies. CI checks dependency advisories and changed lines for secrets. (#50)
+- The authorization matrix and tests cover API operations, app pages, session principals, workspace roles, machine credentials, project and device access, credential revocation, and signed report retries. Tests check response schemas and the database state after denied writes. (#60, #61, #66)
+- Stripe billing verifies webhook signatures, processes events without duplicate grants and rejects live-mode keys. Workspace and platform permissions continue to apply. (#63, #64)
+
+## [0.6.0] - 2026-12-15 — Billing preparation
 
 ### Added
 
-- An authorization matrix for the published API operations and app pages, with integration tests for the common authentication and Origin checks and browser tests for page access. The integration tests also check successful calls to 39 additional operations with the applicable signed-in accounts.
-- Authorization tests for machine credential types and revocation, signed report retries, foreign and absent resource IDs, and Team and platform roles on app pages.
+- Personal and Team workspace Owners can download timesheet CSV files for a UTC date range. (#20, #21)
+- Workspace Owners can manage clients, assign clients to projects, and set project budgets. (#22, #23)
+- Prepare, print, discard and finalize invoices from saved billable time. Record or reverse manual payments and view invoice balances and payment history. (#24, #25)
+- The **Development cost report** compares saved time, billable amounts, finalized invoices, net payments and budget usage for a UTC date range. (#26)
 
-- API route and schema coverage tests, an OpenAPI compatibility check in CI, deprecation header support, and a release and maintenance procedure.
+The tag also includes the v0.5 outbox, signed report intake, report status sync and owner notifications. All billing preparation slices passed review and CI and ran in development. The [development owner acceptance checklist](docs/v0.6-closeout.md#development-owner-acceptance-planned-owner) remains open.
 
-- Added Herdr CLI fault tests for offline operation, an in-flight upload, HTTP 503, a connection reset, revocation, local stop, and restart. The tests also check queue recovery after process termination before acknowledgment.
-- The app header shows a Beta notice and opens a feedback form. Users can see their submissions and status in Account settings and the personal export. Platform admins can review submissions, add notes, and change status with an audit record.
+## [0.5.0] - 2026-12-16 — Events and GitHub merge delivery
 
-- Platform admins can search users, grant Free or Pro, and revoke grants. Account settings show the effective plan and its end time. Both plans permit the existing features and limits.
+### Added
 
-- Implemented v0.1 slice 8, manual repository and pull-request links. It is deployed to development. The owner accepted v0.1 for daily use. Release is pending.
-- Team Owners can manage Team projects and tasks and access Team financial data. Team Members can read projects and tasks and change only the status of their assigned active tasks.
+- A transactional outbox with background delivery, retries and idempotent processing. Merged pull requests linked to work sessions update those sessions automatically, without duplicate events.
+- Accept signed external reports as workspace bug tasks. Show received reports on projects, synchronize task status and notify workspace Owners when a report creates a bug task. These changes and the initial outbox were also present in v0.6.0.
+- Optional Herdr monitoring (v0.7). Enroll or revoke a device in a Personal workspace and approve local collection. View agent status, device freshness and recent history. Link agents to projects, tasks and completed work sessions. View observed activity summaries and private attention alerts. Use the local read-only MCP tools and opt-in observation hooks. (#27–#31, #36)
+
+### Fixed
+
+- The GitHub webhook receiver verifies signatures before database access, keeps fixed response shapes and tolerates a database cold start within the function time limit. The outbox worker retries a database connection failure. (#33–#35)
+
+The v0.5.0 tag is a descendant of v0.6.0 and also includes the initial v0.7 Herdr implementation. The development check on 2026-12-16 confirmed that the receiver accepted a redelivered merge event and a manual outbox run delivered it. A merge without a linked session was ignored. [Scheduled delivery evidence](docs/v0.5-outbox.md#scheduled-delivery-evidence-planned-owner) remains open.
+
+## [0.4.0] - 2026-12-15 — Teams
+
+### Added
+
+- Create Team workspaces. Owners can view the member roster, create and revoke invitations, remove Members and transfer ownership. To invite a member, the Owner enters the email address of an existing verified account. The invitee accepts in the app under **Team invitations**. The app does not send an invitation email. Members can leave a Team.
+- Team Owners can manage shared projects and tasks, assign tasks and access Team financial data. Team Members can read projects and tasks and change only the status of their assigned active tasks. View task totals by status for active projects.
+- Each Team member can run a project timer. If a member leaves or the Owner removes the member, the app closes their timer and saves the worked time as non-billable time.
+- Members can opt in to share work status and online presence with current members of their Team.
+- Account email verification uses the Resend transport. Verification fails with HTTP 503 if no transport is configured.
+
+All slices ran in development. Owner acceptance remains open for delivery of a verification email to a real inbox and a complete Team invitation.
 
 ## [0.3.0] - 2026-12-12 — GitHub integration
 
@@ -54,6 +98,17 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 - Added explicit project setup, terminal timer controls, project task reads, Linux keyring login and logout, and a guided Codex timer skill. The owner accepted the local Linux workflow.
 - Verified hosted CLI setup and timer status at the stable development URL with a scoped **Read and start** bearer token. An unauthenticated workspace API request returned HTTP 401. The generated deployment URL challenged anonymous requests. A separate Preview deployment check remains unverified.
+
+## [0.1.0] - 2026-12-09 — Personal workspace
+
+### Added
+
+- Manage Personal workspace projects, hourly-rate history and tasks.
+- Record and correct manual time entries. Start, pause, resume and stop project timers.
+- View weekly summaries, the calendar, billable hours, estimated earnings and the monthly Personal workspace dashboard.
+- Add manual repository and pull-request links.
+
+The published release records owner approval for daily use and release of all eight slices. The [roadmap](docs/roadmap.md#v01--personal-workspace-implemented) still lists full Personal workspace daily-use acceptance as open.
 
 ## [0.0.7] - 2026-12-01 — Deployment and documentation
 
@@ -147,3 +202,11 @@ All notable changes to this project are in this file. The format is based on [Ke
 ### Added
 
 - pnpm monorepo, Next.js 16, React 19, TypeScript, Tailwind CSS 4, ESLint, Prettier, AGPL-3.0 license, exact dependency versions.
+
+[Unreleased]: https://github.com/AtanasRaev/developer-workspace/compare/v0.5.0...main
+[0.6.0]: https://github.com/AtanasRaev/developer-workspace/compare/v0.4.0...v0.6.0
+[0.5.0]: https://github.com/AtanasRaev/developer-workspace/compare/v0.6.0...v0.5.0
+[0.4.0]: https://github.com/AtanasRaev/developer-workspace/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/AtanasRaev/developer-workspace/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/AtanasRaev/developer-workspace/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/AtanasRaev/developer-workspace/releases/tag/v0.1.0

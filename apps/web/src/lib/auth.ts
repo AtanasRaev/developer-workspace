@@ -29,8 +29,9 @@ type AuthLogLevel = "debug" | "info" | "warn" | "error";
 
 /**
  * The Better Auth log messages that are written as they are. Each one is fixed text without
- * request data. Source: the `logger.warn` and `logger.error` calls in Better Auth 1.7.25 on the
- * paths that v0.0.3 uses (`better-auth/dist/api/**`, `better-auth/dist/utils/password.mjs`).
+ * request data. Source: the `logger.warn` and `logger.error` calls in Better Auth 1.7.30
+ * (`better-auth/dist/api/**`, `better-auth/dist/utils/password.mjs`,
+ * `better-auth/dist/utils/validate-user-info.mjs`).
  */
 const FIXED_LOG_MESSAGES: ReadonlySet<string> = new Set([
   "User not found",
