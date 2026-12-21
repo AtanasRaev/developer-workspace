@@ -128,7 +128,9 @@ describe("checkTip", () => {
   it("accepts only the tip of main", () => {
     expect(() => checkTip(SHA, SHA)).not.toThrow();
     expect(() => checkTip(SHA, OTHER)).toThrow(/not the tip of main/);
-    expect(() => checkTip("main", "main")).toThrow(/not valid/);
+    expect(() => checkTip("main", "main")).toThrow(
+      new GuardError("The commit SHA to deploy is not valid."),
+    );
   });
 });
 
@@ -145,6 +147,20 @@ describe("hasNextPage", () => {
     expect(hasNextPage(`<${url}>; title="rel=next"`)).toBe(false);
     expect(hasNextPage(`<${url}>; title="x; rel=next"; rel="last"`)).toBe(false);
     expect(hasNextPage(`<${url}>; title="x; rel=last"; REL="next"`)).toBe(true);
+    // Delimiters inside quoted values do not count, also with escaped quotes (review427 F1).
+    expect(hasNextPage(`<${url}>; title="examples, <item>; rel=next"; rel=last`)).toBe(false);
+    expect(hasNextPage(`<${url}>; title="example \\"one\\"; rel=next"; rel=last`)).toBe(false);
+    expect(hasNextPage(`<${url}>; title="a \\"b\\", c"; rel=next`)).toBe(true);
+    // A comma inside the URI reference does not start a new link.
+    expect(hasNextPage(`<${url}&x=1,<y>; rel=next>; rel="last"`)).toBe(false);
+    // Only the first rel parameter of a link counts.
+    expect(hasNextPage(`<${url}>; rel="last"; rel="next"`)).toBe(false);
+    // Several links.
+    expect(hasNextPage(`<${url}>; rel="prev", <${url}>; rel="next"`)).toBe(true);
+    // Malformed headers give false (fail closed).
+    expect(hasNextPage(`<${url}>; title="unclosed; rel=next`)).toBe(false);
+    expect(hasNextPage(`${url}; rel=next`)).toBe(false);
+    expect(hasNextPage(`<${url}; rel=next`)).toBe(false);
     expect(hasNextPage(`<https://example.test/next>; rel="last"`)).toBe(false);
     expect(hasNextPage("")).toBe(false);
     expect(hasNextPage(null)).toBe(false);
@@ -171,6 +187,10 @@ describe("isSuccessfulCiPush", () => {
     ).toBe(true);
   });
 });
+
+const noRun = [
+  `::error::No successful CI run (job Verify) exists for ${SHA} on a push to main. Wait for CI, or push again.`,
+];
 
 describe("main", () => {
   it("checks Verify only for successful CI runs in the list for the commit", async () => {
@@ -252,30 +272,33 @@ describe("main", () => {
   });
 
   it("refuses a failed CI run, also when the API filter returns it", async () => {
-    const { code } = await run("all", ENV, {
+    const { code, lines } = await run("all", ENV, {
       tip: SHA,
       runs: [{ ...goodRun, conclusion: "failure" }],
       jobs: { 11: [{ ...verifyOk, conclusion: "failure" }] },
     });
     expect(code).toBe(1);
+    expect(lines).toEqual(noRun);
   });
 
   it("refuses a successful CI run of a pull_request event", async () => {
-    const { code } = await run("all", ENV, {
+    const { code, lines } = await run("all", ENV, {
       tip: SHA,
       runs: [{ ...goodRun, event: "pull_request", head_branch: "v0.0.7-deployment" }],
       jobs: { 11: [verifyOk] },
     });
     expect(code).toBe(1);
+    expect(lines).toEqual(noRun);
   });
 
   it("refuses a successful run without a successful Verify job", async () => {
-    const { code } = await run("all", ENV, {
+    const { code, lines } = await run("all", ENV, {
       tip: SHA,
       runs: [goodRun],
       jobs: { 11: [{ name: "Other", status: "completed", conclusion: "success" }] },
     });
     expect(code).toBe(1);
+    expect(lines).toEqual(noRun);
   });
 
   it("uses a later good run when the first one does not pass", async () => {
@@ -453,6 +476,25 @@ describe("main", () => {
     const code = await main("all", ENV, throwing, (line) => lines.push(line));
     expect(code).toBe(2);
     expect(lines).toEqual(["::error::The deploy guard stopped: Unexpected error."]);
+  });
+
+  it.each([
+    [
+      "a comma and a link start inside a quoted title",
+      'title="examples, <item>; rel=next"; rel=last',
+    ],
+    ["an escaped quote inside a quoted title", 'title="example \\"one\\"; rel=next"; rel=last'],
+  ])("does not follow a next relation hidden in %s", async (_, params) => {
+    const { code, lines, requests } = await run("all", ENV, {
+      tip: SHA,
+      runs: [...fullPage, goodRun],
+      jobs: { 11: [verifyOk] },
+      linkHeader: (page, next) => (page === 1 ? `<${next}>; ${params}` : null),
+    });
+    expect(code).toBe(1);
+    expect(lines).toEqual(noRun);
+    expect(requests.filter((r) => r.url.includes("/runs?"))).toHaveLength(1);
+    expect(requests.filter((r) => r.url.includes("/jobs"))).toHaveLength(0);
   });
 
   it.each([

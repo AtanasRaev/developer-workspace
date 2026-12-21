@@ -147,24 +147,83 @@ export type Fetch = (
 
 /**
  * True when a `Link` response header has a link with the relation `next` (GitHub REST API
- * pagination). RFC 8288: the `rel` value is a token or a quoted string, it can hold several
- * relation types separated by spaces, and registered relation types compare without regard to
- * case. Only the presence is used: the guard builds each page URL itself from the API base.
+ * pagination). The parser follows RFC 8288, Appendix B: it reads each link and its parameters in
+ * order, recognizes delimiters only outside `<URI>` references and quoted strings, and handles
+ * backslash escapes in quoted strings. A `rel` value is a token or a quoted string, it can hold
+ * several relation types separated by spaces, and relation types compare without regard to case.
+ * A malformed header gives `false` (no further page: the guard fails closed). Only the presence
+ * is used: the guard builds each page URL itself from the configured API base.
  */
 export function hasNextPage(link: string | null): boolean {
   if (!link) return false;
-  // Each link starts with `<URI>`. The parameters follow it, up to the next `<`.
-  for (const entry of link.split(/,(?=\s*<)/)) {
-    const params = entry.replace(/^\s*<[^>]*>/, "");
-    // Name/value pairs, left to right. A quoted value is consumed whole, so text inside it
-    // (for example `title="x; rel=next"`) is not read as a parameter.
-    for (const match of params.matchAll(/;\s*([^\s=;,"]+)\s*(?:=\s*(?:"([^"]*)"|([^\s;,"]*)))?/g)) {
-      if (match[1]?.toLowerCase() !== "rel") continue;
-      const relations = (match[2] ?? match[3] ?? "").toLowerCase().split(/\s+/);
-      if (relations.includes("next")) return true;
+  let i = 0;
+  const skipSpace = () => {
+    while (i < link.length && (link[i] === " " || link[i] === "\t")) i += 1;
+  };
+  const readToken = () => {
+    const begin = i;
+    while (i < link.length && !/[\s;,="<>]/.test(link[i]!)) i += 1;
+    return link.slice(begin, i);
+  };
+  const readQuoted = (): string | undefined => {
+    i += 1; // opening quote
+    let value = "";
+    while (i < link.length) {
+      const char = link[i]!;
+      if (char === "\\") {
+        if (i + 1 >= link.length) return undefined;
+        value += link[i + 1];
+        i += 2;
+      } else if (char === '"') {
+        i += 1;
+        return value;
+      } else {
+        value += char;
+        i += 1;
+      }
     }
+    return undefined; // no closing quote
+  };
+  let next = false;
+  for (;;) {
+    skipSpace();
+    if (i >= link.length) return next;
+    if (link[i] !== "<") return false;
+    const close = link.indexOf(">", i + 1);
+    if (close === -1) return false;
+    i = close + 1;
+    // Parameters of this link. Only the first `rel` parameter counts (RFC 8288, section 3.3).
+    let relSeen = false;
+    for (;;) {
+      skipSpace();
+      if (link[i] !== ";") break;
+      i += 1;
+      skipSpace();
+      const name = readToken().toLowerCase();
+      if (!name) return false;
+      skipSpace();
+      let value = "";
+      if (link[i] === "=") {
+        i += 1;
+        skipSpace();
+        if (link[i] === '"') {
+          const quoted = readQuoted();
+          if (quoted === undefined) return false;
+          value = quoted;
+        } else {
+          value = readToken();
+        }
+      }
+      if (name === "rel" && !relSeen) {
+        relSeen = true;
+        if (value.toLowerCase().split(/\s+/).includes("next")) next = true;
+      }
+    }
+    skipSpace();
+    if (i >= link.length) return next;
+    if (link[i] !== ",") return false;
+    i += 1;
   }
-  return false;
 }
 
 /** A small GitHub REST API client. It never prints the token or a response body. */
