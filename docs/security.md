@@ -306,6 +306,8 @@ The authentication handler also limits POST bodies to 4,096 bytes. The GitHub re
 
 CI checks all workspace dependencies for high and critical audit findings. The reviewed entry for `GHSA-7589-6fvf-x4pw` covers Effect 3.20.0 through the Prisma CLI. The finding concerns a schema regular expression. The deployed request handlers do not use that CLI dependency. Remove the entry when the lockfile resolves Effect 3.22.1 or later. Review the entry by its recorded date.
 
+The ESLint team [ended support for ESLint 9](https://eslint.org/version-support/) on 6 August 2026. It no longer provides security fixes for ESLint 9. The project uses ESLint only for development and CI. The project accepts this risk until the [Next.js lint plugins support ESLint 10](maintenance.md#major-versions-on-hold-implemented).
+
 CI verifies the checksum of its secret scanner and checks changed lines before tests. The scanner uses fixed patterns and a path-specific allow-list of synthetic values. It cannot detect every possible credential. See [CI checks](deployment.md#dependency-and-secret-checks-implemented-v08).
 
 The [threat model](threat-model.md) lists the write routes, their controls and the remaining production checks. Use the [private reporting procedure](../SECURITY.md) for suspected vulnerabilities.

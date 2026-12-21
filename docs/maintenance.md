@@ -25,11 +25,13 @@ Before v1.0, beta versions can change. Upgrade to the latest reviewed beta versi
 
 ### Major versions on hold (Implemented)
 
-The npm group in `.github/dependabot.yml` has three ignore rules. It still receives compatible updates for these packages.
+The npm group in `.github/dependabot.yml` has three ignore rules. These rules permit compatible updates when available.
+
+The ESLint team [ended support for ESLint 9](https://eslint.org/version-support/) on 6 August 2026. The team no longer provides security fixes for ESLint 9. The project accepts this risk for development and CI until the Next.js lint plugins support ESLint 10.
 
 | Package       | Reason                                                                      | Condition to remove the rule                                                                            |
 | ------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `eslint`      | The resolved import, React and JSX accessibility plugins do not support 10. | The Next.js ESLint configuration uses plugins that all support ESLint 10.                               |
+| `eslint`      | The import, React and JSX accessibility plugins do not support ESLint 10.   | The Next.js ESLint configuration uses plugins that all support ESLint 10.                               |
 | `typescript`  | Next.js and typescript-eslint use the TypeScript 6 JavaScript compiler API. | Both tools support TypeScript 7 and its compiler API with one compiler installation.                    |
 | `@types/node` | The runtime uses Node 24 as specified in `.nvmrc` and `engines`.            | An approved runtime upgrade changes the Node major. Use types that correspond to the new runtime major. |
 
