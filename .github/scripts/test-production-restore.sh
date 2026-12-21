@@ -12,7 +12,10 @@ if ! version="$(age --version 2>/dev/null)"; then
   exit 1
 fi
 if grep -q '^AGE-SECRET-KEY-PQ-1' -- "$2"; then
-  if [[ ! "${version}" =~ ^v?([0-9]+)\.([0-9]+)\. ]] ||
+  number='(0|[1-9][0-9]*)'
+  suffix='[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*'
+  version_pattern="^v?${number}[.]${number}[.]${number}(-${suffix})?([+]${suffix})?$"
+  if [[ ! "${version}" =~ ${version_pattern} ]] ||
     (( BASH_REMATCH[1] < 1 || (BASH_REMATCH[1] == 1 && BASH_REMATCH[2] < 3) )); then
     echo 'This post-quantum identity requires age 1.3.0 or later. Update age before you restore the backup.' >&2
     exit 1
