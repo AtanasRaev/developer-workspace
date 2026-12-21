@@ -23,6 +23,18 @@ Before v1.0, beta versions can change. Upgrade to the latest reviewed beta versi
 - Use pnpm and exact versions. Prefer versions that are at least 14 days old. Update the lockfile with the dependency change. Keep actions and containers pinned as specified in `AGENTS.md`.
 - For a major version update, use a separate reviewed branch. Check API compatibility, migrations, and the complete test suite. For each update, run the checks in [testing.md](testing.md). Review the CI dependency audit before merge.
 
+### Major versions on hold (Implemented)
+
+The npm group in `.github/dependabot.yml` has three ignore rules. It still receives compatible updates for these packages.
+
+| Package       | Reason                                                                      | Condition to remove the rule                                                                            |
+| ------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `eslint`      | The resolved import, React and JSX accessibility plugins do not support 10. | The Next.js ESLint configuration uses plugins that all support ESLint 10.                               |
+| `typescript`  | Next.js and typescript-eslint use the TypeScript 6 JavaScript compiler API. | Both tools support TypeScript 7 and its compiler API with one compiler installation.                    |
+| `@types/node` | The runtime uses Node 24 as specified in `.nvmrc` and `engines`.            | An approved runtime upgrade changes the Node major. Use types that correspond to the new runtime major. |
+
+When a condition is met, remove or update the applicable ignore rule in the dependency update branch. Check the peer dependencies again. Run the complete checks for that branch before review.
+
 ## Security patches (Implemented, v1.0 preparation slice 1)
 
 1. Use the private reporting procedure in [SECURITY.md](../SECURITY.md). Keep the report and its details private during the investigation.

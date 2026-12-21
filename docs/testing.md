@@ -8,7 +8,7 @@ This document describes the automated tests, the commands that run them, and the
 | ----------- | ----------------- | ----------------------------- | ------------------------------- | ----------------------- |
 | Unit        | Vitest 5.1.2      | `apps/web/tests/unit/`        | None                            | `pnpm test`             |
 | Integration | Vitest 5.1.2      | `apps/web/tests/integration/` | Test database, behind the guard | `pnpm test:integration` |
-| End-to-end  | Playwright 1.66.0 | `apps/web/tests/e2e/`         | Test database, behind the guard | `pnpm test:e2e`         |
+| End-to-end  | Playwright 1.66.1 | `apps/web/tests/e2e/`         | Test database, behind the guard | `pnpm test:e2e`         |
 
 - Unit tests do not connect to a database. The tests of `packages/contracts` are in `apps/web/tests/unit/contracts.test.ts`.
 - Set a 30-second timeout on each unit test that starts a child process or creates a temporary Git repository. This gives Git and Node.js time to start on slow CI runners. Keep the default timeout for the unit suite.
@@ -123,16 +123,16 @@ Playwright sets `MAIL_TRANSPORT=capture`. The web server writes mail to `/tmp/de
 
 ### Server environment (Implemented, v0.0.6)
 
-- Playwright 1.66.0 merges `webServer.env` into a copy of its own process environment (`{ ...process.env, ...webServer.env }`). Thus all variables of your shell would go to the server. For example, a development `DATABASE_URL`, `BETTER_AUTH_SECRET` or `BETTER_AUTH_TRUSTED_ORIGINS`.
+- Playwright 1.66.1 merges `webServer.env` into a copy of its own process environment (`{ ...process.env, ...webServer.env }`). Thus all variables of your shell would go to the server. For example, a development `DATABASE_URL`, `BETTER_AUTH_SECRET` or `BETTER_AUTH_TRUSTED_ORIGINS`.
 - To prevent this, Playwright gives the server values to the launcher as JSON in one variable (`DEVWS_E2E_SERVER_ENV`). The launcher (`childEnv` in `start-server.ts`) starts `next build` and `next start` with a new environment. This environment contains only:
   - the values of `serverEnv()`, and
   - the system and network variables in `PASSTHROUGH_KEYS` (`PATH`, `HOME`, `TMPDIR`, `LANG`, the proxy variables and `NODE_EXTRA_CA_CERTS`). They are not application settings.
 - The launcher stops when `DATABASE_URL` is empty or is not equal to `DIRECT_URL`.
 - The configuration reads only `TEST_DATABASE_URL`, `DATABASE_URL` and `DIRECT_URL`: first from the process environment, then from `apps/web/.env`. It does not load the file into the process environment. `DATABASE_URL` and `DIRECT_URL` are used only for the guard comparison. The server does not get them.
 - When your shell exports a development `DATABASE_URL`, the guard compares `TEST_DATABASE_URL` with it. The server gets `TEST_DATABASE_URL` as `DATABASE_URL`. The development value does not go to the server. A `TEST_DATABASE_URL` in the shell has priority over the value in `apps/web/.env`.
-- `__NEXT_PROCESSED_ENV`: in `@next/env` 16.5.2, `loadEnvConfig` reads the `.env` files, but it does not apply them when this value is set. Only the development server reloads the files with `forceReload`. `next build` and `next start` do not use `forceReload`.
+- `__NEXT_PROCESSED_ENV`: in `@next/env` 16.5.3, `loadEnvConfig` reads the `.env` files, but it does not apply them when this value is set. Only the development server reloads the files with `forceReload`. `next build` and `next start` do not use `forceReload`.
 - Checks: `apps/web/tests/unit/e2e-server-env.test.ts` gives `childEnv` a shell environment with development values. It makes sure that no development value goes to the server, and that `DATABASE_URL` and `DIRECT_URL` are the test URL. The test compares values only. It does not print them. `e2e/auth-flow.spec.ts` makes sure that the account of the sign-up is in the test database.
-- **Risk:** `__NEXT_PROCESSED_ENV` is an internal value of `@next/env` (Next.js 16.5.2). A Next.js update can remove it. Then Next.js loads `apps/web/.env` again, but only for variables that the E2E configuration does not set. After a Next.js update, make sure that the E2E server does not load the file.
+- **Risk:** `__NEXT_PROCESSED_ENV` is an internal value of `@next/env` (Next.js 16.5.3). A Next.js update can remove it. Then Next.js loads `apps/web/.env` again, but only for variables that the E2E configuration does not set. After a Next.js update, make sure that the E2E server does not load the file.
 
 ### Server output (Implemented, v0.0.6)
 
