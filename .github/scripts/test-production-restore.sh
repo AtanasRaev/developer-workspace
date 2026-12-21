@@ -7,6 +7,18 @@ if [[ "$#" != 2 || ! -f "$1/database.dump.age" || ! -f "$1/manifest.json.age" ||
   exit 1
 fi
 
+if ! version="$(age --version 2>/dev/null)"; then
+  echo 'Install age to restore the backup. Post-quantum identities require age 1.3.0 or later.' >&2
+  exit 1
+fi
+if grep -q '^AGE-SECRET-KEY-PQ-1' -- "$2"; then
+  if [[ ! "${version}" =~ ^v?([0-9]+)\.([0-9]+)\. ]] ||
+    (( BASH_REMATCH[1] < 1 || (BASH_REMATCH[1] == 1 && BASH_REMATCH[2] < 3) )); then
+    echo 'This post-quantum identity requires age 1.3.0 or later. Update age before you restore the backup.' >&2
+    exit 1
+  fi
+fi
+
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 scratch="$(mktemp -d /tmp/devws-restore.XXXXXX)"
 cleanup() {

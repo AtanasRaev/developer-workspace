@@ -53,4 +53,5 @@ When a condition is met, remove or update the applicable ignore rule in the depe
 
 - Verify private vulnerability reporting before public use.
 - Decide if repository rules must require review and successful CI. Keep the documented review and fast-forward merge procedure until a rule change has approval.
+- Follow the [backup key procedure](deployment.md#3-set-up-github-environments-and-the-backup-key-planned-owner). Use age 1.3.0 or later. Generate a post-quantum key pair with `age-keygen -pq` (recommended). Keep the identity offline. Set `PRODUCTION_BACKUP_RECIPIENT` to the public `age1pq1…` recipient only. Existing X25519 recipients remain supported.
 - Complete the approved production backup setup. Check that the scheduled job runs and that the restore procedure works before public use.

@@ -160,6 +160,9 @@ jobs:
         # DB_TARGET=test: the test database guard runs before the Prisma CLI connects.
         run: pnpm --filter @devws/web db:test:deploy
 
+      - name: Install age
+        run: .github/scripts/install-age.sh
+
       - name: Unit tests
         run: pnpm test
 

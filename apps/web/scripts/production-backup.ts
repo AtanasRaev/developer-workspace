@@ -50,7 +50,23 @@ function waitForChild(child: ReturnType<typeof spawn>) {
   });
 }
 
-async function encrypt(input: Readable, recipient: string, file: string, signal: AbortSignal) {
+// Native Bech32 recipients encode 1216 bytes (hybrid) or 32 bytes (X25519).
+// The age CLI checks the checksum and the public key.
+export function isBackupRecipient(value: string | undefined): value is string {
+  return (
+    !!value &&
+    /^age1(?:pq1[023456789acdefghjklmnpqrstuvwxyz]{1952}|[023456789acdefghjklmnpqrstuvwxyz]{58})$/.test(
+      value,
+    )
+  );
+}
+
+export async function encrypt(
+  input: Readable,
+  recipient: string,
+  file: string,
+  signal: AbortSignal,
+) {
   const age = spawn("age", ["--encrypt", "--recipient", recipient, "--output", file], {
     signal,
     stdio: ["pipe", "ignore", "ignore"],
@@ -147,21 +163,22 @@ async function checkRestore(socket: string) {
 async function main() {
   const [mode, directory] = process.argv.slice(2);
   if (mode === "check-restore" && directory?.startsWith("/")) return checkRestore(directory);
+  const recipient = process.env.PRODUCTION_BACKUP_RECIPIENT;
+  if (!isBackupRecipient(recipient)) {
+    console.error(
+      "::error::Set PRODUCTION_BACKUP_RECIPIENT to one post-quantum or X25519 age recipient without whitespace.",
+    );
+    process.exitCode = 1;
+    return;
+  }
   const url = productionDatabaseUrl(
     process.env.NEON_PRODUCTION_BACKUP_URL,
     "backup",
     process.env.PRODUCTION_DB_ENDPOINT,
   );
-  const recipient = process.env.PRODUCTION_BACKUP_RECIPIENT;
-  if (
-    !url ||
-    !recipient ||
-    !/^age1[0-9a-z]{58}$/.test(recipient) ||
-    !directory ||
-    mode !== "backup"
-  ) {
+  if (!url || !directory || mode !== "backup") {
     console.error(
-      "::error::Set NEON_PRODUCTION_BACKUP_URL to the direct read-only URL for PRODUCTION_DB_ENDPOINT and PRODUCTION_BACKUP_RECIPIENT to a native age public key.",
+      "::error::Set NEON_PRODUCTION_BACKUP_URL to the direct read-only URL for PRODUCTION_DB_ENDPOINT.",
     );
     process.exitCode = 1;
     return;
@@ -169,9 +186,11 @@ async function main() {
   await backup(url, recipient, directory);
 }
 
-main().catch(() => {
-  console.error(
-    "::error::Backup or restore verification failed. Check the database roles, migration ledger, PostgreSQL tools and age key.",
-  );
-  process.exitCode = 1;
-});
+if (import.meta.main) {
+  main().catch(() => {
+    console.error(
+      "::error::Backup or restore verification failed. Check the database roles, migration ledger, PostgreSQL tools and age key.",
+    );
+    process.exitCode = 1;
+  });
+}

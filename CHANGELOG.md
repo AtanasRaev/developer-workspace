@@ -45,6 +45,7 @@ All notable changes to this project are in this file. The format is based on [Ke
 - Extended Content Security Policy and HTTP security header coverage. HTTPS sessions use host-prefixed cookies. Users who signed in over HTTPS with the previous cookie name must sign in again after the upgrade. The API checks write origins and limits request bodies. CI checks dependency advisories and changed lines for secrets. (#50)
 - The authorization matrix and tests cover API operations, app pages, session principals, workspace roles, machine credentials, project and device access, credential revocation, and signed report retries. Tests check response schemas and the database state after denied writes. (#60, #61, #66)
 - Stripe billing verifies webhook signatures, processes events without duplicate grants and rejects live-mode keys. Workspace and platform permissions continue to apply. (#63, #64)
+- Production backups now support post-quantum age recipients. Existing X25519 recipients still work. To restore a backup with a post-quantum identity, use age 1.3.0 or later. (#81)
 
 ## [0.6.0] - 2026-12-15 — Billing preparation
 

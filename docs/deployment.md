@@ -63,7 +63,7 @@ File: `.github/workflows/ci.yml`. Triggers: each `push` (all branches) and each 
 | Migration check                                   | `pnpm --filter @devws/web db:check-migrations --base <base>`. Base: the base commit of a pull request, the previous tip for a push to `main` (`github.event.before`), the merge base with `origin/main` for a push to another branch. No base (first push of `main`): a notice, no check. |
 | OpenAPI compatibility check                       | `node apps/web/scripts/check-openapi.ts --base <base>` (same base selection as the migration check). See [API stability policy](api.md#v1-stability-and-deprecation-policy-implemented).                                                                                                  |
 | Migrations on the empty service database          | `pnpm --filter @devws/web db:test:deploy` (with the test database guard)                                                                                                                                                                                                                  |
-| Unit tests                                        | `pnpm test`                                                                                                                                                                                                                                                                               |
+| Unit tests                                        | Install the same version of age as the backup workflow. Run `pnpm test`. The backup test uses a temporary key pair and a synthetic file.                                                                                                                                                  |
 | Integration tests (with the fresh-migration test) | `pnpm test:integration`                                                                                                                                                                                                                                                                   |
 | Build without secrets                             | `env -i PATH=... HOME=... CI=true NEXT_TELEMETRY_DISABLED=1 node apps/web/scripts/with-font-fixture.ts pnpm build`                                                                                                                                                                        |
 | First-load JavaScript budget                      | `pnpm --filter @devws/web exec node scripts/check-js-budget.ts`                                                                                                                                                                                                                           |
@@ -559,15 +559,19 @@ The migration `20261217120000_require_verified_email` marks all users present at
    | `PRODUCTION_ORIGIN`               | Environment variable | Same origin as `BETTER_AUTH_URL`.               |
    | `PRODUCTION_ENABLED`              | Environment variable | `true` after setup.                             |
 
-3. Set the repository Actions secret `PRODUCTION_DB_ENDPOINT` to the direct hostname that you recorded from Neon. The deployment and backup workflows use this variable. Set the same hostname in Vercel Production. On a private computer, create a native age key pair. Keep the identity file offline. Keep a second offline copy in a separate secure location. Put only the public `age1…` recipient in the repository Actions variable `PRODUCTION_BACKUP_RECIPIENT`.
+3. Set the repository Actions secret `PRODUCTION_DB_ENDPOINT` to the direct hostname that you recorded from Neon. The deployment and backup workflows use this variable. Set the same hostname in Vercel Production.
+
+4. On a private computer, install age 1.3.0 or later. Generate a post-quantum key pair (recommended). The second command shows the public recipient.
 
    ```sh
    umask 077
-   age-keygen -o /path/to/offline/production-backup.agekey
+   age-keygen -pq -o /path/to/offline/production-backup.agekey
    age-keygen -y /path/to/offline/production-backup.agekey
    ```
 
-4. Create `production-backup`. Set its deployment branch rule to `main` only. Keep automatic approval available for the daily schedule. Add the environment secret `NEON_PRODUCTION_BACKUP_URL` with the direct URL for `devws_prod_backup`. Set the environment variable `PRODUCTION_BACKUPS_ENABLED` to `true` after setup. Keep the production credentials in their GitHub environments.
+5. Keep the identity file offline. Keep a second offline copy in a separate secure location. Never upload the identity to GitHub. Keep each previous identity until you no longer need its backups.
+6. Set the repository Actions variable `PRODUCTION_BACKUP_RECIPIENT` to the public `age1pq1…` recipient. Copy the full line without spaces or a line break. You can continue to use an existing X25519 recipient (`age1…`).
+7. Create `production-backup`. Set its deployment branch rule to `main` only. Keep automatic approval available for the daily schedule. Add the environment secret `NEON_PRODUCTION_BACKUP_URL` with the direct URL for `devws_prod_backup`. Set the environment variable `PRODUCTION_BACKUPS_ENABLED` to `true` after setup. Keep the production credentials in their GitHub environments.
 
 ### 4. Deploy and invite the first user (Planned, owner)
 
@@ -604,6 +608,10 @@ The migration `20261217120000_require_verified_email` marks all users present at
 6. Unset the two environment variables and the email variable when you finish.
 
 ### 5. Check the encrypted backup and restore (Implemented in the repository, v0.8)
+
+The backup workflow and CI use age v1.4.0. The installer checks the SHA-256 digest of the official Linux amd64 archive before extraction. The workflow accepts one native post-quantum or X25519 recipient. A post-quantum identity requires age 1.3.0 or later. The restore script checks the local version before it starts PostgreSQL.
+
+#### Verify the production backup (Planned, owner)
 
 1. In **Actions → Backup production**, choose **Run workflow** on `main`. Check that the run succeeds and that the artifact contains only `database.dump.age` and `manifest.json.age`. The workflow runs daily at 03:23 UTC and retains artifacts for seven days. The two files come from the same read-only PostgreSQL snapshot. The workflow streams the dump into age. The manifest contains table row counts and migration checksums. Anyone with read access to this public repository can download the ciphertext. Keep the age identity offline and out of GitHub. [GitHub artifact access](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
 2. Download and extract the artifact from that run on a trusted local computer. Install PostgreSQL 17 or later server and client tools, `age`, Node.js and the project dependencies. Put `initdb`, `pg_ctl`, `createdb` and `pg_restore` on `PATH`. Use a checkout with the migrations from the backup date or later. Run the script as an unprivileged user from the repository root.

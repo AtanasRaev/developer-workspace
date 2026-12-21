@@ -442,6 +442,30 @@ describe("production workflows", () => {
     expect(release).toMatch(/"deploy",\s*"--prebuilt",\s*"--prod",\s*"--skip-domain"/);
   });
 
+  it("installs the same verified age release for backups and CI", () => {
+    for (const workflow of [backup, ci]) {
+      const step = workflow
+        .split("\n      - name: ")
+        .find((text) => text.startsWith("Install age\n"));
+      expect(values(step!, "run")).toEqual([".github/scripts/install-age.sh"]);
+      expect(step).not.toContain("secrets.");
+      expect(workflow).not.toMatch(/apt-get install .*\bage\b/);
+    }
+    const script = readFileSync(join(WORKFLOWS, "../scripts/install-age.sh"), "utf8");
+    expect(script).toContain("set -euo pipefail");
+    expect(script).toContain("version=v1.4.0");
+    expect(script).toContain(
+      "sha256=63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd",
+    );
+    expect(script).toContain(
+      "https://github.com/FiloSottile/age/releases/download/${version}/age-${version}-linux-amd64.tar.gz",
+    );
+    expect(script).toMatch(
+      /echo "\$\{sha256\}  age\.tar\.gz" \| sha256sum --check -\ntar -xzf age\.tar\.gz/,
+    );
+    expect(script).toContain('age/age" --version');
+  });
+
   it("permits scheduled and manual backups on main and uploads only encrypted files", () => {
     expect(backup).toMatch(
       /^on:\n {2}schedule:\n {4}- cron: .+\n {2}workflow_dispatch:\n\npermissions:/m,
