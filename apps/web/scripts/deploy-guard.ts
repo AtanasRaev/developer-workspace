@@ -150,20 +150,51 @@ const TCHAR = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]$/;
 /** RFC 7230 `qdtext` and the escaped character of a `quoted-pair` (HTAB, SP, VCHAR, obs-text). */
 const QDTEXT = /^[\t !#-[\]-~\x80-\xff]$/;
 const QUOTED_PAIR = /^[\t \x21-\x7e\x80-\xff]$/;
+/** RFC 3986 URI-reference characters: unreserved, reserved and `%` + two hexadecimal digits. */
+const URI_REFERENCE = /^(?:[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=]|%[0-9A-Fa-f]{2})+$/;
+/** RFC 8288 section 3.3: a registered relation type (compared without regard to case). */
+const REG_REL_TYPE = /^[a-z][a-z0-9.-]*$/;
+/** RFC 3986 scheme, for an extension relation type (an absolute URI). */
+const URI_SCHEME = /^[a-z][a-z0-9+.-]*:/;
+
+/** True when the text is a URI reference that RFC 3986 characters allow and WHATWG URL parses. */
+function isUriReference(text: string, absolute: boolean): boolean {
+  if (!URI_REFERENCE.test(text)) return false;
+  if (absolute && !URI_SCHEME.test(text.toLowerCase())) return false;
+  try {
+    new URL(text, "https://base.invalid/");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** RFC 8288 section 3.3: each relation type is a registered name or an absolute URI. */
+function relationTypes(value: string): string[] | undefined {
+  const types = value.split(/[ \t]+/).filter((type) => type !== "");
+  if (types.length === 0) return undefined;
+  for (const type of types) {
+    if (!REG_REL_TYPE.test(type.toLowerCase()) && !isUriReference(type, true)) return undefined;
+  }
+  return types.map((type) => type.toLowerCase());
+}
 
 /**
  * True when a `Link` response header has a link with the relation `next` for the requested
  * resource (GitHub REST API pagination). The parser follows RFC 8288 (section 3 and Appendix B)
  * strictly:
- * - each link is `<URI-Reference>` followed by parameters; a URI reference must not contain
- *   whitespace, `<`, `"` or non-ASCII characters;
+ * - each link is `<URI-Reference>` followed by parameters; the target is not empty, uses only
+ *   RFC 3986 URI-reference characters, each `%` is followed by two hexadecimal digits, and
+ *   WHATWG URL parses it;
  * - a parameter is `; token [= token / quoted-string]` (RFC 7230 tokens, an empty value is
  *   malformed); quoted strings allow `qdtext` and backslash escapes;
  * - whitespace is HTTP whitespace (space and horizontal tab) only, also between relation types;
- * - only the first `rel` parameter of a link counts, and relation types compare without regard
- *   to case;
+ * - each link needs a `rel` parameter; only the first one counts; its value holds one or more
+ *   relation types (registered names or absolute URIs, RFC 8288 section 3.3), compared without
+ *   regard to case;
  * - a link with an `anchor` parameter describes another resource and is ignored.
- * Any malformed field gives `false` (no further page: the guard fails closed). Only the
+ * If any link of the field breaks one of these rules, also after a valid `next` link, the result
+ * is `false` (no further page: the guard fails closed). Only the
  * presence is used: the guard builds each page URL itself from the configured API base.
  */
 export function hasNextPage(link: string | null): boolean {
@@ -207,7 +238,7 @@ export function hasNextPage(link: string | null): boolean {
     if (link[i] !== "<") return false;
     const close = link.indexOf(">", i + 1);
     if (close === -1) return false;
-    if (/[\x00-\x20"<\x7f-\uffff]/.test(link.slice(i + 1, close))) return false;
+    if (!isUriReference(link.slice(i + 1, close), false)) return false;
     i = close + 1;
     // Parameters of this link. Only the first `rel` parameter counts (RFC 8288, section 3.3).
     let relations: string[] | undefined;
@@ -235,11 +266,13 @@ export function hasNextPage(link: string | null): boolean {
       }
       if (name === "anchor") anchored = true;
       if (name === "rel" && relations === undefined) {
-        relations = value.toLowerCase().split(/[ \t]+/);
+        relations = relationTypes(value);
+        if (relations === undefined) return false;
       }
     }
-    // Count the link only after all its parameters are read.
-    if (!anchored && relations?.includes("next")) next = true;
+    // Every link needs a valid `rel`. Count the link only after all its parameters are read.
+    if (relations === undefined) return false;
+    if (!anchored && relations.includes("next")) next = true;
     skipSpace();
     if (i >= link.length) return next;
     if (link[i] !== ",") return false;

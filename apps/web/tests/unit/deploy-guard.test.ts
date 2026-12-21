@@ -172,6 +172,21 @@ describe("hasNextPage", () => {
     expect(hasNextPage(`<${url}>; title="trailing\\`)).toBe(false);
     // A malformed field is rejected as a whole, also after a valid next link.
     expect(hasNextPage(`<${url}>; rel=next, <${url}>; title=`)).toBe(false);
+    // Targets: RFC 3986 characters, percent escapes with two hex digits (review429).
+    expect(hasNextPage(`<${url}&q=a%20b>; rel=next`)).toBe(true);
+    expect(hasNextPage(`<${url}%ZZ>; rel=next`)).toBe(false);
+    expect(hasNextPage(`<${url}%2>; rel=next`)).toBe(false);
+    expect(hasNextPage(`<>; rel=next`)).toBe(false);
+    expect(hasNextPage(`<${url}>; rel=next, <other%>; rel=last`)).toBe(false);
+    // Every link needs a valid first rel (RFC 8288 section 3.3).
+    expect(hasNextPage(`<${url}>; rel=next, <${url}>`)).toBe(false);
+    expect(hasNextPage(`<${url}>; title="x"`)).toBe(false);
+    expect(hasNextPage(`<${url}>; rel=""`)).toBe(false);
+    expect(hasNextPage(`<${url}>; rel="next 1bad"`)).toBe(false);
+    expect(hasNextPage(`<${url}>; rel="next notaurl:"`)).toBe(true);
+    expect(hasNextPage(`<${url}>; rel="next relative/path"`)).toBe(false);
+    expect(hasNextPage(`<${url}>; rel="next https://example.test/rel"`)).toBe(true);
+    expect(hasNextPage(`<${url}>; rel=next, <${url}>; rel="last\u00a0next"`)).toBe(false);
     // Anchored links are ignored; other links in the field still count.
     expect(hasNextPage(`<${url}>; anchor="#x"; rel=next`)).toBe(false);
     expect(hasNextPage(`<${url}>; rel=next; anchor="#x", <${url}>; rel="next"`)).toBe(true);
@@ -525,12 +540,22 @@ describe("main", () => {
     expect(requests.filter((r) => r.url.includes("/jobs"))).toHaveLength(0);
   });
 
-  it("does not follow a next relation after a URI reference that contains <", async () => {
+  it.each([
+    ["a URI reference that contains <", (next: string) => `<${next}, <other>; rel=next`],
+    // review429 F1: the whole field is rejected, also after a valid next link.
+    ["an invalid percent escape in the target", (next: string) => `<${next}%ZZ>; rel=next`],
+    ["a later link with a lone %", (next: string) => `<${next}>; rel=next, <other%>; rel=last`],
+    ["a later link without rel", (next: string) => `<${next}>; rel=next, <other>`],
+    [
+      "a later link with U+00A0 in its relation types",
+      (next: string) => `<${next}>; rel=next, <other>; rel="last\u00a0next"`,
+    ],
+  ])("does not follow a next relation in a field with %s", async (_, header) => {
     const { code, lines, requests } = await run("all", ENV, {
       tip: SHA,
       runs: [...fullPage, goodRun],
       jobs: { 11: [verifyOk] },
-      linkHeader: (page, next) => (page === 1 ? `<${next}, <other>; rel=next` : null),
+      linkHeader: (page, next) => (page === 1 ? header(next) : null),
     });
     expect(code).toBe(1);
     expect(lines).toEqual(noRun);
@@ -542,6 +567,11 @@ describe("main", () => {
     ["a token value", (next: string) => `<${next}>; rel=next`],
     ["upper case", (next: string) => `<${next}>; rel="NEXT"`],
     ["several relation types", (next: string) => `<${next}>; rel="last next"`],
+    ["a target with a valid percent escape", (next: string) => `<${next}&x=a%20b>; rel="next"`],
+    [
+      "an extension relation type next to next",
+      (next: string) => `<${next}>; rel="https://example.test/rel next"`,
+    ],
     ["spaces around =", (next: string) => `<${next}>; title="a, b"; rel = "next"`],
   ])("follows a next relation written as %s", async (_, header) => {
     const { code } = await run("all", ENV, {
