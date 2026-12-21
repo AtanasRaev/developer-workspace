@@ -12,11 +12,49 @@ import { describe, expect, it } from "vitest";
 const WORKFLOWS = join(import.meta.dirname, "..", "..", "..", "..", ".github", "workflows");
 const ci = readFileSync(join(WORKFLOWS, "ci.yml"), "utf8");
 
-/** The values of each `key:` line in the text. */
+/** Read both `key:` and `- key:` lines. Keep quotes and comments for the pin check. */
 function values(text: string, key: string): string[] {
-  const pattern = new RegExp(`^\\s*${key}:\\s*(.*?)\\s*$`, "gm");
+  const pattern = new RegExp(String.raw`^[ \t]*(?:-[ \t]+)?${key}:[ \t]*(.*?)[ \t]*$`, "gm");
   return [...text.matchAll(pattern)].map((match) => match[1]!);
 }
+
+function unpinnedActions(text: string): string[] {
+  // Require a remote repository. The version comment must follow the closing quote.
+  const pin = /^(["']?)[\w-]+\/[\w.-]+@[0-9a-fA-F]{40}\1 # v\d+\.\d+\.\d+$/;
+  return values(text, "uses").filter((action) => !pin.test(action));
+}
+
+describe("workflow checks", () => {
+  const ref = `actions/checkout@${"a".repeat(40)}`;
+
+  it("reports an unpinned list item after a pinned action", () => {
+    const text = `steps:
+      - name: Pinned
+        uses: ${ref} # v6.0.0
+      - uses: actions/checkout@v6`;
+    expect(unpinnedActions(text)).toEqual(["actions/checkout@v6"]);
+  });
+
+  it.each(["'", '"'])("checks action references in %s quotes", (quote) => {
+    const unpinned = `${quote}actions/checkout@v6${quote}`;
+    const text = `- uses: ${quote}${ref}${quote} # v6.0.0
+- uses: ${unpinned}`;
+    expect(unpinnedActions(text)).toEqual([unpinned]);
+  });
+
+  it.each([`./checkout@${"a".repeat(40)} # v6.0.0`, "docker://alpine:3", ref, `"${ref} # v6.0.0"`])(
+    "rejects an invalid action pin: %s",
+    (action) => {
+      expect(unpinnedActions(`uses: ${action}`)).toEqual([action]);
+    },
+  );
+
+  it("reads checkout settings on ordinary lines and list items", () => {
+    const text = "fetch-depth: 0\n- fetch-depth: 1\n- persist-credentials: false";
+    expect(values(text, "fetch-depth")).toEqual(["0", "1"]);
+    expect(values(text, "persist-credentials")).toEqual(["false"]);
+  });
+});
 
 describe("ci.yml", () => {
   it("checks out the full history, so the pull request migration check has the base commit", () => {
@@ -48,13 +86,15 @@ describe("ci.yml", () => {
   });
 
   it("gives each commit on main its own concurrency group", () => {
-    const [group] = values(ci, "group");
+    const groups = values(ci, "group");
+    expect(groups).toHaveLength(1);
+    const [group] = groups;
     expect(group).toContain("format('ci-main-{0}', github.sha)");
     expect(group).toContain("format('ci-{0}', github.ref)");
   });
 
   it("keeps the job name Verify for the deploy guard and the owner review", () => {
-    expect(values(ci, "name")).toContain("Verify");
+    expect(ci).toMatch(/^  verify:\n    name: Verify$/m);
   });
 
   it("runs the enabled billing browser test after the default E2E suite", () => {
@@ -90,9 +130,7 @@ describe("all workflows", () => {
 
   it.each(files)("%s pins each action to a full commit SHA", (file) => {
     const text = readFileSync(join(WORKFLOWS, file), "utf8");
-    for (const action of values(text, "uses")) {
-      expect(action).toMatch(/^[\w.-]+\/[\w.-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/);
-    }
+    expect(unpinnedActions(text)).toEqual([]);
   });
 });
 
