@@ -10,7 +10,11 @@ import {
 import type { AgentObservation } from "./agent-observation.ts";
 import { postAcknowledgment } from "./api.ts";
 import type { Clock } from "./herdr-connector.ts";
-import type { HerdrLocalState, HerdrRecord } from "./herdr-local-state.ts";
+import {
+  baselineClockAllowanceMs,
+  type HerdrLocalState,
+  type HerdrRecord,
+} from "./herdr-local-state.ts";
 import { requirePrivateDiagnostics } from "./private-diagnostics.ts";
 import { parseOrigin } from "./state.ts";
 
@@ -43,6 +47,7 @@ export class HerdrDelivery {
     heartbeatAt?: number;
   };
   #retryAt = 0;
+  #baselineRetryMinimum?: number;
   #nextHintAt = 0;
   #gap = false;
   #blocked = false;
@@ -80,6 +85,11 @@ export class HerdrDelivery {
   get minimumObservationTime() {
     // Advance ordered state even while wall time catches up with the baseline.
     return this.#stream ? Math.max(this.#stream.lastObservationAt + 1, this.#stream.lastSentAt) : 0;
+  }
+
+  get baselineRetryDelay() {
+    if (this.#baselineRetryMinimum === undefined) return undefined;
+    return Math.max(0, this.#baselineRetryMinimum - this.#clock.now() - baselineClockAllowanceMs);
   }
 
   get canAuthorizeHint() {
@@ -128,6 +138,13 @@ export class HerdrDelivery {
   ) {
     const monotonic = this.#clock.monotonicNow();
     if (this.#blocked || monotonic < this.#retryAt || signal.aborted || !permitted()) return;
+    const now = this.#clock.now();
+    if (
+      this.#baselineRetryMinimum !== undefined &&
+      this.#baselineRetryMinimum > now + baselineClockAllowanceMs
+    )
+      return;
+    this.#baselineRetryMinimum = undefined;
 
     if (records.some((record) => "kind" in record)) {
       this.interrupt();
@@ -138,7 +155,6 @@ export class HerdrDelivery {
     }
 
     try {
-      const now = this.#clock.now();
       if (!this.#stream) {
         const start = this.#state.nextDeliveryStart(this.#binding, now);
         const sentAt = new Date(start).toISOString();
@@ -217,6 +233,7 @@ export class HerdrDelivery {
     } catch (error) {
       this.interrupt();
       if (error instanceof Error && error.message === "HERDR_LOCAL_STATE_UNAVAILABLE") throw error;
+      if (error instanceof Error && error.message === "HERDR_BASELINE_CONFLICT") return;
       if (!this.#blocked && !signal.aborted && permitted()) {
         this.#retryAt = this.#clock.monotonicNow() + 8_000;
       }
@@ -281,6 +298,8 @@ export class HerdrDelivery {
         ) {
           // Intake checked the actual bound under the device lock.
           this.#state.confirmDelivery(approval, this.#binding, minimumBaselineAt);
+          this.#baselineRetryMinimum = minimumBaselineAt;
+          throw new Error("HERDR_BASELINE_CONFLICT");
         } else {
           // A conflict on the first attempt means this submission did not commit.
           restore?.();

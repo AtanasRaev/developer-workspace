@@ -16,6 +16,7 @@ import {
   herdrObservationBatch,
   herdrSignal,
 } from "../fixtures/herdr-monitoring";
+import { installHerdrReceiptClock } from "../fixtures/herdr-receipt-clock";
 import { resetTestDatabase } from "../setup/reset-db";
 import { createSignedInUser } from "../setup/users";
 
@@ -39,16 +40,7 @@ beforeAll(async () => {
     );
     assertConnectedToTestDatabase(rows[0]!.name);
     if (!rows[0]!.installed) await webhookRoleOperation(operator, rows[0]!.name, "provision");
-    const definition = await operator.query<{ body: string }>(
-      "SELECT pg_get_functiondef('accept_herdr_submission()'::regprocedure) AS body",
-    );
-    acceptDefinition = definition.rows[0]!.body;
-    const testClock = acceptDefinition.replace(
-      'NEW."receivedAt" := clock_timestamp();',
-      `NEW."receivedAt" := coalesce(nullif(current_setting('herdr_test.received_at', true), '')::timestamptz, clock_timestamp());`,
-    );
-    expect(testClock).not.toBe(acceptDefinition);
-    await operator.query(testClock);
+    acceptDefinition = await installHerdrReceiptClock(operator, testUrl);
   } finally {
     await operator.end();
   }

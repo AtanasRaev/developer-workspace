@@ -532,7 +532,9 @@ export class HerdrConnector {
         if (!this.#delivery.canAuthorizeHint) pendingHook?.cancel();
       }
 
-      const nextInventoryAt = this.#clock.monotonicNow() + refreshMs;
+      const nextInventoryAt =
+        this.#clock.monotonicNow() +
+        Math.min(refreshMs, this.#delivery?.baselineRetryDelay ?? refreshMs);
       while (
         !dirty &&
         checkContinuity() &&

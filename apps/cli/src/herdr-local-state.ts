@@ -33,6 +33,7 @@ type NewRecord = Omit<AgentObservation, "observationId" | "order" | "observedAt"
 const defaultLimits = { count: 1024, bytes: 256 * 1024, ageMs: 24 * 60 * 60 * 1000 };
 // A stream's ordering floor can be slightly ahead of wall time during catch-up.
 const futureToleranceMs = 5_000;
+export const baselineClockAllowanceMs = 1_000;
 type Limits = typeof defaultLimits;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -321,9 +322,10 @@ export class HerdrLocalState {
     const previous = this.#boundDelivery(binding);
     // An ambiguous request can have committed. Prefer its bound if wall time is close.
     // Otherwise let intake reject a candidate below its confirmed minimum.
-    const pending = previous.pendingMinimum <= now + 1_000 ? previous.pendingMinimum : 0;
+    const pending =
+      previous.pendingMinimum <= now + baselineClockAllowanceMs ? previous.pendingMinimum : 0;
     const start = Math.max(now, previous.confirmedMinimum, pending);
-    if (start > now + 1_000) throw new Error("HERDR_CLOCK_MOVED_BACK");
+    if (start > now + baselineClockAllowanceMs) throw new Error("HERDR_CLOCK_MOVED_BACK");
     return start;
   }
 

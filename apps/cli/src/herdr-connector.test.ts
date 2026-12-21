@@ -26,6 +26,7 @@ import { test, type TestContext } from "node:test";
 import { getCACertificates, setDefaultCACertificates } from "node:tls";
 import { postAcknowledgment } from "./api.ts";
 import { CliError } from "./error.ts";
+import { manualClock } from "./fixtures/herdr-manual-clock.ts";
 import { fakeHerdr, reply, until } from "./fixtures/herdr-server.ts";
 import { syntheticHttps } from "./fixtures/herdr-https.ts";
 import fixture from "./fixtures/herdr-0.9.5.json" with { type: "json" };
@@ -55,41 +56,6 @@ const lifecycleRequest = {
     ],
   },
 };
-
-function manualClock() {
-  let time = Date.parse("2026-03-01T10:00:00Z");
-  let monotonic = 0;
-  const waiting = new Map<() => void, number>();
-  return {
-    waits: () => [...waiting.values()],
-    now: () => time,
-    monotonicNow: () => monotonic,
-    jump: (ms: number) => {
-      time += ms;
-    },
-    advance: (ms: number) => {
-      time += ms;
-      monotonic += ms;
-      for (const [done, delay] of waiting) {
-        if (ms >= delay) done();
-        else waiting.set(done, delay - ms);
-      }
-    },
-    wait: (ms: number, signal: AbortSignal) =>
-      new Promise<void>((resolve) => {
-        const done = () => {
-          signal.removeEventListener("abort", done);
-          waiting.delete(done);
-          resolve();
-        };
-        if (signal.aborted) done();
-        else {
-          waiting.set(done, ms);
-          signal.addEventListener("abort", done, { once: true });
-        }
-      }),
-  };
-}
 
 async function setup(
   t: TestContext,
@@ -1327,8 +1293,9 @@ for (const scenario of [
         response = { minimum: new Date(attempted + 1).toISOString() };
         await send();
         assert.equal(submissions[5]?.kind, "baseline");
-        clock.advance(8_000);
-        clock.jump(attempted - 500 - clock.now());
+        const delay = attempted + 1 - clock.now() - 1_000;
+        assert.equal(delivery.baselineRetryDelay, delay);
+        clock.advance(delay);
         response = 204;
         await send();
         const next = submissions[6];
@@ -1340,50 +1307,76 @@ for (const scenario of [
   );
 }
 
-test(
-  "a legacy delivery file recovers the accepted heartbeat bound after rollback",
-  { skip, timeout: 30_000 },
-  async (t) => {
-    const { selection, clock, stateDir } = await setup(t);
-    const initial = clock.now();
-    const deviceId = randomUUID();
-    const destination = {
-      server: "https://example.com",
-      deviceId,
-      credential: `herdr1.${deviceId}.${"A".repeat(43)}`,
-    };
-    const storage = new HerdrLocalState(stateDir, clock.now);
-    const approval = storage.approve(selection);
-    const delivery = new HerdrDelivery(destination, storage, clock);
-    delivery.begin(approval);
-    const path = join(stateDir, "delivery.json");
-    const { binding } = JSON.parse(await readFile(path, "utf8"));
-    await writeFile(path, JSON.stringify({ binding, lastStart: initial }));
-    clock.advance(7_000);
-    clock.jump(-4_000);
-    let response: MockIntakeResponse = { minimum: new Date(initial + 6_000).toISOString() };
-    const submissions = mockIntake(t, () => response);
-    const agent = {
-      provider: "herdr" as const,
-      agentSessionId: randomUUID(),
-      agentType: "codex" as const,
-      status: "working" as const,
-    };
-    const send = () =>
-      delivery.deliver(approval, [], [agent], new AbortController().signal, () => true);
-    await send();
-    assert.equal(Date.parse(submissions[0]!.sentAt), initial + 3_000);
-    clock.advance(8_000);
-    clock.jump(-5_500);
-    response = 204;
-    await send();
-    const next = submissions[1];
-    assert.equal(next?.kind, "baseline");
-    assert.equal(Date.parse(next.sentAt), initial + 6_000);
-    assert.equal(next.observations[0]!.observedAt, next.sentAt);
-    assert.equal(submissions[2]?.kind, "heartbeat");
-  },
-);
+for (const scenario of ["catch up", "within allowance", "unavailable after conflict"] as const) {
+  test(
+    `a legacy delivery file recovers the accepted heartbeat bound after rollback (${scenario})`,
+    { skip, timeout: 30_000 },
+    async (t) => {
+      const { selection, clock, stateDir } = await setup(t);
+      const initial = clock.now();
+      const deviceId = randomUUID();
+      const destination = {
+        server: "https://example.com",
+        deviceId,
+        credential: `herdr1.${deviceId}.${"A".repeat(43)}`,
+      };
+      const storage = new HerdrLocalState(stateDir, clock.now);
+      const approval = storage.approve(selection);
+      const delivery = new HerdrDelivery(destination, storage, clock);
+      delivery.begin(approval);
+      const path = join(stateDir, "delivery.json");
+      const { binding } = JSON.parse(await readFile(path, "utf8"));
+      await writeFile(path, JSON.stringify({ binding, lastStart: initial }));
+      clock.advance(7_000);
+      clock.jump(-4_000);
+      const minimum = initial + (scenario === "within allowance" ? 3_500 : 6_000);
+      let response: MockIntakeResponse = { minimum: new Date(minimum).toISOString() };
+      const submissions = mockIntake(t, () => response);
+      const agent = {
+        provider: "herdr" as const,
+        agentSessionId: randomUUID(),
+        agentType: "codex" as const,
+        status: "working" as const,
+      };
+      const send = () =>
+        delivery.deliver(approval, [], [agent], new AbortController().signal, () => true);
+      await send();
+      assert.equal(Date.parse(submissions[0]!.sentAt), initial + 3_000);
+      const delay = scenario === "within allowance" ? 0 : 2_000;
+      assert.equal(delivery.baselineRetryDelay, delay);
+      response = 204;
+      if (delay) {
+        clock.advance(delay - 1);
+        await send();
+        assert.equal(submissions.length, 1);
+        clock.advance(1);
+      }
+      if (scenario === "unavailable after conflict") {
+        response = 503;
+        const attempt = send();
+        for (const wait of [250, 500]) {
+          await until(() => clock.waits().includes(wait));
+          clock.advance(wait);
+        }
+        await attempt;
+        assert.equal(submissions.length, 4);
+        assert.equal(delivery.baselineRetryDelay, undefined);
+        response = 204;
+        clock.advance(7_999);
+        await send();
+        assert.equal(submissions.length, 4);
+        clock.advance(1);
+      }
+      const index = submissions.length;
+      await send();
+      const next = submissions[index];
+      assert.equal(next?.kind, "baseline");
+      assert.equal(Date.parse(next.sentAt), Math.max(minimum, clock.now()));
+      assert.equal(next.observations[0]!.observedAt, next.sentAt);
+      assert.equal(submissions[index + 1]?.kind, "heartbeat");
+    },
+  );
+}
 
 for (const hook of [false, true]) {
   test(
