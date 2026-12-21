@@ -47,6 +47,7 @@ All notable changes to this project are in this file. The format is based on [Ke
 - The authorization matrix and tests cover API operations, app pages, session principals, workspace roles, machine credentials, project and device access, credential revocation, and signed report retries. Tests check response schemas and the database state after denied writes. (#60, #61, #66)
 - Stripe billing verifies webhook signatures, processes events without duplicate grants and rejects live-mode keys. Workspace and platform permissions continue to apply. (#63, #64)
 - Production backups now support post-quantum age recipients. Existing X25519 recipients still work. To restore a backup with a post-quantum identity, use age 1.3.0 or later. (#81)
+- Updated `mysql2` to 3.27.0 for GHSA-f763-mv98-7rv9. The web app uses PostgreSQL and does not load `mysql2` at runtime.
 
 ## [0.6.0] - 2026-12-15 — Billing preparation
 
