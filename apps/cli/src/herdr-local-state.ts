@@ -30,6 +30,8 @@ type Queue = { approvalId: string; nextOrder: number; records: HerdrRecord[] };
 type NewRecord = Omit<AgentObservation, "observationId" | "order" | "observedAt"> | { kind: "gap" };
 
 const defaultLimits = { count: 1024, bytes: 256 * 1024, ageMs: 24 * 60 * 60 * 1000 };
+// A stream's ordering floor can be slightly ahead of wall time during catch-up.
+const futureToleranceMs = 5_000;
 type Limits = typeof defaultLimits;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -286,6 +288,10 @@ export class HerdrLocalState {
     this.#queue(approval, [], starting ? "starting" : "paused");
   }
 
+  discardUnacknowledged(approval: Approval): void {
+    this.#queue(approval, [{ kind: "gap" }], "discontinuity");
+  }
+
   acknowledge(approval: Approval, through: number): void {
     this.#queue(approval, [], undefined, through);
   }
@@ -312,37 +318,58 @@ export class HerdrLocalState {
     return boundApproval;
   }
 
-  startDeliveryStream(approval: Approval, binding: string, now: number): number {
+  nextDeliveryStart(binding: string, now: number): number {
     const previous = this.#delivery();
     if (previous?.binding !== binding) throw new Error("HERDR_LOCAL_STATE_UNAVAILABLE");
-    const lastStart = Math.max(now, previous.lastStart + 1);
+    const lastStart = Math.max(now, previous.lastStart + 1, previous.lastSentAt);
     // Allow time to catch up if the local clock moved back.
     if (lastStart > now + 1_000) throw new Error("HERDR_CLOCK_MOVED_BACK");
-    this.#write("delivery.json", JSON.stringify({ binding, lastStart }), () =>
-      this.permits(approval),
-    );
     return lastStart;
   }
 
-  #delivery(): { binding: string; lastStart: number } | undefined {
+  recordDeliveryAttempt(approval: Approval, binding: string, sentAt: number, baseline: boolean) {
+    const previous = this.#delivery();
+    if (previous?.binding !== binding) throw new Error("HERDR_LOCAL_STATE_UNAVAILABLE");
+    const current = {
+      binding,
+      lastStart: baseline ? sentAt : previous.lastStart,
+      lastSentAt: Math.max(previous.lastSentAt, sentAt),
+    };
+    if (current.lastStart === previous.lastStart && current.lastSentAt === previous.lastSentAt)
+      return;
+    this.#write("delivery.json", JSON.stringify(current), () => this.permits(approval));
+    // Restore the previous bound only when the caller knows the attempt did not commit.
+    return () => {
+      if (this.permits(approval)) {
+        this.#write("delivery.json", JSON.stringify(previous), () => this.permits(approval));
+      }
+    };
+  }
+
+  #delivery(): { binding: string; lastStart: number; lastSentAt: number } | undefined {
     const value = this.#read("delivery.json", 256);
     if (value === undefined) return undefined;
     if (
       !isObject(value) ||
-      Object.keys(value).length !== 2 ||
+      Object.keys(value).length !== (value.lastSentAt === undefined ? 2 : 3) ||
       typeof value.binding !== "string" ||
       !/^[a-f0-9]{64}$/.test(value.binding) ||
-      (value.lastStart !== 0 && !isOrder(value.lastStart))
+      (value.lastStart !== 0 && !isOrder(value.lastStart)) ||
+      (value.lastSentAt !== undefined && value.lastSentAt !== 0 && !isOrder(value.lastSentAt))
     ) {
       throw new Error("HERDR_LOCAL_STATE_UNAVAILABLE");
     }
-    return { binding: value.binding, lastStart: value.lastStart };
+    return {
+      binding: value.binding,
+      lastStart: value.lastStart,
+      lastSentAt: value.lastSentAt ?? value.lastStart,
+    };
   }
 
   #queue(
     approval: Approval,
     additions: readonly NewRecord[],
-    period?: "starting" | "paused",
+    period?: "starting" | "paused" | "discontinuity",
     acknowledgedThrough?: number,
   ): HerdrRecord[] {
     if (!this.permits(approval)) return [];
@@ -353,6 +380,7 @@ export class HerdrLocalState {
         ? stored
         : { approvalId: approval.id, nextOrder: 1, records: [] };
     const before = JSON.stringify(queue);
+    if (period === "discontinuity") queue.records = [];
     if (acknowledgedThrough !== undefined) {
       queue.records = queue.records.filter(({ order }) => order > acknowledgedThrough);
     }
@@ -391,7 +419,7 @@ export class HerdrLocalState {
     let lastExpired = -1;
     for (const [index, record] of queue.records.entries()) {
       const age = now - Date.parse(record.observedAt);
-      if (age >= this.#limits.ageMs || age < 0) lastExpired = index;
+      if (age >= this.#limits.ageMs || age < -futureToleranceMs) lastExpired = index;
     }
     let lostOrder = 0;
     const drop = (record: HerdrRecord) => {

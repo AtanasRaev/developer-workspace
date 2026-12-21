@@ -9,6 +9,7 @@ import {
 } from "@devws/contracts/herdr-values";
 import type { AgentObservation } from "./agent-observation.ts";
 import { postAcknowledgment } from "./api.ts";
+import type { Clock } from "./herdr-connector.ts";
 import type { HerdrLocalState, HerdrRecord } from "./herdr-local-state.ts";
 import { requirePrivateDiagnostics } from "./private-diagnostics.ts";
 import { parseOrigin } from "./state.ts";
@@ -16,7 +17,6 @@ import { parseOrigin } from "./state.ts";
 export type HerdrDestination = { server: string; deviceId: string; credential: string };
 type Approval = NonNullable<ReturnType<HerdrLocalState["approval"]>>;
 type Agent = Omit<AgentObservation, "order" | "observationId" | "observedAt">;
-type Clock = { now: () => number; wait: (ms: number, signal: AbortSignal) => Promise<void> };
 
 export function checkHerdrCredential(deviceId: string, credential: string) {
   if (
@@ -34,7 +34,13 @@ export class HerdrDelivery {
   readonly #binding: string;
   #state: HerdrLocalState;
   #clock: Clock;
-  #stream?: { id: string; sequence: number; startedAt: number; heartbeatAt?: number };
+  #stream?: {
+    id: string;
+    sequence: number;
+    startedAt: number;
+    lastObservationAt: number;
+    heartbeatAt?: number;
+  };
   #retryAt = 0;
   #nextHintAt = 0;
   #gap = false;
@@ -65,17 +71,22 @@ export class HerdrDelivery {
     return this.#state.bindDelivery(approval, this.#binding);
   }
 
-  interrupt() {
-    this.#gap ||= this.#stream !== undefined;
+  interrupt(gap = false) {
+    this.#gap ||= gap || this.#stream !== undefined;
     this.#stream = undefined;
+  }
+
+  get minimumObservationTime() {
+    // Advance ordered state even while wall time catches up with the baseline.
+    return this.#stream ? this.#stream.lastObservationAt + 1 : 0;
   }
 
   get canAuthorizeHint() {
     return !this.#blocked && this.#stream?.heartbeatAt !== undefined;
   }
 
-  async authorizeHint(signal: AbortSignal, permitted: () => boolean) {
-    const now = this.#clock.now();
+  async authorizeHint(approval: Approval, signal: AbortSignal, permitted: () => boolean) {
+    const now = this.#clock.monotonicNow();
     const stream = this.#stream;
     if (
       this.#blocked ||
@@ -90,12 +101,19 @@ export class HerdrDelivery {
     this.#nextHintAt = now + 5_000;
     try {
       stream.sequence++;
-      await this.#submit({ ...this.#envelope(now), kind: "heartbeat" }, signal, permitted, 1);
+      await this.#submit(
+        approval,
+        { ...this.#envelope(this.#clock.now()), kind: "heartbeat" },
+        signal,
+        permitted,
+        1,
+      );
       stream.heartbeatAt = now;
       return true;
-    } catch {
+    } catch (error) {
       // The server might have saved this heartbeat. Start a new stream at the next inventory.
       this.interrupt();
+      if (error instanceof Error && error.message === "HERDR_LOCAL_STATE_UNAVAILABLE") throw error;
       return false;
     }
   }
@@ -107,23 +125,30 @@ export class HerdrDelivery {
     signal: AbortSignal,
     permitted: () => boolean,
   ) {
-    const now = this.#clock.now();
-    if (this.#blocked || now < this.#retryAt || signal.aborted || !permitted()) return;
+    const monotonic = this.#clock.monotonicNow();
+    if (this.#blocked || monotonic < this.#retryAt || signal.aborted || !permitted()) return;
 
     if (records.some((record) => "kind" in record)) {
       this.interrupt();
       this.#gap = true;
     }
-    if (this.#stream?.heartbeatAt !== undefined && now - this.#stream.heartbeatAt >= 60_000) {
+    if (this.#stream?.heartbeatAt !== undefined && monotonic - this.#stream.heartbeatAt >= 60_000) {
       this.interrupt();
     }
 
     try {
+      const now = this.#clock.now();
       if (!this.#stream) {
-        const start = this.#state.startDeliveryStream(approval, this.#binding, now);
+        const start = this.#state.nextDeliveryStart(this.#binding, now);
         const sentAt = new Date(start).toISOString();
-        this.#stream = { id: randomUUID(), sequence: 0, startedAt: start };
+        this.#stream = {
+          id: randomUUID(),
+          sequence: 0,
+          startedAt: start,
+          lastObservationAt: start,
+        };
         await this.#submit(
+          approval,
           {
             ...this.#envelope(start),
             sequence: 0,
@@ -144,35 +169,42 @@ export class HerdrDelivery {
           (record): record is AgentObservation => !("kind" in record),
         );
         for (let start = 0; start < observations.length; start += HERDR_MAX_BATCH) {
+          const batch = observations.slice(start, start + HERDR_MAX_BATCH);
+          const lastObservationAt = Math.max(
+            ...batch.map(({ observedAt }) => Date.parse(observedAt)),
+          );
           this.#stream.sequence++;
           await this.#submit(
+            approval,
             {
-              ...this.#envelope(now),
+              ...this.#envelope(Math.max(now, lastObservationAt)),
               kind: "observations",
-              observations: observations.slice(start, start + HERDR_MAX_BATCH),
+              observations: batch,
             },
             signal,
             permitted,
           );
-          this.#state.acknowledge(
-            approval,
-            observations[Math.min(start + HERDR_MAX_BATCH - 1, observations.length - 1)]!.order,
+          this.#stream.lastObservationAt = Math.max(
+            this.#stream.lastObservationAt,
+            lastObservationAt,
           );
+          this.#state.acknowledge(approval, batch.at(-1)!.order);
         }
       }
       const last = records.at(-1);
       if (last) this.#state.acknowledge(approval, last.order);
       this.#gap = false;
 
-      const heartbeatAt = this.#clock.now();
+      const heartbeatAt = this.#clock.monotonicNow();
       if (
         this.#stream.heartbeatAt === undefined ||
         heartbeatAt - this.#stream.heartbeatAt >= 25_000
       ) {
         this.#stream.sequence++;
         await this.#submit(
+          approval,
           {
-            ...this.#envelope(heartbeatAt),
+            ...this.#envelope(this.#clock.now()),
             kind: "heartbeat",
           },
           signal,
@@ -184,7 +216,7 @@ export class HerdrDelivery {
       this.interrupt();
       if (error instanceof Error && error.message === "HERDR_LOCAL_STATE_UNAVAILABLE") throw error;
       if (!this.#blocked && !signal.aborted && permitted()) {
-        this.#retryAt = this.#clock.now() + 8_000;
+        this.#retryAt = this.#clock.monotonicNow() + 8_000;
       }
     }
   }
@@ -201,6 +233,7 @@ export class HerdrDelivery {
   }
 
   async #submit(
+    approval: Approval,
     input: HerdrSubmissionInput,
     signal: AbortSignal,
     permitted: () => boolean,
@@ -210,9 +243,26 @@ export class HerdrDelivery {
     if (Buffer.byteLength(body) > HERDR_MAX_BODY_BYTES) throw new Error("HERDR_INTAKE_LIMIT");
     for (let attempt = 0; attempt < attempts; attempt++) {
       if (signal.aborted || !permitted()) break;
+      // A request can reach the server without an acknowledgment.
+      const restore =
+        attempt === 0
+          ? this.#state.recordDeliveryAttempt(
+              approval,
+              this.#binding,
+              Date.parse(input.sentAt),
+              input.kind === "baseline",
+            )
+          : undefined;
+      if (signal.aborted || !permitted()) {
+        restore?.();
+        break;
+      }
       const status = await postAcknowledgment(this.#url, this.#credential, body, signal).catch(
         () => 0,
       );
+      // A conflict on the first attempt means intake rejected the complete submission.
+      // A later conflict cannot establish the outcome of an earlier ambiguous attempt.
+      if (status === 409) restore?.();
       if (status === 401 || status === 403) {
         this.#blocked = true;
         this.#onBlocked?.();

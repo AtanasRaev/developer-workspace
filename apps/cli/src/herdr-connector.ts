@@ -9,7 +9,11 @@ import { endpointIdentity, exchangeHerdr } from "./herdr-ipc.ts";
 import { HerdrLocalState, type HerdrSelection } from "./herdr-local-state.ts";
 
 type Approval = NonNullable<ReturnType<HerdrLocalState["approval"]>>;
-type Clock = { now: () => number; wait: (ms: number, signal: AbortSignal) => Promise<void> };
+export type Clock = {
+  now: () => number;
+  monotonicNow: () => number;
+  wait: (ms: number, signal: AbortSignal) => Promise<void>;
+};
 type Health = "off" | "stale" | "current" | "confirmation-required" | "error";
 type Occupant = {
   status: AgentObservation["status"];
@@ -32,7 +36,12 @@ function isReadFailure(error: unknown): boolean {
   );
 }
 
-const clock: Clock = { now: Date.now, wait: (ms, signal) => sleep(ms, undefined, { signal }) };
+const clock: Clock = {
+  now: Date.now,
+  monotonicNow: () => performance.now(),
+  wait: (ms, signal) => sleep(ms, undefined, { signal }),
+};
+const clockChangeMs = 1_000;
 const activeDirectories = new Set<string>();
 const refreshMs = 30_000;
 const hookTimeoutMs = 5_000;
@@ -64,7 +73,11 @@ export class HerdrConnector {
     if (activeDirectories.has(directory)) throw new Error("HERDR_CONNECTOR_ACTIVE");
     this.#directory = directory;
     this.#clock = options.clock ?? clock;
-    this.#state = new HerdrLocalState(directory, this.#clock.now, options.limits);
+    this.#state = new HerdrLocalState(
+      directory,
+      () => Math.max(this.#clock.now(), this.#delivery?.minimumObservationTime ?? 0),
+      options.limits,
+    );
     this.#shareHooks = options.shareHooks === true;
     if (options.destination) {
       this.#delivery = new HerdrDelivery(
@@ -205,8 +218,25 @@ export class HerdrConnector {
     const approval = this.#delivery?.begin(confirmed) ?? confirmed;
     const permitted = () => !signal.aborted && this.#state.permits(approval);
     let delay = 250;
+    let wall = this.#clock.now();
+    let monotonic = this.#clock.monotonicNow();
+    let clockGap = false;
+    const clockChanged = () => {
+      const nextWall = this.#clock.now();
+      const nextMonotonic = this.#clock.monotonicNow();
+      clockGap ||= Math.abs(nextWall - wall - (nextMonotonic - monotonic)) > clockChangeMs;
+      wall = nextWall;
+      monotonic = nextMonotonic;
+      return clockGap;
+    };
+    const reconcileClockChange = () => {
+      this.#delivery?.interrupt(true);
+      this.#state.discardUnacknowledged(approval);
+      clockGap = false;
+    };
     this.#state.begin(approval, true);
     while (permitted()) {
+      if (clockChanged()) reconcileClockChange();
       const baseline = () => {
         delay = 250;
       };
@@ -224,7 +254,14 @@ export class HerdrConnector {
           permitted,
         };
         parsePong(await exchangeHerdr(connection, "ping"));
-        await this.#observe(connection, segment, approval, baseline);
+        await this.#observe(
+          connection,
+          segment,
+          approval,
+          baseline,
+          clockChanged,
+          reconcileClockChange,
+        );
       } catch (error) {
         if (!permitted()) break;
         providerRejected = error instanceof Error && error.message === "HERDR_PROVIDER_ERROR";
@@ -242,6 +279,7 @@ export class HerdrConnector {
         this.#delivery?.interrupt();
       }
       if (!permitted()) break;
+      if (clockChanged()) reconcileClockChange();
       this.#health = "stale";
       this.#state.queue(approval, [{ kind: "gap" }]);
       if (approval.scope !== "session" && !providerRejected) {
@@ -261,6 +299,8 @@ export class HerdrConnector {
     segment: AbortController,
     approval: Approval,
     baseline: () => void,
+    clockChanged: () => boolean,
+    reconcileClockChange: () => void,
   ) {
     const { signal, permitted, identity, endpoint } = connection;
     const sessionScope = approval.scope === "session";
@@ -281,6 +321,7 @@ export class HerdrConnector {
     const hookPermitted = () =>
       !signal.aborted &&
       permitted() &&
+      checkContinuity() &&
       this.#health === "current" &&
       endpointIdentity(endpoint) === identity;
     this.#offerHook = async ({ agentSessionId, status }) => {
@@ -295,7 +336,7 @@ export class HerdrConnector {
 
       return new Promise<HookResult>((resolve) => {
         const request = new AbortController();
-        const deadline = this.#clock.now() + hookTimeoutMs;
+        const deadline = this.#clock.monotonicNow() + hookTimeoutMs;
         const finish = (result: HookResult) => {
           if (request.signal.aborted) return;
           pendingHook = undefined;
@@ -311,7 +352,7 @@ export class HerdrConnector {
               const authorizationDeadline = Math.min(deadline, nextInventoryAt);
               const stillCurrent = () =>
                 !request.signal.aborted &&
-                this.#clock.now() < authorizationDeadline &&
+                this.#clock.monotonicNow() < authorizationDeadline &&
                 hookPermitted() &&
                 occupants.get(paneId)?.sessionId === agentSessionId;
               if (!stillCurrent()) return false;
@@ -321,17 +362,22 @@ export class HerdrConnector {
                 return false;
               }
               if (authorizationDeadline < deadline) {
-                void this.#wait(authorizationDeadline - this.#clock.now(), request.signal).then(
-                  cancel,
-                  cancel,
-                );
+                void this.#wait(
+                  authorizationDeadline - this.#clock.monotonicNow(),
+                  request.signal,
+                ).then(cancel, cancel);
               }
-              if ((await delivery.authorizeHint(request.signal, stillCurrent)) && stillCurrent()) {
+              if (
+                (await delivery.authorizeHint(approval, request.signal, stillCurrent)) &&
+                stillCurrent()
+              ) {
                 current.hints.add(status);
                 finish("accepted");
                 return true;
               }
-            } catch {
+            } catch (error) {
+              if (error instanceof Error && error.message === "HERDR_LOCAL_STATE_UNAVAILABLE")
+                throw error;
               // Endpoint checks can fail if the local endpoint is replaced.
             } finally {
               cancel();
@@ -350,6 +396,7 @@ export class HerdrConnector {
     };
 
     const event = ({ panes, identityBoundary }: HerdrEvent) => {
+      checkContinuity();
       const accepted = panes.filter(({ workspaceId }) => inScope(workspaceId));
       if (!accepted.length) return;
       if (identityBoundary) {
@@ -376,19 +423,30 @@ export class HerdrConnector {
       wake?.abort();
     };
 
+    const checkContinuity = () => {
+      if (clockChanged()) markStatusGap();
+      return !statusGap;
+    };
+
     await exchangeHerdr(connection, "lifecycle", { event, failed });
     while (!signal.aborted && permitted()) {
       if (endpointIdentity(endpoint) !== identity) throw new Error("HERDR_ENDPOINT_CHANGED");
 
+      checkContinuity();
       if (statusGap) {
         stopStatus();
         deliveryBoundary = true;
         occupants.clear();
-        this.#state.queue(approval, [{ kind: "gap" }]);
+        if (clockChanged()) {
+          reconcileClockChange();
+        } else {
+          this.#state.queue(approval, [{ kind: "gap" }]);
+        }
         statusGap = false;
         await this.#wait(retryMs, signal);
         retryMs = Math.min(retryMs * 2, 8_000);
         if (signal.aborted || !permitted()) return;
+        if (!checkContinuity()) continue;
       }
       const revision = lifecycleRevision;
       dirty = false;
@@ -405,7 +463,7 @@ export class HerdrConnector {
         continue;
       }
       if (signal.aborted || !permitted()) return;
-      if (revision !== lifecycleRevision || statusGap) continue;
+      if (!checkContinuity() || revision !== lifecycleRevision) continue;
 
       // Even an inventory used only to set up subscriptions can end occupant continuity.
       const current = new Map(agents.map((agent) => [agent.pane_id, agent]));
@@ -443,21 +501,26 @@ export class HerdrConnector {
         continue;
       }
       if (endpointIdentity(endpoint) !== identity) throw new Error("HERDR_ENDPOINT_CHANGED");
+      if (!checkContinuity()) continue;
+      if (deliveryBoundary) {
+        this.#delivery?.interrupt();
+        deliveryBoundary = false;
+      }
       const accepted = this.#commitInventory(agents, occupants, approval, permitted);
       if (!accepted) return;
+      if (!checkContinuity()) continue;
       this.#health = "current";
       baseline();
       retryMs = 250;
 
       if (this.#delivery) {
-        if (deliveryBoundary) {
-          this.#delivery.interrupt();
-          deliveryBoundary = false;
-        }
         upload = new AbortController();
         const uploadSignal = AbortSignal.any([signal, upload.signal]);
         const uploadPermitted = () =>
-          permitted() && !uploadSignal.aborted && endpointIdentity(endpoint) === identity;
+          permitted() &&
+          !uploadSignal.aborted &&
+          checkContinuity() &&
+          endpointIdentity(endpoint) === identity;
         await this.#delivery.deliver(
           approval,
           accepted.records,
@@ -469,13 +532,13 @@ export class HerdrConnector {
         if (!this.#delivery.canAuthorizeHint) pendingHook?.cancel();
       }
 
-      const nextInventoryAt = this.#clock.now() + refreshMs;
+      const nextInventoryAt = this.#clock.monotonicNow() + refreshMs;
       while (
         !dirty &&
-        !statusGap &&
+        checkContinuity() &&
         !signal.aborted &&
         permitted() &&
-        this.#clock.now() < nextInventoryAt
+        this.#clock.monotonicNow() < nextInventoryAt
       ) {
         if (pendingHook) {
           // Only a reconciled inventory can confirm a state and add an observation.
@@ -484,7 +547,7 @@ export class HerdrConnector {
         }
         wake = new AbortController();
         await this.#wait(
-          nextInventoryAt - this.#clock.now(),
+          nextInventoryAt - this.#clock.monotonicNow(),
           AbortSignal.any([signal, wake.signal]),
         );
         wake = undefined;
