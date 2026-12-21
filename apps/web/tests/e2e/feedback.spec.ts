@@ -492,6 +492,8 @@ test("a user sees saved feedback and two admin tabs preserve its latest status",
   await expect(dialog).toBeHidden();
   await expect(page).toHaveURL("/app/settings/feedback?fixture=discard#discard");
   await expect(page.getByRole("listitem").filter({ hasText: message })).toContainText("NEW");
+  // The refreshed list can appear before Next.js restores the page title.
+  await expect.soft(page).toHaveTitle("My feedback · Developer Workspace");
   expect(await scanAccessibility(page)).toEqual([]);
 
   const {

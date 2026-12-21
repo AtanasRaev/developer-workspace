@@ -355,6 +355,8 @@ The integration tests check manual entries, timers, summaries, earnings, Team ti
 
 Run the accessibility suite against the same production server and synthetic database as the other browser tests.
 
+Next.js can show the page content before it sets the page title. Before each Axe scan, `scanAccessibility` waits up to 5 seconds for the document to load and for the title to contain a character other than whitespace. If the wait times out, Axe still runs. The `document-title` rule reports a missing or empty title.
+
 ```sh
 node apps/web/scripts/with-font-fixture.ts pnpm test:e2e accessibility.spec.ts
 ```

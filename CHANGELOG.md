@@ -37,6 +37,7 @@ All notable changes to this project are in this file. The format is based on [Ke
 - The Herdr connector starts a fresh observation stream after a device clock change and reconciles the current inventory when the baseline time is valid. (#71)
 - Herdr monitoring reads, including MCP reads, do not repair account setup, refresh sessions or delete expired sessions. Read-only session checks use the read-only authentication instance even when the caller supplies another instance. (#73, #76)
 - Improved the reliability of the onboarding timer and Herdr identity lookup tests, the email verification accessibility test and the webhook ledger check in shallow clones. (#49, #56, #57, #60)
+- Accessibility tests now wait for the page title before each Axe scan.
 
 ### Security
 
