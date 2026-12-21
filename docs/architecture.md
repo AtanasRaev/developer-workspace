@@ -20,7 +20,7 @@ This document describes the structure of the application, the modules, the reque
 | ---------------------- | ----------------------------------------------------------------------------------------------- |
 | `apps/web/`            | The Next.js application: pages, REST API, modules, Prisma schema and migrations, tests          |
 | `packages/contracts/`  | `@devws/contracts`: Zod schemas, types, error codes, the OpenAPI document. No server-only code. |
-| `.github/workflows/`   | CI and the deployment of the development environment ([docs/deployment.md](deployment.md))      |
+| `.github/workflows/`   | CI, development and production deployments, and [production backups](deployment.md)             |
 | `apps/cli/`            | Local CLI, Herdr connector and read-only MCP process (v0.2, v0.7)                               |
 | `apps/github-webhook/` | Isolated GitHub webhook receiver (v0.3)                                                         |
 | `.agents/skills/`      | Local timer skill (v0.2)                                                                        |
@@ -70,7 +70,7 @@ Shared infrastructure is in `apps/web/src/lib/`: environment validation, databas
 | `herdr`                     | v0.7    | Device enrollment, intake, private monitoring, activity and attention alerts                                                                                                                                                    |
 | `data-export`, `onboarding` | v0.8    | Personal and workspace exports, and first-run checklist                                                                                                                                                                         |
 | `plans`, `feedback`         | v0.9    | Platform roles, plan grants and beta feedback                                                                                                                                                                                   |
-| `billing`                   | v1.0    | Stripe test-mode sessions and webhook handling (hosted activation pending)                                                                                                                                                      |
+| `billing`                   | v1.0    | Stripe test-mode sessions and webhook handling. Development Checkout verification remains open. Production billing is disabled.                                                                                                 |
 
 The initial plan proposed separate `agents`, `presence`, `notifications` and `analytics` modules. The current modules contain the implemented functions. Add separate modules only when necessary.
 

@@ -4,7 +4,7 @@ Developer Workspace is an open-source workspace for developers. It helps develop
 
 ## Status
 
-**v1.0.0 release preparation. The owner accepted the release scope.**
+**[v1.0.0](https://github.com/AtanasRaev/developer-workspace/releases/tag/v1.0.0) was released and deployed to production on 2026-12-22.** Production billing remains disabled.
 
 | Area                                                                                         | Status                            |
 | -------------------------------------------------------------------------------------------- | --------------------------------- |
@@ -24,7 +24,7 @@ Developer Workspace is an open-source workspace for developers. It helps develop
 | Monthly Personal workspace dashboard                                                         | Implemented and deployed (v0.1)   |
 | Manual repository and pull-request links                                                     | Implemented and released (v0.1.0) |
 
-All eight Personal workspace slices are in the v0.1.0 release. Full daily-use acceptance remains open. The [roadmap](docs/roadmap.md) records the later milestones and the remaining acceptance checks. See the [v1.0.0 release notes](docs/release-notes-v1.0.0.md) for the release scope and owner actions.
+All eight Personal workspace slices are in the v0.1.0 release. Full daily-use acceptance remains open. The [roadmap](docs/roadmap.md#v100-release-and-production-deployment-implemented) records the deployment results and open owner checks. See the [v1.0.0 release notes](docs/release-notes-v1.0.0.md) for the release scope and upgrade procedure.
 
 ### Contribution workflow (Implemented, v0.0.7)
 

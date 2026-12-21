@@ -4,6 +4,10 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Documentation
+
+- Recorded the [v1.0.0 production deployment](docs/roadmap.md#v100-release-and-production-deployment-implemented), smoke test results and open owner checks.
+
 ## [1.0.0] - 2026-12-22
 
 <!-- api-breaking-change-approved: sha256:c5470e28e57f6b330c0ee0c0f30759d85b53402eece56ce36975530ca2b72d14 Document the existing terminal control response, feedback message limit after trim, and task title validation. -->
