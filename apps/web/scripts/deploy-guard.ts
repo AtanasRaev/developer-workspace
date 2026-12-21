@@ -7,7 +7,8 @@
  *   (b) The commit to deploy is the current tip of `main` (checked again before the migration
  *       and before the deployment).
  *   (c) A successful CI run (`.github/workflows/ci.yml`, job `Verify`) exists for this exact
- *       commit, for a `push` event on `main`.
+ *       commit, for a `push` event on `main`. The guard reads the CI runs page by page and stops
+ *       at the first qualifying run.
  *
  * These checks protect against mistakes. They do not protect against a person with write access,
  * because that person can change this file or the workflow on a branch.
@@ -24,6 +25,10 @@
 export const MAIN_REF = "refs/heads/main";
 export const CI_WORKFLOW_PATH = ".github/workflows/ci.yml";
 export const CI_JOB_NAME = "Verify";
+/** Runs per page of the CI run list (the GitHub maximum). */
+export const RUN_PAGE_SIZE = 100;
+/** GitHub returns at most 1,000 runs for a filtered run list, so 10 pages of 100. */
+export const MAX_RUN_PAGES = 10;
 
 const SHA = /^[0-9a-f]{40}$/;
 
@@ -46,11 +51,35 @@ export class GuardError extends Error {
   override name = "GuardError";
 }
 
+/** An error with a fixed message (exit code 2). Only these messages are printed. */
+export class StopError extends Error {
+  override name = "StopError";
+}
+
+/** Fixed messages for HTTP statuses of the GitHub API. Other statuses use a fixed fallback. */
+const STATUS_MESSAGES: Readonly<Record<number, string>> = {
+  401: "GitHub API request failed (status 401).",
+  403: "GitHub API request failed (status 403).",
+  404: "GitHub API request failed (status 404).",
+  422: "GitHub API request failed (status 422).",
+  429: "GitHub API request failed (status 429).",
+  500: "GitHub API request failed (status 500).",
+  502: "GitHub API request failed (status 502).",
+  503: "GitHub API request failed (status 503).",
+  504: "GitHub API request failed (status 504).",
+};
+
+/** The fixed message for an unsuccessful HTTP status. */
+export function statusMessage(status: number): string {
+  return STATUS_MESSAGES[status] ?? "GitHub API request failed (other status).";
+}
+
 /** (a) The run must be on the branch main. A tag or another branch is refused. */
 export function checkRef(ref: string | undefined, refType: string | undefined): void {
   if (refType !== "branch" || ref !== MAIN_REF) {
+    // Fixed text only: the ref name comes from the dispatcher and is not printed.
     throw new GuardError(
-      `The deploy workflow runs only on the branch main. This run is on ${refType ?? "unknown"} ${ref ?? "unknown"}.`,
+      "The deploy workflow runs only on the branch main. This run is on another branch or a tag.",
     );
   }
 }
@@ -59,8 +88,10 @@ export function checkRef(ref: string | undefined, refType: string | undefined): 
 export function checkTip(sha: string, tip: string | undefined): void {
   if (!SHA.test(sha)) throw new GuardError("The commit SHA to deploy is not valid.");
   if (tip !== sha) {
+    // Only a validated SHA is printed.
+    const shown = tip !== undefined && SHA.test(tip) ? tip : "unknown";
     throw new GuardError(
-      `${sha} is not the tip of main (the tip is ${tip ?? "unknown"}). Run the workflow again on main.`,
+      `${sha} is not the tip of main (the tip is ${shown}). Run the workflow again on main.`,
     );
   }
 }
@@ -87,14 +118,16 @@ export function hasSuccessfulVerifyJob(jobs: readonly WorkflowJob[]): boolean {
 
 /**
  * (c) Returns the ID of a successful CI run for the commit. `jobsOf` reads the jobs of a run.
- * Each run must pass `isSuccessfulCiPush` (the API filter is not trusted alone).
+ * Each run must pass `isSuccessfulCiPush` (the API filter is not trusted alone). `runs` can be
+ * an async iterable: the guard stops reading at the first qualifying run.
  */
 export async function findSuccessfulCiRun(
   sha: string,
-  runs: readonly WorkflowRun[],
+  runs: Iterable<WorkflowRun> | AsyncIterable<WorkflowRun>,
   jobsOf: (runId: number) => Promise<readonly WorkflowJob[]>,
 ): Promise<number> {
-  for (const run of runs.filter((candidate) => isSuccessfulCiPush(candidate, sha))) {
+  for await (const run of runs) {
+    if (!isSuccessfulCiPush(run, sha)) continue;
     if (hasSuccessfulVerifyJob(await jobsOf(run.id))) return run.id;
   }
   throw new GuardError(
@@ -108,46 +141,208 @@ export type Fetch = (
 ) => Promise<{
   ok: boolean;
   status: number;
+  headers: { get(name: string): string | null };
   json(): Promise<unknown>;
 }>;
+
+/** RFC 7230 `tchar`: the characters of a token. */
+const TCHAR = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]$/;
+/** RFC 7230 `qdtext` and the escaped character of a `quoted-pair` (HTAB, SP, VCHAR, obs-text). */
+const QDTEXT = /^[\t !#-[\]-~\x80-\xff]$/;
+const QUOTED_PAIR = /^[\t \x21-\x7e\x80-\xff]$/;
+/** RFC 3986 URI-reference characters: unreserved, reserved and `%` + two hexadecimal digits. */
+const URI_REFERENCE = /^(?:[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=]|%[0-9A-Fa-f]{2})+$/;
+/** RFC 8288 section 3.3: a registered relation type (compared without regard to case). */
+const REG_REL_TYPE = /^[a-z][a-z0-9.-]*$/;
+/** RFC 3986 scheme, for an extension relation type (an absolute URI). */
+const URI_SCHEME = /^[a-z][a-z0-9+.-]*:/;
+
+/** True when the text is a URI reference that RFC 3986 characters allow and WHATWG URL parses. */
+function isUriReference(text: string, absolute: boolean): boolean {
+  if (!URI_REFERENCE.test(text)) return false;
+  if (absolute && !URI_SCHEME.test(text.toLowerCase())) return false;
+  try {
+    new URL(text, "https://base.invalid/");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** RFC 8288 section 3.3: each relation type is a registered name or an absolute URI. */
+function relationTypes(value: string): string[] | undefined {
+  const types = value.split(/[ \t]+/).filter((type) => type !== "");
+  if (types.length === 0) return undefined;
+  for (const type of types) {
+    if (!REG_REL_TYPE.test(type.toLowerCase()) && !isUriReference(type, true)) return undefined;
+  }
+  return types.map((type) => type.toLowerCase());
+}
+
+/**
+ * True when a `Link` response header has a link with the relation `next` for the requested
+ * resource (GitHub REST API pagination). The parser follows RFC 8288 (section 3 and Appendix B)
+ * strictly:
+ * - each link is `<URI-Reference>` followed by parameters; the target is not empty, uses only
+ *   RFC 3986 URI-reference characters, each `%` is followed by two hexadecimal digits, and
+ *   WHATWG URL parses it;
+ * - a parameter is `; token [= token / quoted-string]` (RFC 7230 tokens, an empty value is
+ *   malformed); quoted strings allow `qdtext` and backslash escapes;
+ * - whitespace is HTTP whitespace (space and horizontal tab) only, also between relation types;
+ * - each link needs a `rel` parameter; only the first one counts; its value holds one or more
+ *   relation types (registered names or absolute URIs, RFC 8288 section 3.3), compared without
+ *   regard to case;
+ * - a link with an `anchor` parameter describes another resource and is ignored.
+ * If any link of the field breaks one of these rules, also after a valid `next` link, the result
+ * is `false` (no further page: the guard fails closed). Only the
+ * presence is used: the guard builds each page URL itself from the configured API base.
+ */
+export function hasNextPage(link: string | null): boolean {
+  if (!link) return false;
+  let i = 0;
+  const skipSpace = () => {
+    while (link[i] === " " || link[i] === "\t") i += 1;
+  };
+  const readToken = () => {
+    const begin = i;
+    while (i < link.length && TCHAR.test(link[i]!)) i += 1;
+    return link.slice(begin, i);
+  };
+  const readQuoted = (): string | undefined => {
+    i += 1; // opening quote
+    let value = "";
+    while (i < link.length) {
+      const char = link[i]!;
+      if (char === '"') {
+        i += 1;
+        return value;
+      }
+      if (char === "\\") {
+        const escaped = link[i + 1];
+        if (escaped === undefined || !QUOTED_PAIR.test(escaped)) return undefined;
+        value += escaped;
+        i += 2;
+      } else if (QDTEXT.test(char)) {
+        value += char;
+        i += 1;
+      } else {
+        return undefined;
+      }
+    }
+    return undefined; // no closing quote
+  };
+  let next = false;
+  for (;;) {
+    skipSpace();
+    if (i >= link.length) return next;
+    if (link[i] !== "<") return false;
+    const close = link.indexOf(">", i + 1);
+    if (close === -1) return false;
+    if (!isUriReference(link.slice(i + 1, close), false)) return false;
+    i = close + 1;
+    // Parameters of this link. Only the first `rel` parameter counts (RFC 8288, section 3.3).
+    let relations: string[] | undefined;
+    let anchored = false;
+    for (;;) {
+      skipSpace();
+      if (link[i] !== ";") break;
+      i += 1;
+      skipSpace();
+      const name = readToken().toLowerCase();
+      if (!name) return false;
+      skipSpace();
+      let value = "";
+      if (link[i] === "=") {
+        i += 1;
+        skipSpace();
+        if (link[i] === '"') {
+          const quoted = readQuoted();
+          if (quoted === undefined) return false;
+          value = quoted;
+        } else {
+          value = readToken();
+          if (!value) return false;
+        }
+      }
+      if (name === "anchor") anchored = true;
+      if (name === "rel" && relations === undefined) {
+        relations = relationTypes(value);
+        if (relations === undefined) return false;
+      }
+    }
+    // Every link needs a valid `rel`. Count the link only after all its parameters are read.
+    if (relations === undefined) return false;
+    if (!anchored && relations.includes("next")) next = true;
+    skipSpace();
+    if (i >= link.length) return next;
+    if (link[i] !== ",") return false;
+    i += 1;
+  }
+}
 
 /** A small GitHub REST API client. It never prints the token or a response body. */
 export function githubApi(env: Readonly<Record<string, string | undefined>>, fetchFn: Fetch) {
   const token = env.GITHUB_TOKEN;
   const repository = env.GITHUB_REPOSITORY;
-  if (!token) throw new Error("GITHUB_TOKEN is not set.");
+  if (!token) throw new StopError("GITHUB_TOKEN is not set.");
   if (!repository || !/^[\w.-]+\/[\w.-]+$/.test(repository)) {
-    throw new Error("GITHUB_REPOSITORY is not valid.");
+    throw new StopError("GITHUB_REPOSITORY is not valid.");
   }
   const base = `${env.GITHUB_API_URL ?? "https://api.github.com"}/repos/${repository}`;
-  const get = async (path: string): Promise<unknown> => {
-    const response = await fetchFn(`${base}${path}`, {
-      headers: {
-        Accept: "application/vnd.github+json",
-        Authorization: `Bearer ${token}`,
-        "X-GitHub-Api-Version": "2022-11-28",
-      },
-    });
-    if (!response.ok) throw new Error(`GitHub API request failed (status ${response.status}).`);
-    return response.json();
+  const request = async (path: string): Promise<{ body: unknown; next: boolean }> => {
+    let response: Awaited<ReturnType<Fetch>>;
+    try {
+      response = await fetchFn(`${base}${path}`, {
+        headers: {
+          Accept: "application/vnd.github+json",
+          Authorization: `Bearer ${token}`,
+          "X-GitHub-Api-Version": "2022-11-28",
+        },
+      });
+    } catch {
+      throw new StopError("The GitHub API request could not be completed.");
+    }
+    if (!response.ok) throw new StopError(statusMessage(response.status));
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch {
+      throw new StopError("The GitHub API response is not valid JSON.");
+    }
+    if (typeof body !== "object" || body === null) {
+      throw new StopError("The GitHub API response is not a JSON object.");
+    }
+    return { body, next: hasNextPage(response.headers.get("link")) };
   };
+  const get = async (path: string): Promise<unknown> => (await request(path)).body;
   return {
     async tipOfMain(): Promise<string | undefined> {
       const branch = (await get("/branches/main")) as { commit?: { sha?: string } };
       return branch.commit?.sha;
     },
-    async ciRuns(sha: string): Promise<WorkflowRun[]> {
-      // GitHub can omit completed runs when the request filters by status.
-      const query = new URLSearchParams({
-        branch: "main",
-        event: "push",
-        head_sha: sha,
-        per_page: "20",
-      });
-      const result = (await get(`/actions/workflows/ci.yml/runs?${query}`)) as {
-        workflow_runs?: WorkflowRun[];
-      };
-      return result.workflow_runs ?? [];
+    /**
+     * The CI runs of pushes to main for the commit, newest first, one page at a time. The guard
+     * requests the next page only when the response has a `Link` header with `rel="next"`.
+     * After `MAX_RUN_PAGES` pages the guard stops (fails closed), because GitHub returns no runs
+     * past that point.
+     */
+    async *ciRuns(sha: string): AsyncGenerator<WorkflowRun> {
+      for (let page = 1; page <= MAX_RUN_PAGES; page += 1) {
+        // GitHub can omit completed runs when the request filters by status.
+        const query = new URLSearchParams({
+          branch: "main",
+          event: "push",
+          head_sha: sha,
+          per_page: String(RUN_PAGE_SIZE),
+          page: String(page),
+        });
+        const { body, next } = await request(`/actions/workflows/ci.yml/runs?${query}`);
+        yield* (body as { workflow_runs?: WorkflowRun[] }).workflow_runs ?? [];
+        if (!next) return;
+      }
+      throw new GuardError(
+        `No successful CI run (job ${CI_JOB_NAME}) for ${sha} in the first ${MAX_RUN_PAGES * RUN_PAGE_SIZE} CI runs of pushes to main. Push again to start a new CI run.`,
+      );
     },
     async jobs(runId: number): Promise<WorkflowJob[]> {
       const result = (await get(`/actions/runs/${runId}/jobs?filter=latest&per_page=100`)) as {
@@ -166,14 +361,15 @@ export async function main(
   log: (line: string) => void = console.log,
 ): Promise<number> {
   try {
-    if (mode !== "all" && mode !== "tip") throw new Error("Usage: deploy-guard.ts all | tip");
+    if (mode !== "all" && mode !== "tip") throw new StopError("Usage: deploy-guard.ts all | tip");
     const sha = env.DEPLOY_SHA ?? "";
     checkRef(env.GITHUB_REF, env.GITHUB_REF_TYPE);
     const api = githubApi(env, fetchFn);
     checkTip(sha, await api.tipOfMain());
     if (mode === "all") {
-      const runId = await findSuccessfulCiRun(sha, await api.ciRuns(sha), (id) => api.jobs(id));
-      log(`CI run ${runId} (job ${CI_JOB_NAME}) succeeded for ${sha} on a push to main.`);
+      await findSuccessfulCiRun(sha, api.ciRuns(sha), (id) => api.jobs(id));
+      // The run ID is not printed: the output contains commit SHAs and fixed messages only.
+      log(`A successful CI run (job ${CI_JOB_NAME}) exists for ${sha} on a push to main.`);
     }
     log(`${sha} is the tip of main.`);
     return 0;
@@ -182,11 +378,8 @@ export async function main(
       log(`::error::${error.message}`);
       return 1;
     }
-    // The messages of this file contain no values. Other errors: the class name only.
-    const message =
-      error instanceof Error && /^(Usage|GITHUB_|GitHub API)/.test(error.message)
-        ? error.message
-        : ((error as Error)?.name ?? "Error");
+    // Fixed messages only. Any other error gets a fixed fallback without its message or name.
+    const message = error instanceof StopError ? error.message : "Unexpected error.";
     log(`::error::The deploy guard stopped: ${message}`);
     return 2;
   }
