@@ -161,6 +161,20 @@ describe("hasNextPage", () => {
     expect(hasNextPage(`<${url}>; title="unclosed; rel=next`)).toBe(false);
     expect(hasNextPage(`${url}; rel=next`)).toBe(false);
     expect(hasNextPage(`<${url}; rel=next`)).toBe(false);
+    // Strict syntax (review428): HTTP whitespace only, non-empty tokens, clean URI references.
+    expect(hasNextPage(`<${url}>; rel="last\u00a0next"`)).toBe(false);
+    expect(hasNextPage(`<${url}>; rel="last\tnext"`)).toBe(true);
+    expect(hasNextPage(`<${url}>; title=; rel=next`)).toBe(false);
+    expect(hasNextPage(`<${url}>; =x; rel=next`)).toBe(false);
+    expect(hasNextPage(`<${url}, <other>; rel=next`)).toBe(false);
+    expect(hasNextPage(`<${url} x>; rel=next`)).toBe(false);
+    expect(hasNextPage(`<${url}>; title="a\u0001"; rel=next`)).toBe(false);
+    expect(hasNextPage(`<${url}>; title="trailing\\`)).toBe(false);
+    // A malformed field is rejected as a whole, also after a valid next link.
+    expect(hasNextPage(`<${url}>; rel=next, <${url}>; title=`)).toBe(false);
+    // Anchored links are ignored; other links in the field still count.
+    expect(hasNextPage(`<${url}>; anchor="#x"; rel=next`)).toBe(false);
+    expect(hasNextPage(`<${url}>; rel=next; anchor="#x", <${url}>; rel="next"`)).toBe(true);
     expect(hasNextPage(`<https://example.test/next>; rel="last"`)).toBe(false);
     expect(hasNextPage("")).toBe(false);
     expect(hasNextPage(null)).toBe(false);
@@ -416,8 +430,18 @@ describe("main", () => {
   });
 
   it("mode tip checks the ref and the tip only", async () => {
-    expect((await run("tip", ENV, { tip: SHA })).code).toBe(0);
-    expect((await run("tip", ENV, { tip: OTHER })).code).toBe(1);
+    const pass = await run("tip", ENV, { tip: SHA });
+    expect(pass).toMatchObject({ code: 0, lines: [`${SHA} is the tip of main.`] });
+    expect(pass.requests.map(({ url }) => new URL(url).pathname)).toEqual([
+      "/repos/owner/developer-workspace/branches/main",
+    ]);
+    const refused = await run("tip", ENV, { tip: OTHER });
+    expect(refused).toMatchObject({
+      code: 1,
+      lines: [
+        `::error::${SHA} is not the tip of main (the tip is ${OTHER}). Run the workflow again on main.`,
+      ],
+    });
   });
 
   it("stops with exit code 2 on an API error, a missing token or a wrong mode", async () => {
@@ -484,12 +508,29 @@ describe("main", () => {
       'title="examples, <item>; rel=next"; rel=last',
     ],
     ["an escaped quote inside a quoted title", 'title="example \\"one\\"; rel=next"; rel=last'],
+    // review428 F1 and F3: malformed fields and anchored links give no next page.
+    ["a relation list split by a non-HTTP space (U+00A0)", 'rel="last\u00a0next"'],
+    ["an empty token value", "title=; rel=next"],
+    ["an anchor for another resource", 'rel=next; anchor="https://example.test/unrelated"'],
   ])("does not follow a next relation hidden in %s", async (_, params) => {
     const { code, lines, requests } = await run("all", ENV, {
       tip: SHA,
       runs: [...fullPage, goodRun],
       jobs: { 11: [verifyOk] },
       linkHeader: (page, next) => (page === 1 ? `<${next}>; ${params}` : null),
+    });
+    expect(code).toBe(1);
+    expect(lines).toEqual(noRun);
+    expect(requests.filter((r) => r.url.includes("/runs?"))).toHaveLength(1);
+    expect(requests.filter((r) => r.url.includes("/jobs"))).toHaveLength(0);
+  });
+
+  it("does not follow a next relation after a URI reference that contains <", async () => {
+    const { code, lines, requests } = await run("all", ENV, {
+      tip: SHA,
+      runs: [...fullPage, goodRun],
+      jobs: { 11: [verifyOk] },
+      linkHeader: (page, next) => (page === 1 ? `<${next}, <other>; rel=next` : null),
     });
     expect(code).toBe(1);
     expect(lines).toEqual(noRun);

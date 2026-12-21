@@ -145,24 +145,36 @@ export type Fetch = (
   json(): Promise<unknown>;
 }>;
 
+/** RFC 7230 `tchar`: the characters of a token. */
+const TCHAR = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]$/;
+/** RFC 7230 `qdtext` and the escaped character of a `quoted-pair` (HTAB, SP, VCHAR, obs-text). */
+const QDTEXT = /^[\t !#-[\]-~\x80-\xff]$/;
+const QUOTED_PAIR = /^[\t \x21-\x7e\x80-\xff]$/;
+
 /**
- * True when a `Link` response header has a link with the relation `next` (GitHub REST API
- * pagination). The parser follows RFC 8288, Appendix B: it reads each link and its parameters in
- * order, recognizes delimiters only outside `<URI>` references and quoted strings, and handles
- * backslash escapes in quoted strings. A `rel` value is a token or a quoted string, it can hold
- * several relation types separated by spaces, and relation types compare without regard to case.
- * A malformed header gives `false` (no further page: the guard fails closed). Only the presence
- * is used: the guard builds each page URL itself from the configured API base.
+ * True when a `Link` response header has a link with the relation `next` for the requested
+ * resource (GitHub REST API pagination). The parser follows RFC 8288 (section 3 and Appendix B)
+ * strictly:
+ * - each link is `<URI-Reference>` followed by parameters; a URI reference must not contain
+ *   whitespace, `<`, `"` or non-ASCII characters;
+ * - a parameter is `; token [= token / quoted-string]` (RFC 7230 tokens, an empty value is
+ *   malformed); quoted strings allow `qdtext` and backslash escapes;
+ * - whitespace is HTTP whitespace (space and horizontal tab) only, also between relation types;
+ * - only the first `rel` parameter of a link counts, and relation types compare without regard
+ *   to case;
+ * - a link with an `anchor` parameter describes another resource and is ignored.
+ * Any malformed field gives `false` (no further page: the guard fails closed). Only the
+ * presence is used: the guard builds each page URL itself from the configured API base.
  */
 export function hasNextPage(link: string | null): boolean {
   if (!link) return false;
   let i = 0;
   const skipSpace = () => {
-    while (i < link.length && (link[i] === " " || link[i] === "\t")) i += 1;
+    while (link[i] === " " || link[i] === "\t") i += 1;
   };
   const readToken = () => {
     const begin = i;
-    while (i < link.length && !/[\s;,="<>]/.test(link[i]!)) i += 1;
+    while (i < link.length && TCHAR.test(link[i]!)) i += 1;
     return link.slice(begin, i);
   };
   const readQuoted = (): string | undefined => {
@@ -170,16 +182,20 @@ export function hasNextPage(link: string | null): boolean {
     let value = "";
     while (i < link.length) {
       const char = link[i]!;
-      if (char === "\\") {
-        if (i + 1 >= link.length) return undefined;
-        value += link[i + 1];
-        i += 2;
-      } else if (char === '"') {
+      if (char === '"') {
         i += 1;
         return value;
-      } else {
+      }
+      if (char === "\\") {
+        const escaped = link[i + 1];
+        if (escaped === undefined || !QUOTED_PAIR.test(escaped)) return undefined;
+        value += escaped;
+        i += 2;
+      } else if (QDTEXT.test(char)) {
         value += char;
         i += 1;
+      } else {
+        return undefined;
       }
     }
     return undefined; // no closing quote
@@ -191,9 +207,11 @@ export function hasNextPage(link: string | null): boolean {
     if (link[i] !== "<") return false;
     const close = link.indexOf(">", i + 1);
     if (close === -1) return false;
+    if (/[\x00-\x20"<\x7f-\uffff]/.test(link.slice(i + 1, close))) return false;
     i = close + 1;
     // Parameters of this link. Only the first `rel` parameter counts (RFC 8288, section 3.3).
-    let relSeen = false;
+    let relations: string[] | undefined;
+    let anchored = false;
     for (;;) {
       skipSpace();
       if (link[i] !== ";") break;
@@ -212,13 +230,16 @@ export function hasNextPage(link: string | null): boolean {
           value = quoted;
         } else {
           value = readToken();
+          if (!value) return false;
         }
       }
-      if (name === "rel" && !relSeen) {
-        relSeen = true;
-        if (value.toLowerCase().split(/\s+/).includes("next")) next = true;
+      if (name === "anchor") anchored = true;
+      if (name === "rel" && relations === undefined) {
+        relations = value.toLowerCase().split(/[ \t]+/);
       }
     }
+    // Count the link only after all its parameters are read.
+    if (!anchored && relations?.includes("next")) next = true;
     skipSpace();
     if (i >= link.length) return next;
     if (link[i] !== ",") return false;
