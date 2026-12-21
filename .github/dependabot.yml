@@ -4,6 +4,16 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      # Keep ESLint 9 until the Next.js configuration uses plugins that support ESLint 10.
+      - dependency-name: eslint
+        update-types: ["version-update:semver-major"]
+      # Keep TypeScript 6 until Next.js and typescript-eslint support TypeScript 7 and its API.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
+      # Keep Node 24 types until the runtime major in .nvmrc and engines changes.
+      - dependency-name: "@types/node"
+        versions: [">=25"]
     groups:
       npm:
         patterns: ["*"]
