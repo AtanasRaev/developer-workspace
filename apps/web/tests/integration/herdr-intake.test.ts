@@ -339,6 +339,62 @@ it("serializes concurrent exact retries and conflicts and never refreshes freshn
   expect(await db.herdrSubmission.count()).toBe(2);
 });
 
+it("reports the minimum baseline time without accepting a reading before coverage", async () => {
+  const { id, credential } = await device();
+  const other = await device();
+  const stream = baseline(-7_000);
+  expect((await intake(request(credential, stream))).status).toBe(204);
+  const heartbeat = { ...signal(stream, 1), sentAt: timestamp(-1_000) };
+  expect((await intake(request(credential, heartbeat))).status).toBe(204);
+  const before = await db.herdrDevice.findUniqueOrThrow({ where: { id } });
+  const old = baseline(-4_000);
+  old.observations[0]!.agentSessionId = stream.observations[0]!.agentSessionId;
+  const header = "herdr-minimum-baseline-at";
+  const optIn = { "herdr-baseline-bound": "1" };
+  const denied = await intake(request(credential, old, optIn));
+  expect(denied.status).toBe(409);
+  expect(denied.headers.get(header)).toBe(heartbeat.sentAt);
+  expect(await denied.json()).toMatchObject({ error: { code: "CONFLICT" } });
+  expect(await db.herdrDevice.findUniqueOrThrow({ where: { id } })).toEqual(before);
+  expect(await db.herdrSubmission.count({ where: { deviceId: id } })).toBe(2);
+  const unauthorized = await intake(
+    request(`herdr1.${id}.${other.credential.split(".")[2]}`, old, optIn),
+  );
+  expect(unauthorized.status).toBe(401);
+  expect(unauthorized.headers.get(header)).toBeNull();
+  expect((await intake(request(other.credential, old))).status).toBe(204);
+  // An exact retry is acknowledged even though the old baseline is below the bound.
+  expect((await intake(request(credential, stream, optIn))).status).toBe(204);
+  const renewed = {
+    ...old,
+    sentAt: heartbeat.sentAt,
+    gapBeforeBaseline: true,
+    observations: [{ ...old.observations[0]!, observedAt: heartbeat.sentAt }],
+  };
+  expect((await intake(request(credential, renewed, optIn))).status).toBe(204);
+  const sameTime = { ...baseline(), sentAt: renewed.sentAt, observations: [] };
+  const repeated = await intake(request(credential, sameTime, optIn));
+  expect(repeated.status).toBe(409);
+  expect(repeated.headers.get(header)).toBe(new Date(Date.parse(renewed.sentAt) + 1).toISOString());
+  expect((await intake(request(credential, signal(renewed, 1)))).status).toBe(204);
+  const blocked = {
+    ...signal(renewed, 2),
+    kind: "observations",
+    observations: [
+      {
+        ...renewed.observations[0]!,
+        status: "blocked",
+        observationId: randomUUID(),
+        observedAt: timestamp(),
+      },
+    ],
+  };
+  blocked.sentAt = blocked.observations[0]!.observedAt;
+  expect((await intake(request(credential, blocked))).status).toBe(204);
+  const state = await db.herdrAgentState.findFirstOrThrow({ where: { deviceId: id } });
+  expect(state.attentionReceiptId).not.toBeNull();
+});
+
 it("rejects a new receipt with a saved observation ID and keeps receipt retries idempotent", async () => {
   const { id, credential } = await device();
   const stream = baseline(-100);

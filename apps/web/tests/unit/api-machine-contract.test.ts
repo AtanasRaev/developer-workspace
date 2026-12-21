@@ -291,6 +291,7 @@ describe("Herdr device intake", () => {
     workspaceId,
     userId: ownerId,
     revokedAt: null,
+    streamId: null,
     credentialDigest: createHash("sha256").update(deviceSecret).digest(),
   };
 

@@ -1,6 +1,8 @@
 import { z } from "zod";
 
 export const HERDR_INTAKE_PATH = "/api/v1/herdr/intake";
+export const HERDR_BASELINE_BOUND_HEADER = "herdr-baseline-bound";
+export const HERDR_MINIMUM_BASELINE_HEADER = "herdr-minimum-baseline-at";
 export const HERDR_MAX_BODY_BYTES = 96 * 1024;
 export const HERDR_MAX_BATCH = 256;
 export const herdrAgentTypes = ["claude", "codex", "opencode", "pi", "unknown"] as const;

@@ -27,6 +27,7 @@ export type Gap = Pick<AgentObservation, "order" | "observedAt" | "observationId
 };
 export type HerdrRecord = AgentObservation | Gap;
 type Queue = { approvalId: string; nextOrder: number; records: HerdrRecord[] };
+type Delivery = { binding: string; confirmedMinimum: number; pendingMinimum: number };
 type NewRecord = Omit<AgentObservation, "observationId" | "order" | "observedAt"> | { kind: "gap" };
 
 const defaultLimits = { count: 1024, bytes: 256 * 1024, ageMs: 24 * 60 * 60 * 1000 };
@@ -312,58 +313,87 @@ export class HerdrLocalState {
     if (approval.interrupted) {
       this.#write("consent.json", JSON.stringify(boundApproval), () => this.permits(approval));
     }
-    this.#write("delivery.json", JSON.stringify({ binding, lastStart: 0 }), () =>
-      this.permits(boundApproval),
-    );
+    this.#writeDelivery(boundApproval, { binding, confirmedMinimum: 0, pendingMinimum: 0 });
     return boundApproval;
   }
 
   nextDeliveryStart(binding: string, now: number): number {
-    const previous = this.#delivery();
-    if (previous?.binding !== binding) throw new Error("HERDR_LOCAL_STATE_UNAVAILABLE");
-    const lastStart = Math.max(now, previous.lastStart + 1, previous.lastSentAt);
-    // Allow time to catch up if the local clock moved back.
-    if (lastStart > now + 1_000) throw new Error("HERDR_CLOCK_MOVED_BACK");
-    return lastStart;
+    const previous = this.#boundDelivery(binding);
+    // An ambiguous request can have committed. Prefer its bound if wall time is close.
+    // Otherwise let intake reject a candidate below its confirmed minimum.
+    const pending = previous.pendingMinimum <= now + 1_000 ? previous.pendingMinimum : 0;
+    const start = Math.max(now, previous.confirmedMinimum, pending);
+    if (start > now + 1_000) throw new Error("HERDR_CLOCK_MOVED_BACK");
+    return start;
   }
 
-  recordDeliveryAttempt(approval: Approval, binding: string, sentAt: number, baseline: boolean) {
-    const previous = this.#delivery();
-    if (previous?.binding !== binding) throw new Error("HERDR_LOCAL_STATE_UNAVAILABLE");
-    const current = {
-      binding,
-      lastStart: baseline ? sentAt : previous.lastStart,
-      lastSentAt: Math.max(previous.lastSentAt, sentAt),
-    };
-    if (current.lastStart === previous.lastStart && current.lastSentAt === previous.lastSentAt)
-      return;
-    this.#write("delivery.json", JSON.stringify(current), () => this.permits(approval));
-    // Restore the previous bound only when the caller knows the attempt did not commit.
+  recordDeliveryAttempt(approval: Approval, binding: string, minimum: number) {
+    const previous = this.#boundDelivery(binding);
+    const pendingMinimum = Math.max(previous.pendingMinimum, minimum);
+    if (pendingMinimum === previous.pendingMinimum) return;
+    this.#writeDelivery(approval, { ...previous, pendingMinimum });
+    // Restore only if this attempt could not have committed.
     return () => {
-      if (this.permits(approval)) {
-        this.#write("delivery.json", JSON.stringify(previous), () => this.permits(approval));
-      }
+      if (this.permits(approval)) this.#writeDelivery(approval, previous);
     };
   }
 
-  #delivery(): { binding: string; lastStart: number; lastSentAt: number } | undefined {
+  confirmDelivery(approval: Approval, binding: string, minimum: number) {
+    const previous = this.#boundDelivery(binding);
+    this.#writeDelivery(approval, {
+      binding,
+      confirmedMinimum: Math.max(previous.confirmedMinimum, minimum),
+      pendingMinimum: 0,
+    });
+  }
+
+  #writeDelivery(approval: Approval, value: Delivery) {
+    this.#write("delivery.json", JSON.stringify(value), () => this.permits(approval));
+  }
+
+  #boundDelivery(binding: string): Delivery {
+    const previous = this.#delivery();
+    if (previous?.binding !== binding) throw new Error("HERDR_LOCAL_STATE_UNAVAILABLE");
+    return previous;
+  }
+
+  #delivery(): Delivery | undefined {
     const value = this.#read("delivery.json", 256);
     if (value === undefined) return undefined;
     if (
-      !isObject(value) ||
-      Object.keys(value).length !== (value.lastSentAt === undefined ? 2 : 3) ||
-      typeof value.binding !== "string" ||
-      !/^[a-f0-9]{64}$/.test(value.binding) ||
-      (value.lastStart !== 0 && !isOrder(value.lastStart)) ||
-      (value.lastSentAt !== undefined && value.lastSentAt !== 0 && !isOrder(value.lastSentAt))
+      isObject(value) &&
+      typeof value.binding === "string" &&
+      /^[a-f0-9]{64}$/.test(value.binding)
     ) {
-      throw new Error("HERDR_LOCAL_STATE_UNAVAILABLE");
+      const valid = (bound: unknown): bound is number => bound === 0 || isOrder(bound);
+      if (
+        Object.keys(value).length === 3 &&
+        valid(value.confirmedMinimum) &&
+        valid(value.pendingMinimum)
+      ) {
+        return {
+          binding: value.binding,
+          confirmedMinimum: value.confirmedMinimum,
+          pendingMinimum: value.pendingMinimum,
+        };
+      }
+      if (
+        Object.keys(value).length === (value.lastSentAt === undefined ? 2 : 3) &&
+        valid(value.lastStart) &&
+        (value.lastSentAt === undefined || valid(value.lastSentAt))
+      ) {
+        // Both legacy formats can include an unacknowledged or incomplete bound.
+        return {
+          binding: value.binding,
+          confirmedMinimum: 0,
+          pendingMinimum: Math.max(
+            value.lastStart ? value.lastStart + 1 : 0,
+            value.lastSentAt ?? 0,
+          ),
+        };
+      }
     }
-    return {
-      binding: value.binding,
-      lastStart: value.lastStart,
-      lastSentAt: value.lastSentAt ?? value.lastStart,
-    };
+    throw new Error("HERDR_LOCAL_STATE_UNAVAILABLE");
   }
 
   #queue(

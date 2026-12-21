@@ -31,6 +31,7 @@ import { syntheticHttps } from "./fixtures/herdr-https.ts";
 import fixture from "./fixtures/herdr-0.9.5.json" with { type: "json" };
 import { runHerdrCommand } from "./herdr-command.ts";
 import { HerdrConnector } from "./herdr-connector.ts";
+import { HerdrDelivery } from "./herdr-delivery.ts";
 import { lockHerdrEndpoint } from "./herdr-endpoint-lock.ts";
 import { parseLocalObservation, readHerdrHooks } from "./herdr-hooks.ts";
 import { HerdrLocalState, type HerdrRecord } from "./herdr-local-state.ts";
@@ -913,7 +914,12 @@ test(
   },
 );
 
-function mockIntake(t: TestContext, status: () => number | Promise<number>) {
+type MockIntakeResponse = number | { minimum: string } | null;
+
+function mockIntake(
+  t: TestContext,
+  status: () => MockIntakeResponse | Promise<MockIntakeResponse>,
+) {
   const submissions: HerdrSubmissionInput[] = [];
   type Response = PassThrough & { statusCode: number; headers: Record<string, string> };
   t.mock.method(
@@ -928,14 +934,21 @@ function mockIntake(t: TestContext, status: () => number | Promise<number>) {
         },
         final(done) {
           submissions.push(HerdrSubmissionInput.parse(JSON.parse(body)));
-          const complete = (statusCode: number) => {
-            const response = Object.assign(new PassThrough(), { statusCode, headers: {} });
+          const complete = (result: MockIntakeResponse) => {
+            if (result === null) {
+              done(new Error("synthetic connection failure"));
+              return;
+            }
+            const statusCode = typeof result === "number" ? result : 409;
+            const headers: Record<string, string> =
+              typeof result === "number" ? {} : { "herdr-minimum-baseline-at": result.minimum };
+            const response = Object.assign(new PassThrough(), { statusCode, headers });
             receive(response);
             response.end(statusCode === 204 ? undefined : "SENSITIVE_server_text");
             done();
           };
           const result = status();
-          if (typeof result === "number") complete(result);
+          if (!(result instanceof Promise)) complete(result);
           // A delayed test response can arrive even after the caller cancels the request.
           else void result.then(complete);
         },
@@ -1217,6 +1230,216 @@ test(
     assert.deepEqual(connector.pending(), []);
   },
 );
+
+test(
+  "an ambiguous future baseline followed by HTTP 409 does not stall recovery",
+  { skip, timeout: 30_000 },
+  async (t) => {
+    const responses = [204, 204, 503, 409];
+    const { submissions, fake, clock, streams } = await setupHooks(
+      t,
+      () => responses.shift() ?? 204,
+    );
+    await until(() => clock.waits().includes(30_000));
+    clock.advance(5_000);
+    clock.jump(3_600_000);
+    update(streams.status);
+    await until(() => clock.waits().includes(250));
+    clock.advance(250);
+    const status = await subscribeStatus(fake, 5, [approved]);
+    reply(status, ack, true);
+    inventory(await call(fake, 7, "agent.list"), [approved]);
+    await until(() => submissions.length === 3 && clock.waits().includes(250));
+    clock.advance(250);
+    await until(() => submissions.length === 4 && clock.waits().includes(30_000));
+    clock.jump(-3_600_000);
+    update(status);
+    await clockBaseline(fake, clock, 8, [approved], 8_000);
+    const next = submissions[4];
+    assert.equal(next?.kind, "baseline");
+    assert.ok(Date.parse(next.sentAt) < Date.parse(submissions[2]!.sentAt));
+    assert.equal(next.gapBeforeBaseline, true);
+    assert.equal(submissions[5]?.kind, "heartbeat");
+  },
+);
+
+for (const scenario of [
+  "lost response",
+  "lost response after restart",
+  "offline after restart",
+] as const) {
+  const offline = scenario === "offline after restart";
+  const restart = scenario !== "lost response";
+  test(
+    `recovers an unacknowledged baseline (${scenario})`,
+    { skip, timeout: 30_000 },
+    async (t) => {
+      const { selection, clock, stateDir } = await setup(t);
+      let response: MockIntakeResponse = 204;
+      const submissions = mockIntake(t, () => response);
+      const deviceId = randomUUID();
+      const destination = {
+        server: "https://example.com",
+        deviceId,
+        credential: `herdr1.${deviceId}.${"A".repeat(43)}`,
+      };
+      const storage = new HerdrLocalState(stateDir, clock.now);
+      const approval = storage.approve(selection);
+      let delivery = new HerdrDelivery(destination, storage, clock);
+      delivery.begin(approval);
+      const signal = new AbortController().signal;
+      const agent = {
+        provider: "herdr" as const,
+        agentSessionId: randomUUID(),
+        agentType: "codex" as const,
+        status: "working" as const,
+      };
+      const send = () => delivery.deliver(approval, [], [agent], signal, () => true);
+      await send();
+      clock.advance(4_000);
+      if (offline) clock.jump(3_600_000);
+      delivery.interrupt(true);
+      response = offline ? 503 : null;
+      const lost = send();
+      for (const delay of [250, 500]) {
+        await until(() => clock.waits().includes(delay));
+        clock.advance(delay);
+      }
+      await lost;
+      const attempted = Date.parse(submissions[2]!.sentAt);
+      // The connector has no acknowledgment, even if intake saved the baseline.
+      if (restart) {
+        delivery = new HerdrDelivery(destination, new HerdrLocalState(stateDir, clock.now), clock);
+        delivery.begin(approval);
+        delivery.interrupt(true);
+      }
+      clock.advance(8_000);
+      if (offline) {
+        clock.jump(-3_600_000);
+        response = 204;
+        await send();
+        const next = submissions[5];
+        assert.equal(next?.kind, "baseline");
+        assert.ok(Date.parse(next.sentAt) < attempted);
+        assert.equal(submissions[6]?.kind, "heartbeat");
+      } else {
+        clock.jump(-10_000);
+        response = { minimum: new Date(attempted + 1).toISOString() };
+        await send();
+        assert.equal(submissions[5]?.kind, "baseline");
+        clock.advance(8_000);
+        clock.jump(attempted - 500 - clock.now());
+        response = 204;
+        await send();
+        const next = submissions[6];
+        assert.equal(next?.kind, "baseline");
+        assert.equal(Date.parse(next.sentAt), attempted + 1);
+        assert.equal(submissions[7]?.kind, "heartbeat");
+      }
+    },
+  );
+}
+
+test(
+  "a legacy delivery file recovers the accepted heartbeat bound after rollback",
+  { skip, timeout: 30_000 },
+  async (t) => {
+    const { selection, clock, stateDir } = await setup(t);
+    const initial = clock.now();
+    const deviceId = randomUUID();
+    const destination = {
+      server: "https://example.com",
+      deviceId,
+      credential: `herdr1.${deviceId}.${"A".repeat(43)}`,
+    };
+    const storage = new HerdrLocalState(stateDir, clock.now);
+    const approval = storage.approve(selection);
+    const delivery = new HerdrDelivery(destination, storage, clock);
+    delivery.begin(approval);
+    const path = join(stateDir, "delivery.json");
+    const { binding } = JSON.parse(await readFile(path, "utf8"));
+    await writeFile(path, JSON.stringify({ binding, lastStart: initial }));
+    clock.advance(7_000);
+    clock.jump(-4_000);
+    let response: MockIntakeResponse = { minimum: new Date(initial + 6_000).toISOString() };
+    const submissions = mockIntake(t, () => response);
+    const agent = {
+      provider: "herdr" as const,
+      agentSessionId: randomUUID(),
+      agentType: "codex" as const,
+      status: "working" as const,
+    };
+    const send = () =>
+      delivery.deliver(approval, [], [agent], new AbortController().signal, () => true);
+    await send();
+    assert.equal(Date.parse(submissions[0]!.sentAt), initial + 3_000);
+    clock.advance(8_000);
+    clock.jump(-5_500);
+    response = 204;
+    await send();
+    const next = submissions[1];
+    assert.equal(next?.kind, "baseline");
+    assert.equal(Date.parse(next.sentAt), initial + 6_000);
+    assert.equal(next.observations[0]!.observedAt, next.sentAt);
+    assert.equal(submissions[2]?.kind, "heartbeat");
+  },
+);
+
+for (const hook of [false, true]) {
+  test(
+    `a small rollback keeps readings and envelopes at or after the heartbeat (hook: ${hook})`,
+    { skip, timeout: 30_000 },
+    async (t) => {
+      const { submissions, fake, clock, streams, connector, hint } = await setupHooks(t, () => 204);
+      await until(() => clock.waits().includes(30_000));
+      clock.advance(30_000);
+      inventory(await call(fake, 5, "agent.list"), [approved]);
+      await until(() => clock.waits().includes(30_000));
+      const heartbeat = submissions[2]!;
+      assert.equal(heartbeat.kind, "heartbeat");
+      clock.jump(-500);
+      if (hook) {
+        const result = connector.observeHook(hint());
+        inventory(await call(fake, 6, "agent.list"), [{ ...approved, agent_status: "blocked" }]);
+        await result;
+      } else {
+        update(streams.status);
+        inventory(await call(fake, 6, "agent.list"), [{ ...approved, agent_status: "blocked" }]);
+      }
+      await until(() => clock.waits().includes(30_000));
+      const later = submissions.slice(3);
+      assert.ok(later.length >= (hook ? 2 : 1));
+      for (const input of later) {
+        assert.ok(input.sentAt >= heartbeat.sentAt);
+        if (input.kind === "observations")
+          assert.ok(input.observations[0]!.observedAt >= heartbeat.sentAt);
+      }
+    },
+  );
+}
+
+for (const paused of [false, true]) {
+  test(
+    `a 20-second suspend follows the measured clock difference (monotonic paused: ${paused})`,
+    { skip, timeout: 30_000 },
+    async (t) => {
+      const { submissions, fake, clock, streams } = await setupHooks(t, () => 204);
+      await until(() => clock.waits().includes(30_000));
+      if (paused) clock.jump(20_000);
+      else clock.advance(20_000);
+      update(streams.status);
+      if (paused) {
+        await clockBaseline(fake, clock, 5, [{ ...approved, agent_status: "blocked" }]);
+        assertClockBaseline(submissions, 2, "blocked");
+      } else {
+        inventory(await call(fake, 5, "agent.list"), [{ ...approved, agent_status: "blocked" }]);
+        await until(() => clock.waits().includes(30_000));
+        assert.equal(submissions[2]?.kind, "observations");
+        assert.equal(submissions[2]?.streamId, submissions[0]?.streamId);
+      }
+    },
+  );
+}
 
 test(
   "a large rollback waits for the previous send-time bound and then reconciles",

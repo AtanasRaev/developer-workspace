@@ -2260,10 +2260,33 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           operationId: "receiveHerdrSubmission",
           summary: "Accept a submission from an enrolled Herdr device.",
           security: herdrSecurity,
+          parameters: [
+            {
+              name: "Herdr-Baseline-Bound",
+              in: "header",
+              required: false,
+              description:
+                "Set to 1 to request minimum baseline time checks and conflict recovery. Earlier clients can omit this header.",
+              schema: { type: "string", const: "1" },
+            },
+          ],
           requestBody: writeBody("HerdrSubmissionInput", HERDR_MAX_BODY_BYTES),
           responses: {
             "204": noContent("Submission acknowledged."),
             ...MACHINE_ERRORS,
+            "409": {
+              ...errorResponse(
+                "The submission conflicts with saved data or the allowed time interval.",
+              ),
+              headers: {
+                ...RESPONSE_HEADERS,
+                "Herdr-Minimum-Baseline-At": {
+                  description:
+                    "For a new baseline with Herdr-Baseline-Bound: 1 before the accepted device time or stream bound, the minimum acceptable baseline time for this device. Other conflicts can omit this header.",
+                  schema: { type: "string", format: "date-time" },
+                },
+              },
+            },
             "429": errorResponse("The intake limit was reached."),
           },
         },

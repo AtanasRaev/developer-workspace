@@ -39,6 +39,7 @@ export class HerdrDelivery {
     sequence: number;
     startedAt: number;
     lastObservationAt: number;
+    lastSentAt: number;
     heartbeatAt?: number;
   };
   #retryAt = 0;
@@ -78,7 +79,7 @@ export class HerdrDelivery {
 
   get minimumObservationTime() {
     // Advance ordered state even while wall time catches up with the baseline.
-    return this.#stream ? this.#stream.lastObservationAt + 1 : 0;
+    return this.#stream ? Math.max(this.#stream.lastObservationAt + 1, this.#stream.lastSentAt) : 0;
   }
 
   get canAuthorizeHint() {
@@ -146,6 +147,7 @@ export class HerdrDelivery {
           sequence: 0,
           startedAt: start,
           lastObservationAt: start,
+          lastSentAt: start,
         };
         await this.#submit(
           approval,
@@ -228,7 +230,7 @@ export class HerdrDelivery {
       submissionId: randomUUID(),
       streamId: stream.id,
       sequence: stream.sequence,
-      sentAt: new Date(Math.max(now, stream.startedAt)).toISOString(),
+      sentAt: new Date(Math.max(now, stream.startedAt, stream.lastSentAt)).toISOString(),
     };
   }
 
@@ -241,35 +243,49 @@ export class HerdrDelivery {
   ) {
     const body = JSON.stringify(HerdrSubmissionInput.parse(input));
     if (Buffer.byteLength(body) > HERDR_MAX_BODY_BYTES) throw new Error("HERDR_INTAKE_LIMIT");
+    const sentAt = Date.parse(input.sentAt);
+    const minimum = sentAt + (input.kind === "baseline" ? 1 : 0);
     for (let attempt = 0; attempt < attempts; attempt++) {
       if (signal.aborted || !permitted()) break;
       // A request can reach the server without an acknowledgment.
       const restore =
         attempt === 0
-          ? this.#state.recordDeliveryAttempt(
-              approval,
-              this.#binding,
-              Date.parse(input.sentAt),
-              input.kind === "baseline",
-            )
+          ? this.#state.recordDeliveryAttempt(approval, this.#binding, minimum)
           : undefined;
       if (signal.aborted || !permitted()) {
         restore?.();
         break;
       }
-      const status = await postAcknowledgment(this.#url, this.#credential, body, signal).catch(
-        () => 0,
-      );
-      // A conflict on the first attempt means intake rejected the complete submission.
-      // A later conflict cannot establish the outcome of an earlier ambiguous attempt.
-      if (status === 409) restore?.();
+      const { status, minimumBaselineAt } = await postAcknowledgment(
+        this.#url,
+        this.#credential,
+        body,
+        signal,
+      ).catch((): { status: number; minimumBaselineAt?: number } => ({ status: 0 }));
       if (status === 401 || status === 403) {
         this.#blocked = true;
         this.#onBlocked?.();
         break;
       }
       if (signal.aborted || !permitted()) break;
-      if (status === 204) return;
+      if (status === 204) {
+        this.#state.confirmDelivery(approval, this.#binding, minimum);
+        this.#stream!.lastSentAt = sentAt;
+        return;
+      }
+      if (status === 409) {
+        if (
+          input.kind === "baseline" &&
+          minimumBaselineAt !== undefined &&
+          minimumBaselineAt > sentAt
+        ) {
+          // Intake checked the actual bound under the device lock.
+          this.#state.confirmDelivery(approval, this.#binding, minimumBaselineAt);
+        } else {
+          // A conflict on the first attempt means this submission did not commit.
+          restore?.();
+        }
+      }
       if (status >= 400 && status < 500 && status !== 429) break;
       if (attempt + 1 < attempts) await this.#clock.wait(250 * 2 ** attempt, signal);
     }
