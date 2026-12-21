@@ -24,7 +24,7 @@ All notable changes to this project are in this file. The format is based on [Ke
 - Herdr link lookups use an indexed record of accepted agent identities, including observations in history. (#56)
 - The API documentation includes report and Herdr operations. CI checks API route and schema coverage and compatibility with the base commit. The [API stability policy](docs/api.md#v1-stability-and-deprecation-policy-implemented) and [maintenance procedure](docs/maintenance.md) describe compatible changes, deprecation, releases and restore checks. (#58, #59)
 - The deployment guides describe hosted Vercel and Neon, Docker Compose and local development. The rollback procedure explains the effect of workflow cancellation on database changes and Vercel operations. (#57, #67)
-- Updated Better Auth, Next.js, Stripe, Playwright and development dependencies. Retained the supported ESLint 9 and TypeScript 6 versions and Node.js 24 types until compatible updates are available. (#74, #77)
+- Updated Better Auth, Next.js, Stripe, Playwright and development dependencies. The project keeps ESLint 9 because the current Next.js lint plugins for imports, React and JSX accessibility do not support ESLint 10. It keeps TypeScript 6 because Next.js and typescript-eslint do not support TypeScript 7 with the current compiler API. The Node.js 24 types match the runtime. (#74, #77)
 
 ### Fixed
 
