@@ -17,10 +17,10 @@
     "pg": "8.23.1"
   },
   "devDependencies": {
-    "@types/node": "24.19.2",
+    "@types/node": "24.19.5",
     "@types/pg": "8.23.1",
     "eslint": "9.39.5",
-    "eslint-config-next": "16.4.6",
+    "eslint-config-next": "16.5.2",
     "typescript": "6.0.3"
   }
 }

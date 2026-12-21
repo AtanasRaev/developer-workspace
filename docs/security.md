@@ -8,7 +8,7 @@ The main plan put this document in v0.0.7. It starts in v0.0.3 because v0.0.3 im
 
 | Item            | Value                                                                                        |
 | --------------- | -------------------------------------------------------------------------------------------- |
-| Library         | Better Auth 1.7.25                                                                           |
+| Library         | Better Auth 1.7.30                                                                           |
 | Sign-in methods | Email and password only (`emailAndPassword`). No social providers. No magic links.           |
 | Password hash   | scrypt (Better Auth default). `Account.password` holds the hash.                             |
 | Password length | 15 to 128 characters (`minPasswordLength: 15`, `maxPasswordLength: 128`)                     |
@@ -68,8 +68,8 @@ Next.js answers some requests before the route handler runs:
 - The proxy removes a trailing slash with a `308` response and applies the security headers. Next.js handles repeated slashes before the proxy. The auth handler checks the new request as usual. If the path is enabled, Better Auth counts it.
 - The `OPTIONS` response from Next.js and the `405` response for `HEAD /get-session` do not write a `RateLimit` row.
 - A request that gets `404` or `405` from this check does not go to Better Auth. Thus it does not go through the rate limiter, and it does not write a `RateLimit` row. The server does not log these requests.
-- The other endpoints of Better Auth 1.7.25 are in `DISABLED_AUTH_PATHS`. The static paths are also in the Better Auth option `disabledPaths`. This is a second check.
-- `/get-session` accepts `GET` and `POST` in Better Auth. But Better Auth 1.7.25 rejects `POST` with `405 METHOD_NOT_ALLOWED_DEFER_SESSION_REQUIRED` when `session.deferSessionRefresh` is off. Thus only `GET` is enabled. `GET /get-session` does not change user data. But it can write to the `Session` table: it extends the expiry of a session (see "Sessions") and it deletes an expired session.
+- The other endpoints of Better Auth 1.7.30 are in `DISABLED_AUTH_PATHS`. The static paths are also in the Better Auth option `disabledPaths`. This is a second check.
+- `/get-session` accepts `GET` and `POST` in Better Auth. But Better Auth 1.7.30 rejects `POST` with `405 METHOD_NOT_ALLOWED_DEFER_SESSION_REQUIRED` when `session.deferSessionRefresh` is off. Thus only `GET` is enabled. `GET /get-session` does not change user data. But it can write to the `Session` table: it extends the expiry of a session (see "Sessions") and it deletes an expired session.
 - `apps/web/tests/unit/auth-endpoints.test.ts` compares the Better Auth router with the two lists. The test fails when a Better Auth upgrade adds an endpoint that is in neither list. It also makes sure that each enabled method is a method of the Better Auth endpoint.
 - `apps/web/tests/integration/auth-endpoints.test.ts` makes sure that disabled endpoints and 40 different unknown paths return `404`, that wrong methods return `405`, and that these requests write no `RateLimit` row.
 
@@ -116,7 +116,7 @@ Better Auth checks `POST` requests. It does not check `GET`, `HEAD` or `OPTIONS`
 | Without a cookie and without `Origin`, `Referer` and `Sec-Fetch-*` headers                                                            | Permitted (non-browser client)            |
 | `callbackURL` that is not on the trusted origin                                                                                       | `403 INVALID_CALLBACK_URL`                |
 
-The integration tests cover all rows except the two `Sec-Fetch-*` rows (`apps/web/tests/integration/auth-origin.test.ts`). The independent v0.0.4 verification saw the `Sec-Fetch-Mode: cors` row against `next start`: the Node.js `fetch` function sends this header. The rule is in `validateFormCsrf` of Better Auth 1.7.25 (`api/middlewares/origin-check.mjs`).
+The integration tests cover all rows except the two `Sec-Fetch-*` rows (`apps/web/tests/integration/auth-origin.test.ts`). The independent v0.0.4 verification saw the `Sec-Fetch-Mode: cors` row against `next start`: the Node.js `fetch` function sends this header. The rule is in `validateFormCsrf` of Better Auth 1.7.30 (`api/middlewares/origin-check.mjs`).
 
 For `Origin: null` with `Sec-Fetch-Site: same-origin`, Better Auth can read the origin from the request URL. It checks that origin against the same trusted origin list.
 

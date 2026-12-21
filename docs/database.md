@@ -232,7 +232,7 @@ Enums: `WorkspaceType` (`PERSONAL`, `TEAM`), `WorkspaceRole` (`OWNER`, `ADMIN`, 
 
 ### Authentication tables (Implemented, v0.0.3)
 
-- Better Auth reads and writes `User`, `Session`, `Account`, `Verification` and `RateLimit` through the Prisma adapter. Do not change these tables without a check against Better Auth 1.7.25.
+- Better Auth reads and writes `User`, `Session`, `Account`, `Verification` and `RateLimit` through the Prisma adapter. Do not change these tables without a check against Better Auth 1.7.30.
 - Better Auth stores `User.email` in lower case.
 - Prisma makes the ids of the authentication tables with `@default(uuid(7))`. Better Auth does not make the ids (`generateId: "uuid"`).
 - `RateLimit.lastRequest` is a `BIGINT` with the time in epoch milliseconds. Better Auth uses this format. This column is an exception to the `timestamptz(3)` convention.
