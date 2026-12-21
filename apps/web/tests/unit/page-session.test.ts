@@ -32,6 +32,13 @@ describe("requirePageSession", () => {
     await expect(requirePageSession()).resolves.toBe(principal);
     expect(requireAuth.mock.calls[0]![1]).toMatchObject({ refresh: false });
   });
+
+  it("passes the read-only option to session authentication", async () => {
+    const principal = { userId: "u", authMethod: "session", sessionId: "s" };
+    requireAuth.mockResolvedValue(principal);
+    await expect(requirePageSession({ readOnly: true })).resolves.toBe(principal);
+    expect(requireAuth.mock.calls[0]![1]).toMatchObject({ refresh: false, readOnly: true });
+  });
 });
 
 describe("the (app) segment", () => {
@@ -40,7 +47,15 @@ describe("the (app) segment", () => {
 
   it("checks the session in the layout with requirePageSession", () => {
     // The proxy only checks that a cookie exists. The layout is the real session check.
-    expect(source("layout.tsx")).toMatch(/await requirePageSession\(\)/);
+    expect(source("layout.tsx")).toMatch(/await requirePageSession\(\{ readOnly: true \}\)/);
+  });
+
+  it.each([
+    "app/workspaces/[workspaceId]/layout.tsx",
+    "app/workspaces/[workspaceId]/herdr-monitoring/page.tsx",
+    "app/workspaces/[workspaceId]/herdr-devices/page.tsx",
+  ])("checks the session without repair in %s", (path) => {
+    expect(source(path)).toMatch(/await requirePageSession\(\{ readOnly: true \}\)/);
   });
 
   it("checks the session in the overview page with requirePageSession", () => {

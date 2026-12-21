@@ -333,7 +333,7 @@ interface AuthRequestState {
 }
 
 /** Creates a Better Auth instance. Call `getAuth()` in application code. */
-export function createAuth(env: AuthEnv, db: PrismaClient) {
+export function createAuth(env: AuthEnv, db: PrismaClient, readOnlySession?: true) {
   const privateAccess = env.AUTH_TRUSTED_PROXY === "none" && env.TRUSTED_PROXY_HOPS === 0;
   const allowlist = parseSignupAllowlist(env.SIGNUP_ALLOWED_EMAILS);
   const bootstrap = (userId: string) =>
@@ -448,6 +448,8 @@ export function createAuth(env: AuthEnv, db: PrismaClient) {
     session: {
       expiresIn: 60 * 60 * 24 * 7,
       updateAge: 60 * 60 * 24,
+      // GET session checks in read-only mode must also skip expired-session deletion.
+      ...(readOnlySession ? { deferSessionRefresh: true } : {}),
     },
     rateLimit: {
       enabled: true,
@@ -603,8 +605,8 @@ export function createAuth(env: AuthEnv, db: PrismaClient) {
 
 export type Auth = ReturnType<typeof createAuth>;
 
-// One instance per server instance. The global reference also survives hot reload in development.
-const globalForAuth = globalThis as typeof globalThis & { auth?: Auth };
+// The global references also survive hot reload in development.
+const globalForAuth = globalThis as typeof globalThis & { auth?: Auth; readOnlySessionAuth?: Auth };
 
 /**
  * Returns the Better Auth instance. The instance is created on first use, so `next build`
@@ -613,4 +615,10 @@ const globalForAuth = globalThis as typeof globalThis & { auth?: Auth };
 export function getAuth(): Auth {
   globalForAuth.auth ??= createAuth(getAuthEnv(), getDb());
   return globalForAuth.auth;
+}
+
+/** Internal GET session checks use the same auth configuration with writes deferred. */
+export function getReadOnlySessionAuth(): Auth {
+  globalForAuth.readOnlySessionAuth ??= createAuth(getAuthEnv(), getDb(), true);
+  return globalForAuth.readOnlySessionAuth;
 }

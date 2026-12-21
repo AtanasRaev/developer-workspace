@@ -11,6 +11,7 @@ export const GET = apiHandler({
   route,
   params,
   auth: true,
+  readOnlySession: true,
   logRequest: false,
   response: HerdrDeviceItem.array(),
   async handle({ principal, params }) {

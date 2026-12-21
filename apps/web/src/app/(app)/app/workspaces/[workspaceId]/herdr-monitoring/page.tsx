@@ -14,7 +14,7 @@ export default async function HerdrMonitoringPage({
   params: Promise<{ workspaceId: string }>;
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const principal = await requirePageSession();
+  const principal = await requirePageSession({ readOnly: true });
   const parsed = HerdrMonitoringQuery.safeParse(await searchParams);
   if (!parsed.success) {
     return (

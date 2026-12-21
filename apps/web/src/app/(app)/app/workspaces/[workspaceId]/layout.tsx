@@ -12,7 +12,7 @@ export default async function WorkspaceLayout({
   children: ReactNode;
   params: Promise<{ workspaceId: string }>;
 }) {
-  const principal = await requirePageSession();
+  const principal = await requirePageSession({ readOnly: true });
   const { workspaceId } = await params;
   const preference = await withPageErrors(() =>
     getTeamPresencePreference(principal, workspaceId).catch((error: unknown) => {

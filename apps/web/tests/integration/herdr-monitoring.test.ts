@@ -13,7 +13,10 @@ import {
 } from "@devws/contracts/herdr-monitoring";
 import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { POST as intake } from "@/app/api/v1/herdr/intake/route";
-import { POST as enroll } from "@/app/api/v1/workspaces/[id]/herdr-devices/route";
+import {
+  GET as listDevices,
+  POST as enroll,
+} from "@/app/api/v1/workspaces/[id]/herdr-devices/route";
 import { DELETE as unlink } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/associations/[associationId]/route";
 import { POST as link } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/associations/route";
 import { GET as monitor } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/route";
@@ -28,7 +31,7 @@ import {
   herdrObservationBatch,
   herdrSignal,
 } from "../fixtures/herdr-monitoring";
-import { BASE_URL } from "../setup/auth-request";
+import { authRequest, BASE_URL, PASSWORD } from "../setup/auth-request";
 import { resetTestDatabase } from "../setup/reset-db";
 import { cookieHeaders, createSignedInUser, createTeamWorkspace } from "../setup/users";
 
@@ -83,6 +86,54 @@ async function snapshot() {
 async function project(scope = workspaceId, name = "Synthetic project") {
   return db.project.create({ data: { workspaceId: scope, name, creationKey: randomUUID() } });
 }
+
+it.each([
+  ["monitoring", monitor, ""],
+  ["monitoring summary", monitor, "?deviceLimit=20"],
+  ["targets", targets, "/targets?type=project"],
+  ["devices", listDevices, ""],
+] as const)("%s GET does not repair missing Personal setup", async (_name, read, path) => {
+  const where = { userId };
+  const expiresAt = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000);
+  await db.session.updateMany({ where, data: { expiresAt } });
+  const sessionCount = await db.session.count({ where });
+  await db.workspaceMember.deleteMany({ where });
+  await db.userPreferences.deleteMany({ where });
+
+  const response = await read(browser("GET", undefined, cookie, path), context());
+  expect.soft(response.status).toBe(404);
+  expect.soft((await response.json()).error).toMatchObject({ code: "WORKSPACE_NOT_FOUND" });
+  expect.soft(await db.workspaceMember.count({ where })).toBe(0);
+  expect.soft(await db.userPreferences.count({ where })).toBe(0);
+  expect.soft(await db.workspace.count({ where: { ownerId: userId } })).toBe(1);
+  expect.soft(response.headers.getSetCookie().length).toBe(0);
+  expect(await db.session.count({ where: { ...where, expiresAt } })).toBe(sessionCount);
+});
+
+it("reads the authorized monitor with missing preferences without creating them", async () => {
+  await db.userPreferences.delete({ where: { userId } });
+  await snapshot();
+  expect(await db.userPreferences.count({ where: { userId } })).toBe(0);
+});
+
+it("repairs the Personal setup on device enrollment and sign-in", async () => {
+  const where = { userId };
+  await db.workspaceMember.deleteMany({ where });
+  await db.userPreferences.deleteMany({ where });
+  await device();
+  expect(await db.workspaceMember.count({ where: { ...where, role: "OWNER" } })).toBe(1);
+  expect(await db.userPreferences.count({ where })).toBe(1);
+
+  await db.workspaceMember.deleteMany({ where });
+  await db.userPreferences.deleteMany({ where });
+  const response = await authRequest("/sign-in/email", {
+    body: { email: "monitor-owner@example.com", password: PASSWORD },
+    origin: BASE_URL,
+  });
+  expect(response.status).toBe(200);
+  expect(await db.workspaceMember.count({ where: { ...where, role: "OWNER" } })).toBe(1);
+  expect(await db.userPreferences.count({ where })).toBe(1);
+});
 
 it.each(["monitor_devices", "monitor_device"])(
   "%s leaves a browser session due for refresh to expire at its original time",
@@ -160,6 +211,7 @@ it.each(["monitor_devices", "monitor_device"])(
       vi.useRealTimers();
     });
     vi.setSystemTime(now);
+    await db.userPreferences.delete({ where: { userId } });
     expect(await read()).toMatchObject({
       isError: false,
       structuredContent: list
@@ -170,12 +222,15 @@ it.each(["monitor_devices", "monitor_device"])(
       .soft((await db.session.findUniqueOrThrow({ where })).expiresAt.getTime())
       .toBe(+expiresAt);
 
+    expect(await db.userPreferences.count({ where: { userId } })).toBe(0);
+
     vi.setSystemTime(expiresAt.getTime() + 1);
     expect.soft(await read()).toEqual({
       content: [{ type: "text", text: '{"status":"unavailable"}' }],
       structuredContent: { status: "unavailable" },
       isError: true,
     });
+    expect((await db.session.findUniqueOrThrow({ where })).expiresAt).toEqual(expiresAt);
     expect(requests).toEqual(
       [200, 401].map((status) => ({ method: "GET", url: `${path}?${query}`, status })),
     );

@@ -11,7 +11,7 @@ export default async function HerdrDevicesPage({
 }: {
   params: Promise<{ workspaceId: string }>;
 }) {
-  const principal = await requirePageSession();
+  const principal = await requirePageSession({ readOnly: true });
   const { workspaceId } = await params;
   const devices = await loadProjectPage(() => listHerdrDevices(principal, workspaceId));
   return (

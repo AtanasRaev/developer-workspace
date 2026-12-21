@@ -26,7 +26,7 @@ The route files contain no business logic. They call functions in `apps/web/src/
 ## Use by the web user interface (Implemented, v0.0.5)
 
 - Server components do not send requests to `/api/v1`. They call the same module functions as the routes (`getMe`, `listWorkspacesForUser`). Thus the business logic exists only one time (`AGENTS.md`: "Do not duplicate business logic between clients").
-- Server components read the session with `requireAuth(headers, { refresh: false })` (through `apps/web/src/lib/page-session.ts`). The option `refresh: false` reads the session without a refresh, because a server component cannot send a new cookie. The `/api/v1` handler uses the default `refresh: true`.
+- Server components read the session with `requireAuth(headers, { refresh: false })` (through `apps/web/src/lib/page-session.ts`). The option `refresh: false` reads the session without a refresh, because a server component cannot send a new cookie. The `/api/v1` handler uses the default `refresh: true`. Herdr GET routes use `readOnlySession: true` to skip the refresh and Personal setup repair.
 - In the browser, the signed-in pages send one `GET /api/v1/me` request after they load (`SessionKeepAlive`). This request refreshes the session and sends the new cookie.
 - Server components run outside the `/api/v1` handler. Their log lines have no `requestId`.
 - Refer to [docs/frontend.md](frontend.md).
@@ -255,7 +255,7 @@ An exact retry reads the creation receipt with current workspace and task author
 
 ## Herdr device routes (Implemented, v0.7 slice 3)
 
-- `GET /api/v1/workspaces/{id}/herdr-devices` lists the signed-in owner's Personal devices. The response includes `id`, `createdAt`, and `revokedAt`.
+- `GET /api/v1/workspaces/{id}/herdr-devices` lists the signed-in owner's Personal devices. The response includes `id`, `createdAt`, and `revokedAt`. This request does not extend the session or repair the Personal setup.
 - `POST /api/v1/workspaces/{id}/herdr-devices` requires the permitted Origin and `{"enroll":true}`. It returns HTTP 201 with the device fields and `credential`. Save the credential on the selected device. The response has `Cache-Control: no-store`.
 - `DELETE /api/v1/workspaces/{id}/herdr-devices/{deviceId}` requires the permitted Origin and `{}`. It revokes that device. A retry returns the saved revocation time.
 - `POST /api/v1/herdr/intake` accepts a device bearer credential and a version 1 JSON submission. Send no cookies or query parameters. The body limit is 96 KiB and the read deadline is 2.5 seconds. A batch has at most 256 observations. Use `baseline`, `observations`, `heartbeat`, or `gap`. The service allows 600 intake requests per minute in one shared counter and 90 requests per minute per authenticated device. The minute starts at a UTC minute boundary.
@@ -263,7 +263,7 @@ An exact retry reads the creation receipt with current workspace and task author
 
 ## Herdr monitoring routes (Implemented, v0.7 slices 4–5)
 
-Each route starts with `/api/v1/workspaces/{id}/herdr-monitoring`. Use a browser session with current Personal owner access. Write requests require the permitted Origin.
+Each route starts with `/api/v1/workspaces/{id}/herdr-monitoring`. Use a browser session with current Personal owner access. Write requests require the permitted Origin. GET requests do not extend the session or repair the Personal setup. A missing workspace or membership gives `404 WORKSPACE_NOT_FOUND`. A member without the Owner role gets `403 FORBIDDEN`. These checks also apply to the device list.
 
 - `GET` returns the server check time, device freshness, current stream observations, recent history, and saved links. Each device also includes a recent activity summary and current attention notifications. `readingsTruncated` indicates that the device has more than 256 agent states. `attentionTruncated` indicates that more alerts follow the current page. Each device starts with its newest alerts. Send the device's `olderAlertCursor` as `olderAlerts` or its `newerAlertCursor` as `newerAlerts`. Use one cursor per request. A cursor applies only to its device and stream. Each page contains up to 20 alerts.
 - `GET /targets` lists active targets by `type`. Use `project`, `task`, or `workSession`. The optional `search` matches the target label. For a project or task, it also matches the displayed reference. A bare UUID matches only the exact target ID. For the reference match, the server replaces each sequence of whitespace characters with one space and removes spaces at the start and end of both values. The optional `page` starts at 1. Each page contains up to 20 targets.
@@ -438,7 +438,7 @@ Thus a caller without a session gets `401` also when the parameters are not vali
 - A missing session or a `401` error from Better Auth gives `401 UNAUTHENTICATED`. All other errors give `500 INTERNAL_ERROR`. The integration tests cover the `401` error path of Better Auth (`apps/web/tests/integration/api-v1.test.ts`).
 - When the database is not available, a request with a session cookie gets `500` (the session read fails), not `503`. Only `/api/v1/ready` returns `503`.
 
-**Personal workspace repair:** after the session check, `requireAuth` checks with one read-only query if the personal setup of the user is complete (`hasCompletePersonalSetup`). When a record is missing, it runs the idempotent bootstrap (`ensurePersonalWorkspace`). When the repair fails, the request fails with `500` (fail closed). Refer to [docs/database.md](database.md).
+**Personal workspace repair:** after the session check, `requireAuth` checks with one read-only query if the Personal setup of the user is complete (`hasCompletePersonalSetup`). When a record is missing, it runs the idempotent bootstrap (`ensurePersonalWorkspace`). When the repair fails, the request fails with `500` (fail closed). The option `readOnly: true` skips the setup check, repair and session refresh. It also leaves expired session records in place. The server still checks the verified session and workspace access. Refer to [docs/database.md](database.md).
 
 ## Workspace authorization (Implemented, v0.0.4)
 

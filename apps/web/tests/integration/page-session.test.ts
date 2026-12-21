@@ -2,6 +2,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/lib/db";
 import { PAGE_FAILURE_MESSAGE } from "@/lib/page-errors";
 import { readPageSession } from "@/lib/page-session";
+import { getUserName } from "@/modules/identity/me";
 import { captureLogs, type LogLine } from "../setup/logs";
 import { resetTestDatabase } from "../setup/reset-db";
 import { cookieHeaders, createSignedInUser } from "../setup/users";
@@ -37,6 +38,15 @@ describe("readPageSession (server components)", () => {
     expect(await readPageSession(cookieHeaders(user.cookie))).toBeNull();
   });
 
+  it("rejects an expired session without deleting it in read-only mode", async () => {
+    const user = await createSignedInUser(db, "owner@example.com");
+    const where = { userId: user.userId };
+    await db.session.updateMany({ where, data: { expiresAt: new Date(Date.now() - 60_000) } });
+    const count = await db.session.count({ where });
+    expect(await readPageSession(cookieHeaders(user.cookie), { readOnly: true })).toBeNull();
+    expect(await db.session.count({ where })).toBe(count);
+  });
+
   it("returns null for a session deleted in the database (stale cookie)", async () => {
     const user = await createSignedInUser(db, "owner@example.com");
     await db.session.deleteMany({ where: { userId: user.userId } });
@@ -56,6 +66,18 @@ describe("readPageSession (server components)", () => {
     for (const row of rows) {
       expect(row.expiresAt.getTime()).toBe(expiresAt.getTime());
     }
+  });
+
+  it("reads the principal and layout name without repairing the Personal setup", async () => {
+    const { userId, cookie } = await createSignedInUser(db, "owner@example.com");
+    const where = { userId };
+    await db.workspaceMember.deleteMany({ where });
+    await db.userPreferences.deleteMany({ where });
+    const principal = await readPageSession(cookieHeaders(cookie), { readOnly: true });
+    expect(principal).toMatchObject({ userId, authMethod: "session" });
+    expect(await getUserName(principal!)).toBe("Test User");
+    expect(await db.workspaceMember.count({ where })).toBe(0);
+    expect(await db.userPreferences.count({ where })).toBe(0);
   });
 
   it("logs other errors as { name, code } and throws a generic error without a cause", async () => {

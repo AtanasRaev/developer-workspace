@@ -3,7 +3,7 @@ import type { TerminalTokenPurpose, WorkspaceRole } from "@devws/contracts";
 import { z } from "zod";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
-import { type Auth, getAuth } from "@/lib/auth";
+import { type Auth, getAuth, getReadOnlySessionAuth } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { ensurePersonalWorkspace, hasCompletePersonalSetup } from "@/modules/identity/bootstrap";
 
@@ -31,11 +31,12 @@ export interface RequireAuthOptions {
   auth?: Auth;
   db?: PrismaClient;
   /**
-   * `false` reads the session without a refresh (no database write, no `set-cookie`).
-   * Server components use `false`, because they cannot set cookies: a refresh would extend the
-   * database session but drop its cookie. The default is `true`.
+   * `false` disables session refresh. Server components use `false` because they cannot send
+   * the new cookie. The default is `true`. Personal setup repair remains enabled.
    */
   refresh?: boolean;
+  /** Skip Personal setup repair, session refresh and expired-session deletion. */
+  readOnly?: true;
 }
 
 /** The checked access of a principal to one workspace. Use its `workspaceId` for queries. */
@@ -75,8 +76,9 @@ function copySetCookies(source: unknown, target: Headers | undefined): void {
  *
  * - The session is checked on the server by Better Auth (database read, no cookie cache).
  * - A refreshed or cleared session cookie is copied to `options.responseHeaders`.
- * - With `refresh: false`, the session is not refreshed.
- * - If the personal workspace setup is not complete, the idempotent bootstrap repairs it.
+ * - With `refresh: false` or `readOnly: true`, the session is not refreshed.
+ * - With `readOnly: true`, leave the Personal setup and expired session records as they are.
+ * - Otherwise, if the Personal setup is not complete, the idempotent bootstrap repairs it.
  *   If the repair fails, the error is thrown (fail closed, 500).
  * - Errors other than a 401 from Better Auth are thrown (500).
  */
@@ -84,12 +86,12 @@ export async function requireAuth(
   headers: Headers,
   options: RequireAuthOptions = {},
 ): Promise<SessionPrincipal> {
-  const auth = options.auth ?? getAuth();
+  const auth = options.auth ?? (options.readOnly ? getReadOnlySessionAuth() : getAuth());
   const result = await auth.api
     .getSession({
       headers,
       returnHeaders: true,
-      ...(options.refresh === false ? { query: { disableRefresh: true } } : {}),
+      ...(options.readOnly || options.refresh === false ? { query: { disableRefresh: true } } : {}),
     })
     .catch((error: unknown) => {
       if (isBetterCallApiError(error)) {
@@ -107,9 +109,11 @@ export async function requireAuth(
   }
 
   const userId = session.user.id;
-  const db = options.db ?? getDb();
-  if (!(await hasCompletePersonalSetup(userId, db))) {
-    await ensurePersonalWorkspace(userId, db);
+  if (!options.readOnly) {
+    const db = options.db ?? getDb();
+    if (!(await hasCompletePersonalSetup(userId, db))) {
+      await ensurePersonalWorkspace(userId, db);
+    }
   }
 
   return { userId, authMethod: "session", sessionId: session.session.id };

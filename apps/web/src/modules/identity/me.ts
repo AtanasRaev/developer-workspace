@@ -38,3 +38,15 @@ export async function getMe(principal: Principal, db: PrismaClient = getDb()): P
 
 /** Server components share the profile read within one render. */
 export const getPageMe = cache(getMe);
+
+/** Reads the name for the signed-in layout without requiring Personal setup. */
+export async function getUserName(
+  principal: Principal,
+  db: PrismaClient = getDb(),
+): Promise<string> {
+  const user = await db.user.findUniqueOrThrow({
+    where: { id: principal.userId },
+    select: { name: true },
+  });
+  return user.name;
+}
