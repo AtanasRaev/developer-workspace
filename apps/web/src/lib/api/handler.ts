@@ -45,6 +45,8 @@ export interface ApiRouteConfig<P, Q, A extends boolean, B> {
   logRequest?: false;
   /** Read the session without extending it when the browser polls for data. */
   refreshSession?: false;
+  /** Read the session without a refresh or Personal setup repair. */
+  readOnlySession?: true;
   /** Machine endpoint that authenticates a credential the browser cannot send automatically. */
   originExempt?: true;
   /** Explicit opt-in for project terminal credentials. The normal mode requires a session. */
@@ -135,6 +137,7 @@ export function apiHandler<P = undefined, Q = undefined, A extends boolean = fal
             principal = await requireAuth(request.headers, {
               responseHeaders,
               refresh: config.refreshSession,
+              readOnly: config.readOnlySession,
             });
           } else {
             if (request.headers.has("cookie")) {

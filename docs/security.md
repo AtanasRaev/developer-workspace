@@ -88,7 +88,7 @@ After an HTTPS upgrade from the previous cookie name, users must sign in again.
 
 The refresh occurs only on requests that can send the new cookie (from v0.0.5):
 
-- `/api/v1` requests with authentication (`requireAuth` with the default `refresh: true`). The handler sends the new cookie.
+- `/api/v1` requests with authentication use `requireAuth` with the default `refresh: true`. The handler sends the new cookie. Herdr GET routes use read-only mode and do not refresh the session.
 - `GET /api/auth/get-session`.
 - In the browser: the signed-in pages send one `GET /api/v1/me` request after they load (refer to "Page sessions").
 
@@ -195,7 +195,7 @@ The functions are in `apps/web/src/modules/workspaces/authorization.ts`. The `/a
 - A workspace ID from the client is input. It is not authorization. Each workspace-scoped query uses the `workspaceId` that `requireWorkspaceMember` or `requireWorkspaceRole` returns.
 - The `Principal` (`userId`, `authMethod`, `sessionId`) does not contain the session token.
 - `requireAuth` forwards the refreshed session cookie and the cleared session cookie to the response.
-- `requireAuth` repairs a missing personal workspace setup with the idempotent bootstrap. When the repair fails, the request fails with `500` (fail closed).
+- By default, `requireAuth` repairs an incomplete Personal setup with the idempotent bootstrap. When the repair fails, the request fails with `500` (fail closed). With `readOnly: true`, it checks the verified session without a refresh or setup repair. The internal Better Auth instance uses `deferSessionRefresh` to prevent expired-session deletion during this GET check. The check still rejects expired sessions. The public authentication routes use the default instance. The workspace access checks still apply.
 - The Better Auth rate limits apply to `/api/auth`. Herdr intake and ZIP exports have their own request limits. See [Herdr intake limits](#client-ip-implemented-v08) and [Data export quotas](api.md#data-export-implemented-v08).
 
 **Risk (dependency on better-call internals):** `requireAuth` finds a Better Auth error by `error.name === "APIError"` and `statusCode`. It reads the cookie headers of the error from the `better-call` header symbol (`Symbol.for("better-call:api-error-headers")`). These are internal details of `better-call` 1.4.5. A Better Auth upgrade can change them. Then a `401` can become a `500`, or a cleared cookie is not forwarded. `apps/web/tests/integration/api-v1.test.ts` finds such a change. The test makes Better Auth throw its `401` `APIError` (a session that is deleted during a refresh). It then makes sure that the response is `401 UNAUTHENTICATED` with exactly one cleared session cookie. `requireAuth` copies only the header symbol, because Better Auth puts the merge of the context headers and `error.headers` into the symbol. A copy of both would send the same cookie two times.
@@ -314,7 +314,7 @@ The [threat model](threat-model.md) lists the write routes, their controls and t
 
 Server components cannot set cookies. A session refresh in a server component would extend the session in the database, but the browser would not get the new cookie. Thus:
 
-- Server components read the session through `getPageSession` and `requirePageSession` in `apps/web/src/lib/page-session.ts`. These functions call `requireAuth(headers, { refresh: false })`. Better Auth then reads the session without a refresh (`disableRefresh`). The personal workspace repair still runs.
+- Server components read the session through `getPageSession` and `requirePageSession` in `apps/web/src/lib/page-session.ts`. These functions call `requireAuth(headers, { refresh: false })`. Better Auth then reads the session without a refresh (`disableRefresh`). Personal setup repair runs by default. The shared app and workspace layouts and both Herdr pages use `requirePageSession({ readOnly: true })` to skip repair. The app layout reads only the user name.
 - `getPageSession` returns `null` when there is no valid session. `requirePageSession` redirects to `/sign-in`. Other errors go to the error page (`500`). The log has only the class name and the code of the error (refer to "Server component errors").
 - The `(app)` layout (`apps/web/src/app/(app)/layout.tsx`) has the component `SessionKeepAlive`. It sends one `GET /api/v1/me` request after the page loads and reads the response body to its end, so that the request finishes. This route refreshes the session when `updateAge` has passed and sends the new cookie. A `401` response sends the browser to `/sign-in`.
 - The project does not use the Better Auth plugin `nextCookies`. On a full page load (a document request without the `RSC` header), this plugin lets Better Auth extend the session in the database. It then cannot set the cookie, and it ignores the error. The database expiry and the cookie expiry would then be different.

@@ -6,15 +6,15 @@ import { SessionKeepAlive } from "@/components/app/session-keep-alive";
 import { SignOutButton } from "@/components/app/sign-out-button";
 import { withPageErrors } from "@/lib/page-errors";
 import { requirePageSession } from "@/lib/page-session";
-import { getPageMe } from "@/modules/identity/me";
+import { getUserName } from "@/modules/identity/me";
 
 /**
  * The signed-in area. The proxy only checks that a session cookie exists. This layout checks the
  * session on the server and redirects to `/sign-in` when it is not valid.
  */
 export default async function AppLayout({ children }: Readonly<{ children: ReactNode }>) {
-  const principal = await requirePageSession();
-  const me = await withPageErrors(() => getPageMe(principal));
+  const principal = await requirePageSession({ readOnly: true });
+  const name = await withPageErrors(() => getUserName(principal));
   return (
     <div className="flex min-h-dvh flex-col">
       <header className="border-b border-border print:hidden">
@@ -29,9 +29,7 @@ export default async function AppLayout({ children }: Readonly<{ children: React
             </a>
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-3">
-            <span className="max-w-full truncate text-sm text-muted-foreground">
-              {me.user.name}
-            </span>
+            <span className="max-w-full truncate text-sm text-muted-foreground">{name}</span>
             <a href="/app/settings" className="shrink-0 text-sm underline underline-offset-4">
               Account settings
             </a>

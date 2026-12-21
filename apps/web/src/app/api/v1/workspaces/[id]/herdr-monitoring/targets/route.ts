@@ -11,6 +11,7 @@ export const GET = apiHandler({
   params: z.object({ id: z.string() }),
   query: HerdrTargetQuery,
   auth: true,
+  readOnlySession: true,
   logRequest: false,
   response: HerdrTargetOptions,
   async handle({ principal, params, query }) {

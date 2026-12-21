@@ -2295,6 +2295,8 @@ export function buildOpenApiDocument(sessionCookieName: string) {
         get: {
           operationId: "listHerdrDevices",
           summary: "List devices as the Personal workspace owner.",
+          description:
+            "Reads without Personal setup repair or session refresh. A missing workspace or membership gives 404. A member without the Owner role gets 403.",
           security: SESSION_SECURITY,
           parameters: [workspaceIdParameter],
           responses: {
@@ -2335,6 +2337,8 @@ export function buildOpenApiDocument(sessionCookieName: string) {
         get: {
           operationId: "getHerdrMonitoring",
           summary: "Read Herdr monitoring as the Personal workspace owner.",
+          description:
+            "Reads without Personal setup repair or session refresh. A missing workspace or membership gives 404. A member without the Owner role gets 403.",
           security: SESSION_SECURITY,
           parameters: [workspaceIdParameter, ...queryParameters(HerdrMonitoringQuery.shape)],
           responses: {
@@ -2350,6 +2354,8 @@ export function buildOpenApiDocument(sessionCookieName: string) {
         get: {
           operationId: "listHerdrTargets",
           summary: "List targets as the Personal workspace owner.",
+          description:
+            "Reads without Personal setup repair or session refresh. A missing workspace or membership gives 404. A member without the Owner role gets 403.",
           security: SESSION_SECURITY,
           parameters: [workspaceIdParameter, ...queryParameters(HerdrTargetQuery.shape)],
           responses: {
