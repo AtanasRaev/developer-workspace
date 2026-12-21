@@ -4,7 +4,7 @@ Developer Workspace is an open-source workspace for developers. It helps develop
 
 ## Status
 
-**v1.0.0 release preparation. Owner acceptance pending.**
+**v1.0.0 release preparation. The owner accepted the release scope.**
 
 | Area                                                                                         | Status                            |
 | -------------------------------------------------------------------------------------------- | --------------------------------- |

@@ -9,6 +9,7 @@ Devaxis helps developers track projects, tasks, time and costs in Personal and T
 - Use the CLI to control project timers and read tasks. Connect the selected GitHub repository to a project in the configured Personal workspace, link pull requests and receive merge updates through the outbox. Receive external reports as tasks and synchronize their status.
 - Opt in to Herdr monitoring in your Personal workspace. Approve each device. View agent status, observed activity, attention alerts and links to projects, tasks and completed work sessions. Read monitoring data with the local MCP tools. Remote agent control remains planned.
 - Install with Docker Compose or use the documented hosted deployment. New accounts require email verification. Accounts support password recovery, data export and a first-run checklist. The app includes accessibility and security improvements.
+- The Prisma dependency override updates `mysql2` to 3.27.0 to correct GHSA-f763-mv98-7rv9. The web app uses PostgreSQL and does not load `mysql2` at runtime.
 - Production backups support post-quantum age recipients and existing X25519 recipients. To restore a backup with a post-quantum identity, use age 1.3.0 or later.
 - View Free or Pro plan grants in Account settings. Submit and track feedback. Platform admins can manage grants and feedback. Optional Stripe test-mode Checkout, the customer portal and subscription-based grants are implemented. Stripe live mode is not enabled. Both plans allow the existing features and limits.
 - The v1 API stability and deprecation policy, authorization tests, compatibility checks and maintenance procedure support future v1 releases.
@@ -28,7 +29,7 @@ The ESLint team ended support for ESLint 9 on 6 August 2026. ESLint 9 no longer 
 
 ## Owner acceptance and activation (Planned, owner)
 
-The repository contains the release scope. The owner must accept it before release. See [Remaining v0.9 work and v1.0](roadmap.md#remaining-v09-work-and-v10-planned-owner) for the complete list.
+The owner accepted the v1.0 release scope. The following checks and activation steps remain open. See [Remaining v0.9 work and v1.0](roadmap.md#remaining-v09-work-and-v10-planned-owner) for the complete list.
 
 - Complete v0.1 daily-use acceptance, v0.6 development acceptance and the open v0.7 Herdr development checks. Record scheduled outbox delivery evidence and the remaining integration checks, including the v0.4 real-inbox email and Team invitation checks. Further hosted CLI access remains deferred.
 - If approved, configure and verify the Stripe test-mode development setup and protected webhook access. Production billing remains disabled. Stripe live mode requires separate approval.
@@ -39,7 +40,7 @@ The repository contains the release scope. The owner must accept it before relea
 
 Follow the [release procedure](maintenance.md#release-procedure-implemented-v10-preparation-slice-1) and the [review before merge procedure](deployment.md#review-before-merge-implemented-v007-procedure).
 
-1. Accept the v1.0 scope. Before the final review and CI run, replace `YYYY-MM-DD` in the v1.0.0 heading of `CHANGELOG.md` with the tag date. Get an independent review of the release branch. Check that the CI **Verify** job passes for the reviewed commit. Check the OpenAPI and migration reports.
+1. Check that the v1.0.0 heading in `CHANGELOG.md` shows the tag date `2026-12-22`. Get an independent review of the release branch. Check that the CI **Verify** job passes for the reviewed commit. Check the OpenAPI and migration reports.
 2. Merge the reviewed release branch into `main` with `git merge --ff-only origin/release/v1.0.0`. Push `main`. Wait for **Verify** to pass for that exact commit on `main`. If the release date changes before merge, update the release branch and repeat the review and CI checks.
 3. On the verified `main` commit, make and push the annotated tag:
 
