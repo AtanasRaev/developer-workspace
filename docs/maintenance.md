@@ -27,7 +27,12 @@ Before v1.0, beta versions can change. Upgrade to the latest reviewed beta versi
 
 Prisma 7.10.1 requires `mysql2` 3.24.4. The override in `pnpm-workspace.yaml` selects 3.27.0 to correct [GHSA-f763-mv98-7rv9](https://github.com/advisories/GHSA-f763-mv98-7rv9).
 
-When you update Prisma, remove the override if Prisma no longer requires `mysql2` or uses version 3.25.0 or later. Update the lockfile. Run `pnpm why -r mysql2` to check that no affected version remains. Run `node .github/scripts/check-audit.mjs`.
+The selector `prisma@7.10.1>mysql2` matches only Prisma 7.10.1. When you update Prisma, check which version of `mysql2` it requires.
+
+- If the new Prisma version still requires an affected version of `mysql2`, change `7.10.1` in the selector to the new Prisma version.
+- If Prisma no longer requires `mysql2` or uses version 3.25.0 or later, remove the override.
+
+Update the lockfile. Run `pnpm why -r mysql2` to check that no affected version remains. Run `node .github/scripts/check-audit.mjs`.
 
 ### Major versions on hold (Implemented)
 

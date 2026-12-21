@@ -5,6 +5,7 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
+import cliPackage from "../package.json" with { type: "json" };
 import { requestJson, requestLocalMonitoring } from "./api.ts";
 
 const checkedAt = "2026-03-01T10:00:00.000Z";
@@ -123,7 +124,7 @@ test(
     assert.deepEqual(initialized.result, {
       protocolVersion: "2025-11-25",
       capabilities: { tools: {} },
-      serverInfo: { name: "devaxis-monitoring", version: "0.7" },
+      serverInfo: { name: "devaxis-monitoring", version: cliPackage.version },
     });
     assert.deepEqual(
       listed.result.tools.map((tool: { name: string }) => tool.name),

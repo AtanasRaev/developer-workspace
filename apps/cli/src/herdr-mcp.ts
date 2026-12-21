@@ -6,6 +6,7 @@ import {
   herdrDeviceListLimit,
 } from "@devws/contracts/herdr-monitoring";
 import { HerdrId } from "@devws/contracts/herdr-values";
+import cliPackage from "../package.json" with { type: "json" };
 import { field, requestLocalMonitoring } from "./api.ts";
 import { CliError } from "./error.ts";
 import { isObject } from "./herdr-discovery-contract.ts";
@@ -231,7 +232,7 @@ export async function runHerdrMcp(
           protocolVersion:
             protocolVersions.find((candidate) => candidate === version) ?? protocolVersions[0],
           capabilities: { tools: {} },
-          serverInfo: { name: "devaxis-monitoring", version: "0.7" },
+          serverInfo: { name: "devaxis-monitoring", version: cliPackage.version },
         },
       });
     } else if (method === "ping" && empty(params)) {

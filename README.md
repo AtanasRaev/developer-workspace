@@ -1,30 +1,30 @@
 # Developer Workspace
 
-Developer Workspace is an open-source workspace for developers. It will connect projects, tasks, time tracking, development activity, AI agents, team collaboration and finances in one application.
+Developer Workspace is an open-source workspace for developers. It helps developers manage projects, tasks, time, development activity, AI agent monitoring, Team workspaces and finances in one application.
 
 ## Status
 
-**Version v0.1 (Personal workspace). Work in progress.**
+**v1.0.0 release preparation. The owner accepted the release scope.**
 
-| Area                                                                                         | Status                                                   |
-| -------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| Repository, toolchain, web app shell                                                         | Implemented (v0.0.1)                                     |
-| Database connection, schema, migrations, test database guard                                 | Implemented (v0.0.2)                                     |
-| Authentication, restricted registration, sessions, rate limits, personal workspace bootstrap | Implemented (v0.0.3)                                     |
-| Workspace access checks, API foundation, logging                                             | Implemented (v0.0.4)                                     |
-| Frontend foundation: sign-up, sign-in, overview, Content Security Policy                     | Implemented (v0.0.5)                                     |
-| Tests: unit, integration, E2E (Playwright), fresh migration                                  | Implemented (v0.0.6)                                     |
-| CI, deployment of the development environment, migration check, documentation                | Implemented (v0.0.7)                                     |
-| Projects and hourly-rate history                                                             | Implemented (v0.1)                                       |
-| Tasks in Projects                                                                            | Implemented (v0.1)                                       |
-| Manual time entries and corrections                                                          | Implemented (v0.1)                                       |
-| Project timers                                                                               | Implemented (v0.1)                                       |
-| Weekly time summaries and calendar                                                           | Implemented (v0.1)                                       |
-| Billable hours and estimated earnings                                                        | Implemented (v0.1)                                       |
-| Monthly Personal workspace dashboard                                                         | Implemented and deployed (v0.1)                          |
-| Manual repository and pull-request links                                                     | Implemented on the slice branch. Release pending (v0.1). |
+| Area                                                                                         | Status                            |
+| -------------------------------------------------------------------------------------------- | --------------------------------- |
+| Repository, toolchain, web app shell                                                         | Implemented (v0.0.1)              |
+| Database connection, schema, migrations, test database guard                                 | Implemented (v0.0.2)              |
+| Authentication, restricted registration, sessions, rate limits, personal workspace bootstrap | Implemented (v0.0.3)              |
+| Workspace access checks, API foundation, logging                                             | Implemented (v0.0.4)              |
+| Frontend foundation: sign-up, sign-in, overview, Content Security Policy                     | Implemented (v0.0.5)              |
+| Tests: unit, integration, E2E (Playwright), fresh migration                                  | Implemented (v0.0.6)              |
+| CI, deployment of the development environment, migration check, documentation                | Implemented (v0.0.7)              |
+| Projects and hourly-rate history                                                             | Implemented (v0.1)                |
+| Tasks in Projects                                                                            | Implemented (v0.1)                |
+| Manual time entries and corrections                                                          | Implemented (v0.1)                |
+| Project timers                                                                               | Implemented (v0.1)                |
+| Weekly time summaries and calendar                                                           | Implemented (v0.1)                |
+| Billable hours and estimated earnings                                                        | Implemented (v0.1)                |
+| Monthly Personal workspace dashboard                                                         | Implemented and deployed (v0.1)   |
+| Manual repository and pull-request links                                                     | Implemented and released (v0.1.0) |
 
-The [roadmap](docs/roadmap.md) lists the remaining work for v0.1.
+All eight Personal workspace slices are in the v0.1.0 release. Full daily-use acceptance remains open. The [roadmap](docs/roadmap.md) records the later milestones and the remaining acceptance checks. See the [v1.0.0 release notes](docs/release-notes-v1.0.0.md) for the release scope and owner actions.
 
 ### Contribution workflow (Implemented, v0.0.7)
 
@@ -188,11 +188,11 @@ apps/web/                 Next.js web app (user interface and REST API)
                           browser auth client and error messages
   src/modules/workspaces/ Authentication and workspace authorization, workspace queries
   tests/                  Unit, integration and E2E tests (see docs/testing.md)
+apps/cli/                 CLI timer controls, task reads and local Herdr monitoring
+apps/github-webhook/      GitHub merge webhook receiver
 packages/contracts/       Shared Zod schemas, error codes, OpenAPI document (@devws/contracts)
 docs/                     Project documentation
 ```
-
-Other packages (for example `apps/cli`) are added when a version needs them.
 
 ## Documentation
 
