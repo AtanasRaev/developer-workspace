@@ -8,9 +8,8 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Added
 
-- Optional Herdr monitoring (v0.7). Enroll or revoke a device in a Personal workspace, approve local collection, view agent status, device freshness and recent history, and link agents to projects, tasks and completed work sessions. View observed activity summaries and private attention alerts. Use the local read-only MCP tools and opt-in observation hooks. The initial implementation is in the v0.5.0 tag. The [v0.7 closeout](docs/v0.7-closeout.md) records the subsequent improvements and the remaining development checks.
 - Self-host the web app and PostgreSQL with Docker Compose. A separate service applies database migrations. Use a configured reverse proxy for HTTPS access. The [self-hosting guide](docs/self-hosting.md) includes setup and upgrade procedures. (#41–#43)
-- Workflows for manual production deployment, encrypted backups and isolated restore checks. Production activation requires owner approval. (#44)
+- GitHub Actions workflows for manual production deployment and scheduled or manual encrypted backups. The owner runs the separate `.github/scripts/test-production-restore.sh` script locally to verify a backup in an isolated database. Production activation requires owner approval. (#44)
 - Download personal data as a ZIP archive. Workspace Owners and Admins can download workspace data. Archives include JSON records and timesheet and invoice CSV exports where applicable. (#46)
 - A **Get started** checklist for verified accounts, with next actions for empty lists. Hide the checklist or open it again from **Help / Get started**. (#47)
 - Platform admins can search users, grant Free or Pro, revoke grants and review grant history. Account settings show the current plan and grant end time. (#53)
@@ -19,6 +18,7 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Changed
 
+- Recorded more Herdr development checks for scope filtering, agent status and attention alerts, saved links, local MCP reads, observation hooks and device revocation. The [v0.7 closeout](docs/v0.7-closeout.md) lists the results and the remaining development checks. (#40)
 - Improved keyboard navigation, control names, focus handling and contrast. CI checks accessibility and the first-load JavaScript budget. The client directory loads one page at a time, and Herdr monitoring uses fewer database reads. (#48)
 - Herdr pages show readable UTC times, durations, device labels and grouped history and activity. Saved links show the available agent type. Device revocation requires confirmation, and enrollment in the app and CLI includes a consent statement. (#55)
 - Herdr link lookups use an indexed record of accepted agent identities, including observations in history. (#56)
@@ -42,7 +42,7 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 - New accounts require email verification before sign-in. Existing accounts keep access after the migration. Users can reset their passwords by email. A successful reset revokes existing sessions. (#45)
 - The self-hosted web app uses a restricted database login. Database migrations use a separate login. (#42)
-- Extended Content Security Policy and HTTP security header coverage. HTTPS sessions use host-prefixed cookies. The API checks write origins and limits request bodies. CI checks dependency advisories and changed lines for secrets. (#50)
+- Extended Content Security Policy and HTTP security header coverage. HTTPS sessions use host-prefixed cookies. Users who signed in over HTTPS with the previous cookie name must sign in again after the upgrade. The API checks write origins and limits request bodies. CI checks dependency advisories and changed lines for secrets. (#50)
 - The authorization matrix and tests cover API operations, app pages, session principals, workspace roles, machine credentials, project and device access, credential revocation, and signed report retries. Tests check response schemas and the database state after denied writes. (#60, #61, #66)
 - Stripe billing verifies webhook signatures, processes events without duplicate grants and rejects live-mode keys. Workspace and platform permissions continue to apply. (#63, #64)
 
@@ -63,6 +63,7 @@ The tag also includes the v0.5 outbox, signed report intake, report status sync 
 
 - A transactional outbox with background delivery, retries and idempotent processing. Merged pull requests linked to work sessions update those sessions automatically, without duplicate events.
 - Accept signed external reports as workspace bug tasks. Show received reports on projects, synchronize task status and notify workspace Owners when a report creates a bug task. These changes and the initial outbox were also present in v0.6.0.
+- Optional Herdr monitoring (v0.7). Enroll or revoke a device in a Personal workspace and approve local collection. View agent status, device freshness and recent history. Link agents to projects, tasks and completed work sessions. View observed activity summaries and private attention alerts. Use the local read-only MCP tools and opt-in observation hooks. (#27–#31, #36)
 
 ### Fixed
 
@@ -74,7 +75,7 @@ The v0.5.0 tag is a descendant of v0.6.0 and also includes the initial v0.7 Herd
 
 ### Added
 
-- Create Team workspaces. Owners can view the member roster, invite verified accounts by email, revoke invitations, remove Members and transfer ownership. Members can leave a Team.
+- Create Team workspaces. Owners can view the member roster, create and revoke invitations, remove Members and transfer ownership. To invite a member, the Owner enters the email address of an existing verified account. The invitee accepts in the app under **Team invitations**. The app does not send an invitation email. Members can leave a Team.
 - Team Owners can manage shared projects and tasks, assign tasks and access Team financial data. Team Members can read projects and tasks and change only the status of their assigned active tasks. View task totals by status for active projects.
 - Each Team member can run a project timer. If a member leaves or the Owner removes the member, the app closes their timer and saves the worked time as non-billable time.
 - Members can opt in to share work status and online presence with current members of their Team.
