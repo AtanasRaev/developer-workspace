@@ -23,6 +23,12 @@ Before v1.0, beta versions can change. Upgrade to the latest reviewed beta versi
 - Use pnpm and exact versions. Prefer versions that are at least 14 days old. Update the lockfile with the dependency change. Keep actions and containers pinned as specified in `AGENTS.md`.
 - For a major version update, use a separate reviewed branch. Check API compatibility, migrations, and the complete test suite. For each update, run the checks in [testing.md](testing.md). Review the CI dependency audit before merge.
 
+### Prisma dependency override (Implemented)
+
+Prisma 7.10.1 requires `mysql2` 3.24.4. The override in `pnpm-workspace.yaml` selects 3.27.0 to correct [GHSA-f763-mv98-7rv9](https://github.com/advisories/GHSA-f763-mv98-7rv9).
+
+When you update Prisma, remove the override if Prisma no longer requires `mysql2` or uses version 3.25.0 or later. Update the lockfile. Run `pnpm why -r mysql2` to check that no affected version remains. Run `node .github/scripts/check-audit.mjs`.
+
 ### Major versions on hold (Implemented)
 
 The npm group in `.github/dependabot.yml` has three ignore rules. These rules permit compatible updates when available.

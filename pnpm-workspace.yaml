@@ -1,3 +1,7 @@
 packages:
   - apps/*
   - packages/*
+
+overrides:
+  # Prisma pins a version affected by GHSA-f763-mv98-7rv9. See docs/maintenance.md.
+  "prisma@7.10.1>mysql2": 3.27.0
