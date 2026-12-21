@@ -96,6 +96,7 @@ export async function receiveHerdrSubmission(request: Request) {
       if (!timingSafeEqual(contentDigest, receipt.digest)) throw new ApiError("CONFLICT");
       return;
     }
+    // The observation ID guard rejects a new receipt before the stream state changes.
     const saved = await tx.$queryRaw<{ id: string }[]>`
       INSERT INTO "HerdrSubmission" ("workspaceId", "deviceId", "submissionId", "streamId",
         "sequence", "kind", "sentAt", "digest", "observations", "gapBeforeBaseline")
