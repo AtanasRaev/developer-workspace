@@ -35,7 +35,7 @@ export interface RequireAuthOptions {
    * the new cookie. The default is `true`. Personal setup repair remains enabled.
    */
   refresh?: boolean;
-  /** Skip Personal setup repair, session refresh and expired-session deletion. */
+  /** Skip Personal setup repair, session refresh and expired-session deletion. Ignores `auth`. */
   readOnly?: true;
 }
 
@@ -86,7 +86,7 @@ export async function requireAuth(
   headers: Headers,
   options: RequireAuthOptions = {},
 ): Promise<SessionPrincipal> {
-  const auth = options.auth ?? (options.readOnly ? getReadOnlySessionAuth() : getAuth());
+  const auth = options.readOnly ? getReadOnlySessionAuth() : (options.auth ?? getAuth());
   const result = await auth.api
     .getSession({
       headers,

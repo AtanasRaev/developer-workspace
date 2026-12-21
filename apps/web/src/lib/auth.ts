@@ -129,7 +129,7 @@ const AUTH_BASE_PATH = "/api/auth";
 
 /**
  * The public methods of the enabled authentication routes.
- * `/get-session` also accepts POST in Better Auth, but Better Auth 1.7.25 rejects it with
+ * `/get-session` also accepts POST in Better Auth, but Better Auth 1.7.30 rejects it with
  * 405 METHOD_NOT_ALLOWED_DEFER_SESSION_REQUIRED when `session.deferSessionRefresh` is off
  * (better-auth/dist/api/routes/session.mjs). Thus only GET is enabled.
  */

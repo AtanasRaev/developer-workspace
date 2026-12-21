@@ -1,4 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { getAuth } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { PAGE_FAILURE_MESSAGE } from "@/lib/page-errors";
 import { readPageSession } from "@/lib/page-session";
@@ -44,6 +45,22 @@ describe("readPageSession (server components)", () => {
     await db.session.updateMany({ where, data: { expiresAt: new Date(Date.now() - 60_000) } });
     const count = await db.session.count({ where });
     expect(await readPageSession(cookieHeaders(user.cookie), { readOnly: true })).toBeNull();
+    expect(await db.session.count({ where })).toBe(count);
+  });
+
+  it("keeps expired sessions in read-only mode with an explicit auth instance", async () => {
+    const user = await createSignedInUser(db, "owner@example.com");
+    const where = { userId: user.userId };
+    await db.session.updateMany({ where, data: { expiresAt: new Date(Date.now() - 60_000) } });
+    const count = await db.session.count({ where });
+    expect(count).toBeGreaterThan(0);
+
+    const headers = cookieHeaders(user.cookie);
+    const result = await readPageSession(headers, { readOnly: true });
+    expect(result).toBeNull();
+    expect(await db.session.count({ where })).toBe(count);
+
+    expect(await readPageSession(headers, { readOnly: true, auth: getAuth() })).toBe(result);
     expect(await db.session.count({ where })).toBe(count);
   });
 
