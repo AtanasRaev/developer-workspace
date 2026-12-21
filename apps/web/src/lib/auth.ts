@@ -147,7 +147,7 @@ export const ENABLED_AUTH_ROUTES: Readonly<Record<string, readonly string[]>> = 
 export const ENABLED_AUTH_PATHS: readonly string[] = Object.keys(ENABLED_AUTH_ROUTES);
 
 /**
- * All other HTTP endpoints of Better Auth 1.7.25 with this configuration (the router endpoint
+ * All other HTTP endpoints of Better Auth 1.7.30 with this configuration (the router endpoint
  * map in `better-auth/dist/api/index.mjs`, `getEndpoints`). They return 404.
  * The reset link goes directly to the reset form. The token callback and error routes stay disabled.
  * tests/unit/auth-endpoints.test.ts fails when a Better Auth upgrade adds an endpoint that is

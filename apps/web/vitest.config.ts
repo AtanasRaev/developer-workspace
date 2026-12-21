@@ -12,6 +12,8 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    // Keep mock calls from setup hooks until a test clears them.
+    clearMocks: false,
     projects: [
       {
         extends: true,
