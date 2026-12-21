@@ -3,51 +3,103 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-
-/**
- * Guards for the GitHub workflows (docs/deployment.md). The checks read the YAML text. The
- * project has no YAML parser dependency, and these lines are simple `key: value` lines.
- */
+import { isMap, isScalar, isSeq, parseDocument, type YAMLMap } from "yaml";
 
 const WORKFLOWS = join(import.meta.dirname, "..", "..", "..", "..", ".github", "workflows");
 const ci = readFileSync(join(WORKFLOWS, "ci.yml"), "utf8");
 
-/** Read both `key:` and `- key:` lines. Keep quotes and comments for the pin check. */
+/** Read both `key:` and `- key:` lines. */
 function values(text: string, key: string): string[] {
   const pattern = new RegExp(String.raw`^[ \t]*(?:-[ \t]+)?${key}:[ \t]*(.*?)[ \t]*$`, "gm");
   return [...text.matchAll(pattern)].map((match) => match[1]!);
 }
 
 function unpinnedActions(text: string): string[] {
-  // Require a remote repository. The version comment must follow the closing quote.
-  const pin = /^(["']?)[\w-]+\/[\w.-]+@[0-9a-fA-F]{40}\1 # v\d+\.\d+\.\d+$/;
-  return values(text, "uses").filter((action) => !pin.test(action));
+  const doc = parseDocument(text);
+  if (doc.errors.length) throw doc.errors[0];
+  const jobs = doc.get("jobs", true);
+  if (!isMap(jobs)) throw new Error("Expected a mapping of workflow jobs");
+
+  const unpinned: string[] = [];
+  function checkPin(mapping: YAMLMap) {
+    if (!mapping.has("uses")) return;
+    const action = mapping.get("uses", true);
+    if (!isScalar(action) || !action.range) throw new Error("Expected a scalar for uses");
+
+    // The node range includes the quotes and the trailing comment on the same line.
+    const [start, , end] = action.range;
+    const source = text.slice(start, end).trimEnd();
+    if (!/^(["']?)[\w-]+\/[\w.-]+@[0-9a-f]{40}\1 # v\d+\.\d+\.\d+$/.test(source)) {
+      unpinned.push(source);
+    }
+  }
+
+  for (const { value: job } of jobs.items) {
+    if (!isMap(job)) throw new Error("Expected a workflow job mapping");
+    checkPin(job);
+    const steps = job.get("steps", true);
+    if (steps === undefined) continue;
+    if (!isSeq(steps)) throw new Error("Expected a sequence of workflow steps");
+    for (const step of steps.items) {
+      if (!isMap(step)) throw new Error("Expected a workflow step mapping");
+      checkPin(step);
+    }
+  }
+  return unpinned;
 }
 
 describe("workflow checks", () => {
   const ref = `actions/checkout@${"a".repeat(40)}`;
 
-  it("reports an unpinned list item after a pinned action", () => {
-    const text = `steps:
-      - name: Pinned
+  function workflow(steps: string) {
+    return `jobs:
+  verify:
+    steps:
+      ${steps}`;
+  }
+
+  it.each(["uses", '"uses"'])("reports an unpinned list item with the key %s", (key) => {
+    const text = workflow(`- name: Pinned
         uses: ${ref} # v6.0.0
-      - uses: actions/checkout@v6`;
+      - ${key}: actions/checkout@v6`);
     expect(unpinnedActions(text)).toEqual(["actions/checkout@v6"]);
+  });
+
+  it("checks job-level references to reusable workflows", () => {
+    const action = "owner/repo/.github/workflows/test.yml@main";
+    expect(unpinnedActions(`jobs:\n  verify:\n    uses: ${action}`)).toEqual([action]);
+  });
+
+  it("ignores both forms of uses in a shell here-document", () => {
+    const text = workflow(`- run: |
+          cat <<'EOF'
+          uses: actions/checkout@v6
+          - uses: actions/checkout@v6
+          EOF
+      - uses: ${ref} # v6.0.0`);
+    expect(unpinnedActions(text)).toEqual([]);
   });
 
   it.each(["'", '"'])("checks action references in %s quotes", (quote) => {
     const unpinned = `${quote}actions/checkout@v6${quote}`;
-    const text = `- uses: ${quote}${ref}${quote} # v6.0.0
-- uses: ${unpinned}`;
+    const text = workflow(`- uses: ${quote}${ref}${quote} # v6.0.0
+      - uses: ${unpinned}`);
     expect(unpinnedActions(text)).toEqual([unpinned]);
   });
 
-  it.each([`./checkout@${"a".repeat(40)} # v6.0.0`, "docker://alpine:3", ref, `"${ref} # v6.0.0"`])(
-    "rejects an invalid action pin: %s",
-    (action) => {
-      expect(unpinnedActions(`uses: ${action}`)).toEqual([action]);
-    },
-  );
+  it.each([
+    `./checkout@${"a".repeat(40)} # v6.0.0`,
+    "docker://alpine:3",
+    `actions/checkout@${"aB".repeat(20)} # v6.0.0`,
+    ref,
+    `"${ref} # v6.0.0"`,
+  ])("rejects an invalid action pin: %s", (action) => {
+    expect(unpinnedActions(workflow(`- uses: ${action}`))).toEqual([action]);
+  });
+
+  it("requires the version comment on the same line", () => {
+    expect(unpinnedActions(workflow(`- uses: ${ref}\n        # v6.0.0`))).toEqual([ref]);
+  });
 
   it("reads checkout settings on ordinary lines and list items", () => {
     const text = "fetch-depth: 0\n- fetch-depth: 1\n- persist-credentials: false";
