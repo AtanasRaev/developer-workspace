@@ -38,6 +38,28 @@ async function expectTabOrder(
   }
 }
 
+const scanPage =
+  '<!doctype html><html lang="en"><body><main><h1>Test page</h1></main></body></html>';
+
+test("the accessibility scan waits for a delayed title", async ({ page }) => {
+  await page.setContent(scanPage);
+  await page.evaluate(() => {
+    document.title = "   ";
+    setTimeout(() => {
+      document.title = "Test page";
+    }, 500);
+  });
+
+  expect(await scanAccessibility(page)).toEqual([]);
+});
+
+test("the accessibility scan reports a missing title after the wait", async ({ page }) => {
+  await page.setContent(scanPage);
+
+  const violations = await scanAccessibility(page);
+  expect(violations.map(({ id }) => id)).toContain("document-title");
+});
+
 test("the keyboard check detects a first field outside the tab order", async ({ page }) => {
   await page.goto("/sign-in");
   const home = page.getByRole("main").getByRole("link", { name: "Developer Workspace" });
