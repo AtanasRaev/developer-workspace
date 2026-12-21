@@ -324,9 +324,7 @@ export class HerdrLocalState {
     // Otherwise let intake reject a candidate below its confirmed minimum.
     const pending =
       previous.pendingMinimum <= now + baselineClockAllowanceMs ? previous.pendingMinimum : 0;
-    const start = Math.max(now, previous.confirmedMinimum, pending);
-    if (start > now + baselineClockAllowanceMs) throw new Error("HERDR_CLOCK_MOVED_BACK");
-    return start;
+    return Math.max(now, previous.confirmedMinimum, pending);
   }
 
   recordDeliveryAttempt(approval: Approval, binding: string, minimum: number) {

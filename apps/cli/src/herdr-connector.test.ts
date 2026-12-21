@@ -937,13 +937,14 @@ async function clockBaseline(
   start: number,
   rows: typeof fixture.inventory.result.agents,
   elapsed = 250,
+  inventoryWait = 30_000,
 ) {
   await until(() => clock.waits().includes(250));
   clock.advance(elapsed);
   const status = await subscribeStatus(fake, start, rows);
   reply(status, ack, true);
   inventory(await call(fake, start + 2, "agent.list"), rows);
-  await until(() => clock.waits().includes(30_000));
+  await until(() => clock.waits().includes(inventoryWait));
   return status;
 }
 
@@ -1378,6 +1379,81 @@ for (const scenario of ["catch up", "within allowance", "unavailable after confl
   );
 }
 
+for (const increasing of [false, true]) {
+  test(
+    `baseline conflict retries are bounded and reset after acknowledgment (increasing: ${increasing})`,
+    { skip, timeout: 30_000 },
+    async (t) => {
+      const { selection, clock, stateDir } = await setup(t);
+      const deviceId = randomUUID();
+      const destination = {
+        server: "https://example.com",
+        deviceId,
+        credential: `herdr1.${deviceId}.${"A".repeat(43)}`,
+      };
+      const storage = new HerdrLocalState(stateDir, clock.now);
+      const approval = storage.approve(selection);
+      const delivery = new HerdrDelivery(destination, storage, clock);
+      delivery.begin(approval);
+      let minimum = clock.now() + 1;
+      let conflict = increasing;
+      const submissions = mockIntake(t, () => {
+        const last = submissions.at(-1)!;
+        if (conflict || (last.kind === "baseline" && Date.parse(last.sentAt) < minimum)) {
+          const required = conflict ? Date.parse(last.sentAt) + 1 : minimum;
+          return { minimum: new Date(required).toISOString() };
+        }
+        return 204;
+      });
+      const agent = {
+        provider: "herdr" as const,
+        agentSessionId: randomUUID(),
+        agentType: "codex" as const,
+        status: "working" as const,
+      };
+      const signal = new AbortController().signal;
+      const send = () => delivery.deliver(approval, [], [agent], signal, () => true);
+
+      await send();
+      assert.equal(submissions.length, 1);
+      assert.equal(delivery.baselineRetryDelay, 0);
+      await send();
+      if (increasing) {
+        for (const delay of [2_000, 4_000, 8_000, 16_000, 30_000, 30_000]) {
+          assert.equal(delivery.baselineRetryDelay, delay);
+          const count: number = submissions.length;
+          // Provider events cannot bypass the retry wait.
+          await send();
+          clock.advance(delay - 1);
+          await send();
+          assert.equal(submissions.length, count);
+          assert.equal(delivery.baselineRetryDelay, 1);
+          clock.advance(1);
+          await send();
+          assert.equal(submissions.length, count + 1);
+        }
+        conflict = false;
+        clock.advance(30_000);
+        await send();
+      } else {
+        assert.equal(submissions.length, 3);
+      }
+      assert.equal(submissions.at(-2)?.kind, "baseline");
+      assert.equal(submissions.at(-1)?.kind, "heartbeat");
+      assert.equal(delivery.baselineRetryDelay, undefined);
+
+      clock.advance(2_000);
+      delivery.interrupt(true);
+      minimum = clock.now() + 1;
+      await send();
+      assert.equal(delivery.baselineRetryDelay, 0);
+      await send();
+      assert.equal(submissions.at(-1)?.kind, "heartbeat");
+      assert.equal(delivery.baselineRetryDelay, undefined);
+    },
+  );
+}
+
 for (const hook of [false, true]) {
   test(
     `a small rollback keeps readings and envelopes at or after the heartbeat (hook: ${hook})`,
@@ -1447,11 +1523,10 @@ test(
     clock.advance(1_000);
     clock.jump(-8_000);
     update(streams.status);
-    const status = await clockBaseline(fake, clock, 6, [{ ...approved, agent_status: "unknown" }]);
+    await clockBaseline(fake, clock, 6, [{ ...approved, agent_status: "unknown" }], 250, 5_750);
     assert.equal(submissions.length, 3);
     assert.ok(connector.pending().some((record) => "kind" in record));
-    clock.advance(8_000);
-    update(status);
+    clock.advance(5_750);
     inventory(await call(fake, 9, "agent.list"), [{ ...approved, agent_status: "unknown" }]);
     await until(() => clock.waits().includes(30_000));
     assertClockBaseline(submissions, 3, "unknown");

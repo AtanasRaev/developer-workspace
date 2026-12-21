@@ -48,6 +48,7 @@ export class HerdrDelivery {
   };
   #retryAt = 0;
   #baselineRetryMinimum?: number;
+  #baselineConflictBackoffMs = 0;
   #nextHintAt = 0;
   #gap = false;
   #blocked = false;
@@ -89,7 +90,11 @@ export class HerdrDelivery {
 
   get baselineRetryDelay() {
     if (this.#baselineRetryMinimum === undefined) return undefined;
-    return Math.max(0, this.#baselineRetryMinimum - this.#clock.now() - baselineClockAllowanceMs);
+    return Math.max(
+      0,
+      this.#baselineRetryMinimum - this.#clock.now() - baselineClockAllowanceMs,
+      this.#retryAt - this.#clock.monotonicNow(),
+    );
   }
 
   get canAuthorizeHint() {
@@ -157,6 +162,10 @@ export class HerdrDelivery {
     try {
       if (!this.#stream) {
         const start = this.#state.nextDeliveryStart(this.#binding, now);
+        if (start > now + baselineClockAllowanceMs) {
+          this.#baselineRetryMinimum = start;
+          return;
+        }
         const sentAt = new Date(start).toISOString();
         this.#stream = {
           id: randomUUID(),
@@ -287,6 +296,7 @@ export class HerdrDelivery {
       if (signal.aborted || !permitted()) break;
       if (status === 204) {
         this.#state.confirmDelivery(approval, this.#binding, minimum);
+        this.#baselineConflictBackoffMs = 0;
         this.#stream!.lastSentAt = sentAt;
         return;
       }
@@ -299,6 +309,12 @@ export class HerdrDelivery {
           // Intake checked the actual bound under the device lock.
           this.#state.confirmDelivery(approval, this.#binding, minimumBaselineAt);
           this.#baselineRetryMinimum = minimumBaselineAt;
+          // Permit the first prompt retry. Repeated conflicts require a monotonic wait.
+          this.#retryAt = this.#clock.monotonicNow() + this.#baselineConflictBackoffMs;
+          this.#baselineConflictBackoffMs = Math.min(
+            30_000,
+            Math.max(2_000, this.#baselineConflictBackoffMs * 2),
+          );
           throw new Error("HERDR_BASELINE_CONFLICT");
         } else {
           // A conflict on the first attempt means this submission did not commit.

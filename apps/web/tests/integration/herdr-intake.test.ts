@@ -438,20 +438,29 @@ it("reports the minimum baseline time without accepting a reading before coverag
   expect(state.attentionReceiptId).not.toBeNull();
 });
 
-it("recovers a legacy baseline bound before the next Blocked alert", async () => {
+it.each([
+  "legacy uninterrupted",
+  "legacy restart",
+  "acknowledged restart",
+  "acknowledged rollback",
+])("recovers a baseline bound before the next Blocked alert (%s)", async (scenario) => {
+  const legacy = scenario.startsWith("legacy");
+  const restart = scenario.endsWith("restart");
   const { id, credential } = await device();
   const reference = Date.now();
   const at = (offset: number) => timestamp(offset, reference);
   const submit = await controlledReceiptIntake();
   const previous = baseline(0, randomUUID(), reference);
-  expect((await submit(at(0), request(credential, previous))).status).toBe(204);
-  const heartbeat = signal(previous, 1, "heartbeat", reference + 6_000);
-  expect((await submit(at(6_000), request(credential, heartbeat))).status).toBe(204);
+  if (legacy) {
+    expect((await submit(at(0), request(credential, previous))).status).toBe(204);
+    const heartbeat = signal(previous, 1, "heartbeat", reference + 6_000);
+    expect((await submit(at(6_000), request(credential, heartbeat))).status).toBe(204);
+  }
 
   const fake = await fakeHerdr({ after: onTestFinished });
   const directory = dirname(fake.endpoint);
   const stateDir = join(directory, "state");
-  let elapsed = 7_000;
+  let elapsed = legacy ? 7_000 : 0;
   const submissions: { input: HerdrSubmissionInput; status: number; minimum: string | null }[] = [];
   const { cert, origin } = await syntheticHttps(
     { after: onTestFinished },
@@ -484,63 +493,81 @@ it("recovers a legacy baseline bound before the next Blocked alert", async () =>
     .update(JSON.stringify([origin, id]))
     .digest("hex");
   await mkdir(stateDir, { mode: 0o700 });
-  await writeFile(
-    join(stateDir, "delivery.json"),
-    JSON.stringify({ binding, lastStart: reference }),
-    { mode: 0o600 },
-  );
-  const child = fork(
-    fileURLToPath(new URL("../../../cli/src/fixtures/herdr-delivery-process.ts", import.meta.url)),
-    [stateDir, fake.endpoint, "--clock", String(reference)],
-    {
-      execArgv: [],
-      stdio: ["ignore", "ignore", "ignore", "ipc"],
-      env: { NODE_ENV: "test", NODE_EXTRA_CA_CERTS: cert },
-    },
-  );
-  onTestFinished(async () => {
-    if (child.exitCode !== null || child.signalCode !== null) return;
-    const exited = once(child, "exit");
-    child.kill();
-    await exited;
-  });
+  if (legacy) {
+    await writeFile(
+      join(stateDir, "delivery.json"),
+      JSON.stringify({ binding, lastStart: reference }),
+      { mode: 0o600 },
+    );
+  }
+  const open = () => {
+    const child = fork(
+      fileURLToPath(
+        new URL("../../../cli/src/fixtures/herdr-delivery-process.ts", import.meta.url),
+      ),
+      [stateDir, fake.endpoint, "--clock", String(reference)],
+      {
+        execArgv: [],
+        stdio: ["ignore", "ignore", "ignore", "ipc"],
+        env: { NODE_ENV: "test", NODE_EXTRA_CA_CERTS: cert },
+      },
+    );
+    onTestFinished(async () => {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      const exited = once(child, "exit");
+      child.kill();
+      await exited;
+    });
+    return child;
+  };
+  let child = open();
   const send = async (value: string | Record<string, string | number>) => {
     const response = once(child, "message", { signal: AbortSignal.timeout(3_000) });
     child.send(value);
     return (await response)[0];
   };
-  const waits = () =>
+  const waits = (expected?: number) =>
     vi.waitFor(async () => {
       const result = await send({ kind: "clock" });
       expect(Array.isArray(result)).toBe(true);
       expect(result).not.toHaveLength(0);
+      if (expected !== undefined) expect(result).toContain(expected);
       return result as number[];
     });
-  expect(await send({ kind: "clock", advance: elapsed, jump: -4_000 })).toEqual([]);
-  expect(await send({ server: origin, deviceId: id, credential })).toBe("started");
-
-  const call = async (index: number, method: string) => {
+  const advance = async (ms: number, jump = 0) => {
+    elapsed += ms;
+    return send({ kind: "clock", advance: ms, jump });
+  };
+  let index = 0;
+  const call = async (method: string) => {
     await until(() => fake.calls.length > index);
-    const current = fake.calls[index]!;
+    const current = fake.calls[index++]!;
     expect(current.request.method).toBe(method);
     return current;
   };
   const ack = { type: "subscription_started" };
   const agent = provider.inventory.result.agents[0]!;
-  const inventory = { type: "agent_list", agents: [agent] };
-  reply(await call(0, "ping"), provider.ping.result);
-  reply(await call(1, "events.subscribe"), ack, true);
-  reply(await call(2, "agent.list"), inventory);
-  const statusStream = await call(3, "events.subscribe");
-  reply(statusStream, ack, true);
-  reply(await call(4, "agent.list"), inventory);
-  await until(() => submissions.length === 1);
-  const scheduledWait = (await waits())[0];
-  expect(submissions[0]).toMatchObject({
-    input: { kind: "baseline", sentAt: at(3_000) },
-    status: 409,
-    minimum: at(6_000),
+  const inventory = (status: string) => ({
+    type: "agent_list",
+    agents: [{ ...agent, agent_status: status }],
   });
+  const subscribe = async (status: string) => {
+    reply(await call("agent.list"), inventory(status));
+    const stream = await call("events.subscribe");
+    reply(stream, ack, true);
+    reply(await call("agent.list"), inventory(status));
+    return stream;
+  };
+  const start = async () => {
+    expect(await send({ server: origin, deviceId: id, credential })).toBe("started");
+    reply(await call("ping"), provider.ping.result);
+    reply(await call("events.subscribe"), ack, true);
+    return subscribe("working");
+  };
+  if (legacy) {
+    expect(await send({ kind: "clock", advance: elapsed, jump: -4_000 })).toEqual([]);
+  }
+  let statusStream = await start();
   const update = (agentStatus: string) =>
     statusStream.socket.write(
       JSON.stringify({
@@ -553,25 +580,58 @@ it("recovers a legacy baseline bound before the next Blocked alert", async () =>
       }) + "\n",
     );
 
-  // At device time 5.25, the bound is within the one-second allowance.
-  elapsed += 2_250;
-  const remaining = await send({ kind: "clock", advance: 2_250 });
-  // The earlier connector only reads on a provider event here. Give both versions the inventory.
-  if (Array.isArray(remaining) && remaining.length) update("working");
-  reply(await call(5, "agent.list"), inventory);
   await waits();
-  elapsed += 1_250;
-  await send({ kind: "clock", advance: 1_250 });
+  if (legacy) {
+    expect(submissions).toMatchObject([
+      { input: { kind: "baseline", sentAt: at(3_000) }, status: 409, minimum: at(6_000) },
+    ]);
+  } else {
+    await advance(6_000);
+    update("unknown");
+    reply(await call("agent.list"), inventory("unknown"));
+    await waits();
+    expect(submissions).toMatchObject([
+      { input: { kind: "baseline" }, status: 204 },
+      { input: { kind: "heartbeat" }, status: 204 },
+      {
+        input: { kind: "observations", sentAt: at(6_000), observations: [{ status: "unknown" }] },
+        status: 204,
+      },
+    ]);
+    await advance(1_000, -4_000);
+    update("unknown");
+    await waits(250);
+    await advance(250);
+    statusStream = await subscribe("unknown");
+    await waits();
+  }
+  const recoveryIndex = submissions.length;
+  if (restart) {
+    // Restart at device time 3.5 with a minimum of 6 saved on disk.
+    await advance(7_500 - elapsed);
+    const exited = once(child, "exit");
+    child.kill("SIGKILL");
+    await exited;
+    child = open();
+    expect(await send({ kind: "clock", advance: elapsed, jump: -4_000 })).toEqual([]);
+    statusStream = await start();
+  }
+  const scheduledWait = (await waits())[0];
+  const expectedWait = 9_000 - elapsed;
+  // At device time 5.25, the bound is within the one-second allowance.
+  const remaining = await advance(9_250 - elapsed);
+  // Also give the earlier connector the inventory so the test checks the missed alert.
+  if (Array.isArray(remaining) && remaining.length) update("working");
+  reply(await call("agent.list"), inventory("working"));
+  await waits();
+  await advance(1_250);
   update("blocked");
-  reply(await call(6, "agent.list"), {
-    ...inventory,
-    agents: [{ ...agent, agent_status: "blocked" }],
-  });
+  reply(await call("agent.list"), inventory("blocked"));
   await waits();
   const state = await db.herdrAgentState.findFirstOrThrow({ where: { deviceId: id } });
   expect(state.attentionReceiptId).not.toBeNull();
-  expect(scheduledWait).toBe(2_000);
-  expect(submissions.slice(1)).toMatchObject([
+  expect(scheduledWait).toBe(expectedWait);
+  expect(submissions.slice(recoveryIndex)).toMatchObject([
     {
       input: { kind: "baseline", sentAt: at(6_000), observations: [{ status: "working" }] },
       status: 204,
