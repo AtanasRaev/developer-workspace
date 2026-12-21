@@ -9,6 +9,8 @@ import {
   GuardError,
   isSuccessfulCiPush,
   main,
+  MAX_RUN_PAGES,
+  RUN_PAGE_SIZE,
   type WorkflowJob,
   type WorkflowRun,
 } from "../../scripts/deploy-guard";
@@ -39,12 +41,15 @@ function fakeFetch(api: FakeApi) {
   const requests: { url: string; headers: Record<string, string> }[] = [];
   const fetchFn: Fetch = async (url, init) => {
     requests.push({ url, headers: init.headers });
-    const path = new URL(url).pathname;
+    const { pathname: path, searchParams } = new URL(url);
     let body: unknown = {};
     if (path.endsWith("/branches/main")) body = { commit: { sha: api.tip } };
-    else if (path.endsWith("/actions/workflows/ci.yml/runs"))
-      body = { workflow_runs: api.runs ?? [] };
-    else {
+    else if (path.endsWith("/actions/workflows/ci.yml/runs")) {
+      // GitHub pages: `page` starts at 1, `per_page` defaults to 30.
+      const size = Number(searchParams.get("per_page") ?? 30);
+      const page = Number(searchParams.get("page") ?? 1);
+      body = { workflow_runs: (api.runs ?? []).slice((page - 1) * size, page * size) };
+    } else {
       const id = /\/actions\/runs\/(\d+)\/jobs$/.exec(path)?.[1];
       body = { jobs: api.jobs?.[Number(id)] ?? [] };
     }
@@ -216,6 +221,69 @@ describe("main", () => {
       jobs: { 11: [verifyOk] },
     });
     expect(code).toBe(0);
+  });
+
+  it("reads the next page of CI runs when a full page has no qualifying run", async () => {
+    const others = Array.from({ length: RUN_PAGE_SIZE }, (_, i) => ({
+      ...goodRun,
+      id: 1000 + i,
+      conclusion: "cancelled",
+    }));
+    const { code, lines, requests } = await run("all", ENV, {
+      tip: SHA,
+      runs: [...others, goodRun],
+      jobs: { 11: [verifyOk] },
+    });
+    expect(code).toBe(0);
+    expect(lines.join("\n")).toContain(`CI run 11 (job Verify) succeeded for ${SHA}`);
+    const pages = requests
+      .filter((r) => r.url.includes("/runs?"))
+      .map((r) => Object.fromEntries(new URL(r.url).searchParams));
+    expect(pages).toEqual([
+      expect.objectContaining({ per_page: String(RUN_PAGE_SIZE), page: "1", head_sha: SHA }),
+      expect.objectContaining({ per_page: String(RUN_PAGE_SIZE), page: "2", head_sha: SHA }),
+    ]);
+  });
+
+  it("stops reading pages at the first qualifying run", async () => {
+    const runs = Array.from({ length: RUN_PAGE_SIZE * 3 }, (_, i) => ({ ...goodRun, id: 500 + i }));
+    const { code, requests } = await run("all", ENV, {
+      tip: SHA,
+      runs,
+      jobs: { 500: [verifyOk] },
+    });
+    expect(code).toBe(0);
+    expect(requests.filter((r) => r.url.includes("/runs?"))).toHaveLength(1);
+    expect(requests.filter((r) => r.url.includes("/jobs"))).toHaveLength(1);
+  });
+
+  it("does not request another page after a short page", async () => {
+    const { code, requests } = await run("all", ENV, {
+      tip: SHA,
+      runs: [{ ...goodRun, conclusion: "failure" }],
+    });
+    expect(code).toBe(1);
+    expect(requests.filter((r) => r.url.includes("/runs?"))).toHaveLength(1);
+  });
+
+  it("refuses (fails closed) after the last page GitHub returns, without a qualifying run", async () => {
+    const runs = Array.from({ length: RUN_PAGE_SIZE * (MAX_RUN_PAGES + 1) }, (_, i) => ({
+      ...goodRun,
+      id: 2000 + i,
+      conclusion: "failure",
+    }));
+    runs.push({ ...goodRun, id: 11, conclusion: "success" });
+    const { code, lines, requests } = await run("all", ENV, {
+      tip: SHA,
+      runs,
+      jobs: { 11: [verifyOk] },
+    });
+    expect(code).toBe(1);
+    expect(lines[0]).toMatch(
+      new RegExp(`in the first ${MAX_RUN_PAGES * RUN_PAGE_SIZE} CI runs of pushes to main`),
+    );
+    expect(requests.filter((r) => r.url.includes("/runs?"))).toHaveLength(MAX_RUN_PAGES);
+    expect(requests.filter((r) => r.url.includes("/jobs"))).toHaveLength(0);
   });
 
   it("mode tip checks the ref and the tip only", async () => {

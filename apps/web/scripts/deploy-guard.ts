@@ -7,7 +7,8 @@
  *   (b) The commit to deploy is the current tip of `main` (checked again before the migration
  *       and before the deployment).
  *   (c) A successful CI run (`.github/workflows/ci.yml`, job `Verify`) exists for this exact
- *       commit, for a `push` event on `main`.
+ *       commit, for a `push` event on `main`. The guard reads the CI runs page by page and stops
+ *       at the first qualifying run.
  *
  * These checks protect against mistakes. They do not protect against a person with write access,
  * because that person can change this file or the workflow on a branch.
@@ -24,6 +25,10 @@
 export const MAIN_REF = "refs/heads/main";
 export const CI_WORKFLOW_PATH = ".github/workflows/ci.yml";
 export const CI_JOB_NAME = "Verify";
+/** Runs per page of the CI run list (the GitHub maximum). */
+export const RUN_PAGE_SIZE = 100;
+/** GitHub returns at most 1,000 runs for a filtered run list, so 10 pages of 100. */
+export const MAX_RUN_PAGES = 10;
 
 const SHA = /^[0-9a-f]{40}$/;
 
@@ -87,14 +92,16 @@ export function hasSuccessfulVerifyJob(jobs: readonly WorkflowJob[]): boolean {
 
 /**
  * (c) Returns the ID of a successful CI run for the commit. `jobsOf` reads the jobs of a run.
- * Each run must pass `isSuccessfulCiPush` (the API filter is not trusted alone).
+ * Each run must pass `isSuccessfulCiPush` (the API filter is not trusted alone). `runs` can be
+ * an async iterable: the guard stops reading at the first qualifying run.
  */
 export async function findSuccessfulCiRun(
   sha: string,
-  runs: readonly WorkflowRun[],
+  runs: Iterable<WorkflowRun> | AsyncIterable<WorkflowRun>,
   jobsOf: (runId: number) => Promise<readonly WorkflowJob[]>,
 ): Promise<number> {
-  for (const run of runs.filter((candidate) => isSuccessfulCiPush(candidate, sha))) {
+  for await (const run of runs) {
+    if (!isSuccessfulCiPush(run, sha)) continue;
     if (hasSuccessfulVerifyJob(await jobsOf(run.id))) return run.id;
   }
   throw new GuardError(
@@ -136,18 +143,31 @@ export function githubApi(env: Readonly<Record<string, string | undefined>>, fet
       const branch = (await get("/branches/main")) as { commit?: { sha?: string } };
       return branch.commit?.sha;
     },
-    async ciRuns(sha: string): Promise<WorkflowRun[]> {
-      // GitHub can omit completed runs when the request filters by status.
-      const query = new URLSearchParams({
-        branch: "main",
-        event: "push",
-        head_sha: sha,
-        per_page: "20",
-      });
-      const result = (await get(`/actions/workflows/ci.yml/runs?${query}`)) as {
-        workflow_runs?: WorkflowRun[];
-      };
-      return result.workflow_runs ?? [];
+    /**
+     * The CI runs of pushes to main for the commit, newest first, one page at a time. A page
+     * with fewer than `RUN_PAGE_SIZE` runs is the last page. After `MAX_RUN_PAGES` full pages
+     * the guard stops (fails closed), because GitHub returns no runs past that point.
+     */
+    async *ciRuns(sha: string): AsyncGenerator<WorkflowRun> {
+      for (let page = 1; page <= MAX_RUN_PAGES; page += 1) {
+        // GitHub can omit completed runs when the request filters by status.
+        const query = new URLSearchParams({
+          branch: "main",
+          event: "push",
+          head_sha: sha,
+          per_page: String(RUN_PAGE_SIZE),
+          page: String(page),
+        });
+        const result = (await get(`/actions/workflows/ci.yml/runs?${query}`)) as {
+          workflow_runs?: WorkflowRun[];
+        };
+        const runs = result.workflow_runs ?? [];
+        yield* runs;
+        if (runs.length < RUN_PAGE_SIZE) return;
+      }
+      throw new GuardError(
+        `No successful CI run (job ${CI_JOB_NAME}) for ${sha} in the first ${MAX_RUN_PAGES * RUN_PAGE_SIZE} CI runs of pushes to main. Push again to start a new CI run.`,
+      );
     },
     async jobs(runId: number): Promise<WorkflowJob[]> {
       const result = (await get(`/actions/runs/${runId}/jobs?filter=latest&per_page=100`)) as {
@@ -172,7 +192,7 @@ export async function main(
     const api = githubApi(env, fetchFn);
     checkTip(sha, await api.tipOfMain());
     if (mode === "all") {
-      const runId = await findSuccessfulCiRun(sha, await api.ciRuns(sha), (id) => api.jobs(id));
+      const runId = await findSuccessfulCiRun(sha, api.ciRuns(sha), (id) => api.jobs(id));
       log(`CI run ${runId} (job ${CI_JOB_NAME}) succeeded for ${sha} on a push to main.`);
     }
     log(`${sha} is the tip of main.`);
