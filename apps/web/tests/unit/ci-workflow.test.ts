@@ -234,6 +234,17 @@ describe("ci.yml", () => {
     expect(steps[billing]).toContain("pnpm test:e2e billing.spec.ts");
     expect(steps[billing]).not.toMatch(/^\s*if:/m);
   });
+
+  it("limits Verify to 45 minutes and installs only the Chromium headless shell with its dependencies", () => {
+    const verify = parseDocument(ci).getIn(["jobs", "verify"], true);
+    if (!isMap(verify)) throw new Error("Expected a Verify job mapping");
+    expect(verify.get("timeout-minutes")).toBe(45);
+    const steps = verify.get("steps", true);
+    if (!isSeq(steps)) throw new Error("Expected a sequence of Verify steps");
+    expect(steps.items.filter(isMap).map((step) => step.get("run"))).toContain(
+      "pnpm --filter @devws/web exec playwright install --with-deps --only-shell chromium",
+    );
+  });
 });
 
 describe("all workflows", () => {

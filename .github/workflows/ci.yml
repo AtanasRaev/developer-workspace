@@ -20,7 +20,7 @@ jobs:
   verify:
     name: Verify
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
 
     services:
       # A new, empty PostgreSQL database for each run. The values are synthetic and test-only:
@@ -177,7 +177,7 @@ jobs:
         run: pnpm --filter @devws/web exec node scripts/check-js-budget.ts
 
       - name: Install the Chromium browser for Playwright
-        run: pnpm --filter @devws/web exec playwright install --with-deps chromium
+        run: pnpm --filter @devws/web exec playwright install --with-deps --only-shell chromium
 
       - name: E2E tests (after the integration tests, never at the same time)
         env:

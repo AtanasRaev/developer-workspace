@@ -67,7 +67,7 @@ File: `.github/workflows/ci.yml`. Triggers: each `push` (all branches) and each 
 | Integration tests (with the fresh-migration test) | `pnpm test:integration`                                                                                                                                                                                                                                                                   |
 | Build without secrets                             | `env -i PATH=... HOME=... CI=true NEXT_TELEMETRY_DISABLED=1 node apps/web/scripts/with-font-fixture.ts pnpm build`                                                                                                                                                                        |
 | First-load JavaScript budget                      | `pnpm --filter @devws/web exec node scripts/check-js-budget.ts`                                                                                                                                                                                                                           |
-| Chromium for Playwright                           | `pnpm --filter @devws/web exec playwright install --with-deps chromium`                                                                                                                                                                                                                   |
+| Chromium for Playwright                           | `pnpm --filter @devws/web exec playwright install --with-deps --only-shell chromium`                                                                                                                                                                                                      |
 | E2E tests                                         | `node apps/web/scripts/with-font-fixture.ts pnpm test:e2e` (after the integration tests)                                                                                                                                                                                                  |
 | E2E billing controls                              | `DEVWS_E2E_BILLING_ENABLED=1 node apps/web/scripts/with-font-fixture.ts pnpm test:e2e billing.spec.ts` (after the default browser suite)                                                                                                                                                  |
 | Playwright results of a failed run                | Artifact `playwright-results`, kept for 7 days                                                                                                                                                                                                                                            |
@@ -75,7 +75,7 @@ File: `.github/workflows/ci.yml`. Triggers: each `push` (all branches) and each 
 Rules:
 
 - **Check name:** the job name is `Verify`. The deploy guard looks for a successful job `Verify`, and the owner checks `Verify` by hand before a merge. Do not rename the job without a change to `apps/web/scripts/deploy-guard.ts` and this document.
-- `Verify` runs the integration tests and E2E tests in sequence against its test database.
+- `Verify` has a 45-minute time limit. It runs the integration tests and E2E tests in sequence against its test database.
 - The job uses only `contents: read`. It uses no repository secrets. For CI workflows on pull requests from forks, GitHub gives the workflow a read-only `GITHUB_TOKEN` and withholds repository secrets. [GitHub Actions events for forks](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflows-in-forked-repositories)
 - Concurrency uses one group per branch ref or pull request ref. A new run can cancel an older run in that group. On `main`, CI uses `ci-main-<sha>` and disables cancellation of in-progress runs. Different commits thus have separate groups. GitHub keeps only one pending run in each group and can replace a pending run for the same SHA.
 - Checkout: `fetch-depth: 0` (full history) for all events. The migration check of a pull request needs the base commit. Do not use an expression such as `${{ github.event_name == 'pull_request' && 0 || 1 }}`: `0` is falsy in GitHub expressions, so the result is always `1`. The first v0.0.7 version had this error, and the check stopped with "The base commit is not available" on each pull request. `apps/web/tests/unit/ci-workflow.test.ts` makes sure that `ci.yml` has `fetch-depth: 0` and no `&& <falsy value> ||` expression.
@@ -766,19 +766,11 @@ GitHub Actions usage on standard hosted runners is free for public repositories.
 
 ### Estimate for one run
 
-These estimates use the original 2-core runner without caches. Actual run times can differ.
+On 21 December 2026, 15 successful `Verify` jobs took 21 to 26 minutes. The median was 21 minutes 45 seconds. Integration tests took the most time. The 45-minute limit allows for slower tests and downloads.
 
-| CI step (job `Verify`)                                               | Minutes (estimate)         |
-| -------------------------------------------------------------------- | -------------------------- |
-| Job setup, PostgreSQL service container, checkout (full history)     | 0.5 to 1                   |
-| Node.js, Corepack, `pnpm install --frozen-lockfile` (no cache)       | 1 to 1.5                   |
-| Lint, typecheck, format check, migration check, migrations           | 1.5 to 2                   |
-| Unit tests (about 590 tests)                                         | 0.5                        |
-| Integration tests (213 tests, local service database)                | 1.5 to 3                   |
-| Build without secrets                                                | 1.5 to 2                   |
-| Chromium and its system libraries (`playwright install --with-deps`) | 1 to 2                     |
-| E2E (second `next build`, 12 tests)                                  | 2 to 3                     |
-| **Total for one CI run (rounded up for the job)**                    | **about 10 to 15, use 13** |
+In [run 50865321117, attempt 1](https://github.com/AtanasRaev/developer-workspace/actions/runs/50865321117/job/156997901181), the Chromium installation took 7 minutes 26 seconds. The job reached the previous 30-minute limit during the E2E tests. CI now installs only the Chromium headless shell and its dependencies.
+
+The deployment estimates use the original 2-core runner without caches. Actual run times can differ.
 
 | Deploy step (job `Deploy development`)                              | Minutes (estimate)      |
 | ------------------------------------------------------------------- | ----------------------- |
