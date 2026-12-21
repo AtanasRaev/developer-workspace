@@ -971,19 +971,20 @@ model HerdrDevice {
 }
 
 model HerdrSubmission {
-  id                 String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  workspaceId        String   @db.Uuid
-  deviceId           String   @db.Uuid
-  submissionId       String   @db.Uuid
-  streamId           String   @db.Uuid
-  sequence           Int
-  kind               String
-  sentAt             DateTime @db.Timestamptz(3)
-  receivedAt         DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(3)
-  digest             Bytes
-  observations       Json
-  gapBeforeBaseline  Boolean
-  attentionPositions Int[]    @default([])
+  id                    String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId           String   @db.Uuid
+  deviceId              String   @db.Uuid
+  submissionId          String   @db.Uuid
+  streamId              String   @db.Uuid
+  sequence              Int
+  kind                  String
+  sentAt                DateTime @db.Timestamptz(3)
+  receivedAt            DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(3)
+  digest                Bytes
+  observations          Json
+  gapBeforeBaseline     Boolean
+  attentionPositions    Int[]    @default([])
+  observationIdsPending Boolean  @default(false) @ignore
 
   device HerdrDevice @relation(fields: [workspaceId, deviceId], references: [workspaceId, id], onDelete: Cascade, onUpdate: Restrict)
 

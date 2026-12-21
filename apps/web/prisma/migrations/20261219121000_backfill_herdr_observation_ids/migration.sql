@@ -40,8 +40,15 @@ BEGIN
         IF saved <> jsonb_array_length(receipt.observations) THEN
             RAISE EXCEPTION 'Existing Herdr observation IDs are not unique within a device binding';
         END IF;
+        -- Remove the receipt from the pending index in the same transaction
+        -- that records and checks its IDs.
+        UPDATE "HerdrSubmission" SET "observationIdsPending" = false
+        WHERE id = receipt.id AND "observationIdsPending";
         last_id := receipt.id;
         COMMIT;
     END LOOP;
+    -- No new receipt uses the pending index. Disable the historical check
+    -- after all batches commit so normal intake performs only the ledger check.
+    ALTER TABLE "HerdrSubmission" DISABLE TRIGGER "HerdrSubmission_01_pending_observation_guard";
 END;
 $backfill$;
