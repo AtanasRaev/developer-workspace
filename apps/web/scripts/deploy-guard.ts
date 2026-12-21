@@ -54,8 +54,9 @@ export class GuardError extends Error {
 /** (a) The run must be on the branch main. A tag or another branch is refused. */
 export function checkRef(ref: string | undefined, refType: string | undefined): void {
   if (refType !== "branch" || ref !== MAIN_REF) {
+    // Fixed text only: the ref name comes from the dispatcher and is not printed.
     throw new GuardError(
-      `The deploy workflow runs only on the branch main. This run is on ${refType ?? "unknown"} ${ref ?? "unknown"}.`,
+      "The deploy workflow runs only on the branch main. This run is on another branch or a tag.",
     );
   }
 }
@@ -64,8 +65,10 @@ export function checkRef(ref: string | undefined, refType: string | undefined): 
 export function checkTip(sha: string, tip: string | undefined): void {
   if (!SHA.test(sha)) throw new GuardError("The commit SHA to deploy is not valid.");
   if (tip !== sha) {
+    // Only a validated SHA is printed.
+    const shown = tip !== undefined && SHA.test(tip) ? tip : "unknown";
     throw new GuardError(
-      `${sha} is not the tip of main (the tip is ${tip ?? "unknown"}). Run the workflow again on main.`,
+      `${sha} is not the tip of main (the tip is ${shown}). Run the workflow again on main.`,
     );
   }
 }
@@ -115,8 +118,18 @@ export type Fetch = (
 ) => Promise<{
   ok: boolean;
   status: number;
+  headers: { get(name: string): string | null };
   json(): Promise<unknown>;
 }>;
+
+/**
+ * True when a `Link` response header has a `rel="next"` entry (GitHub REST API pagination).
+ * Only the presence is used: the guard builds each page URL itself from the configured API base.
+ */
+export function hasNextPage(link: string | null): boolean {
+  if (!link) return false;
+  return link.split(",").some((entry) => /;\s*rel="(?:[^"]*\s)?next(?:\s[^"]*)?"/.test(entry));
+}
 
 /** A small GitHub REST API client. It never prints the token or a response body. */
 export function githubApi(env: Readonly<Record<string, string | undefined>>, fetchFn: Fetch) {
@@ -127,7 +140,7 @@ export function githubApi(env: Readonly<Record<string, string | undefined>>, fet
     throw new Error("GITHUB_REPOSITORY is not valid.");
   }
   const base = `${env.GITHUB_API_URL ?? "https://api.github.com"}/repos/${repository}`;
-  const get = async (path: string): Promise<unknown> => {
+  const request = async (path: string): Promise<{ body: unknown; next: boolean }> => {
     const response = await fetchFn(`${base}${path}`, {
       headers: {
         Accept: "application/vnd.github+json",
@@ -136,17 +149,19 @@ export function githubApi(env: Readonly<Record<string, string | undefined>>, fet
       },
     });
     if (!response.ok) throw new Error(`GitHub API request failed (status ${response.status}).`);
-    return response.json();
+    return { body: await response.json(), next: hasNextPage(response.headers.get("link")) };
   };
+  const get = async (path: string): Promise<unknown> => (await request(path)).body;
   return {
     async tipOfMain(): Promise<string | undefined> {
       const branch = (await get("/branches/main")) as { commit?: { sha?: string } };
       return branch.commit?.sha;
     },
     /**
-     * The CI runs of pushes to main for the commit, newest first, one page at a time. A page
-     * with fewer than `RUN_PAGE_SIZE` runs is the last page. After `MAX_RUN_PAGES` full pages
-     * the guard stops (fails closed), because GitHub returns no runs past that point.
+     * The CI runs of pushes to main for the commit, newest first, one page at a time. The guard
+     * requests the next page only when the response has a `Link` header with `rel="next"`.
+     * After `MAX_RUN_PAGES` pages the guard stops (fails closed), because GitHub returns no runs
+     * past that point.
      */
     async *ciRuns(sha: string): AsyncGenerator<WorkflowRun> {
       for (let page = 1; page <= MAX_RUN_PAGES; page += 1) {
@@ -158,12 +173,9 @@ export function githubApi(env: Readonly<Record<string, string | undefined>>, fet
           per_page: String(RUN_PAGE_SIZE),
           page: String(page),
         });
-        const result = (await get(`/actions/workflows/ci.yml/runs?${query}`)) as {
-          workflow_runs?: WorkflowRun[];
-        };
-        const runs = result.workflow_runs ?? [];
-        yield* runs;
-        if (runs.length < RUN_PAGE_SIZE) return;
+        const { body, next } = await request(`/actions/workflows/ci.yml/runs?${query}`);
+        yield* (body as { workflow_runs?: WorkflowRun[] }).workflow_runs ?? [];
+        if (!next) return;
       }
       throw new GuardError(
         `No successful CI run (job ${CI_JOB_NAME}) for ${sha} in the first ${MAX_RUN_PAGES * RUN_PAGE_SIZE} CI runs of pushes to main. Push again to start a new CI run.`,
@@ -192,8 +204,9 @@ export async function main(
     const api = githubApi(env, fetchFn);
     checkTip(sha, await api.tipOfMain());
     if (mode === "all") {
-      const runId = await findSuccessfulCiRun(sha, api.ciRuns(sha), (id) => api.jobs(id));
-      log(`CI run ${runId} (job ${CI_JOB_NAME}) succeeded for ${sha} on a push to main.`);
+      await findSuccessfulCiRun(sha, api.ciRuns(sha), (id) => api.jobs(id));
+      // The run ID is not printed: the output contains commit SHAs and fixed messages only.
+      log(`A successful CI run (job ${CI_JOB_NAME}) exists for ${sha} on a push to main.`);
     }
     log(`${sha} is the tip of main.`);
     return 0;
