@@ -181,19 +181,22 @@ function relationTypes(value: string): string[] | undefined {
 
 /**
  * True when a `Link` response header has a link with the relation `next` for the requested
- * resource (GitHub REST API pagination). The parser follows RFC 8288 (section 3 and Appendix B)
- * strictly:
+ * resource (GitHub REST API pagination). The parser reads the field with the RFC 8288 syntax
+ * (section 3 and Appendix B) and applies these checks:
  * - each link is `<URI-Reference>` followed by parameters; the target is not empty, uses only
  *   RFC 3986 URI-reference characters, each `%` is followed by two hexadecimal digits, and
- *   WHATWG URL parses it;
- * - a parameter is `; token [= token / quoted-string]` (RFC 7230 tokens, an empty value is
- *   malformed); quoted strings allow `qdtext` and backslash escapes;
+ *   WHATWG URL parses it (the full RFC 3986 grammar is not enforced: for example a second `#`
+ *   passes; an extension relation type gets the same checks plus a scheme);
+ * - a parameter is `; token [= token / quoted-string]` (RFC 7230 tokens); after `=` the value
+ *   is a non-empty token or a quoted string (an empty quoted string `""` is allowed); quoted
+ *   strings allow `qdtext` and backslash escapes;
  * - whitespace is HTTP whitespace (space and horizontal tab) only, also between relation types;
- * - each link needs a `rel` parameter; only the first one counts; its value holds one or more
- *   relation types (registered names or absolute URIs, RFC 8288 section 3.3), compared without
- *   regard to case;
+ * - each link needs a `rel` parameter; only the first `rel` of a link is checked and used (a
+ *   later `rel` gets only the parameter syntax check); its value holds at least one relation
+ *   type, and each type matches the registered name syntax (RFC 8288 section 3.3) or passes the
+ *   target checks above and has a scheme; types are compared without regard to case;
  * - a link with an `anchor` parameter describes another resource and is ignored.
- * If any link of the field breaks one of these rules, also after a valid `next` link, the result
+ * If any link of the field fails one of these checks, also after a valid `next` link, the result
  * is `false` (no further page: the guard fails closed). Only the
  * presence is used: the guard builds each page URL itself from the configured API base.
  */
