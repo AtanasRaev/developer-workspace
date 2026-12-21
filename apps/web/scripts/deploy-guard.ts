@@ -51,6 +51,29 @@ export class GuardError extends Error {
   override name = "GuardError";
 }
 
+/** An error with a fixed message (exit code 2). Only these messages are printed. */
+export class StopError extends Error {
+  override name = "StopError";
+}
+
+/** Fixed messages for HTTP statuses of the GitHub API. Other statuses use a fixed fallback. */
+const STATUS_MESSAGES: Readonly<Record<number, string>> = {
+  401: "GitHub API request failed (status 401).",
+  403: "GitHub API request failed (status 403).",
+  404: "GitHub API request failed (status 404).",
+  422: "GitHub API request failed (status 422).",
+  429: "GitHub API request failed (status 429).",
+  500: "GitHub API request failed (status 500).",
+  502: "GitHub API request failed (status 502).",
+  503: "GitHub API request failed (status 503).",
+  504: "GitHub API request failed (status 504).",
+};
+
+/** The fixed message for an unsuccessful HTTP status. */
+export function statusMessage(status: number): string {
+  return STATUS_MESSAGES[status] ?? "GitHub API request failed (other status).";
+}
+
 /** (a) The run must be on the branch main. A tag or another branch is refused. */
 export function checkRef(ref: string | undefined, refType: string | undefined): void {
   if (refType !== "branch" || ref !== MAIN_REF) {
@@ -123,33 +146,60 @@ export type Fetch = (
 }>;
 
 /**
- * True when a `Link` response header has a `rel="next"` entry (GitHub REST API pagination).
- * Only the presence is used: the guard builds each page URL itself from the configured API base.
+ * True when a `Link` response header has a link with the relation `next` (GitHub REST API
+ * pagination). RFC 8288: the `rel` value is a token or a quoted string, it can hold several
+ * relation types separated by spaces, and registered relation types compare without regard to
+ * case. Only the presence is used: the guard builds each page URL itself from the API base.
  */
 export function hasNextPage(link: string | null): boolean {
   if (!link) return false;
-  return link.split(",").some((entry) => /;\s*rel="(?:[^"]*\s)?next(?:\s[^"]*)?"/.test(entry));
+  // Each link starts with `<URI>`. The parameters follow it, up to the next `<`.
+  for (const entry of link.split(/,(?=\s*<)/)) {
+    const params = entry.replace(/^\s*<[^>]*>/, "");
+    // Name/value pairs, left to right. A quoted value is consumed whole, so text inside it
+    // (for example `title="x; rel=next"`) is not read as a parameter.
+    for (const match of params.matchAll(/;\s*([^\s=;,"]+)\s*(?:=\s*(?:"([^"]*)"|([^\s;,"]*)))?/g)) {
+      if (match[1]?.toLowerCase() !== "rel") continue;
+      const relations = (match[2] ?? match[3] ?? "").toLowerCase().split(/\s+/);
+      if (relations.includes("next")) return true;
+    }
+  }
+  return false;
 }
 
 /** A small GitHub REST API client. It never prints the token or a response body. */
 export function githubApi(env: Readonly<Record<string, string | undefined>>, fetchFn: Fetch) {
   const token = env.GITHUB_TOKEN;
   const repository = env.GITHUB_REPOSITORY;
-  if (!token) throw new Error("GITHUB_TOKEN is not set.");
+  if (!token) throw new StopError("GITHUB_TOKEN is not set.");
   if (!repository || !/^[\w.-]+\/[\w.-]+$/.test(repository)) {
-    throw new Error("GITHUB_REPOSITORY is not valid.");
+    throw new StopError("GITHUB_REPOSITORY is not valid.");
   }
   const base = `${env.GITHUB_API_URL ?? "https://api.github.com"}/repos/${repository}`;
   const request = async (path: string): Promise<{ body: unknown; next: boolean }> => {
-    const response = await fetchFn(`${base}${path}`, {
-      headers: {
-        Accept: "application/vnd.github+json",
-        Authorization: `Bearer ${token}`,
-        "X-GitHub-Api-Version": "2022-11-28",
-      },
-    });
-    if (!response.ok) throw new Error(`GitHub API request failed (status ${response.status}).`);
-    return { body: await response.json(), next: hasNextPage(response.headers.get("link")) };
+    let response: Awaited<ReturnType<Fetch>>;
+    try {
+      response = await fetchFn(`${base}${path}`, {
+        headers: {
+          Accept: "application/vnd.github+json",
+          Authorization: `Bearer ${token}`,
+          "X-GitHub-Api-Version": "2022-11-28",
+        },
+      });
+    } catch {
+      throw new StopError("The GitHub API request could not be completed.");
+    }
+    if (!response.ok) throw new StopError(statusMessage(response.status));
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch {
+      throw new StopError("The GitHub API response is not valid JSON.");
+    }
+    if (typeof body !== "object" || body === null) {
+      throw new StopError("The GitHub API response is not a JSON object.");
+    }
+    return { body, next: hasNextPage(response.headers.get("link")) };
   };
   const get = async (path: string): Promise<unknown> => (await request(path)).body;
   return {
@@ -198,7 +248,7 @@ export async function main(
   log: (line: string) => void = console.log,
 ): Promise<number> {
   try {
-    if (mode !== "all" && mode !== "tip") throw new Error("Usage: deploy-guard.ts all | tip");
+    if (mode !== "all" && mode !== "tip") throw new StopError("Usage: deploy-guard.ts all | tip");
     const sha = env.DEPLOY_SHA ?? "";
     checkRef(env.GITHUB_REF, env.GITHUB_REF_TYPE);
     const api = githubApi(env, fetchFn);
@@ -215,11 +265,8 @@ export async function main(
       log(`::error::${error.message}`);
       return 1;
     }
-    // The messages of this file contain no values. Other errors: the class name only.
-    const message =
-      error instanceof Error && /^(Usage|GITHUB_|GitHub API)/.test(error.message)
-        ? error.message
-        : ((error as Error)?.name ?? "Error");
+    // Fixed messages only. Any other error gets a fixed fallback without its message or name.
+    const message = error instanceof StopError ? error.message : "Unexpected error.";
     log(`::error::The deploy guard stopped: ${message}`);
     return 2;
   }

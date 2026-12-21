@@ -37,6 +37,10 @@ type FakeApi = {
   status?: number;
   /** Overrides the `rel="next"` link of a run page. Default: a next link while runs remain. */
   nextLink?: (page: number, pageCount: number) => boolean;
+  /** Overrides the raw `Link` header of a run page. */
+  linkHeader?: (page: number, nextUrl: string) => string | null;
+  /** Fails one request: reject it, return invalid JSON, return a non-object, or an HTTP status. */
+  fail?: (url: URL) => "reject" | "json" | "null" | number | undefined;
 };
 
 /** A fake GitHub API. It records the requested URLs and the headers. */
@@ -56,23 +60,26 @@ function fakeFetch(api: FakeApi) {
       body = { total_count: all.length, workflow_runs: all.slice((page - 1) * size, page * size) };
       const pageCount = Math.ceil(all.length / size);
       const next = api.nextLink ? api.nextLink(page, pageCount) : page < pageCount;
-      if (next) {
-        const nextUrl = new URL(url);
-        nextUrl.searchParams.set("page", String(page + 1));
-        link = `<${nextUrl}>; rel="next", <${nextUrl}>; rel="last"`;
-      } else if (page > 1) {
-        link = `<${url}>; rel="prev", <${url}>; rel="first"`;
-      }
+      const nextUrl = new URL(url);
+      nextUrl.searchParams.set("page", String(page + 1));
+      if (api.linkHeader) link = api.linkHeader(page, String(nextUrl));
+      else if (next) link = `<${nextUrl}>; rel="next", <${nextUrl}>; rel="last"`;
+      else if (page > 1) link = `<${url}>; rel="prev", <${url}>; rel="first"`;
     } else {
       const id = /\/actions\/runs\/(\d+)\/jobs$/.exec(path)?.[1];
       body = { jobs: api.jobs?.[Number(id)] ?? [] };
     }
-    const status = api.status ?? 200;
+    const failure = api.fail?.(new URL(url));
+    if (failure === "reject") throw new TypeError(`fetch failed: ${url} secret-detail`);
+    const status = typeof failure === "number" ? failure : (api.status ?? 200);
     return {
       ok: status < 300,
       status,
       headers: { get: (name: string) => (name.toLowerCase() === "link" ? link : null) },
-      json: async () => body,
+      json: async () => {
+        if (failure === "json") throw new SyntaxError("Unexpected token < in JSON: secret-detail");
+        return failure === "null" ? null : body;
+      },
     };
   };
   return { fetchFn, requests };
@@ -132,6 +139,13 @@ describe("hasNextPage", () => {
     expect(hasNextPage(`<${url}>; rel="last", <${url}>; rel="next"`)).toBe(true);
     expect(hasNextPage(`<${url}>; rel="prev", <${url}>; rel="first"`)).toBe(false);
     expect(hasNextPage(`<${url}>; rel="nextish"`)).toBe(false);
+    expect(hasNextPage(`<${url}>; rel=next`)).toBe(true);
+    expect(hasNextPage(`<${url}>; rel="NEXT"`)).toBe(true);
+    expect(hasNextPage(`<${url}>; rel="prev next"`)).toBe(true);
+    expect(hasNextPage(`<${url}>; title="rel=next"`)).toBe(false);
+    expect(hasNextPage(`<${url}>; title="x; rel=next"; rel="last"`)).toBe(false);
+    expect(hasNextPage(`<${url}>; title="x; rel=last"; REL="next"`)).toBe(true);
+    expect(hasNextPage(`<https://example.test/next>; rel="last"`)).toBe(false);
     expect(hasNextPage("")).toBe(false);
     expect(hasNextPage(null)).toBe(false);
   });
@@ -384,9 +398,75 @@ describe("main", () => {
   });
 
   it("stops with exit code 2 on an API error, a missing token or a wrong mode", async () => {
-    expect((await run("all", ENV, { status: 403 })).lines[0]).toMatch(/status 403/);
-    expect((await run("all", ENV, { status: 403 })).code).toBe(2);
-    expect((await run("all", { ...ENV, GITHUB_TOKEN: "" }, { tip: SHA })).code).toBe(2);
-    expect((await run("deploy", ENV, { tip: SHA })).code).toBe(2);
+    const stop = (message: string) => [`::error::The deploy guard stopped: ${message}`];
+    const forbidden = await run("all", ENV, { status: 403 });
+    expect(forbidden).toMatchObject({
+      code: 2,
+      lines: stop("GitHub API request failed (status 403)."),
+    });
+    const noToken = await run("all", { ...ENV, GITHUB_TOKEN: "" }, { tip: SHA });
+    expect(noToken).toMatchObject({ code: 2, lines: stop("GITHUB_TOKEN is not set.") });
+    const badRepo = await run("all", { ...ENV, GITHUB_REPOSITORY: "a b" }, { tip: SHA });
+    expect(badRepo).toMatchObject({ code: 2, lines: stop("GITHUB_REPOSITORY is not valid.") });
+    const wrongMode = await run("deploy", ENV, { tip: SHA });
+    expect(wrongMode).toMatchObject({ code: 2, lines: stop("Usage: deploy-guard.ts all | tip") });
+  });
+
+  const fullPage = Array.from({ length: RUN_PAGE_SIZE }, (_, i) => ({
+    ...goodRun,
+    id: 5000 + i,
+    conclusion: "failure",
+  }));
+  const onPage2 = (url: URL) =>
+    url.pathname.endsWith("/runs") && url.searchParams.get("page") === "2";
+
+  it.each([
+    ["HTTP 503 on page 2", 503, "GitHub API request failed (status 503)."],
+    ["an unlisted HTTP status on page 2", 418, "GitHub API request failed (other status)."],
+    ["invalid JSON on page 2", "json", "The GitHub API response is not valid JSON."],
+    ["a JSON null on page 2", "null", "The GitHub API response is not a JSON object."],
+    ["a rejected request on page 2", "reject", "The GitHub API request could not be completed."],
+  ] as const)("prints a fixed message for %s (exit 2)", async (_, failure, message) => {
+    const { code, lines } = await run("all", ENV, {
+      tip: SHA,
+      runs: [...fullPage, goodRun],
+      jobs: { 11: [verifyOk] },
+      fail: (url) => (onPage2(url) ? failure : undefined),
+    });
+    expect(code).toBe(2);
+    expect(lines).toEqual([`::error::The deploy guard stopped: ${message}`]);
+    expect(lines.join("\n")).not.toContain("secret-detail");
+  });
+
+  it("prints a fixed fallback for any other error, without its message or name", async () => {
+    const lines: string[] = [];
+    const throwing: Fetch = async () => ({
+      ok: true,
+      status: 200,
+      headers: {
+        get: () => {
+          throw new Error("GitHub API synthetic detail");
+        },
+      },
+      json: async () => ({ commit: { sha: SHA } }),
+    });
+    const code = await main("all", ENV, throwing, (line) => lines.push(line));
+    expect(code).toBe(2);
+    expect(lines).toEqual(["::error::The deploy guard stopped: Unexpected error."]);
+  });
+
+  it.each([
+    ["a token value", (next: string) => `<${next}>; rel=next`],
+    ["upper case", (next: string) => `<${next}>; rel="NEXT"`],
+    ["several relation types", (next: string) => `<${next}>; rel="last next"`],
+    ["spaces around =", (next: string) => `<${next}>; title="a, b"; rel = "next"`],
+  ])("follows a next relation written as %s", async (_, header) => {
+    const { code } = await run("all", ENV, {
+      tip: SHA,
+      runs: [...fullPage, goodRun],
+      jobs: { 11: [verifyOk] },
+      linkHeader: (page, next) => (page === 1 ? header(next) : null),
+    });
+    expect(code).toBe(0);
   });
 });
