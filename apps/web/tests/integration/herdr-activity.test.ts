@@ -16,6 +16,7 @@ import {
   herdrObservationBatch,
   herdrSignal,
 } from "../fixtures/herdr-monitoring";
+import { installHerdrReceiptClock } from "../fixtures/herdr-receipt-clock";
 import { resetTestDatabase } from "../setup/reset-db";
 import { createSignedInUser } from "../setup/users";
 
@@ -39,16 +40,7 @@ beforeAll(async () => {
     );
     assertConnectedToTestDatabase(rows[0]!.name);
     if (!rows[0]!.installed) await webhookRoleOperation(operator, rows[0]!.name, "provision");
-    const definition = await operator.query<{ body: string }>(
-      "SELECT pg_get_functiondef('accept_herdr_submission()'::regprocedure) AS body",
-    );
-    acceptDefinition = definition.rows[0]!.body;
-    const testClock = acceptDefinition.replace(
-      'NEW."receivedAt" := clock_timestamp();',
-      `NEW."receivedAt" := coalesce(nullif(current_setting('herdr_test.received_at', true), '')::timestamptz, clock_timestamp());`,
-    );
-    expect(testClock).not.toBe(acceptDefinition);
-    await operator.query(testClock);
+    acceptDefinition = await installHerdrReceiptClock(operator, testUrl);
   } finally {
     await operator.end();
   }
@@ -88,7 +80,7 @@ async function startStream(
     select: { id: true },
   });
   const base = baseline?.input ?? herdrBaseline(agents);
-  async function submit(value: unknown, receivedAt?: string) {
+  async function submit(value: unknown, receivedAt?: string, baselineBound = false) {
     const input = HerdrSubmissionInput.parse(value);
     if (baseline?.throughIntake) {
       // The runtime pool has one connection. Use the same receipt clock for the whole call.
@@ -101,6 +93,7 @@ async function startStream(
             headers: {
               authorization: `Bearer herdr1.${id}.${secret}`,
               "content-type": "application/json",
+              ...(baselineBound ? { "herdr-baseline-bound": "1" } : {}),
             },
             body: JSON.stringify(input),
           }),
@@ -483,6 +476,29 @@ function timedReading(
     sentAt: reviewTime(sent),
   };
 }
+
+it("reports the baseline minimum with the existing runtime database grants", async () => {
+  const base = herdrBaseline([randomUUID()], reviewTime(0));
+  const { submit, monitor } = await startReviewStream(base);
+  await submit(timedSignal(base, 1, 6_000), reviewTime(6_000));
+  const next = {
+    ...herdrBaseline([base.observations[0]!.agentSessionId], reviewTime(3_000)),
+    gapBeforeBaseline: true,
+  };
+  next.observations[0]!.status = "working";
+  await expect(submit(next, reviewTime(7_000), true)).rejects.toMatchObject({
+    code: "CONFLICT",
+    minimumBaselineAt: new Date(reviewTime(6_000)),
+  });
+  next.sentAt = reviewTime(6_000);
+  next.observations[0]!.observedAt = next.sentAt;
+  expect((await submit(next, reviewTime(7_000), true)).attentionPositions).toEqual([]);
+  await submit(timedSignal(next, 1, 6_000), reviewTime(7_001), true);
+  const blocked = timedReading(next, next.observations[0]!, 2, "blocked", 6_500);
+  const alert = await submit(blocked, reviewTime(7_500), true);
+  expect(alert.attentionPositions).toEqual([1]);
+  expect((await monitor(reviewTime(7_500))).attention).toMatchObject([{ receiptId: alert.id }]);
+});
 
 it("review 234 keeps old observations in history after a replacement baseline", async () => {
   const base = herdrBaseline([], reviewTime(0));

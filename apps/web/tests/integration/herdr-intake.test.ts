@@ -1,6 +1,7 @@
 import { fork } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -9,22 +10,27 @@ import {
   HERDR_MAX_BODY_BYTES,
   HerdrSubmissionInput,
 } from "@devws/contracts/herdr-values";
+import { PrismaPg } from "@prisma/adapter-pg";
 import { Client } from "pg";
 import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { POST as intake } from "@/app/api/v1/herdr/intake/route";
 import { DELETE as revoke } from "@/app/api/v1/workspaces/[id]/herdr-devices/[deviceId]/route";
 import { GET as list, POST as enroll } from "@/app/api/v1/workspaces/[id]/herdr-devices/route";
+import { PrismaClient } from "@/generated/prisma/client";
+import * as database from "@/lib/db";
 import { getDb, poolConfig } from "@/lib/db";
 import provider from "../../../cli/src/fixtures/herdr-0.9.5.json";
 import { syntheticHttps } from "../../../cli/src/fixtures/herdr-https";
 import { fakeHerdr, reply, until } from "../../../cli/src/fixtures/herdr-server";
-import { assertConnectedToTestDatabase } from "../../prisma/db-target-guard";
+import { assertConnectedToTestDatabase, databaseIdentity } from "../../prisma/db-target-guard";
+import { installHerdrReceiptClock } from "../fixtures/herdr-receipt-clock";
 import { BASE_URL } from "../setup/auth-request";
 import { resetTestDatabase } from "../setup/reset-db";
 import { createSignedInUser, createTeamWorkspace } from "../setup/users";
 
 const db = getDb();
-const timestamp = (offset = 0) => new Date(Date.now() + offset).toISOString();
+const timestamp = (offset = 0, reference = Date.now()) =>
+  new Date(reference + offset).toISOString();
 let cookie: string;
 let workspace: string;
 
@@ -72,8 +78,9 @@ function request(credential: string, body: unknown, headers: HeadersInit = {}) {
 function baseline(
   offset = 0,
   streamId: string = randomUUID(),
+  reference = Date.now(),
 ): Extract<HerdrSubmissionInput, { kind: "baseline" }> {
-  const sentAt = timestamp(offset);
+  const sentAt = timestamp(offset, reference);
   return {
     version: 1,
     submissionId: randomUUID(),
@@ -100,6 +107,7 @@ function signal(
   stream: { streamId: string },
   sequence: number,
   kind: "gap" | "heartbeat" = "heartbeat",
+  reference = Date.now(),
 ) {
   return {
     version: 1,
@@ -107,7 +115,32 @@ function signal(
     streamId: stream.streamId,
     sequence,
     kind,
-    sentAt: timestamp(),
+    sentAt: timestamp(0, reference),
+  };
+}
+
+async function controlledReceiptIntake() {
+  const testUrl = process.env.TEST_DATABASE_URL!;
+  if (!["localhost", "127.0.0.1", "::1"].includes(databaseIdentity(testUrl).host)) {
+    throw new Error("Herdr receipt tests require an isolated loopback PostgreSQL cluster.");
+  }
+  const operator = new Client(poolConfig(testUrl));
+  await operator.connect();
+  const original = await installHerdrReceiptClock(operator, testUrl).finally(() => operator.end());
+  onTestFinished(async () => {
+    await db.$executeRawUnsafe(original);
+  });
+  const client = new PrismaClient({ adapter: new PrismaPg({ ...poolConfig(testUrl), max: 1 }) });
+  onTestFinished(() => client.$disconnect());
+  return async (receivedAt: string, input: Request) => {
+    await client.$queryRaw`SELECT set_config('herdr_test.received_at', ${receivedAt}, false)`;
+    const connection = vi.spyOn(database, "getDb").mockReturnValue(client);
+    try {
+      return await intake(input);
+    } finally {
+      connection.mockRestore();
+      await client.$queryRaw`SELECT set_config('herdr_test.received_at', '', false)`;
+    }
   };
 }
 
@@ -337,6 +370,282 @@ it("serializes concurrent exact retries and conflicts and never refreshes freshn
     accepted.freshAt,
   );
   expect(await db.herdrSubmission.count()).toBe(2);
+});
+
+it("reports the minimum baseline time without accepting a reading before coverage", async () => {
+  const { id, credential } = await device();
+  const other = await device();
+  const reference = Date.now();
+  const at = (offset = 0) => timestamp(offset, reference);
+  const controlledIntake = await controlledReceiptIntake();
+  const submit = (input: Request) => controlledIntake(at(), input);
+  const stream = baseline(-7_000, randomUUID(), reference);
+  expect((await submit(request(credential, stream))).status).toBe(204);
+  const heartbeat = { ...signal(stream, 1, "heartbeat", reference), sentAt: at(-1_000) };
+  expect((await submit(request(credential, heartbeat))).status).toBe(204);
+  const before = await db.herdrDevice.findUniqueOrThrow({ where: { id } });
+  const old = baseline(-4_000, randomUUID(), reference);
+  old.observations[0]!.agentSessionId = stream.observations[0]!.agentSessionId;
+  const header = "herdr-minimum-baseline-at";
+  const optIn = { "herdr-baseline-bound": "1" };
+  const denied = await submit(request(credential, old, optIn));
+  expect(denied.status).toBe(409);
+  expect(denied.headers.get(header)).toBe(heartbeat.sentAt);
+  expect(await denied.json()).toMatchObject({ error: { code: "CONFLICT" } });
+  expect(await db.herdrDevice.findUniqueOrThrow({ where: { id } })).toEqual(before);
+  expect(await db.herdrSubmission.count({ where: { deviceId: id } })).toBe(2);
+  const unauthorized = await submit(
+    request(`herdr1.${id}.${other.credential.split(".")[2]}`, old, optIn),
+  );
+  expect(unauthorized.status).toBe(401);
+  expect(unauthorized.headers.get(header)).toBeNull();
+  expect((await submit(request(other.credential, old))).status).toBe(204);
+  // An exact retry is acknowledged even though the old baseline is below the bound.
+  expect((await submit(request(credential, stream, optIn))).status).toBe(204);
+  const renewed = {
+    ...old,
+    sentAt: heartbeat.sentAt,
+    gapBeforeBaseline: true,
+    observations: [{ ...old.observations[0]!, observedAt: heartbeat.sentAt }],
+  };
+  expect((await submit(request(credential, renewed, optIn))).status).toBe(204);
+  const sameTime = {
+    ...baseline(0, randomUUID(), reference),
+    sentAt: renewed.sentAt,
+    observations: [],
+  };
+  const repeated = await submit(request(credential, sameTime, optIn));
+  expect(repeated.status).toBe(409);
+  expect(repeated.headers.get(header)).toBe(new Date(Date.parse(renewed.sentAt) + 1).toISOString());
+  expect(
+    (await submit(request(credential, signal(renewed, 1, "heartbeat", reference)))).status,
+  ).toBe(204);
+  const blocked = {
+    ...signal(renewed, 2, "heartbeat", reference),
+    kind: "observations",
+    observations: [
+      {
+        ...renewed.observations[0]!,
+        status: "blocked",
+        observationId: randomUUID(),
+        observedAt: at(1),
+      },
+    ],
+  };
+  blocked.sentAt = blocked.observations[0]!.observedAt;
+  expect((await submit(request(credential, blocked))).status).toBe(204);
+  const state = await db.herdrAgentState.findFirstOrThrow({ where: { deviceId: id } });
+  expect(state.attentionReceiptId).not.toBeNull();
+});
+
+it.each([
+  "legacy uninterrupted",
+  "legacy restart",
+  "acknowledged restart",
+  "acknowledged rollback",
+])("recovers a baseline bound before the next Blocked alert (%s)", async (scenario) => {
+  const legacy = scenario.startsWith("legacy");
+  const restart = scenario.endsWith("restart");
+  const { id, credential } = await device();
+  const reference = Date.now();
+  const at = (offset: number) => timestamp(offset, reference);
+  const submit = await controlledReceiptIntake();
+  const previous = baseline(0, randomUUID(), reference);
+  if (legacy) {
+    expect((await submit(at(0), request(credential, previous))).status).toBe(204);
+    const heartbeat = signal(previous, 1, "heartbeat", reference + 6_000);
+    expect((await submit(at(6_000), request(credential, heartbeat))).status).toBe(204);
+  }
+
+  const fake = await fakeHerdr({ after: onTestFinished });
+  const directory = dirname(fake.endpoint);
+  const stateDir = join(directory, "state");
+  let elapsed = legacy ? 7_000 : 0;
+  const submissions: { input: HerdrSubmissionInput; status: number; minimum: string | null }[] = [];
+  const { cert, origin } = await syntheticHttps(
+    { after: onTestFinished },
+    directory,
+    async (req, res) => {
+      try {
+        expect(req.url).toBe(HERDR_INTAKE_PATH);
+        req.setEncoding("utf8");
+        let body = "";
+        for await (const chunk of req) body += chunk;
+        const input = HerdrSubmissionInput.parse(JSON.parse(body));
+        const response = await submit(
+          at(elapsed),
+          request("", body, {
+            authorization: req.headers.authorization ?? "",
+            "herdr-baseline-bound": String(req.headers["herdr-baseline-bound"] ?? ""),
+          }),
+        );
+        const minimum = response.headers.get("herdr-minimum-baseline-at");
+        submissions.push({ input, status: response.status, minimum });
+        res
+          .writeHead(response.status, minimum ? { "herdr-minimum-baseline-at": minimum } : {})
+          .end();
+      } catch {
+        res.writeHead(500).end();
+      }
+    },
+  );
+  const binding = createHash("sha256")
+    .update(JSON.stringify([origin, id]))
+    .digest("hex");
+  await mkdir(stateDir, { mode: 0o700 });
+  if (legacy) {
+    await writeFile(
+      join(stateDir, "delivery.json"),
+      JSON.stringify({ binding, lastStart: reference }),
+      { mode: 0o600 },
+    );
+  }
+  const open = () => {
+    const child = fork(
+      fileURLToPath(
+        new URL("../../../cli/src/fixtures/herdr-delivery-process.ts", import.meta.url),
+      ),
+      [stateDir, fake.endpoint, "--clock", String(reference)],
+      {
+        execArgv: [],
+        stdio: ["ignore", "ignore", "ignore", "ipc"],
+        env: { NODE_ENV: "test", NODE_EXTRA_CA_CERTS: cert },
+      },
+    );
+    onTestFinished(async () => {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      const exited = once(child, "exit");
+      child.kill();
+      await exited;
+    });
+    return child;
+  };
+  let child = open();
+  const send = async (value: string | Record<string, string | number>) => {
+    const response = once(child, "message", { signal: AbortSignal.timeout(3_000) });
+    child.send(value);
+    return (await response)[0];
+  };
+  const waits = (expected?: number) =>
+    vi.waitFor(async () => {
+      const result = await send({ kind: "clock" });
+      expect(Array.isArray(result)).toBe(true);
+      expect(result).not.toHaveLength(0);
+      if (expected !== undefined) expect(result).toContain(expected);
+      return result as number[];
+    });
+  const advance = async (ms: number, jump = 0) => {
+    elapsed += ms;
+    return send({ kind: "clock", advance: ms, jump });
+  };
+  let index = 0;
+  const call = async (method: string) => {
+    await until(() => fake.calls.length > index);
+    const current = fake.calls[index++]!;
+    expect(current.request.method).toBe(method);
+    return current;
+  };
+  const ack = { type: "subscription_started" };
+  const agent = provider.inventory.result.agents[0]!;
+  const inventory = (status: string) => ({
+    type: "agent_list",
+    agents: [{ ...agent, agent_status: status }],
+  });
+  const subscribe = async (status: string) => {
+    reply(await call("agent.list"), inventory(status));
+    const stream = await call("events.subscribe");
+    reply(stream, ack, true);
+    reply(await call("agent.list"), inventory(status));
+    return stream;
+  };
+  const start = async () => {
+    expect(await send({ server: origin, deviceId: id, credential })).toBe("started");
+    reply(await call("ping"), provider.ping.result);
+    reply(await call("events.subscribe"), ack, true);
+    return subscribe("working");
+  };
+  if (legacy) {
+    expect(await send({ kind: "clock", advance: elapsed, jump: -4_000 })).toEqual([]);
+  }
+  let statusStream = await start();
+  const update = (agentStatus: string) =>
+    statusStream.socket.write(
+      JSON.stringify({
+        event: "pane.agent_status_changed",
+        data: {
+          pane_id: agent.pane_id,
+          workspace_id: agent.workspace_id,
+          agent_status: agentStatus,
+        },
+      }) + "\n",
+    );
+
+  await waits();
+  if (legacy) {
+    expect(submissions).toMatchObject([
+      { input: { kind: "baseline", sentAt: at(3_000) }, status: 409, minimum: at(6_000) },
+    ]);
+  } else {
+    await advance(6_000);
+    update("unknown");
+    reply(await call("agent.list"), inventory("unknown"));
+    await waits();
+    expect(submissions).toMatchObject([
+      { input: { kind: "baseline" }, status: 204 },
+      { input: { kind: "heartbeat" }, status: 204 },
+      {
+        input: { kind: "observations", sentAt: at(6_000), observations: [{ status: "unknown" }] },
+        status: 204,
+      },
+    ]);
+    await advance(1_000, -4_000);
+    update("unknown");
+    await waits(250);
+    await advance(250);
+    statusStream = await subscribe("unknown");
+    await waits();
+  }
+  const recoveryIndex = submissions.length;
+  if (restart) {
+    // Restart at device time 3.5 with a minimum of 6 saved on disk.
+    await advance(7_500 - elapsed);
+    const exited = once(child, "exit");
+    child.kill("SIGKILL");
+    await exited;
+    child = open();
+    expect(await send({ kind: "clock", advance: elapsed, jump: -4_000 })).toEqual([]);
+    statusStream = await start();
+  }
+  const scheduledWait = (await waits())[0];
+  const expectedWait = 9_000 - elapsed;
+  // At device time 5.25, the bound is within the one-second allowance.
+  const remaining = await advance(9_250 - elapsed);
+  // Also give the earlier connector the inventory so the test checks the missed alert.
+  if (Array.isArray(remaining) && remaining.length) update("working");
+  reply(await call("agent.list"), inventory("working"));
+  await waits();
+  await advance(1_250);
+  update("blocked");
+  reply(await call("agent.list"), inventory("blocked"));
+  await waits();
+  const state = await db.herdrAgentState.findFirstOrThrow({ where: { deviceId: id } });
+  expect(state.attentionReceiptId).not.toBeNull();
+  expect(scheduledWait).toBe(expectedWait);
+  expect(submissions.slice(recoveryIndex)).toMatchObject([
+    {
+      input: { kind: "baseline", sentAt: at(6_000), observations: [{ status: "working" }] },
+      status: 204,
+    },
+    { input: { kind: "heartbeat", sentAt: at(6_000) }, status: 204 },
+    {
+      input: { kind: "observations", sentAt: at(6_500), observations: [{ status: "blocked" }] },
+      status: 204,
+    },
+  ]);
+  expect(await send("stop")).toBe("stopped");
+  const exited = once(child, "exit", { signal: AbortSignal.timeout(3_000) });
+  child.disconnect();
+  expect(await exited).toEqual([0, null]);
 });
 
 it("rejects a new receipt with a saved observation ID and keeps receipt retries idempotent", async () => {

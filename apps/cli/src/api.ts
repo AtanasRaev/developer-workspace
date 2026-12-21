@@ -1,6 +1,10 @@
 import { Agent as HttpAgent, request as httpRequest } from "node:http";
 import type { ClientRequest, IncomingMessage } from "node:http";
 import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
+import {
+  HERDR_BASELINE_BOUND_HEADER,
+  HERDR_MINIMUM_BASELINE_HEADER,
+} from "@devws/contracts/herdr-values";
 import { CliError } from "./error.ts";
 
 const httpsAgent = new HttpsAgent({ keepAlive: false, rejectUnauthorized: true });
@@ -118,7 +122,7 @@ export function field(value: unknown, key: string): unknown {
 
 /** Sends one HTTPS submission. Only an empty 204 response acknowledges it. */
 export function postAcknowledgment(url: URL, token: string, body: string, signal: AbortSignal) {
-  return new Promise<number>((resolve, reject) => {
+  return new Promise<{ status: number; minimumBaselineAt?: number }>((resolve, reject) => {
     const fail = () => reject(new CliError("HERDR_INTAKE_UNAVAILABLE"));
     const outgoing = httpsRequest(
       url,
@@ -131,14 +135,21 @@ export function postAcknowledgment(url: URL, token: string, body: string, signal
           "Content-Type": "application/json",
           "Content-Length": Buffer.byteLength(body),
           Authorization: `Bearer ${token}`,
+          [HERDR_BASELINE_BOUND_HEADER]: "1",
         },
       },
       (response) => {
         const status = response.statusCode ?? 0;
         if (status !== 204) {
+          const header = response.headers[HERDR_MINIMUM_BASELINE_HEADER];
+          const minimum = typeof header === "string" ? Date.parse(header) : NaN;
+          const minimumBaselineAt =
+            status === 409 && Number.isFinite(minimum) && new Date(minimum).toISOString() === header
+              ? minimum
+              : undefined;
           response.destroy();
           if (status >= 300 && status < 400) fail();
-          else resolve(status);
+          else resolve({ status, minimumBaselineAt });
           return;
         }
         const length = response.headers["content-length"];
@@ -156,7 +167,7 @@ export function postAcknowledgment(url: URL, token: string, body: string, signal
           response.destroy();
           fail();
         });
-        response.once("end", () => resolve(204));
+        response.once("end", () => resolve({ status: 204 }));
         response.resume();
       },
     );

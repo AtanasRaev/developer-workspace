@@ -1,6 +1,7 @@
 import "server-only";
 import { createHash, timingSafeEqual } from "node:crypto";
 import {
+  HERDR_BASELINE_BOUND_HEADER,
   HERDR_MAX_BODY_BYTES,
   HerdrCredential,
   HerdrSubmissionInput,
@@ -38,6 +39,12 @@ function authenticated<T extends { credentialDigest: Uint8Array; revokedAt: Date
   if (!device || !match || device.revokedAt !== null) throw new ApiError("UNAUTHENTICATED");
 }
 
+export class HerdrBaselineConflict extends ApiError {
+  constructor(readonly minimumBaselineAt: Date) {
+    super("CONFLICT");
+  }
+}
+
 export async function receiveHerdrSubmission(request: Request) {
   // A fixed bucket bounds unauthenticated work and cannot grow with attacker-chosen IDs.
   await limitRequestsPerMinute("herdr:v1:ingress", 600);
@@ -69,9 +76,10 @@ export async function receiveHerdrSubmission(request: Request) {
         userId: string;
         credentialDigest: Uint8Array;
         revokedAt: Date | null;
+        streamId: string | null;
       }[]
     >`
-      SELECT d."workspaceId", d."userId", d."credentialDigest", d."revokedAt"
+      SELECT d."workspaceId", d."userId", d."credentialDigest", d."revokedAt", d."streamId"
       FROM "HerdrDevice" d JOIN "Workspace" w ON d."workspaceId" = w.id
       JOIN "User" u ON u.id = d."userId" AND u."emailVerified"
       WHERE d.id = ${deviceId}::uuid AND w.type = 'PERSONAL' AND w."ownerId" = d."userId"
@@ -95,6 +103,24 @@ export async function receiveHerdrSubmission(request: Request) {
     if (receipt) {
       if (!timingSafeEqual(contentDigest, receipt.digest)) throw new ApiError("CONFLICT");
       return;
+    }
+    if (
+      input.kind === "baseline" &&
+      device.streamId &&
+      request.headers.get(HERDR_BASELINE_BOUND_HEADER) === "1"
+    ) {
+      // A new baseline must establish state at or after the previous coverage bound.
+      // Read the previous receipt and coverage after taking the device lock.
+      const [bound] = await tx.$queryRaw<{ minimumBaselineAt: Date }[]>`
+        SELECT greatest(b."sentAt" + interval '1 millisecond', c."deviceTimeHighWaterAt") AS "minimumBaselineAt"
+        FROM "HerdrSubmission" b
+        LEFT JOIN "HerdrCoverage" c ON c."workspaceId" = b."workspaceId" AND c."deviceId" = b."deviceId"
+        WHERE b."workspaceId" = ${workspaceId}::uuid AND b."deviceId" = ${deviceId}::uuid
+          AND b."streamId" = ${device.streamId}::uuid AND b.sequence = 0
+      `;
+      if (bound && Date.parse(input.sentAt) < bound.minimumBaselineAt.getTime()) {
+        throw new HerdrBaselineConflict(bound.minimumBaselineAt);
+      }
     }
     // The observation ID guard rejects a new receipt before the stream state changes.
     const saved = await tx.$queryRaw<{ id: string }[]>`

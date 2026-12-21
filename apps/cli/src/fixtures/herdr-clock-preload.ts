@@ -8,6 +8,8 @@ const waits = new Map<() => void, number>();
 const report = () => process.send?.({ waits: [...waits.values()].map((end) => end - now) });
 
 Date.now = () => now;
+const start = now;
+Object.defineProperty(performance, "now", { value: () => now - start });
 Object.defineProperty(timers, "setTimeout", {
   value(ms: number, value: unknown, { signal }: { signal?: AbortSignal } = {}) {
     return new Promise((resolve, reject) => {
