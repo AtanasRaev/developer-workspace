@@ -6,8 +6,6 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [1.0.0] - YYYY-MM-DD
 
-The owner sets the release date at tag time. Replace `YYYY-MM-DD` in the reviewed release commit before making the tag.
-
 <!-- api-breaking-change-approved: sha256:c5470e28e57f6b330c0ee0c0f30759d85b53402eece56ce36975530ca2b72d14 Document the existing terminal control response, feedback message limit after trim, and task title validation. -->
 
 ### Added
@@ -210,7 +208,7 @@ The published release records owner approval for daily use and release of all ei
 
 - pnpm monorepo, Next.js 16, React 19, TypeScript, Tailwind CSS 4, ESLint, Prettier, AGPL-3.0 license, exact dependency versions.
 
-[Unreleased]: https://github.com/AtanasRaev/developer-workspace/compare/v1.0.0...main
+[Unreleased]: https://github.com/AtanasRaev/developer-workspace/compare/v1.0.0...HEAD
 [1.0.0]: https://github.com/AtanasRaev/developer-workspace/compare/v0.5.0...v1.0.0
 [0.6.0]: https://github.com/AtanasRaev/developer-workspace/compare/v0.4.0...v0.6.0
 [0.5.0]: https://github.com/AtanasRaev/developer-workspace/compare/v0.6.0...v0.5.0
