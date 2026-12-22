@@ -320,7 +320,7 @@ The plan made this check manual. `integration/api-logging.test.ts` ("one request
 
 ## Tests in CI (Implemented, v0.0.7)
 
-The [CI workflow](deployment.md#ci-workflow-implemented-v007) runs unit tests for every PR and push to `main`. Only documentation-only PRs skip integration, E2E and Compose. The owner checks the final `Verify` result before a merge.
+The [CI workflow](deployment.md#ci-workflow-implemented-v007) runs unit tests for every PR and push to `main`. Only documentation-only PRs can skip integration, E2E and Compose. Changes to `docs/getting-started.md` require all tests because the app serves this file. The owner checks the final `Verify` result before a merge.
 
 - Each integration shard and the E2E job has a new PostgreSQL 17 service container. The jobs use the same pinned image and synthetic settings on separate runners. Each job runs `pnpm --filter @devws/web db:test:deploy` with the test database guard. The database name ends with `_test`. CI sets only `TEST_DATABASE_URL` for these tests.
 - `.github/scripts/integration-shard.mjs` gets the full file list from Vitest. It assigns the longest files first to the shard with the lowest estimated time. New files get a default time. The script checks that the four lists cover each file once. It checks the Vitest path filters before the tests start. Each shard keeps `fileParallelism: false`.

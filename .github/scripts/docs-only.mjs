@@ -5,22 +5,21 @@ function docsOnly(base, head) {
   // Include deletions and both sides of renames. Paths can contain newlines.
   const diff = execFileSync(
     "git",
-    [
-      "diff",
-      "--ignore-submodules=none",
-      "--no-renames",
-      "--name-only",
-      "-z",
-      `${base}...${head}`,
-      "--",
-    ],
+    ["diff", "--ignore-submodules=none", "--no-renames", "--raw", "-z", `${base}...${head}`, "--"],
     { encoding: "utf8" },
   );
   if (!diff.endsWith("\0")) return false;
-  return diff
-    .slice(0, -1)
-    .split("\0")
-    .every((path) => path.startsWith("docs/") || (!path.includes("/") && path.endsWith(".md")));
+  // With --no-renames each raw record has one header and one path.
+  const fields = diff.slice(0, -1).split("\0");
+  if (fields.length % 2 !== 0) return false;
+  for (let i = 0; i < fields.length; i += 2) {
+    // Each side must be a regular file or absent (addition or deletion).
+    if (!/^:(000000|100644|100755) (000000|100644|100755) /.test(fields[i])) return false;
+    const path = fields[i + 1];
+    if (path === "docs/getting-started.md") return false;
+    if (!path.startsWith("docs/") && (path.includes("/") || !path.endsWith(".md"))) return false;
+  }
+  return true;
 }
 
 try {

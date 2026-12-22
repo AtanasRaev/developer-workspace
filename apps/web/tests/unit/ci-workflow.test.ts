@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { isAlias, isMap, isScalar, isSeq, parseDocument, visit } from "yaml";
+import { nextConfig } from "../../next.config";
 
 const WORKFLOWS = join(import.meta.dirname, "..", "..", "..", "..", ".github", "workflows");
 const ci = readFileSync(join(WORKFLOWS, "ci.yml"), "utf8");
@@ -245,6 +246,19 @@ describe("ci.yml", () => {
     ]);
   });
 
+  const guide = "docs/getting-started.md";
+
+  it("checks the documentation inputs to Next.js and Docker against the full-run list", () => {
+    const traced = Object.values(nextConfig.outputFileTracingIncludes ?? {}).flat();
+    expect(traced).toEqual([`../../${guide}`]);
+
+    const dockerfile = readFileSync(new URL("../../Dockerfile", import.meta.url), "utf8");
+    const copies = dockerfile
+      .split("\n")
+      .filter((line) => /^\s*COPY\s.*(?:\bdocs\b|\.md\b)/i.test(line));
+    expect(copies).toEqual([`COPY ${guide} docs/`]);
+  });
+
   it(
     "requires a nonempty docs-only PR diff and checks both names of a rename",
     { timeout: 30_000 },
@@ -274,19 +288,42 @@ describe("ci.yml", () => {
         git("add", ".");
         git("commit", "-qm", "base");
         const base = git("rev-parse", "HEAD");
-        const check = (head: string) =>
+        const check = (head: string, from = base) =>
           execFileSync(process.execPath, [join(WORKFLOWS, "../scripts/docs-only.mjs")], {
             cwd: dir,
             encoding: "utf8",
             stdio: "pipe",
-            env: { ...process.env, PR_BASE_SHA: base, PR_HEAD_SHA: head },
+            env: { ...process.env, PR_BASE_SHA: from, PR_HEAD_SHA: head },
           }).trim();
+        const commit = (parent = base) =>
+          git("commit-tree", git("write-tree"), "-p", parent, "-m", "change");
         const changed = () => {
           git("add", ".");
-          return check(git("commit-tree", git("write-tree"), "-p", base, "-m", "change"));
+          return check(commit());
         };
         expect(check(base)).toBe("docs_only=false");
         expect(check("0".repeat(40))).toBe("docs_only=false");
+        git("mv", "docs/old", guide);
+        const withGuide = commit();
+        expect(check(withGuide)).toBe("docs_only=false");
+        writeFileSync(join(dir, guide), "edited");
+        git("add", guide);
+        expect(check(commit(withGuide), withGuide)).toBe("docs_only=false");
+        git("rm", "-qf", guide);
+        expect(check(commit(withGuide), withGuide)).toBe("docs_only=false");
+        git("restore", "--source=HEAD", "--staged", "--worktree", "docs");
+        expect(check(commit(withGuide), withGuide)).toBe("docs_only=false");
+
+        for (const [mode, object] of [
+          ["120000", git("rev-parse", "HEAD:app.ts")],
+          ["160000", base],
+        ] as const) {
+          git("update-index", "--add", "--cacheinfo", mode, object, "docs/link");
+          const withLink = commit();
+          expect(check(withLink)).toBe("docs_only=false");
+          git("update-index", "--force-remove", "docs/link");
+          expect(check(commit(withLink), withLink)).toBe("docs_only=false");
+        }
         writeFileSync(join(dir, "README.md"), "root");
         writeFileSync(join(dir, "docs", "one\ntwo"), "docs");
         expect(changed()).toBe("docs_only=true");

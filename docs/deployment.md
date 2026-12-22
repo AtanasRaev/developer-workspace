@@ -64,7 +64,7 @@ The workflow in `.github/workflows/ci.yml` runs for pull requests (PRs) and push
 | `Compose smoke`                        | Build and test a separate Compose project.                                                                                                                                                                                                                                                   |
 | `Verify`                               | Wait for all jobs. Check each result, including the result of the integration matrix.                                                                                                                                                                                                        |
 
-Only a PR with a nonempty diff can use the shorter run. Every path must start with `docs/` or be a root file that ends in `.md`. The classifier reads NUL-separated paths. It checks both paths of a rename. An error, an empty diff or any other path requires the full run.
+Only a PR with a nonempty diff can use the shorter run. Each change must affect only regular files in `docs/` or root files that end in `.md`. The app serves `docs/getting-started.md`, so this file always requires the full run. The classifier reads NUL-separated Git records. It checks both file modes and both paths of a rename. A symbolic link, a submodule, any other path or a diff error requires the full run.
 
 `Fast checks` runs in parallel with classification. The integration jobs, E2E and Compose start together after classification unless the PR changes only documentation. Each database job has its own runner and PostgreSQL service. See [Tests in CI](testing.md#tests-in-ci-implemented-v007).
 
