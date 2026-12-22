@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -14,6 +14,12 @@ let dir: string;
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "devws-ci-images-"));
+  mkdirSync(join(dir, ".github"));
+  mkdirSync(join(dir, "temp"));
+  mkdirSync(join(dir, "apps/web"), { recursive: true });
+  for (const file of ["compose.yaml", "apps/web/Dockerfile"]) {
+    copyFileSync(join(root, file), join(dir, file));
+  }
   writeFileSync(join(dir, "sleep"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   writeFileSync(
     join(dir, "docker"),
@@ -45,21 +51,21 @@ esac
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 function run(scenario: string, mode = "postgres", health = "healthy") {
-  const result = spawnSync(".github/scripts/ci-images.sh", [mode], {
-    cwd: root,
+  const result = spawnSync(join(root, ".github/scripts/ci-images.sh"), [mode], {
+    cwd: dir,
     encoding: "utf8",
     timeout: 15_000,
     env: {
       NODE_ENV: "test",
       PATH: `${dir}:${process.env.PATH}`,
-      RUNNER_TEMP: dir,
+      RUNNER_TEMP: join(dir, "temp"),
       GITHUB_ENV: join(dir, "env"),
       SCENARIO: scenario,
       HEALTH: health,
     },
   });
   expect(result.error).toBeUndefined();
-  const calls = readFileSync(join(dir, "calls"), "utf8").trim().split("\n");
+  const calls = readFileSync(join(dir, "temp/calls"), "utf8").trim().split("\n");
   const pulls = calls.filter((line) => line.startsWith("pull "));
   const start = calls.find((line) => line.startsWith("run "));
   return { ...result, pulls, start };
@@ -106,16 +112,18 @@ it("selects each Compose image independently and keeps both Node.js pins", timeo
   expect(result.status).toBe(0);
   expect(result.pulls).toHaveLength(4);
   expect(readFileSync(join(dir, "env"), "utf8")).toBe(
-    `COMPOSE_FILE=compose.yaml:${dir}/images.yaml\n`,
+    `COMPOSE_FILE=compose.yaml:${dir}/temp/images.yaml\n`,
   );
-  const build = { dockerfile: join(dir, "Dockerfile") };
-  expect(parse(readFileSync(join(dir, "images.yaml"), "utf8")).services).toEqual({
+  const { services } = parse(readFileSync(join(dir, "temp/images.yaml"), "utf8"));
+  const build = { dockerfile: services.web.build.dockerfile as string };
+  expect(build.dockerfile).toMatch(/^\.github\/Dockerfile\.\w+$/);
+  expect(services).toEqual({
     postgres: { image: hub, pull_policy: "never" },
     migrate: { build },
     web: { build },
   });
   const original = readFileSync(join(root, "apps/web/Dockerfile"), "utf8");
-  expect(readFileSync(build.dockerfile, "utf8")).toBe(
+  expect(readFileSync(join(dir, build.dockerfile), "utf8")).toBe(
     original.replace("public.ecr.aws/docker/", "docker.io/"),
   );
 });

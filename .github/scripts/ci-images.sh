@@ -54,7 +54,8 @@ case "$1" in
     # Use the same files for every build, startup and cleanup step in this job.
     build=$(pull_image "$(awk '$1 == "FROM" && $4 == "dependencies" {print $2}' apps/web/Dockerfile)")
     web=$(pull_image "$(awk '$1 == "FROM" && $4 == "web" {print $2}' apps/web/Dockerfile)")
-    file="$RUNNER_TEMP/Dockerfile"
+    # Bake needs the Dockerfile inside the checkout. The build context excludes .github.
+    file=$(mktemp .github/Dockerfile.XXXXXXXX)
     sed -E "s|^FROM [^ ]+ AS dependencies$|FROM $build AS dependencies|; s|^FROM [^ ]+ AS web$|FROM $web AS web|" \
       apps/web/Dockerfile > "$file"
     cat > "$RUNNER_TEMP/images.yaml" <<YAML
