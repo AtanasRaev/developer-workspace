@@ -4,6 +4,10 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Added
+
+- Added [GitHub attachment storage](docs/github-attachments.md) for tasks and completed timer sessions. The Personal workspace Owner's workspace ZIP includes active issue, branch and commit attachments. Verification, API routes and web controls remain planned.
+
 ### Documentation
 
 - Recorded the [v1.0.0 production deployment](docs/roadmap.md#v100-release-and-production-deployment-implemented), smoke test results and open owner checks.

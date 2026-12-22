@@ -27,6 +27,7 @@ const appTables = {
   CompletedTimerSessionPullRequest: "SELECT, INSERT, UPDATE",
   Feedback: "SELECT",
   ExternalReport: "SELECT, INSERT",
+  GitHubAttachment: "SELECT, INSERT",
   GitHubPullRequestMerge: "SELECT",
   HerdrAgentState: "SELECT",
   HerdrAssociation: "SELECT, DELETE",
@@ -72,6 +73,23 @@ export const runtimeGrants: Grant[] = [
   ...Object.entries(appTables).flatMap(([table, privileges]) =>
     privileges.split(", ").map((privilege) => ({ table, privilege })),
   ),
+  {
+    table: "GitHubAttachment",
+    privilege: "UPDATE",
+    columns: [
+      "removedAt",
+      "removedBy",
+      "repositoryId",
+      "accountId",
+      "repositoryName",
+      "targetKey",
+      "issueNumber",
+      "issueNodeId",
+      "branchName",
+      "initialTipSha",
+      "commitSha",
+    ],
+  },
   {
     table: "HerdrDevice",
     privilege: "SELECT",

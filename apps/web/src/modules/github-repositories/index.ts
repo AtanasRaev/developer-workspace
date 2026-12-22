@@ -147,7 +147,7 @@ export function requireGitHubPullRequestConnection(
   );
 }
 
-function requireGitHubListingConnection(
+export function requireGitHubListingConnection(
   workspaceId: string,
   project: ProjectState,
   slot: Slot | null,

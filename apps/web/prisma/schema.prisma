@@ -362,6 +362,7 @@ model Task {
 
   project            Project               @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade)
   pullRequestLinks   TaskPullRequestLink[]
+  githubAttachments  GitHubAttachment[]
   assignment         TeamTaskAssignment?
   completedAssignees Json?
   herdrAssociations  HerdrAssociation[]
@@ -817,6 +818,7 @@ model CompletedTimerSession {
   project           Project                            @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade, map: "CompletedTimerSession_project_fkey")
   startRequest      ProjectTimerRequest                @relation(fields: [workspaceId, startRequestKey], references: [workspaceId, requestKey], onDelete: NoAction, map: "CompletedTimerSession_start_fkey")
   pullRequests      CompletedTimerSessionPullRequest[]
+  githubAttachments GitHubAttachment[]
   herdrAssociations HerdrAssociation[]
 
   @@unique([workspaceId, startRequestKey], map: "CompletedTimerSession_start_key")
@@ -840,6 +842,41 @@ model CompletedTimerSessionPullRequest {
   session CompletedTimerSession @relation(fields: [workspaceId, projectId, sessionId], references: [workspaceId, projectId, id], onDelete: Cascade, map: "CompletedTimerSessionPullRequest_session_fkey")
 
   @@unique([workspaceId, projectId, sessionId, creationKey], map: "CompletedTimerSessionPullRequest_creation_key")
+}
+
+enum GitHubAttachmentKind {
+  ISSUE
+  BRANCH
+  COMMIT
+}
+
+/// SQL checks the parent and target fields. Partial indexes cover each parent separately.
+model GitHubAttachment {
+  id                  String               @id @default(uuid(7)) @db.Uuid
+  workspaceId         String               @db.Uuid
+  projectId           String               @db.Uuid
+  taskId              String?              @db.Uuid
+  sessionId           String?              @db.Uuid
+  kind                GitHubAttachmentKind
+  repositoryId        String?              @db.VarChar(16)
+  accountId           String?              @db.VarChar(16)
+  repositoryName      String?              @db.VarChar(140)
+  issueNumber         BigInt?
+  issueNodeId         String?
+  branchName          String?              @db.VarChar(1024)
+  initialTipSha       String?              @db.VarChar(40)
+  commitSha           String?              @db.VarChar(40)
+  targetKey           String?              @db.VarChar(64)
+  connectionRevision  Int
+  creationKey         String               @db.Uuid
+  creationFingerprint String               @db.VarChar(64)
+  createdAt           DateTime             @default(now()) @db.Timestamptz(3)
+  createdBy           String               @db.Uuid
+  removedAt           DateTime?            @db.Timestamptz(3)
+  removedBy           String?              @db.Uuid
+
+  task    Task?                  @relation(fields: [workspaceId, projectId, taskId], references: [workspaceId, projectId, id], onDelete: Cascade, map: "GitHubAttachment_task_fkey")
+  session CompletedTimerSession? @relation(fields: [workspaceId, projectId, sessionId], references: [workspaceId, projectId, id], onDelete: Cascade, map: "GitHubAttachment_session_fkey")
 }
 
 /// Membership of one user in one workspace. The primary key prevents duplicate memberships.

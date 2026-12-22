@@ -9,7 +9,7 @@ import { requireWorkspaceRole, type Principal } from "@/modules/workspaces/autho
 import { writePersonalRows } from "./personal";
 import { ExportRows } from "./rows";
 import { exportJson } from "./serialization";
-import { writeWorkspaceRows } from "./workspace";
+import { writeAttachmentRows, writeWorkspaceRows } from "./workspace";
 import { ExportZip } from "./zip";
 
 const EXPORTS_PER_MINUTE = 3;
@@ -25,10 +25,10 @@ export async function requireWorkspaceExportAccess(
       id: access.workspaceId,
       ...(access.role === "OWNER" ? { ownerId: access.userId } : {}),
     },
-    select: { id: true },
+    select: { id: true, type: true },
   });
   if (!workspace) throw new ApiError("WORKSPACE_NOT_FOUND");
-  return access;
+  return { ...access, type: workspace.type };
 }
 
 export async function downloadDataExport(
@@ -60,6 +60,9 @@ export async function downloadDataExport(
         }
         const access = await requireWorkspaceExportAccess(principal, requestedWorkspaceId, db);
         await writeWorkspaceRows(db, rows, access.workspaceId, access.userId);
+        if (access.type === "PERSONAL" && access.role === "OWNER") {
+          await writeAttachmentRows(db, rows, access.workspaceId);
+        }
         return access.workspaceId;
       },
       { isolationLevel: "RepeatableRead", timeout: 20_000 },

@@ -77,6 +77,8 @@ it("limits the passwordless worker to the four outbox calls and detects privileg
       'SELECT "id" FROM public."OutboxEvent"',
       'UPDATE public."OutboxEvent" SET "attempts" = 0',
       'SELECT 1 FROM public."GitHubPullRequestMerge"',
+      'SELECT 1 FROM public."GitHubAttachment"',
+      'INSERT INTO public."GitHubAttachment" DEFAULT VALUES',
       'SELECT 1 FROM public."ExternalReport"',
       'INSERT INTO public."ExternalReport" DEFAULT VALUES',
       'SELECT 1 FROM public."ReportNotification"',
