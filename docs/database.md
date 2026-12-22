@@ -311,6 +311,16 @@ Enums: `WorkspaceType` (`PERSONAL`, `TEAM`), `WorkspaceRole` (`OWNER`, `ADMIN`, 
 
 The migration adds `WorkspaceMember.shareWorkStatus` with a default of `false`. Existing and new memberships start with sharing off. Membership deletion removes the preference. The migration uses the existing runtime permissions on `WorkspaceMember`.
 
+### Work project sharing (Implemented in the repository)
+
+Migration `20261222210000_shared_work_project` adds `WorkspaceMember.shareWorkProject` as `BOOLEAN NOT NULL DEFAULT false`. Each existing membership keeps its `shareWorkStatus` value. No membership starts with project sharing on. The check constraint `WorkspaceMember_project_requires_status` permits project sharing only when status sharing is on.
+
+The server checks the membership version and clears both preferences in one update when the member turns off status sharing. Leaving the Team or removal deletes the membership. Both preferences start off if the member joins again.
+
+After an application rollback, the previous version updates only `shareWorkStatus`. When this value changes from `true` to `false`, the trigger `WorkspaceMember_clear_work_project_sharing` sets `shareWorkProject` to `false` before PostgreSQL checks the row. This lets members stop sharing after a rollback. Turning on status sharing again does not restore project sharing.
+
+PostgreSQL scans `WorkspaceMember` to validate the `CHECK` constraint. It holds an `ACCESS EXCLUSIVE` lock until the transaction ends. The 2 s `lock_timeout` limits only the wait for the lock. The scan can take longer.
+
 ### Team project timers (Implemented, v0.4)
 
 - `TeamProjectTimer` keeps one state and revision for each user in a Team. `TeamProjectTimerSegment` keeps the closed intervals of an unfinished timer.

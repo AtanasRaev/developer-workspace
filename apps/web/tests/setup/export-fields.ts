@@ -6,7 +6,7 @@ const personal = {
   preferences: "userId timezone currency onboardingHidden createdAt updatedAt",
   sessions: "id createdAt updatedAt expiresAt ipAddress userAgent",
   memberships:
-    "workspaceId userId role createdAt updatedAt shareWorkStatus shareOnlinePresence workspace",
+    "workspaceId userId role createdAt updatedAt shareWorkStatus shareWorkProject shareOnlinePresence workspace",
   timeEntries: "id workspaceId projectId startsAt endsAt billable timerUserId createdAt updatedAt",
   personalTimers: "workspaceId projectId revision runningSince lastTransitionAt",
   personalTimerSegments: "workspaceId projectId startsAt endsAt",

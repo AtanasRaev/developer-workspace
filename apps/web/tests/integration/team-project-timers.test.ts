@@ -89,7 +89,13 @@ async function backdateRunning(workspaceId: string, userId: string, instant?: Da
   return since;
 }
 
-async function preference(id: string, userId: string, cookie: string, shareWorkStatus: boolean) {
+async function preference(
+  id: string,
+  userId: string,
+  cookie: string,
+  shareWorkStatus: boolean,
+  shareWorkProject?: boolean,
+) {
   const { membershipVersion } = await db.workspaceMember.findUniqueOrThrow({
     where: { workspaceId_userId: { workspaceId: id, userId } },
   });
@@ -98,7 +104,7 @@ async function preference(id: string, userId: string, cookie: string, shareWorkS
     cookie,
     method: "PATCH",
     headers,
-    body: JSON.stringify({ membershipVersion, shareWorkStatus }),
+    body: JSON.stringify({ membershipVersion, shareWorkStatus, shareWorkProject }),
   });
   expect(result.status).toBe(200);
 }
@@ -311,7 +317,7 @@ describe("Team project timers", () => {
     expect((await timer(team, member.cookie, start(personalProject.id))).status).toBe(404);
     expect((await timer(personal.id, owner.cookie)).status).toBe(404);
     expect((await timer(personal.id, member.cookie, start(personalProject.id))).status).toBe(200);
-    await preference(team, member.userId, member.cookie, true);
+    await preference(team, member.userId, member.cookie, true, true);
     expect((await shared(personal.id, member.cookie)).status).toBe(404);
     expect((await shared(foreign, member.cookie)).status).toBe(404);
     expect(await (await shared(team, owner.cookie)).json()).toEqual({ data: [] });
@@ -323,14 +329,25 @@ describe("Team project timers", () => {
     const report = await shared(team, second.cookie);
     expect(report.headers.get("cache-control")).toBe("no-store");
     const identity = { userId: member.userId, name: "Team member" };
-    expect(await report.json()).toEqual({ data: [{ ...identity, state: "Working" }] });
+    expect(await report.json()).toEqual({
+      data: [{ ...identity, state: "Working", project: null }],
+    });
+    await preference(team, member.userId, member.cookie, true, true);
+    const visible = { ...identity, project: { id: project.id, name: project.name } };
+    expect(await (await shared(team, second.cookie)).json()).toEqual({
+      data: [{ ...visible, state: "Working" }],
+    });
+    expect(await (await shared(foreign, second.cookie)).json()).toEqual({ data: [] });
     await snapshot(await timer(team, member.cookie, change("pause", 1)));
     expect(await (await shared(team, owner.cookie)).json()).toEqual({
-      data: [{ ...identity, state: "Paused" }],
+      data: [{ ...visible, state: "Paused" }],
     });
     await preference(team, member.userId, member.cookie, false);
     expect(await (await shared(team, owner.cookie)).json()).toEqual({ data: [] });
     await preference(team, member.userId, member.cookie, true);
+    expect(await (await shared(team, second.cookie)).json()).toEqual({
+      data: [{ ...identity, state: "Paused", project: null }],
+    });
     await snapshot(await timer(team, member.cookie, change("stop", 2)));
     expect(await (await shared(team, owner.cookie)).json()).toEqual({ data: [] });
     expect((await (await timer(personal.id, member.cookie)).json()).data).toMatchObject({
@@ -339,12 +356,29 @@ describe("Team project timers", () => {
     });
   });
 
+  it("omits an unfinished timer if its project is archived", async () => {
+    const { owner, member, team, project } = await fixture();
+    await preference(team, member.userId, member.cookie, true, true);
+    expect((await archive(team, project.id, owner.cookie)).status).toBe(200);
+    // The timer API refuses archived projects. Seed a stale row to test the read filter.
+    await db.teamProjectTimer.create({
+      data: {
+        workspaceId: team,
+        userId: member.userId,
+        projectId: project.id,
+        revision: 1,
+        lastTransitionAt: new Date("2025-01-01T00:00:00Z"),
+      },
+    });
+    expect(await (await shared(team, owner.cookie)).json()).toEqual({ data: [] });
+  });
+
   it("closes a departing member's timer, retains completed work, and rejects new and retried requests", async () => {
     const { owner, member, second, team, project } = await fixture();
     const starting = start(project.id);
     await snapshot(await timer(team, member.cookie, starting));
     await backdateRunning(team, member.userId);
-    await preference(team, member.userId, member.cookie, true);
+    await preference(team, member.userId, member.cookie, true, true);
     const { membershipVersion } = await db.workspaceMember.findUniqueOrThrow({
       where: { workspaceId_userId: { workspaceId: team, userId: member.userId } },
     });
@@ -378,6 +412,7 @@ describe("Team project timers", () => {
     const rejoined = await db.workspaceMember.create({
       data: { workspaceId: team, userId: member.userId, role: "MEMBER" },
     });
+    expect(rejoined).toMatchObject({ shareWorkStatus: false, shareWorkProject: false });
     const idle = await snapshot(await timer(team, member.cookie));
     expect(idle).toMatchObject({ state: "idle", projectId: null });
     expect(await snapshot(await timer(team, member.cookie, starting))).toMatchObject({

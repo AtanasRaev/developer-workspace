@@ -493,7 +493,7 @@ async function prepare(operation: Operation, principal: Principal, allowed: bool
     removeTeamMember: { body: memberBody },
     transferTeamOwnership: { body: memberBody },
     leaveTeam: { body: self },
-    setWorkStatusSharing: { body: { ...self, shareWorkStatus: true } },
+    setWorkStatusSharing: { body: { ...self, shareWorkStatus: true, shareWorkProject: true } },
     setTeamPresencePreference: { body: { ...self, shareOnlinePresence: true } },
     recordTeamPresence: { body: self, status: 204 },
     submitFeedback: { body: { category: "BUG", message: name }, status: 201 },

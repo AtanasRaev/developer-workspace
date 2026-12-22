@@ -1,4 +1,9 @@
-import { WorkStatusPreference, WorkStatusSharing, WorkspaceIdParams } from "@devws/contracts";
+import {
+  WorkStatusPreference,
+  WorkStatusSettings,
+  WorkStatusSharing,
+  WorkspaceIdParams,
+} from "@devws/contracts";
 import { getExplicitRouteFallbackHandlers } from "@/lib/api/fallback";
 import { apiHandler } from "@/lib/api/handler";
 import { getWorkStatusSharing, setWorkStatusSharing } from "@/modules/workspaces/work-status";
@@ -9,10 +14,13 @@ export const GET = apiHandler({
   route,
   auth: true,
   params: WorkspaceIdParams,
-  response: WorkStatusPreference,
+  response: WorkStatusSettings,
   async handle({ principal, params }) {
-    const { shareWorkStatus, membershipVersion } = await getWorkStatusSharing(principal, params.id);
-    return { data: { shareWorkStatus, membershipVersion } };
+    const { shareWorkStatus, shareWorkProject, membershipVersion } = await getWorkStatusSharing(
+      principal,
+      params.id,
+    );
+    return { data: { shareWorkStatus, shareWorkProject, membershipVersion } };
   },
 });
 

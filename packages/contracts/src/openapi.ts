@@ -176,6 +176,7 @@ import {
   WorkspaceRole,
   WorkspaceType,
   WorkStatusSharing,
+  WorkStatusSettings,
   OnlineTeamMembers,
   PresenceActivity,
   PresencePreference,
@@ -229,7 +230,7 @@ const components = {
   PresenceSharingEnvelope: dataEnvelope(PresenceSharing),
   SharedWorkStatusesEnvelope: dataEnvelope(SharedWorkStatuses),
   WorkStatusSharingEnvelope: dataEnvelope(WorkStatusSharing),
-  WorkStatusPreferenceEnvelope: dataEnvelope(WorkStatusPreference),
+  WorkStatusPreferenceEnvelope: dataEnvelope(WorkStatusSettings),
   IncomingTeamInvitationsEnvelope: dataEnvelope(z.array(IncomingTeamInvitation)),
   OutgoingTeamInvitationsEnvelope: dataEnvelope(z.array(OutgoingTeamInvitation)),
   AccountEmailVerificationEnvelope: dataEnvelope(AccountEmailVerificationResult),
@@ -952,12 +953,12 @@ export function buildOpenApiDocument(sessionCookieName: string) {
       "/api/v1/workspaces/{id}/work-status": {
         get: {
           operationId: "getWorkStatusSharing",
-          summary: "Read your work status sharing preference for this Team.",
+          summary: "Read your work status and project sharing preferences for this Team.",
           security: SESSION_SECURITY,
           parameters: [workspaceIdParameter],
           responses: {
             "200": successResponse(
-              "Your sharing preference and membership version.",
+              "Your sharing preferences and membership version.",
               "WorkStatusPreferenceEnvelope",
             ),
             "400": errorResponse("The workspace ID is not valid."),
@@ -967,7 +968,9 @@ export function buildOpenApiDocument(sessionCookieName: string) {
         },
         patch: {
           operationId: "setWorkStatusSharing",
-          summary: "Change your work status sharing preference for this Team.",
+          summary: "Change your work status and project sharing preferences for this Team.",
+          description:
+            "Project sharing requires work status sharing. If you omit shareWorkProject, the server keeps its value when shareWorkStatus is true. Setting shareWorkStatus to false clears both preferences.",
           security: SESSION_SECURITY,
           parameters: [originParameter, workspaceIdParameter],
           requestBody: writeBody("WorkStatusPreference"),
@@ -989,7 +992,10 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           security: SESSION_SECURITY,
           parameters: [workspaceIdParameter],
           responses: {
-            "200": successResponse("Current shared work status.", "SharedWorkStatusesEnvelope"),
+            "200": successResponse(
+              "Current shared work status. The project is null unless the member also shares their project.",
+              "SharedWorkStatusesEnvelope",
+            ),
             "400": errorResponse("The workspace ID is not valid."),
             "404": errorResponse("The Team workspace is not available."),
             ...AUTH_ERRORS,
