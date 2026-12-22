@@ -70,7 +70,7 @@ Shared infrastructure is in `apps/web/src/lib/`: environment validation, databas
 | `herdr`                     | v0.7    | Device enrollment, intake, private monitoring, activity and attention alerts                                                                                                                                                    |
 | `data-export`, `onboarding` | v0.8    | Personal and workspace exports, and first-run checklist                                                                                                                                                                         |
 | `plans`, `feedback`         | v0.9    | Platform roles, plan grants and beta feedback                                                                                                                                                                                   |
-| `billing`                   | v1.0    | Stripe test-mode sessions and webhook handling. Development Checkout verification remains open. Production billing is disabled.                                                                                                 |
+| `billing`                   | v1.0    | Stripe test-mode sessions and webhook handling. Checkout passed on hosted development in the Stripe sandbox. Production billing is disabled.                                                                                    |
 
 The initial plan proposed separate `agents`, `presence`, `notifications` and `analytics` modules. The current modules contain the implemented functions. Add separate modules only when necessary.
 

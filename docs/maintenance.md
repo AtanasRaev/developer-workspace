@@ -56,6 +56,8 @@ When a condition is met, remove or update the applicable ignore rule in the depe
 
 ## Backup and restore checks (Implemented, v1.0 preparation slice 1)
 
+On 2026-12-22, the owner verified a scheduled production backup. The [isolated restore test](deployment.md#verify-the-production-backup-implemented) passed.
+
 - Check the backup run history each week. Keep an offline copy of a verified encrypted backup.
 - Every three months, and after a database upgrade or backup key change, use the [encrypted backup and restore procedure](deployment.md#5-check-the-encrypted-backup-and-restore-implemented-in-the-repository-v08). Restore into the isolated cluster. Record the date, backup version, result, and recovery time. Correct failures and repeat the check.
 - For a self-hosted installation, the operator uses their own PostgreSQL backup procedure and tests a restore in a separate database. See [backup responsibilities](self-hosting.md#backups-implemented-part-v08-operator-responsibilities). The [project Compose backup and restore procedure](self-hosting.md#project-compose-backup-and-restore-procedure-planned-part) remains planned.
@@ -67,4 +69,3 @@ When a condition is met, remove or update the applicable ignore rule in the depe
 - Verify private vulnerability reporting.
 - Decide if repository rules must require review and successful CI. Keep the documented review and fast-forward merge procedure until a rule change has approval.
 - For a new key, follow the [backup key procedure](deployment.md#3-set-up-github-environments-and-the-backup-key-implemented-procedure). Use age 1.3.0 or later. Generate a post-quantum key pair with `age-keygen -pq` (recommended). Keep the identity offline. Set `PRODUCTION_BACKUP_RECIPIENT` to the public `age1pq1…` recipient only. Existing X25519 recipients remain supported.
-- Verify a scheduled production backup. Test the [restore procedure](deployment.md#verify-the-production-backup-planned-owner) in an isolated database.
