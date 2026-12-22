@@ -375,7 +375,21 @@ After the owner merges and deploys a verified build, use a Stripe sandbox or tes
 
 5. Set the three environment variables in the approved environment. Save the secret key and signing secret as Vercel Secret variables. Use the real test Price ID in the Config variable. Deploy a verified build so the runtime receives the values. Leave the variables unset in environments where billing must remain disabled.
 
-#### Stripe Checkout verification (Planned, owner)
+<a name="stripe-checkout-verification-planned-owner"></a>
+
+#### Stripe Checkout verification (Implemented)
+
+On 2026-12-22, the owner tested Stripe Checkout on hosted development (build `6381b0e`) in the Stripe sandbox only. Checkout succeeded with the 4242 test card. **Account settings** showed **Pro**, source **Stripe subscription**, status **Active**. The owner opened the customer portal and canceled the test subscription there. The owner then ended the subscription immediately in the Stripe sandbox dashboard. **Account settings** showed **Free**, status **Canceled**.
+
+All four webhook deliveries returned HTTP 200.
+
+- `checkout.session.completed` at 20:10:02 UTC
+- `customer.subscription.updated` twice at 20:15:12 UTC
+- `customer.subscription.deleted` at 20:16:59 UTC
+
+The owner did not test a duplicate delivery on hosted development. The [integration test](../apps/web/tests/integration/stripe-webhook.test.ts) checks that two deliveries of the same Checkout event produce one Pro grant and one audit event. Production billing remains disabled.
+
+To repeat the check, use the Stripe sandbox.
 
 1. Sign in to development with a permitted test account.
 2. Open **Account settings**.
@@ -631,7 +645,15 @@ On 2026-12-18, run `50320802644` deployed commit `c9805e5` from `main` to produc
 
 The backup workflow and CI use age v1.4.0. The installer checks the SHA-256 digest of the official Linux amd64 archive before extraction. The workflow accepts one native post-quantum or X25519 recipient. A post-quantum identity requires age 1.3.0 or later. The restore script checks the local version before it starts PostgreSQL.
 
-#### Verify the production backup (Planned, owner)
+<a name="verify-the-production-backup-planned-owner"></a>
+
+#### Verify the production backup (Implemented)
+
+The manual backup succeeded before the v1.0.0 deployment. Scheduled production backups succeeded each day from 2026-12-19 through 2026-12-22.
+
+On 2026-12-22, the owner verified scheduled run `51034997277` (created `2026-12-22T10:32:27Z`, workflow head `6381b0e`). The owner used `.github/scripts/test-production-restore.sh` to restore the backup in an isolated database on a trusted local computer with PostgreSQL 18.7 and age 1.4.0. The script reported `Restore test passed. Table counts and migration checksums match.`
+
+Repeat the [restore test every three months](maintenance.md#backup-and-restore-checks-implemented-v10-preparation-slice-1).
 
 1. In **Actions → Backup production**, choose **Run workflow** on `main`. Check that the run succeeds and that the artifact contains only `database.dump.age` and `manifest.json.age`. The workflow runs daily at 03:23 UTC and retains artifacts for seven days. The two files come from the same read-only PostgreSQL snapshot. The workflow streams the dump into age. The manifest contains table row counts and migration checksums. Anyone with read access to this public repository can download the ciphertext. Keep the age identity offline and out of GitHub. [GitHub artifact access](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
 2. Download and extract the artifact from that run on a trusted local computer. Install PostgreSQL 17 or later server and client tools, `age`, Node.js and the project dependencies. Put `initdb`, `pg_ctl`, `createdb` and `pg_restore` on `PATH`. Use a checkout with the migrations from the backup date or later. Run the script as an unprivileged user from the repository root.
@@ -644,8 +666,6 @@ The backup workflow and CI use age v1.4.0. The installer checks the SHA-256 dige
 3. Check for `Restore test passed. Table counts and migration checksums match.` The script starts a disposable local PostgreSQL cluster on a private Unix socket. It compares all table counts and the migration ledger to the encrypted manifest. It also checks the applied migration names and checksums against the checkout. The script removes the local cluster at exit. Keep the identity file offline after the test. The dump covers the app schema and its data. It does not contain role passwords, PostgreSQL grants, or Vercel configuration. Keep those recovery inputs separately.
 4. Check the **Backup production** run history regularly. GitHub can delay scheduled jobs. It disables schedules in an inactive public repository after 60 days. Enable the workflow again if GitHub disables it. Run a manual backup and restore test after a database upgrade or key change. Keep an offline copy of a known-good encrypted artifact for recovery after GitHub removes it. [GitHub schedule limits](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
 5. Use the Neon Free restore window as a second recovery layer. Verify in Neon that the project's restore history is set to the available maximum of six hours. Use a scratch branch to inspect a restore point before you change the default branch. [Neon Free restore window](https://neon.com/faqs)
-
-The manual backup succeeded before the v1.0.0 deployment. The owner must still verify a scheduled run and test a restore in an isolated database.
 
 ### 6. Roll back production (Planned, owner)
 

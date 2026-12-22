@@ -261,13 +261,16 @@ After promotion, `/api/v1/ready`, `/api/v1/health` and `/sign-in` each returned 
 
 [Stripe test-mode billing](security.md#stripe-test-mode-billing-implemented-in-the-repository-v10) includes Checkout, the customer portal and subscription grants from verified webhook events (#63 and #64). Production billing remains disabled. Production has no Stripe secrets.
 
+### Owner checks on 2026-12-22 (Implemented)
+
+- After the v1.0.0 deployment, the owner confirmed production sign-in and access to `/admin`. The owner confirmed that `91848d1` was the current Vercel deployment.
+- The owner verified a [scheduled production backup and isolated restore](deployment.md#verify-the-production-backup-implemented). The table counts and migration checksums matched.
+- The owner verified [Stripe Checkout, the customer portal and cancellation](deployment.md#stripe-checkout-verification-implemented) on hosted development in the Stripe sandbox.
+
 <a name="remaining-v09-work-and-v10-planned-owner"></a>
 
 ### Open owner checks (Planned, owner)
 
-- After the v1.0.0 deployment, sign in to production as the owner. Confirm access to the **Personal** workspace and `/admin`. See [step 4 of the production deployment procedure](deployment.md#4-deploy-and-invite-the-first-user-implemented-procedure).
-- On development, complete [Stripe Checkout](deployment.md#stripe-checkout-verification-planned-owner) with the 4242 test card. Verify webhook delivery and the saved plan.
-- Verify a scheduled production backup. [Restore a production backup in an isolated database](deployment.md#5-check-the-encrypted-backup-and-restore-implemented-in-the-repository-v08). Check the table counts and migration checksums.
 - Complete the [owner production checks](threat-model.md#owner-production-checks-planned-owner) and [maintenance owner actions](maintenance.md#owner-actions-planned-owner). Decide when to enable public registration. Additional production integrations require separate approval.
 - Complete [v0.1 daily-use acceptance](#v01--personal-workspace-implemented), [v0.6 development acceptance](v0.6-closeout.md#development-owner-acceptance-planned-owner) and the open [v0.7 Herdr checks](v0.7-closeout.md#development-owner-acceptance-planned-owner). Verify v0.4 email delivery to a real inbox. Complete a Team invitation. Record evidence of [scheduled outbox delivery](v0.5-outbox.md#scheduled-delivery-evidence-planned-owner).
 - Check the records for [items 8 and 9](deployment.md#items-8-and-9-planned-owner) of the v0.0.7 definition of done.
@@ -276,6 +279,7 @@ After promotion, `/api/v1/ready`, `/api/v1/health` and `/sign-in` each returned 
 
 These candidates have no assigned release version.
 
+- Show the scheduled subscription end in **Account settings**. When a customer schedules cancellation for the end of the billing period, the page still shows **Pro** and **Active** without the scheduled end.
 - Herdr model statistics, token usage, completion and failure signals, automatic links and [remote development](v0.7-herdr.md#remote-development-planned).
 - [Further finance features](#remaining-work-planned), including voiding finalized invoices, tax calculation and currency conversion.
 - A [preview deployment policy](deployment.md#preview-database-policy-planned).

@@ -31,4 +31,4 @@ The ESLint team ended support for ESLint 9 on 6 August 2026. ESLint 9 no longer 
 
 ## Open owner checks (Planned, owner)
 
-The [roadmap](roadmap.md#open-owner-checks-planned-owner) lists the remaining development acceptance checks, Stripe test Checkout, isolated restore test, production checks and maintenance actions. Production billing remains disabled. Stripe live mode requires separate approval. Further hosted CLI access remains deferred.
+The roadmap records the [owner checks completed on 2026-12-22](roadmap.md#owner-checks-on-2026-12-22-implemented) and the [remaining development acceptance checks, threat model checks and maintenance actions](roadmap.md#open-owner-checks-planned-owner). Production billing remains disabled. Stripe live mode requires separate approval. Further hosted CLI access remains deferred.
