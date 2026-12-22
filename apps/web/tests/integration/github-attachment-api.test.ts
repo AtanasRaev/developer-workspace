@@ -19,6 +19,7 @@ import { createSignedInUser } from "../setup/users";
 const db = getDb();
 beforeEach(() => resetTestDatabase(db));
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
@@ -129,6 +130,25 @@ it("saves the initial branch tip, follows the ref after repository rename and pe
     },
   ]);
   expect(renamed).toHaveBeenCalledTimes(5);
+});
+
+it("keeps a verified commit and pauses new lookups when token revocation is throttled", async () => {
+  const { task } = await fixture();
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  const fetch = attachmentProvider(() => Response.json({ sha }), branchTokenPermissions, {
+    cleanup: () => new Response(null, { status: 429, headers: { "Retry-After": "90" } }),
+  });
+  const { id } = await data(await task.post(input(commit)), 201);
+  expect(fetch.mock.calls.at(-1)?.[1]?.method).toBe("DELETE");
+
+  const next = attachmentProvider(() => Response.json({ sha }), branchTokenPermissions);
+  clock.mockReturnValue(now + 89_999);
+  await error(await task.open(id), 503, "SERVICE_UNAVAILABLE");
+  expect(next).not.toHaveBeenCalled();
+  clock.mockReturnValue(now + 90_000);
+  expect((await task.open(id)).status).toBe(303);
+  expect(next).toHaveBeenCalledTimes(5);
 });
 
 it("checks issue node identity and keeps the connection after revocation, transfers and throttling", async () => {

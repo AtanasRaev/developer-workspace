@@ -171,19 +171,62 @@ it("revokes an over-scoped token before any repository lookup", async () => {
   expect(fetch.mock.calls.at(-1)![1]?.method).toBe("DELETE");
 });
 
-it("observes provider backoff across kinds without retrying or keeping a token", async () => {
-  const now = Date.now();
-  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
-  const fetch = attachmentProvider(
-    () => new Response(null, { status: 403, headers: { "retry-after": "5" } }),
+const now = Date.UTC(2026, 0, 1);
+const retryDate = new Date(now + 90_000).toUTCString();
+const reset = {
+  "x-ratelimit-remaining": "0",
+  "x-ratelimit-reset": String(now / 1000 + 90),
+};
+
+it.each([
+  { status: 403, retryAfter: "90" },
+  { status: 503, retryAfter: retryDate },
+  { status: 503, retryAfter: "Thursday, 01-Jan-26 00:01:30 GMT" },
+  { status: 503, retryAfter: "Thu Jan  1 00:01:30 2026" },
+  { status: 503, retryAfter: retryDate, cleanup: { status: 429, headers: { "retry-after": "5" } } },
+  {
+    status: 503,
+    retryAfter: "5",
+    cleanup: { status: 403, headers: { ...reset, "retry-after": "10" } },
+  },
+  { status: 403, retryAfter: "5", cleanup: { status: 503, headers: { "retry-after": retryDate } } },
+])(
+  "observes the latest provider deadline across kinds (%#)",
+  async ({ status, retryAfter, cleanup }) => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    const fetch = attachmentProvider(
+      () => new Response(null, { status, headers: { "retry-after": retryAfter } }),
+      branchTokenPermissions,
+      { cleanup: () => new Response(null, cleanup ?? { status: 204 }) },
+    );
+    expect(await verify(commit)).toEqual({ status: "temporary_failure" });
+    expect(fetch.mock.calls.at(-1)![1]?.method).toBe("DELETE");
+    const next = attachmentProvider(() => Response.json(issueBody), issueTokenPermissions);
+    clock.mockReturnValue(now + 89_999);
+    expect(await verify(issue)).toEqual({ status: "temporary_failure" });
+    expect(next).not.toHaveBeenCalled();
+    clock.mockReturnValue(now + 90_000);
+    expect(await verify(issue)).toMatchObject({ status: "verified" });
+  },
+);
+
+it.each([
+  "invalid",
+  "-1",
+  "1.5",
+  "1e3",
+  "9007199254740991",
+  "2027-01-01",
+  "Thu, 31 Feb 2028 00:00:00 GMT",
+  "Wednesday, 01-Jan-76 00:01:30 GMT",
+  new Date(now - 1000).toUTCString(),
+])("ignores an invalid or expired Retry-After value (%s)", async (retryAfter) => {
+  vi.spyOn(Date, "now").mockReturnValue(now);
+  attachmentProvider(
+    () => new Response(null, { status: 503, headers: { "retry-after": retryAfter } }),
     branchTokenPermissions,
   );
   expect(await verify(commit)).toEqual({ status: "temporary_failure" });
-  expect(fetch.mock.calls.at(-1)![1]?.method).toBe("DELETE");
-  const next = attachmentProvider(() => Response.json(issueBody), issueTokenPermissions);
-  clock.mockReturnValue(now + 4999);
-  expect(await verify(issue)).toEqual({ status: "temporary_failure" });
-  expect(next).not.toHaveBeenCalled();
-  clock.mockReturnValue(now + 5000);
-  expect(await verify(issue)).toMatchObject({ status: "verified" });
+  attachmentProvider(() => Response.json({ sha }), branchTokenPermissions);
+  expect(await verify(commit)).toMatchObject({ status: "verified" });
 });
