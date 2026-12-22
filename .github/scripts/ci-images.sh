@@ -1,23 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Docker Hub, Distribution and containerd use different forms of the same HTTP errors.
-registry_unavailable() {
-  if grep -Eiq 'digest mismatch|checksum|verification failed|failed to verify|layers from manifest don.t match' <<<"$1"; then
-    return 1
-  fi
-  [[ $2 == 124 || $1 == *"timeout: sending signal KILL"* ]] && return 0
-  grep -Eiq 'toomanyrequests|too many requests|pull rate limit|rate limit exceeded|data limit exceeded
-(HTTP(/[0-9.]+)? |status( code)?:? |unexpected status from .*: )(408|429|5[0-9]{2})([[:space:]]|$)
-(^|: )(408|429|5[0-9]{2})($| .*fetching manifest)
-internal server error|bad gateway|service unavailable|gateway timeout
-(^|[ :])timeout( |$)|Client\.Timeout exceeded|deadline exceeded|timed out
-connection (refused|reset by peer)|network is unreachable|no route to host|no such host|server misbehaving|temporary failure in name resolution
-(https?://|request|download).*: (unexpected )?EOF$' <<<"$1"
-}
-
 pull_image() {
-  local pin=$1 kind=$2 registry image output code
+  local pin=$1 kind=$2 registry image code token
   if [[ ! $pin =~ ^public\.ecr\.aws/docker/library/$kind:[0-9][0-9a-z.-]*@sha256:[0-9a-f]{64}$ ]]; then
     echo "Expected one pinned $kind image." >&2
     return 1
@@ -25,7 +10,12 @@ pull_image() {
   for registry in docker.io/library public.ecr.aws/docker/library; do
     image="$registry/${pin##*/}"
     echo "Pulling $image" >&2
-    if output=$(LC_ALL=C timeout --verbose --kill-after=5 180 docker pull --quiet "$image" 2>&1); then
+    token=$(</proc/sys/kernel/random/uuid)
+    echo "::stop-commands::$token" >&2
+    code=0
+    LC_ALL=C timeout --verbose --kill-after=5 180 docker pull --quiet "$image" >&2 || code=$?
+    printf '\n::%s::\n' "$token" >&2
+    if (( code == 0 )); then
       if ! timeout -s KILL 10 docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image" |
         grep -Eq "@${pin##*@}$"; then
         echo "Digest mismatch for $image" >&2
@@ -34,11 +24,11 @@ pull_image() {
       echo "Using $image" >&2
       echo "$image"
       return 0
+    elif [[ $registry == docker.io/library ]]; then
+      echo "::warning::Pull failed for $image (exit $code). Trying ECR Public." >&2
     else
-      code=$?
+      echo "Pull failed for $image (exit $code)." >&2
     fi
-    echo "Pull failed for $image (exit $code): $output" >&2
-    registry_unavailable "$output" "$code" || return 1
   done
   echo "Both registries failed for ${pin##*/}" >&2
   return 1
@@ -80,7 +70,8 @@ postgres=$(pull_image "$postgres_pin" postgres)
 case "$1" in
   postgres)
     cidfile="$(mktemp -d "$RUNNER_TEMP/postgres.XXXXXXXX")/cid"
-    docker run --cidfile "$cidfile" --detach --pull=never --name devws-test --publish 127.0.0.1:5432:5432 \
+    LC_ALL=C timeout --verbose --kill-after=5 30 docker run --cidfile "$cidfile" --detach --pull=never \
+      --name devws-test --publish 127.0.0.1:5432:5432 \
       --env POSTGRES_USER=devws_test_owner --env POSTGRES_PASSWORD \
       --env POSTGRES_DB=devws_test \
       --health-cmd "pg_isready -h 127.0.0.1 -U devws_test_owner -d devws_test" \

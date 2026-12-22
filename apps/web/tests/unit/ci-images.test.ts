@@ -16,8 +16,11 @@ import { parse } from "yaml";
 const root = join(import.meta.dirname, "../../../..");
 const postgres = parse(readFileSync(join(root, "compose.yaml"), "utf8")).services.postgres
   .image as string;
-const hub = postgres.replace("public.ecr.aws/docker/", "docker.io/");
+const onHub = (pin: string) => pin.replace("public.ecr.aws/docker/", "docker.io/");
+const hub = onHub(postgres);
 const dockerfile = readFileSync(join(root, "apps/web/Dockerfile"), "utf8");
+const build = dockerfile.match(/^ARG NODE_BUILD_IMAGE=(\S+)/m)![1]!;
+const slim = dockerfile.match(/^ARG NODE_WEB_IMAGE=(\S+)/m)![1]!;
 const timeout = { timeout: 30_000 };
 let dir: string;
 
@@ -34,10 +37,14 @@ beforeEach(() => {
   writeFileSync(
     join(dir, "timeout"),
     `#!/bin/bash
-case "$*" in
-  *"180 docker pull"*) if [[ $SCENARIO == stuck ]]; then set -- "\${@/180/0.2}"; set -- "\${@/--kill-after=5/--kill-after=0.1}"; fi ;;
-  "120 "*) if [[ $HEALTH == "running starting" ]]; then shift; set -- 0.5 "$@"; fi ;;
-  *"docker inspect"*) if [[ $SCENARIO == slow ]]; then set -- "\${@/5/0.2}"; fi ;;
+echo "$*" >> "$RUNNER_TEMP/calls"
+case "$SCENARIO:$*" in
+  stuck:*"180 docker pull --quiet docker.io/"*|timeout:*"180 docker pull --quiet docker.io/"*|blocked:*"30 docker run "*)
+    set -- "\${@/--kill-after=5/--kill-after=0.1}"
+    set -- "\${@:1:2}" 0.3 "\${@:4}" ;;
+  *:"120 "*) if [[ $HEALTH == "running starting" ]]; then shift; set -- 0.5 "$@"; fi ;;
+  delayed:*"docker image inspect"*) set -- "\${@/10/0.2}" ;;
+  slow:*"docker inspect"*) set -- "\${@/5/0.2}" ;;
 esac
 exec /usr/bin/timeout "$@"
 `,
@@ -51,19 +58,25 @@ echo "$*" >> "$RUNNER_TEMP/calls"
 case "$1" in
   pull)
     case "$SCENARIO:$3" in
-      both:*|first:docker.io/*|slim:docker.io/*-slim@*) echo "429 Too Many Requests" >&2; exit 1 ;;
-      stuck:docker.io/*) trap '' TERM; /bin/sleep 3; echo "pull survived" >&2 ;;
-      error:docker.io/*) echo "$MESSAGE" >&2; exit 1 ;;
+      both:*|first:docker.io/*|slim:docker.io/*-slim@*|public.ecr.aws/*:docker.io/*)
+        printf 'first line\\n::error::example\\nlast line\\n' >&2; exit 42 ;;
+      stuck:docker.io/*) trap '' TERM; sleep 3 ;;
+      timeout:docker.io/*) sleep 3 ;;
     esac ;;
   image)
-    if [[ $SCENARIO == wrong ]]; then
-      echo "postgres@sha256:${"0".repeat(64)}"
-    else
-      ref="\${!#}"
-      echo "repo@\${ref##*@}"
-    fi ;;
+    if [[ $SCENARIO == delayed ]]; then sleep 1; fi
+    ref="\${!#}"
+    case "$SCENARIO" in
+      "$ref") echo "repo@sha256:${"0".repeat(64)}" ;;
+      missing) exit 0 ;;
+      *) echo "repo@\${ref##*@}"; if [[ $SCENARIO == unreadable ]]; then exit 42; fi ;;
+    esac ;;
   run)
-    if [[ $SCENARIO == conflict ]]; then echo "test-id" > "$3"; exit 125; fi ;;
+    case "$SCENARIO" in
+      name) exit 125 ;;
+      conflict) echo "test-id" > "$3"; exit 125 ;;
+      blocked) trap '' TERM; sleep 3 ;;
+    esac ;;
   inspect)
     if [[ $3 == *ExitCode* ]]; then echo "PostgreSQL exit code: 17"; exit 0; fi
     if [[ $SCENARIO == slow ]]; then /bin/sleep 1; fi
@@ -78,7 +91,7 @@ esac
 
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-function run(scenario: string, mode = "postgres", message = "running healthy") {
+function run(scenario: string, mode = "postgres", health = "running healthy") {
   const result = spawnSync(join(root, ".github/scripts/ci-images.sh"), [mode], {
     cwd: dir,
     encoding: "utf8",
@@ -89,8 +102,7 @@ function run(scenario: string, mode = "postgres", message = "running healthy") {
       RUNNER_TEMP: join(dir, "temp"),
       GITHUB_ENV: join(dir, "env"),
       SCENARIO: scenario,
-      MESSAGE: message,
-      HEALTH: scenario === "error" ? "running healthy" : message,
+      HEALTH: health,
     },
   });
   expect(result.error).toBeUndefined();
@@ -100,6 +112,10 @@ function run(scenario: string, mode = "postgres", message = "running healthy") {
   return { ...result, calls, pulls, start };
 }
 
+it("rejects an unknown mode", () => {
+  expect(run("ok", "unknown").status).toBe(2);
+});
+
 it.each(["ok", "first"])("starts the verified database image (%s)", timeout, (scenario) => {
   const result = run(scenario);
   const selected = scenario === "ok" ? hub : postgres;
@@ -108,7 +124,7 @@ it.each(["ok", "first"])("starts the verified database image (%s)", timeout, (sc
     (scenario === "ok" ? [hub] : [hub, postgres]).map((pin) => `pull --quiet ${pin}`),
   );
   expect(result.stderr).toContain(`Using ${selected}`);
-  expect(result.start).toContain("--pull=never");
+  expect(result.start).toContain("--detach --pull=never --name devws-test");
   expect(result.start).toContain("127.0.0.1:5432:5432");
   expect(result.start).toContain("--env POSTGRES_USER=devws_test_owner --env POSTGRES_PASSWORD ");
   expect(result.start).toContain("--env POSTGRES_DB=devws_test");
@@ -120,64 +136,38 @@ it.each(["ok", "first"])("starts the verified database image (%s)", timeout, (sc
   );
 });
 
-it.each([
-  ["both", 2, "Both registries failed"],
-  ["wrong", 1, "Digest mismatch"],
-] as const)("stops before startup on %s", timeout, (scenario, count, message) => {
-  const result = run(scenario);
+it("reports each failure and stops after two pulls", timeout, () => {
+  const result = run("both");
   expect(result.status).toBe(1);
-  expect(result.pulls).toHaveLength(count);
-  expect(result.start).toBeUndefined();
-  expect(result.stderr).toContain(message);
-});
-
-it.each([
-  "429 Too Many Requests fetching manifest by digest",
-  "429 ... fetching manifest by digest",
-  "Error response from daemon: 429",
-  "HTTP 599",
-  "toomanyrequests: Data limit exceeded",
-  "You have reached your unauthenticated pull rate limit.",
-  "Unexpected status code 500",
-  "received unexpected HTTP status: 502 Bad Gateway",
-  "unexpected status from HEAD request to https://registry.example/v2/: 503 Service Unavailable",
-  "Get https://registry.example/v2/: net/http: TLS handshake timeout",
-  "dial tcp: lookup registry.example: no such host",
-  "read tcp: connection reset by peer",
-  "context deadline exceeded",
-  "Get https://registry.example/v2/: EOF",
-  "Client.Timeout exceeded while awaiting headers",
-])("tries the same digest on ECR Public after %s", timeout, (message) => {
-  const result = run("error", "postgres", message);
   expect(result.pulls).toEqual([hub, postgres].map((pin) => `pull --quiet ${pin}`));
-  expect(result.status).toBe(0);
-});
-
-it.each([
-  "layers from manifest don't match image configuration",
-  "filesystem layer verification failed for digest sha256:abc",
-  "failed to verify digest",
-  "permission denied",
-  "unknown failure",
-  "unknown blob: 500 bytes",
-  "unknown blob: 429 bytes",
-  "500 bytes received",
-  "digest mismatch: 500 bytes",
-  "429 Too Many Requests\nmanifest verification failed for digest sha256:abcd",
-  "failed to register layer: unexpected EOF",
-  "expected 500 bytes, got 123",
-])("stops after one pull for %s", timeout, (message) => {
-  const result = run("error", "postgres", message);
-  expect(result.status).toBe(1);
-  expect(result.pulls).toHaveLength(1);
   expect(result.start).toBeUndefined();
+  expect(result.stderr).toContain(`::warning::Pull failed for ${hub} (exit 42)`);
+  const block = /::stop-commands::([\w-]+)\nfirst line\n::error::example\nlast line\n\n::\1::/g;
+  expect(result.stderr.match(block)).toHaveLength(2);
+  expect(result.stderr).toContain("Both registries failed");
 });
 
-it("kills a pull that ignores TERM and tries ECR Public", timeout, () => {
-  const result = run("stuck");
-  expect(result.status).toBe(0);
-  expect(result.pulls).toHaveLength(2);
-  expect(result.stderr).not.toContain("pull survived");
+const images = [postgres, build, slim].flatMap((pin) => [onHub(pin), pin]);
+it.each([...images, "missing", "unreadable", "delayed"])(
+  "rejects a bad digest for %s",
+  timeout,
+  (scenario) => {
+    const result = run(scenario, scenario.includes("/node:") ? "compose" : "postgres");
+    expect(result.status).toBe(1);
+    const image = images.includes(scenario) ? scenario : hub;
+    expect(result.stderr).toContain(`Digest mismatch for ${image}`);
+    expect(result.pulls.at(-1)).toBe(`pull --quiet ${image}`);
+    expect(result.start).toBeUndefined();
+    expect(existsSync(join(dir, "env"))).toBe(false);
+  },
+);
+
+it.each(["timeout", "stuck", "blocked"])("bounds Docker commands (%s)", timeout, (scenario) => {
+  const result = run(scenario);
+  expect(result.status).toBe(scenario === "blocked" ? 137 : 0);
+  expect(result.pulls).toHaveLength(scenario === "blocked" ? 1 : 2);
+  expect(result.stderr).toContain(scenario === "timeout" ? "exit 124" : "exit 137");
+  if (scenario !== "timeout") expect(result.stderr).toContain("timeout: sending signal KILL");
 });
 
 it.each(["running unhealthy", "exited unhealthy", "running starting"])(
@@ -193,11 +183,15 @@ it.each(["running unhealthy", "exited unhealthy", "running starting"])(
   },
 );
 
-it("reports a Docker startup failure for the new container only", timeout, () => {
-  const result = run("conflict");
+it.each(["name", "conflict"])("limits startup logs to the new ID (%s)", timeout, (scenario) => {
+  const result = run(scenario);
   expect(result.status).toBe(125);
   expect(result.stderr).toContain("docker run failed (exit 125)");
-  expect(result.calls).toContain("logs --tail 20 test-id");
+  const bounded = result.calls.filter((call) => call.startsWith("-s KILL 5 docker "));
+  expect(bounded).toHaveLength(scenario === "name" ? 0 : 2);
+  expect(result.calls.filter((call) => call.startsWith("logs "))).toEqual(
+    scenario === "name" ? [] : ["logs --tail 20 test-id"],
+  );
 });
 
 it("does not accept a late healthy inspection", timeout, () => {
@@ -226,6 +220,11 @@ if [[ "$*" == *"${key}"* ]]; then exit 42; fi
 it.each([
   ["compose.yaml", /image: .+/, "image: " + postgres.replace("postgres:", "node:")],
   ["compose.yaml", /image: .+/, "$&\n    $&"],
+  ["compose.yaml", /image: .+/, "$& extra"],
+  ["compose.yaml", /@sha256:.+/, ""],
+  ["apps/web/Dockerfile", /ARG NODE_BUILD_IMAGE=.+/, "$& extra"],
+  ["apps/web/Dockerfile", /FROM .+ AS web/, "$& extra"],
+  ["apps/web/Dockerfile", / AS web/, " as web"],
   ["apps/web/Dockerfile", /ARG NODE_BUILD_IMAGE=.+/, "$&\n$&"],
   ["apps/web/Dockerfile", /ARG NODE_WEB_IMAGE=.+/, ""],
   ["apps/web/Dockerfile", /ARG NODE_WEB_IMAGE=.+/, "ARG NODE_WEB_IMAGE=" + postgres],
@@ -239,6 +238,8 @@ it.each([
     writeFileSync(path, readFileSync(path, "utf8").replace(pattern, replacement));
     const result = run("ok", "compose");
     expect(result.status).not.toBe(0);
+    // Duplicate entries must fail in the reader, before the image format check.
+    if (replacement.includes("\n")) expect(result.stderr).not.toContain("Expected one pinned");
     expect(existsSync(join(dir, "env"))).toBe(false);
   },
 );
@@ -256,15 +257,11 @@ it.each(["ok", "slim"])(
       `COMPOSE_FILE=compose.yaml:${dir}/temp/images.yaml\n`,
     );
     const { services } = parse(readFileSync(join(dir, "temp/images.yaml"), "utf8"));
-    const build = dockerfile
-      .match(/^ARG NODE_BUILD_IMAGE=(\S+)/m)![1]!
-      .replace("public.ecr.aws/docker/", "docker.io/");
-    const slim = dockerfile.match(/^ARG NODE_WEB_IMAGE=(\S+)/m)![1]!;
-    const web = scenario === "ok" ? slim.replace("public.ecr.aws/docker/", "docker.io/") : slim;
+    const web = scenario === "ok" ? onHub(slim) : slim;
     expect(services).toEqual({
       postgres: { image: hub, pull_policy: "never" },
-      migrate: { build: { args: { NODE_BUILD_IMAGE: build } } },
-      web: { build: { args: { NODE_BUILD_IMAGE: build, NODE_WEB_IMAGE: web } } },
+      migrate: { build: { args: { NODE_BUILD_IMAGE: onHub(build) } } },
+      web: { build: { args: { NODE_BUILD_IMAGE: onHub(build), NODE_WEB_IMAGE: web } } },
     });
     expect(readFileSync(join(dir, "apps/web/Dockerfile"), "utf8")).toBe(spaced);
   },
