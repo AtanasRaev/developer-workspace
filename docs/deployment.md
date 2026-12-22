@@ -68,7 +68,7 @@ CI does not test the PR head combined with later changes to `main`. A PR that is
 
 Only a PR with a nonempty diff can use the shorter run. Each change must affect only regular files in `docs/` or root files that end in `.md`. The app serves `docs/getting-started.md`, so this file always requires the full run. The classifier reads NUL-separated Git records. It checks both file modes and both paths of a rename. A symbolic link, a submodule, any other path or a diff error requires the full run.
 
-`Fast checks` runs in parallel with classification. The integration jobs, E2E and Compose start together after classification unless the classifier selects the shorter run. Each integration job and E2E run `.github/scripts/ci-images.sh postgres` on separate runners. The script starts a fresh PostgreSQL container on loopback port 5432. It waits up to 120 seconds for the health check before migrations can start. See [Tests in CI](testing.md#tests-in-ci-implemented-v007).
+`Fast checks` runs in parallel with classification. The integration jobs, E2E and Compose start together after classification unless the classifier selects the shorter run. Each integration job and E2E run `.github/scripts/ci-images.sh postgres` on separate runners. The script starts a fresh PostgreSQL container on loopback port 5432. The health check uses `pg_isready` over TCP. Migrations can start only if the container becomes healthy within 120 seconds. If startup fails, the script shows the exit code and the last 20 log lines from the test container, if available. See [Tests in CI](testing.md#tests-in-ci-implemented-v007).
 
 `Verify` runs with `always()`. Classification and fast checks must succeed. For the shorter run, integration, E2E and Compose must have the result `skipped`. All four shard outputs must be empty. For the full run, the integration matrix, E2E and Compose must succeed. Each shard sets its own output to `success` after its tests pass. A missing output fails `Verify` even if the matrix reports success.
 
@@ -84,9 +84,9 @@ When you [re-run failed jobs](https://docs.github.com/en/actions/how-tos/manage-
 
 ### CI image pulls (Implemented)
 
-CI reads the image pins from `compose.yaml` and `apps/web/Dockerfile`. It tries Docker Hub first. [GitHub-hosted runners can pull public images without the Docker Hub pull rate limit](https://docs.github.com/en/actions/reference/limits#docker-hubs-rate-limit-for-github-actions). If a pull fails, CI tries ECR Public with the same tag and digest. Each registry gets one attempt per image, with a limit of 180 seconds. A digest mismatch or two failed pulls stop the job.
+CI reads the image pins from `compose.yaml` and `apps/web/Dockerfile`. It tries Docker Hub first. [GitHub-hosted runners can pull public images without the Docker Hub pull rate limit](https://docs.github.com/en/actions/reference/limits#docker-hubs-rate-limit-for-github-actions). CI tries ECR Public with the same tag and digest only after a rate limit, HTTP 5xx response, network error or timeout. Each registry gets one attempt per image. After 180 seconds, CI stops the pull. If the process does not stop within 5 more seconds, CI forces it to stop. CI checks the local image digest after each successful pull. An integrity error, an unknown error or two failed pulls stop the job.
 
-`Compose smoke` runs `.github/scripts/ci-images.sh compose`. The script selects a registry for each image. A temporary Dockerfile uses the selected Node.js images. A temporary Compose file selects that Dockerfile for both builds and uses the local PostgreSQL image. The self-hosting files still use ECR Public.
+`Compose smoke` runs `.github/scripts/ci-images.sh compose`. The script selects a registry for each image. The script checks that each external `FROM` instruction uses its own build argument. A temporary Compose file sets `NODE_BUILD_IMAGE` for both builds and `NODE_WEB_IMAGE` for the web build. It also selects the local PostgreSQL image. CI uses the original Dockerfile. Both build arguments default to the pinned ECR Public images for self-hosting.
 
 ### Dependency and secret checks (Implemented, v0.8)
 
