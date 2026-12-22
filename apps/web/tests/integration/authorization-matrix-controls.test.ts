@@ -24,7 +24,7 @@ import {
   type WorkspaceFixture,
 } from "../setup/authorization-fixtures";
 import { apiAuthorizationMatrix, publishedOperations } from "../setup/authorization-matrix";
-import { commitSha, connectRepository } from "../setup/authorization-github";
+import { expectGitHubRedirect, commitSha, connectRepository } from "../setup/authorization-github";
 import { repositoryUrl } from "../setup/github-pilot";
 import { resetTestDatabase } from "../setup/reset-db";
 import { checkoutUrl, configureBillingTest, fakeCustomerId, portalUrl } from "../setup/billing";
@@ -73,6 +73,9 @@ function paramsFor(fixture: WorkspaceFixture | PersonalResources, operationId: s
       tokenId: fixture.tokenId,
       paymentId: fixture.paymentId,
       sessionId: fixture.sessionId,
+      attachmentId: operationId.includes("Task")
+        ? fixture.taskAttachmentId
+        : fixture.sessionAttachmentId,
       linkId: operationId.includes("RepositoryLink")
         ? fixture.repositoryLinkId
         : fixture.pullRequestLinkId,
@@ -138,6 +141,14 @@ const pathDenialCodes: Record<string, Record<string, ErrorCode>> = {
   listGitHubCommits: workspaceErrors("projectId"),
   listGitHubIssues: workspaceErrors("projectId"),
   createConnectedPullRequestLink: workspaceErrors("projectId", "taskId"),
+  listTaskGitHubAttachments: workspaceErrors("projectId", "taskId"),
+  createTaskGitHubAttachment: workspaceErrors("projectId", "taskId"),
+  openTaskGitHubAttachment: workspaceErrors("projectId", "taskId", "attachmentId"),
+  removeTaskGitHubAttachment: workspaceErrors("projectId", "taskId", "attachmentId"),
+  listCompletedSessionGitHubAttachments: workspaceErrors("projectId", "sessionId"),
+  createCompletedSessionGitHubAttachment: workspaceErrors("projectId", "sessionId"),
+  openCompletedSessionGitHubAttachment: workspaceErrors("projectId", "sessionId", "attachmentId"),
+  removeCompletedSessionGitHubAttachment: workspaceErrors("projectId", "sessionId", "attachmentId"),
   listCompletedTimerSessions: workspaceErrors("projectId"),
   createCompletedSessionAssociation: workspaceErrors("projectId", "sessionId"),
   removeCompletedSessionAssociation: workspaceErrors("projectId", "sessionId"),
@@ -197,6 +208,14 @@ function pathDenialPairs(operation: Operation) {
 }
 
 const extendedOperations = new Set([
+  "listTaskGitHubAttachments",
+  "createTaskGitHubAttachment",
+  "openTaskGitHubAttachment",
+  "removeTaskGitHubAttachment",
+  "listCompletedSessionGitHubAttachments",
+  "createCompletedSessionGitHubAttachment",
+  "openCompletedSessionGitHubAttachment",
+  "removeCompletedSessionGitHubAttachment",
   "createInvoice",
   "listInvoiceEntries",
   "recordInvoicePayment",
@@ -378,6 +397,10 @@ async function prepare(operation: Operation) {
   }
 
   const needsGitHub = [
+    "createTaskGitHubAttachment",
+    "openTaskGitHubAttachment",
+    "createCompletedSessionGitHubAttachment",
+    "openCompletedSessionGitHubAttachment",
     "changeGitHubRepositoryConnection",
     "getGitHubRepositoryConnection",
     "listGitHubPullRequests",
@@ -465,7 +488,51 @@ async function prepare(operation: Operation) {
   const scopedProject = { workspaceId: id, projectId };
   const memberKey = { workspaceId: id, userId: memberId };
   const callerKey = { workspaceId: id, userId: caller.userId };
+  const attachmentScope = {
+    ...scopedProject,
+    ...(operationId.includes("Task") ? { taskId } : { sessionId: params.sessionId }),
+  };
+  const createAttachment: Control = {
+    body: { creationKey: uuidv7(), kind: "COMMIT", sha: commitSha, connectionRevision: 1 },
+    status: 201,
+    data: { ...newRecord, connectionRevision: 1 },
+    changes: ["GitHubAttachment"],
+    effects: [
+      {
+        table: "GitHubAttachment",
+        fields: { ...attachmentScope, kind: "COMMIT", commitSha, repositoryId: "44" },
+        responseId: true,
+      },
+    ],
+  };
+  const removeAttachment: Control = {
+    data: { id: params.attachmentId },
+    changes: ["GitHubAttachment"],
+    effects: [
+      {
+        table: "GitHubAttachment",
+        fields: {
+          ...attachmentScope,
+          id: params.attachmentId,
+          repositoryId: null,
+          issueNodeId: null,
+        },
+        nonNull: "removedAt",
+      },
+    ],
+  };
+  const listAttachments = {
+    data: includes({ id: params.attachmentId, number: 42, kind: "ISSUE", canOpen: false }),
+  };
   const bodyAndEffect: Record<string, Control> = {
+    listTaskGitHubAttachments: listAttachments,
+    listCompletedSessionGitHubAttachments: listAttachments,
+    createTaskGitHubAttachment: createAttachment,
+    createCompletedSessionGitHubAttachment: createAttachment,
+    removeTaskGitHubAttachment: removeAttachment,
+    removeCompletedSessionGitHubAttachment: removeAttachment,
+    openTaskGitHubAttachment: { status: 303 },
+    openCompletedSessionGitHubAttachment: { status: 303 },
     getHealth: { data: { status: "ok" } },
     getReady: { data: { status: "ready" } },
     getOpenApiDocument: {},
@@ -1228,8 +1295,8 @@ async function expectSuccess(operation: Operation, prepared: Prepared, options =
       openapi: expect.any(String),
       paths: expect.objectContaining({ "/api/v1/health": expect.any(Object) }),
     });
-  } else if (operation.operationId === "resolveCompletedSessionPullRequest") {
-    expect(response.headers.get("location")).toBe(`${repositoryUrl}/pull/31`);
+  } else if (expected.status === 303) {
+    await expectGitHubRedirect(response, operation.operationId);
   } else if (["exportPersonalData", "exportWorkspaceData"].includes(operation.operationId)) {
     const files = await exportFiles(response);
     if (operation.operationId === "exportPersonalData") {
@@ -1287,11 +1354,11 @@ afterAll(() => db.$disconnect());
 it("keeps the single-field and parent-field denial pairs", () => {
   const pairs = operations.map(pathDenialPairs);
   const parentPairs = pairs.map((items) => items.filter((pair) => pair.foreignFields.length > 1));
-  expect(parentPairs.flat()).toHaveLength(73);
-  expect(parentPairs.filter((items) => items.length > 0)).toHaveLength(47);
+  expect(parentPairs.flat()).toHaveLength(93);
+  expect(parentPairs.filter((items) => items.length > 0)).toHaveLength(55);
   expect(
     pairs.flat().filter((pair) => pair.foreignFields.length === 1 && !pair.relatedBody),
-  ).toHaveLength(150);
+  ).toHaveLength(178);
   expect(pairs.flat().filter((pair) => pair.relatedBody)).toHaveLength(7);
 });
 
@@ -1314,6 +1381,17 @@ it.each(operations)(
     const commonHeaders = { ...options?.headers };
     delete commonHeaders.authorization;
     delete commonHeaders["x-report-signature-256"];
+    if (operation.operationId.includes("GitHubAttachment")) {
+      const mixed = await request(operation, {
+        ...options,
+        headers: { ...commonHeaders, ...credentials[0]!.headers },
+      });
+      expect(mixed.status).toBe(400);
+      expect((await mixed.json()).error).toMatchObject({
+        code: "VALIDATION_ERROR",
+        details: [{ code: "mixed_credentials" }],
+      });
+    }
     for (const credential of credentials) {
       if (rule.machine && credential.allowed.includes(rule.machine)) continue;
       const denied = {

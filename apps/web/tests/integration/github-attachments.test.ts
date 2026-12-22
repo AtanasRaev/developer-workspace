@@ -123,7 +123,7 @@ it("serializes retries and duplicate targets separately for each parent", async 
     );
     const items = await list(owner, parent);
     expect(items.map((row) => row.kind)).toEqual(["BRANCH", "ISSUE"]);
-    expect(items[0]?.branchName).toBe(branch.name);
+    expect(items[0]).toMatchObject({ name: branch.name });
   }
   await create(owner, task, facts({ ...branch, name: branch.name.toLowerCase() }));
   await create(owner, task, facts({ ...branch, name: "界".repeat(1024) }));
@@ -235,7 +235,7 @@ it("checks binding, revision and target format, and permits offline reads, retri
   await db.projectGitHubRepository.deleteMany({ where: scope });
   vi.stubEnv("GITHUB_PILOT_BINDING", "");
   expect(await list(owner, task)).toMatchObject([
-    { branchName: branch.name, initialTipSha: branch.initialTipSha },
+    { name: branch.name, initialTipSha: branch.initialTipSha },
   ]);
   expect(await create(owner, task, request)).toEqual(link);
   await expect(create(owner, task, facts(commit))).rejects.toMatchObject({ code: "CONFLICT" });

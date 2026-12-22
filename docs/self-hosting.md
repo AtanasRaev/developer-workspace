@@ -55,7 +55,7 @@ Set values in the root `.env` file. Compose reports a missing database password 
 | `EMAIL_VERIFICATION_TRANSPORT`, `EMAIL_VERIFICATION_FROM` and `RESEND_API_KEY` | Set the transport to `resend`. Set the approved sender address and API key.                                                    |
 | `MAIL_TRANSPORT`                                                               | Set to `capture` for local tests with a loopback origin and zero trusted proxy hops. Leave the Resend transport setting empty. |
 
-With the optional values empty, the app starts. GitHub App repository selection and metadata refresh are unavailable. Manual repository and pull-request links are available. The app requires a mail transport to start. Team invitations require an email verification code. This Compose project has no GitHub webhook receiver. Automatic merge ingestion is unavailable.
+With the optional values empty, the app starts. GitHub App repository selection and metadata refresh are unavailable. Manual repository and pull-request links are available. The [GitHub attachment API](github-attachments.md) requires a verified connection for creation and opening. Saved text remains available without the App. The app requires a mail transport to start. Team invitations require an email verification code. This Compose project has no GitHub webhook receiver. Automatic merge ingestion is unavailable.
 
 The migration service connects as the database owner through `DIRECT_URL`. The web app connects as `devws_app_runtime` through `DATABASE_URL`. This role has the table and column permissions that the app needs. It cannot change table definitions or read the migration ledger. PostgreSQL uses a named volume. It has no published host port.
 

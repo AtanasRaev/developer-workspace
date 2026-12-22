@@ -455,6 +455,35 @@ describe("fresh migration", () => {
       expect(index).toHaveLength(1);
       expect(index[0]!.indexdef).toMatch(/UNIQUE INDEX .* WHERE \(type = 'PERSONAL'/);
 
+      const attachmentIndexes = await db.$queryRaw<{ indexname: string; indexdef: string }[]>`
+        SELECT indexname, indexdef FROM pg_indexes
+        WHERE schemaname = ${SCHEMA} AND tablename = 'GitHubAttachment'
+          AND indexdef LIKE '% WHERE %'`;
+      expect(attachmentIndexes).toHaveLength(6);
+      for (const parent of ["task", "session"]) {
+        const scope = `"workspaceId", "projectId", "${parent}Id"`;
+        const predicate = `("${parent}Id" IS NOT NULL)`;
+        for (const [suffix, unique, columns, where] of [
+          ["receipt", true, '"creationKey"', predicate],
+          [
+            "target",
+            true,
+            '"repositoryId", kind, "targetKey"',
+            `(${predicate} AND ("removedAt" IS NULL))`,
+          ],
+          ["list", false, '"removedAt", "createdAt", id', predicate],
+        ] as const) {
+          const name = `GitHubAttachment_${parent}_${suffix}`;
+          const definition = attachmentIndexes.find((row) => row.indexname === name)?.indexdef;
+          expect(definition?.replaceAll('"', ""), name).toBe(
+            `CREATE ${unique ? "UNIQUE " : ""}INDEX ${name} ON ${SCHEMA}.GitHubAttachment USING btree (${scope}, ${columns}) WHERE ${where}`.replaceAll(
+              '"',
+              "",
+            ),
+          );
+        }
+      }
+
       const check = await db.$queryRaw<{ conname: string }[]>`
         SELECT c.conname FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace
         WHERE n.nspname = ${SCHEMA} AND c.conname = 'UserPreferences_currency_iso4217_check'`;

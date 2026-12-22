@@ -58,6 +58,7 @@ export function mockGitHub(
     installation?: () => Response | Promise<Response>;
     issue?: () => Response | Promise<Response>;
     repositories?: () => Response | Promise<Response>;
+    attachment?: (url: URL) => Response | Promise<Response>;
     branches?: (url: URL) => Response | Promise<Response>;
     commits?: (url: URL) => Response | Promise<Response>;
     issues?: (url: URL) => Response | Promise<Response>;
@@ -69,6 +70,8 @@ export function mockGitHub(
       throw new Error("Unexpected GitHub destination");
     }
     const target = new URL(url);
+    if (overrides.attachment && target.pathname.startsWith("/repos/"))
+      return overrides.attachment(target);
     if (overrides.branches && target.pathname.endsWith("/branches")) {
       return overrides.branches(target);
     }
@@ -106,4 +109,22 @@ export function mockGitHub(
   });
   vi.stubGlobal("fetch", request);
   return request;
+}
+
+export function attachmentProvider(
+  attachment: (url: URL) => Response | Promise<Response>,
+  permissions: Record<string, string>,
+  overrides: Parameters<typeof mockGitHub>[0] = {},
+) {
+  return mockGitHub({
+    installation: () =>
+      Response.json({ ...installation, permissions: issueInstallationPermissions }),
+    issue: () =>
+      Response.json(
+        { token, permissions, expires_at: new Date(Date.now() + 60_000).toISOString() },
+        { status: 201 },
+      ),
+    attachment,
+    ...overrides,
+  });
 }

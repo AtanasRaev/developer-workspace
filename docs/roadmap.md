@@ -69,7 +69,7 @@ The [outbox worker](v0.5-outbox.md#worker-workflow-implemented-v05) delivers mer
 
 Each hosted change requires separate approval. General background repository synchronization remains planned.
 
-The current controls support pull requests. [GitHub attachment storage and export](github-attachments.md) are implemented in the repository. Verification and web controls remain planned. File, line, and comment links are out of scope.
+The current controls support pull requests. [GitHub attachment storage, export, verification and API routes](github-attachments.md) are implemented in the repository. Web controls remain planned. File, line, and comment links are out of scope.
 
 ## v0.4 — Teams and collaboration (Implemented)
 
@@ -245,7 +245,7 @@ The [authorization matrix](security.md#authorization-matrix-implemented-v10-prep
 
 ## v1.0 preparation slice 3 (Implemented)
 
-The session tests execute 1,010 authorization cases. They cover all 101 published API operations for the ten session principals in the [authorization matrix](security.md#authorization-matrix-implemented-v10-preparation-slice-2). They check response status, error codes, successful response schemas, and the business and event records after denied writes. The domain tests continue to check operation-specific access rules.
+The session tests execute 1,090 authorization cases. They cover all 109 published API operations for the ten session principals in the [authorization matrix](security.md#authorization-matrix-implemented-v10-preparation-slice-2). They check response status, error codes, successful response schemas, and the business and event records after denied writes. The domain tests continue to check operation-specific access rules.
 
 ## v1.0 preparation slice 4 (Implemented)
 
@@ -279,7 +279,7 @@ These candidates have no assigned release version.
 - Herdr model statistics, token usage, completion and failure signals, automatic links and [remote development](v0.7-herdr.md#remote-development-planned).
 - [Further finance features](#remaining-work-planned), including voiding finalized invoices, tax calculation and currency conversion.
 - A [preview deployment policy](deployment.md#preview-database-policy-planned).
-- [GitHub issue, branch and commit attachments for tasks and completed timer sessions](github-attachments.md) are in progress. Slice 1 implements storage and export in the repository.
+- [GitHub issue, branch and commit attachments for tasks and completed timer sessions](github-attachments.md) are in progress. Slices 1 and 2 implement storage, export, verification and API routes in the repository. Slice 3 covers Task and Time page controls. Production verification stays disabled until the owner approves an App installation and binding.
 - Further hosted CLI access remains deferred.
 
 ## Not built in v0.0

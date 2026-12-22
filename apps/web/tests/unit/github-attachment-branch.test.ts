@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { isAttachmentBranchName } from "@/modules/github-repositories/attachment-branch";
 
-it.each(["Feature/Δ/🚀", "a./b", "ref@2", "x".repeat(1024), "🚀".repeat(512)])(
+it.each(["@", "Feature/Δ/🚀", "a./b", "ref@2", "x".repeat(1024), "🚀".repeat(512)])(
   "accepts the exact branch name %s",
   (name) => expect(isAttachmentBranchName(name)).toBe(true),
 );
@@ -20,7 +20,6 @@ it.each([
   "a.lock/b",
   "a..b",
   "a.",
-  "@",
   "HEAD",
   "a@{b",
   "a\ud800",

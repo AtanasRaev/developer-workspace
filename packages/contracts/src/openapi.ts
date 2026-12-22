@@ -1,4 +1,12 @@
 import {
+  CreateGitHubAttachmentInput,
+  GitHubAttachmentList,
+  GitHubAttachmentReceipt,
+  RemovedGitHubAttachment,
+  TaskGitHubAttachmentParams,
+  GITHUB_ATTACHMENT_MAX_BODY_BYTES,
+} from "./github-attachments";
+import {
   ReportInput,
   ReportReceipt,
   ReportStatusInput,
@@ -192,6 +200,9 @@ const components = {
   PlanGrantEnvelope: dataEnvelope(PlanGrantItem),
   BillingSessionEnvelope: dataEnvelope(BillingSession),
   BillingProviderErrorResponse,
+  GitHubAttachmentListEnvelope: dataEnvelope(GitHubAttachmentList),
+  GitHubAttachmentReceiptEnvelope: dataEnvelope(GitHubAttachmentReceipt),
+  RemovedGitHubAttachmentEnvelope: dataEnvelope(RemovedGitHubAttachment),
   CompletedTimerSessionListEnvelope: listEnvelope(CompletedTimerSessionItem),
   CompletedSessionAssociationEnvelope: dataEnvelope(CompletedSessionAssociationResult),
   ErrorCode,
@@ -320,6 +331,7 @@ const writeSchemas = {
   CreateRepositoryLinkInput,
   CreatePullRequestLinkInput,
   CreateConnectedPullRequestLinkInput,
+  CreateGitHubAttachmentInput,
   UpdateRepositoryLinkInput,
   UpdatePullRequestLinkInput,
   RemoveManualLinkInput,
@@ -603,6 +615,111 @@ const ADMIN_WRITE_ERRORS = {
   ...ADMIN_ERRORS,
   "403": errorResponse("The origin is not allowed."),
 };
+
+function githubAttachmentPaths(parent: "Task" | "CompletedSession") {
+  const task = parent === "Task";
+  const suffix = task ? "tasks/{taskId}" : "completed-timer-sessions/{sessionId}";
+  const path = `/api/v1/workspaces/{id}/projects/{projectId}/${suffix}/github-attachments`;
+  const parameters = [
+    workspaceIdParameter,
+    projectIdParameter,
+    task ? taskIdParameter : completedSessionIdParameter,
+  ];
+  const itemParameters = [
+    ...parameters,
+    {
+      name: "attachmentId",
+      in: "path",
+      required: true,
+      schema: parameterSchema(TaskGitHubAttachmentParams.shape.attachmentId),
+    },
+  ];
+  const errors = {
+    ...PROJECT_ERRORS,
+    "404": errorResponse("The workspace, project, parent or attachment was not found."),
+  };
+  const verificationErrors = {
+    ...errors,
+    "409": errorResponse(
+      "The receipt, limit, project, connection or target prevents verification.",
+    ),
+    "429": errorResponse(
+      "The user exceeded 20 new attachment verification attempts per UTC minute.",
+    ),
+    "503": errorResponse("GitHub throttled the request or verification was inconclusive."),
+  };
+  return {
+    [path]: {
+      get: {
+        operationId: `list${parent}GitHubAttachments`,
+        summary: "List up to 20 active attachments for the Personal owner, newest first.",
+        security: SESSION_SECURITY,
+        parameters,
+        responses: {
+          "200": successResponse(
+            "Saved targets and initial branch tips. canOpen uses local state.",
+            "GitHubAttachmentListEnvelope",
+          ),
+          ...errors,
+        },
+      },
+      post: {
+        operationId: `create${parent}GitHubAttachment`,
+        summary: "Verify and attach an issue, branch or commit for the Personal owner.",
+        description:
+          "Use a positive issue number, an exact Git branch name of up to 1024 UTF-16 units or a full SHA of 40 lowercase hex digits. Retry with the same creation key and input.",
+        security: SESSION_SECURITY,
+        parameters: [...parameters, originParameter],
+        requestBody: writeBody("CreateGitHubAttachmentInput", GITHUB_ATTACHMENT_MAX_BODY_BYTES),
+        responses: {
+          "201": successResponse(
+            "The original ID and connection revision, including on retry.",
+            "GitHubAttachmentReceiptEnvelope",
+          ),
+          "413": payloadTooLarge,
+          ...verificationErrors,
+        },
+      },
+    },
+    [`${path}/{attachmentId}`]: {
+      get: {
+        operationId: `open${parent}GitHubAttachment`,
+        summary: "Verify and open an issue, current branch tip or commit for the Personal owner.",
+        security: SESSION_SECURITY,
+        parameters: itemParameters,
+        responses: {
+          "303": {
+            description: "The current verified GitHub destination.",
+            headers: {
+              ...RESPONSE_HEADERS,
+              Location: { required: true, schema: { type: "string", format: "uri" } },
+              "Referrer-Policy": {
+                required: true,
+                schema: { type: "string", const: "no-referrer" },
+              },
+            },
+          },
+          ...verificationErrors,
+        },
+      },
+      delete: {
+        operationId: `remove${parent}GitHubAttachment`,
+        summary: "Remove the exact attachment for the Personal owner. Send no body.",
+        security: SESSION_SECURITY,
+        parameters: [...itemParameters, originParameter],
+        responses: {
+          "200": successResponse(
+            "The removed ID, including on retry.",
+            "RemovedGitHubAttachmentEnvelope",
+          ),
+          "409": errorResponse("The project is archived."),
+          "413": payloadTooLarge,
+          ...errors,
+        },
+      },
+    },
+  };
+}
 
 function manualLinkPaths(linkType: "RepositoryLink" | "PullRequestLink") {
   const isRepository = linkType === "RepositoryLink";
@@ -1813,6 +1930,8 @@ export function buildOpenApiDocument(sessionCookieName: string) {
       },
       ...manualLinkPaths("RepositoryLink"),
       ...manualLinkPaths("PullRequestLink"),
+      ...githubAttachmentPaths("Task"),
+      ...githubAttachmentPaths("CompletedSession"),
       "/api/v1/workspaces/{id}/projects/{projectId}/tasks/{taskId}/pull-request-links/from-github":
         {
           post: {
