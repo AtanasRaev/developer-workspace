@@ -13,7 +13,8 @@ export type SessionPrincipal =
   | "platformAdmin"
   | "demotedAdmin";
 
-type SessionOutcome = "allowed" | "pendingInvitation" | "assignedMember" | 401 | 403 | 404 | 409;
+type SessionOutcome =
+  "allowed" | "pendingInvitation" | "assignedMember" | "selfAssignment" | 401 | 403 | 404 | 409;
 type SessionOutcomes = Record<SessionPrincipal, SessionOutcome>;
 
 const account: SessionOutcomes = {
@@ -90,6 +91,21 @@ export const sessionAccess = {
     teamAdmin: 409,
     teamMember: "allowed",
     teamViewer: 409,
+  },
+  taskCreator: {
+    ...hidden,
+    personalOwner: "allowed",
+    teamOwner: "allowed",
+    teamAdmin: 403,
+    teamMember: "allowed",
+    teamViewer: 403,
+  },
+  teamAssignment: {
+    ...hidden,
+    teamOwner: "allowed",
+    teamAdmin: 403,
+    teamMember: "selfAssignment",
+    teamViewer: 403,
   },
   assigned: {
     ...hidden,
@@ -209,10 +225,10 @@ export const apiAuthorizationMatrix: Record<string, AccessRule> = {
   listProjectRates: session("owner"),
   setProjectRate: session("owner"),
   listTasks: { ...session("member"), machine: "taskRead" },
-  createTask: session("owner"),
+  createTask: session("taskCreator"),
   getTask: { ...session("member"), machine: "taskRead" },
   updateTask: session("owner"),
-  setTeamTaskAssignee: session("teamOwner"),
+  setTeamTaskAssignee: session("teamAssignment"),
   updateTeamTaskStatus: session("assigned"),
   getGitHubRepositoryConnection: session("personalOwner"),
   changeGitHubRepositoryConnection: session("personalOwner"),
@@ -339,6 +355,7 @@ export function sessionDenialCode(
   switch (sessionAccess[rule.session][principal]) {
     case "allowed":
     case "assignedMember":
+    case "selfAssignment":
     case "pendingInvitation":
       return undefined;
     case 401:

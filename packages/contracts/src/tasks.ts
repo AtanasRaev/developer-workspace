@@ -40,14 +40,16 @@ export const TaskItem = TaskListItem.extend({
 });
 export type TaskItem = z.infer<typeof TaskItem>;
 
-export const CreateTaskInput = z.strictObject({
-  creationKey: z.uuid(),
-  title: TaskTitle,
-  description: TaskDescription.nullable().optional(),
-  type: TaskType,
-  priority: TaskPriority.default("NORMAL"),
-  status: TaskStatus.default("TODO"),
-});
+export const CreateTaskInput = z
+  .strictObject({
+    creationKey: z.uuid(),
+    title: TaskTitle,
+    description: TaskDescription.nullable().optional(),
+    type: TaskType,
+    priority: TaskPriority.default("NORMAL"),
+    status: TaskStatus.default("TODO"),
+  })
+  .describe("A workspace Owner or Team Member can create a task. New Team tasks have no assignee.");
 export type CreateTaskInput = z.infer<typeof CreateTaskInput>;
 
 export const UpdateTaskInput = z
@@ -69,11 +71,15 @@ export const UpdateTaskInput = z
   .meta({
     minProperties: 2,
     description:
-      "Send the revision and editable fields, or set archive to true or false for a Team task.",
+      "Only the workspace Owner can edit fields. Send the revision and the changes. For a Team task, send the revision and archive alone to archive or restore it.",
   });
 export type UpdateTaskInput = z.infer<typeof UpdateTaskInput>;
 
-export const SetTeamTaskAssigneeInput = z.strictObject({ userId: z.uuid().nullable() });
+export const SetTeamTaskAssigneeInput = z
+  .strictObject({ userId: z.uuid().nullable() })
+  .describe(
+    "The Team Owner can select any current member or send null to clear the assignment. A Member can send their own user ID to claim an unassigned task or null to release their task.",
+  );
 export type SetTeamTaskAssigneeInput = z.infer<typeof SetTeamTaskAssigneeInput>;
 
 export const TeamTaskAssignmentResult = z.object({ assignee: TaskAssignee.nullable() });

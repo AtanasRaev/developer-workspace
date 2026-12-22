@@ -1681,13 +1681,13 @@ export function buildOpenApiDocument(sessionCookieName: string) {
         },
         post: {
           operationId: "createTask",
-          summary: "Create a task in an active project.",
+          summary: "Create a task in an active project as the workspace Owner or a Team Member.",
           security: SESSION_SECURITY,
           parameters: [workspaceIdParameter, projectIdParameter, originParameter],
           requestBody: writeBody("CreateTaskInput", TASK_WRITE_MAX_BODY_BYTES),
           responses: {
             "413": payloadTooLarge,
-            "201": successResponse("The new task.", "TaskEnvelope"),
+            "201": successResponse("The new task. A Team task has no assignee.", "TaskEnvelope"),
             "409": errorResponse("The creation key is already in use or the project is archived."),
             ...TASK_ERRORS,
           },
@@ -1707,7 +1707,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
         patch: {
           operationId: "updateTask",
           summary:
-            "Edit a task in an active project. A Team Owner can also archive or restore the task.",
+            "Edit a task in an active project as the workspace Owner. The Team Owner can also archive or restore it.",
           security: SESSION_SECURITY,
           parameters: [workspaceIdParameter, projectIdParameter, taskIdParameter, originParameter],
           requestBody: writeBody("UpdateTaskInput", TASK_WRITE_MAX_BODY_BYTES),
@@ -1722,15 +1722,22 @@ export function buildOpenApiDocument(sessionCookieName: string) {
       "/api/v1/workspaces/{id}/projects/{projectId}/tasks/{taskId}/assignee": {
         patch: {
           operationId: "setTeamTaskAssignee",
-          summary: "Set or clear the assignee of a task in an active Team project.",
+          summary: "Assign or clear a Team task as Owner, or claim or release it as Member.",
+          description:
+            "A Member can claim an unassigned task with their own user ID. Send null to release it. A claim by the current assignee or a release of an unassigned task returns 200 without a change. The Owner can replace any assignee.",
           security: SESSION_SECURITY,
           parameters: [workspaceIdParameter, projectIdParameter, taskIdParameter, originParameter],
           requestBody: writeBody("SetTeamTaskAssigneeInput", 128),
           responses: {
             "413": payloadTooLarge,
             "200": successResponse("The saved assignee.", "TeamTaskAssignmentEnvelope"),
-            "409": errorResponse("The project is archived or the assignee is not a Team member."),
             ...TASK_ERRORS,
+            "403": errorResponse(
+              "The role or Origin is not permitted, or a Member sent another user ID or tried to release another user's task.",
+            ),
+            "409": errorResponse(
+              "The project or task is archived, another user holds the task a Member tried to claim, or the Owner selected a user outside the Team.",
+            ),
           },
         },
       },

@@ -209,7 +209,7 @@ function targetFor(operation: Operation, principal: Principal): Target {
   if (["teamOwner", "teamAdmin", "teamMember", "teamViewer", "removedMember"].includes(principal))
     return "team";
   const access = apiAuthorizationMatrix[operation.operationId]!.session;
-  return ["teamOwner", "teamMember", "leaveTeam", "assigned"].includes(access)
+  return ["teamOwner", "teamMember", "leaveTeam", "teamAssignment", "assigned"].includes(access)
     ? "team"
     : "personal";
 }

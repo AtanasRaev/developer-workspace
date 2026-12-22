@@ -193,11 +193,11 @@ Open **Projects** on the Team card. Select a project to see its name and Team. T
 
 ## Team task reads (Implemented, v0.4)
 
-Open **Tasks** on a Team project page. Select a task to read its type, priority, status, description, and assignee. The Team Owner can create, edit, archive, and restore tasks in an active project. Members who lose access to the Team also lose access to its task pages.
+Open **Tasks** on a Team project page. Select a task to read its type, priority, status, description, and assignee. Only the Team Owner sees the controls to create, edit, archive, and restore tasks in an active project. Members can create tasks through the API. The task list has no creation form for Members. Members who lose access to the Team also lose access to its task pages.
 
 ## Team task assignment (Implemented, v0.4)
 
-On a task page in an active project, the Team Owner can select a current Team member in **Assign to**. Select **Unassigned** to clear the assignee. Select **Save assignment** to save the change. Team members can see the assignee on the task page and task list. Tasks in archived projects are read-only.
+On a task page in an active project, the Team Owner can select a current Team member in **Assign to**. Select **Unassigned** to clear the assignee. Select **Save assignment** to save the change. Team members can see the assignee on the task page and task list. Members can [claim or release a task](api.md#team-task-assignment-implemented-v04) through the API. The page has no controls for these two actions. Tasks in archived projects are read-only.
 
 ## Team task status (Implemented, v0.4)
 

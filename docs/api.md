@@ -198,13 +198,23 @@ Each route starts with `/api/v1/workspaces/{id}/projects/{projectId}/tasks`. In 
 
 ### Team task reads (Implemented, v0.4)
 
-Use a browser session to list and read tasks in an active or archived Team project. Each GET request checks current Team membership. Users without membership get `404 WORKSPACE_NOT_FOUND`. A project or task ID outside the requested Team project gives `404 NOT_FOUND`. Only the Team Owner can create tasks and use the general task update route. Send `archive: true` to archive a task or `archive: false` to restore it. Include the current `revision`. Send an archive change separately from other fields. Archived tasks are visible and have an `archivedAt` timestamp. Restore the project before you change a task in it.
+Use a browser session to list and read tasks in an active or archived Team project. Each GET request checks current Team membership. Users without membership get `404 WORKSPACE_NOT_FOUND`. A project or task ID outside the requested Team project gives `404 NOT_FOUND`.
+
+The Team Owner and current Members (`MEMBER`) can use `POST` to create a task in an active project. The new task has no assignee. Creation gives no additional permissions. Only the Team Owner can use the general task update route. Send `archive: true` to archive a task or `archive: false` to restore it. Include the current `revision`. Send an archive change separately from other fields. Archived tasks are visible and have an `archivedAt` timestamp. Restore the project before you change a task in it.
 
 ### Team task assignment (Implemented, v0.4)
 
 Team task list items and details include `assignee`. It contains `userId` and `name`, or is null for an unassigned task. Personal task responses omit this field.
 
-Use `PATCH /api/v1/workspaces/{id}/projects/{projectId}/tasks/{taskId}/assignee` with a Team Owner session. Send `{"userId":"<uuid>"}` to set the assignee. Send `{"userId":null}` to clear the assignee. The result is `200` with the saved `assignee`. A Team Member gets `403 FORBIDDEN`. An archived project, an archived task, or a user without current membership in this Team gives `409 CONFLICT`.
+Use `PATCH /api/v1/workspaces/{id}/projects/{projectId}/tasks/{taskId}/assignee` with a browser session and the exact application Origin. The task and project must be active. A successful request returns `200` with the saved `assignee` or null. It does not change the task revision.
+
+- The Owner can assign or reassign a task to any current Team member with `{"userId":"<uuid>"}`. Send `{"userId":null}` to clear the assignment. A user ID outside the Team gives `409 CONFLICT`.
+- A Member can send their own user ID to claim an unassigned task. If another user holds it, the server returns `409 CONFLICT`. Only one of two concurrent claims by different Members can succeed.
+- A Member can send `{"userId":null}` to release their task. If another user holds it, the server returns `403 FORBIDDEN`.
+- A repeated claim by the current assignee or a release of an unassigned task returns `200` without a change.
+- A Member who sends another user ID gets `403 FORBIDDEN`, regardless of that user's membership. Only the Owner can list assignable members.
+
+An archived task or project gives `409 CONFLICT`. A task outside the project gives `404 NOT_FOUND`. Only the Owner and Members with the `MEMBER` role can change assignments. Terminal tokens and Herdr credentials cannot create or assign tasks.
 
 When a Member leaves or the Owner removes them, the database clears their active assignments. If the Member had an assignment on a Done task, the task keeps the user ID and name in `completedAssignees`. The list keeps one record for each former assignee. A record gives no task permission. If the Member joins again, the app does not restore the assignments.
 

@@ -12,7 +12,7 @@ import {
   type UpdateTeamTaskStatusInput,
 } from "@devws/contracts";
 import { MAX_TASK_REVISION } from "@devws/contracts/task-values";
-import type { Prisma } from "@/generated/prisma/client";
+import { Prisma } from "@/generated/prisma/client";
 import { decodeCursor, encodeCursor } from "@/lib/api/cursor";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
@@ -240,6 +240,36 @@ export async function listTeamTaskAssignees(principal: Principal, requestedWorks
   return members.map(toAssignee);
 }
 
+async function lockTaskAccess(
+  db: Prisma.TransactionClient,
+  principal: Principal,
+  requestedWorkspaceId: string,
+  operation: "create" | "assign" | "status",
+) {
+  const { workspaceId, userId } = await requireWorkspaceMember(principal, requestedWorkspaceId, db);
+  // Serialize assignment decisions even when the task has no assignment row to lock.
+  const lock = operation === "assign" ? Prisma.sql`FOR NO KEY UPDATE` : Prisma.sql`FOR SHARE`;
+  const [team] = await db.$queryRaw<{ ownerId: string }[]>`
+    SELECT "ownerId" FROM "Workspace"
+    WHERE id = ${workspaceId}::uuid AND type = 'TEAM'
+    ${lock}
+  `;
+  if (!team) {
+    if (operation !== "create") throw new ApiError("WORKSPACE_NOT_FOUND");
+    const owner = await requirePersonalWorkspaceOwner(principal, workspaceId, db);
+    return { ...owner, isOwner: true, isTeam: false };
+  }
+
+  // Removal and ownership transfer can commit while this transaction waits for the Team.
+  const access = await requireWorkspaceMember(principal, workspaceId, db);
+  const isOwner = access.role === "OWNER" && team.ownerId === userId;
+  // Status changes also need the assignment, so check that permission after the task lookup.
+  if (operation !== "status" && !isOwner && access.role !== "MEMBER") {
+    throw new ApiError("FORBIDDEN");
+  }
+  return { ...access, isOwner, isTeam: true };
+}
+
 export async function setTeamTaskAssignee(
   principal: Principal,
   requestedWorkspaceId: string,
@@ -249,30 +279,50 @@ export async function setTeamTaskAssignee(
 ) {
   if (principal.authMethod !== "session") throw new ApiError("UNAUTHENTICATED");
   return getDb().$transaction(async (db) => {
-    const workspaceId = await requireTeamOwner(db, principal, requestedWorkspaceId, true);
+    const {
+      workspaceId,
+      userId: callerId,
+      isOwner,
+    } = await lockTaskAccess(db, principal, requestedWorkspaceId, "assign");
+    // Reject other IDs before any lookup of the requested user.
+    if (!isOwner && userId !== null && userId.toLowerCase() !== callerId) {
+      throw new ApiError("FORBIDDEN");
+    }
     if (!TaskIdParams.shape.projectId.safeParse(projectId).success) throw new ApiError("NOT_FOUND");
     const key = taskKey({ workspaceId, projectId }, taskId);
     const project = await lockProject(db, key);
-    const task = await db.task.findUnique({ where: key, select: { archivedAt: true } });
+    const task = await db.task.findUnique({
+      where: key,
+      select: { archivedAt: true, assignment: assignmentFields },
+    });
     if (!task) throw new ApiError("NOT_FOUND");
     if (project.archivedAt !== null || task.archivedAt !== null) throw new ApiError("CONFLICT");
 
     const scope = { workspaceId, projectId, taskId };
+    const current = task.assignment?.member;
+    if (!isOwner && current && current.userId !== callerId) {
+      throw new ApiError(userId === null ? "FORBIDDEN" : "CONFLICT");
+    }
     if (userId === null) {
-      await db.teamTaskAssignment.deleteMany({ where: scope });
+      if (current)
+        await db.teamTaskAssignment.delete({ where: { workspaceId_projectId_taskId: scope } });
       return { assignee: null };
     }
+    if (current?.userId === userId.toLowerCase()) return { assignee: toAssignee(current) };
     const member = await db.workspaceMember.findUnique({
       where: { workspaceId_userId: { workspaceId, userId } },
       select: assigneeFields,
     });
     if (!member) throw new ApiError("CONFLICT");
 
-    await db.teamTaskAssignment.upsert({
-      where: { workspaceId_projectId_taskId: scope },
-      create: { ...scope, userId: member.userId },
-      update: { userId: member.userId },
-    });
+    if (current) {
+      await db.teamTaskAssignment.update({
+        where: { workspaceId_projectId_taskId: scope },
+        data: { userId: member.userId },
+      });
+    } else {
+      await db.teamTaskAssignment.create({ data: { ...scope, userId: member.userId } });
+    }
     return { assignee: toAssignee(member) };
   });
 }
@@ -286,19 +336,12 @@ export async function updateTeamTaskStatus(
 ): Promise<TaskItem> {
   if (principal.authMethod !== "session") throw new ApiError("UNAUTHENTICATED");
   return getDb().$transaction(async (db) => {
-    const { workspaceId, userId } = await requireWorkspaceMember(
+    const { workspaceId, userId, role, isOwner } = await lockTaskAccess(
+      db,
       principal,
       requestedWorkspaceId,
-      db,
+      "status",
     );
-    // This lock conflicts with the Team lock for assignment and membership changes.
-    const [team] = await db.$queryRaw<{ ownerId: string }[]>`
-      SELECT "ownerId" FROM "Workspace"
-      WHERE id = ${workspaceId}::uuid AND type = 'TEAM'
-      FOR SHARE
-    `;
-    if (!team) throw new ApiError("WORKSPACE_NOT_FOUND");
-    const { role } = await requireWorkspaceMember(principal, workspaceId, db);
     if (!TaskIdParams.shape.projectId.safeParse(projectId).success) throw new ApiError("NOT_FOUND");
     const key = taskKey({ workspaceId, projectId }, taskId);
     const project = await lockProject(db, key);
@@ -309,7 +352,6 @@ export async function updateTeamTaskStatus(
     if (!row) throw new ApiError("NOT_FOUND");
     const { assignment, completedAssignees, archivedAt, ...task } = row;
     const assignments = toTeamTaskFields({ assignment, completedAssignees, archivedAt });
-    const isOwner = role === "OWNER" && team.ownerId === userId;
     const isAssignedMember = role === "MEMBER" && assignments.assignee?.userId === userId;
     if (!isOwner && !isAssignedMember) {
       throw new ApiError("FORBIDDEN");
@@ -351,11 +393,11 @@ export async function createTask(
   if (principal.authMethod !== "session") throw new ApiError("FORBIDDEN");
   try {
     return await getDb().$transaction(async (transaction) => {
-      const { workspaceId, type } = await requireWorkspaceOwner(
+      const { workspaceId, isTeam } = await lockTaskAccess(
         transaction,
         principal,
         requestedWorkspaceId,
-        true,
+        "create",
       );
       if (!TaskIdParams.shape.projectId.safeParse(projectId).success)
         throw new ApiError("NOT_FOUND");
@@ -368,7 +410,7 @@ export async function createTask(
       });
       return {
         ...toTaskItem(row),
-        ...(type === "TEAM" ? { archivedAt: null, assignee: null } : {}),
+        ...(isTeam ? { archivedAt: null, assignee: null } : {}),
       };
     });
   } catch (error) {

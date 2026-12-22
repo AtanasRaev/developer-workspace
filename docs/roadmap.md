@@ -77,7 +77,7 @@ Signed-in users can [create a Team workspace](frontend.md#team-workspace-creatio
 
 Team Owners can create, edit, archive, and restore [shared projects](api.md#team-projects-implemented-v04). Current Team members can list projects and read their details.
 
-Team Owners can create, edit, archive, restore, and [assign tasks](api.md#team-task-assignment-implemented-v04). Current Team members can [list and read tasks](api.md#team-task-reads-implemented-v04) in active and archived Team projects. Members can [change the status](api.md#team-task-status-implemented-v04) of an active task assigned to them in an active project.
+Team Owners can create, edit, archive, restore, and [assign tasks](api.md#team-task-assignment-implemented-v04). Through the API, Members can create tasks in active projects, claim unassigned tasks and release their own assignments. Member controls for these actions remain planned. Current Team members can [list and read tasks](api.md#team-task-reads-implemented-v04) in active and archived Team projects. Members can [change the status](api.md#team-task-status-implemented-v04) of an active task assigned to them in an active project.
 
 Team Owners use the rate, time entry, and earnings summary routes for Team finances. Team Admins can read Team financial data in a [workspace export](data-export.md#workspace-export-implemented-v08).
 
