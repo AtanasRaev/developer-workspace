@@ -3224,6 +3224,9 @@ it(
           select: { membershipVersion: true, shareWorkStatus: true, shareWorkProject: true },
         }),
       ).toEqual({ ...before, shareWorkStatus: true, shareWorkProject: false });
+
+      // With status already off, the trigger must leave the invalid update for the CHECK.
+      await client.workspaceMember.update({ where, data: { shareWorkStatus: false } });
       await expect(client.$executeRaw`
         UPDATE "WorkspaceMember" SET "shareWorkStatus" = false, "shareWorkProject" = true
         WHERE "workspaceId" = ${workspaceId}::uuid AND "userId" = ${userId}::uuid

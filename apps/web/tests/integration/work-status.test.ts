@@ -116,6 +116,35 @@ describe("Team work status sharing", () => {
     await expectSharing(team, cookie, true);
   });
 
+  it("clears project sharing when the previous app turns off status sharing", async () => {
+    const { member, team } = await fixture();
+    const membershipVersion = await expectSharing(team, member.cookie, false);
+    const both = { shareWorkStatus: true, shareWorkProject: true, membershipVersion };
+    expect((await patchSharing(team, member.cookie, both)).status).toBe(200);
+    await expectSharing(team, member.cookie, true, true);
+
+    const where = {
+      workspaceId: team,
+      userId: member.userId,
+      membershipVersion,
+      workspace: { type: "TEAM" as const },
+    };
+    const presence = await db.workspaceMember.updateMany({
+      where,
+      data: { shareOnlinePresence: true },
+    });
+    expect(presence.count).toBe(1);
+    expect(await getMembership(team, member.userId)).toMatchObject(both);
+
+    // The previous app writes only the status preference.
+    const result = await db.workspaceMember.updateMany({ where, data: { shareWorkStatus: false } });
+    expect(result.count).toBe(1);
+    await expectSharing(team, member.cookie, false, false);
+
+    await db.workspaceMember.updateMany({ where, data: { shareWorkStatus: true } });
+    await expectSharing(team, member.cookie, true, false);
+  });
+
   it("rejects project sharing without status sharing before the write", async () => {
     const { member, team } = await fixture();
     const membershipVersion = await expectSharing(team, member.cookie, false);

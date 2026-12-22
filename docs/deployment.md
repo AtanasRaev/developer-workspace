@@ -439,6 +439,12 @@ The deploy workflow applies the migrations first. Then it deploys the new app ve
 
 The migration `20261217150000_onboarding_timer_evidence` backfills `CompletedTimerSession`. It locks `CompletedTimerSession` and `ProjectTimerRequest` until the transaction ends. For large installations, run the upgrade when database activity is low.
 
+### Work project sharing upgrade (Implemented in the repository)
+
+Schedule `20261222210000_shared_work_project` when database activity is low. PostgreSQL scans `WorkspaceMember` to validate the `CHECK` constraint under an `ACCESS EXCLUSIVE` lock. The lock blocks reads and writes until commit. The 2 s `lock_timeout` limits only the wait for the lock. Allow time for the scan.
+
+After a rollback, the previous app can turn off status sharing even if the member also shared a project. The app updates only `shareWorkStatus`. The [database trigger](database.md#work-project-sharing-implemented-in-the-repository) clears `shareWorkProject` in the same update.
+
 ### Migration compatibility check
 
 Script: `apps/web/scripts/check-migrations.ts`. Command: `pnpm --filter @devws/web db:check-migrations <mode>`. Tests: `apps/web/tests/unit/check-migrations.test.ts`.
