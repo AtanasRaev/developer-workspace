@@ -1,9 +1,10 @@
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { isAlias, isMap, isScalar, isSeq, parseDocument, visit } from "yaml";
+import { nextConfig } from "../../next.config";
 
 const WORKFLOWS = join(import.meta.dirname, "..", "..", "..", "..", ".github", "workflows");
 const ci = readFileSync(join(WORKFLOWS, "ci.yml"), "utf8");
@@ -183,44 +184,297 @@ describe("workflow checks", () => {
 });
 
 describe("ci.yml", () => {
-  it("checks out the full history, so the pull request migration check has the base commit", () => {
-    // Regression (v0.0.7 review): `${{ github.event_name == 'pull_request' && 0 || 1 }}` is
-    // always 1, because 0 is falsy in GitHub expressions. A depth-1 checkout of the merge commit
-    // has no base commit, and `check-migrations.ts --base` stops with exit code 2.
-    expect(values(ci, "fetch-depth")).toEqual(["0"]);
+  const workflow = parseDocument(ci);
+  const job = (name: string) => workflow.getIn(["jobs", name], true);
+  const firstPushGuard =
+    "github.event_name == 'pull_request' || github.event.before != '0000000000000000000000000000000000000000'";
+
+  it("checks out the full history for the diff, base checks and historical tests", () => {
+    // A literal zero prevents the depth-1 checkout regression from v0.0.7.
+    for (const name of ["changes", "fast"]) {
+      expect(workflow.getIn(["jobs", name, "steps", 0, "with", "fetch-depth"])).toBe(0);
+    }
+    for (const name of ["fast", "integration", "e2e", "compose-smoke"]) {
+      expect(workflow.getIn(["jobs", name, "steps", 0, "with", "ref"])).toBe(
+        "${{ github.event.pull_request.head.sha || github.sha }}",
+      );
+    }
+    expect(values(ci, "persist-credentials")).toEqual(Array(5).fill("false"));
   });
 
-  it("runs the migration check for pull requests and pushes against a base commit", () => {
-    expect(ci).toContain("PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}");
-    expect(ci).toContain("BEFORE_SHA: ${{ github.event.before }}");
-    expect(ci).toContain("git merge-base HEAD origin/main");
-    expect(ci).toContain('db:check-migrations --base "${base}"');
-    // The step has no `if:`. It runs for each event.
-    const step = ci.slice(ci.indexOf("- name: Check the migrations against the base commit"));
-    expect(step.slice(0, step.indexOf("run: |"))).not.toMatch(/^\s*if:/m);
+  it("checks the PR head against its merge base and a main push against its previous tip", () => {
+    const range = ci.split("id: range")[1]!.split("\n      - name: ")[0]!;
+    expect(range).toContain("PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}");
+    expect(range).toContain("PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}");
+    expect(range).toContain("BEFORE_SHA: ${{ github.event.before }}");
+    expect(range).toContain('test "$head" = "$PR_HEAD_SHA"');
+    expect(range).toContain('base="$(git merge-base "$PR_BASE_SHA" "$head")"');
+    expect(range).toContain('base="$BEFORE_SHA"');
+    expect(range).toContain('echo "base=$base" >> "$GITHUB_OUTPUT"');
+    expect(range).toContain('node .github/scripts/scan-secrets.mjs "$base" "$head"');
   });
 
-  it("runs the OpenAPI compatibility check for pull requests and pushes", () => {
-    const step = ci
-      .split("\n      - name: ")
-      .find((text) => text.startsWith("Check the OpenAPI contract"));
-    expect(step).toContain('base="${PR_BASE_SHA}"');
-    expect(step).toContain('base="${BEFORE_SHA}"');
-    expect(step).toContain("git merge-base HEAD origin/main");
-    expect(step).toContain('node apps/web/scripts/check-openapi.ts --base "${base}"');
-    expect(step?.slice(0, step.indexOf("run: |"))).not.toMatch(/^\s*if:/m);
+  it.each([
+    ["Check the migrations", 'pnpm --filter @devws/web db:check-migrations --base "$BASE"'],
+    ["Check the OpenAPI contract", 'node apps/web/scripts/check-openapi.ts --base "$BASE"'],
+  ])("runs %s for every PR and every push with a previous tip", (name, command) => {
+    const step = ci.split("\n      - name: ").find((text) => text.startsWith(name));
+    expect(step).toContain(`if: ${firstPushGuard}`);
+    expect(step).toContain("BASE: ${{ steps.range.outputs.base }}");
+    expect(step).toContain(`run: ${command}`);
   });
 
-  it("gives each commit on main its own concurrency group", () => {
-    const groups = values(ci, "group");
-    expect(groups).toHaveLength(1);
-    const [group] = groups;
-    expect(group).toContain("format('ci-main-{0}', github.sha)");
-    expect(group).toContain("format('ci-{0}', github.ref)");
+  it("runs once per PR update and gives each main push its own concurrency group", () => {
+    expect(workflow.toJS().on).toEqual({ push: { branches: ["main"] }, pull_request: null });
+    expect(values(ci, "group")).toEqual([
+      "${{ github.event_name == 'push' && format('ci-main-{0}-{1}', github.sha, github.run_id) || format('ci-{0}', github.ref) }}",
+    ]);
+    expect(values(ci, "cancel-in-progress")).toEqual([
+      "${{ github.event_name == 'pull_request' }}",
+    ]);
   });
 
   it("keeps the job name Verify for the deploy guard and the owner review", () => {
     expect(ci).toMatch(/^  verify:\n    name: Verify$/m);
+    expect(workflow.getIn(["jobs", "verify", "if"])).toBe("always()");
+    expect(workflow.toJS().jobs.verify.needs).toEqual([
+      "changes",
+      "fast",
+      "integration",
+      "e2e",
+      "compose-smoke",
+    ]);
+  });
+
+  const guide = "docs/getting-started.md";
+
+  it("checks the documentation inputs to Next.js and Docker against the full-run list", () => {
+    const traced = Object.values(nextConfig.outputFileTracingIncludes ?? {}).flat();
+    expect(traced).toEqual([`../../${guide}`]);
+
+    const dockerfile = readFileSync(new URL("../../Dockerfile", import.meta.url), "utf8");
+    const copies = dockerfile
+      .split("\n")
+      .filter((line) => /^\s*COPY\s.*(?:\bdocs\b|\.md\b)/i.test(line));
+    expect(copies).toEqual([`COPY ${guide} docs/`]);
+  });
+
+  it(
+    "requires a nonempty docs-only PR diff and checks both names of a rename",
+    { timeout: 30_000 },
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), "devws-ci-paths-"));
+      const git = (...args: string[]) =>
+        execFileSync(
+          "git",
+          [
+            "-c",
+            "user.name=CI",
+            "-c",
+            "user.email=ci@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            ...args,
+          ],
+          { cwd: dir, encoding: "utf8" },
+        ).trim();
+      try {
+        git("init", "--quiet");
+        mkdirSync(join(dir, "docs"));
+        writeFileSync(join(dir, "app.ts"), "app");
+        writeFileSync(join(dir, "docs", "old"), "old");
+        git("add", ".");
+        git("commit", "-qm", "base");
+        const base = git("rev-parse", "HEAD");
+        const check = (head: string, from = base) =>
+          execFileSync(process.execPath, [join(WORKFLOWS, "../scripts/docs-only.mjs")], {
+            cwd: dir,
+            encoding: "utf8",
+            stdio: "pipe",
+            env: { ...process.env, PR_BASE_SHA: from, PR_HEAD_SHA: head },
+          }).trim();
+        const commit = (parent = base) =>
+          git("commit-tree", git("write-tree"), "-p", parent, "-m", "change");
+        const changed = () => {
+          git("add", ".");
+          return check(commit());
+        };
+        expect(check(base)).toBe("docs_only=false");
+        expect(check("0".repeat(40))).toBe("docs_only=false");
+        git("mv", "docs/old", guide);
+        const withGuide = commit();
+        expect(check(withGuide)).toBe("docs_only=false");
+        writeFileSync(join(dir, guide), "edited");
+        git("add", guide);
+        expect(check(commit(withGuide), withGuide)).toBe("docs_only=false");
+        git("rm", "-qf", guide);
+        expect(check(commit(withGuide), withGuide)).toBe("docs_only=false");
+        git("restore", "--source=HEAD", "--staged", "--worktree", "docs");
+        expect(check(commit(withGuide), withGuide)).toBe("docs_only=false");
+
+        for (const [mode, object] of [
+          ["120000", git("rev-parse", "HEAD:app.ts")],
+          ["160000", base],
+        ] as const) {
+          git("update-index", "--add", "--cacheinfo", mode, object, "docs/link");
+          const withLink = commit();
+          expect(check(withLink)).toBe("docs_only=false");
+          git("update-index", "--force-remove", "docs/link");
+          expect(check(commit(withLink), withLink)).toBe("docs_only=false");
+        }
+        writeFileSync(join(dir, "README.md"), "root");
+        writeFileSync(join(dir, "docs", "one\ntwo"), "docs");
+        expect(changed()).toBe("docs_only=true");
+        git("mv", "app.ts", "docs/app.ts");
+        expect(changed()).toBe("docs_only=false");
+        git("mv", "docs/app.ts", "app.ts");
+        git("mv", "docs/old", "outside");
+        expect(changed()).toBe("docs_only=false");
+        git("mv", "outside", "docs/old");
+        mkdirSync(join(dir, "src"));
+        writeFileSync(join(dir, "src", "README.md"), "nested");
+        expect(changed()).toBe("docs_only=false");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("reports docs_only=false for a push", { timeout: 30_000 }, () => {
+    const changes = workflow.toJS().jobs.changes;
+    expect(changes.outputs).toEqual({ docs_only: "${{ steps.diff.outputs.docs_only }}" });
+    const step = changes.steps[1];
+    expect(step.id).toBe("diff");
+    const dir = mkdtempSync(join(tmpdir(), "devws-ci-push-"));
+    try {
+      const output = join(dir, "output");
+      execFileSync("bash", ["-ec", step.run], {
+        cwd: dir,
+        env: { NODE_ENV: "test", GITHUB_EVENT_NAME: "push", GITHUB_OUTPUT: output },
+      });
+      expect(readFileSync(output, "utf8")).toBe("docs_only=false\n");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("reports only the current shard after its tests pass", { timeout: 30_000 }, () => {
+    const integration = workflow.toJS().jobs.integration;
+    const step = integration.steps.at(-1);
+    expect(step.id).toBe("tests");
+    expect(step.env.SHARD).toBe("${{ matrix.shard }}");
+    const dir = mkdtempSync(join(tmpdir(), "devws-ci-shard-"));
+    try {
+      const output = join(dir, "output");
+      for (const shard of [1, 2, 3, 4]) {
+        expect(integration.outputs[`shard_${shard}`]).toBe(
+          `\${{ steps.tests.outputs.shard_${shard} }}`,
+        );
+        for (const status of [0, 1]) {
+          writeFileSync(output, "");
+          const result = spawnSync("bash", ["-ec", `pnpm() { return ${status}; }\n${step.run}`], {
+            cwd: dir,
+            env: { NODE_ENV: "test", SHARD: String(shard), GITHUB_OUTPUT: output },
+          });
+          expect(result.status).toBe(status);
+          expect(readFileSync(output, "utf8")).toBe(status === 0 ? `shard_${shard}=success\n` : "");
+        }
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("reads each Verify input from its own dependency", () => {
+    expect(workflow.toJS().jobs.verify.steps[0].env).toEqual({
+      CHANGES: "${{ needs.changes.result }}",
+      DOCS_ONLY: "${{ needs.changes.outputs.docs_only }}",
+      FAST: "${{ needs.fast.result }}",
+      INTEGRATION: "${{ needs.integration.result }}",
+      SHARD_1: "${{ needs.integration.outputs.shard_1 }}",
+      SHARD_2: "${{ needs.integration.outputs.shard_2 }}",
+      SHARD_3: "${{ needs.integration.outputs.shard_3 }}",
+      SHARD_4: "${{ needs.integration.outputs.shard_4 }}",
+      E2E: "${{ needs.e2e.result }}",
+      COMPOSE: "${{ needs.compose-smoke.result }}",
+    });
+  });
+
+  it("requires the matrix result and every expected shard output", { timeout: 30_000 }, () => {
+    const script = workflow.getIn(["jobs", "verify", "steps", 0, "run"]);
+    if (typeof script !== "string") throw new Error("Missing Verify script");
+    const results = {
+      CHANGES: "success",
+      FAST: "success",
+      INTEGRATION: "success",
+      E2E: "success",
+      COMPOSE: "success",
+    };
+    const shards = {
+      SHARD_1: "success",
+      SHARD_2: "success",
+      SHARD_3: "success",
+      SHARD_4: "success",
+    };
+    const check = (env: Record<string, string>) =>
+      spawnSync("bash", ["-c", script], {
+        env: {
+          NODE_ENV: "test",
+          GITHUB_EVENT_NAME: "pull_request",
+          DOCS_ONLY: "false",
+          ...results,
+          ...shards,
+          ...env,
+        },
+      }).status;
+    expect(check({})).toBe(0);
+    for (const key of Object.keys(results)) {
+      for (const result of ["failure", "cancelled", "skipped", ""]) {
+        expect(check({ [key]: result })).toBe(1);
+      }
+    }
+    const docs = {
+      DOCS_ONLY: "true",
+      INTEGRATION: "skipped",
+      E2E: "skipped",
+      COMPOSE: "skipped",
+      SHARD_1: "",
+      SHARD_2: "",
+      SHARD_3: "",
+      SHARD_4: "",
+    };
+    for (const key of Object.keys(shards)) {
+      expect(check({ [key]: "" })).toBe(1);
+      expect(check({ [key]: "failure" })).toBe(1);
+      expect(check({ ...docs, [key]: "success" })).toBe(1);
+    }
+    expect(check(docs)).toBe(0);
+    expect(check({ ...docs, GITHUB_EVENT_NAME: "push" })).toBe(1);
+    expect(check({ ...docs, FAST: "skipped" })).toBe(1);
+    expect(check({ ...docs, E2E: "failure" })).toBe(1);
+  });
+
+  it("uses four integration shards and separate guarded services for integration and E2E", () => {
+    expect(workflow.toJS().jobs.integration.strategy).toEqual({
+      "fail-fast": false,
+      matrix: { shard: [1, 2, 3, 4] },
+    });
+    for (const name of ["integration", "e2e"]) {
+      const suite = job(name);
+      if (!isMap(suite)) throw new Error("Expected a test job");
+      expect(suite.getIn(["services", "postgres", "image"])).toMatch(
+        /postgres:17\.11-alpine@sha256:[0-9a-f]{64}$/,
+      );
+      expect(suite.getIn(["env", "TEST_DATABASE_URL"])).toMatch(/_test$/);
+      expect(suite.get("timeout-minutes")).toBe(45);
+      const steps = suite.get("steps", true);
+      if (!isSeq(steps)) throw new Error("Expected test steps");
+      expect(steps.items.filter(isMap).map((step) => step.get("run"))).toContain(
+        "pnpm --filter @devws/web db:test:deploy",
+      );
+    }
   });
 
   it("runs the enabled billing browser test after the default E2E suite", () => {
@@ -235,12 +489,12 @@ describe("ci.yml", () => {
     expect(steps[billing]).not.toMatch(/^\s*if:/m);
   });
 
-  it("limits Verify to 45 minutes and installs only the Chromium headless shell with its dependencies", () => {
-    const verify = parseDocument(ci).getIn(["jobs", "verify"], true);
-    if (!isMap(verify)) throw new Error("Expected a Verify job mapping");
-    expect(verify.get("timeout-minutes")).toBe(45);
-    const steps = verify.get("steps", true);
-    if (!isSeq(steps)) throw new Error("Expected a sequence of Verify steps");
+  it("limits E2E to 45 minutes and installs only the Chromium headless shell with its dependencies", () => {
+    const e2e = job("e2e");
+    if (!isMap(e2e)) throw new Error("Expected an E2E job mapping");
+    expect(e2e.get("timeout-minutes")).toBe(45);
+    const steps = e2e.get("steps", true);
+    if (!isSeq(steps)) throw new Error("Expected a sequence of E2E steps");
     expect(steps.items.filter(isMap).map((step) => step.get("run"))).toContain(
       "pnpm --filter @devws/web exec playwright install --with-deps --only-shell chromium",
     );
@@ -276,7 +530,7 @@ describe("all workflows", () => {
 
     expect(counts, "Check each changed workflow and update its expected reference count").toEqual({
       "backup-production.yml": 3,
-      "ci.yml": 4,
+      "ci.yml": 9,
       "deploy-dev.yml": 2,
       "deploy-production.yml": 2,
       "merge-outbox.yml": 2,

@@ -4,26 +4,163 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
   contents: read
 
-# Other branches and pull requests use one group per ref. A new run can cancel an older run.
-# On main, different commits use different groups. GitHub can replace a pending run in the
-# same group. The deploy workflow selects the tip of main.
+# Only a newer run for the same PR can replace a pending or running check.
 concurrency:
-  group: ${{ github.ref == 'refs/heads/main' && format('ci-main-{0}', github.sha) || format('ci-{0}', github.ref) }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ${{ github.event_name == 'push' && format('ci-main-{0}-{1}', github.sha, github.run_id) || format('ci-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  verify:
-    name: Verify
+  changes:
+    name: Classify changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.diff.outputs.docs_only }}
+    steps:
+      - name: Get both parents of the PR merge commit and their history
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Check every changed path
+        id: diff
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            node .github/scripts/docs-only.mjs >> "$GITHUB_OUTPUT"
+          else
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  fast:
+    name: Fast checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          # Use a literal zero. Both range checks and historical tests need full history.
+          fetch-depth: 0
+
+      - name: Set up Node.js (version from .nvmrc)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: Enable pnpm through Corepack (version from packageManager)
+        run: |
+          corepack enable pnpm
+          expected="$(node -p "require('./package.json').packageManager.split('@')[1]")"
+          actual="$(COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version)"
+          echo "pnpm ${actual}"
+          test "${actual}" = "${expected}"
+
+      - name: Select the base and scan the changed lines for secrets
+        id: range
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          sha256sum --check .github/security/secret-scanner.sha256
+          head="$(git rev-parse HEAD)"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            test "$head" = "$PR_HEAD_SHA"
+            base="$(git merge-base "$PR_BASE_SHA" "$head")"
+          else
+            test "$head" = "$GITHUB_SHA"
+            base="$BEFORE_SHA"
+          fi
+          if [ "$base" = 0000000000000000000000000000000000000000 ]; then
+            echo "::notice::First push to main. Scan the full tree. No prior migrations or OpenAPI contract."
+            base="$(git hash-object -t tree -w --stdin < /dev/null)"
+          else
+            git cat-file -e "${base}^{commit}"
+            echo "base=$base" >> "$GITHUB_OUTPUT"
+          fi
+          node .github/scripts/scan-secrets.mjs "$base" "$head"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check high and critical dependency advisories
+        run: node .github/scripts/check-audit.mjs
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Check the format
+        run: pnpm format:check
+
+      - name: Check the migrations against the base commit
+        if: github.event_name == 'pull_request' || github.event.before != '0000000000000000000000000000000000000000'
+        env:
+          BASE: ${{ steps.range.outputs.base }}
+        run: pnpm --filter @devws/web db:check-migrations --base "$BASE"
+
+      - name: Check the OpenAPI contract against the base commit
+        if: github.event_name == 'pull_request' || github.event.before != '0000000000000000000000000000000000000000'
+        env:
+          BASE: ${{ steps.range.outputs.base }}
+        run: node apps/web/scripts/check-openapi.ts --base "$BASE"
+
+      - name: Install age
+        run: .github/scripts/install-age.sh
+
+      - name: Unit tests
+        run: pnpm test
+
+      - name: Build without secrets
+        # A new environment with system variables only: no database URL, no auth values.
+        run: >-
+          env -i PATH="${PATH}" HOME="${HOME}" CI=true NEXT_TELEMETRY_DISABLED=1
+          COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+          node apps/web/scripts/with-font-fixture.ts pnpm build
+
+      - name: Check first-load JavaScript budget
+        run: pnpm --filter @devws/web exec node scripts/check-js-budget.ts
+
+  integration:
+    name: Integration ${{ matrix.shard }}/4
+    needs: changes
+    if: >-
+      !cancelled() && (github.event_name != 'pull_request' ||
+      needs.changes.result != 'success' || needs.changes.outputs.docs_only != 'true')
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    # GitHub combines the nonempty outputs from all matrix jobs.
+    outputs:
+      shard_1: ${{ steps.tests.outputs.shard_1 }}
+      shard_2: ${{ steps.tests.outputs.shard_2 }}
+      shard_3: ${{ steps.tests.outputs.shard_3 }}
+      shard_4: ${{ steps.tests.outputs.shard_4 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
 
     services:
-      # A new, empty PostgreSQL database for each run. The values are synthetic and test-only:
+      # A new, empty PostgreSQL database for each job. The values are synthetic and test-only:
       # the database exists only inside this job and is not reachable from outside the runner.
       postgres:
         image: public.ecr.aws/docker/library/postgres:17.11-alpine@sha256:e5d2edd28b1f8d40a0a6c0c9cdc545b19b56a0d5d88f94bc11a97d970d4700d0
@@ -50,11 +187,8 @@ jobs:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-          # Full history: the migration check needs the base commit. Keep the
-          # literal 0. Do not use an expression: in GitHub expressions, 0 is falsy, and
-          # `cond && 0 || 1` is always 1 (tests/unit/ci-workflow.test.ts checks this line).
-          fetch-depth: 0
 
       - name: Set up Node.js (version from .nvmrc)
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -70,119 +204,87 @@ jobs:
           echo "pnpm ${actual}"
           test "${actual}" = "${expected}"
 
-      - name: Scan the changed lines for secrets
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          REF: ${{ github.ref }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          BEFORE_SHA: ${{ github.event.before }}
-        run: |
-          set -euo pipefail
-          sha256sum --check .github/security/secret-scanner.sha256
-          head="$(git rev-parse HEAD)"
-          if [ "${EVENT_NAME}" = "pull_request" ]; then
-            head="${PR_HEAD_SHA}"
-            base="$(git merge-base "${PR_BASE_SHA}" "${head}")"
-          elif [ "${REF}" = "refs/heads/main" ]; then
-            base="${BEFORE_SHA}"
-            if [ "${base}" = "0000000000000000000000000000000000000000" ]; then
-              base="$(git hash-object -t tree -w --stdin < /dev/null)"
-            fi
-          else
-            base="$(git merge-base HEAD origin/main)"
-          fi
-          node .github/scripts/scan-secrets.mjs "${base}" "${head}"
-
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-
-      - name: Check high and critical dependency advisories
-        run: node .github/scripts/check-audit.mjs
-
-      - name: Lint
-        run: pnpm lint
-
-      - name: Typecheck
-        run: pnpm typecheck
-
-      - name: Check the format
-        run: pnpm format:check
-
-      - name: Check the migrations against the base commit
-        # Pull request: the base commit. Push to main: the previous tip (github.event.before).
-        # Push to another branch: the merge base with origin/main. The owner merges fast-forward
-        # without pull requests (docs/deployment.md, "Review before merge"), so the push check is
-        # the main check before a merge.
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          REF: ${{ github.ref }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          BEFORE_SHA: ${{ github.event.before }}
-        run: |
-          set -euo pipefail
-          if [ "${EVENT_NAME}" = "pull_request" ]; then
-            base="${PR_BASE_SHA}"
-          elif [ "${REF}" = "refs/heads/main" ]; then
-            base="${BEFORE_SHA}"
-          else
-            base="$(git merge-base HEAD origin/main 2> /dev/null || true)"
-          fi
-          if [ -z "${base}" ] || [ "${base}" = "0000000000000000000000000000000000000000" ] \
-            || ! git cat-file -e "${base}^{commit}" 2> /dev/null; then
-            echo "::notice::No base commit for the migration check (for example the first push of main). The deploy workflow checks the migrations against the database."
-            exit 0
-          fi
-          pnpm --filter @devws/web db:check-migrations --base "${base}"
-
-      - name: Check the OpenAPI contract against the base commit
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          REF: ${{ github.ref }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          BEFORE_SHA: ${{ github.event.before }}
-        run: |
-          set -euo pipefail
-          if [ "${EVENT_NAME}" = "pull_request" ]; then
-            base="${PR_BASE_SHA}"
-          elif [ "${REF}" = "refs/heads/main" ]; then
-            base="${BEFORE_SHA}"
-          else
-            base="$(git merge-base HEAD origin/main)"
-          fi
-          if [ "${base}" = "0000000000000000000000000000000000000000" ]; then
-            echo "::notice::No base commit for the OpenAPI check (first push of main)."
-            exit 0
-          fi
-          node apps/web/scripts/check-openapi.ts --base "${base}"
 
       - name: Apply the migrations to the empty test database
         # DB_TARGET=test: the test database guard runs before the Prisma CLI connects.
         run: pnpm --filter @devws/web db:test:deploy
 
-      - name: Install age
-        run: .github/scripts/install-age.sh
+      - name: Run the integration shard
+        id: tests
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          pnpm --filter @devws/web exec node ../../.github/scripts/integration-shard.mjs "$SHARD"
+          echo "shard_${SHARD}=success" >> "$GITHUB_OUTPUT"
 
-      - name: Unit tests
-        run: pnpm test
+  e2e:
+    name: E2E
+    needs: changes
+    if: >-
+      !cancelled() && (github.event_name != 'pull_request' ||
+      needs.changes.result != 'success' || needs.changes.outputs.docs_only != 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
 
-      - name: Integration tests (includes the fresh-migration test)
-        run: pnpm test:integration
+    services:
+      # A new, empty PostgreSQL database for each job. The values are synthetic and test-only:
+      # the database exists only inside this job and is not reachable from outside the runner.
+      postgres:
+        image: public.ecr.aws/docker/library/postgres:17.11-alpine@sha256:e5d2edd28b1f8d40a0a6c0c9cdc545b19b56a0d5d88f94bc11a97d970d4700d0
+        env:
+          POSTGRES_USER: devws_test_owner
+          POSTGRES_PASSWORD: ci-only-password-not-a-secret
+          POSTGRES_DB: devws_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U devws_test_owner -d devws_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
 
-      - name: Build without secrets
-        # A new environment with system variables only: no database URL, no auth values.
-        run: >-
-          env -i PATH="${PATH}" HOME="${HOME}" CI=true NEXT_TELEMETRY_DISABLED=1
-          COREPACK_ENABLE_DOWNLOAD_PROMPT=0
-          node apps/web/scripts/with-font-fixture.ts pnpm build
+    env:
+      # Test-only values. The test database guard (apps/web/prisma/db-target-guard.ts) accepts
+      # this URL: it has a host and a user, and the database name ends with "_test". DATABASE_URL
+      # and DIRECT_URL are not set, so no development database is in this job.
+      TEST_DATABASE_URL: postgresql://devws_test_owner:ci-only-password-not-a-secret@localhost:5432/devws_test
+      NEXT_TELEMETRY_DISABLED: "1"
 
-      - name: Check first-load JavaScript budget
-        run: pnpm --filter @devws/web exec node scripts/check-js-budget.ts
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Set up Node.js (version from .nvmrc)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: Enable pnpm through Corepack (version from packageManager)
+        run: |
+          corepack enable pnpm
+          expected="$(node -p "require('./package.json').packageManager.split('@')[1]")"
+          actual="$(COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version)"
+          echo "pnpm ${actual}"
+          test "${actual}" = "${expected}"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Apply the migrations to the empty test database
+        # DB_TARGET=test: the test database guard runs before the Prisma CLI connects.
+        run: pnpm --filter @devws/web db:test:deploy
 
       - name: Install the Chromium browser for Playwright
         run: pnpm --filter @devws/web exec playwright install --with-deps --only-shell chromium
 
-      - name: E2E tests (after the integration tests, never at the same time)
+      - name: E2E tests (after migration of the E2E database)
         env:
           DEVWS_E2E_BILLING_ENABLED: "0"
         run: node apps/web/scripts/with-font-fixture.ts pnpm test:e2e
@@ -204,6 +306,10 @@ jobs:
 
   compose-smoke:
     name: Compose smoke
+    needs: changes
+    if: >-
+      !cancelled() && (github.event_name != 'pull_request' ||
+      needs.changes.result != 'success' || needs.changes.outputs.docs_only != 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -219,6 +325,7 @@ jobs:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
       - name: Build the Compose images
@@ -345,3 +452,39 @@ jobs:
       - name: Remove the Compose project and test volume
         if: always()
         run: docker compose down -v
+
+  verify:
+    name: Verify
+    if: always()
+    needs: [changes, fast, integration, e2e, compose-smoke]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every expected result
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
+          FAST: ${{ needs.fast.result }}
+          INTEGRATION: ${{ needs.integration.result }}
+          SHARD_1: ${{ needs.integration.outputs.shard_1 }}
+          SHARD_2: ${{ needs.integration.outputs.shard_2 }}
+          SHARD_3: ${{ needs.integration.outputs.shard_3 }}
+          SHARD_4: ${{ needs.integration.outputs.shard_4 }}
+          E2E: ${{ needs.e2e.result }}
+          COMPOSE: ${{ needs.compose-smoke.result }}
+        run: |
+          set -euo pipefail
+          test "$CHANGES" = success
+          test "$FAST" = success
+          expected=success
+          shard_output=success
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$DOCS_ONLY" = true ]; then
+            expected=skipped
+            shard_output=""
+          fi
+          test "$INTEGRATION" = "$expected"
+          for output in "$SHARD_1" "$SHARD_2" "$SHARD_3" "$SHARD_4"; do
+            test "$output" = "$shard_output"
+          done
+          test "$E2E" = "$expected"
+          test "$COMPOSE" = "$expected"
