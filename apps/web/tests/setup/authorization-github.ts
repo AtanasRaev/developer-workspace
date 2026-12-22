@@ -52,6 +52,15 @@ export function configureRepositoryProvider(workspaceId: string) {
           { status: 201 },
         );
       }
+      if (path === "/repos/TestOwner/TestRepo/issues/42")
+        return Response.json({
+          number: 42,
+          state: "open",
+          node_id: "matrix-issue",
+          repository_url: "https://api.github.com/repos/TestOwner/TestRepo",
+        });
+      if (path === `/repos/TestOwner/TestRepo/git/commits/${commitSha}`)
+        return Response.json({ sha: commitSha });
       if (path === "/repos/TestOwner/TestRepo/pulls") return Response.json([pull]);
       if (path === "/repos/TestOwner/TestRepo/pulls/31") return Response.json(pull);
       return baseFetch(url, init);
@@ -84,4 +93,12 @@ export async function connectRepository(fixture: WorkspaceFixture, owner: TestUs
     revision: 0,
     confirmation: preview.preview.confirmation,
   });
+}
+
+export async function expectGitHubRedirect(response: Response, operationId: string) {
+  const path = operationId === "resolveCompletedSessionPullRequest" ? "pull/31" : "issues/42";
+  expect(response.headers.get("location")).toBe(`${repositoryUrl}/${path}`);
+  expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  expect(await response.text()).toBe("");
 }

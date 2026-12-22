@@ -2,7 +2,7 @@
 
 ## Slice 1 — Storage and export (Implemented in the repository)
 
-The service accepts facts that the server has already verified. It makes no GitHub requests. This slice has no attachment routes or controls. The first release requires a verified GitHub connection in the configured Personal workspace. It excludes manual issue, branch and commit links.
+The storage service accepts facts that the server has already verified. It makes no GitHub requests. The first release requires a verified GitHub connection in the configured Personal workspace. It excludes manual issue, branch and commit links.
 
 A parent is one task or one `CompletedTimerSession`. An active timer, a manual entry and a timer interval cannot be parents. Each parent can have 20 active attachments across the three kinds. One session can have several commits. [Task PR links](manual-links-slice.md) and [session PR links](completed-timer-session-pr-links.md) keep their own tables, limits and retry rules. A branch at timer start remains a separate snapshot.
 
@@ -12,7 +12,7 @@ A parent is one task or one `CompletedTimerSession`. An active timer, a manual e
 | Branch | Exact branch name, including case, slashes and Unicode | Initial verified tip SHA |
 | Commit | Full SHA                                               | None                     |
 
-The service checks Git branch syntax and limits the name to 1,024 UTF-16 code units. It rejects control characters, unpaired surrogates and bidirectional formatting characters. Both SHA fields use `GitHubCommitSha` with 40 lowercase hexadecimal digits.
+The service accepts the branch name `@`. It rejects names that contain `@{`. It checks Git branch syntax and limits the name to 1,024 UTF-16 code units. It rejects control characters, unpaired surrogates and bidirectional formatting characters. Both SHA fields use `GitHubCommitSha` with 40 lowercase hexadecimal digits.
 
 Only the Personal owner can use the service with a session. The service lists active rows first by creation time and then by ID, both in descending order. Saved text stays available after GitHub access ends. The [workspace ZIP](data-export.md) includes active rows for that owner.
 
@@ -31,15 +31,17 @@ Apply the [database expansion and grants](database.md#github-attachments-impleme
 
 For rollback, restore the previous compatible application build. Keep the migration and records. The earlier build can still save timers and PR links. Its pages and exports omit the new attachments.
 
-## Slice 2 — Verification and API (Planned)
+## Slice 2 — Verification and API (Implemented in the repository)
 
-Add list, create, open and remove operations under `github-attachments` on tasks and completed timer sessions. Use the existing API v1 project paths. Require a Personal owner session and check the exact Origin for mutations. Add strict contracts, OpenAPI entries and authorization tests. Keep existing clients and routes unchanged.
+The [API](api.md#github-attachments-implemented-in-the-repository) supports list, create, open and remove operations on both parents. Each operation requires a Personal Owner session. A mutation requires the exact application Origin. The routes read the session without a refresh or membership repair.
 
-- Check the receipt and capacity before a new verification. Limit new create and open verification attempts to **20 per user per UTC minute** across both parents and all three kinds. Exclude local reads, removals and confirmed retries. Slice 1 does not apply this limit.
-- Verify outside the database transaction. Check the installation, selected repository, owner account ID and type, binding and revision. Repeat the local checks before insert or redirect. Reject redirects from the GitHub API.
-- Accept open and closed issues. Reject PRs. Check the issue number and saved node ID on open. Reject transferred issues and reused repository paths.
-- Match the exact branch ref under `refs/heads/` and require a commit object. Branch attachments follow the name. **Open current tip** opens the newly verified commit. For a commit attachment, require an exact full SHA match.
-- Build the GitHub destination from the current verified repository name. Use HTTP 303 with `Referrer-Policy: no-referrer`. Permit verified opens after project archive. If access ends, keep the text. After an ownership transfer, require approved rebinding and reconnection. Remove the old attachment and create a new one.
+- A new attachment requires a verified connection. The server checks the receipt, active target and capacity under the project lock. It releases the lock before it contacts GitHub. It repeats the checks before insertion. If a concurrent request saved the same receipt, the server returns that receipt.
+- A user can start **20 verifications per UTC minute** across both parents, all three kinds, creation and opening. Failed attempts count. Lists, removals and confirmed retries use no quota.
+- The server checks the installation, selected repository, owner account ID and type, binding and revision. It uses a six-second deadline and bounded responses. It rejects GitHub API redirects. It keeps tokens in memory and attempts to revoke the installation token after each lookup.
+- The server accepts open and closed issues. It rejects any `pull_request` field. It checks the repository and issue number. On open it also checks the saved node ID. It does not search for transferred issues.
+- The server checks the exact `refs/heads/<name>` ref and requires a commit object. Branch attachments follow the name. The list shows the initial tip. Opening a branch goes to the current tip commit. For a commit attachment, the full SHA must match.
+- On open, the server checks the current connection against the saved repository and account IDs. It repeats the authorized read after verification. A removed attachment or changed connection prevents the redirect. The server builds the destination from the current verified repository name. Project archive permits verified opens.
+- Provider errors leave the binding intact. The server does not retry automatically. Each process observes GitHub backoff for its configured binding. A repository transfer requires approved rebinding and reconnection. Remove the old attachment and create a new one to use the new owner.
 
 ## Slice 3 — Web controls (Planned)
 
@@ -52,7 +54,7 @@ Keep file, line and comment links, automatic linking, synchronization and reposi
 Use the [GitHub App](github-repository-pilot.md) with one selected repository. The current grant order is Metadata, Pull requests, Contents and Issues, all read-only. Branches and commits require the first three grants. Issues require all four under the current installation check. Contents access can expose source code. Issues access can expose private discussions.
 
 - Development App `6077506` has the four documented grants on `AtanasRaev/developer-workspace` only. Confirm the repository and binding before a live test.
-- The production release record does not confirm an installation or binding. Keep verification disabled until the owner confirms the setup and approves any required changes. Never copy development credentials.
+- The production release record does not confirm an installation or binding. Keep production verification disabled until the owner approves an App installation and the production binding. Never copy development credentials.
 - Self-hosted operators authorize the installation and configure `GITHUB_PILOT_BINDING` and `GITHUB_PILOT_PRIVATE_KEY`. No receiver is necessary.
 
 Get separate owner approval for each hosted action in each environment. This includes App creation, installation, grant changes and acceptance, repository selection, keys, secrets, binding and connection changes, migrations, database grants, deployment, rollback and live test writes. Changes to webhooks, workers, hosted CLI access, token scope, Team access or existing security limits also require separate approval.

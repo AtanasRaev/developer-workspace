@@ -229,6 +229,25 @@ Access requires the actual Personal workspace owner with `OWNER` membership. Arc
 - A duplicate canonical URL, the 20-link limit, a stale revision, or a write to an archived project returns `409 CONFLICT`. A missing or removed link returns `404 NOT_FOUND`. Read the list after an unknown result.
 - Refer to the [approved slice](manual-links-slice.md) for the address format and normalization rules. All three write methods use same-origin JSON with the standard body limit.
 
+## GitHub attachments (Implemented in the repository)
+
+Use a Personal Owner session. Start with `/api/v1/workspaces/{id}/projects/{projectId}`. Append `/tasks/{taskId}/github-attachments` or `/completed-timer-sessions/{sessionId}/github-attachments`. Mutations require the exact application Origin. All responses use `Cache-Control: no-store`.
+
+| Method and suffix        | Request                       | Result                                                                                                |
+| ------------------------ | ----------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `GET`                    | No body                       | `200` with an array in `data`. The list includes up to 20 active attachments, newest first.           |
+| `POST`                   | UTF-8 JSON, up to 8,192 bytes | `201` with `data.id` and the original `data.connectionRevision`, also on a confirmed retry.           |
+| `GET /{attachmentId}`    | No body                       | `303` with a verified `Location` on `https://github.com`, `Referrer-Policy: no-referrer` and no body. |
+| `DELETE /{attachmentId}` | No body                       | `200` with `data.id`, also on repeat.                                                                 |
+
+For a new attachment, send a UUID `creationKey`, the current `connectionRevision`, and one target. Use `kind: "ISSUE"` with a positive safe integer `number`, `kind: "BRANCH"` with an exact Git branch `name`, or `kind: "COMMIT"` with a full `sha`. Do not send additional fields. Preserve branch case, slashes and Unicode. The limit is 1,024 UTF-16 code units. A SHA has 40 lowercase hexadecimal digits. Use the same key and input to retry. Use a new key after removal.
+
+Each list item has `id`, `repositoryName`, `kind`, the target field, `createdAt` and `canOpen`. Branches also have `initialTipSha`. The list uses saved names and local connection data. Opening verifies access and the target again. A branch opens the current tip commit, including after reuse of the branch name. Do not prefetch item URLs.
+
+Invalid input or mixed Authorization and cookie credentials give `400 VALIDATION_ERROR`. Excess bytes give `413 PAYLOAD_TOO_LARGE`. A missing session gives `401 UNAUTHENTICATED`. An invalid Origin or a Team member without the Owner role gets `403 FORBIDDEN`. A Team Owner or a caller outside the workspace gets `404 WORKSPACE_NOT_FOUND`. A missing or foreign child gives `404 NOT_FOUND`.
+
+Duplicates, the 20-item limit, stale state, unavailable targets and new writes on archived projects give `409 CONFLICT`. A user can start 20 verifications per UTC minute across both collections and both create and open. Further attempts give `429 RATE_LIMITED`. GitHub throttling, timeouts and inconclusive results give `503 SERVICE_UNAVAILABLE`. See [verification and retry rules](github-attachments.md).
+
 ## GitHub repository connection (Implemented, v0.3 first slice)
 
 Use `/api/v1/workspaces/{id}/projects/{projectId}/github-repository` with a browser session for the Personal workspace owner. Only the configured workspace can verify a repository. The server selects the installation and repository from its configuration.
@@ -502,6 +521,7 @@ Each response from the `/api/v1` handler has `Cache-Control: no-store`. The `/ap
 
 `GET /api/v1/openapi.json` returns an OpenAPI 3.1 document. `buildOpenApiDocument()` in `@devws/contracts` makes it from the same Zod schemas that the handler uses. It uses the native Zod 4 function `z.toJSONSchema` (target `draft-2020-12`). The paths map is written in `packages/contracts/src/openapi.ts`. The project has no other OpenAPI dependency.
 
+- The eight GitHub attachment operations use only `sessionCookie`. OpenAPI specifies the request byte limit and the redirect headers. The server also checks Git ref syntax, UTF-16 length and SHA characters.
 - The security schemes `reportSignature` and `herdrBearer` apply to the report routes and Herdr intake.
 - The security scheme `sessionCookie` is the Better Auth session cookie `better-auth.session_token` (with the `__Host-` prefix when `BETTER_AUTH_URL` uses HTTPS). The user, workspace, project, and rate routes use it.
 - Each response has the header `x-request-id`. Each operation has a `500` response.

@@ -17,7 +17,12 @@ import {
   type PersonalResources,
   type WorkspaceFixture,
 } from "../setup/authorization-fixtures";
-import { configureRepositoryProvider, connectRepository } from "../setup/authorization-github";
+import {
+  expectGitHubRedirect,
+  commitSha,
+  configureRepositoryProvider,
+  connectRepository,
+} from "../setup/authorization-github";
 import {
   apiAuthorizationMatrix,
   publishedOperations,
@@ -27,7 +32,6 @@ import {
 } from "../setup/authorization-matrix";
 import { configureBillingTest, fakeCustomerId } from "../setup/billing";
 import { exportFiles } from "../setup/export-zip";
-import { repositoryUrl } from "../setup/github-pilot";
 import { resetTestDatabase } from "../setup/reset-db";
 import { createSignedInUser, createTeamWorkspace, type TestUser } from "../setup/users";
 
@@ -211,11 +215,17 @@ function targetFor(operation: Operation, principal: Principal): Target {
 }
 
 const connectedWrites = new Set([
+  "createTaskGitHubAttachment",
+  "createCompletedSessionGitHubAttachment",
   "changeGitHubRepositoryConnection",
   "createConnectedPullRequestLink",
   "createCompletedSessionAssociation",
 ]);
 const extendedWrites = new Set([
+  "createTaskGitHubAttachment",
+  "removeTaskGitHubAttachment",
+  "createCompletedSessionGitHubAttachment",
+  "removeCompletedSessionGitHubAttachment",
   "recordInvoicePayment",
   "reverseInvoicePayment",
   "updateTimeEntry",
@@ -388,6 +398,7 @@ async function prepare(operation: Operation, principal: Principal, allowed: bool
     paymentId: "paymentId" in base ? String(base.paymentId) : extended.paymentId,
     linkId: op.includes("RepositoryLink") ? extended.repositoryLinkId : extended.pullRequestLinkId,
     sessionId: extended.sessionId,
+    attachmentId: op.includes("Task") ? extended.taskAttachmentId : extended.sessionAttachmentId,
     associationId: op.includes("Herdr")
       ? extended.herdrAssociationId
       : extended.sessionAssociationId,
@@ -463,6 +474,7 @@ async function prepare(operation: Operation, principal: Principal, allowed: bool
     ).userId;
   }
   if (
+    op.includes("GitHubAttachment") ||
     op.startsWith("listGitHub") ||
     op === "getGitHubRepositoryConnection" ||
     op === "resolveCompletedSessionPullRequest"
@@ -534,6 +546,18 @@ async function prepare(operation: Operation, principal: Principal, allowed: bool
     },
     removePullRequestLink: { body: { revision: 0 } },
     createConnectedPullRequestLink: { body: selection, status: 201 },
+    createTaskGitHubAttachment: {
+      body: { creationKey: uuidv7(), kind: "COMMIT", sha: commitSha, connectionRevision: 1 },
+      status: 201,
+    },
+    createCompletedSessionGitHubAttachment: {
+      body: { creationKey: uuidv7(), kind: "COMMIT", sha: commitSha, connectionRevision: 1 },
+      status: 201,
+    },
+    removeTaskGitHubAttachment: {},
+    removeCompletedSessionGitHubAttachment: {},
+    openTaskGitHubAttachment: { status: 303 },
+    openCompletedSessionGitHubAttachment: { status: 303 },
     createCompletedSessionAssociation: { body: selection, status: 201 },
     removeCompletedSessionAssociation: { body: { associationId: params.associationId } },
     resolveCompletedSessionPullRequest: { status: 303 },
@@ -600,7 +624,7 @@ async function validateSuccess(operation: Operation, response: Response, status:
     expect(documented!.content).toBeUndefined();
     expect(await response.text()).toBe("");
   } else if (status === 303) {
-    expect(response.headers.get("location")).toBe(`${repositoryUrl}/pull/31`);
+    await expectGitHubRedirect(response, operation.operationId);
   } else if (documented!.content?.["application/zip"]) {
     expect(response.headers.get("content-type")).toContain("application/zip");
     expect(Object.keys(await exportFiles(response))).toContain("manifest.json");
@@ -620,9 +644,9 @@ async function validateSuccess(operation: Operation, response: Response, status:
 }
 
 it("has one case per published operation and session principal", () => {
-  expect(operations).toHaveLength(101);
+  expect(operations).toHaveLength(109);
   expect(principals).toHaveLength(10);
-  expect(cases).toHaveLength(1010);
+  expect(cases).toHaveLength(1090);
   expect(
     new Set(cases.map(({ operationId, principal }) => `${operationId}:${principal}`)).size,
   ).toBe(cases.length);

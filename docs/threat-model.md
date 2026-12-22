@@ -110,6 +110,17 @@ Each route row gives the operation, authentication, browser Origin control, appl
 
 Replays of saved feedback submissions do not count against the feedback rate limit.
 
+### GitHub attachment writes (Implemented in the repository)
+
+| Route                                                                                                                        | Authentication         | Origin control | Rate limit                | Audit status                     |
+| ---------------------------------------------------------------------------------------------------------------------------- | ---------------------- | -------------- | ------------------------- | -------------------------------- |
+| `POST /api/v1/workspaces/[id]/projects/[projectId]/tasks/[taskId]/github-attachments`                                        | Personal Owner session | Exact Origin   | Shared verification limit | Request log and creation receipt |
+| `DELETE /api/v1/workspaces/[id]/projects/[projectId]/tasks/[taskId]/github-attachments/[attachmentId]`                       | Personal Owner session | Exact Origin   | None                      | Request log and removal record   |
+| `POST /api/v1/workspaces/[id]/projects/[projectId]/completed-timer-sessions/[sessionId]/github-attachments`                  | Personal Owner session | Exact Origin   | Shared verification limit | Request log and creation receipt |
+| `DELETE /api/v1/workspaces/[id]/projects/[projectId]/completed-timer-sessions/[sessionId]/github-attachments/[attachmentId]` | Personal Owner session | Exact Origin   | None                      | Request log and removal record   |
+
+Each user can start 20 verifications per UTC minute across creation and opening. A GET for one attachment checks access again and updates the same counter. The server verifies the destination before it sends a redirect. Collection reads, removals and confirmed retries use no quota.
+
 ### Webhook receiver
 
 | Route                                   | Authentication                   | Origin control                                      | Rate limit                                                 | Audit status    |

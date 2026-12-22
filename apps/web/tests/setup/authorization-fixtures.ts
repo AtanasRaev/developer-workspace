@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ERROR_MESSAGES, ERROR_STATUS, type ErrorCode } from "@devws/contracts";
@@ -339,6 +339,30 @@ export async function createPersonalResources(
     },
   });
 
+  function attachment(parent: { taskId: string } | { sessionId: string }) {
+    return db.gitHubAttachment.create({
+      data: {
+        workspaceId,
+        projectId,
+        ...parent,
+        createdBy: owner.userId,
+        repositoryId: "44",
+        accountId: "33",
+        repositoryName: "example/matrix",
+        kind: "ISSUE",
+        issueNumber: 42n,
+        issueNodeId: "matrix-issue",
+        targetKey: createHash("sha256").update("42").digest("hex"),
+        creationKey: uuidv7(),
+        connectionRevision: 1,
+        creationFingerprint: createHash("sha256")
+          .update(JSON.stringify(["ISSUE", "42", 1]))
+          .digest("hex"),
+      },
+    });
+  }
+  const taskAttachment = await attachment({ taskId });
+  const sessionAttachment = await attachment({ sessionId: session.id });
   const device = await enrollDevice(workspaceId, owner);
   const streamId = randomUUID();
   const agentSessionId = randomUUID();
@@ -373,6 +397,8 @@ export async function createPersonalResources(
     paymentId,
     sessionId: session.id,
     sessionAssociationId: link.id,
+    taskAttachmentId: taskAttachment.id,
+    sessionAttachmentId: sessionAttachment.id,
     herdrAssociationId,
     agent,
   };

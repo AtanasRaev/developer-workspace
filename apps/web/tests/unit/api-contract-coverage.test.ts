@@ -214,6 +214,12 @@ const requestExamples: Record<string, Record<string, unknown>> = {
   CreatePullRequestLinkInput: { url: pullRequest, creationKey },
   UpdatePullRequestLinkInput: { url: pullRequest, revision },
   CreateConnectedPullRequestLinkInput: { number: 1, connectionRevision: revision, creationKey },
+  CreateGitHubAttachmentInput: {
+    kind: "ISSUE",
+    number: 1,
+    connectionRevision: revision,
+    creationKey,
+  },
   RemoveCompletedSessionAssociation: { associationId: id },
   CreateTimeEntryInput: { creationKey, startsAt, endsAt },
   UpdateTimeEntryInput: { revision, startsAt, endsAt },
@@ -278,6 +284,8 @@ const errorGroups: [number[], string[]][] = [
       "listRepositoryLinks",
       "listPullRequestLinks",
       "listCompletedTimerSessions",
+      "listTaskGitHubAttachments",
+      "listCompletedSessionGitHubAttachments",
       "listTimeEntries",
       "getTimeEntry",
       "listProjectTerminalTokens",
@@ -318,6 +326,8 @@ const errorGroups: [number[], string[]][] = [
       "updatePullRequestLink",
       "removePullRequestLink",
       "removeCompletedSessionAssociation",
+      "removeTaskGitHubAttachment",
+      "removeCompletedSessionGitHubAttachment",
       "createTimeEntry",
       "updateTimeEntry",
       "issueProjectTerminalToken",
@@ -369,6 +379,14 @@ const errorGroups: [number[], string[]][] = [
       "listGitHubIssues",
       "resolveCompletedSessionPullRequest",
     ],
+  ],
+  [
+    [400, 401, 403, 404, 409, 413, 429, 500, 503],
+    ["createTaskGitHubAttachment", "createCompletedSessionGitHubAttachment"],
+  ],
+  [
+    [400, 401, 403, 404, 409, 429, 500, 503],
+    ["openTaskGitHubAttachment", "openCompletedSessionGitHubAttachment"],
   ],
   [[400, 401, 403, 404, 409, 500], ["getProjectTimer"]],
   [[400, 401, 429, 500], ["exportPersonalData"]],
@@ -485,7 +503,8 @@ describe("published API route coverage", () => {
       special?.status ??
       (path === "/api/v1/feedback"
         ? [200, 201]
-        : path.endsWith("/pull-request/{associationId}")
+        : path.endsWith("/pull-request/{associationId}") ||
+            (method === "GET" && path.endsWith("/github-attachments/{attachmentId}"))
           ? [303]
           : path.endsWith("/presence") && method === "POST"
             ? [204]

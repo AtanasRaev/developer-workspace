@@ -11,6 +11,7 @@ import {
   GITHUB_ISSUE_TITLE_LIMIT,
   GITHUB_PULL_REQUEST_MAX_PAGE,
   GITHUB_PULL_REQUEST_PAGE_SIZE,
+  GitHubAttachmentTarget,
   GitHubBranchName,
   GitHubCommitSha,
   GitHubRepositoryName,
@@ -25,6 +26,7 @@ import {
 import { PullRequestLinkUrl } from "@devws/contracts/manual-link-values";
 import { z } from "zod";
 import { getLogger } from "@/lib/logger";
+import { attachmentBranchPath } from "./attachment-branch";
 
 const githubId = z.int().positive();
 const accountType = z.enum(["User", "Organization"]);
@@ -178,7 +180,12 @@ type IssueOperation = { issuePage: number };
 type BranchOperation = { branchPage: number };
 type CommitOperation = { commitPage: number };
 type RepositoryOperation =
-  { page: number } | { number: number } | BranchOperation | CommitOperation | IssueOperation;
+  | AttachmentOperation
+  | { page: number }
+  | { number: number }
+  | BranchOperation
+  | CommitOperation
+  | IssueOperation;
 const selectedPullRequestSchema = z.object({
   number: githubId,
   html_url: z.string().max(512),
@@ -281,7 +288,63 @@ async function readJson(response: Response, maxBytes = MAX_RESPONSE_BYTES): Prom
   }
 }
 
-async function unavailable(response: Response): Promise<ProviderFailure> {
+// One configured binding per process. Keep only the deadline and binding fingerprint.
+let attachmentBackoff: { binding: string; until: number } | undefined;
+
+function retryAfterDeadline(value: string | null, now: number): number {
+  if (!value) return 0;
+  if (/^\d+$/.test(value)) {
+    const until = now + Number(value) * 1000;
+    return Number.isSafeInteger(until) ? until : 0;
+  }
+
+  // Convert the two obsolete HTTP-date formats to IMF-fixdate (RFC 9110, section 5.6.7).
+  let date = value;
+  const rfc850 =
+    /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d{2})-([A-Z][a-z]{2})-(\d{2}) (\d{2}:\d{2}:\d{2}) GMT$/.exec(
+      value,
+    );
+  const asctime = /^([A-Z][a-z]{2}) ([A-Z][a-z]{2}) ( \d|\d{2}) (\d{2}:\d{2}:\d{2}) (\d{4})$/.exec(
+    value,
+  );
+  if (rfc850) {
+    const [, weekday, day, month, shortYear, time] = rfc850;
+    // A two-digit year cannot indicate a date more than 50 years in the future.
+    const limit = new Date(now);
+    limit.setUTCFullYear(limit.getUTCFullYear() + 50);
+    const century = Math.floor((limit.getUTCFullYear() - Number(shortYear)) / 100);
+    const fullYear = century * 100 + Number(shortYear);
+    date = `${weekday!.slice(0, 3)}, ${day} ${month} ${fullYear} ${time} GMT`;
+    if (Date.parse(date) > limit.getTime()) return 0;
+  } else if (asctime) {
+    const [, weekday, month, day, time, year] = asctime;
+    date = `${weekday}, ${day!.replace(" ", "0")} ${month} ${year} ${time} GMT`;
+  }
+  // Date.parse also accepts non-HTTP dates and normalizes some invalid calendar dates.
+  const until = Date.parse(date);
+  return until > now && new Date(until).toUTCString() === date ? until : 0;
+}
+
+function rememberBackoff(response: Response, binding: string) {
+  const { headers, status } = response;
+  if (status !== 429 && status !== 403 && status !== 503) return;
+  const now = Date.now();
+  const retryAfter = retryAfterDeadline(headers.get("retry-after"), now);
+  const reset =
+    headers.get("x-ratelimit-remaining") === "0"
+      ? Number(headers.get("x-ratelimit-reset")) * 1000
+      : 0;
+  const until = Math.max(retryAfter, Number.isSafeInteger(reset) ? reset : 0);
+  if (until <= now && status !== 429) return;
+  const previous = attachmentBackoff?.binding === binding ? attachmentBackoff.until : 0;
+  attachmentBackoff = { binding, until: Math.max(previous, until > now ? until : now + 60_000) };
+}
+
+async function unavailable(
+  response: Response,
+  attachmentBinding?: string,
+): Promise<ProviderFailure> {
+  if (attachmentBinding) rememberBackoff(response, attachmentBinding);
   await response.body?.cancel().catch(() => undefined);
   // A rate limit, invalid credential or ambiguous validation error does not prove access loss.
   return { status: response.status === 404 ? "access_lost" : "temporary_failure" };
@@ -403,6 +466,108 @@ export function verifyGitHubPullRequest(
   return withVerifiedRepository(pilot, { number });
 }
 
+type AttachmentOperation = { attachment: GitHubAttachmentTarget };
+type AttachmentVerification =
+  | {
+      status: "verified";
+      repositoryName: string;
+      target:
+        | { kind: "ISSUE"; number: number; nodeId: string }
+        | { kind: "BRANCH"; name: string; initialTipSha: string }
+        | { kind: "COMMIT"; sha: string };
+    }
+  | { status: "permission_missing" | "unavailable" }
+  | ProviderFailure;
+
+export function verifyGitHubAttachment(
+  pilot: Pilot,
+  target: GitHubAttachmentTarget,
+): Promise<AttachmentVerification> {
+  if (attachmentBackoff?.binding === pilot.fingerprint && attachmentBackoff.until > Date.now())
+    return Promise.resolve({ status: "temporary_failure" });
+  const attachment = GitHubAttachmentTarget.parse(target);
+  return withVerifiedRepository(pilot, { attachment });
+}
+
+const selectedIssue = z.object({
+  number: githubId,
+  node_id: z
+    .string()
+    .min(1)
+    .refine((id) => !id.includes("\0") && !/\p{Cs}/u.test(id)),
+  state: z.enum(["open", "closed"]),
+  repository_url: z.string(),
+  repository: z.object({ id: githubId }).optional(),
+  html_url: z.string().optional(),
+});
+const selectedRef = z.object({
+  ref: z.string(),
+  object: z.object({ type: z.string(), sha: GitHubCommitSha }),
+});
+const selectedCommit = z.object({ sha: GitHubCommitSha });
+
+async function lookupAttachment(
+  target: GitHubAttachmentTarget,
+  repositoryName: string,
+  pilot: Pilot,
+  token: string,
+  signal: AbortSignal,
+): Promise<AttachmentVerification> {
+  const base = `/repos/${repositoryName}`;
+  const path =
+    target.kind === "ISSUE"
+      ? `issues/${target.number}`
+      : target.kind === "BRANCH"
+        ? `git/ref/heads/${attachmentBranchPath(target.name)}`
+        : `git/commits/${target.sha}`;
+  const response = await request(`${base}/${path}`, token, signal);
+  if (response.status !== 200) {
+    rememberBackoff(response, pilot.fingerprint);
+    await response.body?.cancel().catch(() => undefined);
+    return {
+      status:
+        response.status === 404 || response.status === 410 ? "unavailable" : "temporary_failure",
+    };
+  }
+
+  switch (target.kind) {
+    case "ISSUE": {
+      const body = await readJson(response, MAX_ISSUE_RESPONSE_BYTES);
+      if (body && typeof body === "object" && Object.hasOwn(body, "pull_request"))
+        return { status: "unavailable" };
+      const issue = selectedIssue.parse(body);
+      if (
+        issue.number !== target.number ||
+        issue.repository_url !== API_ORIGIN + base ||
+        (issue.repository && issue.repository.id !== pilot.binding.repositoryId) ||
+        (issue.html_url !== undefined &&
+          issue.html_url !== githubIssueUrl(repositoryName, target.number))
+      )
+        return { status: "temporary_failure" };
+      return { status: "verified", repositoryName, target: { ...target, nodeId: issue.node_id } };
+    }
+    case "BRANCH": {
+      const ref = selectedRef.parse(await readJson(response));
+      if (ref.ref !== `refs/heads/${target.name}` || ref.object.type !== "commit")
+        return { status: "unavailable" };
+      return {
+        status: "verified",
+        repositoryName,
+        target: { ...target, initialTipSha: ref.object.sha },
+      };
+    }
+    case "COMMIT": {
+      const commit = selectedCommit.parse(await readJson(response, MAX_COMMIT_RESPONSE_BYTES));
+      if (commit.sha !== target.sha) return { status: "temporary_failure" };
+      return { status: "verified", repositoryName, target };
+    }
+  }
+}
+
+function withVerifiedRepository(
+  pilot: Pilot,
+  operation: AttachmentOperation,
+): Promise<AttachmentVerification>;
 function withVerifiedRepository(pilot: Pilot): Promise<Verification>;
 function withVerifiedRepository(
   pilot: Pilot,
@@ -420,6 +585,7 @@ async function withVerifiedRepository(
   operation?: RepositoryOperation,
 ): Promise<
   | Verification
+  | AttachmentVerification
   | PullRequestListing
   | PullRequestSelection
   | BranchListing
@@ -427,6 +593,7 @@ async function withVerifiedRepository(
   | IssueListing
 > {
   const { binding } = pilot;
+  const attachmentBinding = operation && "attachment" in operation ? pilot.fingerprint : undefined;
   const signal = AbortSignal.timeout(6000);
   const installationPath = `/app/installations/${binding.installationId}`;
   const correlationId = randomUUID();
@@ -450,7 +617,7 @@ async function withVerifiedRepository(
     httpStatus = installResponse.status;
     if (httpStatus !== 200) {
       logFailure("unexpected_http_status");
-      return await unavailable(installResponse);
+      return await unavailable(installResponse, attachmentBinding);
     }
 
     stage = "installation_validation";
@@ -474,8 +641,12 @@ async function withVerifiedRepository(
       logFailure("scope_mismatch");
       return { status: "access_lost" };
     }
-    const needsContents = operation && ("branchPage" in operation || "commitPage" in operation);
-    const needsIssues = operation && "issuePage" in operation;
+    const kind = operation && "attachment" in operation ? operation.attachment.kind : undefined;
+    const needsContents =
+      kind === "BRANCH" ||
+      kind === "COMMIT" ||
+      (operation && ("branchPage" in operation || "commitPage" in operation));
+    const needsIssues = kind === "ISSUE" || (operation && "issuePage" in operation);
     if (
       operation &&
       !(needsIssues ? hasIssuesRead : needsContents ? hasContentsRead : hasPullRequestsRead)
@@ -499,7 +670,7 @@ async function withVerifiedRepository(
     httpStatus = tokenResponse.status;
     if (httpStatus !== 201) {
       logFailure("unexpected_http_status");
-      return await unavailable(tokenResponse);
+      return await unavailable(tokenResponse, attachmentBinding);
     }
     const tokenBody = await readJson(tokenResponse);
     token = tokenCredential.parse(tokenBody).token;
@@ -523,7 +694,7 @@ async function withVerifiedRepository(
     httpStatus = repositoryResponse.status;
     if (httpStatus !== 200) {
       logFailure("unexpected_http_status");
-      return await unavailable(repositoryResponse);
+      return await unavailable(repositoryResponse, attachmentBinding);
     }
 
     stage = "repository_validation";
@@ -548,6 +719,20 @@ async function withVerifiedRepository(
       return { status: "temporary_failure" };
     }
     if (operation === undefined) return { status: "verified", name: repository.full_name, url };
+
+    if ("attachment" in operation) {
+      stage =
+        kind === "ISSUE" ? "issue_lookup" : kind === "BRANCH" ? "branch_lookup" : "commit_lookup";
+      httpStatus = undefined;
+      // Await before cleanup so the token stays valid through the bounded read.
+      return await lookupAttachment(
+        operation.attachment,
+        repository.full_name,
+        pilot,
+        token,
+        signal,
+      );
+    }
 
     if ("issuePage" in operation) {
       const { issuePage: page } = operation;
@@ -773,6 +958,7 @@ async function withVerifiedRepository(
           "DELETE",
         );
         httpStatus = response.status;
+        if (attachmentBinding) rememberBackoff(response, attachmentBinding);
         await response.body?.cancel();
         if (httpStatus !== 204) logFailure("unexpected_http_status");
       } catch {
