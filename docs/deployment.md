@@ -1,6 +1,6 @@
 # Deployment
 
-This document describes the CI pipeline, the deployment of the development environment, the migration policy, the rollback and the steps that the owner does outside the repository.
+This document describes the CI pipeline, development and production deployments, the migration policy, rollback and the steps that the owner does outside the repository.
 
 The repository is public. The owner starts each development deployment. The existing workflow checks the branch, commit, and CI result. Follow the [review procedure](#review-before-merge-implemented-v007-procedure) before merging.
 
@@ -21,19 +21,19 @@ owner: Actions → Deploy development → Run workflow (branch main)
 
 - The deploy workflow deploys the hosted development environment. Vercel does not deploy from Git (`apps/web/vercel.json`: `"git": { "deploymentEnabled": false }`).
 - The application never applies migrations at startup. The deploy workflow applies migrations for hosted development. The Compose migration service applies migrations for self-hosting. Each applies migrations before the new web version starts.
-- Preview deployments remain planned. The production deployment workflow is in the repository. The owner setup remains pending.
+- Production is active. See the [v1.0.0 deployment record](roadmap.md#v100-release-and-production-deployment-implemented). Preview deployments remain planned.
 
 ## Deployment options (Implemented)
 
-The app has three supported deployment options. The hosted development installation is active. The production workflow is in the repository. The owner must complete [production setup](#production-implemented-in-the-repository-v08) before use.
+The app has three supported deployment options. Hosted development and production are active.
 
-| Option                 | Purpose and required services                                                                                                                                                                                                               | Migrations                                                                                                                            | Backups                                                                                                                                                                              | Email                                                                | Billing                                                                                                            |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| Hosted Vercel and Neon | Development on `devws-development` and Neon `devws_dev`. Production on a public origin with allowlist registration, on a separate Vercel project and Neon `devws_prod` (Planned, owner). Both use GitHub Actions manual dispatch on `main`. | **Deploy development** or **Deploy production** applies migrations before release. Production also applies runtime and backup grants. | Neon restore history. The production workflow makes daily encrypted backups with a separate backup login and age recipient. Activation and a restore test are pending owner actions. | Resend with a verified sender and server API key.                    | Stripe test mode only on the development project, after owner setup. Production billing is disabled.               |
-| Docker Compose         | A private installation on a computer or server. Docker Engine, Compose, BuildKit and PostgreSQL in a container. A trusted reverse proxy can provide HTTPS for shared access.                                                                | The `migrate` service runs Prisma migrations and sets the runtime role before `web` starts.                                           | Named PostgreSQL volume. The operator makes and tests backups separately.                                                                                                            | Resend for shared access. Local loopback tests can use mail capture. | Leave Stripe variables unset for a normal installation. The app includes optional test-mode billing configuration. |
-| Local development      | Source changes and local checks with Node.js 24, pnpm and PostgreSQL. The documented setup uses Neon development and a separate guarded test database.                                                                                      | Run the Prisma commands in the database guide. Test migrations use the test database guard.                                           | Use the PostgreSQL backup procedure or Neon restore history for the selected development database. The CI test database is disposable.                                               | Local loopback mail capture with synthetic addresses, or Resend.     | Optional local test configuration only. Keep live keys out of all environments.                                    |
+| Option                 | Purpose and required services                                                                                                                                                                                              | Migrations                                                                                                                            | Backups                                                                                                                                     | Email                                                                | Billing                                                                                                            |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Hosted Vercel and Neon | Development on `devws-development` and Neon `devws_dev`. Production on a public origin with allowlist registration, on a separate Vercel project and Neon `devws_prod`. Both use GitHub Actions manual dispatch on `main`. | **Deploy development** or **Deploy production** applies migrations before release. Production also applies runtime and backup grants. | Neon restore history. The encrypted backup succeeded before deployment. The owner must verify a scheduled run and test an isolated restore. | Resend with a verified sender and server API key.                    | Stripe test mode is configured on development. Production billing is disabled.                                     |
+| Docker Compose         | A private installation on a computer or server. Docker Engine, Compose, BuildKit and PostgreSQL in a container. A trusted reverse proxy can provide HTTPS for shared access.                                               | The `migrate` service runs Prisma migrations and sets the runtime role before `web` starts.                                           | Named PostgreSQL volume. The operator makes and tests backups separately.                                                                   | Resend for shared access. Local loopback tests can use mail capture. | Leave Stripe variables unset for a normal installation. The app includes optional test-mode billing configuration. |
+| Local development      | Source changes and local checks with Node.js 24, pnpm and PostgreSQL. The documented setup uses Neon development and a separate guarded test database.                                                                     | Run the Prisma commands in the database guide. Test migrations use the test database guard.                                           | Use the PostgreSQL backup procedure or Neon restore history for the selected development database. The CI test database is disposable.      | Local loopback mail capture with synthetic addresses, or Resend.     | Optional local test configuration only. Keep live keys out of all environments.                                    |
 
-- For hosted setup, see [environments](#environments-implemented-v007), [development workflow](#deploy-workflow-implemented-v007), [production setup and restore](#production-implemented-in-the-repository-v08), [mail configuration](#authentication-mail-configuration-implemented-in-the-repository-v08) and [Stripe owner setup](#stripe-test-mode-setup-planned-owner).
+- For hosted setup, see [environments](#environments-implemented-v007), [development workflow](#deploy-workflow-implemented-v007), [production setup and restore](#production-implemented-in-the-repository-v08), [mail configuration](#authentication-mail-configuration-implemented-in-the-repository-v08) and [Stripe test-mode setup](#stripe-test-mode-setup-implemented).
 - For Docker Compose, see [self-hosting](self-hosting.md), including [configuration](self-hosting.md#configuration-implemented-v08), [upgrade](self-hosting.md#upgrade-implemented-v08), and [backup responsibilities](self-hosting.md#backups-implemented-part-v08-operator-responsibilities).
 - For local development, see [local setup](../README.md#local-development), [database commands](database.md#commands-implemented-v002), [mail capture](self-hosting.md#capture-mail-without-network-access-implemented-v08) and [test safety](testing.md#safety-rules-implemented-v006).
 
@@ -46,7 +46,7 @@ The app has three supported deployment options. The hosted development installat
 | CI                     | GitHub Actions job `Verify`                                          | PostgreSQL service container, database `devws_test`, new for each run | The runner only                                                                |
 | Development (deployed) | Vercel project `devws-development`, production target, stable domain | Neon branch `development`, database `devws_dev`                       | Standard Protection on generated URLs; app authentication on the stable origin |
 | Preview                | None (Planned)                                                       | Refer to "Preview database policy"                                    | —                                                                              |
-| Production             | Separate Vercel Hobby project (owner setup pending)                  | `devws_prod` on the default branch of a separate Neon Free project    | Public origin with app authentication and invite-only registration             |
+| Production             | Separate Vercel Hobby project                                        | `devws_prod` on the default branch of a separate Neon Free project    | Public origin with app authentication and invite-only registration             |
 | Self-hosted            | [Docker Compose](self-hosting.md) (Implemented, v0.8)                | PostgreSQL container with a named volume                              | Loopback host port                                                             |
 
 The deployed development environment and local development use the same database (`devws_dev`). A migration that the deploy workflow applies is thus also applied for local development. Pull `main` before you continue local work.
@@ -222,7 +222,7 @@ The original v0.0.7 setup used All Deployments protection. The owner later appro
 - Make one Vercel project only for the development environment: `devws-development`.
 - Deploy to the **production target** of this project (`vercel deploy --prebuilt --prod`). Vercel then assigns the stable domain `https://<vercel-app-hostname>` to each new deployment. (When this name is not available, Vercel adds a suffix. Use the domain that Vercel shows.)
 - `BETTER_AUTH_URL` and the GitHub repository variable `DEVELOPMENT_ORIGIN` are this domain.
-- The production target of `devws-development` serves the development environment of the application. The separate production deployment workflow is implemented in the repository (v0.8). Creation of the production project and database is pending (Planned, owner).
+- The production target of `devws-development` serves the development environment of the application. The production app uses a separate Vercel project and Neon database.
 - Use **Vercel Authentication** with **Standard Protection** for generated deployment URLs. The stable origin uses application authentication. The earlier All Deployments decision applies to the original v0.0.7 deployment.
 
 ### Facts from the Vercel documentation (checked 2026-12-01)
@@ -358,7 +358,11 @@ The production configuration check rejects visible values that start with `sk_li
 
 The app pins billing requests to Stripe API version `2025-12-15.clover`. Use the same version for webhook snapshot payloads.
 
-#### Stripe test-mode setup (Planned, owner)
+<a name="stripe-test-mode-setup-planned-owner"></a>
+
+#### Stripe test-mode setup (Implemented)
+
+On 2026-12-18, the owner completed the Stripe test-mode setup on development. The development Vercel project has `STRIPE_SECRET_KEY` (a key with the `sk_test_` prefix) and `STRIPE_WEBHOOK_SECRET`. The webhook endpoint is configured for the three event types in step 4. An unsigned request to `/api/stripe/webhook` returned HTTP 400.
 
 After the owner merges and deploys a verified build, use a Stripe sandbox or test-mode account for the approved test deployment.
 
@@ -374,7 +378,19 @@ After the owner merges and deploys a verified build, use a Stripe sandbox or tes
    Copy the signing secret for this endpoint to `STRIPE_WEBHOOK_SECRET`. [Stripe webhook setup](https://docs.stripe.com/webhooks)
 
 5. Set the three environment variables in the approved environment. Save the secret key and signing secret as Vercel Secret variables. Use the real test Price ID in the Config variable. Deploy a verified build so the runtime receives the values. Leave the variables unset in environments where billing must remain disabled.
-6. With a permitted test account on that deployment, open **Account settings**. Complete a test Checkout and verify the corresponding webhook delivery gives `200`. Refresh settings to read the saved plan. Open **Manage billing**, cancel the test subscription, and check its saved status and the effective plan after Stripe sends the subscription event. A duplicate delivery must cause no second grant or audit event. The Checkout return page only shows a notice. The signed webhook controls changes to Stripe grants.
+
+#### Stripe Checkout verification (Planned, owner)
+
+1. Sign in to development with a permitted test account.
+2. Open **Account settings**.
+3. Complete Checkout with the 4242 test card.
+4. Verify that the signed webhook delivery returns HTTP 200.
+5. Refresh **Account settings** to check the saved plan.
+6. Open **Manage billing**.
+7. Cancel the test subscription.
+8. After Stripe sends the subscription event, check the saved subscription status and the effective plan.
+
+A duplicate delivery must cause no second grant or audit event. The Checkout return page only shows a notice. The signed webhook controls changes to Stripe grants.
 
 #### Vercel Deployment Protection for Stripe webhooks (Planned, owner)
 
@@ -471,7 +487,11 @@ A reviewer must check each migration for these changes by hand, also when the ch
 
 The production workflow uses a separate Vercel Hobby project and a separate Neon Free project. The default branch of the Neon project holds `devws_prod`. The public origin uses app authentication. The owner controls who can register through `SIGNUP_ALLOWED_EMAILS`. Vercel Hobby permits personal, non-commercial use only. Upgrade to Vercel Pro before you offer paid subscriptions. [Vercel Hobby plan](https://vercel.com/docs/plans/hobby)
 
-### 1. Create the production database and roles (Planned, owner)
+Production runs [v1.0.0](roadmap.md#v100-release-and-production-deployment-implemented). Steps 1 to 4 describe the procedure for a new installation. See the [open owner checks](roadmap.md#open-owner-checks-planned-owner) for the current installation.
+
+<a name="1-create-the-production-database-and-roles-planned-owner"></a>
+
+### 1. Create the production database and roles (Implemented procedure)
 
 1. Create a Neon Free project with PostgreSQL 17 in the region you will use for production. Select the default branch. Keep the existing development and test databases in their current project.
 2. In **Connect**, select the default branch and its initial database. Turn off connection pooling. Open `psql` as the Neon project owner. Use a private terminal. Use SQL to create the three logins. Neon gives roles created in the Console elevated privileges. [Neon role management](https://neon.com/docs/manage/roles)
@@ -511,7 +531,7 @@ The production workflow uses a separate Vercel Hobby project and a separate Neon
    postgresql://<ROLE>:<URL_ENCODED_PASSWORD>@<NEON_HOST>/devws_prod?sslmode=verify-full
    ```
 
-### 2. Create the production Vercel project (Planned, owner)
+### 2. Create the production Vercel project (Implemented procedure)
 
 1. Run `vercel project create devws-production --scope <HOBBY_TEAM_SLUG>` on your computer. Leave the project disconnected from Git. Set **Root Directory** to `apps/web` and allow the build to include files outside the root directory. Select **Next.js** and the Node.js version from `.nvmrc`. Use the install command in `apps/web/vercel.json`.
 2. Choose a stable HTTPS production domain. Use the assigned production domain or attach your own domain. In **Deployment Protection**, use **Vercel Authentication** with **Standard Protection** for generated deployment URLs. The stable production domain is public on Hobby. [Vercel Deployment Protection](https://vercel.com/docs/deployment-protection)
@@ -544,7 +564,9 @@ Set `EMAIL_VERIFICATION_TRANSPORT=resend`. Use a sender address on a domain that
 
 The migration `20261217120000_require_verified_email` marks all users present at migration time as verified so they can sign in. Avoid registration on the prior build between this migration and promotion. The migration gives an existing runtime role `SELECT`, `INSERT` and `DELETE` on `Verification`. It also permits updates to `Account.password` and `Account.updatedAt`. The grant step applies and checks these permissions before the app starts.
 
-### 3. Set up GitHub environments and the backup key (Planned, owner)
+<a name="3-set-up-github-environments-and-the-backup-key-planned-owner"></a>
+
+### 3. Set up GitHub environments and the backup key (Implemented procedure)
 
 1. In **Settings → Environments**, create `production`. Under **Deployment branches and tags**, select **Selected branches and tags**. Add a branch rule for `main` only. If you have a separate approver, add them as a required reviewer. If you are the sole reviewer, keep self-review available. [GitHub environment protection rules](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)
 2. Add these values to the `production` environment. Set `PRODUCTION_ENABLED` last. GitHub can create an empty environment when a job first refers to it. The workflow requires this marker and the other inputs before it connects to Neon.
@@ -573,7 +595,7 @@ The migration `20261217120000_require_verified_email` marks all users present at
 6. Set the repository Actions variable `PRODUCTION_BACKUP_RECIPIENT` to the public `age1pq1…` recipient. Copy the full line without spaces or a line break. You can continue to use an existing X25519 recipient (`age1…`).
 7. Create `production-backup`. Set its deployment branch rule to `main` only. Keep automatic approval available for the daily schedule. Add the environment secret `NEON_PRODUCTION_BACKUP_URL` with the direct URL for `devws_prod_backup`. Set the environment variable `PRODUCTION_BACKUPS_ENABLED` to `true` after setup. Keep the production credentials in their GitHub environments.
 
-### 4. Deploy and invite the first user (Planned, owner)
+### 4. Deploy and invite the first user (Implemented procedure)
 
 1. Review the PR and follow [Review before merge](#review-before-merge-implemented-v007-procedure). Wait for the push CI run of the new tip of `main`. Check that `Verify` passed.
 2. Complete the [authentication mail setup](#authentication-mail-configuration-implemented-in-the-repository-v08) for the production project.
@@ -587,6 +609,8 @@ The migration `20261217120000_require_verified_email` marks all users present at
 <a name="platform-admin-bootstrap-implemented-v09-slice-1"></a>
 
 #### Platform admin bootstrap (Implemented in the repository, v0.9 slice 1)
+
+On 2026-12-18, run `50320802644` deployed commit `c9805e5` from `main` to production for the first time. The owner received the verification email and completed registration. After the platform admin bootstrap, the owner confirmed platform `ADMIN` access at `/admin`.
 
 1. Apply both platform roles and plans migrations before you use the command. Use a private Bash terminal at the root of a local checkout. The command refuses to run in CI, on Vercel, or with a runtime or standalone marker.
 2. Set `ADMIN_ROLE_DATABASE_URL` to the direct `devws_prod_migrate` connection URL from your password manager. Use the production hostname and `sslmode=verify-full`. Do not put the URL in the command line or in the repository.
@@ -625,7 +649,7 @@ The backup workflow and CI use age v1.4.0. The installer checks the SHA-256 dige
 4. Check the **Backup production** run history regularly. GitHub can delay scheduled jobs. It disables schedules in an inactive public repository after 60 days. Enable the workflow again if GitHub disables it. Run a manual backup and restore test after a database upgrade or key change. Keep an offline copy of a known-good encrypted artifact for recovery after GitHub removes it. [GitHub schedule limits](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
 5. Use the Neon Free restore window as a second recovery layer. Verify in Neon that the project's restore history is set to the available maximum of six hours. Use a scratch branch to inspect a restore point before you change the default branch. [Neon Free restore window](https://neon.com/faqs)
 
-The workflow and restore script are in the repository. The owner must enable backups, verify a scheduled run and complete a restore test before production use (Planned, owner).
+The manual backup succeeded before the v1.0.0 deployment. The owner must still verify a scheduled run and test a restore in an isolated database.
 
 ### 6. Roll back production (Planned, owner)
 
@@ -681,7 +705,9 @@ If the ledger has an unfinished failure or the checksum or schema differs, stop 
 
 The migration `20261215140000_invoice_preparation` adds the invoice tables and their guards. The previous application can use the expanded schema. To restore the previous application, keep the migration and all invoice records. After you restore the invoice feature, read the saved invoices before you prepare more invoices. The saved source claims still apply.
 
-## Definition of done, items 8 to 10 (Planned, owner)
+<a name="definition-of-done-items-8-to-10-planned-owner"></a>
+
+## Definition of done, items 8 to 10 (Implemented and Planned)
 
 Use the review procedure and manual deployment for the v0.0.7 checks.
 
@@ -691,7 +717,18 @@ Use the review procedure and manual deployment for the v0.0.7 checks.
 | 9    | The development deployment is manual (`workflow_dispatch` on `main`), it is reachable only through Vercel Deployment Protection (Vercel Authentication, All Deployments), and the smoke tests pass. | The run of `Deploy development` passes. The challenge check reports Vercel Authentication for both URLs. In a private browser window, each URL shows the Vercel login.                                                                        |
 | 10   | Two quick manual runs of `Deploy development`: the second run waits in the Actions log until the first run is complete.                                                                             | Click **Run workflow** two times, quickly. The log of the second run shows that it waits for the run in the concurrency group `deploy-development`. It starts after the first run is complete. Both runs deploy (both use the tip of `main`). |
 
-The table records the original v0.0.7 criteria. The current workflow checks Standard Protection on generated URLs and app authentication on the stable origin. Item 8 uses the review procedure. The owner checks the current deployment and sequential manual dispatches before release acceptance.
+The table records the original v0.0.7 criteria. The current workflow checks Standard Protection on generated URLs and app authentication on the stable origin.
+
+### Items 8 and 9 (Planned, owner)
+
+For item 8, check the `Verify` result on `main` after the v0.0.7 merge. For item 9, [deployment verification](#deployment-verification) records protection on both original URLs. Check the original deployment records for the private browser test.
+
+### Item 10 (Implemented)
+
+On 2026-12-19, both manual **Deploy development** runs succeeded at commit `aecd3d0`. All times are UTC.
+
+- Run `50418367533` started at 00:29:16 and finished at 00:30:41.
+- GitHub created run `50418370667` at 00:29:12. It waited in the `deploy-development` concurrency group until the first run finished. It started at 00:30:45 and finished at 00:32:15.
 
 ## Review before merge (Implemented, v0.0.7, procedure)
 
@@ -716,7 +753,7 @@ The owner and each agent follow this procedure:
 
 ## External actions for the owner (Planned, owner)
 
-The development setup below is a procedure for another approved installation or a configuration change. The repository records earlier successful development deployments. Production and Stripe activation have separate owner procedures above.
+The development setup below is a procedure for another approved installation or a configuration change. The repository records earlier successful development deployments. The procedures above cover production deployment and the separate Stripe test on development.
 
 Do these steps in this order. They create external resources. The agent did not do them. Values are never put in the repository. The Neon branches `development` and `test` already exist: do not change them.
 

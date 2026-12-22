@@ -15,7 +15,7 @@
 
 For v1.0 and later, the latest stable release is the supported release. Fix security problems in that release and in the current development branch. Keep the v1 API compatible in all v1 releases. See the [API stability policy](api.md#v1-stability-and-deprecation-policy-implemented).
 
-Before v1.0, beta versions can change. Upgrade to the latest reviewed beta version to get corrections. If a later major release replaces v1, announce its support dates and migration procedure in the changelog before the end of v1 support.
+For a beta installation, follow the [v1.0.0 upgrade procedure](release-notes-v1.0.0.md#upgrade-and-migrations-implemented). If a later major release replaces v1, announce its support dates and migration procedure in the changelog before the end of v1 support.
 
 ## Dependency updates (Implemented, v1.0 preparation slice 1)
 
@@ -64,7 +64,7 @@ When a condition is met, remove or update the applicable ignore rule in the depe
 
 ## Owner actions (Planned, owner)
 
-- Verify private vulnerability reporting before public use.
+- Verify private vulnerability reporting.
 - Decide if repository rules must require review and successful CI. Keep the documented review and fast-forward merge procedure until a rule change has approval.
-- Follow the [backup key procedure](deployment.md#3-set-up-github-environments-and-the-backup-key-planned-owner). Use age 1.3.0 or later. Generate a post-quantum key pair with `age-keygen -pq` (recommended). Keep the identity offline. Set `PRODUCTION_BACKUP_RECIPIENT` to the public `age1pq1…` recipient only. Existing X25519 recipients remain supported.
-- Complete the approved production backup setup. Check that the scheduled job runs and that the restore procedure works before public use.
+- For a new key, follow the [backup key procedure](deployment.md#3-set-up-github-environments-and-the-backup-key-implemented-procedure). Use age 1.3.0 or later. Generate a post-quantum key pair with `age-keygen -pq` (recommended). Keep the identity offline. Set `PRODUCTION_BACKUP_RECIPIENT` to the public `age1pq1…` recipient only. Existing X25519 recipients remain supported.
+- Verify a scheduled production backup. Test the [restore procedure](deployment.md#verify-the-production-backup-planned-owner) in an isolated database.

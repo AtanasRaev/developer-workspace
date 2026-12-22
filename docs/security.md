@@ -430,9 +430,9 @@ The integration tests use only a separate test database and a test-only role (`d
 
 Compose gives the database owner URL to the migration service. The web app receives only the runtime URL. The runtime role has no superuser access, role memberships, or ownership of database objects. It has access to the application tables and columns that its operations need. See [Self-hosting with Docker Compose](self-hosting.md).
 
-### Hosted production (Planned, owner)
+### Hosted production (Implemented)
 
-The owner will configure a restricted runtime login and a separate migration login. The owner will verify the login that the serving app uses and check representative operations with that login.
+Production uses a restricted runtime login and a separate migration login. The [owner production checks](threat-model.md#owner-production-checks-planned-owner) remain open. Verify the login that the serving app uses. Check representative operations with that login.
 
 ## Agent monitoring boundary (Implemented, v0.7)
 
@@ -445,7 +445,7 @@ Team invitations were implemented in v0.4. See [Team invitation routes](api.md#t
 - The production deployment sets `DEVWS_DEPLOYMENT=production`. The app requires HTTPS, `AUTH_TRUSTED_PROXY=vercel`, and a non-empty `SIGNUP_ALLOWED_EMAILS` list of valid addresses. The app rejects `ALLOW_OPEN_REGISTRATION`. New users verify mailbox access before sign-in.
 - The production app requires a pooled Neon URL for `devws_app_runtime`. The app rejects `DIRECT_URL`. The GitHub `production` environment holds the direct migration URL for `devws_prod_migrate`. The migration role owns the database. The runtime role receives only the app's table, column and function grants.
 - The `production-backup` environment holds the direct URL for `devws_prod_backup`. This role has read grants and starts transactions in read-only mode. The repository holds only the public age recipient. The backup artifact contains encrypted files. The owner keeps the private age identity offline.
-- Before activation, restrict both GitHub environments to `main`. Keep write access to the repository and changes to the deployment and backup configuration with trusted owners. Review the environment, database role and domain checks during the first deploy. [Production runbook](deployment.md#production-implemented-in-the-repository-v08)
+- Check that both GitHub environments restrict deployments to `main`. Keep write access to the repository and changes to the deployment and backup configuration with trusted owners. Review the environment, database role and domain checks after deployment. [Production runbook](deployment.md#production-implemented-in-the-repository-v08)
 
 ## Data export (Implemented, v0.8)
 

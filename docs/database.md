@@ -46,9 +46,9 @@ On each Compose startup, the migration service removes routine and sequence gran
 | Development (local and, from v0.0.7, deployed) | Neon branch `development`                      | `devws_dev`   |
 | Testing (local)                                | Neon branch `test`                             | `devws_test`  |
 | Testing (CI, from v0.0.7)                      | PostgreSQL service container, new for each run | `devws_test`  |
-| Production                                     | Separate Neon project (Planned, owner)         | `devws_prod`  |
+| Production                                     | Separate Neon project                          | `devws_prod`  |
 
-The production workflow and database role scripts are implemented in the repository. Creation of the production project and database remains an [owner action](deployment.md#1-create-the-production-database-and-roles-planned-owner).
+Production uses separate [database roles](deployment.md#1-create-the-production-database-and-roles-implemented-procedure) for migrations, the app and backups. The [v1.0.0 deployment](roadmap.md#v100-release-and-production-deployment-implemented) applied the Stripe billing and Herdr observation ID migrations.
 
 ### Test database guard
 

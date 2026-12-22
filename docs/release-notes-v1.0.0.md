@@ -1,6 +1,8 @@
 # Devaxis v1.0.0 release notes
 
-## Release scope (Implemented in the repository)
+The owner published [v1.0.0](https://github.com/AtanasRaev/developer-workspace/releases/tag/v1.0.0) on 2026-12-22. Production runs the tagged commit `91848d1`. See the [deployment record](roadmap.md#v100-release-and-production-deployment-implemented) for the backup, migrations and smoke test results.
+
+## Release scope (Implemented)
 
 Devaxis helps developers track projects, tasks, time and costs in Personal and Team workspaces. This release brings together the published beta releases and the subsequent development work. See the [changelog](../CHANGELOG.md) for the full list of changes.
 
@@ -27,27 +29,6 @@ The ESLint team ended support for ESLint 9 on 6 August 2026. ESLint 9 no longer 
 5. Users who signed in over HTTPS with the previous session cookie name must sign in again after the upgrade. HTTPS now uses a host-prefixed session cookie. See [session cookies](security.md#sessions-implemented-v003). The sign-in prompt is expected after this change and does not indicate a failed database migration.
 6. Update the CLI to the same release. The v1 REST API stays at `/api/v1`. Check health, readiness, sign-in and the features that you use. Keep billing disabled unless the owner approves the development test-mode setup.
 
-## Owner acceptance and activation (Planned, owner)
+## Open owner checks (Planned, owner)
 
-The owner accepted the v1.0 release scope. The following checks and activation steps remain open. See [Remaining v0.9 work and v1.0](roadmap.md#remaining-v09-work-and-v10-planned-owner) for the complete list.
-
-- Complete v0.1 daily-use acceptance, v0.6 development acceptance and the open v0.7 Herdr development checks. Record scheduled outbox delivery evidence and the remaining integration checks, including the v0.4 real-inbox email and Team invitation checks. Further hosted CLI access remains deferred.
-- If approved, configure and verify the Stripe test-mode development setup and protected webhook access. Production billing remains disabled. Stripe live mode requires separate approval.
-- Before public production use, complete the separate database and Vercel project setup, mail setup, first deployment and platform admin bootstrap. Verify the backup workflow and an isolated restore. Complete the production security checks and maintenance owner actions, including private vulnerability reporting. Decide when to enable public registration. Additional production integration registration requires separate approval.
-- Complete the pending development deployment checks. Dispatch two manual deployments in quick succession. Make sure that the second waits for the first and that both pass.
-
-## Release procedure (Planned, owner)
-
-Follow the [release procedure](maintenance.md#release-procedure-implemented-v10-preparation-slice-1) and the [review before merge procedure](deployment.md#review-before-merge-implemented-v007-procedure).
-
-1. Check that the v1.0.0 heading in `CHANGELOG.md` shows the tag date `2026-12-22`. Get an independent review of the release branch. Check that the CI **Verify** job passes for the reviewed commit. Check the OpenAPI and migration reports.
-2. Merge the reviewed release branch into `main` with `git merge --ff-only origin/release/v1.0.0`. Push `main`. Wait for **Verify** to pass for that exact commit on `main`. If the release date changes before merge, update the release branch and repeat the review and CI checks.
-3. On the verified `main` commit, make and push the annotated tag:
-
-   ```sh
-   git tag -a v1.0.0 -m "Release v1.0.0"
-   git push origin v1.0.0
-   ```
-
-4. Publish the GitHub release for `v1.0.0` with the dated v1.0.0 section of `CHANGELOG.md` as its release notes. The tag and the release are owner actions.
-5. If the owner approves deployment, use the [hosted deployment procedure](deployment.md) or the [self-hosting procedure](self-hosting.md). Check health, readiness and the changed features. Record the deployed version and commit. Follow the documented recovery procedure if a check fails.
+The [roadmap](roadmap.md#open-owner-checks-planned-owner) lists the remaining development acceptance checks, Stripe test Checkout, isolated restore test, production checks and maintenance actions. Production billing remains disabled. Stripe live mode requires separate approval. Further hosted CLI access remains deferred.

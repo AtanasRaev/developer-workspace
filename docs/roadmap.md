@@ -16,7 +16,7 @@ Goal: the architecture, the development environment, the tests and the deploymen
 | v0.0.6    | Unit, integration and E2E tests, fresh-migration test, security fixes                                    | Implemented                                                                                                                                                                 |
 | v0.0.7    | CI, manual deployment of the development environment with a deploy guard, migration check, documentation | Implemented. The development environment is active. The hosted trusted-proxy check passed for the deployment tested on 2026-12-02. See [docs/deployment.md](deployment.md). |
 
-Completion criterion: the application is deployed to a development environment, users can authenticate, migrations work, the automated tests run and workspaces are isolated. The definition of done has 12 items. Items 8 to 10 need the external setup. Items 8 to 10 require a green CI result on `main`, the review procedure, and a manual deployment behind Vercel Deployment Protection. Start two manual deploy runs in quick succession. Check that the second run waits for the first. Refer to [docs/deployment.md](deployment.md), "Definition of done, items 8 to 10".
+Completion criterion: the application is deployed to a development environment, users can authenticate, migrations work, the automated tests run and workspaces are isolated. The definition of done has 12 items. Items 8 and 9 require a green CI result on `main`, the review procedure, and a manual deployment behind Vercel Deployment Protection. On 2026-12-19, the second manual deployment waited for the first to finish. Both runs passed. See [item 10](deployment.md#item-10-implemented).
 
 ## v0.1 — Personal workspace (Implemented)
 
@@ -173,7 +173,7 @@ The Personal owner can review recent observed activity by agent type and linked 
 
 The local MCP process reads private monitoring data through the existing monitor. An opted-in connector accepts typed hints and confirms agent states through its inventory. [Local setup and planned live checks](v0.7-herdr.md#local-mcp-and-observation-hooks-implemented-locally-v07-slice-6)
 
-## v0.8 — Distribution and production hardening (Code complete, owner production setup pending)
+## v0.8 — Distribution and production hardening (Implemented)
 
 ### Self-hosting with Docker Compose (Implemented, v0.8 slice 1)
 
@@ -189,7 +189,7 @@ Compose supports a fixed trusted proxy path for authentication rate limits and s
 
 ### Hosted production setup (Implemented in the repository, v0.8 slice 4)
 
-The manual workflow checks CI for the tip of `main`, migrates the production database and deploys to a separate Vercel project. The app requires an email allowlist for registration. A separate workflow encrypts backups with age. The owner must create the free-tier resources, run the first deploy and verify a local restore. [Production setup and recovery](deployment.md#production-implemented-in-the-repository-v08)
+The manual workflow checks CI for the tip of `main`, migrates the production database and deploys to a separate Vercel project. The app requires an email allowlist for registration. A separate workflow encrypts backups with age. [Production setup and recovery](deployment.md#production-implemented-in-the-repository-v08)
 
 ### Registration email verification and password recovery (Implemented in the repository, v0.8 slice 5)
 
@@ -211,9 +211,11 @@ CI scans the primary pages with axe and checks the production-build JavaScript b
 
 The web app enforces a nonce CSP on pages and a restrictive CSP on other responses. HTTPS sessions use host-prefixed cookies. The API checks write origins and limits request bodies. CI checks the route inventory, dependency advisories and changed lines for secrets. See [Security](security.md), the [threat model](threat-model.md) and the [private reporting procedure](../SECURITY.md).
 
-### Owner production setup (Planned, owner)
+<a name="owner-production-setup-planned-owner"></a>
 
-Follow the [production setup procedure](deployment.md#production-implemented-in-the-repository-v08). Check private vulnerability reporting. Decide when to enable public registration.
+### Owner production setup (Implemented)
+
+Production is active on a separate Vercel project and Neon database. Registration still requires an email address on the allowlist. See the [v1.0.0 deployment record](#v100-release-and-production-deployment-implemented) and [open owner checks](#open-owner-checks-planned-owner).
 
 Completion criterion: a developer who does not know the project can install or register, connect a project and start work without help.
 
@@ -247,31 +249,48 @@ The session tests execute 1,010 authorization cases. They cover all 101 publishe
 
 ## v1.0 preparation slice 4 (Implemented)
 
-The status labels reflect the code, tests, workflows, and recorded development results. The [deployment options](deployment.md#deployment-options-implemented) compare hosted Vercel and Neon, Docker Compose, and local development. Owner-only activation and acceptance remain open.
+The [deployment options](deployment.md#deployment-options-implemented) compare hosted Vercel and Neon, Docker Compose, and local development.
 
-## Remaining v0.9 work and v1.0 (Planned, owner)
+## v1.0.0 release and production deployment (Implemented)
 
-Stripe test-mode billing is implemented in the repository (PRs #63 and #64). It uses Stripe Checkout, the customer portal, and verified webhook events as a grant source. Production billing is not enabled. See [Stripe test-mode billing](security.md#stripe-test-mode-billing-implemented-in-the-repository-v10).
+The owner published the [GitHub release](https://github.com/AtanasRaev/developer-workspace/releases/tag/v1.0.0) on 2026-12-22 (UTC+02:00). The tag `v1.0.0` points to commit `91848d1`.
 
-The repository contains the v1.0 API stability checks, authorization matrix, session-principal tests, Stripe test-mode billing and deployment documentation. Production activation remains pending. The owner has the following actions.
+On 2026-12-22, `backup-production.yml` completed successfully (run `50920794602`). Then `deploy-production.yml` deployed `91848d1` to production (run `50921071119`). The deployment applied the pending migrations for Stripe test billing tables (#63) and Herdr observation ID deduplication (#69).
 
-- Complete [daily-use acceptance for v0.1](#v01--personal-workspace-implemented), [v0.6 development acceptance](v0.6-closeout.md#development-owner-acceptance-planned-owner), and the open [v0.7 development checks](v0.7-closeout.md#development-owner-acceptance-planned-owner). Record the remaining integration evidence, including a [scheduled outbox delivery](v0.5-outbox.md#scheduled-delivery-evidence-planned-owner). The [non-blocking Herdr follow-ups](v0.7-closeout.md#non-blocking-follow-ups-resolved) are resolved. Further hosted CLI access remains deferred.
-- If the owner approves Stripe activation for development, configure and verify the [Stripe test-mode setup](deployment.md#stripe-test-mode-setup-planned-owner) and [protected webhook access](deployment.md#vercel-deployment-protection-for-stripe-webhooks-planned-owner). Production billing remains disabled.
-- Before public production use, complete the [owner production setup](#owner-production-setup-planned-owner), including the separate database and Vercel project, mail, first deployment and platform admin bootstrap. Enable and verify the backup workflow and isolated restore. Complete the [owner production checks](threat-model.md#owner-production-checks-planned-owner) and [maintenance owner actions](maintenance.md#owner-actions-planned-owner). Any additional production integration registration needs separate approval.
-- Before release acceptance, complete the pending owner [development deployment checks](deployment.md#definition-of-done-items-8-to-10-planned-owner), including two consecutive manual deployments. Dispatch the two runs in quick succession. Confirm that the second run waits for the first to complete and that both deployments pass.
-- Accept the v1.0 release scope, check `Verify` for the reviewed commit and follow the [release procedure](maintenance.md#release-procedure-implemented-v10-preparation-slice-1) for the release notes, package versions, tag and approved deployment.
+After promotion, `/api/v1/ready`, `/api/v1/health` and `/sign-in` each returned HTTP 200. An unauthenticated request to `/admin` returned HTTP 404.
 
-The listed future Herdr features, finance features and preview deployment policy remain planned beyond the implemented scope.
+[Stripe test-mode billing](security.md#stripe-test-mode-billing-implemented-in-the-repository-v10) includes Checkout, the customer portal and subscription grants from verified webhook events (#63 and #64). Production billing remains disabled. Production has no Stripe secrets.
+
+<a name="remaining-v09-work-and-v10-planned-owner"></a>
+
+### Open owner checks (Planned, owner)
+
+- After the v1.0.0 deployment, sign in to production as the owner. Confirm access to the **Personal** workspace and `/admin`. See [step 4 of the production deployment procedure](deployment.md#4-deploy-and-invite-the-first-user-implemented-procedure).
+- On development, complete [Stripe Checkout](deployment.md#stripe-checkout-verification-planned-owner) with the 4242 test card. Verify webhook delivery and the saved plan.
+- Verify a scheduled production backup. [Restore a production backup in an isolated database](deployment.md#5-check-the-encrypted-backup-and-restore-implemented-in-the-repository-v08). Check the table counts and migration checksums.
+- Complete the [owner production checks](threat-model.md#owner-production-checks-planned-owner) and [maintenance owner actions](maintenance.md#owner-actions-planned-owner). Decide when to enable public registration. Additional production integrations require separate approval.
+- Complete [v0.1 daily-use acceptance](#v01--personal-workspace-implemented), [v0.6 development acceptance](v0.6-closeout.md#development-owner-acceptance-planned-owner) and the open [v0.7 Herdr checks](v0.7-closeout.md#development-owner-acceptance-planned-owner). Verify v0.4 email delivery to a real inbox. Complete a Team invitation. Record evidence of [scheduled outbox delivery](v0.5-outbox.md#scheduled-delivery-evidence-planned-owner).
+- Check the records for [items 8 and 9](deployment.md#items-8-and-9-planned-owner) of the v0.0.7 definition of done.
+
+## Post v1.0 (Planned)
+
+These candidates have no assigned release version.
+
+- Herdr model statistics, token usage, completion and failure signals, automatic links and [remote development](v0.7-herdr.md#remote-development-planned).
+- [Further finance features](#remaining-work-planned), including voiding finalized invoices, tax calculation and currency conversion.
+- A [preview deployment policy](deployment.md#preview-database-policy-planned).
+- [Task attachments for issues, branches and commits](#repository-synchronization-and-additional-links-planned-part).
+- Further hosted CLI access remains deferred.
 
 ## Not built in v0.0
 
-| Feature                                                        | Version |
-| -------------------------------------------------------------- | ------- |
-| Projects, tasks, time tracking, earnings dashboard             | v0.1    |
-| CLI, API tokens, agent skills                                  | v0.2    |
-| GitHub integration                                             | v0.3    |
-| Team invitations, live presence                                | v0.4    |
-| Event system, external reports, webhooks                       | v0.5    |
-| Advanced billing                                               | v0.6    |
-| MCP, agent monitoring                                          | v0.7    |
-| Docker self-hosting, public registration, production hardening | v0.8    |
+| Feature                                                       | Version |
+| ------------------------------------------------------------- | ------- |
+| Projects, tasks, time tracking, earnings dashboard            | v0.1    |
+| CLI, API tokens, agent skills                                 | v0.2    |
+| GitHub integration                                            | v0.3    |
+| Team invitations, live presence                               | v0.4    |
+| Event system, external reports, webhooks                      | v0.5    |
+| Advanced billing                                              | v0.6    |
+| MCP, agent monitoring                                         | v0.7    |
+| Docker self-hosting, email verification, production hardening | v0.8    |
