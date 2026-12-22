@@ -13,6 +13,7 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Changed
 
+- CI can pull the same pinned PostgreSQL and Node.js images from a second registry if the first pull fails.
 - CI runs four integration jobs, E2E, Compose and fast checks in parallel. Documentation-only pull requests run fast checks and keep the final `Verify` result.
 
 ### Documentation

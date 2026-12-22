@@ -43,7 +43,7 @@ The app has three supported deployment options. Hosted development and productio
 | ---------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
 | Local development      | `pnpm dev` on your computer                                          | Neon branch `development`, database `devws_dev`                    | Your computer                                                                  |
 | Local tests            | Vitest, Playwright (`next start` on port 3100)                       | Neon branch `test`, database `devws_test`                          | Your computer                                                                  |
-| CI                     | Integration and E2E jobs                                             | Separate PostgreSQL service with `devws_test` for each job         | The runner only                                                                |
+| CI                     | Integration and E2E jobs                                             | Separate PostgreSQL container with `devws_test` for each job       | The runner only                                                                |
 | Development (deployed) | Vercel project `devws-development`, production target, stable domain | Neon branch `development`, database `devws_dev`                    | Standard Protection on generated URLs; app authentication on the stable origin |
 | Preview                | None (Planned)                                                       | Refer to "Preview database policy"                                 | —                                                                              |
 | Production             | Separate Vercel Hobby project                                        | `devws_prod` on the default branch of a separate Neon Free project | Public origin with app authentication and invite-only registration             |
@@ -68,7 +68,7 @@ CI does not test the PR head combined with later changes to `main`. A PR that is
 
 Only a PR with a nonempty diff can use the shorter run. Each change must affect only regular files in `docs/` or root files that end in `.md`. The app serves `docs/getting-started.md`, so this file always requires the full run. The classifier reads NUL-separated Git records. It checks both file modes and both paths of a rename. A symbolic link, a submodule, any other path or a diff error requires the full run.
 
-`Fast checks` runs in parallel with classification. The integration jobs, E2E and Compose start together after classification unless the classifier selects the shorter run. Each database job has its own runner and PostgreSQL service. See [Tests in CI](testing.md#tests-in-ci-implemented-v007).
+`Fast checks` runs in parallel with classification. The integration jobs, E2E and Compose start together after classification unless the classifier selects the shorter run. Each integration job and E2E run `.github/scripts/ci-images.sh postgres` on separate runners. The script starts a fresh PostgreSQL container on loopback port 5432. It waits up to 120 seconds for the health check before migrations can start. See [Tests in CI](testing.md#tests-in-ci-implemented-v007).
 
 `Verify` runs with `always()`. Classification and fast checks must succeed. For the shorter run, integration, E2E and Compose must have the result `skipped`. All four shard outputs must be empty. For the full run, the integration matrix, E2E and Compose must succeed. Each shard sets its own output to `success` after its tests pass. A missing output fails `Verify` even if the matrix reports success.
 
@@ -79,8 +79,14 @@ When you [re-run failed jobs](https://docs.github.com/en/actions/how-tos/manage-
 - The scan, migration check and [OpenAPI check](api.md#v1-stability-and-deprecation-policy-implemented) use the same base. For a PR, use the merge base of the event base and head commits. For a push, use the previous tip of `main` (`github.event.before`). On the first push, scan the full tree. There is no previous migration or API contract to check. A missing commit in any other run fails the check.
 - Classification and fast checks use full history for PRs. Fast checks also use full history on `main`. Keep the literal `fetch-depth: 0` for these checkouts.
 - Each PR has its own concurrency group. A new run can cancel an older run for that PR. Each push to `main` has a separate group with the commit SHA and run ID. CI never cancels a previous push to `main`.
-- CI uses only `contents: read` and synthetic test values. It uses no repository secrets. Each action has a full commit SHA and a version comment. The PostgreSQL image has an exact tag and digest.
+- CI uses only `contents: read` and synthetic test values. It uses no repository secrets. Each action has a full commit SHA and a version comment. The PostgreSQL and Node.js images have exact tags and digests.
 - The Node.js jobs use `.nvmrc` and check the pnpm version against `packageManager`. CI does not share a dependency or browser cache between runs.
+
+### CI image pulls (Implemented)
+
+CI reads the image pins from `compose.yaml` and `apps/web/Dockerfile`. It tries Docker Hub first. [GitHub-hosted runners can pull public images without the Docker Hub pull rate limit](https://docs.github.com/en/actions/reference/limits#docker-hubs-rate-limit-for-github-actions). If a pull fails, CI tries ECR Public with the same tag and digest. Each registry gets one attempt per image, with a limit of 180 seconds. A digest mismatch or two failed pulls stop the job.
+
+`Compose smoke` runs `.github/scripts/ci-images.sh compose`. The script selects a registry for each image. A temporary Dockerfile uses the selected Node.js images. A temporary Compose file selects that Dockerfile for both builds and uses the local PostgreSQL image. The self-hosting files still use ECR Public.
 
 ### Dependency and secret checks (Implemented, v0.8)
 

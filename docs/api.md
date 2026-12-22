@@ -212,11 +212,11 @@ Use `PATCH /api/v1/workspaces/{id}/projects/{projectId}/tasks/{taskId}/assignee`
 - A Member can send their own user ID to claim an unassigned task. If another user holds it, the server returns `409 CONFLICT`. Only one of two concurrent claims by different Members can succeed.
 - A Member can send `{"userId":null}` to release their task. If another user holds it, the server returns `403 FORBIDDEN`.
 - A repeated claim by the current assignee or a release of an unassigned task returns `200` without a change.
-- A Member who sends another user ID gets `403 FORBIDDEN`, regardless of that user's membership. Only the Owner can list assignable members.
+- If a Member sends another user ID, the server returns `403 FORBIDDEN` before it checks the project or task. The other user's membership does not affect this result. Only the Owner can list assignable members.
 
 An archived task or project gives `409 CONFLICT`. A task outside the project gives `404 NOT_FOUND`. Only the Owner and Members with the `MEMBER` role can change assignments. Terminal tokens and Herdr credentials cannot create or assign tasks.
 
-When a Member leaves or the Owner removes them, the database clears their active assignments. If the Member had an assignment on a Done task, the task keeps the user ID and name in `completedAssignees`. The list keeps one record for each former assignee. A record gives no task permission. If the Member joins again, the app does not restore the assignments.
+When a Member leaves or the Owner removes them, the database clears their active assignments. For a Done task, `completedAssignees` records the Member's user ID and name only if they are the assignee at departure. If they release the task before departure, the server adds no entry. The list keeps one record for each former assignee. A record gives no task permission. If the Member joins again, the app does not restore the assignments.
 
 ### Team task status (Implemented, v0.4)
 

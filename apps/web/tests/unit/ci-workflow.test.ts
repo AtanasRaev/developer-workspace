@@ -456,7 +456,7 @@ describe("ci.yml", () => {
     expect(check({ ...docs, E2E: "failure" })).toBe(1);
   });
 
-  it("uses four integration shards and separate guarded services for integration and E2E", () => {
+  it("starts a guarded database before migrations in all four shards and E2E", () => {
     expect(workflow.toJS().jobs.integration.strategy).toEqual({
       "fail-fast": false,
       matrix: { shard: [1, 2, 3, 4] },
@@ -464,17 +464,27 @@ describe("ci.yml", () => {
     for (const name of ["integration", "e2e"]) {
       const suite = job(name);
       if (!isMap(suite)) throw new Error("Expected a test job");
-      expect(suite.getIn(["services", "postgres", "image"])).toMatch(
-        /postgres:17\.11-alpine@sha256:[0-9a-f]{64}$/,
-      );
+      expect(suite.has("services")).toBe(false);
       expect(suite.getIn(["env", "TEST_DATABASE_URL"])).toMatch(/_test$/);
       expect(suite.get("timeout-minutes")).toBe(45);
       const steps = suite.get("steps", true);
       if (!isSeq(steps)) throw new Error("Expected test steps");
-      expect(steps.items.filter(isMap).map((step) => step.get("run"))).toContain(
-        "pnpm --filter @devws/web db:test:deploy",
+      const commands = steps.items.filter(isMap).map((step) => step.get("run"));
+      const start = commands.indexOf(".github/scripts/ci-images.sh postgres");
+      expect(start).toBeGreaterThan(0);
+      expect(steps.getIn([start, "env", "POSTGRES_PASSWORD"])).toBe(
+        new URL(String(suite.getIn(["env", "TEST_DATABASE_URL"]))).password,
       );
+      expect(commands[start + 1]).toBe("pnpm --filter @devws/web db:test:deploy");
     }
+  });
+
+  it("selects the Compose images before the first build", () => {
+    const steps = workflow.getIn(["jobs", "compose-smoke", "steps"], true);
+    if (!isSeq(steps)) throw new Error("Expected Compose steps");
+    const commands = steps.items.filter(isMap).map((step) => step.get("run"));
+    expect(commands[1]).toBe(".github/scripts/ci-images.sh compose");
+    expect(commands[2]).toMatch(/^docker compose build /);
   });
 
   it("runs the enabled billing browser test after the default E2E suite", () => {
