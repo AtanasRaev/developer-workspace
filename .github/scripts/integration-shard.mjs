@@ -2,30 +2,33 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { basename } from "node:path";
 
-// Rounded seconds for files that took at least 15 s in main run 50949877304.
+// Mean file times of at least 12 s in main run 50949877304 and PR run 51165257748.
 // These weights affect scheduling only. Vitest discovers all files, including new ones.
 const seconds = {
-  "authorization-matrix-controls.test.ts": 103,
-  "fresh-migration.test.ts": 94,
-  "invoices.test.ts": 74,
-  "herdr-activity.test.ts": 63,
+  "authorization-matrix-controls.test.ts": 89,
+  "fresh-migration.test.ts": 81,
+  "invoices.test.ts": 75,
+  "herdr-activity.test.ts": 68,
   "auth-email.test.ts": 50,
-  "authorization-matrix-sessions.test.ts": 50,
-  "api-v1.test.ts": 41,
-  "github-repository.test.ts": 37,
+  "authorization-matrix-sessions.test.ts": 45,
+  "api-v1.test.ts": 39,
+  "github-repository.test.ts": 35,
   "tasks.test.ts": 33,
   "authorization-matrix.test.ts": 31,
-  "herdr-monitoring.test.ts": 31,
-  "auth-client-ip.test.ts": 25,
-  "herdr-intake.test.ts": 25,
+  "herdr-monitoring.test.ts": 29,
+  "herdr-intake.test.ts": 24,
   "billing-sessions.test.ts": 24,
-  "projects.test.ts": 20,
-  "authorization.test.ts": 18,
-  "feedback.test.ts": 18,
+  "auth-client-ip.test.ts": 24,
+  "projects.test.ts": 19,
   "platform-plans.test.ts": 18,
+  "feedback.test.ts": 18,
+  "authorization.test.ts": 17,
   "team-project-timers.test.ts": 16,
-  "team-invitations.test.ts": 15,
+  "team-invitations.test.ts": 16,
   "manual-links.test.ts": 15,
+  "time-entries.test.ts": 13,
+  "data-export.test.ts": 13,
+  "completed-timer-sessions.test.ts": 12,
 };
 const weight = (file) => seconds[basename(file)] ?? 5;
 
