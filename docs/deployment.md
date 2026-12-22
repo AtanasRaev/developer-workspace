@@ -55,6 +55,8 @@ The deployed development environment and local development use the same database
 
 The workflow in `.github/workflows/ci.yml` runs for pull requests (PRs) and pushes to `main`. A push to a PR branch starts only the PR check. The test jobs and the build use the exact PR head commit. On `main`, they use the push commit.
 
+CI does not test the PR head combined with later changes to `main`. A PR that is behind `main` can pass even if the combined code fails. Update the branch before the merge. Wait for CI and get a new review. After the merge, the full run on `main` tests the combined code. The deploy guard blocks deployment if the run or `Verify` fails.
+
 | Job                                    | Checks                                                                                                                                                                                                                                                                                       |
 | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `Classify changes`                     | Read the full PR diff from the merge base to the head. Select the full run for every push to `main`.                                                                                                                                                                                         |
@@ -66,9 +68,13 @@ The workflow in `.github/workflows/ci.yml` runs for pull requests (PRs) and push
 
 Only a PR with a nonempty diff can use the shorter run. Each change must affect only regular files in `docs/` or root files that end in `.md`. The app serves `docs/getting-started.md`, so this file always requires the full run. The classifier reads NUL-separated Git records. It checks both file modes and both paths of a rename. A symbolic link, a submodule, any other path or a diff error requires the full run.
 
-`Fast checks` runs in parallel with classification. The integration jobs, E2E and Compose start together after classification unless the PR changes only documentation. Each database job has its own runner and PostgreSQL service. See [Tests in CI](testing.md#tests-in-ci-implemented-v007).
+`Fast checks` runs in parallel with classification. The integration jobs, E2E and Compose start together after classification unless the classifier selects the shorter run. Each database job has its own runner and PostgreSQL service. See [Tests in CI](testing.md#tests-in-ci-implemented-v007).
 
-`Verify` runs with `always()`. Classification and fast checks must succeed. For a documentation-only PR, integration, E2E and Compose must have the result `skipped`. In all other runs they must succeed. A failure, cancellation or unexpected skip fails `Verify`. Keep the name `Verify` for the deploy guard and the review procedure.
+`Verify` runs with `always()`. Classification and fast checks must succeed. For the shorter run, integration, E2E and Compose must have the result `skipped`. All four shard outputs must be empty. For the full run, the integration matrix, E2E and Compose must succeed. Each shard sets its own output to `success` after its tests pass. A missing output fails `Verify` even if the matrix reports success.
+
+`Verify` checks only the results and outputs that GitHub sends to it. A late cancellation can leave a successful `Verify` on a cancelled run. Check both the run and the job before the merge. Keep the name `Verify` for the deploy guard and the review procedure.
+
+When you [re-run failed jobs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs), GitHub also runs their dependent jobs, including `Verify`. Shards that GitHub does not run again keep their previous outputs.
 
 - The scan, migration check and [OpenAPI check](api.md#v1-stability-and-deprecation-policy-implemented) use the same base. For a PR, use the merge base of the event base and head commits. For a push, use the previous tip of `main` (`github.event.before`). On the first push, scan the full tree. There is no previous migration or API contract to check. A missing commit in any other run fails the check.
 - Classification and fast checks use full history for PRs. Fast checks also use full history on `main`. Keep the literal `fetch-depth: 0` for these checkouts.

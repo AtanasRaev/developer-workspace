@@ -150,6 +150,12 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4]
+    # GitHub combines the nonempty outputs from all matrix jobs.
+    outputs:
+      shard_1: ${{ steps.tests.outputs.shard_1 }}
+      shard_2: ${{ steps.tests.outputs.shard_2 }}
+      shard_3: ${{ steps.tests.outputs.shard_3 }}
+      shard_4: ${{ steps.tests.outputs.shard_4 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
 
@@ -206,9 +212,13 @@ jobs:
         run: pnpm --filter @devws/web db:test:deploy
 
       - name: Run the integration shard
+        id: tests
         env:
           SHARD: ${{ matrix.shard }}
-        run: pnpm --filter @devws/web exec node ../../.github/scripts/integration-shard.mjs "$SHARD"
+        run: |
+          set -euo pipefail
+          pnpm --filter @devws/web exec node ../../.github/scripts/integration-shard.mjs "$SHARD"
+          echo "shard_${SHARD}=success" >> "$GITHUB_OUTPUT"
 
   e2e:
     name: E2E
@@ -456,6 +466,10 @@ jobs:
           DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
           FAST: ${{ needs.fast.result }}
           INTEGRATION: ${{ needs.integration.result }}
+          SHARD_1: ${{ needs.integration.outputs.shard_1 }}
+          SHARD_2: ${{ needs.integration.outputs.shard_2 }}
+          SHARD_3: ${{ needs.integration.outputs.shard_3 }}
+          SHARD_4: ${{ needs.integration.outputs.shard_4 }}
           E2E: ${{ needs.e2e.result }}
           COMPOSE: ${{ needs.compose-smoke.result }}
         run: |
@@ -463,9 +477,14 @@ jobs:
           test "$CHANGES" = success
           test "$FAST" = success
           expected=success
+          shard_output=success
           if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$DOCS_ONLY" = true ]; then
             expected=skipped
+            shard_output=""
           fi
           test "$INTEGRATION" = "$expected"
+          for output in "$SHARD_1" "$SHARD_2" "$SHARD_3" "$SHARD_4"; do
+            test "$output" = "$shard_output"
+          done
           test "$E2E" = "$expected"
           test "$COMPOSE" = "$expected"

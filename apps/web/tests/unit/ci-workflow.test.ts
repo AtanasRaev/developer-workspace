@@ -342,7 +342,67 @@ describe("ci.yml", () => {
     },
   );
 
-  it("rejects unsuccessful jobs and accepts skips only for the three docs-only PR jobs", () => {
+  it("reports docs_only=false for a push", { timeout: 30_000 }, () => {
+    const changes = workflow.toJS().jobs.changes;
+    expect(changes.outputs).toEqual({ docs_only: "${{ steps.diff.outputs.docs_only }}" });
+    const step = changes.steps[1];
+    expect(step.id).toBe("diff");
+    const dir = mkdtempSync(join(tmpdir(), "devws-ci-push-"));
+    try {
+      const output = join(dir, "output");
+      execFileSync("bash", ["-ec", step.run], {
+        cwd: dir,
+        env: { NODE_ENV: "test", GITHUB_EVENT_NAME: "push", GITHUB_OUTPUT: output },
+      });
+      expect(readFileSync(output, "utf8")).toBe("docs_only=false\n");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("reports only the current shard after its tests pass", { timeout: 30_000 }, () => {
+    const integration = workflow.toJS().jobs.integration;
+    const step = integration.steps.at(-1);
+    expect(step.id).toBe("tests");
+    expect(step.env.SHARD).toBe("${{ matrix.shard }}");
+    const dir = mkdtempSync(join(tmpdir(), "devws-ci-shard-"));
+    try {
+      const output = join(dir, "output");
+      for (const shard of [1, 2, 3, 4]) {
+        expect(integration.outputs[`shard_${shard}`]).toBe(
+          `\${{ steps.tests.outputs.shard_${shard} }}`,
+        );
+        for (const status of [0, 1]) {
+          writeFileSync(output, "");
+          const result = spawnSync("bash", ["-ec", `pnpm() { return ${status}; }\n${step.run}`], {
+            cwd: dir,
+            env: { NODE_ENV: "test", SHARD: String(shard), GITHUB_OUTPUT: output },
+          });
+          expect(result.status).toBe(status);
+          expect(readFileSync(output, "utf8")).toBe(status === 0 ? `shard_${shard}=success\n` : "");
+        }
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("reads each Verify input from its own dependency", () => {
+    expect(workflow.toJS().jobs.verify.steps[0].env).toEqual({
+      CHANGES: "${{ needs.changes.result }}",
+      DOCS_ONLY: "${{ needs.changes.outputs.docs_only }}",
+      FAST: "${{ needs.fast.result }}",
+      INTEGRATION: "${{ needs.integration.result }}",
+      SHARD_1: "${{ needs.integration.outputs.shard_1 }}",
+      SHARD_2: "${{ needs.integration.outputs.shard_2 }}",
+      SHARD_3: "${{ needs.integration.outputs.shard_3 }}",
+      SHARD_4: "${{ needs.integration.outputs.shard_4 }}",
+      E2E: "${{ needs.e2e.result }}",
+      COMPOSE: "${{ needs.compose-smoke.result }}",
+    });
+  });
+
+  it("requires the matrix result and every expected shard output", { timeout: 30_000 }, () => {
     const script = workflow.getIn(["jobs", "verify", "steps", 0, "run"]);
     if (typeof script !== "string") throw new Error("Missing Verify script");
     const results = {
@@ -352,6 +412,12 @@ describe("ci.yml", () => {
       E2E: "success",
       COMPOSE: "success",
     };
+    const shards = {
+      SHARD_1: "success",
+      SHARD_2: "success",
+      SHARD_3: "success",
+      SHARD_4: "success",
+    };
     const check = (env: Record<string, string>) =>
       spawnSync("bash", ["-c", script], {
         env: {
@@ -359,6 +425,7 @@ describe("ci.yml", () => {
           GITHUB_EVENT_NAME: "pull_request",
           DOCS_ONLY: "false",
           ...results,
+          ...shards,
           ...env,
         },
       }).status;
@@ -368,7 +435,21 @@ describe("ci.yml", () => {
         expect(check({ [key]: result })).toBe(1);
       }
     }
-    const docs = { DOCS_ONLY: "true", INTEGRATION: "skipped", E2E: "skipped", COMPOSE: "skipped" };
+    const docs = {
+      DOCS_ONLY: "true",
+      INTEGRATION: "skipped",
+      E2E: "skipped",
+      COMPOSE: "skipped",
+      SHARD_1: "",
+      SHARD_2: "",
+      SHARD_3: "",
+      SHARD_4: "",
+    };
+    for (const key of Object.keys(shards)) {
+      expect(check({ [key]: "" })).toBe(1);
+      expect(check({ [key]: "failure" })).toBe(1);
+      expect(check({ ...docs, [key]: "success" })).toBe(1);
+    }
     expect(check(docs)).toBe(0);
     expect(check({ ...docs, GITHUB_EVENT_NAME: "push" })).toBe(1);
     expect(check({ ...docs, FAST: "skipped" })).toBe(1);
