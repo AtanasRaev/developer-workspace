@@ -94,6 +94,31 @@ export async function writePersonalRows(
     `,
     ),
   );
+  // Keep the existing archive unchanged for accounts without saved connections.
+  const connections = { connectedBy: userId };
+  if (
+    await db.projectGitHubRepository.findFirst({ where: connections, select: { projectId: true } })
+  ) {
+    await rows.json("githubConnections", (page) =>
+      db.projectGitHubRepository.findMany({
+        ...page,
+        where: connections,
+        orderBy: [{ workspaceId: "asc" }, { projectId: "asc" }],
+        select: {
+          workspaceId: true,
+          projectId: true,
+          connectedBy: true,
+          githubUserId: true,
+          githubLogin: true,
+          repositoryRole: true,
+          verifiedAt: true,
+          sharingConfirmedBy: true,
+          sharingConfirmedAt: true,
+          sharingTextVersion: true,
+        },
+      }),
+    );
+  }
   await rows.json("timeEntries", (page) =>
     db.timeEntry.findMany({
       ...page,

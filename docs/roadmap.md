@@ -47,6 +47,14 @@ The owner approved [hosted CLI access](terminal-start-slice.md#hosted-developmen
 
 Completion criterion: a developer can manage a complete work session without the web dashboard.
 
+## GitHub project connections (Implemented in the repository, G1)
+
+The [project slot](database.md#github-project-connections-implemented-g1) can store a GitHub App connection. The server resolver permits only the existing Personal workspace pilot. The production check blocks GitHub configuration.
+
+### Next phases (Planned)
+
+G2 adds Personal connection and access checks. G3 uses saved connections for lists, links and attachments. G4 adds webhook handling for multiple repositories. G5 adds Team authorization and confirmation. G6 expands repository details and CI status. The pilot remains until the owner moves the existing project.
+
 ## v0.3 — GitHub integration (Implemented and owner-accepted)
 
 ### Implemented

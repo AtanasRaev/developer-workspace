@@ -354,6 +354,16 @@ Do not set `DIRECT_URL`, `TEST_DATABASE_URL`, `BETTER_AUTH_TRUSTED_ORIGINS`, `BE
 
 `vercel pull` writes the Production variables to `.vercel/.env.production.local` on the runner (https://vercel.com/docs/cli/pull). The file contains the Config values. It can also contain an entry for each Secret variable with a placeholder value, not the real value: Vercel does not give the value of a Secret variable to the CLI, and for `vercel env pull` the documentation says "the CLI writes a placeholder" (https://vercel.com/docs/cli/env). The `vercel pull` page does not describe this case, so the file is not "Config values only". The build does not use these values: the app reads `DATABASE_URL` and the authentication variables only at runtime, and Vercel gives the real values to the deployment at runtime. The workflow deletes the directory at the end.
 
+### GitHub connections in production (Implemented, G1)
+
+Production GitHub connections stay off. Keep the development App, database and settings separate. Do not copy development credentials to production. The production check stops the release before migration if it finds any of these names in the workflow environment, pulled production settings or production variable metadata. Empty values and hidden Secrets also stop the release.
+
+- `GITHUB_PILOT_BINDING`, `GITHUB_PILOT_PRIVATE_KEY`
+- `GITHUB_APP_ID`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_APP_WEBHOOK_SECRET`
+- `GITHUB_WEBHOOK_SECRET`
+
+A production App requires separate approval and a change to this check. See the [server settings](github-repository-pilot.md#server-configuration-for-saved-connections-implemented-g1) and [database rollback procedure](database.md#github-project-connections-implemented-g1).
+
 ### Stripe billing configuration (Implemented in the repository, v1.0)
 
 The billing configuration is optional. Set all three variables to enable test-mode billing. Keep the actual values outside Git.

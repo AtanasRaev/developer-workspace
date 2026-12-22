@@ -134,7 +134,7 @@ export async function populateExport(db: PrismaClient, userId: string) {
     data: {
       ...scope,
       revision: 1,
-      binding: "synthetic-binding",
+      binding: "a".repeat(64),
       repositoryId: "123",
       name: "sample/project",
       verifiedAt: startsAt,

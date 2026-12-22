@@ -33,3 +33,9 @@ The file excludes removed records, receipts, actor IDs, GitHub account and node 
 Open `manifest.json` for the file format version, export time in UTC, app version, and record counts. Each entity has its own JSON file. The archive can contain private information. Keep the file in a location that you trust.
 
 Each ZIP file has a limit of 4 MB and 20,000 records. The app also limits the size of large fields in each record. If the export exceeds a limit, the app returns an error. For saved time entries, Owners can use the separate timesheet CSV download and choose a date range. If you reach the request limit, try again in the next minute.
+
+## GitHub connection identity (Implemented, G1)
+
+The personal ZIP includes `githubConnections.json` only if you have saved App connections. Each record contains the workspace and project IDs, your DevAxis ID, GitHub user ID and login, repository role and last successful check time. For a Team, the record also contains the ID of the person who confirmed sharing, the confirmation time and the text version. Only the connector can confirm sharing.
+
+Workspace exports exclude these identity and confirmation fields. Pilot connections add no personal file. A disconnect or membership deletion clears the saved identity and confirmation. Workspace deletion removes the records. These changes do not affect earlier downloads.

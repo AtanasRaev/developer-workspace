@@ -120,3 +120,11 @@ The signed-in relay ran the checklist in the development app on behalf of the ow
 ## Attachment verification (Implemented in the repository)
 
 The [attachment API](github-attachments.md) uses the current installation and one selected repository. Branch and commit checks require Metadata, Pull requests and Contents read on the installation. Issue checks also require Issues read. The token for each lookup requests Metadata read and only the applicable Contents or Issues read permission. Attachment lookups do not change the connection. The web controls remain planned.
+
+## Server configuration for saved connections (Implemented, G1)
+
+`GITHUB_APP_ID` is optional. Use a positive decimal integer without leading zeros, at most `9007199254740991`. The server compares this ID with the App ID in the project slot. An unset, empty or invalid value disables saved connections. G1 always refuses provider access for a saved connection. The pilot still uses only `GITHUB_PILOT_BINDING` and `GITHUB_PILOT_PRIVATE_KEY`. Keep all three variables out of production.
+
+## Additional server settings (Planned)
+
+Later phases need `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY` and `GITHUB_APP_WEBHOOK_SECRET`. The web app does not read them in G1. Keep each environment's App and secrets separate. The existing receiver uses its own `GITHUB_WEBHOOK_SECRET`.

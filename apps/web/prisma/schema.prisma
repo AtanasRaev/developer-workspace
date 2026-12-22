@@ -419,10 +419,28 @@ model ProjectGitHubRepository {
   verifiedAt   DateTime? @db.Timestamptz(3)
   accessLost   Boolean   @default(false)
 
-  project Project @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade, map: "ProjectGitHubRepository_project_fkey")
+  // Saved App connections use verifiedAt for the last successful access check.
+  appId              String?   @db.VarChar(16)
+  installationId     String?   @db.VarChar(16)
+  accountId          String?   @db.VarChar(16)
+  accountType        String?   @db.VarChar(12)
+  visibility         String?   @db.VarChar(8)
+  connectedBy        String?   @db.Uuid
+  githubUserId       String?   @db.VarChar(16)
+  githubLogin        String?   @db.VarChar(39)
+  repositoryRole     String?   @db.VarChar(8)
+  lossReason         String?   @db.VarChar(32)
+  sharingConfirmedBy String?   @db.Uuid
+  sharingConfirmedAt DateTime? @db.Timestamptz(3)
+  sharingTextVersion Int?
+
+  // PostgreSQL clears only connectedBy. The trigger disconnects the slot.
+  connector WorkspaceMember? @relation(fields: [workspaceId, connectedBy], references: [workspaceId, userId], onDelete: SetNull, onUpdate: Restrict, map: "ProjectGitHubRepository_connector_fkey")
+  project   Project          @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade, map: "ProjectGitHubRepository_project_fkey")
 
   @@id([workspaceId, projectId])
   @@unique([workspaceId, repositoryId], map: "ProjectGitHubRepository_workspace_repository_key")
+  @@index([connectedBy, workspaceId, projectId])
 }
 
 /// One trusted operator binding for the receiver. The database enforces a single row.
@@ -892,11 +910,12 @@ model WorkspaceMember {
   createdAt           DateTime      @default(now()) @db.Timestamptz(3)
   updatedAt           DateTime      @updatedAt @db.Timestamptz(3)
 
-  workspace    Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  user         User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
-  assignments  TeamTaskAssignment[]
-  activeTimers TeamProjectTimer[]
-  herdrDevices HerdrDevice[]
+  workspace         Workspace                 @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user              User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  assignments       TeamTaskAssignment[]
+  activeTimers      TeamProjectTimer[]
+  herdrDevices      HerdrDevice[]
+  githubConnections ProjectGitHubRepository[]
 
   @@id([workspaceId, userId])
   @@index([userId])

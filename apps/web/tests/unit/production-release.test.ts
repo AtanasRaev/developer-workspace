@@ -47,6 +47,33 @@ function checkSettings(payload: unknown) {
   return checkProductionConfig(env, "vercel", async () => Response.json(payload), settings);
 }
 
+it.each([
+  "GITHUB_PILOT_BINDING",
+  "GITHUB_PILOT_PRIVATE_KEY",
+  "GITHUB_APP_ID",
+  "GITHUB_APP_CLIENT_ID",
+  "GITHUB_APP_CLIENT_SECRET",
+  "GITHUB_APP_PRIVATE_KEY",
+  "GITHUB_APP_WEBHOOK_SECRET",
+  "GITHUB_WEBHOOK_SECRET",
+])("blocks %s before production migration, including empty and hidden settings", async (key) => {
+  const message = `Remove ${key} from production. GitHub connections are disabled.`;
+  await expect(checkProductionConfig({ ...env, [key]: "synthetic" }, undefined)).resolves.toBe(
+    message,
+  );
+  await expect(
+    checkProductionConfig(env, "vercel", vi.fn(), () => settings() + key + "="),
+  ).resolves.toBe(message);
+  const check = (target: string[] | undefined) =>
+    checkSettings({
+      envs: [...secrets, { key, target, type: "sensitive" }],
+      hiddenProductionEnvCount: 0,
+    });
+  await expect(check(["production", "preview"])).resolves.toBe(message);
+  await expect(check(undefined)).resolves.toBe(message);
+  await expect(check(["preview"])).resolves.toBeUndefined();
+});
+
 describe("production Stripe configuration", () => {
   const names = ["STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "STRIPE_PRO_PRICE_ID"];
   const prefixes = ["sk_live_", "rk_live_", "pk_live_"];

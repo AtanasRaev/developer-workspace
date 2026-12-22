@@ -13,6 +13,7 @@ import { DELETE as removePullRequestLink } from "@/app/api/v1/workspaces/[id]/pr
 import { POST as issueTerminalToken } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/terminal-tokens/route";
 import { getDb } from "@/lib/db";
 import { readOnboardingSteps } from "@/modules/onboarding";
+import { savedConnection } from "../fixtures/github-connection";
 import { apiRequest } from "../setup/api-request";
 import { BASE_URL } from "../setup/auth-request";
 import {
@@ -1285,4 +1286,25 @@ it("returns a newly committed receipt even if a concurrent exact retry cannot ve
   }
   expect(await data(await slow, 201)).toEqual(saved);
   expect(await db.taskPullRequestLink.count({ where: { taskId: target.taskId } })).toBe(1);
+});
+
+it("blocks saved connections before provider calls even with the same App and pilot", async () => {
+  const target = await owner();
+  configureGitHubPilot(target.id);
+  vi.stubEnv("GITHUB_APP_ID", "11");
+  const fetch = mockGitHub();
+  await db.projectGitHubRepository.create({
+    data: savedConnection(target.id, target.projectId, target.userId),
+  });
+  expect(await data(await get(target))).toMatchObject({
+    status: "binding_changed",
+    canVerify: false,
+    url: null,
+  });
+  await listError(await list(target), 409, "CONFLICT", "github_binding_unavailable");
+  await listError(await post(target, "check", 1), 409, "CONFLICT", "github_binding_unavailable");
+  expect(await data(await post(target, "disconnect", 1))).toMatchObject({
+    state: { revision: 2, status: "disconnected", canVerify: true },
+  });
+  expect(fetch).not.toHaveBeenCalled();
 });

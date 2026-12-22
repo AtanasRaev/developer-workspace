@@ -1,6 +1,6 @@
 import "server-only";
 import { getDb } from "@/lib/db";
-import { getGitHubPilot } from "@/modules/github-repositories/provider";
+import { resolveGitHubConnection } from "@/modules/github-repositories/connection";
 import {
   requirePersonalWorkspaceOwner,
   type SessionPrincipal,
@@ -34,7 +34,8 @@ export async function readOnboardingSteps(
     requestedWorkspaceId,
   );
   const db = getDb();
-  const fingerprint = getGitHubPilot(workspaceId)?.fingerprint;
+  const fingerprint = resolveGitHubConnection(workspaceId, null, { purpose: "verify" }).connection
+    ?.fingerprint;
   const active = { workspaceId, archivedAt: null };
   const select = { id: true };
   const orderBy = [{ createdAt: "desc" }, { id: "desc" }] as const;
@@ -58,6 +59,7 @@ export async function readOnboardingSteps(
               ? [
                   {
                     githubRepository: {
+                      appId: null,
                       binding: fingerprint,
                       repositoryId: { not: null },
                       accessLost: false,

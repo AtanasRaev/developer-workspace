@@ -174,3 +174,13 @@ Check HTTPS at the public origin. Check the browser headers and session cookie o
 - Feedback contains user text and can contain private information. The API bounds messages and notes. Pages render them as plain text. The application logs omit feedback text, submitted paths, and account email addresses.
 - The body may contain a local path. The server removes the query and fragment before storage. The form gives the user control of this field.
 - Admin reads and writes require the current platform role. A signed-in user can read and export feedback only for their own account. The status audit event contains IDs and status values.
+
+## GitHub project connections (Implemented, G1)
+
+A copied database can contain connections for another GitHub App. The server checks the App ID against its own configuration. A missing, invalid or different ID blocks access. Even a matching saved connection cannot supply provider credentials in G1. The resolver never substitutes pilot credentials. The pilot fingerprint cannot match the saved App marker. The pilot still requires a Personal workspace Owner session. No Team can use these connections.
+
+The database checks the project and membership in the same workspace. Only the connector's personal export includes their GitHub identity and confirmation. A disconnect clears both. The connection stores no tokens, authorization codes, secrets, email addresses or file contents. Keep credentials and provider responses out of logs.
+
+### Access checks (Planned)
+
+Before enabling saved connections, check the current Owner on each request. Verify the GitHub user ID after a login change. Check the installation, repository, account, visibility and role again if the last successful check is at least ten minutes old. A provider outage must block access without recording permanent loss. A role change can take up to ten minutes to detect. Team sharing also requires explicit confirmation from the Owner. GitHub cannot verify permission under an organization's sharing policy.

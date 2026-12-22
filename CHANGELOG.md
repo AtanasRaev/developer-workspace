@@ -6,6 +6,8 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Added
 
+- Implemented [GitHub project connection storage](docs/database.md#github-project-connections-implemented-g1) and a server resolver. Saved connections stay disabled. The pilot keeps its existing behavior. The production check rejects GitHub connection settings.
+
 - Team Members can use the [task API](docs/api.md#team-task-assignment-implemented-v04) to create tasks, claim unassigned tasks and release their own assignments. The task pages have no new controls.
 - Added [optional project sharing](docs/api.md#work-status-and-project-sharing-implemented-in-the-repository) to the Team work status API. Project sharing starts off for all members. The personal export includes the new preference. No page can turn it on yet.
 - Added [GitHub attachment storage](docs/github-attachments.md) for tasks and completed timer sessions. The Personal workspace Owner's workspace ZIP includes active issue, branch and commit attachments.
