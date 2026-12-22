@@ -51,7 +51,12 @@ async function expectSharing(
 function getMembership(workspaceId: string, userId: string) {
   return db.workspaceMember.findUnique({
     where: { workspaceId_userId: { workspaceId, userId } },
-    select: { shareWorkStatus: true, shareWorkProject: true, membershipVersion: true },
+    select: {
+      shareWorkStatus: true,
+      shareWorkProject: true,
+      membershipVersion: true,
+      updatedAt: true,
+    },
   });
 }
 
@@ -148,6 +153,11 @@ describe("Team work status sharing", () => {
   it("rejects project sharing without status sharing before the write", async () => {
     const { member, team } = await fixture();
     const membershipVersion = await expectSharing(team, member.cookie, false);
+    const both = { shareWorkStatus: true, shareWorkProject: true, membershipVersion };
+    expect((await patchSharing(team, member.cookie, both)).status).toBe(200);
+    const before = await getMembership(team, member.userId);
+    expect(before).toMatchObject({ ...both, updatedAt: expect.any(Date) });
+
     const response = await patchSharing(team, member.cookie, {
       shareWorkStatus: false,
       shareWorkProject: true,
@@ -155,7 +165,7 @@ describe("Team work status sharing", () => {
     });
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({ error: { code: "VALIDATION_ERROR" } });
-    await expectSharing(team, member.cookie, false);
+    expect(await getMembership(team, member.userId)).toEqual(before);
   });
 
   it("never restores project consent when status-only requests race to toggle sharing", async () => {
