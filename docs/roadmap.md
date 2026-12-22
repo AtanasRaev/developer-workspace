@@ -87,6 +87,14 @@ Current Team members can see [task counts by status](frontend.md#team-project-st
 
 Each Team member can [set their own sharing preference](frontend.md#work-status-sharing-preference-implemented-v04) for each Team. Sharing is off by default. When a member leaves a Team, the app removes their preference. If they join again, sharing starts off.
 
+### Work project sharing API (Implemented in the repository)
+
+A current Team member can [share the project on their unfinished timer](api.md#work-status-and-project-sharing-implemented-in-the-repository) through the API. Project sharing starts off. With both preferences on, other current Team members can see the project ID and name for **Working** and **Paused** timers. Turning off status sharing also turns off project sharing.
+
+### Work project sharing page controls (Planned)
+
+No page can turn on project sharing yet. The control and the project display will wait for the owner's design.
+
 ### Team project timers (Implemented, v0.4)
 
 Each Team member can [run one timer in the Team](frontend.md#team-project-timers-implemented-v04). Team members can work at the same time. The app saves time entries when a member stops a timer. The Team Owner can read Team time and financial data in the Team reports. Owners and Admins can download these records in a [workspace export](data-export.md#workspace-export-implemented-v08). Users can download their own Team timer entries in a [personal export](data-export.md#personal-export-implemented-v08). Current Team members can see **Working** or **Paused** for a member who enabled sharing and has an unfinished Team timer.

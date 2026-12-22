@@ -885,6 +885,7 @@ model WorkspaceMember {
   userId              String        @db.Uuid
   role                WorkspaceRole
   shareWorkStatus     Boolean       @default(dbgenerated("false"))
+  shareWorkProject    Boolean       @default(dbgenerated("false"))
   shareOnlinePresence Boolean       @default(dbgenerated("false"))
   onlineUntil         DateTime?     @db.Timestamptz(3)
   membershipVersion   String?       @default(dbgenerated("gen_random_uuid()")) @db.Uuid

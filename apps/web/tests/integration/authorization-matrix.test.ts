@@ -624,7 +624,7 @@ describe("authorized Team reads", () => {
         `${path}/work-status`,
         options,
       ),
-    ).toMatchObject({ shareWorkStatus: false });
+    ).toMatchObject({ shareWorkStatus: false, shareWorkProject: false });
     expect(
       await permittedData(
         principal,

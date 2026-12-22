@@ -24,6 +24,12 @@
 | App and workers to Neon    | Configure separate database identities for runtime, migrations, receiver and outbox work. The receiver can call its ingest function. Restrict its database access and verify TLS before hosted use.                              |
 | Client to Compose          | The published web port binds to loopback by default. A network deployment requires a trusted reverse proxy and HTTPS. The runtime login has fewer permissions than the migration login.                                          |
 
+## Team work status (Implemented in the repository)
+
+Current Team members can already read the ID and name of each Team project. The link between a member and the project on their unfinished timer needs separate consent. Only that member can change either preference. Turning off status sharing clears project sharing. Removal or departure deletes both preferences.
+
+The server checks current Team membership and reads shared status in one `RepeatableRead` transaction. It excludes archived projects and timers from other workspaces. When a member shares their status, the list shows their user ID, name and state. The project is null unless both preferences are on. The server then includes only the project ID and name. The list excludes start times, durations, tasks, rates and branches.
+
 ## Access-rule verification (Implemented, v1.0 preparation slice 2)
 
 The [authorization matrix](security.md#authorization-matrix-implemented-v10-preparation-slice-2) checks the API and page inventory. Integration tests check session, Origin and machine credential boundaries with synthetic records. They compare responses for foreign and absent resource IDs. Browser tests check access to the app and admin pages with current and removed memberships. Refer to the domain tests and [coverage limits](security.md#authorization-coverage-limits-planned) for additional business conditions.

@@ -74,9 +74,18 @@ Use a browser session and the permitted Origin for each change.
 - To transfer ownership, send `PATCH /api/v1/workspaces/{id}/members` with `{ userId, membershipVersion }` from the roster. The current Owner selects a current Member of the same Team. The response contains `{ ownerId }`. The former Owner becomes a Member. A target that is missing, ineligible, or has a different membership version gives `409 CONFLICT`.
 - Removal and transfer apply to Members. The Owner must transfer ownership before they can leave or be removed.
 
-## Work status sharing preference (Implemented, v0.4)
+## Work status and project sharing (Implemented in the repository)
 
-`GET /api/v1/workspaces/{id}/work-status` returns your `shareWorkStatus` value and `membershipVersion` for the Team. Send `PATCH` to the same route with the new `shareWorkStatus` value and the `membershipVersion` from the read. The response contains only the saved sharing value. Both methods require current Team membership. A Personal workspace or a Team without current membership gives `404 WORKSPACE_NOT_FOUND`. A stale membership version gives `409 CONFLICT`.
+`GET /api/v1/workspaces/{id}/work-status` returns your `shareWorkStatus`, `shareWorkProject`, and `membershipVersion` for the Team. Project sharing starts off, including for members who already share their status. No page can turn on project sharing yet.
+
+Send `PATCH` to the same route with `shareWorkStatus` and the `membershipVersion` from the read. You can also send the boolean `shareWorkProject`. The response still contains only `shareWorkStatus` in `data`.
+
+- To share the project, set both preferences to `true`.
+- To share only the status, set `shareWorkStatus` to `true` and `shareWorkProject` to `false`.
+- If you set `shareWorkStatus` to `true` and omit `shareWorkProject`, the server keeps the saved project preference.
+- If you set `shareWorkStatus` to `false`, the server clears both preferences in one update. A request with `shareWorkStatus: false` and `shareWorkProject: true` gives `400 VALIDATION_ERROR` and changes nothing.
+
+Both methods require a browser session and current Team membership. Writes require the permitted Origin. A Personal workspace or a Team without current membership gives `404 WORKSPACE_NOT_FOUND`. A stale membership version gives `409 CONFLICT`.
 
 ## Online presence (Implemented, v0.4)
 
@@ -329,7 +338,7 @@ Use `/api/v1/workspaces/{id}/timer`. In a Personal workspace, access requires th
 - The response contains the revision, state, project ID, and project name for the caller's timer. It contains no timestamps or duration.
 - The app scopes the revision and request key to the workspace and caller. A retry of a successful request returns the caller's current state.
 - Only a Team Owner can set `billable: true` when they stop their own timer. Team time, completed timer sessions, rates, and earnings require Team ownership.
-- Use `GET /api/v1/workspaces/{id}/work-status/shared` to read current shared work status. Each item contains the member's ID, name, and **Working** or **Paused** state. The route requires current Team membership. It includes a member only if sharing is on and their Team timer is unfinished.
+- Use `GET /api/v1/workspaces/{id}/work-status/shared` with a current Team member session. The list includes only current members who share their status and have an unfinished timer on an active project in this Team. Each item contains `userId`, `name`, `state` (**Working** or **Paused**), and `project`. In either state, `project` is `null` unless the member also shares their project. With both preferences on, it contains only `id` and `name`. To select one project, filter the list by `project.id`.
 
 ### Terminal timer access (Implemented, v0.2)
 

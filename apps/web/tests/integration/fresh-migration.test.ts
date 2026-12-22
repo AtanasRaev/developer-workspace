@@ -26,7 +26,7 @@ import {
 } from "../../scripts/check-migrations";
 import { herdrBaseline, herdrObservation, herdrSignal } from "../fixtures/herdr-monitoring";
 import { authRequest, sessionCookie } from "../setup/auth-request";
-import { PASSWORD } from "../setup/users";
+import { createTeamWorkspace, PASSWORD } from "../setup/users";
 
 const run = promisify(execFile);
 const { getDb, poolConfig } = database;
@@ -374,7 +374,8 @@ describe("fresh migration", () => {
         `ALTER TABLE "User" ALTER COLUMN "platformRole" SET DEFAULT 'USER'::"PlatformRole";`,
         'ALTER TABLE "UserPreferences" ALTER COLUMN "onboardingHidden" SET DEFAULT false;',
         'ALTER TABLE "WorkspaceMember" ALTER COLUMN "shareWorkStatus" SET DEFAULT false,',
-        'ALTER COLUMN "shareOnlinePresence" SET DEFAULT false;',
+        'ALTER COLUMN "shareOnlinePresence" SET DEFAULT false,',
+        'ALTER COLUMN "shareWorkProject" SET DEFAULT false;',
       ]);
 
       const tables = await db.$queryRaw<{ table_name: string }[]>`
@@ -2477,8 +2478,18 @@ it(
         },
       ]);
       const upgradedGrants = (await effectiveExisting()).rows;
-      expect(upgradedGrants.filter(({ attname }) => attname !== "webStartedAndStopped")).toEqual(
-        preservedGrants,
+      expect(
+        upgradedGrants.filter(
+          ({ attname }) => attname !== "webStartedAndStopped" && attname !== "shareWorkProject",
+        ),
+      ).toEqual(preservedGrants);
+      expect(upgradedGrants.filter(({ attname }) => attname === "shareWorkProject")).toEqual(
+        ["INSERT", "REFERENCES", "SELECT", "UPDATE"].map((op) => ({
+          relname: "WorkspaceMember",
+          attname: "shareWorkProject",
+          op,
+          allowed: op !== "REFERENCES",
+        })),
       );
       expect(upgradedGrants.filter(({ attname }) => attname === "webStartedAndStopped")).toEqual(
         ["INSERT", "REFERENCES", "SELECT", "UPDATE"].map((op) => ({
@@ -3173,6 +3184,60 @@ it(
         pr,
       ]);
       expect(await client.gitHubAttachment.count()).toBe(2);
+    } finally {
+      await client.$disconnect();
+      await assertTestDatabase();
+      await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+it(
+  "keeps existing work status consent without enabling project sharing",
+  { timeout: 180_000 },
+  async () => {
+    await assertTestDatabase();
+    const schema = `work_project_upgrade_${randomBytes(6).toString("hex")}`;
+    const directory = await mkdtemp(join(tmpdir(), "devws-work-project-upgrade-"));
+    const client = schemaClient(schema);
+    try {
+      await db.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`);
+      await deployBaseline(
+        schema,
+        directory,
+        MIGRATIONS.filter((name) => name < "20261222210000_shared_work_project"),
+      );
+      const { id: userId } = await insertBaselineUser(client, "sharing@example.com", "Owner");
+      const workspaceId = await createTeamWorkspace(client, userId);
+      const where = { workspaceId_userId: { workspaceId, userId } };
+      const before = await client.workspaceMember.update({
+        where,
+        data: { shareWorkStatus: true },
+        select: { membershipVersion: true },
+      });
+
+      await deployMigrations(schema);
+      expect(
+        await client.workspaceMember.findUniqueOrThrow({
+          where,
+          select: { membershipVersion: true, shareWorkStatus: true, shareWorkProject: true },
+        }),
+      ).toEqual({ ...before, shareWorkStatus: true, shareWorkProject: false });
+      await expect(client.$executeRaw`
+        UPDATE "WorkspaceMember" SET "shareWorkStatus" = false, "shareWorkProject" = true
+        WHERE "workspaceId" = ${workspaceId}::uuid AND "userId" = ${userId}::uuid
+      `).rejects.toMatchObject({
+        code: "P2010",
+        meta: {
+          driverAdapterError: {
+            cause: {
+              code: "23514",
+              message: expect.stringContaining("WorkspaceMember_project_requires_status"),
+            },
+          },
+        },
+      });
     } finally {
       await client.$disconnect();
       await assertTestDatabase();

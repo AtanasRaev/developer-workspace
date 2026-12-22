@@ -6,6 +6,7 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Added
 
+- Added [optional project sharing](docs/api.md#work-status-and-project-sharing-implemented-in-the-repository) to the Team work status API. Project sharing starts off for all members. The personal export includes the new preference. No page can turn it on yet.
 - Added [GitHub attachment storage](docs/github-attachments.md) for tasks and completed timer sessions. The Personal workspace Owner's workspace ZIP includes active issue, branch and commit attachments.
 - Added eight session-only [GitHub attachment API operations](docs/api.md#github-attachments-implemented-in-the-repository) for the Personal workspace Owner. Creation and opening verify the target with GitHub. Branches open at the current tip. Web controls remain planned.
 

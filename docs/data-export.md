@@ -8,6 +8,8 @@
 
 The ZIP file contains your profile, preferences, session list, workspace memberships, time entries, timers, currently assigned tasks, CLI token details, and Herdr device details. The time entries include records from your Personal workspace and Team timer entries tied to your account. The CSV uses the project ID for Team entries from workspaces you have left. Team financial data is available in the workspace export.
 
+In `memberships.json`, each current membership includes your `shareWorkStatus` and `shareWorkProject` preferences. The workspace export excludes both preferences.
+
 ## Feedback in the personal export (Implemented, v0.9 slice 2)
 
 Open `feedback.json` for the submissions from your account. The file contains the feedback and user IDs, category, message, status, page path if supplied, app version if available, and timestamps. Admin notes stay in platform administration.

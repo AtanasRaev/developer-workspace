@@ -331,7 +331,7 @@ async function prepare(operation: Operation) {
     if (operationId === "getWorkStatusSharing" || operationId === "listSharedWorkStatuses") {
       await db.workspaceMember.update({
         where: { workspaceId_userId: { workspaceId: teamId, userId: memberId } },
-        data: { shareWorkStatus: true },
+        data: { shareWorkStatus: true, shareWorkProject: true },
       });
     }
     if (operationId === "listSharedWorkStatuses") {
@@ -580,14 +580,27 @@ async function prepare(operation: Operation) {
       changes: ["WorkspaceMember"],
       effects: [{ table: "WorkspaceMember", fields: callerKey, count: 0 }],
     },
-    getWorkStatusSharing: { data: { shareWorkStatus: true, membershipVersion } },
+    getWorkStatusSharing: {
+      data: { shareWorkStatus: true, shareWorkProject: true, membershipVersion },
+    },
     setWorkStatusSharing: {
-      body: { ...membership, shareWorkStatus: true },
+      body: { ...membership, shareWorkStatus: true, shareWorkProject: true },
       data: { shareWorkStatus: true },
       changes: ["WorkspaceMember"],
-      effects: [{ table: "WorkspaceMember", fields: { ...callerKey, shareWorkStatus: true } }],
+      effects: [
+        {
+          table: "WorkspaceMember",
+          fields: { ...callerKey, shareWorkStatus: true, shareWorkProject: true },
+        },
+      ],
     },
-    listSharedWorkStatuses: { data: includes({ ...member, state: "Working" }) },
+    listSharedWorkStatuses: {
+      data: includes({
+        ...member,
+        state: "Working",
+        project: { ...project, name: fixture.projectName },
+      }),
+    },
     getTeamPresencePreference: { data: { shareOnlinePresence: true, membershipVersion } },
     setTeamPresencePreference: {
       body: { ...membership, shareOnlinePresence: true },

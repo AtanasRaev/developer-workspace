@@ -216,7 +216,13 @@ describe("Team invitations", () => {
     expect(
       await db.workspaceMember.findMany({ where: { workspaceId: team, userId: guest.userId } }),
     ).toEqual([
-      expect.objectContaining({ workspaceId: team, userId: guest.userId, role: "MEMBER" }),
+      expect.objectContaining({
+        workspaceId: team,
+        userId: guest.userId,
+        role: "MEMBER",
+        shareWorkStatus: false,
+        shareWorkProject: false,
+      }),
     ]);
     expect(await db.teamInvitation.findUnique({ where: { id: invitationId } })).toMatchObject({
       acceptedAt: expect.any(Date),

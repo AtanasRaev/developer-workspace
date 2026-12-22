@@ -84,13 +84,21 @@ export const TransferTeamOwnershipResult = z.object({ ownerId: z.uuid() });
 export const WorkStatusSharing = z.strictObject({
   shareWorkStatus: z.boolean(),
 });
-export const WorkStatusPreference = WorkStatusSharing.extend(LeaveTeamInput.shape);
+export const WorkStatusSettings = WorkStatusSharing.extend({
+  ...LeaveTeamInput.shape,
+  shareWorkProject: z.boolean(),
+});
+export const WorkStatusPreference = WorkStatusSettings.partial({ shareWorkProject: true }).refine(
+  ({ shareWorkStatus, shareWorkProject }) => shareWorkStatus || !shareWorkProject,
+  { path: ["shareWorkProject"], message: "Project sharing requires work status sharing." },
+);
 export type WorkStatusPreference = z.infer<typeof WorkStatusPreference>;
 export const SharedWorkStatuses = z.array(
   z.strictObject({
     userId: z.uuid(),
     name: z.string(),
     state: z.enum(["Working", "Paused"]),
+    project: z.strictObject({ id: z.uuid(), name: z.string() }).nullable(),
   }),
 );
 export type SharedWorkStatuses = z.infer<typeof SharedWorkStatuses>;
