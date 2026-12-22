@@ -30,6 +30,10 @@ it.each(operations)("$method $path publishes the access rule's credential scheme
   for (const outcome of Object.values(sessionAccess[rule.session])) {
     if (typeof outcome === "number") expect(operation.responses).toHaveProperty(String(outcome));
     if (outcome === "pendingInvitation") expect(operation.responses).toHaveProperty("404");
+    if (outcome === "selfAssignment") {
+      expect(operation.responses).toHaveProperty("403");
+      expect(operation.responses).toHaveProperty("409");
+    }
     if (outcome === "assignedMember") expect(operation.responses).toHaveProperty("403");
   }
   if (rule.machine) {

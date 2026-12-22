@@ -293,7 +293,9 @@ async function prepare(operation: Operation) {
   const ownPersonal = extendedOperations.has(operationId)
     ? await createPersonalResources(personal, owner)
     : personal;
-  const isTeam = ["teamOwner", "teamMember", "leaveTeam", "assigned"].includes(rule.session);
+  const isTeam = ["teamOwner", "teamMember", "leaveTeam", "teamAssignment", "assigned"].includes(
+    rule.session,
+  );
   const invitationAccount = ["acceptTeamInvitation", "listIncomingTeamInvitations"].includes(
     operationId,
   );

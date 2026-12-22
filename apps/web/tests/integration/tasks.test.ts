@@ -19,9 +19,13 @@ import {
 import { GET as listTimeEntries } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/time-entries/route";
 import { POST as createProject } from "@/app/api/v1/workspaces/[id]/projects/route";
 import { DELETE as leaveTeam } from "@/app/api/v1/workspaces/[id]/members/self/route";
-import { DELETE as deleteMember } from "@/app/api/v1/workspaces/[id]/members/route";
+import {
+  DELETE as deleteMember,
+  PATCH as transferOwnership,
+} from "@/app/api/v1/workspaces/[id]/members/route";
 import { GET as getTimeSummary } from "@/app/api/v1/workspaces/[id]/time-summary/route";
 import { GET as getTimer } from "@/app/api/v1/workspaces/[id]/timer/route";
+import { listTeamTaskAssignees } from "@/modules/tasks";
 import { encodeCursor } from "@/lib/api/cursor";
 import { getDb, poolConfig } from "@/lib/db";
 import { uuidv7 } from "@/lib/uuidv7";
@@ -374,6 +378,11 @@ describe("project tasks", () => {
     );
     await db.workspaceMember.update({
       where: { workspaceId_userId: { workspaceId: member.workspaceId, userId: member.userId } },
+      data: { role: "MEMBER" },
+    });
+    await expectError(await create(wrongWorkspace, project.id), 403, "FORBIDDEN");
+    await db.workspaceMember.update({
+      where: { workspaceId_userId: { workspaceId: member.workspaceId, userId: member.userId } },
       data: { role: "OWNER" },
     });
     await expectError(await create(wrongWorkspace, project.id), 404, "WORKSPACE_NOT_FOUND");
@@ -431,8 +440,8 @@ describe("project tasks", () => {
           id: task.id,
           description: task.description,
         });
+        if (archivedAt) await expectError(await create(caller, project.id), 409, "CONFLICT");
         if (archivedAt || caller === teamGuest) {
-          await expectError(await create(caller, project.id), writeStatus, writeCode);
           await expectError(
             await update(caller, project.id, task.id, 0, { status: "DONE" }),
             writeStatus,
@@ -712,17 +721,21 @@ async function teamAssignmentFixture() {
       },
     );
   }
-  function remove() {
-    return apiRequest(deleteMember, `/workspaces/${workspaceId}/members`, {
-      method: "DELETE",
-      cookie: owner.cookie,
-      params: { id: workspaceId },
-      headers: { origin: BASE_URL, "content-type": "application/json" },
-      body: JSON.stringify({
-        userId: member.userId,
-        membershipVersion: membership.membershipVersion,
-      }),
-    });
+  function changeMembership(method: "PATCH" | "DELETE") {
+    return apiRequest(
+      method === "PATCH" ? transferOwnership : deleteMember,
+      `/workspaces/${workspaceId}/members`,
+      {
+        method,
+        cookie: owner.cookie,
+        params: { id: workspaceId },
+        headers: { origin: BASE_URL, "content-type": "application/json" },
+        body: JSON.stringify({
+          userId: member.userId,
+          membershipVersion: membership.membershipVersion,
+        }),
+      },
+    );
   }
   function read(caller = owner) {
     return taskRequest(getTask, caller, project.id, { taskId: task.id });
@@ -737,22 +750,222 @@ async function teamAssignmentFixture() {
     project,
     task,
     assign,
-    remove,
+    remove: () => changeMembership("DELETE"),
+    transfer: () => changeMembership("PATCH"),
     read,
   };
 }
 
+// Hold a row that the first writer needs after it locks the Team. Verify both waits
+// before releasing the row so the two requests cannot run sequentially by accident.
+async function orderedTeamWrites(
+  { scope, member }: Awaited<ReturnType<typeof teamAssignmentFixture>>,
+  first: () => Promise<Response>,
+  second: () => Promise<Response>,
+  block: "project" | "membership" = "project",
+) {
+  const { connection, pid } = await lockTransaction();
+  let firstWrite: Promise<Response> | undefined;
+  let secondWrite: Promise<Response> | undefined;
+  try {
+    if (block === "membership") {
+      await connection.query(
+        'SELECT 1 FROM "WorkspaceMember" WHERE "workspaceId" = $1 AND "userId" = $2 FOR UPDATE',
+        [scope.workspaceId, member.userId],
+      );
+    } else {
+      await connection.query('SELECT id FROM "Project" WHERE id = $1 FOR UPDATE', [
+        scope.projectId,
+      ]);
+    }
+    firstWrite = first();
+    await blockedBy(pid);
+    const [writer] = await db.$queryRaw<{ pid: number }[]>`
+      SELECT pid FROM pg_stat_activity WHERE ${pid}::integer = ANY(pg_blocking_pids(pid))`;
+    secondWrite = second();
+    await blockedBy(writer!.pid);
+    await connection.query("COMMIT");
+    return await Promise.all([firstWrite, secondWrite]);
+  } finally {
+    await connection.end();
+    await Promise.allSettled([firstWrite, secondWrite]);
+  }
+}
+
+describe("Member task write ordering", () => {
+  it("allows exactly one of two Members to claim the same unassigned task", async () => {
+    const fixture = await teamAssignmentFixture();
+    const { scope, member, assign, assignee, task } = fixture;
+    const { workspaceId } = scope;
+    const other = await personalOwner("second@example.com");
+    await db.workspaceMember.create({
+      data: { workspaceId, userId: other.userId, role: "MEMBER" },
+    });
+    const [winner, loser] = await orderedTeamWrites(
+      fixture,
+      () => assign(member.userId, { ...member, workspaceId }),
+      () => assign(other.userId, { ...other, workspaceId }),
+    );
+    expect(winner.status).toBe(200);
+    expect((await winner.json()).data).toEqual({ assignee });
+    await expectError(loser, 409, "CONFLICT");
+    expect(await db.teamTaskAssignment.findMany()).toEqual([
+      { ...scope, taskId: task.id, userId: member.userId },
+    ]);
+  });
+
+  it.each(["claim", "assignment"] as const)(
+    "keeps the Owner's assignment when %s runs first",
+    async (first) => {
+      const fixture = await teamAssignmentFixture();
+      const { owner, member, assign, read } = fixture;
+      const claim = () => assign(member.userId, { ...member, workspaceId: owner.workspaceId });
+      const assignment = () => assign(owner.userId);
+      if (first === "claim") {
+        const [claimed, assigned] = await orderedTeamWrites(fixture, claim, assignment);
+        expect(claimed.status).toBe(200);
+        expect(assigned.status).toBe(200);
+      } else {
+        const [assigned, claimed] = await orderedTeamWrites(fixture, assignment, claim);
+        expect(assigned.status).toBe(200);
+        await expectError(claimed, 409, "CONFLICT");
+      }
+      expect((await expectTask(await read(), 200)).assignee?.userId).toBe(owner.userId);
+    },
+  );
+
+  describe.each(["claim", "create"] as const)("%s and membership removal", (action) => {
+    it.each(["write", "removal"] as const)(
+      "checks membership when %s runs first",
+      async (first) => {
+        const fixture = await teamAssignmentFixture();
+        const { scope, member, assign, remove, project } = fixture;
+        const caller = { ...member, workspaceId: scope.workspaceId };
+        const write =
+          action === "claim"
+            ? () => assign(member.userId, caller)
+            : () => create(caller, project.id);
+        if (first === "write") {
+          const [saved, removed] = await orderedTeamWrites(fixture, write, remove);
+          expect(saved.status).toBe(action === "claim" ? 200 : 201);
+          expect(removed.status).toBe(200);
+        } else {
+          const [removed, denied] = await orderedTeamWrites(fixture, remove, write, "membership");
+          expect(removed.status).toBe(200);
+          await expectError(denied, 404, "WORKSPACE_NOT_FOUND");
+        }
+        expect(await db.task.count({ where: scope })).toBe(
+          action === "create" && first === "write" ? 2 : 1,
+        );
+        expect(await db.teamTaskAssignment.count()).toBe(0);
+      },
+    );
+  });
+
+  it.each(["claim", "transfer"] as const)(
+    "uses the current role when %s runs first",
+    async (first) => {
+      const fixture = await teamAssignmentFixture();
+      const { owner, member, assign, transfer, read } = fixture;
+      expect((await assign(owner.userId)).status).toBe(200);
+      const claim = () => assign(member.userId, { ...member, workspaceId: owner.workspaceId });
+      if (first === "claim") {
+        const [claimed, transferred] = await orderedTeamWrites(fixture, claim, transfer);
+        await expectError(claimed, 409, "CONFLICT");
+        expect(transferred.status).toBe(200);
+      } else {
+        const [transferred, claimed] = await orderedTeamWrites(
+          fixture,
+          transfer,
+          claim,
+          "membership",
+        );
+        expect(transferred.status).toBe(200);
+        expect(claimed.status).toBe(200);
+      }
+      await expectError(await assign(member.userId, owner), 403, "FORBIDDEN");
+      expect((await expectTask(await read(), 200)).assignee?.userId).toBe(
+        first === "claim" ? owner.userId : member.userId,
+      );
+    },
+  );
+
+  it("denies a former Owner's pending assignment after transfer", async () => {
+    const fixture = await teamAssignmentFixture();
+    const { owner, member, assign, transfer, read } = fixture;
+    const [transferred, denied] = await orderedTeamWrites(
+      fixture,
+      transfer,
+      () => assign(member.userId, owner),
+      "membership",
+    );
+    expect(transferred.status).toBe(200);
+    await expectError(denied, 403, "FORBIDDEN");
+    expect((await expectTask(await read(), 200)).assignee).toBeNull();
+  });
+
+  it("keeps the Owner's new assignment when the previous assignee tries to release", async () => {
+    const fixture = await teamAssignmentFixture();
+    const { owner, member, assign, read } = fixture;
+    const caller = { ...member, workspaceId: owner.workspaceId };
+    expect((await assign(member.userId, caller)).status).toBe(200);
+    const [assigned, denied] = await orderedTeamWrites(
+      fixture,
+      () => assign(owner.userId),
+      () => assign(null, caller),
+    );
+    expect(assigned.status).toBe(200);
+    await expectError(denied, 403, "FORBIDDEN");
+    expect((await expectTask(await read(), 200)).assignee?.userId).toBe(owner.userId);
+  });
+
+  describe.each(["task", "project"] as const)("claim and %s archive", (target) => {
+    it.each(["claim", "archive"] as const)(
+      "checks the archive state when %s runs first",
+      async (first) => {
+        const fixture = await teamAssignmentFixture();
+        const { owner, member, project, task, assign, read } = fixture;
+        const claim = () => assign(member.userId, { ...member, workspaceId: owner.workspaceId });
+        const archiveTarget = () =>
+          target === "task"
+            ? update(owner, project.id, task.id, 0, { archive: true })
+            : archive(owner, project);
+        if (first === "claim") {
+          const [claimed, archived] = await orderedTeamWrites(fixture, claim, archiveTarget);
+          expect(claimed.status).toBe(200);
+          expect(archived.status).toBe(200);
+          expect((await expectTask(await read(), 200)).assignee?.userId).toBe(member.userId);
+        } else {
+          const [archived, claimed] = await orderedTeamWrites(fixture, archiveTarget, claim);
+          expect(archived.status).toBe(200);
+          await expectError(claimed, 409, "CONFLICT");
+          expect((await expectTask(await read(), 200)).assignee).toBeNull();
+        }
+      },
+    );
+  });
+});
+
 describe("Team task management", () => {
-  it("allows only the Owner to create, edit, archive, and restore Team tasks", async () => {
+  it("allows Members to create unassigned tasks and reserves edits, archive and restore for the Owner", async () => {
     const { owner, personal, member, scope, project, task, assign, read } =
       await teamAssignmentFixture();
     const teammate = { ...member, workspaceId: scope.workspaceId };
     const otherTeam = { ...owner, workspaceId: await createTeamWorkspace(db, owner.userId) };
     const sibling = await makeProject(otherTeam);
-    await expectError(await create(teammate, project.id), 403, "FORBIDDEN");
-    const created = await expectTask(await create(owner, project.id), 201);
-    expect(created).toMatchObject({ archivedAt: null, assignee: null });
-    await expectError(await assign(member.userId, teammate), 403, "FORBIDDEN");
+    for (const caller of [owner, teammate]) {
+      const creationKey = randomUUID();
+      const created = await expectTask(await create(caller, project.id, { creationKey }), 201);
+      expect(created).toMatchObject({ archivedAt: null, assignee: null, revision: 0 });
+      await expectError(await create(caller, project.id, { creationKey }), 409, "CONFLICT");
+    }
+    await expectError(await create(teammate, sibling.id), 404, "NOT_FOUND");
+    await expectError(
+      await create(teammate, project.id, { userId: member.userId }),
+      400,
+      "VALIDATION_ERROR",
+    );
+    expect(await db.teamTaskAssignment.count()).toBe(0);
     expect((await assign(member.userId)).status).toBe(200);
 
     for (const patch of [
@@ -788,6 +1001,8 @@ describe("Team task management", () => {
     expect(archived.archivedAt).toEqual(expect.any(String));
     expect(await expectTask(await read(teammate), 200)).toEqual(archived);
     await expectError(await assign(null), 409, "CONFLICT");
+    await expectError(await assign(null, teammate), 409, "CONFLICT");
+    await expectError(await assign(member.userId, teammate), 409, "CONFLICT");
     await expectError(
       await saveStatus(teammate, project.id, task.id, { revision: 2, status: "DONE" }),
       409,
@@ -827,13 +1042,22 @@ describe("Team task management", () => {
 });
 
 describe("Team task assignment", () => {
-  it("allows only the Team Owner to set one current assignee and keeps Personal writes separate", async () => {
+  it("allows only the Team Owner to select another assignee and keeps Personal writes separate", async () => {
     const { owner, personal, member, assignee, scope, project, task, assign, read } =
       await teamAssignmentFixture();
     const teammate = { ...member, workspaceId: owner.workspaceId };
     const outsider = await personalOwner("outsider@example.com");
     await createTeamWorkspace(db, outsider.userId);
-    await expectError(await assign(member.userId, teammate), 403, "FORBIDDEN");
+    for (const id of [owner.userId, outsider.userId, randomUUID()]) {
+      await expectError(await assign(id, teammate), 403, "FORBIDDEN");
+    }
+    expect(await db.teamTaskAssignment.count()).toBe(0);
+    await expect(
+      listTeamTaskAssignees(
+        { authMethod: "session", userId: member.userId, sessionId: randomUUID() },
+        scope.workspaceId,
+      ),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expectError(
       await assign(member.userId, { ...outsider, workspaceId: owner.workspaceId }),
       404,
@@ -869,7 +1093,38 @@ describe("Team task assignment", () => {
     expect((await assign(member.userId)).status).toBe(200);
     await db.project.update({ where: { id: project.id }, data: { archivedAt: new Date() } });
     await expectError(await assign(null), 409, "CONFLICT");
+    await expectError(await assign(null, teammate), 409, "CONFLICT");
+    await expectError(await assign(member.userId, teammate), 409, "CONFLICT");
     expect((await (await read(teammate)).json()).data.assignee).toEqual(assignee);
+  });
+
+  it("lets a Member claim and release once, with safe retries and no change to task fields", async () => {
+    const { owner, scope, project, task, member, assignee, assign, read } =
+      await teamAssignmentFixture();
+    const caller = { ...member, workspaceId: scope.workspaceId };
+    const sibling = await makeProject(owner);
+    const other = await expectTask(await create(owner, sibling.id), 201);
+    for (const userId of [member.userId, null]) {
+      await expectError(await assign(userId, caller, other.id), 404, "NOT_FOUND");
+    }
+    for (const userId of [member.userId, member.userId.toUpperCase(), null, null]) {
+      const response = await assign(userId, caller);
+      expect(response.status).toBe(200);
+      const expected = userId ? assignee : null;
+      expect((await response.json()).data).toEqual({ assignee: expected });
+      expect((await expectTask(await read(), 200)).assignee).toEqual(expected);
+    }
+    await expectError(
+      await saveStatus(caller, project.id, task.id, { revision: 0, status: "DONE" }),
+      403,
+      "FORBIDDEN",
+    );
+    expect((await assign(owner.userId)).status).toBe(200);
+    await expectError(await assign(member.userId, caller), 409, "CONFLICT");
+    await expectError(await assign(null, caller), 403, "FORBIDDEN");
+    await expectError(await assign(owner.userId, caller), 403, "FORBIDDEN");
+    expect((await expectTask(await read(), 200)).assignee?.userId).toBe(owner.userId);
+    expect(await db.task.findUniqueOrThrow({ where: { id: task.id } })).toEqual(task);
   });
 
   it("clears an assignment on removal and does not restore it when the user rejoins", async () => {
@@ -982,42 +1237,25 @@ describe("Team task assignment", () => {
   it.each(["assignment", "removal"] as const)(
     "keeps the task unassigned when %s gets the Team lock first",
     async (first) => {
-      const { scope, member, assign, remove, read } = await teamAssignmentFixture();
-      const { connection, pid } = await lockTransaction();
-      let removal: Promise<Response> | undefined;
-      let assignment: Promise<Response> | undefined;
-      try {
-        if (first === "assignment") {
-          await connection.query('SELECT id FROM "Project" WHERE id = $1 FOR UPDATE', [
-            scope.projectId,
-          ]);
-          assignment = assign(member.userId);
-        } else {
-          await connection.query(
-            'SELECT 1 FROM "WorkspaceMember" WHERE "workspaceId" = $1 AND "userId" = $2 FOR UPDATE',
-            [scope.workspaceId, member.userId],
-          );
-          removal = remove();
-        }
-        await blockedBy(pid);
-        const [writer] = await db.$queryRaw<{ pid: number }[]>`
-          SELECT pid FROM pg_stat_activity WHERE ${pid}::integer = ANY(pg_blocking_pids(pid))`;
-        expect(writer).toBeDefined();
-        assignment ??= assign(member.userId);
-        removal ??= remove();
-        await blockedBy(writer!.pid);
-        await connection.query("COMMIT");
-
-        expect((await removal).status).toBe(200);
-        const result = await assignment;
-        if (first === "assignment") expect(result.status).toBe(200);
-        else await expectError(result, 409, "CONFLICT");
-        expect((await (await read()).json()).data.assignee).toBeNull();
-        expect(await db.teamTaskAssignment.count()).toBe(0);
-      } finally {
-        await connection.end();
-        await Promise.all([assignment, removal]);
+      const fixture = await teamAssignmentFixture();
+      const { member, assign, remove, read } = fixture;
+      const assignment = () => assign(member.userId);
+      if (first === "assignment") {
+        const [saved, removed] = await orderedTeamWrites(fixture, assignment, remove);
+        expect(saved.status).toBe(200);
+        expect(removed.status).toBe(200);
+      } else {
+        const [removed, denied] = await orderedTeamWrites(
+          fixture,
+          remove,
+          assignment,
+          "membership",
+        );
+        expect(removed.status).toBe(200);
+        await expectError(denied, 409, "CONFLICT");
       }
+      expect((await expectTask(await read(), 200)).assignee).toBeNull();
+      expect(await db.teamTaskAssignment.count()).toBe(0);
     },
   );
 });
@@ -1050,7 +1288,7 @@ describe("Team task status", () => {
       revision: 1,
       assignee: null,
     });
-    expect((await assign(member.userId)).status).toBe(200);
+    expect((await assign(member.userId, teammate)).status).toBe(200);
     await expectError(await save(teammate, 0, "DONE"), 409, "CONFLICT");
     const saved = await expectTask(await save(teammate, 1, "DONE"), 200);
     expect(saved).toMatchObject({ status: "DONE", revision: 2, assignee });
