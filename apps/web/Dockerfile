@@ -1,4 +1,7 @@
-FROM public.ecr.aws/docker/library/node:24.22.3-bookworm@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 AS dependencies
+ARG NODE_BUILD_IMAGE=public.ecr.aws/docker/library/node:24.22.3-bookworm@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623
+ARG NODE_WEB_IMAGE=public.ecr.aws/docker/library/node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530
+
+FROM ${NODE_BUILD_IMAGE} AS dependencies
 WORKDIR /workspace
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 RUN corepack enable pnpm
@@ -49,7 +52,7 @@ RUN cd apps/web \
     && cp --parents package.json scripts/validate-server-env.ts src/lib/env/server.ts src/lib/env/production.ts src/lib/env/mail.ts src/lib/env/billing.ts /startup \
     && cp -RL node_modules/server-only node_modules/zod /startup/node_modules/
 
-FROM public.ecr.aws/docker/library/node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS web
+FROM ${NODE_WEB_IMAGE} AS web
 WORKDIR /app
 ENV NODE_ENV=production \
     DEVWS_RUNTIME=1 \

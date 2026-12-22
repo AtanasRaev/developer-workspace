@@ -29,11 +29,14 @@ describe("self-hosting with Compose", () => {
     expect(images).toHaveLength(1);
     for (const image of images) expect(image).toMatch(imagePin);
 
+    const defaults = new Map(
+      Array.from(dockerfile.matchAll(/^ARG (\w+)=(\S+)$/gm), ([, key, pin]) => [`\${${key}}`, pin]),
+    );
     const stages = new Set<string>();
     for (const [, base, name] of dockerfile.matchAll(
       /^[ \t]*FROM[ \t]+(\S+)[ \t]+AS[ \t]+(\S+)[ \t]*$/gim,
     )) {
-      if (!stages.has(base!)) expect(base).toMatch(imagePin);
+      if (!stages.has(base!)) expect(defaults.get(base!) ?? base).toMatch(imagePin);
       stages.add(name!);
     }
     expect(stages).toEqual(new Set(["dependencies", "migrate", "build", "web"]));

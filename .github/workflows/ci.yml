@@ -159,23 +159,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
 
-    services:
-      # A new, empty PostgreSQL database for each job. The values are synthetic and test-only:
-      # the database exists only inside this job and is not reachable from outside the runner.
-      postgres:
-        image: public.ecr.aws/docker/library/postgres:17.11-alpine@sha256:e5d2edd28b1f8d40a0a6c0c9cdc545b19b56a0d5d88f94bc11a97d970d4700d0
-        env:
-          POSTGRES_USER: devws_test_owner
-          POSTGRES_PASSWORD: ci-only-password-not-a-secret
-          POSTGRES_DB: devws_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U devws_test_owner -d devws_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
-
     env:
       # Test-only values. The test database guard (apps/web/prisma/db-target-guard.ts) accepts
       # this URL: it has a host and a user, and the database name ends with "_test". DATABASE_URL
@@ -206,6 +189,11 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Start PostgreSQL and wait for the health check
+        env:
+          POSTGRES_PASSWORD: ci-only-password-not-a-secret
+        run: .github/scripts/ci-images.sh postgres
 
       - name: Apply the migrations to the empty test database
         # DB_TARGET=test: the test database guard runs before the Prisma CLI connects.
@@ -229,23 +217,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
 
-    services:
-      # A new, empty PostgreSQL database for each job. The values are synthetic and test-only:
-      # the database exists only inside this job and is not reachable from outside the runner.
-      postgres:
-        image: public.ecr.aws/docker/library/postgres:17.11-alpine@sha256:e5d2edd28b1f8d40a0a6c0c9cdc545b19b56a0d5d88f94bc11a97d970d4700d0
-        env:
-          POSTGRES_USER: devws_test_owner
-          POSTGRES_PASSWORD: ci-only-password-not-a-secret
-          POSTGRES_DB: devws_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U devws_test_owner -d devws_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
-
     env:
       # Test-only values. The test database guard (apps/web/prisma/db-target-guard.ts) accepts
       # this URL: it has a host and a user, and the database name ends with "_test". DATABASE_URL
@@ -276,6 +247,11 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Start PostgreSQL and wait for the health check
+        env:
+          POSTGRES_PASSWORD: ci-only-password-not-a-secret
+        run: .github/scripts/ci-images.sh postgres
 
       - name: Apply the migrations to the empty test database
         # DB_TARGET=test: the test database guard runs before the Prisma CLI connects.
@@ -327,6 +303,9 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+
+      - name: Pull the pinned Compose images and select their registries
+        run: .github/scripts/ci-images.sh compose
 
       - name: Build the Compose images
         run: docker compose build --build-arg DEVWS_LOCAL_FONT_FIXTURE=1
