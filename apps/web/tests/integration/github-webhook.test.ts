@@ -741,6 +741,8 @@ it("separates the actual runtime and receiver connections from the ingest owner"
     await runtime.query('SELECT "mergedAt" FROM public."GitHubPullRequestMerge"');
     await denied(receiver, 'SELECT * FROM public."Project"');
     await denied(receiver, 'SELECT * FROM public."GitHubPullRequestMerge"');
+    await denied(receiver, 'SELECT * FROM public."GitHubAttachment"');
+    await denied(receiver, 'INSERT INTO public."GitHubAttachment" DEFAULT VALUES');
     await denied(receiver, 'SELECT * FROM public."OutboxEvent"');
     await denied(receiver, "SELECT public.merge_outbox_claim()");
     await denied(runtime, "SELECT public.merge_outbox_claim()");

@@ -390,6 +390,7 @@ describe("fresh migration", () => {
           "CompletedTimerSessionPullRequest",
           "ExternalReport",
           "Feedback",
+          "GitHubAttachment",
           "GitHubPullRequestMerge",
           "GitHubWebhookBinding",
           "GitHubWebhookDelivery",
@@ -3046,6 +3047,107 @@ it(
       await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
       await db.$executeRawUnsafe(`DROP ROLE IF EXISTS "${reader}"`);
       if (createdRuntime) await db.$executeRaw`DROP ROLE devws_app_runtime`;
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+it(
+  "keeps the previous timer and PR reads and writes across the attachment migration",
+  { timeout: 180_000 },
+  async () => {
+    await assertTestDatabase();
+    const schema = `attachments_upgrade_${randomBytes(6).toString("hex")}`;
+    const directory = await mkdtemp(join(tmpdir(), "devws-attachments-upgrade-"));
+    const client = schemaClient(schema);
+    try {
+      await db.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`);
+      await deployBaseline(
+        schema,
+        directory,
+        MIGRATIONS.filter((name) => name < "20261222120000_github_attachments"),
+      );
+      const userId = await seedBaselineAccount(client, "attachment-upgrade@example.test", "Owner");
+      const { id: workspaceId } = await client.workspace.findFirstOrThrow({
+        where: { ownerId: userId },
+      });
+      const { id: projectId } = await client.project.create({
+        data: { workspaceId, name: "Upgrade", creationKey: randomUUID() },
+      });
+      const scope = { workspaceId, projectId };
+      const task = await client.task.create({
+        data: { ...scope, creationKey: randomUUID(), title: "Prior task", type: "FEATURE" },
+      });
+      // Use only the columns that the previous build writes.
+      async function saveSession(inputRevision: number) {
+        const request = await client.projectTimerRequest.create({
+          data: { ...scope, requestKey: randomUUID(), inputRevision, action: "start" },
+        });
+        return client.completedTimerSession.create({
+          data: { ...scope, startRequestKey: request.requestKey, stoppedAt: new Date() },
+        });
+      }
+      const session = await saveSession(0);
+      const saveTaskPr = (number: number) =>
+        client.taskPullRequestLink.create({
+          data: {
+            ...scope,
+            taskId: task.id,
+            creationKey: randomUUID(),
+            creationFingerprint: "a".repeat(64),
+            url: `https://github.com/example/project/pull/${number}`,
+          },
+        });
+      const first = await saveTaskPr(1);
+      await deployMigrations(schema);
+      expect(await appliedMigrations(schema)).toEqual(MIGRATIONS);
+      expect(await client.gitHubAttachment.count()).toBe(0);
+      expect(await client.task.findUnique({ where: { id: task.id } })).toEqual(task);
+      expect(await client.completedTimerSession.findUnique({ where: { id: session.id } })).toEqual(
+        session,
+      );
+      await client.gitHubAttachment.createMany({
+        data: [{ taskId: task.id }, { sessionId: session.id }].map((parent) => ({
+          ...scope,
+          ...parent,
+          kind: "ISSUE" as const,
+          repositoryId: "123",
+          accountId: "456",
+          repositoryName: "example/project",
+          issueNumber: 1n,
+          issueNodeId: "issue-node",
+          targetKey: createHash("sha256").update("1").digest("hex"),
+          creationKey: randomUUID(),
+          creationFingerprint: "b".repeat(64),
+          connectionRevision: 1,
+          createdBy: userId,
+        })),
+      });
+      const second = await saveTaskPr(2);
+      expect(
+        await client.taskPullRequestLink.findMany({ where: scope, orderBy: { url: "asc" } }),
+      ).toEqual([first, second]);
+      const pr = await client.completedTimerSessionPullRequest.create({
+        data: {
+          ...scope,
+          sessionId: session.id,
+          creationKey: randomUUID(),
+          repositoryId: "123",
+          repositoryName: "example/project",
+          number: 2n,
+          connectionRevision: 1,
+        },
+      });
+      await saveSession(2);
+      expect(await client.completedTimerSession.count({ where: scope })).toBe(2);
+      expect(await client.completedTimerSessionPullRequest.findMany({ where: scope })).toEqual([
+        pr,
+      ]);
+      expect(await client.gitHubAttachment.count()).toBe(2);
+    } finally {
+      await client.$disconnect();
+      await assertTestDatabase();
+      await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
       await rm(directory, { recursive: true, force: true });
     }
   },

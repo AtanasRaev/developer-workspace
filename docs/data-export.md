@@ -20,6 +20,12 @@ Open `feedback.json` for the submissions from your account. The file contains th
 
 The ZIP file contains projects and their budgets, tasks and assignments, time entries and saved rates, clients, invoices and invoice lines, payments and reversals, member names and roles, repository and pull request links, and your Herdr links in the workspace. Each Herdr link includes its saved agent type. The server saves the type from the current reading when it creates a link. If there is no current reading, it saves a null type. Invoice lines use `invoiceId` to identify their invoice. The archive includes time entry and invoice CSV files.
 
+## GitHub attachments (Implemented in the repository)
+
+Only the Personal workspace Owner receives `githubAttachments.json` in the workspace ZIP. The manifest includes the count, also when the file is empty. Each active record includes the attachment, workspace, project and parent IDs, kind, repository ID and saved name, target and creation time. A branch record includes the initial verified tip SHA. Issue numbers use decimal strings.
+
+The file excludes removed records, receipts, actor IDs, GitHub account and node IDs, bindings and credentials. Saved text remains available after GitHub access ends. Removal cannot change a downloaded copy. Team and account ZIP files, PR files and CSV files stay unchanged. The archive uses schema version 1 and the same limits.
+
 ## File format and limits (Implemented, v0.8)
 
 Open `manifest.json` for the file format version, export time in UTC, app version, and record counts. Each entity has its own JSON file. The archive can contain private information. Keep the file in a location that you trust.

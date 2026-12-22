@@ -252,3 +252,18 @@ export async function writeWorkspaceRows(
     invoiceCsvRow,
   );
 }
+
+export function writeAttachmentRows(
+  db: Prisma.TransactionClient,
+  rows: ExportRows,
+  workspaceId: string,
+) {
+  return rows.json("githubAttachments", (page) =>
+    db.gitHubAttachment.findMany({
+      ...page,
+      where: { workspaceId, removedAt: null },
+      orderBy: { id: "asc" },
+      select: fields.GitHubAttachment,
+    }),
+  );
+}

@@ -491,3 +491,11 @@ The feedback table and its indexes start empty. Each migration uses a two-second
 - `20261218193000_stripe_subscriptions` adds `BillingSubscription` and copies saved subscription state from `BillingCustomer`. Each record has a unique Stripe subscription ID and refers to its customer by user ID. The index on `userId` and `givesPro` supports grant reconciliation. The foreign key removes the records when the customer is deleted. The migration uses a two-second local lock timeout.
 - `ProcessedStripeEvent` has one record per Stripe event ID. The primary key prevents two records for the same event. The database supplies the default `processedAt` timestamp. Event records have no reference to a user.
 - The runtime can select and insert records in the three billing tables. It can update only the subscription ID, status and period end in `BillingCustomer`. It can update the status, period end, Pro flag and deletion flag in `BillingSubscription`. It has no direct delete grant on these tables and no update grant on `ProcessedStripeEvent`.
+
+## GitHub attachments (Implemented in the repository)
+
+Migration `20261222120000_github_attachments` adds `GitHubAttachmentKind` and `GitHubAttachment` in one transaction. The local lock timeout is two seconds. Each UUIDv7 row refers to one task or completed timer session. Both foreign keys include the workspace and project IDs. Parent deletion removes the rows. A connection change leaves them intact.
+
+The database checks the fields for each kind and the cleared state after removal. Each parent has a list index and two partial unique indexes. One reserves each creation key, including removed receipts. The other prevents duplicate active targets by repository ID, kind and SHA-256 digest. The digest covers the decimal issue number, exact UTF-8 branch name or full commit SHA. On a digest match, the service compares the original target and rejects a mismatch.
+
+The runtime can select and insert records. It can update only removal and clearing fields. The backup role has SELECT access. The receiver and worker have no access. See [GitHub attachments](github-attachments.md) for retry, upgrade and rollback rules.

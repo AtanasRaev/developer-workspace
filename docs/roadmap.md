@@ -69,7 +69,7 @@ The [outbox worker](v0.5-outbox.md#worker-workflow-implemented-v05) delivers mer
 
 Each hosted change requires separate approval. General background repository synchronization remains planned.
 
-Tasks and sessions can attach only pull requests. Attachments for issues, branches, and commits are follow-up work. File, line, and comment links are out of scope.
+The current controls support pull requests. [GitHub attachment storage and export](github-attachments.md) are implemented in the repository. Verification and web controls remain planned. File, line, and comment links are out of scope.
 
 ## v0.4 — Teams and collaboration (Implemented)
 
@@ -279,7 +279,7 @@ These candidates have no assigned release version.
 - Herdr model statistics, token usage, completion and failure signals, automatic links and [remote development](v0.7-herdr.md#remote-development-planned).
 - [Further finance features](#remaining-work-planned), including voiding finalized invoices, tax calculation and currency conversion.
 - A [preview deployment policy](deployment.md#preview-database-policy-planned).
-- [Task attachments for issues, branches and commits](#repository-synchronization-and-additional-links-planned-part).
+- [GitHub issue, branch and commit attachments for tasks and completed timer sessions](github-attachments.md) are in progress. Slice 1 implements storage and export in the repository.
 - Further hosted CLI access remains deferred.
 
 ## Not built in v0.0

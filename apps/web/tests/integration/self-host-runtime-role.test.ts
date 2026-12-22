@@ -708,6 +708,7 @@ it("enforces the production grants for existing runtime and backup roles", async
         { default_transaction_read_only: "on" },
       ]);
       await reader.query('SELECT 1 FROM public."_prisma_migrations" LIMIT 1');
+      await reader.query('SELECT * FROM public."GitHubAttachment" LIMIT 0');
       await reader.query("SELECT last_value FROM public.runtime_role_test_sequence");
       // A user-settable PostgreSQL default cannot confer write privileges.
       await reader.query("SET default_transaction_read_only = off");
@@ -715,6 +716,9 @@ it("enforces the production grants for existing runtime and backup roles", async
         'UPDATE public."Project" SET name = name WHERE false',
         'DELETE FROM public."Project" WHERE false',
         'TRUNCATE public."Project"',
+        'INSERT INTO public."GitHubAttachment" DEFAULT VALUES',
+        'UPDATE public."GitHubAttachment" SET "removedAt" = now() WHERE false',
+        'DELETE FROM public."GitHubAttachment" WHERE false',
         "CREATE TEMP TABLE backup_write (id int)",
         "SELECT nextval('public.runtime_role_test_sequence')",
         "SELECT public.merge_outbox_unhealthy(ARRAY[]::uuid[])",
@@ -750,5 +754,60 @@ it("enforces the production grants for existing runtime and backup roles", async
       );
     }
     if (schema[0]?.usage) await operator.query("GRANT USAGE ON SCHEMA public TO PUBLIC");
+  }
+});
+
+it("limits attachment updates to removal and clearing fields on setup and upgrade", async () => {
+  const schema = `attachment_grants_${randomBytes(6).toString("hex")}`;
+  const sql = await readFile(
+    "prisma/migrations/20261222120000_github_attachments/migration.sql",
+    "utf8",
+  );
+  try {
+    await operator.query(
+      `CREATE SCHEMA ${identifier(schema)}; SET search_path TO ${identifier(schema)}`,
+    );
+    for (const table of ["Task", "CompletedTimerSession"]) {
+      await operator.query(
+        `CREATE TABLE ${identifier(table)} ("workspaceId" uuid, "projectId" uuid, id uuid, PRIMARY KEY ("workspaceId","projectId",id))`,
+      );
+    }
+    await operator.query(sql);
+    for (const name of ["public", schema]) {
+      const result = await operator.query(
+        `
+        SELECT privilege_type, column_name FROM information_schema.column_privileges
+        WHERE table_schema = $1 AND table_name = 'GitHubAttachment'
+          AND grantee = 'devws_app_runtime' AND privilege_type = 'UPDATE' ORDER BY column_name
+      `,
+        [name],
+      );
+      expect(result.rows.map((row) => row.column_name)).toEqual([
+        "accountId",
+        "branchName",
+        "commitSha",
+        "initialTipSha",
+        "issueNodeId",
+        "issueNumber",
+        "removedAt",
+        "removedBy",
+        "repositoryId",
+        "repositoryName",
+        "targetKey",
+      ]);
+      const grants = await operator.query(
+        `
+        SELECT privilege_type FROM information_schema.table_privileges
+        WHERE table_schema = $1 AND table_name = 'GitHubAttachment'
+          AND grantee IN ('devws_app_runtime', 'PUBLIC') ORDER BY privilege_type
+      `,
+        [name],
+      );
+      expect(grants.rows.map((row) => row.privilege_type)).toEqual(["INSERT", "SELECT"]);
+    }
+  } finally {
+    await operator.query(
+      `ROLLBACK; RESET search_path; DROP SCHEMA IF EXISTS ${identifier(schema)} CASCADE`,
+    );
   }
 });

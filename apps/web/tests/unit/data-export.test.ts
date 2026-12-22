@@ -43,6 +43,17 @@ const excluded = {
   ProjectRepositoryLink: ["creationFingerprint", "creationKey", "revision"],
   TaskPullRequestLink: ["creationFingerprint", "creationKey", "revision"],
   CompletedTimerSessionPullRequest: ["creationKey"],
+  GitHubAttachment: [
+    "accountId",
+    "issueNodeId",
+    "targetKey",
+    "connectionRevision",
+    "creationKey",
+    "creationFingerprint",
+    "createdBy",
+    "removedAt",
+    "removedBy",
+  ],
 } satisfies Record<keyof typeof exportSelect, string[]>;
 
 describe("data export", () => {

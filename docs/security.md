@@ -457,6 +457,12 @@ The server writes the bounded archive to a private temporary file. It removes th
 
 The application log records `data_export.prepared` after the archive is ready. This event includes the caller ID, scope, UTC time, request ID, and workspace ID if applicable. It contains no archive contents, filenames derived from user input, or credentials. The event records that the server prepared the download.
 
+## GitHub attachment access (Implemented in the repository)
+
+The [attachment service](github-attachments.md) requires a session and checks Personal workspace ownership. It checks the current connection and binding for each new record. The service accepts verified server data only. It stores no URL, issue title, body, commit message, author, source code or credential.
+
+The owner can read and export saved text after GitHub access ends. The export checks the workspace type, membership and owner ID in the same snapshot. Team and account exports exclude attachments. Removal clears the target and repository data. The row keeps the request fingerprint, creation key, connection revision, kind, actor IDs and timestamps. Do not log repository names, targets or provider responses.
+
 ## Platform administration (Implemented, v0.9 slice 1)
 
 Each admin page and API request reads the current platform role from the database. Session data identifies the caller. A demotion applies to the next admin request, including requests from existing sessions. Grant and revoke transactions also check and lock the actor role through the write. The API returns the unknown-route error to a caller without the platform role.
