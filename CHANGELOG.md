@@ -9,6 +9,10 @@ All notable changes to this project are in this file. The format is based on [Ke
 - Added [GitHub attachment storage](docs/github-attachments.md) for tasks and completed timer sessions. The Personal workspace Owner's workspace ZIP includes active issue, branch and commit attachments.
 - Added eight session-only [GitHub attachment API operations](docs/api.md#github-attachments-implemented-in-the-repository) for the Personal workspace Owner. Creation and opening verify the target with GitHub. Branches open at the current tip. Web controls remain planned.
 
+### Changed
+
+- CI runs four integration jobs, E2E, Compose and fast checks in parallel. Documentation-only pull requests run fast checks and keep the final `Verify` result.
+
 ### Documentation
 
 - Recorded the [v1.0.0 production deployment](docs/roadmap.md#v100-release-and-production-deployment-implemented), smoke test results and open owner checks.

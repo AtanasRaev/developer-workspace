@@ -7,7 +7,7 @@ The repository is public. The owner starts each development deployment. The exis
 ## Overview (Implemented, v0.0.7)
 
 ```
-push (or pull request) ──> CI (.github/workflows/ci.yml, job "Verify")
+main push or pull request ──> CI (.github/workflows/ci.yml) ──> Verify
 
 owner: Actions → Deploy development → Run workflow (branch main)
                          ──> Deploy development (.github/workflows/deploy-dev.yml)
@@ -39,53 +39,48 @@ The app has three supported deployment options. Hosted development and productio
 
 ## Environments (Implemented, v0.0.7)
 
-| Environment            | Application                                                          | Database                                                              | Access                                                                         |
-| ---------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| Local development      | `pnpm dev` on your computer                                          | Neon branch `development`, database `devws_dev`                       | Your computer                                                                  |
-| Local tests            | Vitest, Playwright (`next start` on port 3100)                       | Neon branch `test`, database `devws_test`                             | Your computer                                                                  |
-| CI                     | GitHub Actions job `Verify`                                          | PostgreSQL service container, database `devws_test`, new for each run | The runner only                                                                |
-| Development (deployed) | Vercel project `devws-development`, production target, stable domain | Neon branch `development`, database `devws_dev`                       | Standard Protection on generated URLs; app authentication on the stable origin |
-| Preview                | None (Planned)                                                       | Refer to "Preview database policy"                                    | —                                                                              |
-| Production             | Separate Vercel Hobby project                                        | `devws_prod` on the default branch of a separate Neon Free project    | Public origin with app authentication and invite-only registration             |
-| Self-hosted            | [Docker Compose](self-hosting.md) (Implemented, v0.8)                | PostgreSQL container with a named volume                              | Loopback host port                                                             |
+| Environment            | Application                                                          | Database                                                           | Access                                                                         |
+| ---------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
+| Local development      | `pnpm dev` on your computer                                          | Neon branch `development`, database `devws_dev`                    | Your computer                                                                  |
+| Local tests            | Vitest, Playwright (`next start` on port 3100)                       | Neon branch `test`, database `devws_test`                          | Your computer                                                                  |
+| CI                     | Integration and E2E jobs                                             | Separate PostgreSQL service with `devws_test` for each job         | The runner only                                                                |
+| Development (deployed) | Vercel project `devws-development`, production target, stable domain | Neon branch `development`, database `devws_dev`                    | Standard Protection on generated URLs; app authentication on the stable origin |
+| Preview                | None (Planned)                                                       | Refer to "Preview database policy"                                 | —                                                                              |
+| Production             | Separate Vercel Hobby project                                        | `devws_prod` on the default branch of a separate Neon Free project | Public origin with app authentication and invite-only registration             |
+| Self-hosted            | [Docker Compose](self-hosting.md) (Implemented, v0.8)                | PostgreSQL container with a named volume                           | Loopback host port                                                             |
 
 The deployed development environment and local development use the same database (`devws_dev`). A migration that the deploy workflow applies is thus also applied for local development. Pull `main` before you continue local work.
 
 ## CI workflow (Implemented, v0.0.7)
 
-File: `.github/workflows/ci.yml`. Triggers: each `push` (all branches) and each `pull_request`. The owner works without pull requests (refer to "Review before merge"), so the push runs are the normal case.
+The workflow in `.github/workflows/ci.yml` runs for pull requests (PRs) and pushes to `main`. A push to a PR branch starts only the PR check. The test jobs and the build use the exact PR head commit. On `main`, they use the push commit.
 
-| Step                                              | Command                                                                                                                                                                                                                                                                                   |
-| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Node.js from `.nvmrc`, pnpm from `packageManager` | `actions/setup-node`, `corepack enable pnpm` (the step checks the version)                                                                                                                                                                                                                |
-| Install                                           | `pnpm install --frozen-lockfile`                                                                                                                                                                                                                                                          |
-| Lint, typecheck, format                           | `pnpm lint`, `pnpm typecheck`, `pnpm format:check`                                                                                                                                                                                                                                        |
-| Migration check                                   | `pnpm --filter @devws/web db:check-migrations --base <base>`. Base: the base commit of a pull request, the previous tip for a push to `main` (`github.event.before`), the merge base with `origin/main` for a push to another branch. No base (first push of `main`): a notice, no check. |
-| OpenAPI compatibility check                       | `node apps/web/scripts/check-openapi.ts --base <base>` (same base selection as the migration check). See [API stability policy](api.md#v1-stability-and-deprecation-policy-implemented).                                                                                                  |
-| Migrations on the empty service database          | `pnpm --filter @devws/web db:test:deploy` (with the test database guard)                                                                                                                                                                                                                  |
-| Unit tests                                        | Install the same version of age as the backup workflow. Run `pnpm test`. The backup test uses a temporary key pair and a synthetic file.                                                                                                                                                  |
-| Integration tests (with the fresh-migration test) | `pnpm test:integration`                                                                                                                                                                                                                                                                   |
-| Build without secrets                             | `env -i PATH=... HOME=... CI=true NEXT_TELEMETRY_DISABLED=1 node apps/web/scripts/with-font-fixture.ts pnpm build`                                                                                                                                                                        |
-| First-load JavaScript budget                      | `pnpm --filter @devws/web exec node scripts/check-js-budget.ts`                                                                                                                                                                                                                           |
-| Chromium for Playwright                           | `pnpm --filter @devws/web exec playwright install --with-deps --only-shell chromium`                                                                                                                                                                                                      |
-| E2E tests                                         | `node apps/web/scripts/with-font-fixture.ts pnpm test:e2e` (after the integration tests)                                                                                                                                                                                                  |
-| E2E billing controls                              | `DEVWS_E2E_BILLING_ENABLED=1 node apps/web/scripts/with-font-fixture.ts pnpm test:e2e billing.spec.ts` (after the default browser suite)                                                                                                                                                  |
-| Playwright results of a failed run                | Artifact `playwright-results`, kept for 7 days                                                                                                                                                                                                                                            |
+| Job                                    | Checks                                                                                                                                                                                                                                                                                       |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Classify changes`                     | Read the full PR diff from the merge base to the head. Select the full run for every push to `main`.                                                                                                                                                                                         |
+| `Fast checks`                          | Check the scanner checksums and scan for secrets. Install dependencies with `pnpm install --frozen-lockfile`. Run the audit, lint, type check, format check, migration check and OpenAPI check. Install age. Run `pnpm test`. Build without secrets. Check the first-load JavaScript budget. |
+| `Integration 1/4` to `Integration 4/4` | Each runner applies the migrations with `pnpm --filter @devws/web db:test:deploy`. It runs its share of the integration files in sequence. The suite includes the fresh-migration tests.                                                                                                     |
+| `E2E`                                  | Apply the migrations to a separate database. Install the Chromium headless shell and its dependencies. Run the default suite with billing off. Then run `billing.spec.ts` with synthetic billing on.                                                                                         |
+| `Compose smoke`                        | Build and test a separate Compose project.                                                                                                                                                                                                                                                   |
+| `Verify`                               | Wait for all jobs. Check each result, including the result of the integration matrix.                                                                                                                                                                                                        |
 
-Rules:
+Only a PR with a nonempty diff can use the shorter run. Every path must start with `docs/` or be a root file that ends in `.md`. The classifier reads NUL-separated paths. It checks both paths of a rename. An error, an empty diff or any other path requires the full run.
 
-- **Check name:** the job name is `Verify`. The deploy guard looks for a successful job `Verify`, and the owner checks `Verify` by hand before a merge. Do not rename the job without a change to `apps/web/scripts/deploy-guard.ts` and this document.
-- `Verify` has a 45-minute time limit. It runs the integration tests and E2E tests in sequence against its test database.
-- The job uses only `contents: read`. It uses no repository secrets. For CI workflows on pull requests from forks, GitHub gives the workflow a read-only `GITHUB_TOKEN` and withholds repository secrets. [GitHub Actions events for forks](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflows-in-forked-repositories)
-- Concurrency uses one group per branch ref or pull request ref. A new run can cancel an older run in that group. On `main`, CI uses `ci-main-<sha>` and disables cancellation of in-progress runs. Different commits thus have separate groups. GitHub keeps only one pending run in each group and can replace a pending run for the same SHA.
-- Checkout: `fetch-depth: 0` (full history) for all events. The migration check of a pull request needs the base commit. Do not use an expression such as `${{ github.event_name == 'pull_request' && 0 || 1 }}`: `0` is falsy in GitHub expressions, so the result is always `1`. The first v0.0.7 version had this error, and the check stopped with "The base commit is not available" on each pull request. `apps/web/tests/unit/ci-workflow.test.ts` makes sure that `ci.yml` has `fetch-depth: 0` and no `&& <falsy value> ||` expression.
-- Each third-party action has a full commit SHA and a version comment. The PostgreSQL service uses `public.ecr.aws/docker/library/postgres` with an exact tag and digest.
+`Fast checks` runs in parallel with classification. The integration jobs, E2E and Compose start together after classification unless the PR changes only documentation. Each database job has its own runner and PostgreSQL service. See [Tests in CI](testing.md#tests-in-ci-implemented-v007).
+
+`Verify` runs with `always()`. Classification and fast checks must succeed. For a documentation-only PR, integration, E2E and Compose must have the result `skipped`. In all other runs they must succeed. A failure, cancellation or unexpected skip fails `Verify`. Keep the name `Verify` for the deploy guard and the review procedure.
+
+- The scan, migration check and [OpenAPI check](api.md#v1-stability-and-deprecation-policy-implemented) use the same base. For a PR, use the merge base of the event base and head commits. For a push, use the previous tip of `main` (`github.event.before`). On the first push, scan the full tree. There is no previous migration or API contract to check. A missing commit in any other run fails the check.
+- Classification and fast checks use full history for PRs. Fast checks also use full history on `main`. Keep the literal `fetch-depth: 0` for these checkouts.
+- Each PR has its own concurrency group. A new run can cancel an older run for that PR. Each push to `main` has a separate group with the commit SHA and run ID. CI never cancels a previous push to `main`.
+- CI uses only `contents: read` and synthetic test values. It uses no repository secrets. Each action has a full commit SHA and a version comment. The PostgreSQL image has an exact tag and digest.
+- The Node.js jobs use `.nvmrc` and check the pnpm version against `packageManager`. CI does not share a dependency or browser cache between runs.
 
 ### Dependency and secret checks (Implemented, v0.8)
 
-The `Verify` job runs `pnpm audit` through `.github/scripts/check-audit.mjs`. A high or critical finding must match the advisory ID, severity, package, version and dependency path in `.github/security/audit-allowlist.json`. The check fails for findings after the review date and for an invalid audit report.
+The `Fast checks` job runs `pnpm audit` through `.github/scripts/check-audit.mjs`. A high or critical finding must match the advisory ID, severity, package, version and dependency path in `.github/security/audit-allowlist.json`. The check fails for findings after the review date and for an invalid audit report.
 
-The job verifies the SHA-256 checksums of the secret scanner and its allow-list. The scanner checks added lines between the PR merge base and PR head. For a push, it uses the previous tip of `main` or the merge base with `origin/main`. It reports the path, line and rule. It keeps the matching value out of the log. The allow-list in `.github/security/secret-allowlist.json` permits exact synthetic values by path, rule and SHA-256 digest. Check each exception in review. After a reviewed change, update the checksums:
+The job verifies the SHA-256 checksums of the secret scanner and its allow-list. The scanner checks added lines between the PR merge base and PR head. For a push to `main`, it checks the changes since the previous tip. It reports the path, line and rule. It keeps the matching value out of the log. The allow-list in `.github/security/secret-allowlist.json` permits exact synthetic values by path, rule and SHA-256 digest. Check each exception in review. After a reviewed change, update the checksums:
 
 ```sh
 sha256sum .github/scripts/scan-secrets.mjs .github/security/secret-allowlist.json > .github/security/secret-scanner.sha256
@@ -125,6 +120,7 @@ File: `.github/workflows/deploy-dev.yml`.
   | (b) The commit (`github.sha`) is the current tip of `main` (GitHub API `GET /repos/{repo}/branches/main`).                                                                              | `node apps/web/scripts/deploy-guard.ts all`, then `... tip`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | At the start, again directly before `prisma migrate deploy`, and again directly before `vercel deploy` |
   | (c) A CI run of `.github/workflows/ci.yml` exists for this exact commit, with event `push`, branch `main`, status `completed` and conclusion `success`, and its job `Verify` succeeded. | `deploy-guard.ts all` (API `GET .../actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=<sha>&per_page=100&page=<n>`, then `GET .../actions/runs/<id>/jobs`). The script checks each required field in the response. It reads the pages in order and stops at the first qualifying run. It requests the next page only when the response `Link` header has the relation `next` (RFC 8288 syntax: quoted or token value, any case). A `Link` field gives no next page when any link fails one of these checks, or when it has only anchored `next` links: the parameter syntax of every parameter (after `=` a non-empty token or a quoted string); a non-empty target with only RFC 3986 characters, two hexadecimal digits after each `%`, and a URL that parses; a `rel` parameter on every link; at least one relation type in the first `rel` of each link, each a registered name (RFC 8288 syntax) or a value that passes the target checks and has a scheme. Only the first `rel` of a link is checked and used. The full RFC 3986 grammar is not enforced. GitHub returns at most 1,000 runs for this filter, so after 10 pages without a qualifying run the guard refuses. | At the start                                                                                           |
 
+- Both deploy workflows use this guard. It checks the run conclusion and searches the latest job list for a completed, successful `Verify`. The order and names of the other jobs do not affect the guard. A PR run cannot qualify for deployment.
 - Permissions of the job: `contents: read` (checkout, tip of `main`) and `actions: read` (CI runs and jobs). The token is `GITHUB_TOKEN`. The guard prints commit SHAs and fixed messages only: no run ID, no ref name, and the tip only when it is a valid SHA. API errors (exit code 2) also print fixed messages: a known HTTP status, invalid JSON, a failed request, or a fixed fallback for any other error.
 - When a newer commit is pushed to `main` during the run, the next tip check stops the run before the migration or before the deployment. Start the workflow again.
 - Tests: `apps/web/tests/unit/deploy-guard.test.ts` (fake GitHub API: wrong branch, tag, a tag named `main`, a commit that is not the tip, no CI run, a failed CI run, a CI run of a `pull_request` event, no `Verify` job, a qualifying run on the second page, no further page without a `rel="next"` link or after a qualifying run, a refusal after 10 pages, exact output, the happy path). `apps/web/tests/unit/ci-workflow.test.ts` makes sure that the workflow has only `workflow_dispatch`, the ref check before the checkout and before any secret, the guard before any secret, a tip check directly before the migration and directly before the deployment, the concurrency settings, no `environment:` and only the permissions `contents: read` and `actions: read`.
@@ -467,7 +463,7 @@ A reviewer must check each migration for these changes by hand, also when the ch
 | Mode           | Where                                  | New migration                                                                                                                                | Also fails when                                                                                                                                                          |
 | -------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `--database`   | Deploy workflow (before the migration) | A migration directory with `migration.sql` that has no finished, not rolled back row in `_prisma_migrations` of the database in `DIRECT_URL` | An applied migration has a different SHA-256 checksum than the file (it was changed). An applied migration is not in the commit (the commit is older than the database). |
-| `--base <ref>` | CI, pull requests only                 | A migration directory that is not in the base commit of the pull request                                                                     | A file of a migration in the base commit was changed, deleted or added (also `migration_lock.toml`).                                                                     |
+| `--base <ref>` | CI, PRs and pushes to `main`           | A migration directory absent from the PR merge base or the previous tip of `main`                                                            | A file of a migration in the base commit was changed, deleted or added (also `migration_lock.toml`).                                                                     |
 
 - In base mode, the check stops if Git returns a migration path that is not valid UTF-8. Check the paths in both commits.
 - The database mode compares with the real state of the database. Thus a failed deployment, a skipped deployment or two quick pushes do not hide a migration.
@@ -735,9 +731,9 @@ On 2026-12-19, both manual **Deploy development** runs succeeded at commit `aecd
 The owner and each agent follow this procedure:
 
 1. Do the work of a milestone on its own branch (`v0.0.N-<name>`). Do not commit directly to `main`.
-2. Push the branch. CI runs on the branch head.
+2. Push the branch. Open a PR against `main`. Each update to the PR starts CI for the new head.
 3. An independent review of the branch happens before the merge (a person or a separate review agent that did not write the change).
-4. Before the merge, the owner opens **Actions → CI**, selects the run for the branch head commit, and makes sure that the job `Verify` is green. The commit SHA of the run must be the SHA of the branch head (`git rev-parse <branch>`). A run for an older commit does not count.
+4. Before the merge, the owner opens **Actions → CI** for the latest PR update. Compare the PR head SHA with `git rev-parse <branch>`. Check that the run and `Verify` succeeded for this head. Accept skipped integration, E2E and Compose jobs only for a documentation-only PR.
 5. Merge with fast-forward only:
 
    ```sh
@@ -749,7 +745,7 @@ The owner and each agent follow this procedure:
    If `--ff-only` fails, rebase the branch on `main`, push it, wait for `Verify` again, and get a new review of the change.
 
 6. Do not force-push to `main` (`git push --force` or `--force-with-lease` on `main`). Do not delete `main`.
-7. After the push to `main`, wait until `Verify` is green for the new tip of `main`. Then start the deployment by hand (`Deploy development`, **Run workflow**, branch `main`). The deploy guard refuses a commit without a green `Verify`.
+7. After the push to `main`, wait for the full push run and `Verify` to succeed for the new tip of `main`. Then start the deployment by hand (`Deploy development`, **Run workflow**, branch `main`). The deploy guard refuses a commit without a green `Verify`.
 
 ## External actions for the owner (Planned, owner)
 
@@ -761,7 +757,7 @@ Do these steps in this order. They create external resources. The agent did not 
 
 1. Create a repository on GitHub. Name: `developer-workspace`. Owner: your personal account. Do not add a README, a license or a `.gitignore` (the repository has them).
 2. Set the visibility to **Public**. Use GitHub Free on your personal account. Store workflow secrets as repository secrets. Keep write access with the owner.
-3. Add the remote and push `main` and the milestone branches. CI starts after each push.
+3. Add the remote and push `main` and the milestone branches. CI starts for pushes to `main` and for PRs.
 
 ### 2. Vercel project
 
@@ -811,7 +807,7 @@ GitHub Actions usage on standard hosted runners is free for public repositories.
 
 ### Estimate for one run
 
-On 21 December 2026, 15 successful `Verify` jobs took 21 to 26 minutes. The median was 21 minutes 45 seconds. Integration tests took the most time. The 45-minute limit allows for slower tests and downloads.
+On 21 December 2026, 15 successful serial `Verify` jobs took 21 to 26 minutes. The median was 21 minutes 45 seconds. Integration tests took the most time. The parallel workflow gives each integration job and E2E 45 minutes for tests and downloads.
 
 In [run 50865321117, attempt 1](https://github.com/AtanasRaev/developer-workspace/actions/runs/50865321117/job/156997901181), the Chromium installation took 7 minutes 26 seconds. The job reached the previous 30-minute limit during the E2E tests. CI now installs only the Chromium headless shell and its dependencies.
 
@@ -824,23 +820,9 @@ The deployment estimates use the original 2-core runner without caches. Actual r
 | Alias check and smoke tests                                         | 0.5 to 1.5              |
 | **Total for one deploy run**                                        | **about 6 to 9, use 8** |
 
-- Each branch push starts a CI run. A new push to the same branch other than `main` can cancel a running branch check.
-- An open pull request also starts a CI run for each push to its branch.
-- The workflow keeps the `playwright-results` artifact for seven days after a failed run.
+The parallel jobs use more runners at the same time. In [run 50949877304](https://github.com/AtanasRaev/developer-workspace/actions/runs/50949877304), dependency installation took about 8 seconds. Chromium installation took about 20 seconds. These times give little scope for savings from a shared cache for fork PRs.
 
-### Ways to use fewer minutes (decisions for the owner, not done)
-
-These changes reduce minutes. Some reduce the CI coverage. The agent did not make them.
-
-| Change                                                                           | Saving (estimate)                                                   | Effect on coverage                                                                                                                                       |
-| -------------------------------------------------------------------------------- | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Push less often: commit locally and push when the branch is ready for review     | Largest                                                             | None                                                                                                                                                     |
-| Cache the pnpm store and the Playwright browser (`actions/cache`)                | 1 to 2 minutes for each run                                         | None. One more third-party action.                                                                                                                       |
-| Skip CI for changes to documentation only (`paths-ignore: ['**.md', 'docs/**']`) | One run for each documentation push                                 | A documentation commit has no `Verify` result. The procedure and the deploy guard need `Verify` for the commit, so the next code commit must come first. |
-| Run E2E only on `main` and on the last push before review                        | 3 to 5 minutes for each other run                                   | Branch pushes get no E2E check.                                                                                                                          |
-| Use the build of `Build without secrets` for E2E (one build)                     | 1.5 to 2 minutes for each run                                       | The E2E build would not use the synthetic E2E values in the build step. Needs a test change.                                                             |
-| Shorter artifact retention (for example 3 days)                                  | Storage only                                                        | None                                                                                                                                                     |
-| Cancel CI runs on `main` too (one group for `main`)                              | Small: the owner pushes to `main` about one time for each milestone | A commit on `main` can be left without a `Verify` result, and then the deploy guard refuses it. Not recommended.                                         |
+The workflow keeps the `playwright-results` artifact for seven days after an E2E failure.
 
 ## Limits and risks (Implemented, v0.0.7)
 

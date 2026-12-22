@@ -21,7 +21,7 @@ This document describes the automated tests, the commands that run them, and the
 
 1. Tests change data only in the test database. The database name must end with `_test`. The test database guard (`apps/web/prisma/db-target-guard.ts`) checks the URL before each connection. Refer to "Test database guard" in [docs/database.md](database.md). Do not make the guard weaker.
 2. Before a test deletes data or drops a schema, it reads `current_database()` from the server. The name must end with `_test`. Refer to "Guard checks" for each check.
-3. Do not run the integration tests and the E2E tests at the same time. Do not run two integration runs or two E2E runs at the same time. They use the same test database and the same rate-limit counters.
+3. Run the local integration and E2E suites in sequence. Never run two suites against the same database at the same time. They share the rate-limit counters. Parallel CI jobs use separate runners and databases.
 4. The tests use synthetic secrets and synthetic email addresses (`@example.com`). They do not read authentication values from `apps/web/.env`.
 5. Do not print, log or save the database URLs. The tests do not show the output of the Prisma CLI, because it can contain the host name.
 6. Screenshots and traces of the E2E tests show synthetic users only. They are in `apps/web/test-results/`. Git ignores this directory.
@@ -320,17 +320,18 @@ The plan made this check manual. `integration/api-logging.test.ts` ("one request
 
 ## Tests in CI (Implemented, v0.0.7)
 
-The CI job `Verify` (`.github/workflows/ci.yml`) runs all tests for each push and each pull request. The job has a 45-minute time limit. The owner checks `Verify` by hand before a merge. Refer to [docs/deployment.md](deployment.md), "CI workflow".
+The [CI workflow](deployment.md#ci-workflow-implemented-v007) runs unit tests for every PR and push to `main`. Only documentation-only PRs skip integration, E2E and Compose. The owner checks the final `Verify` result before a merge.
 
-- The database is a PostgreSQL 17 service container (`public.ecr.aws/docker/library/postgres:17.11-alpine` with a digest). It is new and empty for each run.
-- `TEST_DATABASE_URL` is `postgresql://devws_test_owner:ci-only-password-not-a-secret@localhost:5432/devws_test`. The user name, the password and the database exist only in the container. The test database guard accepts the URL (host, user, name with `_test`). `DATABASE_URL` and `DIRECT_URL` are not set in CI.
-- Run the migrations, the unit tests, and the integration tests in that order. Make a build without secrets. Check the JavaScript budget. Install the Chromium headless shell and its system libraries. Run the E2E tests.
+- Each integration shard and the E2E job has a new PostgreSQL 17 service container. The jobs use the same pinned image and synthetic settings on separate runners. Each job runs `pnpm --filter @devws/web db:test:deploy` with the test database guard. The database name ends with `_test`. CI sets only `TEST_DATABASE_URL` for these tests.
+- `.github/scripts/integration-shard.mjs` gets the full file list from Vitest. It assigns the longest files first to the shard with the lowest estimated time. New files get a default time. The script checks that the four lists cover each file once. It checks the Vitest path filters before the tests start. Each shard keeps `fileParallelism: false`.
+- To repeat one shard locally, migrate the guarded test database first. Run `pnpm --filter @devws/web exec node ../../.github/scripts/integration-shard.mjs 1`. Use a shard number from 1 to 4. Wait for the command to finish before you run another shard.
+- The browser job runs one worker. The default suite skips the billing case. The second run enables synthetic billing and runs that case.
 - `CI=true` turns on `forbidOnly` in `playwright.config.ts`. A `test.only` then fails the run.
 - After a failure, the artifact `playwright-results` contains the screenshots and traces (synthetic users only) for 7 days.
 
 ### Run the CI sequence locally (Implemented, v0.0.7)
 
-Use a disposable loopback PostgreSQL cluster if Docker is unavailable. The complete integration suite includes tests that create roles and change grants in the test database. The commands run in the same order as in CI:
+Use a disposable loopback PostgreSQL cluster if Docker is unavailable. The complete integration suite includes tests that create roles and change grants in the test database. Use this sequence when the local suites share one test database.
 
 ```sh
 pnpm install --frozen-lockfile

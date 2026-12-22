@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -183,44 +183,180 @@ describe("workflow checks", () => {
 });
 
 describe("ci.yml", () => {
-  it("checks out the full history, so the pull request migration check has the base commit", () => {
-    // Regression (v0.0.7 review): `${{ github.event_name == 'pull_request' && 0 || 1 }}` is
-    // always 1, because 0 is falsy in GitHub expressions. A depth-1 checkout of the merge commit
-    // has no base commit, and `check-migrations.ts --base` stops with exit code 2.
-    expect(values(ci, "fetch-depth")).toEqual(["0"]);
+  const workflow = parseDocument(ci);
+  const job = (name: string) => workflow.getIn(["jobs", name], true);
+  const firstPushGuard =
+    "github.event_name == 'pull_request' || github.event.before != '0000000000000000000000000000000000000000'";
+
+  it("checks out the full history for the diff, base checks and historical tests", () => {
+    // A literal zero prevents the depth-1 checkout regression from v0.0.7.
+    for (const name of ["changes", "fast"]) {
+      expect(workflow.getIn(["jobs", name, "steps", 0, "with", "fetch-depth"])).toBe(0);
+    }
+    for (const name of ["fast", "integration", "e2e", "compose-smoke"]) {
+      expect(workflow.getIn(["jobs", name, "steps", 0, "with", "ref"])).toBe(
+        "${{ github.event.pull_request.head.sha || github.sha }}",
+      );
+    }
+    expect(values(ci, "persist-credentials")).toEqual(Array(5).fill("false"));
   });
 
-  it("runs the migration check for pull requests and pushes against a base commit", () => {
-    expect(ci).toContain("PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}");
-    expect(ci).toContain("BEFORE_SHA: ${{ github.event.before }}");
-    expect(ci).toContain("git merge-base HEAD origin/main");
-    expect(ci).toContain('db:check-migrations --base "${base}"');
-    // The step has no `if:`. It runs for each event.
-    const step = ci.slice(ci.indexOf("- name: Check the migrations against the base commit"));
-    expect(step.slice(0, step.indexOf("run: |"))).not.toMatch(/^\s*if:/m);
+  it("checks the PR head against its merge base and a main push against its previous tip", () => {
+    const range = ci.split("id: range")[1]!.split("\n      - name: ")[0]!;
+    expect(range).toContain("PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}");
+    expect(range).toContain("PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}");
+    expect(range).toContain("BEFORE_SHA: ${{ github.event.before }}");
+    expect(range).toContain('test "$head" = "$PR_HEAD_SHA"');
+    expect(range).toContain('base="$(git merge-base "$PR_BASE_SHA" "$head")"');
+    expect(range).toContain('base="$BEFORE_SHA"');
+    expect(range).toContain('echo "base=$base" >> "$GITHUB_OUTPUT"');
+    expect(range).toContain('node .github/scripts/scan-secrets.mjs "$base" "$head"');
   });
 
-  it("runs the OpenAPI compatibility check for pull requests and pushes", () => {
-    const step = ci
-      .split("\n      - name: ")
-      .find((text) => text.startsWith("Check the OpenAPI contract"));
-    expect(step).toContain('base="${PR_BASE_SHA}"');
-    expect(step).toContain('base="${BEFORE_SHA}"');
-    expect(step).toContain("git merge-base HEAD origin/main");
-    expect(step).toContain('node apps/web/scripts/check-openapi.ts --base "${base}"');
-    expect(step?.slice(0, step.indexOf("run: |"))).not.toMatch(/^\s*if:/m);
+  it.each([
+    ["Check the migrations", 'pnpm --filter @devws/web db:check-migrations --base "$BASE"'],
+    ["Check the OpenAPI contract", 'node apps/web/scripts/check-openapi.ts --base "$BASE"'],
+  ])("runs %s for every PR and every push with a previous tip", (name, command) => {
+    const step = ci.split("\n      - name: ").find((text) => text.startsWith(name));
+    expect(step).toContain(`if: ${firstPushGuard}`);
+    expect(step).toContain("BASE: ${{ steps.range.outputs.base }}");
+    expect(step).toContain(`run: ${command}`);
   });
 
-  it("gives each commit on main its own concurrency group", () => {
-    const groups = values(ci, "group");
-    expect(groups).toHaveLength(1);
-    const [group] = groups;
-    expect(group).toContain("format('ci-main-{0}', github.sha)");
-    expect(group).toContain("format('ci-{0}', github.ref)");
+  it("runs once per PR update and gives each main push its own concurrency group", () => {
+    expect(workflow.toJS().on).toEqual({ push: { branches: ["main"] }, pull_request: null });
+    expect(values(ci, "group")).toEqual([
+      "${{ github.event_name == 'push' && format('ci-main-{0}-{1}', github.sha, github.run_id) || format('ci-{0}', github.ref) }}",
+    ]);
+    expect(values(ci, "cancel-in-progress")).toEqual([
+      "${{ github.event_name == 'pull_request' }}",
+    ]);
   });
 
   it("keeps the job name Verify for the deploy guard and the owner review", () => {
     expect(ci).toMatch(/^  verify:\n    name: Verify$/m);
+    expect(workflow.getIn(["jobs", "verify", "if"])).toBe("always()");
+    expect(workflow.toJS().jobs.verify.needs).toEqual([
+      "changes",
+      "fast",
+      "integration",
+      "e2e",
+      "compose-smoke",
+    ]);
+  });
+
+  it(
+    "requires a nonempty docs-only PR diff and checks both names of a rename",
+    { timeout: 30_000 },
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), "devws-ci-paths-"));
+      const git = (...args: string[]) =>
+        execFileSync(
+          "git",
+          [
+            "-c",
+            "user.name=CI",
+            "-c",
+            "user.email=ci@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            ...args,
+          ],
+          { cwd: dir, encoding: "utf8" },
+        ).trim();
+      try {
+        git("init", "--quiet");
+        mkdirSync(join(dir, "docs"));
+        writeFileSync(join(dir, "app.ts"), "app");
+        writeFileSync(join(dir, "docs", "old"), "old");
+        git("add", ".");
+        git("commit", "-qm", "base");
+        const base = git("rev-parse", "HEAD");
+        const check = (head: string) =>
+          execFileSync(process.execPath, [join(WORKFLOWS, "../scripts/docs-only.mjs")], {
+            cwd: dir,
+            encoding: "utf8",
+            stdio: "pipe",
+            env: { ...process.env, PR_BASE_SHA: base, PR_HEAD_SHA: head },
+          }).trim();
+        const changed = () => {
+          git("add", ".");
+          return check(git("commit-tree", git("write-tree"), "-p", base, "-m", "change"));
+        };
+        expect(check(base)).toBe("docs_only=false");
+        expect(check("0".repeat(40))).toBe("docs_only=false");
+        writeFileSync(join(dir, "README.md"), "root");
+        writeFileSync(join(dir, "docs", "one\ntwo"), "docs");
+        expect(changed()).toBe("docs_only=true");
+        git("mv", "app.ts", "docs/app.ts");
+        expect(changed()).toBe("docs_only=false");
+        git("mv", "docs/app.ts", "app.ts");
+        git("mv", "docs/old", "outside");
+        expect(changed()).toBe("docs_only=false");
+        git("mv", "outside", "docs/old");
+        mkdirSync(join(dir, "src"));
+        writeFileSync(join(dir, "src", "README.md"), "nested");
+        expect(changed()).toBe("docs_only=false");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("rejects unsuccessful jobs and accepts skips only for the three docs-only PR jobs", () => {
+    const script = workflow.getIn(["jobs", "verify", "steps", 0, "run"]);
+    if (typeof script !== "string") throw new Error("Missing Verify script");
+    const results = {
+      CHANGES: "success",
+      FAST: "success",
+      INTEGRATION: "success",
+      E2E: "success",
+      COMPOSE: "success",
+    };
+    const check = (env: Record<string, string>) =>
+      spawnSync("bash", ["-c", script], {
+        env: {
+          NODE_ENV: "test",
+          GITHUB_EVENT_NAME: "pull_request",
+          DOCS_ONLY: "false",
+          ...results,
+          ...env,
+        },
+      }).status;
+    expect(check({})).toBe(0);
+    for (const key of Object.keys(results)) {
+      for (const result of ["failure", "cancelled", "skipped", ""]) {
+        expect(check({ [key]: result })).toBe(1);
+      }
+    }
+    const docs = { DOCS_ONLY: "true", INTEGRATION: "skipped", E2E: "skipped", COMPOSE: "skipped" };
+    expect(check(docs)).toBe(0);
+    expect(check({ ...docs, GITHUB_EVENT_NAME: "push" })).toBe(1);
+    expect(check({ ...docs, FAST: "skipped" })).toBe(1);
+    expect(check({ ...docs, E2E: "failure" })).toBe(1);
+  });
+
+  it("uses four integration shards and separate guarded services for integration and E2E", () => {
+    expect(workflow.toJS().jobs.integration.strategy).toEqual({
+      "fail-fast": false,
+      matrix: { shard: [1, 2, 3, 4] },
+    });
+    for (const name of ["integration", "e2e"]) {
+      const suite = job(name);
+      if (!isMap(suite)) throw new Error("Expected a test job");
+      expect(suite.getIn(["services", "postgres", "image"])).toMatch(
+        /postgres:17\.11-alpine@sha256:[0-9a-f]{64}$/,
+      );
+      expect(suite.getIn(["env", "TEST_DATABASE_URL"])).toMatch(/_test$/);
+      expect(suite.get("timeout-minutes")).toBe(45);
+      const steps = suite.get("steps", true);
+      if (!isSeq(steps)) throw new Error("Expected test steps");
+      expect(steps.items.filter(isMap).map((step) => step.get("run"))).toContain(
+        "pnpm --filter @devws/web db:test:deploy",
+      );
+    }
   });
 
   it("runs the enabled billing browser test after the default E2E suite", () => {
@@ -235,12 +371,12 @@ describe("ci.yml", () => {
     expect(steps[billing]).not.toMatch(/^\s*if:/m);
   });
 
-  it("limits Verify to 45 minutes and installs only the Chromium headless shell with its dependencies", () => {
-    const verify = parseDocument(ci).getIn(["jobs", "verify"], true);
-    if (!isMap(verify)) throw new Error("Expected a Verify job mapping");
-    expect(verify.get("timeout-minutes")).toBe(45);
-    const steps = verify.get("steps", true);
-    if (!isSeq(steps)) throw new Error("Expected a sequence of Verify steps");
+  it("limits E2E to 45 minutes and installs only the Chromium headless shell with its dependencies", () => {
+    const e2e = job("e2e");
+    if (!isMap(e2e)) throw new Error("Expected an E2E job mapping");
+    expect(e2e.get("timeout-minutes")).toBe(45);
+    const steps = e2e.get("steps", true);
+    if (!isSeq(steps)) throw new Error("Expected a sequence of E2E steps");
     expect(steps.items.filter(isMap).map((step) => step.get("run"))).toContain(
       "pnpm --filter @devws/web exec playwright install --with-deps --only-shell chromium",
     );
@@ -276,7 +412,7 @@ describe("all workflows", () => {
 
     expect(counts, "Check each changed workflow and update its expected reference count").toEqual({
       "backup-production.yml": 3,
-      "ci.yml": 4,
+      "ci.yml": 9,
       "deploy-dev.yml": 2,
       "deploy-production.yml": 2,
       "merge-outbox.yml": 2,
