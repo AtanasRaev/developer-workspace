@@ -11,6 +11,7 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Documentation
 
+- Recorded the [owner checks on 2026-12-22](docs/roadmap.md#owner-checks-on-2026-12-22-implemented) for production access, scheduled backup and restore, and Stripe Checkout in the development sandbox.
 - Recorded the [v1.0.0 production deployment](docs/roadmap.md#v100-release-and-production-deployment-implemented), smoke test results and open owner checks.
 
 ## [1.0.0] - 2026-12-22
