@@ -73,6 +73,16 @@ After a production release that includes G2, check that every rollback target in
 
 G4 part 2 adds merge handling for saved connections across workspaces. G5 adds Team authorization and confirmation. G6 expands repository details and CI status. The pilot remains until the owner moves the existing project.
 
+## AI Agents monitoring (Planned)
+
+Add read-only support for `herdr-core`. Show device names, agent profiles, project associations, history and indicators for finished turns and errors. Add in-app notifications.
+
+## Financial backend improvements (Planned)
+
+List workspace invoices with payment status, due dates and overdue status. Show the total outstanding, uninvoiced time, lifetime budget use, client totals and earnings history. Add CSV exports for reports and invoices. Add currency and time zone settings. Use one date range rule.
+
+Postpone member breakdowns, expenses, profitability, taxes, currency conversion and online payments.
+
 ## v0.3 — GitHub integration (Implemented and owner-accepted)
 
 ### Implemented

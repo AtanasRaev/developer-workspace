@@ -142,8 +142,8 @@ function redirect(res: Response, destination: string) {
   expect(res.status).toBe(303);
   expect(res.headers.get("location")).toBe(destination);
 }
-async function disconnect() {
-  await slots.updateMany({
+async function disconnect(target = slots) {
+  await target.updateMany({
     where: a.scope,
     data: {
       binding: null,
@@ -1050,13 +1050,13 @@ it.each([
   },
 );
 
-const listPrs = () =>
+const listPrs = (revision = 1) =>
   operationRequest(
     "listGitHubPullRequests",
     {
       cookie: a.cookie,
       params: a.params,
-      query: "?revision=1&page=1",
+      query: `?revision=${revision}&page=1`,
     },
     false,
   );
@@ -1413,6 +1413,17 @@ describe("signed access events", () => {
       hint.accountId,
       hint.repositoryIds,
     ]);
+    // Checks use whole milliseconds. Let the next check start strictly after the event.
+    await expect
+      .poll(
+        async () => {
+          const result = await client.query(`SELECT 1 FROM "ProjectGitHubRepository"
+        WHERE "recheckAt" >= date_trunc('milliseconds', clock_timestamp())`);
+          return result.rowCount;
+        },
+        { interval: 1 },
+      )
+      .toBe(0);
   });
   const collaborator = path + "collaborators/" + githubUser.login + "/permission";
   const list = path + "pulls";
@@ -1466,6 +1477,50 @@ describe("signed access events", () => {
       expect(paths()).not.toContain(ticket);
     });
   }
+
+  it("keeps a loss during recovery and checks again on the next list", async () => {
+    await lose();
+    const lost = await current();
+    let during: typeof lost | undefined;
+    server.handlers[collaborator] = async () => {
+      await send();
+      during = await current();
+      return Response.json(role);
+    };
+    await data(await call("changeGitHubRepositoryConnection", { action: "check", revision: 1 }));
+    expect(during).toEqual({ ...lost, recheckAt: expect.any(Date) });
+    expect(await current()).toMatchObject({ accessLost: false, revision: 2 });
+    server.calls.mockClear();
+    server.handlers[collaborator] = () => Response.json({ ...role, permission: "read" });
+    expect((await listPrs(2)).status).toBe(409);
+    expect(paths()).toContain(collaborator);
+    expect(paths()).not.toContain(list);
+    expect(await current()).toMatchObject({
+      accessLost: true,
+      lossReason: "role_lost",
+      revision: 3,
+    });
+  });
+
+  it("skips a connection disconnected while the event waits for its row", async () => {
+    const { pending } = await db.$transaction(async (tx) => {
+      await disconnect(tx.projectGitHubRepository);
+      const pending = send();
+      await expect
+        .poll(
+          async () => {
+            const locks = await tx.$queryRaw`SELECT 1 FROM pg_locks
+          WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))`;
+            return locks;
+          },
+          { interval: 5, timeout: 500 },
+        )
+        .not.toHaveLength(0);
+      return { pending };
+    });
+    expect((await pending).status).toBe(200);
+    expect(await current()).toMatchObject({ binding: null, revision: 2, recheckAt: null });
+  });
 
   it("counts a check at the event time as stale", async () => {
     await send();

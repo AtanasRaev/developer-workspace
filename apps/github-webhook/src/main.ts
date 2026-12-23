@@ -12,7 +12,9 @@ try {
     process.env.GITHUB_WEBHOOK_DATABASE_SCHEMA ?? "devws_webhook",
   );
   const app = appRoute(process.env, db.recheck);
-  if (!secret && !app) throw new Error("invalid_configuration");
+  const appConfigured =
+    process.env.GITHUB_APP_ID !== undefined || process.env.GITHUB_APP_WEBHOOK_SECRET !== undefined;
+  if (!app && (appConfigured || !secret)) throw new Error("invalid_configuration");
   const server = createWebhookServer({
     app,
     secret: secret ? Buffer.from(secret) : undefined,
@@ -35,5 +37,6 @@ try {
   }
   server.listen(port, "127.0.0.1");
 } catch {
+  console.error("invalid_configuration");
   process.exitCode = 1;
 }

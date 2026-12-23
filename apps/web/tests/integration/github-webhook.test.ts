@@ -2,6 +2,7 @@ import { signedAccessEvent } from "../setup/github-access-event";
 import { createTeamWorkspace } from "../setup/users";
 import { spawnSync } from "node:child_process";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { Client, Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import type { Prisma } from "@/generated/prisma/client";
@@ -147,9 +148,6 @@ it("requires fresh runtime evidence and disabled execution for the catalog check
     await expect(
       webhookRoleOperation(operator, target.database, "enable", evidence),
     ).rejects.toThrow("invalid_catalog_evidence");
-    await expect(
-      webhookRoleOperation(operator, target.database, "install", evidence),
-    ).rejects.toThrow("ingest_schema_already_present");
     await webhookRoleOperation(operator, target.database, "disable");
     try {
       expect(await check()).toBe(false);
@@ -170,6 +168,59 @@ it("requires fresh runtime evidence and disabled execution for the catalog check
     await operator.end();
   }
 });
+
+it("updates only a disabled pilot with catalog evidence and preserves it on App install", async () => {
+  const { connection } = await connectToTestDatabase();
+  const target = databaseIdentity(process.env.TEST_DATABASE_URL!).database;
+  const runtime = new Client(poolConfig(runtimeUrl));
+  try {
+    await runtime.connect();
+    const evidence = await observeReadiness(connection, runtime);
+    const install = (kind: "pilot" | "app") =>
+      webhookRoleOperation(connection, target, "install", evidence, kind);
+    const pilot = async () => {
+      const { rows } = await connection.query(
+        `SELECT prosrc, proacl FROM pg_proc WHERE oid = '${routine}'::regproc`,
+      );
+      return rows[0];
+    };
+    // Before G3 part 2 the pilot had neither the predicate nor the column grant.
+    const sql = await readFile("prisma/webhook/ingest.sql", "utf8");
+    await connection.query(sql.replace(' AND a."connectionId" IS NULL', ""));
+    await connection.query(
+      'REVOKE SELECT ("connectionId") ON "CompletedTimerSessionPullRequest" FROM devws_webhook_owner',
+    );
+    const old = await pilot();
+    await expect(install("pilot")).rejects.toThrow("receiver_execution_enabled");
+    expect(await pilot()).toEqual(old);
+    await expect(webhookRoleOperation(connection, target, "check")).rejects.toThrow(
+      "unexpected_table_privileges",
+    );
+    await webhookRoleOperation(connection, target, "disable");
+    await install("pilot");
+    expect((await pilot()).prosrc).toContain('a."connectionId" IS NULL');
+    expect(await webhookRoleOperation(connection, target, "check", evidence)).toBe(false);
+    await webhookRoleOperation(connection, target, "enable");
+    const updated = await pilot();
+    await connection.query("ALTER SCHEMA devws_webhook OWNER TO devws_app_runtime");
+    try {
+      await expect(install("app")).rejects.toThrow("unexpected_webhook_schema_owner");
+    } finally {
+      await connection.query("ALTER SCHEMA devws_webhook OWNER TO CURRENT_USER");
+    }
+    await expect(
+      webhookRoleOperation(connection, target, "check", undefined, "app"),
+    ).rejects.toThrow("unsafe_webhook_privileges");
+    await install("app");
+    expect(await webhookRoleOperation(connection, target, "check", evidence, "app")).toBe(false);
+    expect(await webhookRoleOperation(connection, target, "check")).toBe(true);
+    expect(await pilot()).toEqual(updated);
+  } finally {
+    await runtime.end();
+    await connection.end();
+  }
+});
+
 beforeEach(() => resetTestDatabase(db));
 afterAll(async () => {
   await receiverPool?.end();
@@ -1316,7 +1367,7 @@ it("isolates App execution, checks both grant lists and changes only matching Pe
     await savedProject({ installationId: "23" });
     await savedProject({ accountId: "34" });
     await savedProject({ repositoryId: "45" });
-    await savedProject({ accessLost: true, lossReason: "role_lost", url: null });
+    const lost = await savedProject({ accessLost: true, lossReason: "role_lost", url: null });
     await connectedProject();
     const disconnected = await savedProject();
     await connection.query(disconnect, [disconnected.projectId, disconnected.workspaceId]);
@@ -1344,14 +1395,14 @@ it("isolates App execution, checks both grant lists and changes only matching Pe
       expect(await response.json()).toEqual({ outcome: "recheck" });
     expect(await rows()).toEqual(
       before.map((row) =>
-        [active, archived].some((match) => match.projectId === row.projectId)
+        [active, archived, lost].some((match) => match.projectId === row.projectId)
           ? { ...row, recheckAt: expect.any(Date) }
           : row,
       ),
     );
     const all = await send("installation", "suspend", { installation: { id: 22, account: null } });
     expect(await all.json()).toEqual({ outcome: "recheck" });
-    expect(await slots.count({ where: { recheckAt: { not: null } } })).toBe(5);
+    expect(await slots.count({ where: { recheckAt: { not: null } } })).toBe(6);
     expect(await receipts()).toHaveLength(0);
     expect(await db.outboxEvent.count()).toBe(0);
   } finally {

@@ -31,15 +31,7 @@ const accessGrants: Grant[] = [
   {
     table: "ProjectGitHubRepository",
     privilege: "SELECT",
-    columns: [
-      "workspaceId",
-      "projectId",
-      "appId",
-      "installationId",
-      "accountId",
-      "repositoryId",
-      "accessLost",
-    ],
+    columns: ["workspaceId", "projectId", "appId", "installationId", "accountId", "repositoryId"],
   },
   { table: "ProjectGitHubRepository", privilege: "UPDATE", columns: ["recheckAt"] },
 ];
@@ -138,7 +130,7 @@ async function provisionWebhookRoles(db: Client, database: string) {
   await checkCallableRoutines(db);
 }
 
-async function assertOperator(db: Client, target: string) {
+export async function assertOperator(db: Client, target: string) {
   const { rows } = await db.query<{ name: string; safe: boolean }>(`
     SELECT current_database() AS name, session_user = current_user
       AND current_user NOT IN ('${runtime}', '${owner}', '${receiver}')
@@ -151,17 +143,17 @@ async function assertOperator(db: Client, target: string) {
     throw new RoleError("unexpected_operator_or_database");
 }
 
-async function configureWebhook(db: Client, firstInstallOnly: boolean, target: Receiver) {
+async function configureWebhook(db: Client, catalogEvidence: boolean, target: Receiver) {
   const routine = routines[target];
   await requireRoles(db);
-  await db.query(
-    firstInstallOnly ? "CREATE SCHEMA devws_webhook" : "CREATE SCHEMA IF NOT EXISTS devws_webhook",
-  );
+  await db.query("CREATE SCHEMA IF NOT EXISTS devws_webhook");
   const { rows } = await db.query<{ trusted: boolean }>(`
     SELECT pg_get_userbyid(nspowner) = current_user AS trusted
     FROM pg_namespace WHERE nspname = 'devws_webhook'
   `);
   if (!rows[0]?.trusted) throw new RoleError("unexpected_webhook_schema_owner");
+  if (catalogEvidence && (await checkRoutine(db, routine)))
+    throw new RoleError("receiver_execution_enabled");
   // The receiver uses its own schema. Only the owner can read the app rows used by ingest.
   await db.query(`REVOKE ALL ON SCHEMA devws_webhook FROM PUBLIC;
     GRANT USAGE ON SCHEMA public TO ${owner};
@@ -263,7 +255,7 @@ async function checkCallableRoutines(db: Client) {
   if (!rows[0]?.safe) throw new RoleError("unsafe_callable_routines");
 }
 
-async function checkWebhook(db: Client, target: Receiver, enabled?: boolean) {
+export async function checkWebhook(db: Client, target: Receiver, enabled?: boolean) {
   await requireRoles(db);
   await checkTableGrants(db, runtime, runtimeGrants);
   await checkReceiverTableGrants(db);
@@ -409,12 +401,6 @@ export async function webhookRoleOperation(
         await provisionWebhookRoles(db, target);
         break;
       case "install":
-        if (runtimeEvidence) {
-          const { rows } = await db.query<{ present: boolean }>(
-            "SELECT to_regnamespace('devws_webhook') IS NOT NULL AS present",
-          );
-          if (rows[0]?.present !== false) throw new RoleError("ingest_schema_already_present");
-        }
         await configureWebhook(db, runtimeEvidence !== undefined, kind);
         break;
       case "enable":
