@@ -82,13 +82,16 @@ export function getGitHubPilot(
   }
 }
 
+const permissions = z
+  .record(z.string(), z.enum(["read", "write", "admin"]))
+  .refine((p) => Object.keys(p).length > 0);
 export const installationSchema = z.object({
   id: githubId,
   app_id: githubId,
   account: z.object({ id: githubId, type: accountType }),
-  suspended_at: z.string().nullable(),
+  suspended_at: z.iso.datetime({ offset: true }).nullable(),
   repository_selection: z.enum(["all", "selected"]),
-  permissions: z.record(z.string(), z.string()),
+  permissions,
 });
 export const tokenCredential = z.object({
   token: z
@@ -99,7 +102,7 @@ export const tokenCredential = z.object({
 });
 export const tokenDetails = z.object({
   expires_at: z.iso.datetime(),
-  permissions: z.record(z.string(), z.string()),
+  permissions,
 });
 const repositoriesSchema = z.object({
   total_count: z.int().nonnegative(),

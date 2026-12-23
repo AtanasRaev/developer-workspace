@@ -705,7 +705,14 @@ it.each(cases)("$operationId: $principal", async ({ operation, principal }) => {
   const code = sessionDenialCode(operation, principal);
   const { options, status } = await prepare(operation, principal, code === undefined);
   const response = await request(operation, options, code !== undefined);
-  if (code !== undefined) {
+  if (
+    principal === "anonymous" &&
+    apiAuthorizationMatrix[operation.operationId]?.anonymous === 303
+  ) {
+    expect(response.status).toBe(303);
+    expect(new URL(response.headers.get("location")!).pathname).toBe("/app");
+    expect(new URL(response.headers.get("location")!).search).toBe("?github=failed");
+  } else if (code !== undefined) {
     const rule = apiAuthorizationMatrix[operation.operationId]!;
     if (principal !== "anonymous")
       expect(ERROR_STATUS[code]).toBe(sessionAccess[rule.session][principal]);

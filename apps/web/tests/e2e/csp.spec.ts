@@ -63,3 +63,19 @@ test("authentication rejects oversized JSON with a fixed 413", async ({ request,
     message: "The request body is too large.",
   });
 });
+
+for (const path of ["/api/v1/github/callback", "/api/v1/github/setup"]) {
+  test(`${path} redirects without a referrer or cache`, async ({ request, baseURL }) => {
+    const response = await request.get(path + "?code=synthetic&state=synthetic", {
+      maxRedirects: 0,
+    });
+    expect(response.status()).toBe(303);
+    expect(response.headers()).toMatchObject({
+      location: baseURL + "/app?github=failed",
+      "referrer-policy": "no-referrer",
+      "cache-control": "no-store",
+    });
+    expect(await response.text()).toBe("");
+    expect((await request.head(path, { maxRedirects: 0 })).status()).toBe(405);
+  });
+}

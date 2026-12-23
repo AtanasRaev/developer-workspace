@@ -6,7 +6,7 @@ const key = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.expor
   type: "pkcs8",
 });
 
-export const token = randomBytes(24).toString("base64url");
+export const token = ["ghs", randomBytes(48).toString("base64url")].join("_");
 export const repositoryUrl = "https://github.com/TestOwner/TestRepo";
 
 export function configureGitHubPilot(workspaceId: string, extra = {}) {
@@ -28,7 +28,16 @@ export function configureGitHubPilot(workspaceId: string, extra = {}) {
 export const installation = {
   id: 22,
   app_id: 11,
-  account: { id: 33, type: "User" },
+  account: { id: 33, type: "User", login: "TestOwner" },
+  target_id: 33,
+  target_type: "User",
+  app_slug: "synthetic-app",
+  events: [],
+  created_at: "2026-01-01T00:00:00Z",
+  updated_at: "2026-01-01T00:00:00Z",
+  suspended_by: null,
+  repositories_url: "https://api.github.com/installation/repositories",
+  html_url: "https://github.com/settings/installations/22",
   suspended_at: null,
   repository_selection: "selected",
   permissions: { metadata: "read" },
@@ -37,7 +46,10 @@ export const installation = {
 export function repository(fullName = "TestOwner/TestRepo", extra = {}) {
   return {
     id: 44,
-    owner: { id: 33, type: "User" },
+    owner: { id: 33, type: "User", login: fullName.split("/")[0] },
+    name: fullName.split("/")[1],
+    private: true,
+    visibility: "private",
     full_name: fullName,
     html_url: `https://github.com/${fullName}`,
     ...extra,

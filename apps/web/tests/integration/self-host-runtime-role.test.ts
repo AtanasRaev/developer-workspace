@@ -824,11 +824,8 @@ it("can read, connect, check and disconnect a pilot with the restricted login", 
   const { id: projectId } = await fixtureDb.project.create({
     data: { workspaceId, name: "Pilot", creationKey: randomUUID() },
   });
-  const args = [
-    { authMethod: "session", userId, sessionId: randomUUID() },
-    workspaceId,
-    projectId,
-  ] as const;
+  const { id: sessionId } = await fixtureDb.session.findFirstOrThrow({ where: { userId } });
+  const args = [{ authMethod: "session", userId, sessionId }, workspaceId, projectId] as const;
   configureGitHubPilot(workspaceId);
   mockGitHub();
   try {
@@ -870,8 +867,11 @@ it("can complete a Personal connection with the restricted runtime grants", asyn
     expect((await callback(args[0], { state, code: randomUUID() })).status).toBe(303);
     const flow = await readFlow(...args);
     if (flow.status !== "choose") throw new Error("Missing choice");
-    const { repositoryId, choice } = flow.candidates[0]!;
-    await writeFlow(...args, { action: "choose", repositoryId, choice });
+    await writeFlow(...args, {
+      action: "choose",
+      repositoryId: flow.candidates[0]!.repositoryId,
+      flowId: flow.flowId,
+    });
     expect(
       (await changeGitHubRepository(...args, { action: "check", revision: 1 })).state.status,
     ).toBe("verified");
@@ -882,5 +882,48 @@ it("can complete a Personal connection with the restricted runtime grants", asyn
     vi.unstubAllGlobals();
     for (const name of ["ID", "CLIENT_ID", "CLIENT_SECRET", "PRIVATE_KEY", "SLUG"])
       vi.stubEnv("GITHUB_APP_" + name, "");
+  }
+});
+
+it("limits flow updates after setup and an upgrade with default privileges", async () => {
+  const schema = identifier(`flow_grants_${randomBytes(6).toString("hex")}`);
+  const client = new Client(poolConfig(runtimeUrl));
+  try {
+    await operator.query(`CREATE SCHEMA ${schema}; SET search_path TO ${schema};
+      GRANT USAGE ON SCHEMA ${schema} TO devws_app_runtime;
+      CREATE TABLE "Project" ("workspaceId" uuid, id uuid, PRIMARY KEY ("workspaceId",id));
+      CREATE TABLE "WorkspaceMember" ("workspaceId" uuid, "userId" uuid, PRIMARY KEY ("workspaceId","userId"));
+      CREATE TABLE "Session" (id uuid PRIMARY KEY);
+      CREATE TABLE "ProjectGitHubRepository" (LIKE public."ProjectGitHubRepository");
+      ALTER DEFAULT PRIVILEGES IN SCHEMA ${schema} GRANT ALL ON TABLES TO devws_app_runtime;
+      ALTER DEFAULT PRIVILEGES IN SCHEMA ${schema} GRANT UPDATE ON TABLES TO PUBLIC;`);
+    await operator.query(
+      await readFile(
+        "prisma/migrations/20261223110000_github_connection_flow/migration.sql",
+        "utf8",
+      ),
+    );
+    await client.connect();
+    for (const name of ["public", schema]) {
+      const table = `${name}."GitHubConnectionFlow"`;
+      await client.query(`UPDATE ${table} SET "stateHash"=null, result=null WHERE false`);
+      for (const field of [
+        "id",
+        "workspaceId",
+        "projectId",
+        "sessionId",
+        "userId",
+        "appId",
+        "revision",
+        "expiresAt",
+      ]) {
+        await expect(
+          client.query(`UPDATE ${table} SET "${field}"="${field}" WHERE false`),
+        ).rejects.toMatchObject({ code: "42501" });
+      }
+    }
+  } finally {
+    await client.end();
+    await operator.query(`ROLLBACK; RESET search_path; DROP SCHEMA IF EXISTS ${schema} CASCADE`);
   }
 });

@@ -27,7 +27,7 @@ const appTables = {
   CompletedTimerSessionPullRequest: "SELECT, INSERT, UPDATE",
   Feedback: "SELECT",
   ExternalReport: "SELECT, INSERT",
-  GitHubConnectionFlow: "SELECT, INSERT, UPDATE, DELETE",
+  GitHubConnectionFlow: "SELECT, INSERT, DELETE",
   GitHubAttachment: "SELECT, INSERT",
   GitHubPullRequestMerge: "SELECT",
   HerdrAgentState: "SELECT",
@@ -93,6 +93,7 @@ const connectionFields = [
 ];
 const connectionInsert = ["workspaceId", "projectId", ...connectionFields];
 export const runtimeGrants: Grant[] = [
+  { table: "GitHubConnectionFlow", privilege: "UPDATE", columns: ["stateHash", "result"] },
   {
     table: "ProjectGitHubRepository",
     privilege: "SELECT",

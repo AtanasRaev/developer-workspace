@@ -30,8 +30,10 @@ function makeClient(afterFinalResult?: () => void) {
       .mockResolvedValueOnce({ rows: [{ name: "devws_dev", role: "devws_outbox_worker" }] })
       .mockResolvedValueOnce({ rows: [{ unhealthy: false }] })
       .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [{ unhealthy: false }] })
+      .mockResolvedValueOnce({ rows: [{ installed: true }] })
       .mockImplementationOnce(() => {
-        const result = Promise.resolve({ rows: [{ unhealthy: false }] });
+        const result = Promise.resolve({ rows: [] });
         afterFinalResult?.();
         return result;
       }),
@@ -95,6 +97,7 @@ it("connects once, verifies the session, and processes the batch", async () => {
     3,
     "SELECT id, token FROM public.merge_outbox_claim()",
   );
+  expect(client.query).toHaveBeenLastCalledWith("SELECT public.purge_github_connection_flows()");
   expect(client.end).toHaveBeenCalledTimes(1);
   expect(delay).not.toHaveBeenCalled();
   expect(stderr).not.toHaveBeenCalled();
@@ -116,7 +119,7 @@ it.each(["ECONNRESET", "EPROTO"])(
     expect(failed.end).toHaveBeenCalledBefore(vi.mocked(delay));
     expect(delay).toHaveBeenCalledExactlyOnceWith(1_000);
     expect(delay).toHaveBeenCalledBefore(next.connect);
-    expect(next.query).toHaveBeenCalledTimes(4);
+    expect(next.query).toHaveBeenCalledTimes(6);
     expect(next.end).toHaveBeenCalledTimes(1);
     expect(stderr).toHaveBeenCalledExactlyOnceWith(attemptFailed);
   },
@@ -221,7 +224,7 @@ it("ignores a late error from a discarded client", async () => {
 
   expect(exitCode).toBe(0);
   expect(Client).toHaveBeenCalledTimes(2);
-  expect(active.query).toHaveBeenCalledTimes(4);
+  expect(active.query).toHaveBeenCalledTimes(6);
   expect(active.connection.stream.destroy).not.toHaveBeenCalled();
   expect(stderr).toHaveBeenCalledExactlyOnceWith(attemptFailed);
 });
@@ -240,7 +243,7 @@ it.each(["after the final result", "during shutdown"])(
     expect(exitCode).toBe(1);
     expect(Client).toHaveBeenCalledTimes(1);
     expect(client.connect).toHaveBeenCalledTimes(1);
-    expect(client.query).toHaveBeenCalledTimes(4);
+    expect(client.query).toHaveBeenCalledTimes(6);
     expect(client.end).toHaveBeenCalledTimes(1);
     expect(delay).not.toHaveBeenCalled();
     expect(stderr).toHaveBeenCalledExactlyOnceWith(commandFailed);

@@ -1,7 +1,9 @@
 import "server-only";
-import { createHash, createHmac, randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   GitHubFlow,
+  GitHubDiscovery,
+  ProjectIdParams,
   GitHubRepositoryName,
   githubRepositoryUrl,
   type GitHubCallback,
@@ -20,7 +22,7 @@ import {
   type SessionPrincipal,
 } from "@/modules/workspaces/authorization";
 import { authorizeUrl, configuredApp, requireApp, type App } from "./app";
-import { discover, discovery, verifyAccess, type Target } from "./app-provider";
+import { discover, verifyAccess, type Target } from "./app-provider";
 import { slotSelect, type Slot } from "./connection";
 
 const conflict = (code = "github_connection_changed") =>
@@ -55,7 +57,32 @@ export function appState(slot: Slot): GitHubRepositoryState {
   };
 }
 
-// Keep the same project lock as the pilot. Release all locks before provider calls.
+// Acquire locks in the same order as time writes and archive. Check the
+// session clock after any wait, including a wait for the project.
+export async function lockConnectionProject(
+  db: Prisma.TransactionClient,
+  principal: Principal,
+  requested: string,
+  projectId: string,
+) {
+  session(principal);
+  const { workspaceId } = await requirePersonalWorkspaceOwner(principal, requested, db);
+  if (!ProjectIdParams.shape.projectId.safeParse(projectId).success)
+    throw new ApiError("NOT_FOUND");
+  await db.$queryRaw`SELECT id FROM "Workspace" WHERE id=${workspaceId}::uuid FOR SHARE`;
+  await db.$queryRaw`SELECT "userId" FROM "WorkspaceMember"
+    WHERE "workspaceId"=${workspaceId}::uuid AND "userId"=${principal.userId}::uuid FOR SHARE`;
+  const [login] = await db.$queryRaw<{ expiresAt: Date }[]>`SELECT "expiresAt" FROM "Session"
+    WHERE id=${principal.sessionId}::uuid AND "userId"=${principal.userId}::uuid FOR SHARE`;
+  const [project] = await db.$queryRaw<{ archivedAt: Date | null }[]>`
+    SELECT "archivedAt" FROM "Project" WHERE "workspaceId"=${workspaceId}::uuid AND id=${projectId}::uuid FOR NO KEY UPDATE`;
+  await requirePersonalWorkspaceOwner(principal, workspaceId, db);
+  if (!project) throw new ApiError("NOT_FOUND");
+  const [clock] = await db.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`;
+  if (!login || !clock || login.expiresAt <= clock.now) throw new ApiError("UNAUTHENTICATED");
+  return { scope: { workspaceId, projectId }, project };
+}
+
 async function locked<T>(
   principal: SessionPrincipal,
   requested: string,
@@ -63,20 +90,9 @@ async function locked<T>(
   run: (db: Prisma.TransactionClient, scope: Scope, slot: Saved | null, app: App) => Promise<T>,
 ) {
   return getDb().$transaction(async (db) => {
-    const { workspaceId } = await requirePersonalWorkspaceOwner(principal, requested, db);
-    const [project] = await db.$queryRaw<{ archivedAt: Date | null }[]>`
-      SELECT "archivedAt" FROM "Project" WHERE "workspaceId"=${workspaceId}::uuid AND id=${projectId}::uuid FOR NO KEY UPDATE`;
-    if (!project) throw new ApiError("NOT_FOUND");
-    const [active] = await db.$queryRaw<{ id: string }[]>`
-      SELECT s.id FROM "Session" s JOIN "WorkspaceMember" m ON m."userId"=s."userId"
-      JOIN "Workspace" w ON w.id=m."workspaceId"
-      WHERE s.id=${principal.sessionId}::uuid AND s."userId"=${principal.userId}::uuid
-        AND s."expiresAt">clock_timestamp() AND w.id=${workspaceId}::uuid FOR SHARE`;
-    await requirePersonalWorkspaceOwner(principal, workspaceId, db);
-    if (!active) throw new ApiError("UNAUTHENTICATED");
+    const { scope, project } = await lockConnectionProject(db, principal, requested, projectId);
     const app = requireApp();
     if (project.archivedAt) throw conflict("github_archived");
-    const scope = { workspaceId, projectId };
     const slot = await db.projectGitHubRepository.findUnique({
       where: { workspaceId_projectId: scope },
       select,
@@ -90,61 +106,49 @@ function limit(principal: SessionPrincipal, operation: string) {
   return limitRequestsPerMinute(`github|${operation}|${principal.userId}`, 10);
 }
 
-// The signed choice permits an exact session retry after the flow has been deleted.
-function receipt(
-  app: App,
-  principal: SessionPrincipal,
-  scope: Scope,
-  revision: number,
-  id: string,
-  repositoryId: number,
-) {
-  const signature = createHmac("sha256", app.secret)
-    .update(
-      JSON.stringify([
-        "github-choice",
-        app.appId,
-        principal.userId,
-        principal.sessionId,
-        scope.workspaceId,
-        scope.projectId,
-        revision,
-        id,
-        repositoryId,
-      ]),
-    )
-    .digest("hex");
-  return id + "." + signature;
+// Run separately from the project transaction so even a failed start purges old rows.
+export async function purgeExpiredFlows() {
+  await getDb().$executeRaw`DELETE FROM "GitHubConnectionFlow" WHERE id IN (
+    SELECT id FROM "GitHubConnectionFlow" WHERE "expiresAt" <= statement_timestamp()
+    ORDER BY "expiresAt" LIMIT 500 FOR UPDATE SKIP LOCKED
+  )`;
 }
 
 export async function readFlow(
   principal: Principal,
   workspace: string,
-  project: string,
+  projectId: string,
 ): Promise<GitHubFlow> {
   session(principal);
-  return locked(principal, workspace, project, async (db, scope, slot, app) => {
-    const where = { ...scope, userId: principal.userId, sessionId: principal.sessionId };
-    await db.gitHubConnectionFlow.deleteMany({
-      where: { ...where, expiresAt: { lte: new Date() } },
-    });
-    const flow = await db.gitHubConnectionFlow.findFirst({
-      where: { ...where, appId: app.appId, expiresAt: { gt: new Date() } },
-    });
-    if (!flow || slot?.binding || flow.revision !== (slot?.revision ?? 0))
-      return { status: "expired" };
-    if (!flow.result) return { status: "pending" };
-    const choice = discovery.safeParse(flow.result);
-    if (choice.success)
-      return {
-        ...choice.data,
-        candidates: choice.data.candidates.map((c) => ({
-          ...c,
-          choice: receipt(app, principal, scope, flow.revision, flow.id, c.repositoryId),
-        })),
-      };
-    return GitHubFlow.parse({ ...Object(flow.result), installUrl: app.installUrl });
+  const db = getDb();
+  const { workspaceId } = await requirePersonalWorkspaceOwner(principal, workspace);
+  const app = requireApp();
+  const now = new Date();
+  const project = await db.project.findUnique({
+    where: { workspaceId_id: { workspaceId, id: projectId } },
+    select: {
+      archivedAt: true,
+      githubRepository: { select: { revision: true, binding: true } },
+      githubFlows: {
+        where: {
+          userId: principal.userId,
+          sessionId: principal.sessionId,
+          appId: app.appId,
+          session: { userId: principal.userId, expiresAt: { gt: now } },
+          expiresAt: { gt: now },
+        },
+        select: { id: true, revision: true, result: true },
+      },
+    },
   });
+  if (!project) throw new ApiError("NOT_FOUND");
+  if (project.archivedAt) throw conflict("github_archived");
+  const [flow] = project.githubFlows;
+  const slot = project.githubRepository;
+  if (!flow || slot?.binding || flow.revision !== (slot?.revision ?? 0))
+    return { status: "expired" };
+  if (!flow.result) return { status: "pending" };
+  return GitHubFlow.parse({ ...Object(flow.result), flowId: flow.id, installUrl: app.installUrl });
 }
 
 export async function writeFlow(
@@ -154,6 +158,7 @@ export async function writeFlow(
   input: GitHubFlowWrite,
 ) {
   session(principal);
+  if (input.action === "start") await purgeExpiredFlows();
   await requirePersonalWorkspaceOwner(principal, workspace);
   await limit(principal, input.action);
   if (input.action === "start") {
@@ -162,7 +167,7 @@ export async function writeFlow(
       const state = randomBytes(32).toString("base64url");
       const owner = { ...scope, userId: principal.userId };
       await db.gitHubConnectionFlow.deleteMany({
-        where: { workspaceId: scope.workspaceId, OR: [owner, { expiresAt: { lte: new Date() } }] },
+        where: owner,
       });
       await db.gitHubConnectionFlow.create({
         data: {
@@ -177,8 +182,7 @@ export async function writeFlow(
       return { authorizeUrl: authorizeUrl(app, state) };
     });
   }
-  const { repositoryId, choice } = input;
-  const id = choice.slice(0, 36);
+  const { repositoryId, flowId: id } = input;
   const selection = async (
     db: Prisma.TransactionClient,
     scope: Scope,
@@ -186,16 +190,7 @@ export async function writeFlow(
     app: App,
   ) => {
     const revision = slot?.revision ?? 0;
-    if (
-      slot?.binding === "app" &&
-      slot.connectedBy === principal.userId &&
-      slot.appId === app.appId &&
-      slot.repositoryId === String(repositoryId) &&
-      choice === receipt(app, principal, scope, revision - 1, id, repositoryId)
-    )
-      return { state: appState(slot) };
-    if (slot?.binding || receipt(app, principal, scope, revision, id, repositoryId) !== choice)
-      throw conflict();
+    if (slot?.binding) throw conflict();
     const flow = await db.gitHubConnectionFlow.findFirst({
       where: {
         ...scope,
@@ -207,21 +202,19 @@ export async function writeFlow(
         expiresAt: { gt: new Date() },
       },
     });
-    const result = discovery.safeParse(flow?.result);
+    const result = GitHubDiscovery.safeParse(flow?.result);
     if (!result.success) throw conflict();
     const candidate = result.data.candidates.find((c) => c.repositoryId === repositoryId);
     if (!candidate) throw conflict();
     return { target: { ...candidate, githubUserId: result.data.githubUserId }, app, revision };
   };
   const before = await locked(principal, workspace, project, selection);
-  if (before.state) return { state: before.state };
   const verified = await verifyAccess(before.app, before.target);
   if (verified.status === "unavailable") throw new ApiError("SERVICE_UNAVAILABLE");
   if (verified.status === "lost") throw conflict("github_" + verified.reason);
   try {
     return await locked(principal, workspace, project, async (db, scope, slot, app) => {
       const current = await selection(db, scope, slot, app);
-      if (current.state) return { state: current.state };
       const { target } = current;
       const data = {
         binding: "app",
@@ -257,10 +250,14 @@ export async function writeFlow(
   }
 }
 
-function redirect(path: string) {
+export function redirect(path: string) {
   return new Response(null, {
     status: 303,
-    headers: { location: getAuthEnv().BETTER_AUTH_URL + path, "referrer-policy": "no-referrer" },
+    headers: {
+      location: getAuthEnv().BETTER_AUTH_URL + path,
+      "referrer-policy": "no-referrer",
+      "cache-control": "no-store",
+    },
   });
 }
 export function setup() {
@@ -270,6 +267,7 @@ export function setup() {
 
 export async function callback(principal: Principal, query: GitHubCallback) {
   session(principal);
+  if (!!query.code === !!query.error) throw new ApiError("VALIDATION_ERROR");
   const app = requireApp();
   await limit(principal, "callback");
   const key = {
@@ -279,15 +277,22 @@ export async function callback(principal: Principal, query: GitHubCallback) {
     appId: app.appId,
   };
   const flow = await getDb().gitHubConnectionFlow.findFirst({
-    where: key,
+    where: { ...key, expiresAt: { gt: new Date() } },
     select: { workspaceId: true, projectId: true, id: true, revision: true },
   });
   if (!flow) throw conflict("github_flow_invalid");
   const { workspaceId, projectId, id, revision } = flow;
+  const destination = (status: GitHubFlow["status"]) =>
+    redirect(`/app/workspaces/${workspaceId}/projects/${projectId}?github=${status}`);
   const save = (result?: Awaited<ReturnType<typeof discover>>) =>
-    locked(principal, workspaceId, projectId, async (db, scope, slot, current) => {
-      if (app.appId !== current.appId || slot?.binding || revision !== (slot?.revision ?? 0))
-        throw conflict();
+    getDb().$transaction(async (db) => {
+      const { scope, project } = await lockConnectionProject(db, principal, workspaceId, projectId);
+      if (app.appId !== requireApp().appId) throw conflict();
+      const slot = await db.projectGitHubRepository.findUnique({
+        where: { workspaceId_projectId: scope },
+        select: { binding: true, revision: true },
+      });
+      const blocked = !!project.archivedAt || !!slot?.binding || revision !== (slot?.revision ?? 0);
       const updated = await db.gitHubConnectionFlow.updateMany({
         where: {
           ...scope,
@@ -297,11 +302,15 @@ export async function callback(principal: Principal, query: GitHubCallback) {
           expiresAt: { gt: new Date() },
           stateHash: result ? null : key.stateHash,
         },
-        data: result ? { result } : { stateHash: null },
+        data: {
+          stateHash: null,
+          result: blocked ? { status: "failed", reason: "authorization" } : result,
+        },
       });
       if (!updated.count) throw conflict("github_flow_invalid");
+      return !blocked;
     });
-  await save();
+  if (!(await save())) return destination("failed");
   const result =
     query.error || !query.code
       ? ({
@@ -309,8 +318,7 @@ export async function callback(principal: Principal, query: GitHubCallback) {
           reason: query.error === "access_denied" ? "denied" : "authorization",
         } as const)
       : await discover(app, query.state, query.code);
-  await save(result);
-  return redirect(`/app/workspaces/${workspaceId}/projects/${projectId}?github=${result.status}`);
+  return destination((await save(result)) ? result.status : "failed");
 }
 
 export async function checkApp(

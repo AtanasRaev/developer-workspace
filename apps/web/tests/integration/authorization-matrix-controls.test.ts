@@ -1437,7 +1437,12 @@ it.each(operations)(
         headers: { ...commonHeaders, ...credential.headers },
       };
       if (rule.anonymous === 200) await expectSuccess(operation, prepared, denied);
-      else await expectDenied(await request(operation, denied), rule.anonymous);
+      else if (rule.anonymous === 303) {
+        const response = await request(operation, denied);
+        expect(response.status).toBe(303);
+        expect(new URL(response.headers.get("location")!).pathname).toBe("/app");
+        expect(new URL(response.headers.get("location")!).search).toBe("?github=failed");
+      } else await expectDenied(await request(operation, denied), rule.anonymous);
     }
     if (operation.path.includes("/workspaces/{id}")) {
       await expectDenied(

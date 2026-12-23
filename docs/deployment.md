@@ -757,6 +757,12 @@ Keep migration `20261223110000_github_connection_flow` on application rollback. 
 
 If the migration fails, keep the previous build. Follow the [G1 recovery procedure](#github-connection-migration-recovery-implemented-g1) for the failed transaction. Verify the checksum and rollback before you resolve the failure. Remove the cause of the lock timeout. After the approved retry, check the migration ledger, foreign keys, indexes and grants. Do not remove successful migrations.
 
+### Managed attachment owner recovery (Implemented, G2)
+
+Keep `20261223120000_github_attachment_managed_owner` on rollback. The previous build can still write its existing names. It cannot verify all managed names. Do not restore the narrower rule after a managed name is saved.
+
+If migration stops, keep the previous build. Check the ledger and checksum. Inspect `pg_constraint.convalidated` for `GitHubAttachment_state_check` and `GitHubAttachment_managed_owner_check` on `GitHubAttachment`. If only the original exists, confirm rollback of the first transaction before an approved retry. If both exist, keep the original during validation. After approval, complete only the remaining transactions from the migration. Confirm the replacement is valid and the original is absent before you resolve the migration as applied. Stop for owner review if the checksum or constraints differ from these states.
+
 ### Project timer recovery (Implemented, v0.1 fourth slice)
 
 The Manual Time build can serve requests after `20261203120000_project_timers` is applied. The migration adds the timer tables and guards in one transaction. Its locks can delay writes while the migration runs. If a timer is unfinished, the guards reject manual entries and corrections that overlap its work. They also reject an archive of its project. The old build can return a generic server error for these requests. A rejected request leaves the existing data and timer state intact.

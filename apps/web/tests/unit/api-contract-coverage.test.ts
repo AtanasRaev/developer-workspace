@@ -22,6 +22,10 @@ import type { ApiRouteConfig } from "@/lib/api/handler";
 import { DEFAULT_MAX_BODY_BYTES } from "@/lib/api/mutation-body";
 import { authenticateTaskReadToken, authenticateTerminalToken } from "@/modules/terminal-tokens";
 
+vi.mock("@/app/api/v1/github/navigation", () => ({
+  githubNavigation: (handler: unknown) => handler,
+}));
+
 // Capture the actual handler configuration without running a request or using the database.
 vi.mock("@/lib/api/handler", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api/handler")>()),
@@ -389,8 +393,7 @@ const errorGroups: [number[], string[]][] = [
     [400, 401, 403, 404, 409, 500],
     ["getProjectTimer", "getGitHubFlow"],
   ],
-  [[400, 401, 409, 500], ["returnFromGitHubSetup"]],
-  [[400, 401, 403, 404, 409, 429, 500], ["finishGitHubAuthorization"]],
+  [[], ["returnFromGitHubSetup", "finishGitHubAuthorization"]],
   [
     [400, 401, 403, 404, 409, 413, 429, 500, 503],
     ["changeGitHubFlow", "changeGitHubRepositoryConnection"],
@@ -525,7 +528,8 @@ describe("published API route coverage", () => {
     if (config.body || config.params || config.query || config.auth || special)
       requiredErrors.add(400);
     if (!["GET", "HEAD"].includes(method) && !config.originExempt) requiredErrors.add(403);
-    for (const status of requiredErrors) expect(statuses).toContain(status);
+    if (!path.startsWith("/api/v1/github/"))
+      for (const status of requiredErrors) expect(statuses).toContain(status);
     for (const [status, response] of Object.entries(op!.responses)) {
       expect(response.headers).toHaveProperty("x-request-id");
       if (Number(status) >= 400) {

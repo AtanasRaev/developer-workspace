@@ -22,7 +22,7 @@ import { getDb } from "@/lib/db";
 import { isUniqueViolation } from "@/lib/prisma-errors";
 import { requirePersonalWorkspaceOwner, type Principal } from "@/modules/workspaces/authorization";
 import { resolveGitHubConnection, slotSelect, type Connection, type Slot } from "./connection";
-import { appState, checkApp } from "./flow";
+import { appState, checkApp, lockConnectionProject } from "./flow";
 import {
   listGitHubBranches,
   listGitHubCommits,
@@ -339,16 +339,12 @@ export async function changeGitHubRepository(
 
   try {
     return await db.$transaction(async (transaction) => {
-      const scope = await authorize(principal, workspaceId, projectId, transaction);
-      // The project lock serializes slot writes and project archival. Do not lock the workspace
-      // or call GitHub after taking this lock.
-      const [project] = await transaction.$queryRaw<ProjectState[]>`
-        SELECT "archivedAt" FROM "Project"
-        WHERE "workspaceId" = ${scope.workspaceId}::uuid AND "id" = ${projectId}::uuid
-        FOR NO KEY UPDATE
-      `;
-      if (!project) throw new ApiError("NOT_FOUND");
-      await authorize(principal, workspaceId, projectId, transaction);
+      const { scope, project } = await lockConnectionProject(
+        transaction,
+        principal,
+        workspaceId,
+        projectId,
+      );
       const where = slotKey(scope);
       const slot = await transaction.projectGitHubRepository.findUnique({
         where,

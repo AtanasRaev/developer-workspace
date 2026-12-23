@@ -4,12 +4,23 @@ import * as callback from "@/app/api/v1/github/callback/route";
 import * as setup from "@/app/api/v1/github/setup/route";
 import * as flow from "@/app/api/v1/workspaces/[id]/projects/[projectId]/github-repository/flow/route";
 import * as connection from "@/app/api/v1/workspaces/[id]/projects/[projectId]/github-repository/route";
+import type { Prisma } from "@/generated/prisma/client";
 import { getDb } from "@/lib/db";
+import {
+  readFlow,
+  writeFlow,
+  callback as finishFlow,
+  checkApp,
+} from "@/modules/github-repositories/flow";
 import * as logger from "@/lib/logger";
+import { lockWorkspaceForTimeWrite, lockTimeProject } from "@/modules/time-tracking/locks";
 import { apiRequest } from "../setup/api-request";
 import { authRequest, BASE_URL, sessionCookie } from "../setup/auth-request";
 import {
   authorization,
+  installation,
+  issued,
+  answers,
   code,
   fakeApp,
   githubUser,
@@ -19,7 +30,7 @@ import {
   repo,
   role,
 } from "../setup/github-app";
-import { installation, token } from "../setup/github-pilot";
+import { token } from "../setup/github-pilot";
 import { resetTestDatabase } from "../setup/reset-db";
 import { createSignedInUser, PASSWORD } from "../setup/users";
 
@@ -118,6 +129,13 @@ function finish(state: string, target = a, params = "code=" + code) {
     cookie: target.cookie,
   }).then(safe);
 }
+async function failed(response: Response) {
+  expect(response.status).toBe(303);
+  expect(response.headers.get("location")).toBe(BASE_URL + "/app?github=failed");
+  expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  expect(await response.text()).toBe("");
+}
 async function ready(target = a) {
   const { state } = await start(target);
   expect((await finish(state, target)).status).toBe(303);
@@ -127,7 +145,7 @@ async function ready(target = a) {
     githubUserId: 55,
     candidates: [{ role: "write", repositoryId: 44 }],
   });
-  return { action: "choose", repositoryId: 44, choice: result.candidates[0].choice as string };
+  return { action: "choose", repositoryId: 44, flowId: result.flowId as string };
 }
 const check = (revision: number) => call(a, { action: "check", revision }, true);
 async function connect(target = a) {
@@ -147,23 +165,25 @@ it("binds state to the exact session, spends it once and revokes before redirect
   expect(await data(await call(a))).toEqual({ status: "pending" });
   const b = await owner();
   const second = await signIn();
-  expect((await apiRequest(callback.GET, "/github/callback", { cookie: a.cookie })).status).toBe(
-    400,
-  );
+  await failed(await apiRequest(callback.GET, "/github/callback", { cookie: a.cookie }));
+  await failed(await finish(state, a, ""));
+  await failed(await finish(state, a, "code=x&error=access_denied"));
   expect(
     (await apiRequest(callback.HEAD, "/github/callback?state=" + state, { cookie: a.cookie }))
       .status,
   ).toBe(405);
-  expect((await finish(state, { ...a, cookie: "" })).status).toBe(401);
-  for (const target of [second, b]) expect((await finish(state, target)).status).toBe(409);
-  expect((await finish("x".repeat(43))).status).toBe(409);
+  for (const target of [{ ...a, cookie: "" }, second, b]) await failed(await finish(state, target));
+  await failed(await finish("x".repeat(43)));
   expect(server.calls).not.toHaveBeenCalled();
   const parallel = await Promise.all([finish(state), finish(state)]);
-  expect(parallel.map((r) => r.status).sort()).toEqual([303, 409]);
-  expect(parallel.find((r) => r.status === 303)!.headers.get("location")).toBe(
-    `${BASE_URL}/app/workspaces/${a.id}/projects/${a.projectId}?github=choose`,
+  expect(parallel.map((r) => r.status)).toEqual([303, 303]);
+  expect(parallel.map((r) => r.headers.get("location")).sort()).toEqual(
+    [
+      `${BASE_URL}/app/workspaces/${a.id}/projects/${a.projectId}?github=choose`,
+      BASE_URL + "/app?github=failed",
+    ].sort(),
   );
-  expect((await finish(state)).status).toBe(409);
+  await failed(await finish(state));
   expect(await data(await call(second))).toEqual({ status: "expired" });
   const calls = server.calls.mock.calls;
   expect(calls.map(([url]) => new URL(url).pathname)).toEqual([
@@ -171,6 +191,7 @@ it("binds state to the exact session, spends it once and revokes before redirect
     "/applications/SyntheticClientID/token",
   ]);
   const exchange = JSON.parse(String(calls[0]![1].body));
+  expect(exchange.client_secret === process.env.GITHUB_APP_CLIENT_SECRET).toBe(true);
   expect(exchange.redirect_uri).toBe(BASE_URL + "/api/v1/github/callback");
   expect(createHash("sha256").update(exchange.code_verifier).digest("base64url")).toBe(challenge);
   secrets.push(exchange.code_verifier);
@@ -181,15 +202,15 @@ it("binds state to the exact session, spends it once and revokes before redirect
 it("expires, replaces and removes the flow on sign-out", async () => {
   const old = await start();
   const current = await start();
-  expect((await finish(old.state)).status).toBe(409);
+  await failed(await finish(old.state));
   await flows.updateMany({ data: { expiresAt: new Date(0) } });
-  expect((await finish(current.state)).status).toBe(409);
+  await failed(await finish(current.state));
   expect(await data(await call(a))).toEqual({ status: "expired" });
   const { state } = await start();
   expect((await authRequest("/sign-out", { cookie: a.cookie, origin: BASE_URL })).status).toBe(200);
   expect(await flows.count()).toBe(0);
-  expect((await finish(state)).status).toBe(401);
-  expect((await finish(state, await signIn())).status).toBe(409);
+  await failed(await finish(state));
+  await failed(await finish(state, await signIn()));
   expect(server.calls).not.toHaveBeenCalled();
 });
 
@@ -241,7 +262,10 @@ it("binds the choice to session, project and candidate, and handles parallel ret
   expect((await call({ ...a, id: b.id }, body)).status).toBe(404);
   expect((await call(a, { ...body, repositoryId: 45 })).status).toBe(409);
   const [first, second] = await Promise.all([call(a, body), call(a, body)]);
-  expect(await data(first)).toEqual(await data(second));
+  expect([first.status, second.status].sort()).toEqual([200, 409]);
+  expect((await (first.status === 409 ? first : second).json()).error.details[0].code).toBe(
+    "github_connection_changed",
+  );
   expect(await flows.count()).toBe(0);
   expect(await slots.findFirst()).toMatchObject({
     repositoryRole: "write",
@@ -260,8 +284,10 @@ it("binds the choice to session, project and candidate, and handles parallel ret
       });
   }
   server.calls.mockClear();
-  expect(await data(await call(a, body))).toEqual({
-    state: await data(await call(a, undefined, true)),
+  expect((await call(a, body)).status).toBe(409);
+  expect(await data(await call(a, undefined, true))).toMatchObject({
+    status: "verified",
+    revision: 1,
   });
   expect((await call(a, { action: "start" })).status).toBe(409);
   expect(server.calls).not.toHaveBeenCalled();
@@ -354,11 +380,10 @@ it("checks each loss reason, preserves the last verification and restores only t
   const before = await slots.findFirstOrThrow();
   for (const [step, answer, lossReason] of [
     [0, 404, "installation_removed"],
-    [0, { ...installation, suspended_at: "2026-01-01" }, "installation_suspended"],
+    [0, { ...installation, suspended_at: "2026-01-01T00:00:00Z" }, "installation_suspended"],
     [0, { ...installation, app_id: 12 }, "access_denied"],
     [0, { ...installation, account: { id: 99, type: "User" } }, "owner_changed"],
-    [2, 404, "repository_removed"],
-    [2, 410, "repository_deleted"],
+    [2, { total_count: 0, repositories: [] }, "repository_removed"],
     [
       2,
       { ...listing, repositories: [{ ...repo, owner: { type: "User", id: 66 } }] },
@@ -409,6 +434,8 @@ it("preserves the connection on outage and permits offline disconnect", async ()
   }
   server.calls.mockClear();
   vi.stubEnv("GITHUB_APP_SLUG", "");
+  await failed(await finish("a".repeat(43)));
+  await failed(await apiRequest(setup.GET, "/github/setup", { cookie: a.cookie }));
   for (const response of [
     await call(a),
     await call(a, { action: "start" }),
@@ -416,10 +443,8 @@ it("preserves the connection on outage and permits offline disconnect", async ()
     await call(a, {
       action: "choose",
       repositoryId: 44,
-      choice: randomUUID() + "." + "a".repeat(64),
+      flowId: randomUUID(),
     }),
-    await finish("a".repeat(43)),
-    await apiRequest(setup.GET, "/github/setup", { cookie: a.cookie }),
   ]) {
     expect(response.status).toBe(409);
     expect((await response.json()).error.details[0].code).toBe("github_binding_unavailable");
@@ -449,4 +474,328 @@ it("limits starts by user across projects", async () => {
   expect((await call({ ...a, projectId: await project(a.id) }, { action: "start" })).status).toBe(
     429,
   );
+});
+
+async function waitForBlock(tx: Prisma.TransactionClient) {
+  await vi.waitFor(
+    async () => {
+      const [row] = await tx.$queryRaw<{ waiting: boolean }[]>`
+              SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))) AS waiting`;
+      expect(row?.waiting).toBe(true);
+    },
+    { timeout: 2000 },
+  );
+}
+
+it.each(["session", "flow", "ownership"])(
+  "rejects a callback if %s changes while waiting",
+  async (change) => {
+    const { state } = await start();
+    let pending: Promise<Response>;
+    await db.$transaction(async (tx) => {
+      await lockWorkspaceForTimeWrite(tx, a.id);
+      pending = finish(state);
+      await waitForBlock(tx);
+      if (change === "session")
+        await tx.session.updateMany({
+          where: { userId: a.userId },
+          data: { expiresAt: new Date(0) },
+        });
+      if (change === "flow")
+        await tx.gitHubConnectionFlow.updateMany({ data: { expiresAt: new Date(0) } });
+      if (change === "ownership")
+        await tx.workspaceMember.updateMany({
+          where: { workspaceId: a.id },
+          data: { role: "ADMIN" },
+        });
+    });
+    await failed(await pending!);
+    expect(server.calls).not.toHaveBeenCalled();
+  },
+);
+
+for (const writer of ["time entry", "archive"]) {
+  it.each(["GET", "start", "callback", "choose"])(
+    `does not deadlock %s against ${writer}`,
+    async (operation) => {
+      const choice = operation === "choose" ? await ready() : undefined;
+      const state = operation === "callback" ? (await start()).state : undefined;
+      let pending: Promise<Response>;
+      await db.$transaction(async (tx) => {
+        await lockWorkspaceForTimeWrite(tx, a.id);
+        pending = state
+          ? finish(state)
+          : call(a, operation === "start" ? { action: "start" } : choice);
+        if (operation === "GET") {
+          expect((await pending).status).toBe(200);
+        } else {
+          await waitForBlock(tx);
+        }
+        if (writer === "time entry") await lockTimeProject(tx, a.id, a.projectId);
+        else
+          await tx.project.update({ where: { id: a.projectId }, data: { archivedAt: new Date() } });
+      });
+      const result = await pending!;
+      if (state) {
+        expect(result.headers.get("location")).toBe(
+          `${BASE_URL}/app/workspaces/${a.id}/projects/${a.projectId}?github=${writer === "archive" ? "failed" : "choose"}`,
+        );
+      } else expect(result.status).toBe(writer === "archive" && operation !== "GET" ? 409 : 200);
+    },
+  );
+}
+
+it("rejects a direct terminal principal before any flow query or provider call", async () => {
+  const { state } = await start();
+  const principal = {
+    authMethod: "token",
+    userId: a.userId,
+    workspaceId: a.id,
+    projectId: a.projectId,
+    purpose: "TIMER",
+    control: true,
+  } as const;
+  const args = [principal, a.id, a.projectId] as const;
+  for (const invoke of [
+    () => readFlow(...args),
+    () => writeFlow(...args, { action: "start" }),
+    () => checkApp(...args, 1),
+    () => finishFlow(principal, { state, code }),
+  ])
+    await expect(invoke()).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
+  expect(server.calls).not.toHaveBeenCalled();
+});
+
+it("checks the flow user even when the session and state match", async () => {
+  const { state } = await start();
+  const b = await owner();
+  await db.workspaceMember.create({
+    data: { workspaceId: a.id, userId: b.userId, role: "MEMBER" },
+  });
+  await flows.updateMany({ data: { userId: b.userId } });
+  await failed(await finish(state));
+  expect(server.calls).not.toHaveBeenCalled();
+});
+
+it("rejects an old tab after another GitHub identity connects the same repository", async () => {
+  const old = await ready();
+  server.handlers["/user"] = () => Response.json({ ...githubUser, id: 77, login: "other" });
+  await finish((await start()).state);
+  const { flowId } = await data(await call(a));
+  const other = { ...githubUser, id: 77, login: "other" };
+  server.handlers["/user/77"] = () => Response.json(other);
+  server.handlers["/repos/owner_org/Example/collaborators/other/permission"] = () =>
+    Response.json({ ...role, user: other });
+  expect((await call(a, { ...old, flowId })).status).toBe(200);
+  server.calls.mockClear();
+  const stale = await call(a, old);
+  expect(stale.status).toBe(409);
+  expect((await stale.json()).error.details[0].code).toBe("github_connection_changed");
+  expect(await slots.findFirst()).toMatchObject({ githubUserId: "77", revision: 1 });
+  expect(server.calls).not.toHaveBeenCalled();
+});
+
+it("redirects an occupied flow once and hides it on replay or rate limit", async () => {
+  const { state } = await start();
+  await slots.create({
+    data: {
+      workspaceId: a.id,
+      projectId: a.projectId,
+      binding: "a".repeat(64),
+      revision: 1,
+      repositoryId: "44",
+      name: repo.full_name,
+      url: repo.html_url,
+      verifiedAt: new Date(),
+    },
+  });
+  const response = await finish(state);
+  expect(response.headers.get("location")).toBe(
+    `${BASE_URL}/app/workspaces/${a.id}/projects/${a.projectId}?github=failed`,
+  );
+  await failed(await finish(state));
+  const next = await start({ ...a, projectId: await project(a.id) });
+  await db.rateLimit.update({
+    where: { key: `github|callback|${a.userId}` },
+    data: { count: 10, lastRequest: BigInt(Date.now() + 60000) },
+  });
+  await failed(await finish(next.state));
+  expect(server.calls).not.toHaveBeenCalled();
+});
+
+it("does not delete expired choices on GET and purges them across workspaces without waiting", async () => {
+  const b = await owner();
+  await ready();
+  await ready(b);
+  await flows.updateMany({ data: { expiresAt: new Date(0) } });
+  expect(await data(await call(a))).toEqual({ status: "expired" });
+  expect(await flows.count()).toBe(2);
+  await db.session.updateMany({ where: { userId: b.userId }, data: { expiresAt: new Date(0) } });
+  vi.stubEnv("GITHUB_APP_ID", "");
+  await db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "GitHubConnectionFlow" WHERE "workspaceId"=${a.id}::uuid FOR UPDATE`;
+    expect((await call(a, { action: "start" })).status).toBe(409);
+    expect(await flows.count()).toBe(1);
+  });
+  await failed(await finish("x".repeat(43), b));
+  expect(await flows.count()).toBe(0);
+});
+
+it("purges abandoned choices in bounded worker batches without a live App or session", async () => {
+  await ready();
+  const { sessionId } = await flows.findFirstOrThrow();
+  await db.session.update({ where: { id: sessionId }, data: { expiresAt: new Date(0) } });
+  vi.stubEnv("GITHUB_APP_ID", "");
+  await db.$executeRaw`
+    WITH projects AS (
+      INSERT INTO "Project" (id,"workspaceId", name, "creationKey", "updatedAt")
+      SELECT gen_random_uuid(), ${a.id}::uuid, 'Batch', gen_random_uuid(), now() FROM generate_series(1,501)
+      RETURNING id
+    )
+    INSERT INTO "GitHubConnectionFlow" (id,"workspaceId","projectId","sessionId","userId","appId",revision,"expiresAt",result)
+    SELECT gen_random_uuid(), f."workspaceId",p.id,f."sessionId",f."userId",f."appId",0,now()-interval '1 minute',f.result
+    FROM projects p CROSS JOIN "GitHubConnectionFlow" f`;
+  await db.$executeRaw`SELECT public.purge_github_connection_flows()`;
+  expect(await flows.count()).toBe(2);
+  await db.$executeRaw`SELECT public.purge_github_connection_flows()`;
+  expect(await flows.count()).toBe(1);
+});
+
+it("stores and returns 300 writable candidates without storing lower roles", async () => {
+  const owner = "a".repeat(39);
+  server.handlers[authorization[3]!] = (url) => {
+    expect(url.searchParams.get("per_page")).toBe("100");
+    const page = Number(url.searchParams.get("page"));
+    const repositories = Array.from({ length: 100 }, (_, i) => {
+      const id = (page - 1) * 100 + i + 1;
+      const name = page === 1 ? "omitted" + id : String(id).padStart(100, "x");
+      return {
+        ...repo,
+        id,
+        name,
+        full_name: owner + "/" + name,
+        html_url: `https://github.com/${owner}/${name}`,
+        owner: { ...repo.owner, login: owner },
+        permissions: { admin: false, pull: true, push: page > 1 },
+      };
+    });
+    return Response.json({ total_count: 400, repositories });
+  };
+  await finish((await start()).state);
+  const response = await call(a);
+  const text = await response.clone().text();
+  const result = await data(response);
+  expect(result).toMatchObject({ status: "choose", incomplete: false, omittedBelowWrite: true });
+  expect(result.candidates).toHaveLength(300);
+  expect(result.candidates.at(-1).repositoryId).toBe(400);
+  const [stored] = await db.$queryRaw<
+    { bytes: number }[]
+  >`SELECT octet_length(result::text) AS bytes FROM "GitHubConnectionFlow"`;
+  expect(stored?.bytes).toBeLessThan(128 * 1024);
+  expect(Buffer.byteLength(text)).toBeLessThan(128 * 1024);
+  expect(text + JSON.stringify(await flows.findMany())).not.toContain("omitted1");
+});
+
+const denial = {
+  message:
+    "There is at least one repository that does not exist or is not accessible to the parent installation.",
+};
+type Probe = [number, number, unknown, string?];
+const probes: Probe[] = [
+  [0, 404, { message: "Not Found" }, "installation_removed"],
+  [0, 200, { ...installation, suspended_at: "" }],
+  [0, 200, { ...installation, suspended_at: "2026-02-30T00:00:00Z" }],
+  [0, 200, { ...installation, suspended_at: "2026-02-01T00:00:00Z" }, "installation_suspended"],
+  [0, 200, { ...installation, permissions: { metadata: "unknown" } }],
+  [
+    0,
+    200,
+    { ...installation, permissions: { metadata: "read", members: "read" } },
+    "access_denied",
+  ],
+  [
+    0,
+    200,
+    { ...installation, permissions: { metadata: "read", issues: "write" } },
+    "access_denied",
+  ],
+  [1, 201, { ...issued, repository_selection: "all" }],
+  [1, 201, { ...issued, repositories: [{ id: 45 }] }],
+  [1, 201, { ...issued, repositories: [{ id: 44 }, { id: 45 }] }],
+  [1, 201, { ...issued, permissions: {} }],
+  [1, 201, { ...issued, permissions: { metadata: "invalid" } }],
+  [1, 201, { ...issued, expires_at: "invalid" }],
+  [1, 422, denial, "repository_removed"],
+  [1, 422, { message: denial.message + " extra" }],
+  [1, 422, null],
+  [1, 404, { message: "Not Found" }],
+  [2, 404, { message: "Not Found" }],
+  [2, 200, { total_count: 0, repositories: [] }, "repository_removed"],
+  [2, 200, { ...listing, repositories: [{ ...repo, id: 45, owner: { type: "User", id: 66 } }] }],
+  [
+    2,
+    200,
+    { ...listing, repositories: [{ ...repo, owner: { type: "User", id: 66 } }] },
+    "repository_transferred",
+  ],
+  [3, 200, { ...githubUser, id: null }],
+  [4, 200, { ...role, user: null }],
+  [4, 200, { ...role, permission: "unknown" }],
+  [4, 200, { ...role, permission: "read" }, "role_lost"],
+  [4, 200, { ...role, user: { ...githubUser, id: 77 } }, "role_lost"],
+];
+for (const [step, path] of lookup.entries()) {
+  probes.push(
+    [step, step === 1 ? 200 : 201, answers[path as keyof typeof answers]],
+    [step, 410, { message: "Gone" }],
+    [step, 422, { message: "Validation Failed" }],
+    [step, 503, { message: "Service unavailable" }],
+  );
+  if (step !== 1) probes.push([step, 422, denial]);
+}
+
+it.each(["choose", "check"])(
+  "classifies endpoint evidence for %s",
+  async (operation) => {
+    const body = await ready();
+    if (operation === "check") await data(await call(a, body));
+    let revision = 1;
+    for (const [index, [step, status, answer, loss]] of probes.entries()) {
+      if (index % 10 === 0)
+        await db.rateLimit.deleteMany({ where: { key: `github|${operation}|${a.userId}` } });
+      const path = lookup[step]!;
+      server.handlers[path] = () => Response.json(answer, { status });
+      const before = await slots.findFirst();
+      server.calls.mockClear();
+      const response = operation === "choose" ? await call(a, body) : await check(revision);
+      const message = `probe ${index} at ${path}`;
+      expect(response.status, message).toBe(!loss ? 503 : operation === "choose" ? 409 : 200);
+      if (loss && operation === "check") {
+        expect((await data(response)).state).toMatchObject({
+          status: "access_lost",
+          lossReason: loss,
+          revision: ++revision,
+        });
+      } else {
+        if (loss) expect((await response.json()).error.details[0].code).toBe("github_" + loss);
+        expect(await slots.findFirst()).toEqual(before);
+      }
+      if (step > 1 || (step === 1 && (status === 201 || status === 200)))
+        expect(server.calls.mock.calls.at(-1)?.[0]).toBe(
+          "https://api.github.com/installation/token",
+        );
+      delete server.handlers[path];
+    }
+  },
+  30000,
+);
+
+it("hides internal failures before and after authentication without logging callback data", async () => {
+  const { state } = await start();
+  const error = new Error(code + state);
+  vi.spyOn(db, "$executeRaw").mockRejectedValueOnce(error);
+  await failed(await finish(state));
+  vi.spyOn(db.gitHubConnectionFlow, "findFirst").mockRejectedValueOnce(error);
+  await failed(await finish(state));
+  expect(server.calls).not.toHaveBeenCalled();
 });

@@ -333,3 +333,19 @@ it("returns the winning receipt when a concurrent retry completes during verific
   expect(await data(await task.post(body), 201)).toEqual(winner);
   expect(await db.gitHubAttachment.count()).toBe(1);
 });
+
+it("creates task and session attachments after a managed owner renames a repository", async () => {
+  const { task, session } = await fixture();
+  for (const parent of [task, session]) {
+    let name = "test_managed/Renamed";
+    attachmentProvider(() => ref(sha), branchTokenPermissions, {
+      repositories: () => Response.json({ total_count: 1, repositories: [repository(name)] }),
+    });
+    const { id } = await data(await parent.post(input(branch)), 201);
+    expect(await data(await parent.list())).toMatchObject([{ repositoryName: name }]);
+    name = "test_managed/NewName";
+    const opened = await parent.open(id);
+    expect(opened.status).toBe(303);
+    expect(opened.headers.get("location")).toBe(`https://github.com/${name}/commit/${sha}`);
+  }
+});

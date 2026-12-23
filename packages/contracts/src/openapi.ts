@@ -534,9 +534,11 @@ const PROJECT_ERRORS = {
 };
 
 const githubRedirect = {
-  description: "Return to the application.",
+  description:
+    "Return to the project or the application. Untrusted failures redirect to /app?github=failed.",
   headers: {
     ...RESPONSE_HEADERS,
+    "Cache-Control": { required: true, schema: { type: "string", const: "no-store" } },
     Location: { required: true, schema: { type: "string", format: "uri" } },
     "Referrer-Policy": { required: true, schema: { type: "string", const: "no-referrer" } },
   },
@@ -1774,7 +1776,8 @@ export function buildOpenApiDocument(sessionCookieName: string) {
       "/api/v1/github/callback": {
         get: {
           operationId: "finishGitHubAuthorization",
-          summary: "Consume one authorization for the initiating session.",
+          summary:
+            "Consume one authorization for the initiating session. Supply state and either code or error.",
           security: SESSION_SECURITY,
           parameters: Object.entries(GitHubCallback.shape).map(([name, schema]) => ({
             name,
@@ -1782,12 +1785,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
             required: name === "state",
             schema: parameterSchema(schema),
           })),
-          responses: {
-            "303": githubRedirect,
-            "409": githubConflict,
-            "429": githubLimit,
-            ...PROJECT_ERRORS,
-          },
+          responses: { "303": githubRedirect },
         },
       },
       "/api/v1/github/setup": {
@@ -1795,12 +1793,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           operationId: "returnFromGitHubSetup",
           summary: "Return to the application after installation.",
           security: SESSION_SECURITY,
-          responses: {
-            "303": githubRedirect,
-            "400": errorResponse("Invalid credentials."),
-            "409": githubConflict,
-            ...AUTH_ERRORS,
-          },
+          responses: { "303": githubRedirect },
         },
       },
       "/api/v1/workspaces/{id}/projects/{projectId}/github-repository/flow": {
@@ -1817,7 +1810,8 @@ export function buildOpenApiDocument(sessionCookieName: string) {
         },
         post: {
           operationId: "changeGitHubFlow",
-          summary: "Start authorization or choose a repository.",
+          summary:
+            "Start authorization or choose a repository once. Read the connection again after a conflict.",
           security: SESSION_SECURITY,
           parameters: [workspaceIdParameter, projectIdParameter, originParameter],
           requestBody: writeBody("GitHubFlowWrite", 512),

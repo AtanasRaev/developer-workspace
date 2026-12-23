@@ -182,13 +182,13 @@ describe("GitHub pilot diagnostics", () => {
     ],
     [
       "installation_validation",
-      "scope_mismatch",
+      "invalid_response",
       200,
       {
         installation: () =>
           Response.json({ ...installation, permissions: { metadata: "read", contents: marker } }),
       },
-      "access_lost",
+      "temporary_failure",
     ],
     [
       "token_issuance",
@@ -315,7 +315,7 @@ describe("GitHub pilot provider", () => {
     { account: { id: 34, type: "User" } },
     { account: { id: 33, type: "Organization" } },
     { repository_selection: "all" },
-    { suspended_at: "2026-01-01" },
+    { suspended_at: "2026-01-01T00:00:00Z" },
     { permissions: { metadata: "read", contents: "read" } },
   ])("rejects mismatched installation %j before minting", async (changes) => {
     const fetch = mockGitHub({

@@ -8,16 +8,16 @@ export const GitHubCandidate = z.object({
   repositoryId: id,
   name: GitHubRepositoryName,
   visibility: GitHubVisibility,
-  role: z.enum(["read", "triage", "write", "maintain", "admin", "none"]),
+  role: z.enum(["write", "maintain", "admin"]),
   installationId: id,
   accountId: id,
   accountType: z.enum(["User", "Organization"]),
 });
 export type GitHubCandidate = z.infer<typeof GitHubCandidate>;
-const choice = z.string().regex(/^[a-f0-9-]{36}\.[a-f0-9]{64}$/);
+const flowId = z.uuid();
 export const GitHubFlowWrite = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("start") }),
-  z.strictObject({ action: z.literal("choose"), repositoryId: id, choice }),
+  z.strictObject({ action: z.literal("choose"), repositoryId: id, flowId }),
 ]);
 export type GitHubFlowWrite = z.infer<typeof GitHubFlowWrite>;
 export const GitHubFlowResult = z.union([
@@ -30,20 +30,23 @@ export const GitHubCallback = z.object({
   error: z.string().min(1).max(128).optional(),
 });
 export type GitHubCallback = z.infer<typeof GitHubCallback>;
+export const GitHubDiscovery = z.object({
+  status: z.literal("choose"),
+  githubUserId: id,
+  githubLogin: GitHubLogin,
+  candidates: z.array(GitHubCandidate).max(300),
+  incomplete: z.boolean(),
+  omittedBelowWrite: z.boolean(),
+});
 export const GitHubFlow = z.discriminatedUnion("status", [
   z.object({ status: z.literal("pending") }),
   z.object({ status: z.literal("expired") }),
   z.object({
     status: z.literal("failed"),
+    omittedBelowWrite: z.boolean().optional(),
     reason: z.enum(["denied", "provider", "authorization", "permissions"]),
   }),
   z.object({ status: z.literal("install_required"), installUrl: z.url(), incomplete: z.boolean() }),
-  z.object({
-    status: z.literal("choose"),
-    githubUserId: id,
-    githubLogin: GitHubLogin,
-    candidates: z.array(GitHubCandidate.extend({ choice })).max(100),
-    incomplete: z.boolean(),
-  }),
+  GitHubDiscovery.extend({ flowId }),
 ]);
 export type GitHubFlow = z.infer<typeof GitHubFlow>;

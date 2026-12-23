@@ -17,4 +17,11 @@ Use a separate public GitHub App. Leave the pilot and production unchanged. Use 
 5. Set **Metadata**, **Pull requests**, **Contents**, **Issues**, **Checks** and **Commit statuses** to **Read-only**. Leave all other repository, organization and account permissions at **No access**.
 6. Select **Any account**. Create the App. Generate a client secret and a private key.
 7. In the **Production** environment of the separate **development** Vercel project, set `GITHUB_APP_ID`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY` and `GITHUB_APP_SLUG`. Use the full RSA PEM for the key. Use the last path segment of the public App URL for the slug. Keep secrets in the server settings.
-8. Check that logs exclude callback query strings. After an approved development deployment, install the App on one selected test repository. Use the [Personal connection API](api.md#personal-github-app-connections-implemented-g2). Check connection, access loss, recovery and disconnect. Disconnect does not uninstall the App.
+8. After an approved development deployment, use synthetic values for `code` and `state` on the callback URL. Check for a 303 redirect to `/app?github=failed`. Check that application logs, error reports and application traces exclude both values.
+9. Install the App on one selected test repository. Use the [Personal connection API](api.md#personal-github-app-connections-implemented-g2). Check connection, access loss, recovery and disconnect. Disconnect does not uninstall the App.
+
+## Callback records (Implemented, G2)
+
+The hosting platform can record the callback URL. This is an [accepted risk](threat-model.md#personal-authorization-implemented-g2). A log reader needs the App credentials and PKCE verifier for an exchange. The application accepts state only once, for the original session and user, within ten minutes.
+
+Local `next dev` can write the URL to `apps/web/.next/dev/trace` even when the console omits it. Use synthetic values locally. Keep this directory private. Check `git check-ignore apps/web/.next/dev/trace`. The CI failure artifact includes `apps/web/test-results/` only. Do not upload the Next.js trace directory.

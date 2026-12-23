@@ -2,8 +2,16 @@ import { GitHubRepositoryName } from "@devws/contracts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { configuredApp, requireApp } from "@/modules/github-repositories/app";
 import { discover, verifyAccess } from "@/modules/github-repositories/app-provider";
-import { authorization, code, fakeApp, lookup, repo } from "../setup/github-app";
-import { installation } from "../setup/github-pilot";
+import {
+  authorization,
+  code,
+  fakeApp,
+  lookup,
+  repo,
+  installation,
+  answers,
+  listing,
+} from "../setup/github-app";
 
 vi.mock("@/lib/env/server", () => ({
   getAuthEnv: () => ({ BETTER_AUTH_URL: "http://localhost:3000" }),
@@ -83,31 +91,37 @@ it.each([...authorization, ...lookup])(
     server.handlers[path] = () => new Response(null, { status: 404 });
     if (authorization.includes(path))
       expect(await discover(app, "state", code)).toEqual({ status: "failed", reason: "provider" });
-    else expect((await verifyAccess(app, target)).status).toBe("lost");
+    else
+      expect((await verifyAccess(app, target)).status).toBe(
+        [lookup[1], lookup[2]].includes(path) ? "unavailable" : "lost",
+      );
   },
 );
 it("bounds installations, pages and candidate count", async () => {
   const app = requireApp();
   server.handlers["/user/installations"] = () =>
-    Response.json({ total_count: 500, installations: Array(10).fill(installation) });
-  server.handlers["/user/installations/22/repositories"] = () =>
-    Response.json({ total_count: 0, repositories: [] });
-  expect(await discover(app, "state", code)).toEqual({
-    status: "install_required",
+    Response.json({
+      total_count: 500,
+      installations: Array.from({ length: 10 }, (_, i) => ({ ...installation, id: 22 + i })),
+    });
+  for (let id = 22; id < 32; id++)
+    server.handlers[`/user/installations/${id}/repositories`] = () => Response.json(listing);
+  expect(await discover(app, "state", code)).toMatchObject({
+    status: "choose",
     incomplete: true,
   });
   expect(server.calls.mock.calls.filter(([url]) => url.includes("/repositories?"))).toHaveLength(8);
   server.handlers["/user/installations/22/repositories"] = (url) =>
     Response.json({
-      total_count: 300,
-      repositories: Array.from({ length: 25 }, (_, i) => ({
+      total_count: 301,
+      repositories: Array.from({ length: 100 }, (_, i) => ({
         ...repo,
-        id: Number(url.searchParams.get("page")) * 25 + i,
+        id: Number(url.searchParams.get("page")) * 100 + i,
       })),
     });
   const result = await discover(app, "state", code);
   expect(result).toMatchObject({ status: "choose", incomplete: true });
-  if (result.status === "choose") expect(result.candidates).toHaveLength(100);
+  if (result.status === "choose") expect(result.candidates).toHaveLength(300);
 });
 it("accepts only approved repository read permissions", async () => {
   const permissions = {
@@ -146,4 +160,94 @@ it("distinguishes a secondary limit from a clear denial", async () => {
       );
     expect((await verifyAccess(requireApp(), target)).status).toBe(status);
   }
+});
+
+it("skips individual invalid records, other Apps and repositories below write", async () => {
+  server.handlers[authorization[2]!] = () =>
+    Response.json({
+      total_count: 3,
+      installations: [
+        { ...installation, account: { id: 123, slug: "enterprise" } },
+        { ...installation, id: 23, app_id: 12 },
+        installation,
+      ],
+    });
+  server.handlers[authorization[3]!] = () =>
+    Response.json({
+      total_count: 3,
+      repositories: [
+        { ...repo, full_name: "bad.owner/Name" },
+        { ...repo, permissions: { admin: false, push: false, pull: true } },
+        repo,
+      ],
+    });
+  const result = await discover(requireApp(), "state", code);
+  expect(result).toMatchObject({
+    status: "choose",
+    incomplete: true,
+    omittedBelowWrite: true,
+    candidates: [{ repositoryId: 44 }],
+  });
+  expect(server.calls.mock.calls.some(([url]) => url.includes("/23/"))).toBe(false);
+});
+
+it.each(["timeout", "server", "malformed"])(
+  "keeps earlier choices on a later %s",
+  async (failure) => {
+    const page = Array.from({ length: 100 }, (_, i) => ({
+      ...repo,
+      id: i + 1,
+      full_name: "owner_org/Repo" + i,
+    }));
+    server.handlers[authorization[3]!] = (url) => {
+      if (url.searchParams.get("page") === "1")
+        return Response.json({ total_count: 101, repositories: page });
+      if (failure === "timeout") throw new DOMException("timeout", "TimeoutError");
+      return Response.json({}, { status: failure === "server" ? 502 : 200 });
+    };
+    const result = await discover(requireApp(), "state", code);
+    expect(result).toMatchObject({ status: "choose", incomplete: true });
+    if (result.status === "choose") expect(result.candidates).toHaveLength(100);
+  },
+);
+
+it("retains a valid installation when another fails and never suggests installation on failure", async () => {
+  const app = requireApp();
+  server.handlers[authorization[2]!] = () =>
+    Response.json({ total_count: 2, installations: [installation, { ...installation, id: 23 }] });
+  server.handlers["/user/installations/23/repositories"] = () =>
+    new Response(null, { status: 502 });
+  expect(await discover(app, "state", code)).toMatchObject({ status: "choose", incomplete: true });
+  server.handlers[authorization[3]!] = () => Response.json({ total_count: 1, repositories: [{}] });
+  expect(await discover(app, "state", code)).toEqual({ status: "failed", reason: "provider" });
+  delete server.handlers[authorization[2]!];
+  server.handlers[authorization[3]!] = () =>
+    Response.json({
+      total_count: 1,
+      repositories: [{ ...repo, permissions: { admin: false, push: false, pull: true } }],
+    });
+  expect(await discover(app, "state", code)).toEqual({
+    status: "failed",
+    reason: "permissions",
+    omittedBelowWrite: true,
+  });
+});
+
+it("rejects unexpected discovery statuses and OAuth errors", async () => {
+  const app = requireApp();
+  for (const path of authorization) {
+    server.handlers[path] = () =>
+      Response.json(answers[path as keyof typeof answers], { status: 201 });
+    expect(await discover(app, "state", code)).toEqual({ status: "failed", reason: "provider" });
+    if (path === authorization[0])
+      expect(server.calls.mock.calls.at(-1)?.[1].method).toBe("DELETE");
+    delete server.handlers[path];
+  }
+  server.handlers[authorization[0]!] = () =>
+    Response.json({
+      error: "bad_verification_code",
+      error_description: "The code passed is incorrect or expired.",
+      error_uri: "https://docs.github.com/apps",
+    });
+  expect(await discover(app, "state", code)).toEqual({ status: "failed", reason: "provider" });
 });

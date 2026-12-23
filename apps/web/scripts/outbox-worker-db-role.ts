@@ -9,6 +9,7 @@ import { UTC_POSTGRES_OPTIONS } from "../prisma/postgres-time-zone.ts";
 
 const worker = "devws_outbox_worker";
 const routines = [
+  "public.purge_github_connection_flows()",
   "public.merge_outbox_claim()",
   "public.merge_outbox_process(uuid,uuid)",
   "public.merge_outbox_retry(uuid,uuid)",

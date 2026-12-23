@@ -18,7 +18,7 @@ it("rejects remote targets and target overrides before opening a connection", ()
   );
 });
 
-it("limits the passwordless worker to the four outbox calls and detects privilege drift", async () => {
+it("limits the passwordless worker to the outbox calls and expired flow cleanup and detects privilege drift", async () => {
   const url = new URL(process.env.TEST_DATABASE_URL!);
   if (url.hostname === "localhost") url.hostname = "127.0.0.1";
   const config = localWorkerTarget(url.href, true, []);
@@ -73,7 +73,10 @@ it("limits the passwordless worker to the four outbox calls and detects privileg
     ).toBe(false);
     await db.query("SELECT public.merge_outbox_unhealthy(ARRAY[]::uuid[])");
 
+    await db.query("SELECT public.purge_github_connection_flows()");
     for (const denied of [
+      'SELECT result FROM public."GitHubConnectionFlow"',
+      'DELETE FROM public."GitHubConnectionFlow"',
       'SELECT "id" FROM public."OutboxEvent"',
       'UPDATE public."OutboxEvent" SET "attempts" = 0',
       'SELECT 1 FROM public."GitHubPullRequestMerge"',

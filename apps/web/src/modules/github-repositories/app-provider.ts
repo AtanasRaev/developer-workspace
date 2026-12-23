@@ -1,6 +1,7 @@
 import "server-only";
 import {
-  GitHubCandidate,
+  type GitHubCandidate,
+  GitHubDiscovery,
   GitHubLogin,
   GitHubRepositoryName,
   GitHubVisibility,
@@ -38,11 +39,11 @@ const candidate = repository.extend({
 });
 const installations = z.object({
   total_count: z.int().nonnegative(),
-  installations: z.array(installationSchema).max(10),
+  installations: z.array(z.unknown()).max(10),
 });
 const repositories = z.object({
   total_count: z.int().nonnegative(),
-  repositories: z.array(candidate).max(25),
+  repositories: z.array(z.unknown()).max(100),
 });
 const allowed = new Set(["metadata", "pull_requests", "contents", "issues", "checks", "statuses"]);
 function permitted(permissions: Record<string, string>) {
@@ -59,12 +60,19 @@ class Denied extends Error {
   }
 }
 
-async function json(response: Response, missing?: Loss, list = false) {
-  if (response.status === 200 || response.status === 201)
-    return readJson(response, list ? 2 * 1024 * 1024 : undefined);
-  // The permissions header can also occur on a secondary rate limit.
-  if (
-    missing &&
+type Endpoint = "discovery" | "list" | "installation" | "token" | "scope" | "user" | "collaborator";
+const scopeDenial =
+  "There is at least one repository that does not exist or is not accessible to the parent installation.";
+async function json(response: Response, endpoint: Endpoint = "discovery") {
+  if (response.status === 200 && endpoint !== "token")
+    return readJson(response, endpoint === "list" ? 2 * 1024 * 1024 : undefined);
+  // Only an explicit denial at the relevant endpoint establishes a loss.
+  if (response.status === 422 && endpoint === "token") {
+    if (z.object({ message: z.literal(scopeDenial) }).safeParse(await readJson(response)).success)
+      throw new Denied("repository_removed");
+  } else if (
+    endpoint !== "discovery" &&
+    endpoint !== "list" &&
     response.status === 403 &&
     !response.headers.has("retry-after") &&
     response.headers.get("x-ratelimit-remaining") !== "0"
@@ -73,9 +81,10 @@ async function json(response: Response, missing?: Loss, list = false) {
     if (denial.safeParse(await readJson(response)).success) throw new Denied("access_denied");
   } else {
     await response.body?.cancel();
-    if (missing && response.status === 404) throw new Denied(missing);
-    if (missing === "repository_removed" && response.status === 410)
-      throw new Denied("repository_deleted");
+    if (response.status === 404) {
+      if (endpoint === "installation") throw new Denied("installation_removed");
+      if (endpoint === "user" || endpoint === "collaborator") throw new Denied("role_lost");
+    }
   }
   throw new Error("GitHub request failed");
 }
@@ -115,17 +124,107 @@ async function revoke(token: string, app?: App) {
   }
 }
 
-export const discovery = z.object({
-  status: z.literal("choose"),
-  githubUserId: z.int().positive(),
-  githubLogin: GitHubLogin,
-  candidates: z.array(GitHubCandidate).max(100),
-  incomplete: z.boolean(),
-});
 type Discovery =
-  | z.infer<typeof discovery>
+  | z.infer<typeof GitHubDiscovery>
   | Extract<GitHubFlow, { status: "failed" }>
   | { status: "install_required"; incomplete: boolean };
+
+async function choices(
+  app: App,
+  user: z.infer<typeof identity>,
+  token: string,
+  signal: AbortSignal,
+): Promise<Discovery> {
+  const page = installations.parse(
+    await json(await request("/user/installations?per_page=10", token, signal), "list"),
+  );
+  if (page.total_count < page.installations.length) throw new Error("Invalid installation count");
+  const candidates: GitHubCandidate[] = [];
+  let incomplete = page.total_count > page.installations.length;
+  let omittedBelowWrite = false;
+  let failed = false;
+  let remaining = 8;
+  for (const item of page.installations) {
+    const install = installationSchema.safeParse(item).data;
+    if (
+      !install ||
+      install.app_id !== Number(app.appId) ||
+      install.suspended_at !== null ||
+      !permitted(install.permissions)
+    ) {
+      incomplete = true;
+      if (!install) failed = true;
+      continue;
+    }
+    for (let n = 1; ; n++) {
+      if (remaining-- <= 0 || candidates.length >= 300 || signal.aborted) {
+        incomplete = true;
+        break;
+      }
+      const path = `/user/installations/${install.id}/repositories?per_page=100&page=${n}`;
+      let result;
+      try {
+        result = repositories.parse(await json(await request(path, token, signal), "list"));
+        if ((n - 1) * 100 + result.repositories.length > result.total_count)
+          throw new Error("Invalid repository count");
+      } catch {
+        failed = incomplete = true;
+        break;
+      }
+      for (const [index, item] of result.repositories.entries()) {
+        const repo = candidate.safeParse(item).data;
+        if (
+          !repo ||
+          repo.owner.id !== install.account.id ||
+          repo.owner.type !== install.account.type
+        ) {
+          failed = incomplete = true;
+          continue;
+        }
+        const p = repo.permissions;
+        if (!p.admin && !p.maintain && !p.push) {
+          omittedBelowWrite = true;
+          continue;
+        }
+        candidates.push({
+          repositoryId: repo.id,
+          name: repo.full_name,
+          visibility: repo.visibility,
+          role: p.admin ? "admin" : p.maintain ? "maintain" : "write",
+          installationId: install.id,
+          accountId: repo.owner.id,
+          accountType: repo.owner.type,
+        });
+        if (candidates.length === 300) {
+          if (index < result.repositories.length - 1) incomplete = true;
+          break;
+        }
+      }
+      if ((n - 1) * 100 + result.repositories.length >= result.total_count) break;
+      if (result.repositories.length < 100) {
+        failed = incomplete = true;
+        break;
+      }
+    }
+  }
+  if (!candidates.length) {
+    if (failed || omittedBelowWrite || incomplete)
+      return {
+        status: "failed",
+        reason: failed ? "provider" : "permissions",
+        ...(omittedBelowWrite && { omittedBelowWrite }),
+      };
+    return { status: "install_required", incomplete: false };
+  }
+  return {
+    status: "choose",
+    githubUserId: user.id,
+    githubLogin: user.login,
+    candidates,
+    incomplete,
+    omittedBelowWrite,
+  };
+}
 
 export async function discover(app: App, state: string, code: string): Promise<Discovery> {
   const signal = AbortSignal.timeout(6000);
@@ -146,80 +245,17 @@ export async function discover(app: App, state: string, code: string): Promise<D
         code_verifier: verifier(app, state),
       }),
     });
-    const body = await json(exchange);
+    // Extract usable credentials for cleanup even on an unexpected 2xx.
+    const body = exchange.ok ? await readJson(exchange) : await json(exchange);
     token = z.object({ access_token: tokenCredential.shape.token }).parse(body).access_token;
+    if (exchange.status !== 200) throw new Error("Unexpected exchange status");
+    z.object({
+      token_type: z.literal("bearer"),
+      scope: z.literal(""),
+      error: z.never().optional(),
+    }).parse(body);
     const user = identity.parse(await json(await request("/user", token, signal)));
-    const page = installations.parse(
-      await json(await request("/user/installations?per_page=10", token, signal), undefined, true),
-    );
-    const candidates: GitHubCandidate[] = [];
-    let incomplete = page.total_count > page.installations.length;
-    let refused = false;
-    let remaining = 8;
-    for (const install of page.installations) {
-      if (
-        install.app_id !== Number(app.appId) ||
-        install.suspended_at !== null ||
-        !permitted(install.permissions)
-      ) {
-        refused = true;
-        continue;
-      }
-      for (let n = 1; ; n++) {
-        if (remaining-- <= 0 || candidates.length >= 100) {
-          incomplete = true;
-          break;
-        }
-        const path = `/user/installations/${install.id}/repositories?per_page=25&page=${n}`;
-        const result = repositories.parse(
-          await json(await request(path, token, signal), undefined, true),
-        );
-        for (const repo of result.repositories) {
-          if (repo.owner.id !== install.account.id || repo.owner.type !== install.account.type)
-            throw new Error("Unexpected repository owner");
-          if (candidates.length >= 100) {
-            incomplete = true;
-            break;
-          }
-          const p = repo.permissions;
-          candidates.push({
-            repositoryId: repo.id,
-            name: repo.full_name,
-            visibility: repo.visibility,
-            role: p.admin
-              ? "admin"
-              : p.maintain
-                ? "maintain"
-                : p.push
-                  ? "write"
-                  : p.triage
-                    ? "triage"
-                    : p.pull
-                      ? "read"
-                      : "none",
-            installationId: install.id,
-            accountId: repo.owner.id,
-            accountType: repo.owner.type,
-          });
-        }
-        if ((n - 1) * 25 + result.repositories.length >= result.total_count) break;
-        if (result.repositories.length < 25) {
-          incomplete = true;
-          break;
-        }
-      }
-    }
-    if (!candidates.length)
-      return refused
-        ? { status: "failed", reason: "permissions" }
-        : { status: "install_required", incomplete };
-    return {
-      status: "choose",
-      githubUserId: user.id,
-      githubLogin: user.login,
-      candidates,
-      incomplete: incomplete || refused,
-    };
+    return await choices(app, user, token, signal);
   } catch {
     return { status: "failed", reason: "provider" };
   } finally {
@@ -231,13 +267,20 @@ export type Target = Pick<
   GitHubCandidate,
   "repositoryId" | "accountId" | "installationId" | "accountType" | "visibility"
 > & { githubUserId: number };
+const scopedToken = tokenDetails.extend({
+  repository_selection: z.literal("selected").optional(),
+  repositories: z
+    .array(z.object({ id: z.int().positive() }))
+    .length(1)
+    .optional(),
+});
 const scoped = z.object({
   total_count: z.int().nonnegative(),
   repositories: z.array(repository).max(2),
 });
 const collaborator = z.object({
   permission: z.enum(["admin", "write", "read", "none", "maintain", "triage"]),
-  user: identity.nullable(),
+  user: identity,
 });
 
 export async function verifyAccess(app: App, target: Target) {
@@ -247,7 +290,7 @@ export async function verifyAccess(app: App, target: Target) {
     const jwt = appToken(Number(app.appId), app.key);
     const path = `/app/installations/${target.installationId}`;
     const install = installationSchema.parse(
-      await json(await request(path, jwt, signal), "installation_removed"),
+      await json(await request(path, jwt, signal), "installation"),
     );
     if (
       install.id !== target.installationId ||
@@ -258,41 +301,40 @@ export async function verifyAccess(app: App, target: Target) {
     if (install.suspended_at !== null) throw new Denied("installation_suspended");
     if (install.account.id !== target.accountId || install.account.type !== target.accountType)
       throw new Denied("owner_changed");
-    const issued = await json(
-      await request(path + "/access_tokens", jwt, signal, "POST", {
-        repository_ids: [target.repositoryId],
-        permissions: { metadata: "read" },
-      }),
-      "repository_removed",
-    );
+    const mint = await request(path + "/access_tokens", jwt, signal, "POST", {
+      repository_ids: [target.repositoryId],
+      permissions: { metadata: "read" },
+    });
+    const issued = mint.ok ? await readJson(mint) : await json(mint, "token");
     token = tokenCredential.parse(issued).token;
-    const details = tokenDetails.parse(issued);
+    if (mint.status !== 201) throw new Error("Unexpected token status");
+    const details = scopedToken.parse(issued);
+    if (details.repositories && details.repositories[0]?.id !== target.repositoryId)
+      throw new Error("Unexpected token scope");
     if (Date.parse(details.expires_at) <= Date.now()) throw new Error("Expired token");
     if (!metadataRead.safeParse(details.permissions).success) throw new Denied("access_denied");
     const result = scoped.parse(
-      await json(
-        await request("/installation/repositories?per_page=2", token, signal),
-        "repository_removed",
-      ),
+      await json(await request("/installation/repositories?per_page=2", token, signal), "scope"),
     );
     if (result.total_count !== result.repositories.length)
       throw new Error("Incomplete installation scope");
     const [repo] = result.repositories;
-    if (!repo || repo.id !== target.repositoryId || result.total_count !== 1)
-      throw new Denied("repository_removed");
-    if (repo.owner.id !== target.accountId || repo.owner.type !== target.accountType)
-      throw new Denied("repository_transferred");
+    if (!repo) throw new Denied("repository_removed");
+    if (repo.id !== target.repositoryId || result.total_count !== 1)
+      throw new Error("Unexpected repository scope");
+    if (repo.owner.id !== target.accountId) throw new Denied("repository_transferred");
+    if (repo.owner.type !== target.accountType) throw new Error("Unexpected owner type");
     if (repo.visibility !== target.visibility)
       return { status: "lost", reason: "visibility_changed", visibility: repo.visibility } as const;
     const user = identity.parse(
-      await json(await request(`/user/${target.githubUserId}`, token, signal), "role_lost"),
+      await json(await request(`/user/${target.githubUserId}`, token, signal), "user"),
     );
     if (user.id !== target.githubUserId) throw new Denied("role_lost");
     const rolePath = `/repos/${repo.full_name}/collaborators/${user.login}/permission`;
     const role = collaborator.parse(
-      await json(await request(rolePath, token, signal), "role_lost"),
+      await json(await request(rolePath, token, signal), "collaborator"),
     );
-    if (role.user?.id !== user.id || !["admin", "maintain", "write"].includes(role.permission))
+    if (role.user.id !== user.id || !["admin", "maintain", "write"].includes(role.permission))
       throw new Denied("role_lost");
     return {
       status: "verified",

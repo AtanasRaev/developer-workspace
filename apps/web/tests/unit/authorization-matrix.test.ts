@@ -25,7 +25,7 @@ it.each(operations)("$method $path publishes the access rule's credential scheme
   if (rule.machine) security.push({ [machineAccess[rule.machine].scheme]: [] });
   expect(operation.security ?? []).toEqual(security);
   expect(operation.responses).toHaveProperty(
-    String(rule.anonymous === 200 ? 200 : ERROR_STATUS[rule.anonymous]),
+    String(typeof rule.anonymous === "number" ? rule.anonymous : ERROR_STATUS[rule.anonymous]),
   );
   for (const outcome of Object.values(sessionAccess[rule.session])) {
     if (typeof outcome === "number") expect(operation.responses).toHaveProperty(String(outcome));

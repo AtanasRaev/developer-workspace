@@ -203,8 +203,8 @@ describe("published API authentication boundary", () => {
     const params =
       rule.session === "platformAdmin" ? { feedbackId, userId: user.userId } : undefined;
     const response = await request(operation, { params });
-    if (rule.anonymous === 200) {
-      expect(response.status).toBe(200);
+    if (typeof rule.anonymous === "number") {
+      expect(response.status).toBe(rule.anonymous);
     } else {
       await expectDenied(response, rule.anonymous);
     }

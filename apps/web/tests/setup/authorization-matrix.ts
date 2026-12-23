@@ -143,7 +143,7 @@ type MachineAccess = "timer" | "timerControl" | "taskRead" | "herdr" | "report" 
 interface AccessRule {
   session: SessionAccess;
   machine?: MachineAccess;
-  anonymous: ErrorCode | 200;
+  anonymous: ErrorCode | 200 | 303;
 }
 
 const session = (access: Exclude<SessionAccess, "public" | "none">): AccessRule => ({
@@ -232,8 +232,8 @@ export const apiAuthorizationMatrix: Record<string, AccessRule> = {
   updateTeamTaskStatus: session("assigned"),
   getGitHubFlow: session("personalOwner"),
   changeGitHubFlow: session("personalOwner"),
-  finishGitHubAuthorization: session("account"),
-  returnFromGitHubSetup: session("account"),
+  finishGitHubAuthorization: { session: "account", anonymous: 303 },
+  returnFromGitHubSetup: { session: "account", anonymous: 303 },
   getGitHubRepositoryConnection: session("personalOwner"),
   changeGitHubRepositoryConnection: session("personalOwner"),
   listGitHubPullRequests: session("personalOwner"),
@@ -355,7 +355,8 @@ export function sessionDenialCode(
 ): ErrorCode | undefined {
   const rule = apiAuthorizationMatrix[operation.operationId];
   if (!rule) throw new Error("Missing operation access rule");
-  if (principal === "anonymous") return rule.anonymous === 200 ? undefined : rule.anonymous;
+  if (principal === "anonymous")
+    return typeof rule.anonymous === "number" ? undefined : rule.anonymous;
   switch (sessionAccess[rule.session][principal]) {
     case "allowed":
     case "assignedMember":
