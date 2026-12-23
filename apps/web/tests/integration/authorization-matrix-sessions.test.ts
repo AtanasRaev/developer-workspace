@@ -18,6 +18,7 @@ import {
   type WorkspaceFixture,
 } from "../setup/authorization-fixtures";
 import {
+  prepareApp,
   expectGitHubRedirect,
   commitSha,
   configureRepositoryProvider,
@@ -524,6 +525,9 @@ async function prepare(operation: Operation, principal: Principal, allowed: bool
     updateTask: { body: { revision: 0, title: name } },
     setTeamTaskAssignee: { body: { userId: people.teamMember.userId } },
     updateTeamTaskStatus: { body: { revision: 0, status: "IN_PROGRESS" } },
+    finishGitHubAuthorization: { status: 303, query: await prepareApp(op, person) },
+    returnFromGitHubSetup: { status: 303 },
+    changeGitHubFlow: { body: { action: "start" } },
     changeGitHubRepositoryConnection: { body: { action: "disconnect", revision: 1 } },
     listGitHubPullRequests: { query: "?revision=1" },
     listGitHubBranches: { query: "?revision=1" },
@@ -644,9 +648,9 @@ async function validateSuccess(operation: Operation, response: Response, status:
 }
 
 it("has one case per published operation and session principal", () => {
-  expect(operations).toHaveLength(109);
+  expect(operations).toHaveLength(113);
   expect(principals).toHaveLength(10);
-  expect(cases).toHaveLength(1090);
+  expect(cases).toHaveLength(1130);
   expect(
     new Set(cases.map(({ operationId, principal }) => `${operationId}:${principal}`)).size,
   ).toBe(cases.length);

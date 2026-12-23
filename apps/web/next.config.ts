@@ -28,6 +28,7 @@ export const nextConfig: NextConfig = {
   outputFileTracingIncludes: { "/getting-started": ["../../docs/getting-started.md"] },
   reactStrictMode: true,
   poweredByHeader: false,
+  logging: { incomingRequests: { ignore: [/^\/api\/v1\/github\/callback(?:[/?]|$)/] } },
   skipTrailingSlashRedirect: true,
   // The shared contracts package is TypeScript source. Next.js compiles it.
   transpilePackages: ["@devws/contracts"],

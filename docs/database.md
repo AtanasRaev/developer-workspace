@@ -526,7 +526,7 @@ A saved Team connection requires the connector's confirmation, time and text ver
 
 The first migration adds nullable columns, constraints and a trigger. The next migration validates the constraints after the first transaction releases its locks. Both transactions use a two-second lock timeout. The last migration builds the connector index concurrently. If a migration fails, follow the [GitHub connection recovery procedure](deployment.md#github-connection-migration-recovery-implemented-g1). Keep all three migrations on application rollback. The previous app can operate the pilot and disconnect either connection type. The trigger clears the extra fields when the previous app clears the binding.
 
-The runtime role can read the pilot fields, App ID and personal export fields. It can insert the original columns and update the pilot state and revision. It cannot write the new fields. The webhook roles have no new grants.
+In G1, the runtime role can read the pilot fields, App ID and personal export fields. It can insert the original columns and update the pilot state and revision. It cannot write the new fields. The webhook roles have no new grants.
 
 ### Runtime role upgrade (Implemented, G1)
 
@@ -537,3 +537,11 @@ If the application uses another role, a table grant on `ProjectGitHubRepository`
 1. Before migration, replace broad grants on this table with the pilot column grants for the running build. Check grants through other roles and `PUBLIC`.
 2. After migration, apply the `SELECT`, `INSERT` and `UPDATE` column lists for `ProjectGitHubRepository` from `runtimeGrants` in [app-db-role.ts](../apps/web/scripts/app-db-role.ts).
 3. Before you switch builds, check effective access with `checkTableGrants(db, role, runtimeGrants)` from the same file. Use the actual role name. This function checks all application tables. Stop if it reports missing or additional access.
+
+## GitHub connection flows (Implemented, G2)
+
+Migration `20261223110000_github_connection_flow` adds `GitHubConnectionFlow` and grants in one transaction. The lock timeout is two seconds. Each user has at most one flow per workspace and project. The row contains a random ID, the session and App IDs, slot revision, expiry, a unique state hash and a bounded result. A null hash indicates consumption. Only the choice result includes a GitHub identity and candidate repositories.
+
+The flow expires ten minutes after start. Each use checks expiry. Reading the flow removes an expired row for that session. A start removes expired rows in that workspace and replaces the user's previous flow for the project. Completion and disconnect delete project flows. Project, membership and session deletion cascade to flows. Workspace and account deletion remove flows through these foreign keys.
+
+The runtime role can select, insert, update and delete flows. It can read and write the Personal connection columns. It cannot write Team confirmation fields. Apply both grant lists from `runtimeGrants` for custom roles. The receiver and worker need no new privileges. See [rollback and recovery](deployment.md#github-flow-recovery-implemented-g2).

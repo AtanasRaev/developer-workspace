@@ -125,6 +125,6 @@ The [attachment API](github-attachments.md) uses the current installation and on
 
 `GITHUB_APP_ID` is optional. Use a positive decimal integer without leading zeros, at most `9007199254740991`. The server compares this ID with the App ID in the project slot. An unset, empty or invalid value disables saved connections. G1 always refuses provider access for a saved connection. The pilot still uses only `GITHUB_PILOT_BINDING` and `GITHUB_PILOT_PRIVATE_KEY`. Keep all three variables out of production.
 
-## Additional server settings (Planned)
+## Additional server settings (Implemented, G2)
 
-Later phases need `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY` and `GITHUB_APP_WEBHOOK_SECRET`. The web app does not read them in G1. Keep each environment's App and secrets separate. The existing receiver uses its own `GITHUB_WEBHOOK_SECRET`.
+For the Personal connection API, use the [separate development App](github-app-development.md). Keep the pilot settings unchanged. The new App has no webhook secret. The existing receiver uses its own `GITHUB_WEBHOOK_SECRET`.

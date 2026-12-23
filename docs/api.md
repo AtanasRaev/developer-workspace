@@ -685,3 +685,26 @@ The admin routes use the platform administration access check and unknown-route 
 An admin write requires the exact Origin and a JSON body of up to 8,192 bytes. Set `status` to `NEW`, `TRIAGED`, or `CLOSED`. Set `adminNote` to text or to `null` to clear it. Supply at least one of these fields. Note text must contain at least one character other than whitespace. The server rejects the NUL character. The limit is 1,000 Unicode code points in the submitted text, including outer whitespace. After validation, the server removes outer whitespace before it stores the note.
 
 For each PATCH, set the `X-Feedback-Updated-At` header to the saved record's `updatedAt` value. A missing or invalid header gives `400 VALIDATION_ERROR`. If the record changed, the server returns `409 CONFLICT`. Read the record again before you retry. A status change adds one audit event in the same transaction. A request that saves the current status adds no event.
+
+## Personal GitHub App connections (Implemented, G2)
+
+Use the Personal workspace Owner's browser session. Send the exact Origin and a JSON body of up to 512 bytes on POST. The base path is `/api/v1/workspaces/{id}/projects/{projectId}/github-repository`. The App requires [development configuration](github-app-development.md). Missing or invalid settings give `409 CONFLICT` with detail `github_binding_unavailable`. State and disconnect remain available.
+
+1. Send `POST .../github-repository/flow` with `{"action":"start"}` for an active project with a free slot. Open `data.authorizeUrl` in the same browser. A new start replaces your previous flow for the project.
+2. GitHub returns to `GET /api/v1/github/callback` with `state` and a code or error. The handler consumes the state once. HEAD gives 405. A valid callback redirects with 303 to the saved project. The only query field is `github`. Its value is `choose`, `install_required` or `failed`. Invalid or spent state gives 400 or 409.
+3. Read `GET .../github-repository/flow` in the original session. A flow expires ten minutes after start. The response has one of the following states.
+
+| `data.status`      | Meaning                                                                                                                                                            |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `pending`          | Authorization or lookup is in progress.                                                                                                                            |
+| `expired`          | This session has no current flow. Start again.                                                                                                                     |
+| `failed`           | `reason` is `denied`, `authorization`, `provider` or `permissions`. Start again after correction.                                                                  |
+| `install_required` | Open `installUrl`. After installation, `GET /api/v1/github/setup` ignores all parameters and redirects to `/app`. Start again.                                     |
+| `choose`           | Check `githubUserId` and `githubLogin`. Each candidate has a repository ID, name, visibility, role, installation ID, account ID, account type and signed `choice`. |
+
+For `choose` and `install_required`, `incomplete` indicates an omitted installation or repository. Limits are 10 installations, 8 repository pages of 25, and 100 candidates. List responses have a 2 MiB limit. Other GitHub responses have a 64 KiB limit. Each operation has six seconds for GitHub requests and one additional second for token cleanup.
+
+4. Send `POST .../github-repository/flow` with `action` set to `choose`. Copy the numeric `repositoryId` and string `choice` from one candidate. The server checks the current installation, account, repository, visibility and user role. Personal connections require write, maintain or admin. An exact retry returns the saved state while its revision is unchanged. The same repository can have one connection in each workspace.
+5. Read `GET .../github-repository` for the saved state. Send `POST .../github-repository` with the current `revision` and `action` set to `check` or `disconnect`. The response contains `data.state`. Disconnect also works on archived projects. It makes no GitHub request.
+
+For saved connections, `canVerify` remains false to keep the pilot controls off. A successful check updates the name, login, effective permission and `verifiedAt`. A confirmed loss clears the URL and sets `access_lost` and `lossReason`. A visibility change records the new visibility and requires another successful check. Recovery requires the same App, installation, account, repository and GitHub user. A temporary failure gives 503 and preserves the connection. Each user can make 10 starts, 10 callbacks, 10 choices and 10 App checks per minute. Excess requests give 429. Lists, links and attachments still require the pilot.

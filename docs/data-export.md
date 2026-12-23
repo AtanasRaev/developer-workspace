@@ -39,3 +39,7 @@ Each ZIP file has a limit of 4 MB and 20,000 records. The app also limits the si
 The personal ZIP includes `githubConnections.json` only if you have saved App connections. Each record contains the workspace and project IDs, your DevAxis ID, GitHub user ID and login, repository role and last successful check time. For a Team, the record also contains the ID of the person who confirmed sharing, the confirmation time and the text version. Only the connector can confirm sharing.
 
 Workspace exports exclude these identity and confirmation fields. Pilot connections add no personal file. A disconnect or membership deletion clears the saved identity and confirmation. Workspace deletion removes the records. These changes do not affect earlier downloads.
+
+## Temporary GitHub choices (Implemented, G2)
+
+Both ZIP files exclude open flows. The candidate list is temporary authorization data. Only the session that started the flow can read it. An export from another session must not disclose these repositories. A completed connection uses the existing personal export.

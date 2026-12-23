@@ -22,6 +22,7 @@ import { getDb } from "@/lib/db";
 import { isUniqueViolation } from "@/lib/prisma-errors";
 import { requirePersonalWorkspaceOwner, type Principal } from "@/modules/workspaces/authorization";
 import { resolveGitHubConnection, slotSelect, type Connection, type Slot } from "./connection";
+import { appState, checkApp } from "./flow";
 import {
   listGitHubBranches,
   listGitHubCommits,
@@ -72,6 +73,7 @@ function state(
   project: ProjectState,
   pilot: Connection | null,
 ): GitHubRepositoryState {
+  if (slot?.binding === "app") return appState(slot);
   const connected = slot?.binding != null;
   const matches = connected && pilot?.fingerprint === slot.binding;
   const status = !connected
@@ -323,6 +325,8 @@ export async function changeGitHubRepository(
   if (input.action !== "disconnect") {
     const context = await readContext(principal, workspaceId, projectId);
     checkChange(input, context.slot, context.project);
+    if (input.action === "check" && context.slot?.binding === "app")
+      return checkApp(principal, workspaceId, projectId, input.revision);
     const config = requireBinding(
       resolveGitHubConnection(context.workspaceId, context.slot, {
         purpose: "verify",
@@ -403,6 +407,7 @@ export async function changeGitHubRepository(
         update: next,
         select: slotSelect,
       });
+      await transaction.gitHubConnectionFlow.deleteMany({ where: scope });
       return { state: state(saved, project, pilot) };
     });
   } catch (error) {

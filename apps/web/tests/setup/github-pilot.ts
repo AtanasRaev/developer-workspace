@@ -128,3 +128,11 @@ export function attachmentProvider(
     ...overrides,
   });
 }
+
+export function configureApp() {
+  vi.stubEnv("GITHUB_APP_ID", "11");
+  vi.stubEnv("GITHUB_APP_CLIENT_ID", "SyntheticClientID");
+  vi.stubEnv("GITHUB_APP_CLIENT_SECRET", randomBytes(20).toString("hex"));
+  vi.stubEnv("GITHUB_APP_PRIVATE_KEY", key.toString());
+  vi.stubEnv("GITHUB_APP_SLUG", "synthetic-app");
+}

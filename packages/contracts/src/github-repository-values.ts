@@ -1,4 +1,4 @@
-const REPOSITORY_NAME = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.{1,2}$)[A-Za-z0-9_.-]{1,100}$/;
+const REPOSITORY_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,38}\/(?!\.{1,2}$)[A-Za-z0-9_.-]{1,100}$/;
 
 export const GITHUB_BRANCH_PAGE_SIZE = 20;
 export const GITHUB_BRANCH_MAX_PAGE = 50;

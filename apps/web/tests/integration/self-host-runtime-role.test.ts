@@ -24,6 +24,8 @@ import { PATCH as updateTimer } from "@/app/api/v1/workspaces/[id]/timer/route";
 import { PrismaClient } from "@/generated/prisma/client";
 import { getDb, poolConfig } from "@/lib/db";
 import { changeGitHubRepository, readGitHubRepository } from "@/modules/github-repositories";
+import { fakeApp } from "../setup/github-app";
+import { callback, readFlow, writeFlow } from "@/modules/github-repositories/flow";
 import { configureGitHubPilot, mockGitHub } from "../setup/github-pilot";
 import { readOnboardingSteps } from "@/modules/onboarding";
 import { assertConnectedToTestDatabase, databaseIdentity } from "../../prisma/db-target-guard";
@@ -847,5 +849,38 @@ it("can read, connect, check and disconnect a pilot with the restricted login", 
     vi.unstubAllGlobals();
     vi.stubEnv("GITHUB_PILOT_BINDING", "");
     vi.stubEnv("GITHUB_PILOT_PRIVATE_KEY", "");
+  }
+});
+
+it("can complete a Personal connection with the restricted runtime grants", async () => {
+  const { userId } = await createSignedInUser(runtimeDb!, "runtime-flow@example.com");
+  const { id: workspaceId } = await fixtureDb.workspace.findFirstOrThrow({
+    where: { ownerId: userId },
+  });
+  const { id: sessionId } = await fixtureDb.session.findFirstOrThrow({ where: { userId } });
+  const { id: projectId } = await fixtureDb.project.create({
+    data: { workspaceId, name: "Flow", creationKey: randomUUID() },
+  });
+  const args = [{ authMethod: "session", userId, sessionId }, workspaceId, projectId] as const;
+  fakeApp();
+  try {
+    const start = await writeFlow(...args, { action: "start" });
+    if (!("authorizeUrl" in start)) throw new Error("Missing authorization URL");
+    const state = new URL(start.authorizeUrl).searchParams.get("state")!;
+    expect((await callback(args[0], { state, code: randomUUID() })).status).toBe(303);
+    const flow = await readFlow(...args);
+    if (flow.status !== "choose") throw new Error("Missing choice");
+    const { repositoryId, choice } = flow.candidates[0]!;
+    await writeFlow(...args, { action: "choose", repositoryId, choice });
+    expect(
+      (await changeGitHubRepository(...args, { action: "check", revision: 1 })).state.status,
+    ).toBe("verified");
+    expect(
+      (await changeGitHubRepository(...args, { action: "disconnect", revision: 2 })).state.status,
+    ).toBe("disconnected");
+  } finally {
+    vi.unstubAllGlobals();
+    for (const name of ["ID", "CLIENT_ID", "CLIENT_SECRET", "PRIVATE_KEY", "SLUG"])
+      vi.stubEnv("GITHUB_APP_" + name, "");
   }
 });

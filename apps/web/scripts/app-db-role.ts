@@ -27,6 +27,7 @@ const appTables = {
   CompletedTimerSessionPullRequest: "SELECT, INSERT, UPDATE",
   Feedback: "SELECT",
   ExternalReport: "SELECT, INSERT",
+  GitHubConnectionFlow: "SELECT, INSERT, UPDATE, DELETE",
   GitHubAttachment: "SELECT, INSERT",
   GitHubPullRequestMerge: "SELECT",
   HerdrAgentState: "SELECT",
@@ -77,25 +78,33 @@ const pilotFields = [
   "verifiedAt",
   "accessLost",
 ];
-const pilotInsert = ["workspaceId", "projectId", ...pilotFields];
+const connectionFields = [
+  ...pilotFields,
+  "appId",
+  "installationId",
+  "accountId",
+  "accountType",
+  "connectedBy",
+  "githubUserId",
+  "githubLogin",
+  "repositoryRole",
+  "visibility",
+  "lossReason",
+];
+const connectionInsert = ["workspaceId", "projectId", ...connectionFields];
 export const runtimeGrants: Grant[] = [
   {
     table: "ProjectGitHubRepository",
     privilege: "SELECT",
     columns: [
-      ...pilotInsert,
-      "appId",
-      "connectedBy",
-      "githubUserId",
-      "githubLogin",
-      "repositoryRole",
+      ...connectionInsert,
       "sharingConfirmedBy",
       "sharingConfirmedAt",
       "sharingTextVersion",
     ],
   },
-  { table: "ProjectGitHubRepository", privilege: "INSERT", columns: pilotInsert },
-  { table: "ProjectGitHubRepository", privilege: "UPDATE", columns: pilotFields },
+  { table: "ProjectGitHubRepository", privilege: "INSERT", columns: connectionInsert },
+  { table: "ProjectGitHubRepository", privilege: "UPDATE", columns: connectionFields },
   ...Object.entries(appTables).flatMap(([table, privileges]) =>
     privileges.split(", ").map((privilege) => ({ table, privilege })),
   ),

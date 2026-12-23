@@ -32,6 +32,20 @@ export const GitHubRepositoryWrite = z.discriminatedUnion("action", [
 export type GitHubRepositoryWrite = z.infer<typeof GitHubRepositoryWrite>;
 
 export const GitHubRepositoryState = z.object({
+  lossReason: z
+    .enum([
+      "installation_removed",
+      "installation_suspended",
+      "repository_removed",
+      "repository_deleted",
+      "repository_transferred",
+      "visibility_changed",
+      "role_lost",
+      "owner_changed",
+      "access_denied",
+    ])
+    .nullable()
+    .optional(),
   revision,
   canVerify: z.boolean(),
   status: z.enum(["disconnected", "verified", "access_lost", "binding_changed"]),

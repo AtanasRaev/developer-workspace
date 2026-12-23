@@ -207,6 +207,7 @@ const requestExamples: Record<string, Record<string, unknown>> = {
   UpdateTaskInput: { revision, title: "Task" },
   SetTeamTaskAssigneeInput: { userId: id },
   UpdateTeamTaskStatusInput: { revision, status: "DONE" },
+  GitHubFlowWrite: { action: "start" },
   GitHubRepositoryWrite: { action: "preview", revision },
   CreateRepositoryLinkInput: { url: repository, creationKey },
   UpdateRepositoryLinkInput: { url: repository, revision },
@@ -364,11 +365,7 @@ const errorGroups: [number[], string[]][] = [
   ],
   [
     [400, 401, 403, 404, 409, 413, 500, 503],
-    [
-      "changeGitHubRepositoryConnection",
-      "createConnectedPullRequestLink",
-      "createCompletedSessionAssociation",
-    ],
+    ["createConnectedPullRequestLink", "createCompletedSessionAssociation"],
   ],
   [
     [400, 401, 403, 404, 409, 500, 503],
@@ -388,7 +385,16 @@ const errorGroups: [number[], string[]][] = [
     [400, 401, 403, 404, 409, 429, 500, 503],
     ["openTaskGitHubAttachment", "openCompletedSessionGitHubAttachment"],
   ],
-  [[400, 401, 403, 404, 409, 500], ["getProjectTimer"]],
+  [
+    [400, 401, 403, 404, 409, 500],
+    ["getProjectTimer", "getGitHubFlow"],
+  ],
+  [[400, 401, 409, 500], ["returnFromGitHubSetup"]],
+  [[400, 401, 403, 404, 409, 429, 500], ["finishGitHubAuthorization"]],
+  [
+    [400, 401, 403, 404, 409, 413, 429, 500, 503],
+    ["changeGitHubFlow", "changeGitHubRepositoryConnection"],
+  ],
   [[400, 401, 429, 500], ["exportPersonalData"]],
   [[400, 401, 403, 404, 429, 500], ["exportWorkspaceData"]],
   [[400, 401, 404, 409, 413, 500], ["receiveReport"]],
@@ -503,7 +509,8 @@ describe("published API route coverage", () => {
       special?.status ??
       (path === "/api/v1/feedback"
         ? [200, 201]
-        : path.endsWith("/pull-request/{associationId}") ||
+        : path.startsWith("/api/v1/github/") ||
+            path.endsWith("/pull-request/{associationId}") ||
             (method === "GET" && path.endsWith("/github-attachments/{attachmentId}"))
           ? [303]
           : path.endsWith("/presence") && method === "POST"

@@ -1,3 +1,4 @@
+import { GitHubCallback, GitHubFlow, GitHubFlowWrite, GitHubFlowResult } from "./github-flow";
 import {
   CreateGitHubAttachmentInput,
   GitHubAttachmentList,
@@ -259,6 +260,8 @@ const components = {
   TaskListEnvelope: listEnvelope(TaskListItem),
   TaskEnvelope: dataEnvelope(TaskItem),
   TeamTaskAssignmentEnvelope: dataEnvelope(TeamTaskAssignmentResult),
+  GitHubFlowEnvelope: dataEnvelope(GitHubFlow),
+  GitHubFlowResultEnvelope: dataEnvelope(GitHubFlowResult),
   GitHubRepositoryStateEnvelope: dataEnvelope(GitHubRepositoryState),
   GitHubRepositoryResultEnvelope: dataEnvelope(GitHubRepositoryResult),
   GitHubBranchPageEnvelope: dataEnvelope(GitHubBranchPage),
@@ -320,6 +323,7 @@ const writeSchemas = {
   IssueTeamInvitation,
   TeamInvitationAction,
   GitHubRepositoryWrite,
+  GitHubFlowWrite,
   CreateTeamWorkspaceInput,
   CreateProjectInput,
   SaveClientInput,
@@ -528,6 +532,17 @@ const PROJECT_ERRORS = {
   "404": errorResponse("The workspace or project was not found."),
   ...AUTH_ERRORS,
 };
+
+const githubRedirect = {
+  description: "Return to the application.",
+  headers: {
+    ...RESPONSE_HEADERS,
+    Location: { required: true, schema: { type: "string", format: "uri" } },
+    "Referrer-Policy": { required: true, schema: { type: "string", const: "no-referrer" } },
+  },
+};
+const githubLimit = errorResponse("The account request limit was reached.");
+const githubConflict = errorResponse("The App, project, connection or flow is unavailable.");
 
 const dataExportResponses = {
   "200": {
@@ -1756,6 +1771,69 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           },
         },
       },
+      "/api/v1/github/callback": {
+        get: {
+          operationId: "finishGitHubAuthorization",
+          summary: "Consume one authorization for the initiating session.",
+          security: SESSION_SECURITY,
+          parameters: Object.entries(GitHubCallback.shape).map(([name, schema]) => ({
+            name,
+            in: "query",
+            required: name === "state",
+            schema: parameterSchema(schema),
+          })),
+          responses: {
+            "303": githubRedirect,
+            "409": githubConflict,
+            "429": githubLimit,
+            ...PROJECT_ERRORS,
+          },
+        },
+      },
+      "/api/v1/github/setup": {
+        get: {
+          operationId: "returnFromGitHubSetup",
+          summary: "Return to the application after installation.",
+          security: SESSION_SECURITY,
+          responses: {
+            "303": githubRedirect,
+            "400": errorResponse("Invalid credentials."),
+            "409": githubConflict,
+            ...AUTH_ERRORS,
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/projects/{projectId}/github-repository/flow": {
+        get: {
+          operationId: "getGitHubFlow",
+          summary: "Read the current session's repository choice.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, projectIdParameter],
+          responses: {
+            "200": successResponse("The current flow.", "GitHubFlowEnvelope"),
+            "409": githubConflict,
+            ...PROJECT_ERRORS,
+          },
+        },
+        post: {
+          operationId: "changeGitHubFlow",
+          summary: "Start authorization or choose a repository.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, projectIdParameter, originParameter],
+          requestBody: writeBody("GitHubFlowWrite", 512),
+          responses: {
+            "200": successResponse(
+              "Authorization URL or saved connection.",
+              "GitHubFlowResultEnvelope",
+            ),
+            "413": payloadTooLarge,
+            "409": githubConflict,
+            "429": githubLimit,
+            "503": errorResponse("GitHub verification is temporarily unavailable."),
+            ...PROJECT_ERRORS,
+          },
+        },
+      },
       "/api/v1/workspaces/{id}/projects/{projectId}/github-repository": {
         get: {
           operationId: "getGitHubRepositoryConnection",
@@ -1779,6 +1857,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
               "The connection state and optional preview.",
               "GitHubRepositoryResultEnvelope",
             ),
+            "429": githubLimit,
             "409": errorResponse("The repository or project connection cannot change."),
             "503": errorResponse("GitHub verification is temporarily unavailable."),
             ...PROJECT_ERRORS,

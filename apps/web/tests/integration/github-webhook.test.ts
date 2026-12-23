@@ -743,11 +743,15 @@ it("separates the actual runtime and receiver connections from the ingest owner"
     await denied(receiver, 'SELECT * FROM public."Project"');
     await denied(receiver, 'SELECT * FROM public."GitHubPullRequestMerge"');
     await denied(receiver, 'SELECT "githubLogin" FROM public."ProjectGitHubRepository"');
-    await denied(runtime, 'SELECT "installationId" FROM public."ProjectGitHubRepository"');
-    await denied(runtime, 'UPDATE public."ProjectGitHubRepository" SET "appId" = NULL');
+    await denied(receiver, 'SELECT * FROM public."GitHubConnectionFlow"');
+    await runtime.query('SELECT "installationId" FROM public."ProjectGitHubRepository"');
     await denied(
       runtime,
-      'INSERT INTO public."ProjectGitHubRepository" ("githubLogin") VALUES (NULL)',
+      'UPDATE public."ProjectGitHubRepository" SET "sharingConfirmedBy" = NULL',
+    );
+    await denied(
+      runtime,
+      'INSERT INTO public."ProjectGitHubRepository" ("sharingTextVersion") VALUES (NULL)',
     );
     await runtime.query('SELECT "githubLogin", "appId" FROM public."ProjectGitHubRepository"');
     await denied(receiver, 'SELECT * FROM public."GitHubAttachment"');

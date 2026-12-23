@@ -316,6 +316,7 @@ model Project {
   teamTimers              TeamProjectTimer[]
   repositoryLinks         ProjectRepositoryLink[]
   githubRepository        ProjectGitHubRepository?
+  githubFlows             GitHubConnectionFlow[]
   terminalTokens          ProjectTerminalToken[]
   completedTimerSessions  CompletedTimerSession[]
   herdrAssociations       HerdrAssociation[]
@@ -916,6 +917,7 @@ model WorkspaceMember {
   activeTimers      TeamProjectTimer[]
   herdrDevices      HerdrDevice[]
   githubConnections ProjectGitHubRepository[]
+  githubFlows       GitHubConnectionFlow[]
 
   @@id([workspaceId, userId])
   @@index([userId])
@@ -944,6 +946,7 @@ model TeamInvitation {
 
 /// Login session. Better Auth (v0.0.3) owns this table.
 model Session {
+  githubFlows GitHubConnectionFlow[]
   id        String   @id @default(uuid(7)) @db.Uuid
   expiresAt DateTime @db.Timestamptz(3)
   token     String   @unique
@@ -1137,4 +1140,26 @@ model HerdrAssociation {
   @@unique([workspaceId, userId, deviceId, streamId, agentSessionId, projectId, taskId, workSessionId], map: "HerdrAssociation_link_key")
   @@index([workspaceId, projectId, taskId, workSessionId], map: "HerdrAssociation_target_idx")
   @@index([workspaceId, projectId, workSessionId], map: "HerdrAssociation_work_session_idx")
+}
+
+/// Only the initiating session can use the short-lived choice.
+model GitHubConnectionFlow {
+  id          String    @id @default(uuid()) @db.Uuid
+  workspaceId String    @db.Uuid
+  projectId   String    @db.Uuid
+  userId      String    @db.Uuid
+  sessionId   String    @db.Uuid
+  appId       String    @db.VarChar(16)
+  revision    Int
+  stateHash   String?   @unique @db.VarChar(64)
+  expiresAt   DateTime  @db.Timestamptz(3)
+  result      Json?
+
+  project Project         @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade)
+  member  WorkspaceMember @relation(fields: [workspaceId, userId], references: [workspaceId, userId], onDelete: Cascade)
+  session Session         @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, projectId, userId])
+  @@index([sessionId])
+  @@index([expiresAt])
 }

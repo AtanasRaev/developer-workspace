@@ -51,13 +51,11 @@ Completion criterion: a developer can manage a complete work session without the
 
 The [project slot](database.md#github-project-connections-implemented-g1) can store a GitHub App connection. The server resolver permits only the existing Personal workspace pilot. The production check blocks GitHub configuration.
 
+### Personal connection API (Implemented in the repository, G2)
+
+The [API](api.md#personal-github-app-connections-implemented-g2) supports authorization, repository choice, access checks and offline disconnect. The connection stores the effective base permission. A loss keeps the last successful role and verification time. The resolver still blocks provider reads for saved connections. The [development App](github-app-development.md) requires separate owner setup. Live checks and page controls remain open.
+
 ### Next phases (Planned)
-
-G2 adds Personal connections and access checks. Before you enable saved connections, do these checks.
-
-- Check GitHub's rules for repository owners with an underscore. The current owner pattern in `packages/contracts` excludes underscores.
-- Save GitHub's effective base permission (`permission`) in `repositoryRole` after a successful check. Do not save a custom `role_name`.
-- If the connector loses the required permission, keep the last successful role. Set `accessLost` to `true` and `lossReason` to `role_lost`. Clear the URL.
 
 G3 uses saved connections for lists, links and attachments. G4 adds webhook handling for multiple repositories. G5 adds Team authorization and confirmation. G6 expands repository details and CI status. The pilot remains until the owner moves the existing project.
 

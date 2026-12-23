@@ -1,0 +1,49 @@
+import { z } from "zod";
+import { GitHubRepositoryName, GitHubRepositoryState } from "./github-repositories";
+
+export const GitHubLogin = z.string().regex(/^[A-Za-z0-9_-]{1,39}$/);
+export const GitHubVisibility = z.enum(["public", "private", "internal"]);
+const id = z.int().positive();
+export const GitHubCandidate = z.object({
+  repositoryId: id,
+  name: GitHubRepositoryName,
+  visibility: GitHubVisibility,
+  role: z.enum(["read", "triage", "write", "maintain", "admin", "none"]),
+  installationId: id,
+  accountId: id,
+  accountType: z.enum(["User", "Organization"]),
+});
+export type GitHubCandidate = z.infer<typeof GitHubCandidate>;
+const choice = z.string().regex(/^[a-f0-9-]{36}\.[a-f0-9]{64}$/);
+export const GitHubFlowWrite = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("start") }),
+  z.strictObject({ action: z.literal("choose"), repositoryId: id, choice }),
+]);
+export type GitHubFlowWrite = z.infer<typeof GitHubFlowWrite>;
+export const GitHubFlowResult = z.union([
+  z.object({ authorizeUrl: z.url() }),
+  z.object({ state: GitHubRepositoryState }),
+]);
+export const GitHubCallback = z.object({
+  state: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+  code: z.string().min(1).max(512).optional(),
+  error: z.string().min(1).max(128).optional(),
+});
+export type GitHubCallback = z.infer<typeof GitHubCallback>;
+export const GitHubFlow = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("pending") }),
+  z.object({ status: z.literal("expired") }),
+  z.object({
+    status: z.literal("failed"),
+    reason: z.enum(["denied", "provider", "authorization", "permissions"]),
+  }),
+  z.object({ status: z.literal("install_required"), installUrl: z.url(), incomplete: z.boolean() }),
+  z.object({
+    status: z.literal("choose"),
+    githubUserId: id,
+    githubLogin: GitHubLogin,
+    candidates: z.array(GitHubCandidate.extend({ choice })).max(100),
+    incomplete: z.boolean(),
+  }),
+]);
+export type GitHubFlow = z.infer<typeof GitHubFlow>;

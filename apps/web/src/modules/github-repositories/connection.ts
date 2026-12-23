@@ -13,6 +13,7 @@ export const slotSelect = {
   verifiedAt: true,
   accessLost: true,
   appId: true,
+  lossReason: true,
 } as const;
 
 export type Slot = Prisma.ProjectGitHubRepositoryGetPayload<{ select: typeof slotSelect }>;

@@ -359,10 +359,14 @@ Do not set `DIRECT_URL`, `TEST_DATABASE_URL`, `BETTER_AUTH_TRUSTED_ORIGINS`, `BE
 Production GitHub connections stay off. Keep the development App, database and settings separate. Do not copy development credentials to production. The production check stops the release before migration if it finds any of these names in the workflow environment, pulled production settings or production variable metadata. Empty values and hidden Secrets also stop the release.
 
 - `GITHUB_PILOT_BINDING`, `GITHUB_PILOT_PRIVATE_KEY`
-- `GITHUB_APP_ID`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_APP_WEBHOOK_SECRET`
+- `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_APP_WEBHOOK_SECRET`
 - `GITHUB_WEBHOOK_SECRET`
 
 A production App requires separate approval and a change to this check. See the [server settings](github-repository-pilot.md#server-configuration-for-saved-connections-implemented-g1) and [database rollback procedure](database.md#github-project-connections-implemented-g1).
+
+### Personal GitHub connections (Implemented, G2)
+
+Use the [development App guide](github-app-development.md) only in the separate development project. Do not copy the pilot key. The server also disables the App when `DEVWS_DEPLOYMENT=production`.
 
 ### Stripe billing configuration (Implemented in the repository, v1.0)
 
@@ -746,6 +750,12 @@ DROP INDEX CONCURRENTLY public."ProjectGitHubRepository_connectedBy_workspaceId_
 3. Use the normal approved deployment procedure to apply the pending migrations (`pnpm --filter @devws/web db:deploy`).
 4. Check that the ledger shows all three migrations as complete. Check that both constraints have `convalidated = true` in `pg_constraint`. Check that the index query returns `indisvalid = true`.
 5. Check the [runtime grants](database.md#runtime-role-upgrade-implemented-g1) before you switch builds.
+
+### GitHub flow recovery (Implemented, G2)
+
+Keep migration `20261223110000_github_connection_flow` on application rollback. The previous build ignores flows. It can still operate the pilot and disconnect a saved connection. Keep the G2 grants until the G2 build stops serving requests. Before you return to G2, check both tables against the G2 runtime grant list.
+
+If the migration fails, keep the previous build. Follow the [G1 recovery procedure](#github-connection-migration-recovery-implemented-g1) for the failed transaction. Verify the checksum and rollback before you resolve the failure. Remove the cause of the lock timeout. After the approved retry, check the migration ledger, foreign keys, indexes and grants. Do not remove successful migrations.
 
 ### Project timer recovery (Implemented, v0.1 fourth slice)
 
