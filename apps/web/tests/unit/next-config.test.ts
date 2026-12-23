@@ -9,6 +9,13 @@ describe("next.config headers", () => {
     expect(rules).toEqual([
       { source: "/:path*", headers: securityHeaders() },
       {
+        source: "/api/v1/github/:route(callback|setup)",
+        headers: [
+          { key: "Referrer-Policy", value: "no-referrer" },
+          { key: "Cache-Control", value: "no-store" },
+        ],
+      },
+      {
         source: UNKNOWN_PAGE,
         has: [{ type: "header", key: "rsc", value: "1" }],
         headers: [{ key: "x-nextjs-rewritten-path", value: UNKNOWN_PAGE }],

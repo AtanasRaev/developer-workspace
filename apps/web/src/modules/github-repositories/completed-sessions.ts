@@ -15,7 +15,7 @@ import { getDb } from "@/lib/db";
 import { requirePersonalWorkspaceOwner, type Principal } from "@/modules/workspaces/authorization";
 import { requireWorkspaceOwner } from "@/modules/workspaces/team-owner";
 import { requireGitHubPullRequestConnection } from ".";
-import { resolveGitHubConnection, slotSelect } from "./connection";
+import { requireWritableRepositoryOwner, resolveGitHubConnection, slotSelect } from "./connection";
 import { verifyGitHubPullRequest, verifyGitHubRepository } from "./provider";
 
 type Scope = { workspaceId: string; projectId: string };
@@ -266,6 +266,7 @@ export async function createCompletedSessionAssociation(
       if (result.status === "unavailable") throw conflict("github_pr_unavailable");
       if (result.status !== "selected") throw new ApiError("SERVICE_UNAVAILABLE");
       const { repositoryName } = result;
+      requireWritableRepositoryOwner(repositoryName);
       const link = await db.completedTimerSessionPullRequest.create({
         data: {
           ...scope,

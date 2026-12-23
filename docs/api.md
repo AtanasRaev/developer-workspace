@@ -248,6 +248,10 @@ Access requires the actual Personal workspace owner with `OWNER` membership. Arc
 - A duplicate canonical URL, the 20-link limit, a stale revision, or a write to an archived project returns `409 CONFLICT`. A missing or removed link returns `404 NOT_FOUND`. Read the list after an unknown result.
 - Refer to the [approved slice](manual-links-slice.md) for the address format and normalization rules. All three write methods use same-origin JSON with the standard body limit.
 
+### GitHub owner names (Implemented, G2)
+
+Readers accept an underscore in a GitHub owner name. A connection can save this name. To keep lists readable after rollback, the server refuses to save this owner in a manual repository link, a task or completed session pull request link, or an attachment. This applies to new links, edits and names from GitHub after a rename. The API returns `409 CONFLICT` with detail `github_owner_unsupported`. An underscore in the repository part is valid. Opening an attachment verifies the current name and leaves the saved name unchanged.
+
 ## GitHub attachments (Implemented in the repository)
 
 Use a Personal Owner session. Start with `/api/v1/workspaces/{id}/projects/{projectId}`. Append `/tasks/{taskId}/github-attachments` or `/completed-timer-sessions/{sessionId}/github-attachments`. Mutations require the exact application Origin. All responses use `Cache-Control: no-store`.
@@ -685,3 +689,50 @@ The admin routes use the platform administration access check and unknown-route 
 An admin write requires the exact Origin and a JSON body of up to 8,192 bytes. Set `status` to `NEW`, `TRIAGED`, or `CLOSED`. Set `adminNote` to text or to `null` to clear it. Supply at least one of these fields. Note text must contain at least one character other than whitespace. The server rejects the NUL character. The limit is 1,000 Unicode code points in the submitted text, including outer whitespace. After validation, the server removes outer whitespace before it stores the note.
 
 For each PATCH, set the `X-Feedback-Updated-At` header to the saved record's `updatedAt` value. A missing or invalid header gives `400 VALIDATION_ERROR`. If the record changed, the server returns `409 CONFLICT`. Read the record again before you retry. A status change adds one audit event in the same transaction. A request that saves the current status adds no event.
+
+## Personal GitHub App connections (Implemented, G2)
+
+Use the Personal workspace Owner's browser session. Send the exact Origin and a JSON body of up to 512 bytes on POST. The base path is `/api/v1/workspaces/{id}/projects/{projectId}/github-repository`. The App requires [development configuration](github-app-development.md). Missing or invalid settings give `409 CONFLICT` with detail `github_binding_unavailable`. State and disconnect remain available.
+
+1. Send `POST .../github-repository/flow` with `{"action":"start"}` for an active project with a free slot. Open `data.authorizeUrl` in the same browser. A new start replaces your previous flow for the project.
+2. GitHub returns to `GET /api/v1/github/callback` with `state` and either `code` or `error`. The server consumes the state once. The browser receives a 303 redirect. A valid state, user and session can return to the saved project if the Owner still has access. The only query field is `github`. Its value is `choose`, `install_required` or `failed`. An archived project or an occupied slot gives `failed`.
+3. Read `GET .../github-repository/flow` in the original session. A flow expires ten minutes after start. After authorization, one final SQL statement checks ownership, membership, the project, the slot, the flow and the session. It compares both expiry times with the database time at the start of the statement. It takes no row locks and deletes no records. A sign-out that commits after the statement starts does not change this response. For writes, the server checks both expiry times after it locks the flow and before it completes the write.
+
+| `data.status`      | Meaning                                                                                                                                                          |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pending`          | Authorization or lookup has no result. Start again if the callback was interrupted.                                                                              |
+| `expired`          | This session has no current flow. Start again.                                                                                                                   |
+| `failed`           | Authorization failed (`denied` or `authorization`), or discovery found no choices. See the discovery reasons below.                                              |
+| `install_required` | Open `installUrl`. After installation, `GET /api/v1/github/setup` ignores all parameters and redirects to `/app`. Start again.                                   |
+| `choose`           | Check `githubUserId` and `githubLogin`. Keep `flowId`. Each candidate has a repository ID, name, visibility, role, installation ID, account ID and account type. |
+
+4. Send `POST .../github-repository/flow` with `action` set to `choose`, the flow UUID `flowId` and the numeric `repositoryId` of one candidate. The server checks the current installation, account, repository, visibility and user role. A successful save deletes the flow. Only one parallel choice can succeed. A repeated, replaced or expired choice gives `409 CONFLICT` with detail `github_connection_changed`. Read the connection again after a conflict or an uncertain result. Each workspace can have one connection to the same repository.
+5. Read `GET .../github-repository` for the saved state. Send `POST .../github-repository` with the current `revision` and `action` set to `check` or `disconnect`. The response contains `data.state`. Disconnect also works on archived projects. It makes no GitHub request.
+
+Both browser routes return 303 with `Referrer-Policy: no-referrer` and `Cache-Control: no-store`. HEAD gives 405. A missing session, invalid parameters, foreign, spent or expired state, disabled App, rate limit or internal error redirects to `/app?github=failed`. Each user can make 10 starts, 10 callbacks, 10 choices and 10 App checks per minute. Excess JSON requests give 429.
+
+### Discovery limits (Implemented, G2)
+
+The server reads up to 10 installations and 8 repository pages of 100. It keeps up to 300 candidates with write, maintain or admin access. It excludes lower roles before storage and counting. If `omittedBelowWrite` is true, tell the user that some repositories require more access. This field can also occur on a failed lookup.
+
+If GitHub reports more results after a page with fewer than 10 installations or 100 repositories, the reason is `provider`. The installation limit applies only if GitHub returns 10 installations and reports more.
+
+A failed discovery and a partial choice list use the same `reason` values. If several causes apply, the first applicable row takes priority. The server keeps valid choices. It sets `incomplete` when an error, a limit or a skipped installation prevents a complete lookup. Lower roles alone do not set this flag. The independent `omittedBelowWrite` flag also applies when another reason takes priority.
+
+| `reason`      | Cause and action                                                                                                                                                   |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `provider`    | GitHub returned an error or invalid data, or the time expired. Try again.                                                                                          |
+| `limit`       | The lookup reached an installation, page or candidate limit. Select fewer repositories or installations. Check the effect on other connections first. Start again. |
+| `permissions` | The App permissions do not meet the requirements. Check the installation permissions.                                                                              |
+| `suspended`   | GitHub suspended an installation. Ask the installation owner to check it.                                                                                          |
+| `below_write` | The omitted repositories require at least write access. Ask the repository owner to check your role.                                                               |
+
+Only a complete empty result without omissions can suggest installation. Each list response has a 2 MiB limit. Other GitHub responses have a 64 KiB limit. Each operation allows six seconds for GitHub requests and one additional second for token cleanup. Search is planned.
+
+### Saved connections (Implemented, G2)
+
+A successful check updates the name, login, effective permission and `verifiedAt`. A confirmed loss clears the URL and sets `access_lost` and `lossReason`. A visibility change records the new visibility and requires another successful check. Recovery requires the same App, installation, account, repository and GitHub user. A temporary failure gives 503 and preserves the connection. This includes a different installation, App or user ID in a numeric lookup. A different user ID in the collaborator lookup by login gives `role_lost`. A repository scope denial can establish `repository_removed`. The server reserves `repository_deleted` for a future webhook. Lists, links and attachments still require the pilot.
+
+### Check control (Planned)
+
+Keep `canVerify` for the pilot controls. It stays false for saved connections. Add a separate server field such as `canCheckConnection` to the connection response before adding the page control. The server must check the current Owner, project, saved connector and App configuration. Permit checks for a matching connection even after access loss. The page must use this field and the current revision. Do not infer this permission from `canVerify` or the last check result.

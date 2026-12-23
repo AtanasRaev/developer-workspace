@@ -22,6 +22,7 @@ import { getDb } from "@/lib/db";
 import { isUniqueViolation } from "@/lib/prisma-errors";
 import { requirePersonalWorkspaceOwner, type Principal } from "@/modules/workspaces/authorization";
 import { resolveGitHubConnection, slotSelect, type Connection, type Slot } from "./connection";
+import { appState, checkApp, lockConnectionProject } from "./flow";
 import {
   listGitHubBranches,
   listGitHubCommits,
@@ -72,6 +73,7 @@ function state(
   project: ProjectState,
   pilot: Connection | null,
 ): GitHubRepositoryState {
+  if (slot?.binding === "app") return appState(slot);
   const connected = slot?.binding != null;
   const matches = connected && pilot?.fingerprint === slot.binding;
   const status = !connected
@@ -323,6 +325,8 @@ export async function changeGitHubRepository(
   if (input.action !== "disconnect") {
     const context = await readContext(principal, workspaceId, projectId);
     checkChange(input, context.slot, context.project);
+    if (input.action === "check" && context.slot?.binding === "app")
+      return checkApp(principal, workspaceId, projectId, input.revision);
     const config = requireBinding(
       resolveGitHubConnection(context.workspaceId, context.slot, {
         purpose: "verify",
@@ -335,16 +339,12 @@ export async function changeGitHubRepository(
 
   try {
     return await db.$transaction(async (transaction) => {
-      const scope = await authorize(principal, workspaceId, projectId, transaction);
-      // The project lock serializes slot writes and project archival. Do not lock the workspace
-      // or call GitHub after taking this lock.
-      const [project] = await transaction.$queryRaw<ProjectState[]>`
-        SELECT "archivedAt" FROM "Project"
-        WHERE "workspaceId" = ${scope.workspaceId}::uuid AND "id" = ${projectId}::uuid
-        FOR NO KEY UPDATE
-      `;
-      if (!project) throw new ApiError("NOT_FOUND");
-      await authorize(principal, workspaceId, projectId, transaction);
+      const { scope, project, checkExpiry } = await lockConnectionProject(
+        transaction,
+        principal,
+        workspaceId,
+        projectId,
+      );
       const where = slotKey(scope);
       const slot = await transaction.projectGitHubRepository.findUnique({
         where,
@@ -403,6 +403,8 @@ export async function changeGitHubRepository(
         update: next,
         select: slotSelect,
       });
+      await transaction.gitHubConnectionFlow.deleteMany({ where: scope });
+      await checkExpiry();
       return { state: state(saved, project, pilot) };
     });
   } catch (error) {

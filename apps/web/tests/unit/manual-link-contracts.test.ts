@@ -21,6 +21,9 @@ describe("GitHub link addresses", () => {
     expect(PullRequestLinkUrl.parse(" https://github.com/My-Owner/Re.Po_Name/pull/1234/ ")).toBe(
       repo + "/pull/1234",
     );
+    const managed = "https://github.com/owner_org/repo";
+    expect(RepositoryLinkUrl.parse(managed)).toBe(managed);
+    expect(PullRequestLinkUrl.parse(managed + "/pull/1")).toBe(managed + "/pull/1");
     expect(RepositoryLinkUrl.safeParse(pull).success).toBe(false);
     expect(PullRequestLinkUrl.safeParse(repo).success).toBe(false);
   });

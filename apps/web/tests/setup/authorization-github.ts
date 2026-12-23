@@ -1,3 +1,6 @@
+import { randomUUID } from "node:crypto";
+import { getDb } from "@/lib/db";
+import { BASE_URL } from "./auth-request";
 import { expect, vi } from "vitest";
 import {
   date,
@@ -7,6 +10,7 @@ import {
 } from "./authorization-fixtures";
 import {
   configureGitHubPilot,
+  configureApp,
   installation,
   mockGitHub,
   repositoryUrl,
@@ -96,9 +100,54 @@ export async function connectRepository(fixture: WorkspaceFixture, owner: TestUs
 }
 
 export async function expectGitHubRedirect(response: Response, operationId: string) {
+  if (operationId === "finishGitHubAuthorization" || operationId === "returnFromGitHubSetup") {
+    const url = new URL(response.headers.get("location")!);
+    expect(url.origin).toBe(BASE_URL);
+    if (operationId === "finishGitHubAuthorization") {
+      expect(url.pathname).toMatch(/^\/app\/workspaces\/[a-f0-9-]+\/projects\/[a-f0-9-]+$/);
+      expect(url.search).toBe("?github=failed");
+    } else expect(url.href).toBe(BASE_URL + "/app");
+    expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+    return;
+  }
   const path = operationId === "resolveCompletedSessionPullRequest" ? "pull/31" : "issues/42";
   expect(response.headers.get("location")).toBe(`${repositoryUrl}/${path}`);
   expect(response.headers.get("referrer-policy")).toBe("no-referrer");
   expect(response.headers.get("cache-control")).toBe("no-store");
   expect(await response.text()).toBe("");
+}
+
+export async function prepareApp(operation: string, user?: TestUser) {
+  if (
+    ![
+      "getGitHubFlow",
+      "changeGitHubFlow",
+      "finishGitHubAuthorization",
+      "returnFromGitHubSetup",
+    ].includes(operation)
+  )
+    return;
+  configureApp();
+  if (operation !== "finishGitHubAuthorization" || !user) return;
+  // Each account can return only to its own Personal project.
+  const db = getDb();
+  const { id } = await db.workspace.findFirstOrThrow({
+    where: { ownerId: user.userId, type: "PERSONAL" },
+  });
+  const project = await db.project.create({
+    data: { workspaceId: id, name: "Authorization", creationKey: randomUUID() },
+  });
+  const response = await operationRequest(
+    "changeGitHubFlow",
+    {
+      params: { id, projectId: project.id },
+      cookie: user.cookie,
+      headers: writeHeaders,
+      body: JSON.stringify({ action: "start" }),
+    },
+    false,
+  );
+  expect(response.status).toBe(200);
+  const state = new URL((await response.json()).data.authorizeUrl).searchParams.get("state");
+  return `?error=access_denied&state=${state}`;
 }

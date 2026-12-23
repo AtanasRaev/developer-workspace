@@ -1308,3 +1308,29 @@ it("blocks saved connections before provider calls even with the same App and pi
   });
   expect(fetch).not.toHaveBeenCalled();
 });
+
+it("refuses a managed owner before saving a connected task pull request", async () => {
+  const target = await taskTarget(await owner());
+  configureGitHubPilot(target.id);
+  mockGitHub();
+  await connect(target);
+  const name = "owner_org/Renamed";
+  const permissions = { metadata: "read", pull_requests: "read" };
+  mockGitHub({
+    installation: () => Response.json({ ...installation, permissions }),
+    issue: () =>
+      Response.json(
+        { token, permissions, expires_at: new Date(Date.now() + 60000).toISOString() },
+        { status: 201 },
+      ),
+    repositories: () => Response.json({ total_count: 1, repositories: [repository(name)] }),
+    attachment: () => Response.json({ ...pull, html_url: `https://github.com/${name}/pull/31` }),
+  });
+  await listError(
+    await saveSelection(target, selection()),
+    409,
+    "CONFLICT",
+    "github_owner_unsupported",
+  );
+  expect(await db.taskPullRequestLink.count()).toBe(0);
+});

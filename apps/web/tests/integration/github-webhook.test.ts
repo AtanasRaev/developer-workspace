@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { Client, Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
@@ -16,6 +17,7 @@ import {
 } from "../../../github-webhook/src/database";
 import { createVercelWebhookHandler } from "../../../github-webhook/src/vercel";
 import { savedConnection } from "../fixtures/github-connection";
+import { loopbackTestUrl } from "../setup/integration";
 import { resetTestDatabase } from "../setup/reset-db";
 
 const db = getDb();
@@ -55,6 +57,7 @@ beforeAll(async () => {
   }
   const { connection } = await connectToTestDatabase();
   try {
+    const target = loopbackTestUrl(connection);
     // PUBLIC can execute a new routine by default. Provisioning must fail before
     // committing role changes when it encounters any unreviewed callable routine.
     await connection.query(
@@ -72,7 +75,7 @@ beforeAll(async () => {
     for (const role of ["devws_app_runtime", "devws_webhook_receiver"]) {
       const password = randomBytes(24).toString("hex");
       await connection.query(`ALTER ROLE ${role} PASSWORD '${password}'`);
-      const url = new URL(process.env.TEST_DATABASE_URL!);
+      const url = new URL(target);
       url.username = role;
       url.password = password;
       if (role === "devws_app_runtime") runtimeUrl = url.toString();
@@ -337,9 +340,7 @@ it("handles signed Vercel deliveries with the restricted receiver and refuses ap
     });
   }
   function adapter(raw: string) {
-    const loopback = new URL(raw);
-    if (loopback.hostname === "localhost") loopback.hostname = "127.0.0.1";
-    const database = createReceiverDatabase(receiverDatabaseConfig(loopback.href), "devws_webhook");
+    const database = createReceiverDatabase(receiverDatabaseConfig(raw), "devws_webhook");
     return {
       fetch: createVercelWebhookHandler(() => ({ secret, ingest: database.ingest })),
       end: database.end,
@@ -743,11 +744,15 @@ it("separates the actual runtime and receiver connections from the ingest owner"
     await denied(receiver, 'SELECT * FROM public."Project"');
     await denied(receiver, 'SELECT * FROM public."GitHubPullRequestMerge"');
     await denied(receiver, 'SELECT "githubLogin" FROM public."ProjectGitHubRepository"');
-    await denied(runtime, 'SELECT "installationId" FROM public."ProjectGitHubRepository"');
-    await denied(runtime, 'UPDATE public."ProjectGitHubRepository" SET "appId" = NULL');
+    await denied(receiver, 'SELECT * FROM public."GitHubConnectionFlow"');
+    await runtime.query('SELECT "installationId" FROM public."ProjectGitHubRepository"');
     await denied(
       runtime,
-      'INSERT INTO public."ProjectGitHubRepository" ("githubLogin") VALUES (NULL)',
+      'UPDATE public."ProjectGitHubRepository" SET "sharingConfirmedBy" = NULL',
+    );
+    await denied(
+      runtime,
+      'INSERT INTO public."ProjectGitHubRepository" ("sharingTextVersion") VALUES (NULL)',
     );
     await runtime.query('SELECT "githubLogin", "appId" FROM public."ProjectGitHubRepository"');
     await denied(receiver, 'SELECT * FROM public."GitHubAttachment"');
@@ -872,6 +877,44 @@ it("reclaims expired leases and counts the final expired attempt as terminal", a
     await connection.end();
   }
 });
+
+it.each([false, true])(
+  "reports delivery before cleanup fails and avoids a second delivery (late: %s)",
+  async (late) => {
+    const { workspaceId } = await connectedProject();
+    await bindWorkspace(workspaceId);
+    expect(await ingest(delivery())).toBe("accepted");
+    if (late) await db.outboxEvent.updateMany({ data: { createdAt: new Date(0) } });
+    const { connection } = await connectToTestDatabase();
+    try {
+      await connection.query('BEGIN; LOCK TABLE "GitHubConnectionFlow" IN SHARE MODE');
+      const target = loopbackTestUrl(connection);
+      const run = () =>
+        spawnSync(process.execPath, ["scripts/merge-outbox.ts"], {
+          encoding: "utf8",
+          env: { NODE_ENV: "test", TEST_DATABASE_URL: target },
+        });
+      const first = run();
+      expect(first.stdout).toBe("Selected 1 events. Delivered 1 events.\n");
+      expect(first.stderr).toBe(
+        (late ? "Terminal or delayed merge events require attention.\n" : "") +
+          "GitHub flow cleanup failed.\n",
+      );
+      expect(first.status).toBe(1);
+      await connection.query("ROLLBACK");
+      const next = run();
+      expect(next.stdout).toBe("Selected 0 events. Delivered 0 events.\n");
+      expect(next.stderr).toBe("");
+      expect(next.status).toBe(0);
+    } finally {
+      await connection.end();
+    }
+    expect(await db.outboxEvent.findMany()).toMatchObject([
+      { attempts: 1, deliveredAt: expect.any(Date) },
+    ]);
+  },
+  15000,
+);
 
 it("retries failed processing eight times, then replays the same terminal event with an audit record", async () => {
   const { workspaceId } = await connectedProject();

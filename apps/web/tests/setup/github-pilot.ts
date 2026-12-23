@@ -6,7 +6,7 @@ const key = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.expor
   type: "pkcs8",
 });
 
-export const token = randomBytes(24).toString("base64url");
+export const token = ["ghs", randomBytes(48).toString("base64url")].join("_");
 export const repositoryUrl = "https://github.com/TestOwner/TestRepo";
 
 export function configureGitHubPilot(workspaceId: string, extra = {}) {
@@ -28,7 +28,16 @@ export function configureGitHubPilot(workspaceId: string, extra = {}) {
 export const installation = {
   id: 22,
   app_id: 11,
-  account: { id: 33, type: "User" },
+  account: { id: 33, type: "User", login: "TestOwner" },
+  target_id: 33,
+  target_type: "User",
+  app_slug: "synthetic-app",
+  events: [],
+  created_at: "2026-01-01T00:00:00Z",
+  updated_at: "2026-01-01T00:00:00Z",
+  suspended_by: null,
+  repositories_url: "https://api.github.com/installation/repositories",
+  html_url: "https://github.com/settings/installations/22",
   suspended_at: null,
   repository_selection: "selected",
   permissions: { metadata: "read" },
@@ -37,7 +46,10 @@ export const installation = {
 export function repository(fullName = "TestOwner/TestRepo", extra = {}) {
   return {
     id: 44,
-    owner: { id: 33, type: "User" },
+    owner: { id: 33, type: "User", login: fullName.split("/")[0] },
+    name: fullName.split("/")[1],
+    private: true,
+    visibility: "private",
     full_name: fullName,
     html_url: `https://github.com/${fullName}`,
     ...extra,
@@ -70,6 +82,18 @@ export function mockGitHub(
       throw new Error("Unexpected GitHub destination");
     }
     const target = new URL(url);
+    const path = target.pathname;
+    const method =
+      path === "/app/installations/22/access_tokens"
+        ? "POST"
+        : path === "/installation/token"
+          ? "DELETE"
+          : "GET";
+    const auth = new Headers(init.headers).get("authorization");
+    const authorized = path.startsWith("/app/installations/")
+      ? /^Bearer [\w-]+\.[\w-]+\.[\w-]+$/.test(auth ?? "")
+      : auth === "Bearer " + token;
+    if (init.method !== method || !authorized) throw new Error("Unexpected GitHub request");
     if (overrides.attachment && target.pathname.startsWith("/repos/"))
       return overrides.attachment(target);
     if (overrides.branches && target.pathname.endsWith("/branches")) {
@@ -127,4 +151,12 @@ export function attachmentProvider(
     attachment,
     ...overrides,
   });
+}
+
+export function configureApp() {
+  vi.stubEnv("GITHUB_APP_ID", "11");
+  vi.stubEnv("GITHUB_APP_CLIENT_ID", "SyntheticClientID");
+  vi.stubEnv("GITHUB_APP_CLIENT_SECRET", randomBytes(20).toString("hex"));
+  vi.stubEnv("GITHUB_APP_PRIVATE_KEY", key.toString());
+  vi.stubEnv("GITHUB_APP_SLUG", "synthetic-app");
 }

@@ -508,7 +508,7 @@ Migration `20261222120000_github_attachments` adds `GitHubAttachmentKind` and `G
 
 The database checks the fields for each kind and the cleared state after removal. Each parent has a list index and two partial unique indexes. One reserves each creation key, including removed receipts. The other prevents duplicate active targets by repository ID, kind and SHA-256 digest. The digest covers the decimal issue number, exact UTF-8 branch name or full commit SHA. On a digest match, the service compares the original target and rejects a mismatch. The API releases the project lock before GitHub verification. It repeats the checks under the lock before insertion.
 
-The runtime can select and insert records. It can update only removal and clearing fields. The backup role has SELECT access. The receiver and worker have no access. See [GitHub attachments](github-attachments.md) for retry, upgrade and rollback rules.
+The runtime can select and insert records. It can update only removal and clearing fields. The backup role has SELECT access. The receiver and worker have no access. The attachment constraint still excludes underscores in owner names. The server checks the owner before insertion. See [GitHub attachments](github-attachments.md) for retry, upgrade and rollback rules.
 
 ## GitHub project connections (Implemented, G1)
 
@@ -526,7 +526,7 @@ A saved Team connection requires the connector's confirmation, time and text ver
 
 The first migration adds nullable columns, constraints and a trigger. The next migration validates the constraints after the first transaction releases its locks. Both transactions use a two-second lock timeout. The last migration builds the connector index concurrently. If a migration fails, follow the [GitHub connection recovery procedure](deployment.md#github-connection-migration-recovery-implemented-g1). Keep all three migrations on application rollback. The previous app can operate the pilot and disconnect either connection type. The trigger clears the extra fields when the previous app clears the binding.
 
-The runtime role can read the pilot fields, App ID and personal export fields. It can insert the original columns and update the pilot state and revision. It cannot write the new fields. The webhook roles have no new grants.
+In G1, the runtime role can read the pilot fields, App ID and personal export fields. It can insert the original columns and update the pilot state and revision. It cannot write the new fields. The webhook roles have no new grants.
 
 ### Runtime role upgrade (Implemented, G1)
 
@@ -537,3 +537,13 @@ If the application uses another role, a table grant on `ProjectGitHubRepository`
 1. Before migration, replace broad grants on this table with the pilot column grants for the running build. Check grants through other roles and `PUBLIC`.
 2. After migration, apply the `SELECT`, `INSERT` and `UPDATE` column lists for `ProjectGitHubRepository` from `runtimeGrants` in [app-db-role.ts](../apps/web/scripts/app-db-role.ts).
 3. Before you switch builds, check effective access with `checkTableGrants(db, role, runtimeGrants)` from the same file. Use the actual role name. This function checks all application tables. Stop if it reports missing or additional access.
+
+## GitHub connection flows (Implemented, G2)
+
+Migration `20261223110000_github_connection_flow` adds `GitHubConnectionFlow` and grants in one transaction. The lock timeout is two seconds. Each user has at most one flow per workspace and project. The row contains a random ID, the session and App IDs, slot revision, expiry, a unique state hash and a bounded result. A null hash indicates consumption. Only the choice result includes a GitHub identity and candidate repositories.
+
+A flow expires ten minutes after start. The database clock determines the expiry time and all expiry checks. GET returns only current flows. Writes lock the workspace, membership, session and project in that order. Callback and choice then lock the matching flow. They check the session and flow after the lock. A final check rolls back a write if authorization expired during a wait. A start replaces the user's previous flow for that project. Completion and disconnect delete project flows. Project, membership and session deletion cascade to flows. Workspace and account deletion remove flows through these foreign keys.
+
+After a successful start or a callback that saves its result, the server tries to delete up to 500 expired rows across all workspaces. This separate transaction has a 200 ms statement timeout. A failure logs `github.flow_purge_failed` and leaves the response unchanged. Refused requests and requests with the App disabled do no cleanup. The [hourly worker](v0.5-outbox.md#worker-workflow-implemented-v05) runs the same cleanup without a user session or App settings. Each batch uses the expiry index and skips locked rows. With hourly cleanup on time, no locks and at most one batch due, retention is at most 70 minutes from start. Add the delay to the next successful batch. Each additional batch can take another hour. There is no finite maximum if the schedule stops, locks persist or the backlog continues to grow. Backups have separate retention.
+
+The runtime role can select, insert and delete flows. It can update only `stateHash` and `result`. It can read and write the Personal connection columns. It cannot write Team confirmation fields. Apply both grant lists from `runtimeGrants` for custom roles. The receiver and worker have no table access. The migration grants the existing worker only execution of `purge_github_connection_flows()`. This function accepts no arguments and returns no row data. See [rollback and recovery](deployment.md#github-flow-recovery-implemented-g2).

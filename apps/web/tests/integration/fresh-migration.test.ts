@@ -403,6 +403,7 @@ describe("fresh migration", () => {
           "ExternalReport",
           "Feedback",
           "GitHubAttachment",
+          "GitHubConnectionFlow",
           "GitHubPullRequestMerge",
           "GitHubWebhookBinding",
           "GitHubWebhookDelivery",

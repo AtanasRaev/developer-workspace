@@ -1,6 +1,8 @@
 import { Client } from "pg";
 import { expect, it } from "vitest";
+import { databaseIdentity } from "../../prisma/db-target-guard";
 import { applyOutboxWorkerRole, localWorkerTarget } from "../../scripts/outbox-worker-db-role";
+import { loopbackTestUrl } from "../setup/integration";
 
 const worker = "devws_outbox_worker";
 
@@ -18,10 +20,18 @@ it("rejects remote targets and target overrides before opening a connection", ()
   );
 });
 
-it("limits the passwordless worker to the four outbox calls and detects privilege drift", async () => {
-  const url = new URL(process.env.TEST_DATABASE_URL!);
-  if (url.hostname === "localhost") url.hostname = "127.0.0.1";
-  const config = localWorkerTarget(url.href, true, []);
+it("limits the passwordless worker to the outbox calls and expired flow cleanup and detects privilege drift", async () => {
+  const url = process.env.TEST_DATABASE_URL!;
+  if (!["localhost", "127.0.0.1", "::1"].includes(databaseIdentity(url).host))
+    throw new Error("Worker role tests require an isolated loopback PostgreSQL cluster.");
+  const probe = new Client({ connectionString: url });
+  await probe.connect();
+  let config;
+  try {
+    config = localWorkerTarget(loopbackTestUrl(probe), true, []);
+  } finally {
+    await probe.end();
+  }
   const db = new Client(config);
   const check = () => applyOutboxWorkerRole(db, config.database, "check", true);
   await db.connect();
@@ -73,7 +83,10 @@ it("limits the passwordless worker to the four outbox calls and detects privileg
     ).toBe(false);
     await db.query("SELECT public.merge_outbox_unhealthy(ARRAY[]::uuid[])");
 
+    await db.query("SELECT public.purge_github_connection_flows()");
     for (const denied of [
+      'SELECT result FROM public."GitHubConnectionFlow"',
+      'DELETE FROM public."GitHubConnectionFlow"',
       'SELECT "id" FROM public."OutboxEvent"',
       'UPDATE public."OutboxEvent" SET "attempts" = 0',
       'SELECT 1 FROM public."GitHubPullRequestMerge"',

@@ -6,7 +6,7 @@ export const MANUAL_LINK_URL_MAX_LENGTH = 512;
 export const MANUAL_LINK_LABEL_MAX_LENGTH = 120;
 export const MAX_MANUAL_LINK_REVISION = 2147483647;
 
-const ownerPattern = "[a-zA-Z0-9]+(?:-[a-zA-Z0-9]+)*";
+const ownerPattern = "[a-zA-Z0-9]+(?:[-_][a-zA-Z0-9]+)*";
 const repositoryPattern = "[a-zA-Z0-9._-]+";
 const githubOrigin = "[hH][tT][tT][pP][sS]://[gG][iI][tT][hH][uU][bB]\\.[cC][oO][mM]";
 const githubRepository = `^ *${githubOrigin}/${ownerPattern}/(${repositoryPattern})`;

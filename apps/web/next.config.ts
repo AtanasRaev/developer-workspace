@@ -28,6 +28,7 @@ export const nextConfig: NextConfig = {
   outputFileTracingIncludes: { "/getting-started": ["../../docs/getting-started.md"] },
   reactStrictMode: true,
   poweredByHeader: false,
+  logging: { incomingRequests: { ignore: [/^\/api\/v1\/github\/(?:callback|setup)(?:[/?]|$)/] } },
   skipTrailingSlashRedirect: true,
   // The shared contracts package is TypeScript source. Next.js compiles it.
   transpilePackages: ["@devws/contracts"],
@@ -62,6 +63,13 @@ export const nextConfig: NextConfig = {
   async headers() {
     return [
       { source: "/:path*", headers: securityHeaders() },
+      {
+        source: "/api/v1/github/:route(callback|setup)",
+        headers: [
+          { key: "Referrer-Policy", value: "no-referrer" },
+          { key: "Cache-Control", value: "no-store" },
+        ],
+      },
       {
         source: UNKNOWN_PAGE,
         has: [flightRequest],

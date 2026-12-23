@@ -182,13 +182,13 @@ describe("GitHub pilot diagnostics", () => {
     ],
     [
       "installation_validation",
-      "scope_mismatch",
+      "invalid_response",
       200,
       {
         installation: () =>
           Response.json({ ...installation, permissions: { metadata: "read", contents: marker } }),
       },
-      "access_lost",
+      "temporary_failure",
     ],
     [
       "token_issuance",
@@ -309,13 +309,19 @@ describe("GitHub pilot provider", () => {
     }
   });
 
+  it.each([{ id: 23 }, { app_id: 999 }])(
+    "treats a wrong installation identity as unavailable",
+    async (changes) => {
+      mockGitHub({ installation: () => Response.json({ ...installation, ...changes }) });
+      expect(await verify()).toEqual({ status: "temporary_failure" });
+    },
+  );
+
   it.each([
-    { id: 23 },
-    { app_id: 999 },
     { account: { id: 34, type: "User" } },
     { account: { id: 33, type: "Organization" } },
     { repository_selection: "all" },
-    { suspended_at: "2026-01-01" },
+    { suspended_at: "2026-01-01T00:00:00Z" },
     { permissions: { metadata: "read", contents: "read" } },
   ])("rejects mismatched installation %j before minting", async (changes) => {
     const fetch = mockGitHub({
@@ -1164,3 +1170,45 @@ describe("GitHub pilot issue reads", () => {
     expect(fetch.mock.calls.at(-1)?.[1]?.method).toBe("DELETE");
   });
 });
+
+it.each([
+  ["/app/installations/22", "GET", "a.b.c"],
+  ["/app/installations/22/access_tokens", "POST", "a.b.c"],
+  ["/installation/repositories", "GET", token],
+  ["/installation/token", "DELETE", token],
+  ["/repos/TestOwner/TestRepo/issues", "GET", token],
+  ["/repos/TestOwner/TestRepo/git/ref/heads/access_tokens", "GET", token],
+])(
+  "rejects the wrong method or credential before pilot overrides for %s",
+  async (path, method, credential) => {
+    const override = vi.fn(() => Response.json({}));
+    const request = mockGitHub({
+      installation: override,
+      issue: override,
+      repositories: override,
+      cleanup: override,
+      attachment: override,
+    });
+    for (const [verb, authorization] of [
+      [method === "GET" ? "DELETE" : "GET", "Bearer " + credential],
+      [method === "GET" ? "POST" : "GET", "Bearer " + credential],
+      [method, "Basic " + credential],
+      [method, "Bearer invalid"],
+    ]) {
+      await expect(
+        request("https://api.github.com" + path, {
+          method: verb,
+          redirect: "error",
+          headers: { authorization: authorization! },
+        }),
+      ).rejects.toThrow("Unexpected GitHub request");
+    }
+    expect(override).not.toHaveBeenCalled();
+    await request("https://api.github.com" + path, {
+      method,
+      redirect: "error",
+      headers: { authorization: "Bearer " + credential },
+    });
+    expect(override).toHaveBeenCalledTimes(1);
+  },
+);

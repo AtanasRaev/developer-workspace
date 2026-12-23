@@ -24,7 +24,12 @@ import {
   type WorkspaceFixture,
 } from "../setup/authorization-fixtures";
 import { apiAuthorizationMatrix, publishedOperations } from "../setup/authorization-matrix";
-import { expectGitHubRedirect, commitSha, connectRepository } from "../setup/authorization-github";
+import {
+  prepareApp,
+  expectGitHubRedirect,
+  commitSha,
+  connectRepository,
+} from "../setup/authorization-github";
 import { repositoryUrl } from "../setup/github-pilot";
 import { resetTestDatabase } from "../setup/reset-db";
 import { checkoutUrl, configureBillingTest, fakeCustomerId, portalUrl } from "../setup/billing";
@@ -134,6 +139,8 @@ const pathDenialCodes: Record<string, Record<string, ErrorCode>> = {
   updateTask: workspaceErrors("projectId", "taskId"),
   setTeamTaskAssignee: workspaceErrors("projectId", "taskId"),
   updateTeamTaskStatus: workspaceErrors("projectId", "taskId"),
+  getGitHubFlow: workspaceErrors("projectId"),
+  changeGitHubFlow: workspaceErrors("projectId"),
   getGitHubRepositoryConnection: workspaceErrors("projectId"),
   changeGitHubRepositoryConnection: workspaceErrors("projectId"),
   listGitHubPullRequests: workspaceErrors("projectId"),
@@ -915,6 +922,21 @@ async function prepare(operation: Operation) {
         },
       ],
     },
+    finishGitHubAuthorization: { status: 303, query: await prepareApp(operationId, owner) },
+    returnFromGitHubSetup: { status: 303 },
+    getGitHubFlow: { data: record({ status: "expired" }) },
+    changeGitHubFlow: {
+      body: { action: "start" },
+      data: record({ authorizeUrl: expect.any(String) }),
+      changes: ["GitHubConnectionFlow"],
+      effects: [
+        {
+          table: "GitHubConnectionFlow",
+          fields: { ...scopedProject, userId: owner.userId, revision: 0 },
+          nonNull: "stateHash",
+        },
+      ],
+    },
     getGitHubRepositoryConnection: {
       data: record({ status: "verified", revision: 1, name: "TestOwner/TestRepo" }),
     },
@@ -1369,11 +1391,11 @@ afterAll(() => db.$disconnect());
 it("keeps the single-field and parent-field denial pairs", () => {
   const pairs = operations.map(pathDenialPairs);
   const parentPairs = pairs.map((items) => items.filter((pair) => pair.foreignFields.length > 1));
-  expect(parentPairs.flat()).toHaveLength(93);
-  expect(parentPairs.filter((items) => items.length > 0)).toHaveLength(55);
+  expect(parentPairs.flat()).toHaveLength(95);
+  expect(parentPairs.filter((items) => items.length > 0)).toHaveLength(57);
   expect(
     pairs.flat().filter((pair) => pair.foreignFields.length === 1 && !pair.relatedBody),
-  ).toHaveLength(178);
+  ).toHaveLength(182);
   expect(pairs.flat().filter((pair) => pair.relatedBody)).toHaveLength(7);
 });
 
@@ -1415,7 +1437,12 @@ it.each(operations)(
         headers: { ...commonHeaders, ...credential.headers },
       };
       if (rule.anonymous === 200) await expectSuccess(operation, prepared, denied);
-      else await expectDenied(await request(operation, denied), rule.anonymous);
+      else if (rule.anonymous === 303) {
+        const response = await request(operation, denied);
+        expect(response.status).toBe(303);
+        expect(new URL(response.headers.get("location")!).pathname).toBe("/app");
+        expect(new URL(response.headers.get("location")!).search).toBe("?github=failed");
+      } else await expectDenied(await request(operation, denied), rule.anonymous);
     }
     if (operation.path.includes("/workspaces/{id}")) {
       await expectDenied(

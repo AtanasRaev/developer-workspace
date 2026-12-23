@@ -34,7 +34,7 @@ const metadataPermission = { metadata: "read" } as const;
 const pullRequestPermissions = { ...metadataPermission, pull_requests: "read" } as const;
 const contentsPermissions = { ...metadataPermission, contents: "read" } as const;
 const issuePermissions = { ...metadataPermission, issues: "read" } as const;
-const metadataRead = z.strictObject({ metadata: z.literal(metadataPermission.metadata) });
+export const metadataRead = z.strictObject({ metadata: z.literal(metadataPermission.metadata) });
 const pullRequestsRead = metadataRead.extend({
   pull_requests: z.literal(pullRequestPermissions.pull_requests),
 });
@@ -82,24 +82,27 @@ export function getGitHubPilot(
   }
 }
 
-const installationSchema = z.object({
+const permissions = z
+  .record(z.string(), z.enum(["read", "write", "admin"]))
+  .refine((p) => Object.keys(p).length > 0);
+export const installationSchema = z.object({
   id: githubId,
   app_id: githubId,
   account: z.object({ id: githubId, type: accountType }),
-  suspended_at: z.string().nullable(),
+  suspended_at: z.iso.datetime({ offset: true }).nullable(),
   repository_selection: z.enum(["all", "selected"]),
-  permissions: z.record(z.string(), z.string()),
+  permissions,
 });
-const tokenCredential = z.object({
+export const tokenCredential = z.object({
   token: z
     .string()
     .min(1)
     .max(4096)
     .refine((value) => !/[^A-Za-z0-9._-]/.test(value)),
 });
-const tokenDetails = z.object({
+export const tokenDetails = z.object({
   expires_at: z.iso.datetime(),
-  permissions: z.record(z.string(), z.string()),
+  permissions,
 });
 const repositoriesSchema = z.object({
   total_count: z.int().nonnegative(),
@@ -243,7 +246,7 @@ function logVerificationFailure(
   }
 }
 
-function appToken(appId: number, key: KeyObject) {
+export function appToken(appId: number, key: KeyObject) {
   const now = Math.floor(Date.now() / 1000);
   const claims = { iss: appId, iat: now - 60, exp: now + 120 };
   const encoded = (data: object) => Buffer.from(JSON.stringify(data)).toString("base64url");
@@ -251,7 +254,13 @@ function appToken(appId: number, key: KeyObject) {
   return `${payload}.${sign("RSA-SHA256", Buffer.from(payload), key).toString("base64url")}`;
 }
 
-function request(path: string, token: string, signal: AbortSignal, method = "GET", body?: object) {
+export function request(
+  path: string,
+  token: string,
+  signal: AbortSignal,
+  method = "GET",
+  body?: object,
+) {
   return fetch(`${API_ORIGIN}${path}`, {
     method,
     signal,
@@ -268,7 +277,10 @@ function request(path: string, token: string, signal: AbortSignal, method = "GET
   });
 }
 
-async function readJson(response: Response, maxBytes = MAX_RESPONSE_BYTES): Promise<unknown> {
+export async function readJson(
+  response: Response,
+  maxBytes = MAX_RESPONSE_BYTES,
+): Promise<unknown> {
   const reader = response.body?.getReader();
   if (!reader) throw new Error("Missing GitHub response");
   const chunks: Uint8Array[] = [];
@@ -629,9 +641,9 @@ async function withVerifiedRepository(
       hasIssuesRead || pullRequestsAndContentsRead.safeParse(installation.permissions).success;
     const hasPullRequestsRead =
       hasContentsRead || pullRequestsRead.safeParse(installation.permissions).success;
+    if (installation.id !== binding.installationId || installation.app_id !== binding.appId)
+      throw new Error("Unexpected installation identity");
     if (
-      installation.id !== binding.installationId ||
-      installation.app_id !== binding.appId ||
       installation.account.id !== binding.accountId ||
       installation.account.type !== binding.accountType ||
       installation.suspended_at !== null ||

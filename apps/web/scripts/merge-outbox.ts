@@ -201,6 +201,16 @@ async function main(args: string[]) {
       const { selected, delivered, unhealthy } = await processMergeOutboxBatch(db);
       process.stdout.write(`Selected ${selected} events. Delivered ${delivered} events.\n`);
       if (unhealthy) process.stderr.write("Terminal or delayed merge events require attention.\n");
+      try {
+        // main can run the worker before the development migration.
+        const { rows } = await db.query<{ installed: boolean }>(
+          "SELECT to_regprocedure('public.purge_github_connection_flows()') IS NOT NULL AS installed",
+        );
+        if (rows[0]?.installed) await db.query("SELECT public.purge_github_connection_flows()");
+      } catch {
+        process.stderr.write("GitHub flow cleanup failed.\n");
+        return 1;
+      }
       exitCode = unhealthy ? 1 : 0;
     }
   } finally {

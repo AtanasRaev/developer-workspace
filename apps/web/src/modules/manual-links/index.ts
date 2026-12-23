@@ -1,5 +1,8 @@
 import "server-only";
-import { slotSelect } from "@/modules/github-repositories/connection";
+import {
+  requireWritableRepositoryOwner,
+  slotSelect,
+} from "@/modules/github-repositories/connection";
 import { createHash } from "node:crypto";
 import {
   ProjectIdParams,
@@ -225,6 +228,7 @@ async function insertLink(
       ? await db.projectRepositoryLink.count({ where: { ...parent, removedAt: null } })
       : await db.taskPullRequestLink.count({ where: { ...parent, taskId, removedAt: null } });
   if (count >= MANUAL_LINK_LIMIT) throw conflict("link_limit");
+  requireWritableRepositoryOwner(fields.url.slice("https://github.com/".length));
   const data = { ...parent, ...fields };
   const link =
     taskId === undefined
@@ -346,6 +350,7 @@ export function updateManualLink(
     const link = await findEditableLink(db, scope, linkId, revision, archivedAt);
     const nextLabel = label === undefined ? link.label : label;
     if (link.url === url && link.label === nextLabel) return toLinkItem(scope, link);
+    requireWritableRepositoryOwner(url.slice("https://github.com/".length));
     const updated = await advanceLink(db, scope, link, { url, label: nextLabel });
     return toLinkItem(scope, updated);
   });

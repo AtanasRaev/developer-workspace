@@ -247,9 +247,11 @@ describe("buildOpenApiDocument", () => {
       Object.values(ops as Record<string, Operation>).map((op) => [path, op] as const),
     );
 
-  it("has the x-request-id header and a 500 response on every operation", () => {
-    for (const [, operation] of operations()) {
-      expect(operation.responses).toHaveProperty("500");
+  it("documents request IDs and redirects on browser failures", () => {
+    for (const [path, operation] of operations()) {
+      if (path === "/api/v1/github/callback" || path === "/api/v1/github/setup")
+        expect(Object.keys(operation.responses)).toEqual(["303"]);
+      else expect(operation.responses).toHaveProperty("500");
       for (const response of Object.values(operation.responses)) {
         expect(response.headers).toHaveProperty("x-request-id");
       }
