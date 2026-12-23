@@ -124,7 +124,7 @@ async function revoke(token: string, app?: App, send = request) {
         })
       : await send("/installation/token", token, signal, "DELETE");
     await response.body?.cancel();
-    if (response.status === 204) return limited;
+    if (response.status === 204) return false;
   } catch (error) {
     // Cleanup has a separate deadline even when discovery timed out.
     limited = error instanceof ProviderLimit;

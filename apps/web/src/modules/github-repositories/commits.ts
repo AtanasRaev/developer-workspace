@@ -97,15 +97,10 @@ export function readBranches(
     const { base } = repository;
     // GitHub can report a deleted branch or a comparison that it cannot make as an
     // error. Accept it only where the answer has null for that one branch.
-    const accepted = parsed.errors.every(({ type, path: [root, field, alias, ...rest] }) => {
+    const accepted = parsed.errors.every(({ type, path: [root, field, alias] }) => {
       if (root !== "repository" || !field) return false;
       if (alias === undefined) return type === "NOT_FOUND" && repository[field] === null;
-      return (
-        field === "base" &&
-        rest.length <= 1 &&
-        base?.[alias] === null &&
-        !/LIMIT|FORBIDDEN/.test(type ?? "")
-      );
+      return field === "base" && base?.[alias] === null && !/LIMIT|FORBIDDEN/.test(type ?? "");
     });
     if (
       !accepted ||
