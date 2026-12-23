@@ -84,6 +84,7 @@ import {
   CreateConnectedPullRequestLinkInput,
   CreateRepositoryLinkInput,
   ManualLinkItem,
+  GitHubItemRights,
   RemoveManualLinkInput,
   RemovedManualLink,
   RepositoryLinkIdParams,
@@ -202,10 +203,14 @@ const components = {
   PlanGrantEnvelope: dataEnvelope(PlanGrantItem),
   BillingSessionEnvelope: dataEnvelope(BillingSession),
   BillingProviderErrorResponse,
-  GitHubAttachmentListEnvelope: dataEnvelope(GitHubAttachmentList),
+  GitHubAttachmentListEnvelope: dataEnvelope(GitHubAttachmentList).extend({
+    rights: GitHubItemRights.optional(),
+  }),
   GitHubAttachmentReceiptEnvelope: dataEnvelope(GitHubAttachmentReceipt),
   RemovedGitHubAttachmentEnvelope: dataEnvelope(RemovedGitHubAttachment),
-  CompletedTimerSessionListEnvelope: listEnvelope(CompletedTimerSessionItem),
+  CompletedTimerSessionListEnvelope: listEnvelope(CompletedTimerSessionItem).extend({
+    rights: GitHubItemRights.optional(),
+  }),
   CompletedSessionAssociationEnvelope: dataEnvelope(CompletedSessionAssociationResult),
   ErrorCode,
   IssueDetail,
@@ -270,6 +275,9 @@ const components = {
   GitHubPullRequestPageEnvelope: dataEnvelope(GitHubPullRequestPage),
   ManualLinkItem,
   ManualLinkEnvelope: dataEnvelope(ManualLinkItem),
+  TaskPullRequestListEnvelope: dataEnvelope(ManualLinkItem.array()).extend({
+    rights: GitHubItemRights.optional(),
+  }),
   ManualLinkListEnvelope: dataEnvelope(ManualLinkItem.array()),
   RemovedManualLinkEnvelope: dataEnvelope(RemovedManualLink),
   TimeEntryItem,
@@ -638,6 +646,9 @@ const ADMIN_WRITE_ERRORS = {
 
 function githubAttachmentPaths(parent: "Task" | "CompletedSession") {
   const task = parent === "Task";
+  const rights = task
+    ? "All Team Members can read and open. Only the Owner and assigned Member can add and remove."
+    : "The Owner can use all sessions. Other Team Members can use only their own sessions.";
   const suffix = task ? "tasks/{taskId}" : "completed-timer-sessions/{sessionId}";
   const path = `/api/v1/workspaces/{id}/projects/{projectId}/${suffix}/github-attachments`;
   const parameters = [
@@ -663,16 +674,15 @@ function githubAttachmentPaths(parent: "Task" | "CompletedSession") {
     "409": errorResponse(
       "The receipt, limit, project, connection or target prevents verification.",
     ),
-    "429": errorResponse(
-      "The user exceeded 20 new attachment verification attempts per UTC minute.",
-    ),
+    "429": errorResponse("The user or Team connection reached its verification limit."),
     "503": errorResponse("GitHub throttled the request or verification was inconclusive."),
   };
   return {
     [path]: {
       get: {
         operationId: `list${parent}GitHubAttachments`,
-        summary: "List up to 20 active attachments for the Personal owner, newest first.",
+        summary: "List up to 20 active attachments, newest first.",
+        description: rights,
         security: SESSION_SECURITY,
         parameters,
         responses: {
@@ -685,9 +695,10 @@ function githubAttachmentPaths(parent: "Task" | "CompletedSession") {
       },
       post: {
         operationId: `create${parent}GitHubAttachment`,
-        summary: "Verify and attach an issue, branch or commit for the Personal owner.",
+        summary: "Verify and attach an issue, branch or commit.",
         description:
-          "Use a positive issue number, an exact Git branch name of up to 1024 UTF-16 units or a full SHA of 40 lowercase hex digits. Retry with the same creation key and input.",
+          rights +
+          " Use a positive issue number, an exact Git branch name of up to 1024 UTF-16 units or a full SHA of 40 lowercase hex digits. Retry with the same creation key and input.",
         security: SESSION_SECURITY,
         parameters: [...parameters, originParameter],
         requestBody: writeBody("CreateGitHubAttachmentInput", GITHUB_ATTACHMENT_MAX_BODY_BYTES),
@@ -704,7 +715,8 @@ function githubAttachmentPaths(parent: "Task" | "CompletedSession") {
     [`${path}/{attachmentId}`]: {
       get: {
         operationId: `open${parent}GitHubAttachment`,
-        summary: "Verify and open an issue, current branch tip or commit for the Personal owner.",
+        summary: "Verify and open an issue, current branch tip or commit.",
+        description: rights,
         security: SESSION_SECURITY,
         parameters: itemParameters,
         responses: {
@@ -724,7 +736,8 @@ function githubAttachmentPaths(parent: "Task" | "CompletedSession") {
       },
       delete: {
         operationId: `remove${parent}GitHubAttachment`,
-        summary: "Remove the exact attachment for the Personal owner. Send no body.",
+        summary: "Remove the exact attachment. Send no body.",
+        description: rights,
         security: SESSION_SECURITY,
         parameters: [...itemParameters, originParameter],
         responses: {
@@ -761,16 +774,20 @@ function manualLinkPaths(linkType: "RepositoryLink" | "PullRequestLink") {
       get: {
         operationId: `list${linkType}s`,
         summary: "List up to 20 links, newest first.",
+        description: isRepository ? "Personal Owner only." : "Team Members can read saved URLs.",
         security: SESSION_SECURITY,
         parameters: parentParameters,
         responses: {
-          "200": successResponse("The links.", "ManualLinkListEnvelope"),
+          "200": successResponse(
+            "The links.",
+            isRepository ? "ManualLinkListEnvelope" : "TaskPullRequestListEnvelope",
+          ),
           ...errors,
         },
       },
       post: {
         operationId: `create${linkType}`,
-        summary: "Add a link to an active project.",
+        summary: "Add a manual link to an active Personal project.",
         security: SESSION_SECURITY,
         parameters: [...parentParameters, originParameter],
         requestBody: writeBody(`Create${linkType}Input`),
@@ -790,7 +807,7 @@ function manualLinkPaths(linkType: "RepositoryLink" | "PullRequestLink") {
     [`${path}/{linkId}`]: {
       patch: {
         operationId: `update${linkType}`,
-        summary: "Edit a link in an active project.",
+        summary: "Edit a link in an active Personal project.",
         security: SESSION_SECURITY,
         parameters: itemWriteParameters,
         requestBody: writeBody(`Update${linkType}Input`),
@@ -804,6 +821,9 @@ function manualLinkPaths(linkType: "RepositoryLink" | "PullRequestLink") {
       delete: {
         operationId: `remove${linkType}`,
         summary: "Remove a link from an active project.",
+        description: isRepository
+          ? "Personal Owner only."
+          : "The Team Owner or assigned Member can remove a link.",
         security: SESSION_SECURITY,
         parameters: itemWriteParameters,
         requestBody: writeBody("RemoveManualLinkInput"),
@@ -2038,6 +2058,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           post: {
             operationId: "createConnectedPullRequestLink",
             summary: "Verify and link an open pull request from the connected repository.",
+            description: "In a Team, the Owner or assigned Member can add a link.",
             security: SESSION_SECURITY,
             parameters: [
               workspaceIdParameter,
@@ -2065,6 +2086,8 @@ export function buildOpenApiDocument(sessionCookieName: string) {
       "/api/v1/workspaces/{id}/projects/{projectId}/completed-timer-sessions": {
         get: {
           operationId: "listCompletedTimerSessions",
+          description:
+            "The Owner can use all sessions. Other Team Members can use only their own sessions. A hidden session or cursor gives 404.",
           summary: "List up to 20 completed timer sessions by stop time.",
           security: SESSION_SECURITY,
           parameters: [
@@ -2085,6 +2108,8 @@ export function buildOpenApiDocument(sessionCookieName: string) {
         {
           post: {
             operationId: "createCompletedSessionAssociation",
+            description:
+              "The Owner can use all sessions. Other Team Members can use only their own sessions. A hidden session or cursor gives 404.",
             summary: "Link an open pull request to a completed timer session.",
             security: SESSION_SECURITY,
             parameters: [
@@ -2113,6 +2138,8 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           },
           delete: {
             operationId: "removeCompletedSessionAssociation",
+            description:
+              "The Owner can use all sessions. Other Team Members can use only their own sessions. A hidden session or cursor gives 404.",
             summary: "Remove the exact saved pull request association.",
             security: SESSION_SECURITY,
             parameters: [
@@ -2140,6 +2167,8 @@ export function buildOpenApiDocument(sessionCookieName: string) {
         {
           get: {
             operationId: "resolveCompletedSessionPullRequest",
+            description:
+              "The Owner can use all sessions. Other Team Members can use only their own sessions. A hidden session or cursor gives 404.",
             summary: "Verify and open the current destination of the saved pull request.",
             security: SESSION_SECURITY,
             parameters: [
@@ -2166,6 +2195,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
                 "The workspace, project, completed timer session, or association was not found.",
               ),
               "409": errorResponse("The connection changed or GitHub did not confirm access."),
+              "429": githubLimit,
               "503": errorResponse("GitHub is temporarily unavailable."),
             },
           },

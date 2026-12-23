@@ -613,3 +613,11 @@ Migration `20261223160000_github_team_grants` adds column grants only. The runti
 A Team choice saves the Owner ID, database time and text version in the existing slot. Checks preserve these fields. Disconnect and connector membership deletion clear them. Transfer sets `Workspace.updatedAt` from the database clock. It changes no connection. A Team check must start after both this timestamp and the last access event. The server ignores a workspace timestamp later than the database statement time.
 
 An automatic check save locks the workspace, caller and connector memberships in user ID order, caller session and project. The server reads access again after the locks. A changed membership version or connection invalidates the result. The shared counter uses `github|automatic|<connectionId>` in `RateLimit`. The counter row stays after disconnect.
+
+## Team GitHub items (Implemented, G5 part 2)
+
+No migration or new grant is necessary. `CompletedTimerSession.startRequestKey` identifies the start request in the same workspace. `ProjectTimerRequest.timerUserId` identifies the starter. A null value gives access only to the Owner. The session page and cursor use the same filter in one snapshot. Merge facts use the existing App function.
+
+Item writes lock the workspace, caller and connector memberships in user ID order, caller session and project. The server reads the parent again after the wait. The workspace lock prevents assignment changes during the save. An exact creation retry requires current write permission on the parent. The key applies to the parent across callers.
+
+The personal ZIP includes the caller's completed sessions and their own connection details. It omits PR links, attachments and merge facts. The workspace ZIP includes task and session PR records, including removal records. Only the Personal Owner's workspace ZIP includes active attachments. Neither workspace type exports merge facts.

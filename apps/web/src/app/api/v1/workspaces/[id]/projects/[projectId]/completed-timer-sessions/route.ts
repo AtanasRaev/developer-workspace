@@ -17,13 +17,13 @@ export const GET = apiHandler({
   query: CompletedTimerSessionQuery,
   response: CompletedTimerSessionItem.array(),
   async handle({ principal, params, query }) {
-    const { items, pagination } = await listCompletedTimerSessions(
+    const { items, pagination, rights } = await listCompletedTimerSessions(
       principal,
       params.id,
       params.projectId,
       query,
     );
-    return { data: items, pagination };
+    return { data: items, pagination, rights };
   },
 });
 

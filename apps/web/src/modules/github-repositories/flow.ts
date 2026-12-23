@@ -34,7 +34,13 @@ import {
   type Permission,
   type Target,
 } from "./app-provider";
-import { readContext, type Context, type Saved, type OpenItem } from "./read-context";
+import {
+  readContext,
+  type Context,
+  type Saved,
+  type OpenItem,
+  type ItemRequest,
+} from "./read-context";
 import { slotSelect, type Slot } from "./connection";
 
 const conflict = (code = "github_connection_changed") =>
@@ -118,12 +124,16 @@ export async function lockConnectionProject(
   requested: string,
   projectId: string,
   check?: Context,
+  request?: ItemRequest,
 ) {
   session(principal);
-  const { workspaceId } = check
-    ? await requireWorkspaceMember(principal, requested, db)
-    : await requireWorkspaceRole(principal, requested, ["OWNER"], db);
-  const connector = check?.slot?.connectedBy ?? principal.userId;
+  const { workspaceId } =
+    check || request
+      ? await requireWorkspaceMember(principal, requested, db)
+      : await requireWorkspaceRole(principal, requested, ["OWNER"], db);
+  const initial =
+    check ?? (request && (await readContext(principal, workspaceId, projectId, { db, request })));
+  const connector = initial?.slot?.connectedBy ?? principal.userId;
   if (!ProjectIdParams.shape.projectId.safeParse(projectId).success)
     throw new ApiError("NOT_FOUND");
   await db.$queryRaw`SELECT id FROM "Workspace" WHERE id=${workspaceId}::uuid FOR SHARE`;
@@ -133,8 +143,13 @@ export async function lockConnectionProject(
   const [login] = await db.$queryRaw<{ expiresAt: Date }[]>`SELECT "expiresAt" FROM "Session"
     WHERE id=${principal.sessionId}::uuid AND "userId"=${principal.userId}::uuid FOR SHARE`;
   await db.$queryRaw`SELECT id FROM "Project" WHERE "workspaceId"=${workspaceId}::uuid AND id=${projectId}::uuid FOR NO KEY UPDATE`;
-  const context = await readContext(principal, workspaceId, projectId, { db, ownerOnly: !check });
+  const context = await readContext(principal, workspaceId, projectId, {
+    db,
+    ownerOnly: !initial,
+    request: initial?.request,
+  });
   if (check) requireConnector(context, check);
+  if (initial?.team && context.membershipVersion !== initial.membershipVersion) throw conflict();
   const checkTime = (now: Date, flowExpiry?: Date) => {
     if (!login || login.expiresAt <= now) throw new ApiError("UNAUTHENTICATED");
     if (flowExpiry && flowExpiry <= now) throw conflict();
@@ -497,7 +512,7 @@ export function fresh({ slot, started, sent }: { slot: Saved; started: Date; sen
   return age >= 0 && age < 600_000 - margin && performance.now() - sent < margin;
 }
 
-function requireConnector(current: Context, previous?: Context) {
+export function requireConnector(current: Context, previous?: Context) {
   if (!current.connectorOwner) throw conflict("github_binding_unavailable");
   if (
     previous &&
@@ -517,7 +532,7 @@ export function savedAccess(
   item?: { original: Saved; open?: OpenItem; operation: SavedOperation },
 ) {
   const { principal, workspaceId } = initial;
-  if (item && initial.team) throw new ApiError("WORKSPACE_NOT_FOUND");
+
   requireConnector(initial);
   const operation = item?.operation ?? new SavedOperation();
   const automatic = accessLost !== undefined;
@@ -564,6 +579,7 @@ export function savedAccess(
     const context = await readContext(principal, workspaceId, projectId, {
       checkPause: phase === "data",
       item: item?.open,
+      request: initial.request,
     });
     requireConnector(context, initial);
     return { ...context, ...validate(context.slot, context.project, first.slot, phase) };
@@ -595,7 +611,9 @@ export function savedAccess(
       async (db, scope, row, app) => {
         const slot = binding(row, app);
         sameConnection(slot, before.slot);
+
         const competing =
+          (automatic && slot.accessLost) ||
           slot.revision !== before.slot.revision ||
           slot.verifiedAt!.getTime() !== before.slot.verifiedAt!.getTime();
         // Equal start times do not establish which check started first.

@@ -3,7 +3,6 @@ import {
   GitContext,
   githubPullRequestUrl,
   githubRepositoryUrl,
-  ProjectIdParams,
   type CompletedTimerSessionItem,
   type CompletedTimerSessionQuery,
   type CreateConnectedPullRequestLinkInput,
@@ -12,36 +11,25 @@ import type { Prisma } from "@/generated/prisma/client";
 import { decodeCursor, encodeCursor } from "@/lib/api/cursor";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
-import { requirePersonalWorkspaceOwner, type Principal } from "@/modules/workspaces/authorization";
-import { requireWorkspaceOwner } from "@/modules/workspaces/team-owner";
+import { type Principal } from "@/modules/workspaces/authorization";
+
 import { requireGitHubPullRequestConnection } from ".";
 import { requireWritableRepositoryOwner, resolveGitHubConnection } from "./connection";
-import { savedSelect, type Saved } from "./read-context";
-import { canOpenSaved, createSavedItem, openSavedItem, savedCandidate } from "./items";
+import { readContext, type Context, type Saved } from "./read-context";
+import {
+  withItemLock,
+  itemRights,
+  requirePersonalPilot,
+  canOpenSaved,
+  createSavedItem,
+  openSavedItem,
+  savedCandidate,
+} from "./items";
 import { getGitHubPilot, verifyGitHubPullRequest, verifyGitHubRepository } from "./provider";
 
 type Scope = { workspaceId: string; projectId: string };
-type ProjectState = { archivedAt: Date | null };
-
 const pageSize = 20;
 const conflict = (code: string) => new ApiError("CONFLICT", { details: [{ path: [], code }] });
-
-async function authorize(
-  db: Prisma.TransactionClient,
-  principal: Principal,
-  workspaceId: string,
-  projectId: string,
-): Promise<Scope> {
-  if (principal.authMethod !== "session") throw new ApiError("UNAUTHENTICATED");
-  const access = await requirePersonalWorkspaceOwner(principal, workspaceId, db);
-  if (!ProjectIdParams.shape.projectId.safeParse(projectId).success)
-    throw new ApiError("NOT_FOUND");
-  return { workspaceId: access.workspaceId, projectId };
-}
-
-function slotKey(scope: Scope) {
-  return { workspaceId_projectId: { workspaceId: scope.workspaceId, projectId: scope.projectId } };
-}
 
 type SessionLink = { repositoryId: string; accountId: string | null; connectionId: string | null };
 
@@ -49,15 +37,12 @@ function matchesPilot(link: SessionLink, accountId: number) {
   return link.connectionId === null || link.accountId === String(accountId);
 }
 
-function canOpenLink(
-  principal: Principal,
-  slot: Saved,
-  link: SessionLink,
-  purpose: "list" | "open",
-) {
+function canOpenLink(context: Context, slot: Saved, link: SessionLink, purpose: "list" | "open") {
   // A legacy pilot receipt predates the account column.
   const pilot =
-    link.accountId === null && link.connectionId === null ? getGitHubPilot(slot.workspaceId) : null;
+    !context.team && link.accountId === null && link.connectionId === null
+      ? getGitHubPilot(slot.workspaceId)
+      : null;
   const accountId =
     link.accountId ??
     (pilot && String(pilot.binding.repositoryId) === link.repositoryId
@@ -65,7 +50,7 @@ function canOpenLink(
       : null);
   return canOpenSaved(
     slot,
-    principal,
+    context.connectorOwner,
     "PR",
     { repositoryId: link.repositoryId, accountId },
     purpose,
@@ -80,24 +65,22 @@ export function listCompletedTimerSessions(
 ) {
   return getDb().$transaction(
     async (db) => {
-      if (principal.authMethod !== "session") throw new ApiError("UNAUTHENTICATED");
-      const owner = await requireWorkspaceOwner(db, principal, workspaceId);
-      if (!ProjectIdParams.shape.projectId.safeParse(projectId)) throw new ApiError("NOT_FOUND");
-      const scope = { workspaceId: owner.workspaceId, projectId };
-      const project = await db.project.findUnique({
-        where: { workspaceId_id: { workspaceId: scope.workspaceId, id: projectId } },
-        select: { archivedAt: true, githubRepository: { select: savedSelect } },
-      });
-      if (!project) throw new ApiError("NOT_FOUND");
+      const context = await readContext(principal, workspaceId, projectId, { db });
+      const { slot, project, sessionUser } = context;
+      const scope = { workspaceId: context.workspaceId, projectId };
+      const visible = sessionUser
+        ? { ...scope, startRequest: { timerUserId: sessionUser } }
+        : scope;
 
       let boundary: Prisma.CompletedTimerSessionWhereInput = {};
       if (query.cursor !== undefined) {
         const id = decodeCursor(query.cursor);
         const after = await db.completedTimerSession.findUnique({
-          where: { ...scope, id },
+          where: { ...visible, id },
           select: { stoppedAt: true },
         });
         if (!after) {
+          if (context.team) throw new ApiError("NOT_FOUND");
           throw new ApiError("VALIDATION_ERROR", {
             details: [{ path: ["cursor"], code: "invalid_cursor" }],
           });
@@ -110,11 +93,11 @@ export function listCompletedTimerSessions(
         };
       }
 
-      const slot = owner.type === "PERSONAL" ? project.githubRepository : null;
-      const pilot = slot && resolveGitHubConnection(scope.workspaceId, slot).connection;
+      const pilot =
+        !context.team && slot && resolveGitHubConnection(scope.workspaceId, slot).connection;
       const available = !!pilot && githubRepositoryUrl(slot.name, slot.url) !== null;
       const rows = await db.completedTimerSession.findMany({
-        where: { ...scope, ...boundary },
+        where: { ...visible, ...boundary },
         orderBy: [{ stoppedAt: "desc" }, { id: "desc" }],
         take: pageSize + 1,
         select: {
@@ -209,7 +192,7 @@ export function listCompletedTimerSessions(
                 number: Number(link.number),
                 canOpen:
                   slot?.binding === "app"
-                    ? canOpenLink(principal, slot, link, "list")
+                    ? canOpenLink(context, slot, link, "list")
                     : available &&
                       link.repositoryId === slot.repositoryId &&
                       matchesPilot(link, pilot.binding.accountId),
@@ -223,6 +206,7 @@ export function listCompletedTimerSessions(
       });
       return {
         items,
+        rights: itemRights(context),
         pagination: {
           nextCursor: rows.length > pageSize ? encodeCursor(items[pageSize - 1]!.id) : null,
         },
@@ -232,36 +216,6 @@ export function listCompletedTimerSessions(
     },
     { isolationLevel: "RepeatableRead" },
   );
-}
-
-function writeAssociation<T>(
-  principal: Principal,
-  workspaceId: string,
-  projectId: string,
-  sessionId: string,
-  write: (
-    db: Prisma.TransactionClient,
-    scope: Scope & { sessionId: string },
-    project: ProjectState,
-  ) => Promise<T>,
-) {
-  return getDb().$transaction(async (db) => {
-    const scope = await authorize(db, principal, workspaceId, projectId);
-    // Take the same project lock as repository writes and archive. Do not lock the workspace.
-    const [project] = await db.$queryRaw<ProjectState[]>`
-      SELECT "archivedAt" FROM "Project"
-      WHERE "workspaceId" = ${scope.workspaceId}::uuid AND "id" = ${projectId}::uuid
-      FOR NO KEY UPDATE
-    `;
-    if (!project) throw new ApiError("NOT_FOUND");
-    await authorize(db, principal, scope.workspaceId, projectId);
-    const session = await db.completedTimerSession.findUnique({
-      where: { ...scope, id: sessionId },
-      select: { id: true },
-    });
-    if (!session) throw new ApiError("NOT_FOUND");
-    return write(db, { ...scope, sessionId: session.id }, project);
-  });
 }
 
 function receipt(link: { id: string; connectionRevision: number }) {
@@ -324,18 +278,16 @@ export async function createCompletedSessionAssociation(
   async function check(
     db: Prisma.TransactionClient,
     scope: Scope & { sessionId: string },
-    project: ProjectState,
+    context: Context,
   ) {
     const previous = await replay(db, scope);
     if (previous) return previous;
-    const slot = await db.projectGitHubRepository.findUnique({
-      where: slotKey(scope),
-      select: savedSelect,
-    });
+    const { slot, project } = context;
     if (slot?.binding === "app") {
       await capacity(db, scope);
-      return { saved: savedCandidate(slot, project, connectionRevision) };
+      return { context, saved: savedCandidate(slot, project, connectionRevision) };
     }
+    requirePersonalPilot(context);
     const pilot = requireGitHubPullRequestConnection(
       scope.workspaceId,
       project,
@@ -346,20 +298,16 @@ export async function createCompletedSessionAssociation(
     return { pilot } as const;
   }
 
-  const original = await writeAssociation(principal, workspaceId, projectId, sessionId, check);
+  const original = await withItemLock(principal, workspaceId, projectId, { sessionId }, check);
   if ("replay" in original) return original.replay;
   if (original.saved) {
     const { repositoryId, accountId, connectionId } = original.saved;
     return createSavedItem(
       principal,
       original.saved,
+      original.context,
       { kind: "PR", number },
       async (db, scope, verified) => {
-        const session = await db.completedTimerSession.findUnique({
-          where: { ...scope, id: sessionId },
-          select: { id: true },
-        });
-        if (!session) throw new ApiError("NOT_FOUND");
         const parent = { ...scope, sessionId };
         const previous = await replay(db, parent);
         if (previous) return previous.replay;
@@ -377,13 +325,13 @@ export async function createCompletedSessionAssociation(
     );
   }
   const result = await verifyGitHubPullRequest(original.pilot, number);
-  return writeAssociation(
+  return withItemLock(
     principal,
     workspaceId,
     projectId,
-    sessionId,
-    async (db, scope, project) => {
-      const current = await check(db, scope, project);
+    { sessionId },
+    async (db, scope, context) => {
+      const current = await check(db, scope, context);
       if ("replay" in current) return current.replay;
       if (current.pilot?.fingerprint !== original.pilot.fingerprint) {
         throw conflict("github_binding_unavailable");
@@ -411,18 +359,18 @@ export function removeCompletedSessionAssociation(
   sessionId: string,
   associationId: string,
 ) {
-  return writeAssociation(
+  return withItemLock(
     principal,
     workspaceId,
     projectId,
-    sessionId,
-    async (db, scope, project) => {
+    { sessionId },
+    async (db, scope, context) => {
       const link = await db.completedTimerSessionPullRequest.findFirst({
         where: { ...scope, id: associationId },
       });
       if (!link) throw new ApiError("NOT_FOUND");
       if (link.removedAt) return receipt(link);
-      if (project.archivedAt) throw conflict("github_archived");
+      if (context.project.archivedAt) throw conflict("github_archived");
       await db.completedTimerSessionPullRequest.update({
         where: { id: link.id },
         data: { removedAt: new Date() },
@@ -439,24 +387,26 @@ export async function resolveCompletedSessionPullRequest(
   sessionId: string,
   associationId: string,
 ): Promise<string> {
-  const readContext = () =>
+  const read = () =>
     getDb().$transaction(
       async (db) => {
-        const scope = await authorize(db, principal, workspaceId, projectId);
+        const context = await readContext(principal, workspaceId, projectId, {
+          db,
+          request: { parent: { sessionId }, change: false },
+        });
+        const scope = { workspaceId: context.workspaceId, projectId };
         const link = await db.completedTimerSessionPullRequest.findUnique({
           where: { ...scope, sessionId, id: associationId, removedAt: null },
           select: { repositoryId: true, number: true, accountId: true, connectionId: true },
         });
         if (!link) throw new ApiError("NOT_FOUND");
-        const slot = await db.projectGitHubRepository.findUnique({
-          where: slotKey(scope),
-          select: savedSelect,
-        });
+        const { slot } = context;
         if (slot?.binding === "app") {
-          if (!canOpenLink(principal, slot, link, "open"))
+          if (!canOpenLink(context, slot, link, "open"))
             throw conflict("github_connection_changed");
-          return { link, saved: slot };
+          return { link, saved: slot, context };
         }
+        requirePersonalPilot(context);
         const pilot = resolveGitHubConnection(scope.workspaceId, slot).connection;
         if (
           !slot ||
@@ -472,12 +422,13 @@ export async function resolveCompletedSessionPullRequest(
       { isolationLevel: "RepeatableRead" },
     );
 
-  const previous = await readContext();
+  const previous = await read();
   if (previous.saved) {
     const number = Number(previous.link.number);
     return openSavedItem(
       principal,
       previous.saved,
+      previous.context,
       { link: true, sessionId, id: associationId },
       { kind: "PR", number },
       (result) => {
@@ -489,7 +440,7 @@ export async function resolveCompletedSessionPullRequest(
   }
   // Resolve only when the owner opens the link. Verify the repository, including for closed PRs.
   const current = await verifyGitHubRepository(previous.pilot);
-  const latest = await readContext();
+  const latest = await read();
   if (
     latest.revision !== previous.revision ||
     latest.pilot?.fingerprint !== previous.pilot.fingerprint

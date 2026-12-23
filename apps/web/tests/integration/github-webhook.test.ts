@@ -1,10 +1,16 @@
+import { teamProvider, teamConnection, completed } from "../setup/github-team-items";
+import {
+  createCompletedSessionAssociation,
+  listCompletedTimerSessions,
+} from "@/modules/github-repositories/completed-sessions";
+import { transferTeamOwnership } from "@/modules/workspaces/members";
 import { signedAccessEvent } from "../setup/github-access-event";
 import { createTeamWorkspace } from "../setup/users";
 import { spawnSync } from "node:child_process";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { Client, Pool } from "pg";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Prisma } from "@/generated/prisma/client";
 import {
   processMergeOutboxBatch,
@@ -1559,6 +1565,66 @@ describe("signed App merges", () => {
     expect(step.rows).toEqual([{ next_workspace: null, failed: false }]);
     await db.workspace.delete({ where: { id: workspaceId } });
     expect(await facts.count()).toBe(0);
+  });
+
+  it("shows a signed merge only on visible sessions in eligible Teams and Personal", async () => {
+    const personal = await linkedApp();
+    const owner = personal.connectedBy!;
+    const member = (
+      await db.user.create({ data: { name: "Synthetic", email: randomUUID() + "@example.com" } })
+    ).id;
+    async function principal(userId: string) {
+      const session = await db.session.create({
+        data: { userId, token: randomUUID(), expiresAt: new Date(Date.now() + 600000) },
+      });
+      return { authMethod: "session" as const, userId, sessionId: session.id };
+    }
+    const a = await principal(owner),
+      b = await principal(member);
+    teamProvider();
+    try {
+      async function team() {
+        const id = await createTeamWorkspace(db, owner, [{ userId: member, role: "MEMBER" }]);
+        const project = (
+          await db.project.create({
+            data: { workspaceId: id, name: "Synthetic", creationKey: randomUUID() },
+          })
+        ).id;
+        await db.projectGitHubRepository.create({ data: teamConnection(id, project, owner) });
+        for (const caller of [a, b]) {
+          const session = await completed(id, project, caller.userId);
+          await createCompletedSessionAssociation(caller, id, project, session, {
+            number: 7,
+            connectionRevision: 1,
+            creationKey: randomUUID(),
+          });
+        }
+        return {
+          id,
+          read: async (caller: typeof a) =>
+            (await listCompletedTimerSessions(caller, id, project, {})).items.map(
+              (item) => item.pullRequest?.mergeStatus,
+            ),
+        };
+      }
+      const active = await team(),
+        changed = await team();
+      const { membershipVersion } = await db.workspaceMember.findFirstOrThrow({
+        where: { workspaceId: changed.id, userId: member },
+      });
+      await transferTeamOwnership(a, changed.id, { userId: member, membershipVersion });
+      expect((await deliver()).status).toBe(200);
+      expect(await active.read(a)).toEqual(["merged", "merged"]);
+      expect(await active.read(b)).toEqual(["merged"]);
+      expect(await changed.read(a)).toEqual([null]);
+      expect(await changed.read(b)).toEqual([null, null]);
+      expect((await facts.findMany()).map((f) => f.workspaceId).sort()).toEqual(
+        [active.id, personal.workspaceId].sort(),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
   });
 
   it("records each eligible workspace once, including a reconnect, without side effects", async () => {

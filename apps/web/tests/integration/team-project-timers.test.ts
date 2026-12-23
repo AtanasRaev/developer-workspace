@@ -205,7 +205,7 @@ describe("Team project timers", () => {
           params: { id: team, projectId: project.id },
           cookie,
         });
-      expect((await read(member.cookie)).status).toBe(403);
+      expect((await read(member.cookie)).status).toBe(handler === getSessions ? 200 : 403);
       expect((await read(owner.cookie)).status).toBe(200);
     }
     const summary = (cookie: string) =>

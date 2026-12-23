@@ -75,11 +75,15 @@ The [App receiver](github-merge-webhook.md#personal-app-merges-implemented-g4-pa
 
 The [Team API](api.md#team-github-app-connections-implemented-g5-part-1) records the Owner's confirmation and permits current Members to read the four lists. Transfer stops access. The App functions support both workspace types. Deployment and live checks remain open.
 
+### Team GitHub items (Implemented in the repository, G5 part 2)
+
+The [Team API](api.md#team-github-items-implemented-g5-part-2) supports task and session links, attachments and session merge markers. The Owner can use all sessions. Other Members see only their own sessions. Web controls, deployment and live checks remain open.
+
 ### Next phases (Planned)
 
 After a production release that includes G2, check that every rollback target includes G2 before changing the attachment database constraint. Then enable writes for owner names with underscores in attachments, manual repository links and task and completed session pull request links. Test the G2 readers on the new rows before deployment.
 
-G5 part 2 adds Team links, attachments and merge markers. G6 expands repository details and CI status. The pilot remains until the owner moves the existing project.
+G6 expands repository details and CI status. The pilot remains until the owner moves the existing project.
 
 ## AI Agents monitoring (Planned)
 

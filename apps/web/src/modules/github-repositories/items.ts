@@ -9,18 +9,62 @@ import type { Principal } from "@/modules/workspaces/authorization";
 import { configuredApp } from "./app";
 import { Expired, hasPermission, SavedOperation, type Permission } from "./app-provider";
 import { requireWritableRepositoryOwner } from "./connection";
-import { fresh, hasSnapshot, lockConnectionProject, savedAccess } from "./flow";
+import { fresh, hasSnapshot, lockConnectionProject, requireConnector, savedAccess } from "./flow";
 import {
   verifyGitHubAttachment,
   verifyGitHubPullRequest,
   type VerifiedRepository,
 } from "./provider";
-import { readContext, savedSelect, type OpenItem, type Saved } from "./read-context";
+import {
+  readContext,
+  type Context,
+  type ItemParent,
+  type OpenItem,
+  type Saved,
+} from "./read-context";
 import { readSaved } from "./saved-read";
 
 const conflict = (code: string) => new ApiError("CONFLICT", { details: [{ path: [], code }] });
 
 type Db = Prisma.TransactionClient;
+export async function withItemLock<T, P extends ItemParent>(
+  principal: Principal,
+  workspace: string,
+  projectId: string,
+  parent: P,
+  action: (db: Db, scope: Scope & P, context: Context) => Promise<T>,
+  change = true,
+) {
+  return getDb().$transaction(async (db) => {
+    const context = await lockConnectionProject(db, principal, workspace, projectId, undefined, {
+      parent,
+      change,
+    });
+    const result = await action(db, { ...parent, ...context.scope }, context);
+    await context.checkExpiry();
+    return result;
+  });
+}
+
+export function itemRights({ project, team, canChange, connectorOwner, slot }: Context) {
+  if (!team) return undefined;
+  const canRemove = canChange && !project.archivedAt;
+  return {
+    canRemove,
+    canAdd:
+      canRemove &&
+      connectorOwner &&
+      slot?.binding === "app" &&
+      !slot.accessLost &&
+      configuredApp()?.appId === slot.appId &&
+      slot.revision < 2147483647,
+  };
+}
+
+export function requirePersonalPilot(context: Context) {
+  if (context.team) throw conflict("github_connection_changed");
+}
+
 type Scope = { workspaceId: string; projectId: string };
 type Item = { kind: "PR"; number: number } | GitHubAttachmentTarget;
 type Kind = Item["kind"];
@@ -47,13 +91,13 @@ export function savedCandidate(
 
 export function canOpenSaved(
   slot: Saved,
-  principal: Principal,
+  connectorOwner: boolean,
   kind: Kind,
   row: { repositoryId: string | null; accountId: string | null },
   purpose: "list" | "open",
 ) {
   return (
-    slot.connectedBy === principal.userId &&
+    connectorOwner &&
     configuredApp()?.appId === slot.appId &&
     !slot.accessLost &&
     slot.revision < 2147483647 &&
@@ -76,6 +120,7 @@ type Verified = Extract<Awaited<ReturnType<typeof lookup>>, { status: "selected"
 async function accessFor(
   principal: Principal,
   original: Saved,
+  initial: Context,
   kind: Kind,
   operation: SavedOperation,
   open?: OpenItem,
@@ -84,8 +129,9 @@ async function accessFor(
   if (kind === "PR" && !open) await limitRequestsPerMinute("github|link|" + principal.userId, 20);
   const context = await readContext(principal, workspaceId, projectId, {
     item: open,
-    ownerOnly: true,
+    request: initial.request,
   });
+  requireConnector(context, initial);
   return savedAccess(context, accessLost(kind), { original, open, operation });
 }
 
@@ -98,12 +144,13 @@ function confirmed(result: Awaited<ReturnType<typeof lookup>>, kind: Kind): Veri
 export async function openSavedItem<T>(
   principal: Principal,
   original: Saved,
+  initial: Context,
   open: OpenItem,
   item: Item,
   finish: (verified: Verified, operation: SavedOperation) => T,
 ) {
   const operation = new SavedOperation("item");
-  const access = await accessFor(principal, original, item.kind, operation, open);
+  const access = await accessFor(principal, original, initial, item.kind, operation, open);
   return readSaved(
     access,
     accessLost(item.kind),
@@ -117,15 +164,23 @@ export async function openSavedItem<T>(
 export async function createSavedItem<T>(
   principal: Principal,
   original: Saved,
+  initial: Context,
   item: Item,
   local: (db: Db, scope: Scope, verified?: Verified) => Promise<T | undefined>,
   insert: (db: Db, scope: Scope, verified: Verified) => Promise<T>,
 ) {
   const operation = new SavedOperation("item");
   const lock = (db: Db) =>
-    lockConnectionProject(db, principal, original.workspaceId, original.projectId);
+    lockConnectionProject(
+      db,
+      principal,
+      original.workspaceId,
+      original.projectId,
+      undefined,
+      initial.request,
+    );
   try {
-    const access = await accessFor(principal, original, item.kind, operation);
+    const access = await accessFor(principal, original, initial, item.kind, operation);
     return await readSaved(
       access,
       accessLost(item.kind),
@@ -137,14 +192,12 @@ export async function createSavedItem<T>(
       async (result) => {
         const verified = confirmed(result, item.kind);
         return getDb().$transaction(async (db) => {
-          const { scope, project, checkTime } = await lock(db);
+          const current = await lock(db);
+          const { scope, project, checkTime } = current;
           const previous = await local(db, scope, verified);
           if (previous) return previous;
-          const row = await db.projectGitHubRepository.findUnique({
-            where: { workspaceId_projectId: scope },
-            select: savedSelect,
-          });
-          const { slot } = access.validate(row, project, access.first.slot);
+          requireConnector(current, access.first);
+          const { slot } = access.validate(current.slot, project, access.first.slot);
           async function checkAge() {
             const sent = performance.now();
             // The project lock does not block a webhook during the insert.

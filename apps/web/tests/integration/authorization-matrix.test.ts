@@ -993,6 +993,8 @@ describe("resource ID boundaries", () => {
       "Matrix other Team project",
     );
     personal = await createPersonalResources(own, owner);
+    // The fixture already completed a session with start revision zero.
+    await db.projectTimer.create({ data: { workspaceId: personal.id, revision: 2 } });
     otherPersonal = await createPersonalResources(foreign, otherOwner);
     const sibling = await db.project.create({
       data: { workspaceId: personal.id, name: "Matrix second project", creationKey: uuidv7() },

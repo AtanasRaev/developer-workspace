@@ -1,7 +1,13 @@
 import "server-only";
 import { requireWritableRepositoryOwner } from "@/modules/github-repositories/connection";
-import { savedSelect } from "@/modules/github-repositories/read-context";
-import { createSavedItem, savedCandidate } from "@/modules/github-repositories/items";
+import { readContext, type Context } from "@/modules/github-repositories/read-context";
+import {
+  withItemLock,
+  itemRights,
+  requirePersonalPilot,
+  createSavedItem,
+  savedCandidate,
+} from "@/modules/github-repositories/items";
 import { createHash } from "node:crypto";
 import {
   ProjectIdParams,
@@ -87,53 +93,65 @@ function toLinkItem(scope: LinkScope, row: LinkRow): ManualLinkItem {
   };
 }
 
-async function listLinks(
+const orderBy = [
+  { createdAt: "desc" },
+  { id: "desc" },
+] satisfies Prisma.ProjectRepositoryLinkOrderByWithRelationInput[];
+
+export async function listRepositoryLinks(
   principal: Principal,
   requestedWorkspaceId: string,
-  target: LinkTarget,
-): Promise<ManualLinkItem[]> {
+  projectId: string,
+) {
   const db = getDb();
-  const scope = await authorize(principal, requestedWorkspaceId, target, db);
-  const { workspaceId, projectId, taskId } = scope;
+  const scope = await authorize(principal, requestedWorkspaceId, { projectId }, db);
+  const { workspaceId } = scope;
   const project = await db.project.findUnique({
     where: { workspaceId_id: { workspaceId, id: projectId } },
     select: { id: true },
   });
   if (!project) throw new ApiError("NOT_FOUND");
-  await requireTask(db, scope);
-  const orderBy = [
-    { createdAt: "desc" },
-    { id: "desc" },
-  ] satisfies Prisma.ProjectRepositoryLinkOrderByWithRelationInput[];
-  const select = linkFields;
-  const rows =
-    taskId === undefined
-      ? await db.projectRepositoryLink.findMany({
-          where: { workspaceId, projectId, removedAt: null },
-          select,
-          orderBy,
-          take: MANUAL_LINK_LIMIT,
-        })
-      : await db.taskPullRequestLink.findMany({
-          where: { workspaceId, projectId, taskId, removedAt: null },
-          select,
-          orderBy,
-          take: MANUAL_LINK_LIMIT,
-        });
+  const rows = await db.projectRepositoryLink.findMany({
+    where: { workspaceId, projectId, removedAt: null },
+    select: linkFields,
+    orderBy,
+    take: MANUAL_LINK_LIMIT,
+  });
   return rows.map((row) => toLinkItem(scope, row));
 }
 
-export function listRepositoryLinks(principal: Principal, workspaceId: string, projectId: string) {
-  return listLinks(principal, workspaceId, { projectId });
-}
-
-export function listPullRequestLinks(
+export function pullRequestList(
   principal: Principal,
-  workspaceId: string,
+  workspace: string,
   projectId: string,
   taskId: string,
 ) {
-  return listLinks(principal, workspaceId, { projectId, taskId });
+  return getDb().$transaction(
+    async (db) => {
+      const context = await readContext(principal, workspace, projectId, {
+        db,
+        request: { parent: { taskId }, change: false },
+      });
+      const scope = { workspaceId: context.workspaceId, projectId, taskId };
+      const rows = await db.taskPullRequestLink.findMany({
+        where: { ...scope, removedAt: null },
+        select: linkFields,
+        orderBy,
+        take: MANUAL_LINK_LIMIT,
+      });
+      return { data: rows.map((row) => toLinkItem(scope, row)), rights: itemRights(context) };
+    },
+    { isolationLevel: "RepeatableRead" },
+  );
+}
+
+export async function listPullRequestLinks(
+  principal: Principal,
+  workspace: string,
+  projectId: string,
+  taskId: string,
+) {
+  return (await pullRequestList(principal, workspace, projectId, taskId)).data;
 }
 
 async function writeLink<T>(
@@ -267,26 +285,20 @@ export async function createConnectedPullRequestLink(
 
   // Both phases use the same project lock as link writes, archive, and connection changes.
   // Read an existing receipt before asking GitHub, including after disconnect or access loss.
-  async function checkSelection(
-    db: Prisma.TransactionClient,
-    scope: LinkScope,
-    archivedAt: Date | null,
-  ) {
-    await authorize(principal, workspaceId, target, db);
+  async function checkSelection(db: Prisma.TransactionClient, scope: LinkScope, context: Context) {
+    const {
+      slot,
+      project: { archivedAt },
+    } = context;
     const replay = await readCreationReceipt(db, scope, creationKey, creationFingerprint);
     if (replay) return { replay };
-    const slot = await db.projectGitHubRepository.findUnique({
-      select: savedSelect,
-      where: {
-        workspaceId_projectId: { workspaceId: scope.workspaceId, projectId: scope.projectId },
-      },
-    });
     if (slot?.binding === "app") {
       const url = githubPullRequestUrl(slot.name, number);
       if (url) await checkTarget(db, scope, url.toLowerCase());
       await requireCapacity(db, scope);
-      return { saved: savedCandidate(slot, { archivedAt }, connectionRevision) };
+      return { context, saved: savedCandidate(slot, { archivedAt }, connectionRevision) };
     }
+    requirePersonalPilot(context);
     return {
       pilot: requireGitHubPullRequestConnection(
         scope.workspaceId,
@@ -297,16 +309,23 @@ export async function createConnectedPullRequestLink(
     };
   }
 
-  const original = await writeLink(principal, workspaceId, target, checkSelection);
+  const original = await withItemLock(
+    principal,
+    workspaceId,
+    target.projectId,
+    { taskId: target.taskId },
+    checkSelection,
+  );
   if (original.replay) return original.replay;
   if (original.saved) {
     return createSavedItem(
       principal,
       original.saved,
+      original.context,
       { kind: "PR", number },
       async (db, scope, verified) => {
         const parent = { ...scope, taskId: target.taskId };
-        await requireTask(db, parent);
+
         const replay = await readCreationReceipt(db, parent, creationKey, creationFingerprint);
         if (replay || !verified) return replay ?? undefined;
         if (verified.status !== "selected") throw new ApiError("INTERNAL_ERROR");
@@ -324,20 +343,26 @@ export async function createConnectedPullRequestLink(
     );
   }
   const result = await verifyGitHubPullRequest(original.pilot, number);
-  return writeLink(principal, workspaceId, target, async (db, scope, archivedAt) => {
-    const current = await checkSelection(db, scope, archivedAt);
-    if (current.replay) return current.replay;
-    if (current.pilot?.fingerprint !== original.pilot.fingerprint) {
-      throw conflict("github_binding_unavailable");
-    }
-    if (result.status === "permission_missing") throw conflict("github_pr_permission");
-    if (result.status === "access_lost") throw conflict("github_pr_access_lost");
-    if (result.status === "unavailable") throw conflict("github_pr_unavailable");
-    if (result.status !== "selected") throw new ApiError("SERVICE_UNAVAILABLE");
-    const { url } = result;
-    await checkTarget(db, scope, url);
-    return insertLink(db, scope, { url, label: null, creationKey, creationFingerprint });
-  });
+  return withItemLock(
+    principal,
+    workspaceId,
+    target.projectId,
+    { taskId: target.taskId },
+    async (db, scope, context) => {
+      const current = await checkSelection(db, scope, context);
+      if (current.replay) return current.replay;
+      if (current.pilot?.fingerprint !== original.pilot.fingerprint) {
+        throw conflict("github_binding_unavailable");
+      }
+      if (result.status === "permission_missing") throw conflict("github_pr_permission");
+      if (result.status === "access_lost") throw conflict("github_pr_access_lost");
+      if (result.status === "unavailable") throw conflict("github_pr_unavailable");
+      if (result.status !== "selected") throw new ApiError("SERVICE_UNAVAILABLE");
+      const { url } = result;
+      await checkTarget(db, scope, url);
+      return insertLink(db, scope, { url, label: null, creationKey, creationFingerprint });
+    },
+  );
 }
 
 async function findEditableLink(
@@ -400,7 +425,7 @@ export function removeManualLink(
   linkId: string,
   revision: number,
 ) {
-  return writeLink(principal, workspaceId, target, async (db, scope, archivedAt) => {
+  async function remove(db: Prisma.TransactionClient, scope: LinkScope, archivedAt: Date | null) {
     const link = await findEditableLink(db, scope, linkId, revision, archivedAt);
     const { id, revision: removedRevision } = await advanceLink(db, scope, link, {
       url: null,
@@ -408,5 +433,13 @@ export function removeManualLink(
       removedAt: new Date(),
     });
     return { id, revision: removedRevision };
-  });
+  }
+  if (target.taskId === undefined) return writeLink(principal, workspaceId, target, remove);
+  return withItemLock(
+    principal,
+    workspaceId,
+    target.projectId,
+    { taskId: target.taskId },
+    (db, scope, context) => remove(db, scope, context.project.archivedAt),
+  );
 }

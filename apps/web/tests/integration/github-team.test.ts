@@ -7,7 +7,7 @@ import { beforeAll, beforeEach, afterAll, afterEach, it, expect, vi } from "vite
 import { getGitHubPilot } from "@/modules/github-repositories/provider";
 import { getDb } from "@/lib/db";
 import { readGitHubBranches, changeGitHubRepository } from "@/modules/github-repositories";
-import { createSavedItem } from "@/modules/github-repositories/items";
+
 import { transferTeamOwnership, leaveTeam, removeTeamMember } from "@/modules/workspaces/members";
 import { updateProject } from "@/modules/projects";
 import { createTimeEntry } from "@/modules/time-tracking";
@@ -675,20 +675,6 @@ it("keeps the pilot unavailable even with matching Team settings", async () => {
   await expect(load()).rejects.toMatchObject({ details: [{ code: "github_connection_changed" }] });
   expect((await data(await change(owner, "disconnect"))).state.canVerify).toBe(false);
   await expect(load()).rejects.toMatchObject({ details: [{ code: "github_connection_changed" }] });
-  expect(server.calls).not.toHaveBeenCalled();
-});
-
-it("keeps Team links disabled at the saved item check", async () => {
-  const saved = await seed();
-  await expect(
-    createSavedItem(
-      owner,
-      saved,
-      { kind: "PR", number: 31 },
-      async () => undefined,
-      async () => undefined,
-    ),
-  ).rejects.toMatchObject({ code: "WORKSPACE_NOT_FOUND" });
   expect(server.calls).not.toHaveBeenCalled();
 });
 
