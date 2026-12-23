@@ -966,6 +966,10 @@ it("checks session identity, expiry and project format in the state statement", 
 
 it("blocks competing writers only on the authorized rows until the save", async () => {
   const other = await owner();
+  const login = await db.session.findFirstOrThrow({
+    where: { userId: a.userId },
+    select: { id: true },
+  });
   const second = await db.session.create({
     data: { userId: a.userId, token: randomUUID(), expiresAt: new Date(Date.now() + 60000) },
   });
@@ -979,28 +983,41 @@ it("blocks competing writers only on the authorized rows until the save", async 
     pending = load();
     await vi.waitFor(
       async () => {
-        const rows = await tx.$queryRaw<
-          unknown[]
-        >`SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid))`;
-        expect(rows.length).toBeGreaterThan(0);
+        // Refresh the activity snapshot on each poll inside this transaction.
+        await tx.$executeRaw`SELECT pg_stat_clear_snapshot()`;
+        const rows = await tx.$queryRaw<unknown[]>`
+          SELECT pid FROM pg_locks JOIN pg_stat_activity USING (pid)
+          WHERE NOT granted AND locktype = 'relation' AND mode = 'RowExclusiveLock'
+            AND relation = '"ProjectGitHubRepository"'::regclass
+            AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
+            AND backend_type = 'client backend' AND query LIKE 'UPDATE %"ProjectGitHubRepository" SET %'`;
+        expect(rows).toHaveLength(1);
       },
       { timeout: 2000 },
     );
-    await tx.$executeRaw`SET LOCAL lock_timeout='150ms'`;
     // A missing predicate would also lock another workspace or member.
-    await tx.$executeRaw`UPDATE "Workspace" SET name=name WHERE id=${team}::uuid`;
-    await tx.$executeRaw`UPDATE "WorkspaceMember" SET role=role WHERE "userId"=${other.userId}::uuid OR "workspaceId"=${team}::uuid`;
-    await tx.$executeRaw`UPDATE "Session" SET "expiresAt"="expiresAt" WHERE "userId"=${other.userId}::uuid OR id=${second.id}::uuid`;
-    await tx.$executeRaw`UPDATE "Project" SET name=name WHERE id=${other.projectId}::uuid`;
-    for (const write of [
-      () => tx.$executeRaw`UPDATE "Workspace" SET name=name WHERE id=${a.id}::uuid`,
-      () =>
-        tx.$executeRaw`UPDATE "WorkspaceMember" SET role='ADMIN' WHERE "userId"=${a.userId}::uuid AND "workspaceId"=${a.id}::uuid`,
-      () => tx.$executeRaw`DELETE FROM "Session" WHERE "userId"=${a.userId}::uuid`,
-      () => tx.$executeRaw`UPDATE "Project" SET "archivedAt"=now() WHERE id=${a.projectId}::uuid`,
-    ]) {
+    await tx.$queryRaw`SELECT 1 FROM "Workspace" WHERE id=${team}::uuid FOR NO KEY UPDATE NOWAIT`;
+    await tx.$queryRaw`SELECT 1 FROM "WorkspaceMember" WHERE "userId"=${other.userId}::uuid OR "workspaceId"=${team}::uuid FOR NO KEY UPDATE NOWAIT`;
+    await tx.$queryRaw`SELECT 1 FROM "Session" WHERE "userId"=${other.userId}::uuid OR id=${second.id}::uuid FOR NO KEY UPDATE NOWAIT`;
+    await tx.$queryRaw`SELECT 1 FROM "Project" WHERE id=${other.projectId}::uuid FOR NO KEY UPDATE NOWAIT`;
+    // Use the weakest conflicting lock. KEY SHARE would allow NO KEY UPDATE.
+    // A project lock weakened to SHARE would allow another SHARE.
+    const probes = {
+      Workspace: () =>
+        tx.$queryRaw`SELECT 1 FROM "Workspace" WHERE id=${a.id}::uuid FOR NO KEY UPDATE NOWAIT`,
+      WorkspaceMember: () =>
+        tx.$queryRaw`SELECT 1 FROM "WorkspaceMember" WHERE "userId"=${a.userId}::uuid AND "workspaceId"=${a.id}::uuid FOR NO KEY UPDATE NOWAIT`,
+      Session: () =>
+        tx.$queryRaw`SELECT 1 FROM "Session" WHERE id=${login.id}::uuid FOR NO KEY UPDATE NOWAIT`,
+      Project: () =>
+        tx.$queryRaw`SELECT 1 FROM "Project" WHERE id=${a.projectId}::uuid FOR SHARE NOWAIT`,
+    };
+    for (const [table, probe] of Object.entries(probes)) {
       await tx.$executeRaw`SAVEPOINT writer`;
-      await expect(write()).rejects.toMatchObject({ code: "P2010" });
+      await expect(probe(), table).rejects.toMatchObject({
+        code: "P2010",
+        meta: { driverAdapterError: { cause: { code: "55P03" } } },
+      });
       await tx.$executeRaw`ROLLBACK TO SAVEPOINT writer`;
     }
   });
