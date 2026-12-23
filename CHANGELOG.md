@@ -6,6 +6,7 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Added
 
+- Added [webhook access checks](docs/github-merge-webhook.md#personal-app-access-events-implemented-in-the-repository-g4-part-1) for saved Personal GitHub connections. The hourly worker also removes expired GitHub pauses.
 - Implemented [task and session links and attachments](docs/api.md#saved-links-and-attachments-implemented-g3-part-2) for saved Personal GitHub App connections. The pilot merge receiver ignores session links from the App.
 - Added the [four repository lists](docs/api.md#saved-repository-lists-implemented-g3-part-1) for saved Personal GitHub App connections. The server checks access and applies request limits.
 - Added the [Personal GitHub App connection API](docs/api.md#personal-github-app-connections-implemented-g2). Owners can choose a repository, check access and disconnect.
@@ -18,6 +19,7 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Changed
 
+- Task pull request and completed session lists now read the session without creating preferences. A manual GitHub check uses the latest saved visibility for confirmation.
 - If a PostgreSQL or Node.js pull from Docker Hub fails, CI tries ECR Public once with the same tag and digest. CI stops if it cannot verify the local digest.
 - CI runs four integration jobs, E2E, Compose and fast checks in parallel. Documentation-only pull requests run fast checks and keep the final `Verify` result.
 

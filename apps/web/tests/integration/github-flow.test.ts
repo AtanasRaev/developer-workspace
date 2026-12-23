@@ -450,6 +450,7 @@ it("rejects a lowered role, repository removal and changed visibility before cho
   const body = await ready();
   server.handlers[lookup[4]!] = () => Response.json({ ...role, permission: "read" });
   expect((await call(a, body)).status).toBe(409);
+  expect(logs.match(/github.saved_operation_failed/g)).toHaveLength(1);
   server.handlers[lookup[2]!] = () => Response.json({ total_count: 0, repositories: [] });
   expect((await call(a, body)).status).toBe(409);
   server.handlers[lookup[2]!] = () =>

@@ -1,6 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import pg, { type PoolClient, type PoolConfig } from "pg";
-import type { Ingest, IngestResult, MergeDelivery } from "./receiver.ts";
+import type { Ingest, IngestResult, Recheck } from "./receiver.ts";
 
 const retryDelayMs = 100;
 const clientCloseTimeoutMs = 100;
@@ -172,7 +172,7 @@ export function createReceiverDatabase(config: ReceiverDatabaseConfig, schema: s
     }
   }
 
-  const ingest: Ingest = async (delivery: MergeDelivery, deadline: number) => {
+  async function execute<T extends string>(deadline: number, sql: string, values: unknown[]) {
     // Hold a slot through release so the pool never waits for a client to become free.
     if (activeIngests >= config.max) throw new Error("receiver_pool_busy");
     activeIngests += 1;
@@ -184,21 +184,6 @@ export function createReceiverDatabase(config: ReceiverDatabaseConfig, schema: s
     function onClientError(error: Error) {
       clientError = error;
       rejectQuery?.(error);
-    }
-
-    async function runQuery(connection: PoolClient) {
-      return connection.query<{ outcome: IngestResult }>(
-        `SELECT "${schema}".github_webhook_ingest($1::uuid, $2::text, $3::text, $4::text, $5::text, $6::bigint, $7::timestamptz) AS outcome`,
-        [
-          delivery.deliveryId,
-          delivery.digest,
-          delivery.installationId,
-          delivery.repositoryId,
-          delivery.ownerId,
-          delivery.number,
-          delivery.mergedAt,
-        ],
-      );
     }
 
     try {
@@ -213,7 +198,7 @@ export function createReceiverDatabase(config: ReceiverDatabaseConfig, schema: s
           Math.ceil(remaining),
         );
       });
-      const result = await Promise.race([failure, runQuery(client)]);
+      const result = await Promise.race([failure, client.query<{ outcome: T }>(sql, values)]);
       if (clientError) throw clientError;
       if (result.rows.length !== 1 || !result.rows[0]) throw new Error("invalid_ingest_result");
       if (performance.now() >= deadline) throw new Error("receiver_deadline_exceeded");
@@ -235,6 +220,28 @@ export function createReceiverDatabase(config: ReceiverDatabaseConfig, schema: s
         activeIngests -= 1;
       }
     }
+  }
+  const ingest: Ingest = (delivery, deadline) =>
+    execute<IngestResult>(
+      deadline,
+      `SELECT "${schema}".github_webhook_ingest($1::uuid, $2::text, $3::text, $4::text, $5::text, $6::bigint, $7::timestamptz) AS outcome`,
+      [
+        delivery.deliveryId,
+        delivery.digest,
+        delivery.installationId,
+        delivery.repositoryId,
+        delivery.ownerId,
+        delivery.number,
+        delivery.mergedAt,
+      ],
+    );
+  const recheck: Recheck = async (hint, deadline) => {
+    const outcome = await execute(
+      deadline,
+      `SELECT "${schema}".github_webhook_access($1::text, $2::text, $3::text, $4::text[]) AS outcome`,
+      [hint.appId, hint.installationId, hint.accountId, hint.repositoryIds],
+    );
+    if (outcome !== "recheck") throw new Error("invalid_ingest_result");
   };
-  return { ingest, end: () => pool.end() };
+  return { ingest, recheck, end: () => pool.end() };
 }

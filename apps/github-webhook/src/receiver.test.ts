@@ -5,6 +5,8 @@ import { test, type TestContext } from "node:test";
 import { receiverDatabaseConfig } from "./database.ts";
 import {
   createWebhookServer,
+  appWebhookPath,
+  type AppRoute,
   maxBodyBytes,
   webhookPath,
   type IngestResult,
@@ -43,8 +45,9 @@ async function start(
   ingest: (delivery: MergeDelivery) => Promise<IngestResult>,
   bodyTimeoutMs?: number,
   trustProxy?: boolean,
+  app?: AppRoute,
 ) {
-  const server = createWebhookServer({ secret, ingest, bodyTimeoutMs, trustProxy });
+  const server = createWebhookServer({ secret, ingest, bodyTimeoutMs, trustProxy, app });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
   const address = server.address();
@@ -280,4 +283,28 @@ test("sends HSTS only when the configured proxy reports HTTPS", async (t) => {
     assert.equal(response.headers.get("strict-transport-security"), hsts);
     await response.body?.cancel();
   }
+});
+
+test("binds the local App secret to its exact path", async (t) => {
+  const key = randomBytes(32);
+  const ingest = async () => "accepted" as const;
+  const pilot = await start(t, ingest, undefined, false, {
+    secret: key,
+    appId: "11",
+    recheck: async () => {},
+  });
+  const app = new URL(appWebhookPath, pilot).href;
+  const body = JSON.stringify(payload);
+  const headers = {
+    ...signed(body, "installation"),
+    "x-hub-signature-256": "sha256=" + createHmac("sha256", key).update(body).digest("hex"),
+  };
+  assert.equal((await post(app, body, headers)).outcome, "ignored");
+  assert.equal((await post(app, body)).status, 401);
+  assert.equal((await post(pilot, body, headers)).status, 401);
+  assert.equal((await post(app + "?x", body, headers)).status, 404);
+  assert.equal(
+    (await post(new URL(appWebhookPath, await start(t, ingest)).href, body, headers)).status,
+    404,
+  );
 });

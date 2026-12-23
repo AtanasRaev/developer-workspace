@@ -9,10 +9,11 @@ import {
   webhookResponse,
   type BodyResult,
   type Diagnostic,
-  type Ingest,
+  appRoute,
+  appWebhookPath,
+  type AppRoute,
+  type PilotRoute,
 } from "./receiver.ts";
-
-const path = "/api/github/webhook";
 
 async function readBody(body: ReadableStream<Uint8Array> | null, timeoutMs: number) {
   if (!body) return Buffer.alloc(0);
@@ -63,8 +64,20 @@ function respond(outcome: Diagnostic, publicHttps: boolean) {
 }
 
 export function createVercelWebhookHandler(
-  configuration: () => { secret: Buffer; ingest: Ingest },
+  configuration: () => PilotRoute,
   bodyTimeoutMs = defaultBodyTimeoutMs,
+) {
+  return handler("/api/github/webhook", configuration, bodyTimeoutMs);
+}
+
+export function createAppWebhookHandler(configuration: AppRoute | undefined) {
+  return handler("/api" + appWebhookPath, configuration, defaultBodyTimeoutMs);
+}
+
+function handler(
+  path: string,
+  configuration: (() => PilotRoute) | AppRoute | undefined,
+  bodyTimeoutMs: number,
 ) {
   return async (request: Request): Promise<Response> => {
     const deadline = performance.now() + requestTimeoutMs;
@@ -73,12 +86,12 @@ export function createVercelWebhookHandler(
     const publicHttps = process.env.VERCEL_ENV === "production" && url.protocol === "https:";
     const send = (outcome: Diagnostic) => respond(outcome, publicHttps);
     if (url.pathname !== path || url.href.includes("?")) return send("unknown_path");
+    if (!configuration) return send("unknown_path");
     if (request.method !== "POST") return send("invalid_method");
     try {
-      const { secret, ingest } = configuration();
+      const route = typeof configuration === "function" ? configuration() : configuration;
       const outcome = await verifyWebhook(
-        secret,
-        ingest,
+        route,
         (name) => request.headers.get(name) ?? undefined,
         () => readBody(request.body, bodyTimeoutMs),
         deadline,
@@ -91,27 +104,31 @@ export function createVercelWebhookHandler(
   };
 }
 
+function hostedDatabase(env: NodeJS.ProcessEnv) {
+  if (env.VERCEL !== "1" || env.VERCEL_ENV !== "production")
+    throw new Error("invalid_receiver_configuration");
+  return createReceiverDatabase(
+    hostedReceiverDatabaseConfig(env.GITHUB_WEBHOOK_DATABASE_URL, env.GITHUB_WEBHOOK_DATABASE_HOST),
+    "devws_webhook",
+  );
+}
+
 export function createHostedConfiguration(env: NodeJS.ProcessEnv) {
-  let configuration: { secret: Buffer; ingest: Ingest } | undefined;
+  let configuration: PilotRoute | undefined;
   return () => {
     if (configuration) return configuration;
     const secret = env.GITHUB_WEBHOOK_SECRET;
-    if (
-      env.VERCEL !== "1" ||
-      env.VERCEL_ENV !== "production" ||
-      !secret ||
-      !/^[A-Za-z0-9_-]{43,128}$/.test(secret)
-    ) {
+    if (!secret || !/^[A-Za-z0-9_-]{43,128}$/.test(secret))
       throw new Error("invalid_receiver_configuration");
-    }
-    const db = createReceiverDatabase(
-      hostedReceiverDatabaseConfig(
-        env.GITHUB_WEBHOOK_DATABASE_URL,
-        env.GITHUB_WEBHOOK_DATABASE_HOST,
-      ),
-      "devws_webhook",
-    );
-    configuration = { secret: Buffer.from(secret), ingest: db.ingest };
+    configuration = { secret: Buffer.from(secret), ingest: hostedDatabase(env).ingest };
     return configuration;
   };
+}
+
+export function hostedAppRoute(env: NodeJS.ProcessEnv) {
+  try {
+    return appRoute(env, hostedDatabase(env).recheck);
+  } catch {
+    return undefined;
+  }
 }

@@ -127,7 +127,7 @@ The [attachment API](github-attachments.md) uses the current installation and on
 
 ## Additional server settings (Implemented, G2)
 
-For the Personal connection API, use the [separate development App](github-app-development.md). Keep the pilot settings unchanged. The new App has no webhook secret. The existing receiver uses its own `GITHUB_WEBHOOK_SECRET`.
+For the Personal connection API, use the [separate development App](github-app-development.md). Keep the pilot settings unchanged. For access events, use a separate `GITHUB_APP_WEBHOOK_SECRET`. The pilot uses `GITHUB_WEBHOOK_SECRET`.
 
 ## Saved repository lists (Implemented, G3 part 1)
 

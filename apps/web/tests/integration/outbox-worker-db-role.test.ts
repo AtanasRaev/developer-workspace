@@ -20,7 +20,7 @@ it("rejects remote targets and target overrides before opening a connection", ()
   );
 });
 
-it("limits the passwordless worker to the outbox calls and expired flow cleanup and detects privilege drift", async () => {
+it("limits the passwordless worker to the outbox calls and flow and pause cleanup and detects privilege drift", async () => {
   const url = process.env.TEST_DATABASE_URL!;
   if (!["localhost", "127.0.0.1", "::1"].includes(databaseIdentity(url).host))
     throw new Error("Worker role tests require an isolated loopback PostgreSQL cluster.");
@@ -70,6 +70,10 @@ it("limits the passwordless worker to the outbox calls and expired flow cleanup 
     );
 
     const { rows } = await db.query<{ name: string }>("SELECT quote_ident(current_user) AS name");
+    await db.query(`DELETE FROM public."GitHubPause";
+      INSERT INTO public."GitHubPause" (key, deadline, count)
+      SELECT i::text, statement_timestamp() - interval '2 hours', 1 FROM generate_series(1,101) i;
+      INSERT INTO public."GitHubPause" VALUES ('1|2', statement_timestamp() - interval '59 minutes', 1)`);
     await db.query(`SET LOCAL SESSION AUTHORIZATION ${worker}`);
     const id = "00000000-0000-0000-0000-000000000000";
     await db.query(`SELECT * FROM public.merge_outbox_claim()`);
@@ -85,6 +89,8 @@ it("limits the passwordless worker to the outbox calls and expired flow cleanup 
 
     await db.query("SELECT public.purge_github_connection_flows()");
     for (const denied of [
+      'SELECT key FROM public."GitHubPause"',
+      'DELETE FROM public."GitHubPause"',
       'SELECT result FROM public."GitHubConnectionFlow"',
       'DELETE FROM public."GitHubConnectionFlow"',
       'SELECT "id" FROM public."OutboxEvent"',
@@ -106,6 +112,10 @@ it("limits the passwordless worker to the outbox calls and expired flow cleanup 
       await db.query("ROLLBACK TO SAVEPOINT denied; RELEASE SAVEPOINT denied");
     }
     await db.query("RESET SESSION AUTHORIZATION");
+    const pauses = async () => (await db.query('SELECT key FROM public."GitHubPause"')).rows;
+    expect(await pauses()).toHaveLength(2);
+    await db.query("SELECT public.purge_github_connection_flows()");
+    expect(await pauses()).toEqual([{ key: "1|2" }]);
     await db.query(
       "CREATE SCHEMA worker_extra; CREATE FUNCTION worker_extra.extra() RETURNS int LANGUAGE sql AS 'SELECT 1'; REVOKE EXECUTE ON FUNCTION worker_extra.extra() FROM PUBLIC",
     );

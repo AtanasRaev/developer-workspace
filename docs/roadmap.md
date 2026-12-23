@@ -63,11 +63,25 @@ The [saved list API](api.md#saved-repository-lists-implemented-g3-part-1) suppor
 
 The [item API](api.md#saved-links-and-attachments-implemented-g3-part-2) supports task and completed session PR links and issue, branch and commit attachments. The server separates saved session links from pilot merge results. Live checks, page controls and deployment remain open.
 
+### Personal access events (Implemented in the repository, G4 part 1)
+
+The [App webhook](github-merge-webhook.md#personal-app-access-events-implemented-in-the-repository-g4-part-1) can require a new check on saved Personal connections. The hourly worker removes old GitHub pauses. Development setup and live checks remain open.
+
 ### Next phases (Planned)
 
 After a production release that includes G2, check that every rollback target includes G2 before changing the attachment database constraint. Then enable writes for owner names with underscores in attachments, manual repository links and task and completed session pull request links. Test the G2 readers on the new rows before deployment.
 
-G4 adds webhook handling for multiple repositories. G5 adds Team authorization and confirmation. G6 expands repository details and CI status. The pilot remains until the owner moves the existing project.
+G4 part 2 adds merge handling for saved connections across workspaces. G5 adds Team authorization and confirmation. G6 expands repository details and CI status. The pilot remains until the owner moves the existing project.
+
+## AI Agents monitoring (Planned)
+
+Add read-only support for `herdr-core`. Show device names, agent profiles, project associations, history and indicators for finished turns and errors. Add in-app notifications.
+
+## Financial backend improvements (Planned)
+
+List workspace invoices with payment status, due dates and overdue status. Show the total outstanding, uninvoiced time, lifetime budget use, client totals and earnings history. Add CSV exports for reports and invoices. Add currency and time zone settings. Use one date range rule.
+
+Postpone member breakdowns, expenses, profitability, taxes, currency conversion and online payments.
 
 ## v0.3 — GitHub integration (Implemented and owner-accepted)
 

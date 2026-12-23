@@ -434,6 +434,7 @@ model ProjectGitHubRepository {
   listPermissions    Int?      @db.SmallInt
   permissionsRevision Int?
   connectionId       String?   @db.Uuid
+  recheckAt          DateTime? @db.Timestamptz(3)
   sharingConfirmedBy String?   @db.Uuid
   sharingConfirmedAt DateTime? @db.Timestamptz(3)
   sharingTextVersion Int?

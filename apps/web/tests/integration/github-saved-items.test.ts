@@ -1,6 +1,9 @@
+import { readFile } from "node:fs/promises";
+import { signedAccessEvent } from "../setup/github-access-event";
+import { loopbackTestUrl } from "../setup/integration";
 import { randomUUID } from "node:crypto";
 import { Client, Pool, type QueryConfig, type QueryResult } from "pg";
-import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
 import * as logger from "@/lib/logger";
@@ -139,8 +142,8 @@ function redirect(res: Response, destination: string) {
   expect(res.status).toBe(303);
   expect(res.headers.get("location")).toBe(destination);
 }
-async function disconnect() {
-  await slots.updateMany({
+async function disconnect(target = slots) {
+  await target.updateMany({
     where: a.scope,
     data: {
       binding: null,
@@ -1047,13 +1050,13 @@ it.each([
   },
 );
 
-const listPrs = () =>
+const listPrs = (revision = 1) =>
   operationRequest(
     "listGitHubPullRequests",
     {
       cookie: a.cookie,
       params: a.params,
-      query: "?revision=1&page=1",
+      query: `?revision=${revision}&page=1`,
     },
     false,
   );
@@ -1330,14 +1333,12 @@ it("reports a changed issue node ID once", async () => {
   expect(events).toMatchObject([{ stage: "item", outcome: "unavailable", httpStatus: 200 }]);
 });
 
-it("preserves session maintenance on link lists and skips it on attachment lists", async () => {
+it("reads link and attachment lists without creating preferences", async () => {
   const where = { userId: a.userId };
-  for (const list of [sessions, () => call("listPullRequestLinks")]) {
-    await db.userPreferences.deleteMany({ where });
-    await data(await task.list());
-    expect(await db.userPreferences.count({ where })).toBe(0);
+  await db.userPreferences.deleteMany({ where });
+  for (const list of [sessions, () => call("listPullRequestLinks"), task.list]) {
     await data(await list());
-    expect(await db.userPreferences.count({ where })).toBe(1);
+    expect(await db.userPreferences.count({ where })).toBe(0);
   }
   expect(await current()).toEqual(a.slot);
   expect(server.calls).not.toHaveBeenCalled();
@@ -1393,4 +1394,208 @@ it("reports the failed refresh when another target claimed the key", async () =>
   };
   await failure(await task.create(body), "attachment_creation_key_reused");
   expect(events).toMatchObject([{ stage: "installation", httpStatus: 500 }]);
+});
+
+describe("signed access events", () => {
+  // Use the real SQL in a private session. The role suite installs both public endpoints.
+  const client = new Client({ connectionString: process.env.TEST_DATABASE_URL });
+  beforeAll(async () => {
+    await client.connect();
+    loopbackTestUrl(client);
+    const sql = await readFile("prisma/webhook/access.sql", "utf8");
+    await client.query(sql.replace("devws_webhook.", "pg_temp."));
+  });
+  afterAll(() => client.end());
+  const send = signedAccessEvent(async (hint) => {
+    await client.query("SELECT pg_temp.github_webhook_access($1,$2,$3,$4)", [
+      hint.appId,
+      hint.installationId,
+      hint.accountId,
+      hint.repositoryIds,
+    ]);
+    // Checks use whole milliseconds. Let the next check start strictly after the event.
+    await expect
+      .poll(
+        async () => {
+          const result = await client.query(`SELECT 1 FROM "ProjectGitHubRepository"
+        WHERE "recheckAt" >= date_trunc('milliseconds', clock_timestamp())`);
+          return result.rowCount;
+        },
+        { interval: 1 },
+      )
+      .toBe(0);
+  });
+  const collaborator = path + "collaborators/" + githubUser.login + "/permission";
+  const list = path + "pulls";
+  beforeEach(() => {
+    server.handlers[list] = () => Response.json([{ ...pullBody(), title: "Test" }]);
+  });
+
+  for (const [event, action, fields] of [
+    ["installation", "deleted", {}],
+    ["installation_repositories", "removed", { repositories_removed: [{ id: 44 }] }],
+    [
+      "repository",
+      "privatized",
+      { installation: { id: 22 }, repository: { id: 44, owner: { id: 33 } } },
+    ],
+  ] as const) {
+    it.each(["list", "create", "open"])("checks before %s after " + event, async (kind) => {
+      const open = kind === "open";
+      const saved = open ? await data(await sessionPr(input()), 201) : null;
+      const run = () => (open ? openPr(saved.id) : kind === "list" ? listPrs() : taskPr(input()));
+      const endpoint = kind === "list" ? list : pull;
+      const id = randomUUID();
+      const deliver = async () => {
+        server.calls.mockClear();
+        expect((await send(event, action, fields, id)).status).toBe(200);
+      };
+      await deliver();
+      await deliver();
+      expect(await current()).toEqual({ ...a.slot, recheckAt: expect.any(Date) });
+      expect((await run()).status).toBe(open ? 303 : kind === "list" ? 200 : 201);
+      expect(paths().filter((p) => p === collaborator || p === endpoint)).toEqual([
+        collaborator,
+        endpoint,
+      ]);
+      await reconnect();
+      await deliver();
+      server.handlers[collaborator] = () => new Response(null, { status: 502 });
+      const before = await current();
+      const retry = () => (kind === "create" ? task.create(input(issue)) : run());
+      expect((await retry()).status).toBe(503);
+      expect(await current()).toEqual(before);
+      expect(paths()).not.toContain(endpoint);
+      expect(paths()).not.toContain(ticket);
+      server.handlers[collaborator] = () => Response.json({ ...role, permission: "read" });
+      await failure(
+        await retry(),
+        kind === "create" ? "github_issue_access_lost" : "github_pr_access_lost",
+      );
+      expect(await current()).toMatchObject({ accessLost: true, revision: 2 });
+      expect(paths()).not.toContain(endpoint);
+      expect(paths()).not.toContain(ticket);
+    });
+  }
+
+  it("keeps a loss during recovery and checks again on the next list", async () => {
+    await lose();
+    const lost = await current();
+    let during: typeof lost | undefined;
+    server.handlers[collaborator] = async () => {
+      await send();
+      during = await current();
+      return Response.json(role);
+    };
+    await data(await call("changeGitHubRepositoryConnection", { action: "check", revision: 1 }));
+    expect(during).toEqual({ ...lost, recheckAt: expect.any(Date) });
+    expect(await current()).toMatchObject({ accessLost: false, revision: 2 });
+    server.calls.mockClear();
+    server.handlers[collaborator] = () => Response.json({ ...role, permission: "read" });
+    expect((await listPrs(2)).status).toBe(409);
+    expect(paths()).toContain(collaborator);
+    expect(paths()).not.toContain(list);
+    expect(await current()).toMatchObject({
+      accessLost: true,
+      lossReason: "role_lost",
+      revision: 3,
+    });
+  });
+
+  it("skips a connection disconnected while the event waits for its row", async () => {
+    const { pending } = await db.$transaction(async (tx) => {
+      await disconnect(tx.projectGitHubRepository);
+      const pending = send();
+      await expect
+        .poll(
+          async () => {
+            const locks = await tx.$queryRaw`SELECT 1 FROM pg_locks
+          WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))`;
+            return locks;
+          },
+          { interval: 5, timeout: 500 },
+        )
+        .not.toHaveLength(0);
+      return { pending };
+    });
+    expect((await pending).status).toBe(200);
+    expect(await current()).toMatchObject({ binding: null, revision: 2, recheckAt: null });
+  });
+
+  it("counts a check at the event time as stale", async () => {
+    await send();
+    await db.$executeRaw`UPDATE "ProjectGitHubRepository" SET "verifiedAt" = "recheckAt"`;
+    expect((await listPrs()).status).toBe(200);
+    expect((await listPrs()).status).toBe(200);
+    expect(paths().filter((p) => p === collaborator)).toHaveLength(1);
+  });
+
+  it.each(["check", "scope", "data", "cleanup", "twice"])(
+    "rechecks a list during %s",
+    async (stage) => {
+      const endpoint =
+        stage === "check"
+          ? collaborator
+          : stage === "scope"
+            ? lookup[2]!
+            : stage === "cleanup"
+              ? "/installation/token"
+              : list;
+      if (stage === "check") await send();
+      const original = server.handlers[endpoint];
+      let calls = 0;
+      server.handlers[endpoint] = async (url, init) => {
+        if (++calls === 1 || stage === "twice") await send();
+        return original ? original(url, init) : new Response(null, { status: 204 });
+      };
+      const response = await listPrs();
+      expect(response.status).toBe(stage === "twice" ? 503 : 200);
+      expect(paths().filter((p) => p === collaborator)).toHaveLength(stage === "check" ? 2 : 1);
+      expect(paths().filter((p) => p === list)).toHaveLength(
+        ["check", "scope"].includes(stage) ? 1 : 2,
+      );
+      expect((await current()).accessLost).toBe(false);
+    },
+  );
+
+  it.each(["open", "create", "insert"])(
+    "discards the first result on an event during %s",
+    async (stage) => {
+      const open = stage === "open";
+      const saved = open ? await data(await sessionPr(input()), 201) : null;
+      server.calls.mockClear();
+      const trigger = async () => {
+        await send();
+        server.handlers[collaborator] = () => Response.json({ ...role, permission: "read" });
+      };
+      if (stage === "insert") {
+        // A second project in the same workspace must not supply the event time.
+        const other = await db.project.create({
+          data: { workspaceId: a.scope.workspaceId, name: "Other", creationKey: randomUUID() },
+        });
+        await slots.create({
+          data: { ...a.data, projectId: other.id, installationId: "23", repositoryId: "45" },
+        });
+        const driver: { query(config: QueryConfig): Promise<QueryResult> } = Client.prototype;
+        const query = driver.query;
+        vi.spyOn(driver, "query").mockImplementation(async function (
+          this: Client,
+          config,
+          ...rest: unknown[]
+        ) {
+          const result = await Reflect.apply(query, this, [config, ...rest]);
+          if (config.text?.includes('INSERT INTO "public"."TaskPullRequestLink"')) await trigger();
+          return result;
+        });
+      } else {
+        server.handlers[pull] = async () => {
+          await trigger();
+          return Response.json(pullBody());
+        };
+      }
+      await failure(await (open ? openPr(saved.id) : taskPr(input())), "github_pr_access_lost");
+      expect(paths().filter((p) => p === collaborator || p === pull)).toEqual([pull, collaborator]);
+      expect(await db.taskPullRequestLink.count()).toBe(0);
+    },
+  );
 });

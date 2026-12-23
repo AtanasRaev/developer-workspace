@@ -905,6 +905,7 @@ it("can complete a Personal connection with the restricted runtime grants", asyn
         omit: {
           workspaceId: true,
           projectId: true,
+          recheckAt: true,
           sharingConfirmedAt: true,
           sharingConfirmedBy: true,
           sharingTextVersion: true,
@@ -953,7 +954,7 @@ it("limits flow updates after setup and an upgrade with default privileges", asy
       CREATE TABLE "WorkspaceMember" ("workspaceId" uuid, "userId" uuid, PRIMARY KEY ("workspaceId","userId"));
       CREATE TABLE "Session" (id uuid PRIMARY KEY);
       CREATE TABLE "ProjectGitHubRepository" (LIKE public."ProjectGitHubRepository");
-      ALTER TABLE "ProjectGitHubRepository" DROP COLUMN "listPermissions", DROP COLUMN "permissionsRevision", DROP COLUMN "connectionId";
+      ALTER TABLE "ProjectGitHubRepository" DROP COLUMN "listPermissions", DROP COLUMN "permissionsRevision", DROP COLUMN "connectionId", DROP COLUMN "recheckAt";
       ALTER DEFAULT PRIVILEGES IN SCHEMA ${schema} GRANT ALL ON TABLES TO devws_app_runtime;
       ALTER DEFAULT PRIVILEGES IN SCHEMA ${schema} GRANT UPDATE ON TABLES TO PUBLIC;`);
     await operator.query(
@@ -968,8 +969,12 @@ it("limits flow updates after setup and an upgrade with default privileges", asy
         "utf8",
       ),
     );
+    await operator.query(
+      await readFile("prisma/migrations/20261223140000_github_access_events/migration.sql", "utf8"),
+    );
     await client.connect();
     for (const name of ["public", schema]) {
+      await client.query(`SELECT "recheckAt" FROM ${name}."ProjectGitHubRepository" LIMIT 0`);
       await client.query(
         `UPDATE ${name}."ProjectGitHubRepository" SET "listPermissions" = "listPermissions" WHERE false`,
       );
@@ -979,6 +984,8 @@ it("limits flow updates after setup and an upgrade with default privileges", asy
       expect(rows[0].allowed).toBe(false);
       for (const sql of [
         `UPDATE ${name}."ProjectGitHubRepository" SET "connectionId"=null WHERE false`,
+        `UPDATE ${name}."ProjectGitHubRepository" SET "recheckAt"=null WHERE false`,
+        `INSERT INTO ${name}."ProjectGitHubRepository" ("recheckAt") VALUES (now())`,
         `INSERT INTO ${name}."ProjectGitHubRepository" ("connectionId") VALUES (gen_random_uuid())`,
         `UPDATE ${name}."GitHubPause" SET key=key WHERE false`,
         `TRUNCATE ${name}."GitHubPause"`,
