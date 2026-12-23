@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { listGitHubPullRequests } from "@/modules/github-repositories/provider";
 import { GitHubPullRequestQuery } from "@devws/contracts";
+import { reviewRequest } from "@/modules/github-repositories/installation-limit";
 
 const base = { number: 1, title: "Test", state: "open", base: { repo: { id: 44 } } };
 const author = { login: "check", type: "Bot" };
@@ -67,4 +68,47 @@ it.each([
     reviews: "unavailable",
     items: [{ review: null }],
   });
+});
+
+const execute = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/db", () => ({ getDb: () => ({ $executeRaw: execute }) }));
+
+it("requires both GraphQL budget headers and bounds the reset delay", async () => {
+  const now = Date.now();
+  vi.spyOn(Date, "now").mockReturnValue(now);
+  try {
+    for (const [resource, remaining, reset, delay] of [
+      ["core", "0", "0", null],
+      ["graphql", "1", "0", null],
+      ["graphql", "0", "0", 60000],
+      ["graphql", "0", "1e30", 60000],
+      ["graphql", "0", String(Math.floor(now / 1000) + 7200), 3600000],
+    ] as const) {
+      execute.mockClear();
+      vi.stubGlobal("fetch", async () =>
+        Response.json(
+          { errors: [{ message: "rate limit" }] },
+          {
+            status: resource === "graphql" && remaining === "0" ? 429 : 200,
+            headers: {
+              "x-ratelimit-resource": resource,
+              "x-ratelimit-remaining": remaining,
+              "x-ratelimit-reset": reset,
+            },
+          },
+        ),
+      );
+      await reviewRequest("11|22", "test", new AbortController().signal, {});
+      if (delay === null) expect(execute).not.toHaveBeenCalled();
+      else
+        expect(execute).toHaveBeenCalledWith(
+          expect.anything(),
+          "github|graphql|11|22",
+          now + delay,
+        );
+    }
+  } finally {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  }
 });
