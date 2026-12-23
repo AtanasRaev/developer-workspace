@@ -207,8 +207,10 @@ The database checks the project and membership in the same workspace. Only the c
 
 - Only the Personal Owner who connected the App can create or open items. The two PR creation routes share a limit of 20 attempts per user per UTC minute. Attachments keep their separate limit. Each item lookup uses one repository and one read permission in addition to Metadata.
 - The server releases the project lock before a GitHub request. It checks the creation receipt again under the lock. The session, membership and project locks protect the save. The server reads the database clock before and after the insert. It rolls back on expiry. A successful concurrent check can change the revision. A different connection ID prevents the save.
+- A missing permission in the snapshot causes a full check on create or open. The server checks the permission again before the data request and at the final decision. See the [request limits](api.md#saved-links-and-attachments-implemented-g3-part-2).
+- An item denial requires a full check even if a concurrent create used the same target. On failure, the server checks the authorized parent and receipt without a capacity or duplicate check. It discards the failure event only if it returns the receipt.
 - Each open checks the active item, parent, connection and session together before the data request and after token cleanup. The final statement determines the response. A later removal cannot recall a redirect. The server builds the URL from verified data. Task PR links remain ordinary saved URLs.
-- A session link keeps its origin across connection changes. Only pilot links can select a merge fact or qualify a delivery. The worker receives events for merge facts. It does not read links. See [rollback limits](database.md#github-session-link-origin-implemented-g3-part-2).
+- A session link keeps its origin across connection changes. The pilot checks the stored owner account ID before it opens a session link from the saved App. Only pilot links can select a merge fact or qualify a delivery. The worker receives events for merge facts. It does not read links. See [rollback limits](database.md#github-session-link-origin-implemented-g3-part-2).
 
 ### Team authorization (Planned)
 

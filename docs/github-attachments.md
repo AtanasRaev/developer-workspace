@@ -37,11 +37,11 @@ The [API](api.md#github-attachments-implemented-in-the-repository) supports list
 
 - A new attachment requires a verified connection. The server checks the receipt, active target and capacity under the project lock. It releases the lock before it contacts GitHub. It repeats the checks before insertion. If a concurrent request saved the same receipt, the server returns that receipt.
 - A user can start **20 verifications per UTC minute** across both parents, all three kinds, creation and opening. Failed attempts count. Lists, removals and confirmed retries use no quota.
-- The server checks the installation, selected repository, owner account ID and type, binding and revision. It uses a six-second deadline and bounded responses. It rejects GitHub API redirects. It keeps tokens in memory and attempts to revoke the installation token after each lookup.
+- The pilot checks the installation, selected repository, owner account ID and type, binding and revision. It uses a six-second deadline and bounded responses. It rejects GitHub API redirects. It keeps tokens in memory and attempts to revoke the installation token after each lookup.
 - The server accepts open and closed issues. It rejects any `pull_request` field. It checks the repository and issue number. On open it also checks the saved node ID. It does not search for transferred issues.
 - The server checks the exact `refs/heads/<name>` ref and requires a commit object. Branch attachments follow the name. The list shows the initial tip. Opening a branch goes to the current tip commit. For a commit attachment, the full SHA must match.
 - On open, the server checks the current connection against the saved repository and account IDs. It repeats the authorized read after verification. A removed attachment or changed connection prevents the redirect. The server builds the destination from the current verified repository name. Project archive permits verified opens.
-- Provider errors leave the binding intact. The server does not retry automatically. Each process observes GitHub backoff for its configured binding. A repository transfer requires approved rebinding and reconnection. Remove the old attachment and create a new one to use the new owner.
+- The pilot keeps its binding after provider errors. It does not retry automatically. Each process observes GitHub backoff for its configured binding. For the shared pause and retry rules, see [saved Personal App connections](#saved-personal-app-connections-implemented-g3-part-2). A repository transfer requires approved rebinding and reconnection. Remove the old attachment and create a new one to use the new owner.
 
 ## Slice 3 — Web controls (Planned)
 
@@ -51,7 +51,7 @@ Keep file, line and comment links, automatic linking, synchronization and reposi
 
 ## Permissions and approval (Planned for hosted use)
 
-Use the [GitHub App](github-repository-pilot.md) with one selected repository. The current grant order is Metadata, Pull requests, Contents and Issues, all read-only. Branches and commits require the first three grants. Issues require all four under the current installation check. Contents access can expose source code. Issues access can expose private discussions.
+For the pilot, use the [GitHub App](github-repository-pilot.md) with one selected repository. The current grant order is Metadata, Pull requests, Contents and Issues, all read-only. Branches and commits require the first three grants. Issues require all four under the current installation check. Contents access can expose source code. Issues access can expose private discussions.
 
 - Development App `6077506` has the four documented grants on `AtanasRaev/developer-workspace` only. Confirm the repository and binding before a live test.
 - The production release record does not confirm an installation or binding. Keep production verification disabled until the owner approves an App installation and the production binding. Never copy development credentials.
@@ -61,6 +61,6 @@ Get separate owner approval for each hosted action in each environment. This inc
 
 ## Saved Personal App connections (Implemented, G3 part 2)
 
-Use the [same attachment requests](api.md#saved-links-and-attachments-implemented-g3-part-2) on tasks and completed sessions. The server checks the receipt, active target and capacity before it charges the user. It checks them again under the project lock. The installation pause applies across servers. If access expires during verification or the save, the server can check and repeat the lookup once. A second expiry gives 503.
+Use the [same attachment requests](api.md#saved-links-and-attachments-implemented-g3-part-2) on tasks and completed sessions. The server checks the receipt, active target and capacity before it charges the user. It repeats these checks under the project lock before insertion. After a failed lookup, it checks only the authorized parent and the receipt. The installation pause applies across servers. If access expires during verification or the save, the server can check and repeat the lookup once. A second expiry gives 503.
 
-The list uses only local records. The server compares the repository and owner account IDs on open. A different connection to the same repository and account can open an old attachment. A change of connection during an open prevents the redirect. Loss and disconnect preserve the records. The owner name restriction and attachment constraints stay in effect.
+The list uses only local records. A missing permission in the snapshot sets `canOpen` to false. A create or open checks the grant again, including an open on an archived project. The server compares the repository and owner account IDs on open. A different connection to the same repository and account can open an old attachment. A change of connection during an open prevents the redirect. Loss and disconnect preserve the records. The owner name restriction and attachment constraints stay in effect.

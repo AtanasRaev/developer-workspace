@@ -45,7 +45,16 @@ function slotKey(scope: Scope) {
 
 type SessionLink = { repositoryId: string; accountId: string | null; connectionId: string | null };
 
-function canOpenLink(principal: Principal, slot: Saved, link: SessionLink) {
+function matchesPilot(link: SessionLink, accountId: number) {
+  return link.connectionId === null || link.accountId === String(accountId);
+}
+
+function canOpenLink(
+  principal: Principal,
+  slot: Saved,
+  link: SessionLink,
+  purpose: "list" | "open",
+) {
   // A legacy pilot receipt predates the account column.
   const pilot =
     link.accountId === null && link.connectionId === null ? getGitHubPilot(slot.workspaceId) : null;
@@ -54,7 +63,13 @@ function canOpenLink(principal: Principal, slot: Saved, link: SessionLink) {
     (pilot && String(pilot.binding.repositoryId) === link.repositoryId
       ? String(pilot.binding.accountId)
       : null);
-  return canOpenSaved(slot, principal, "PR", { repositoryId: link.repositoryId, accountId });
+  return canOpenSaved(
+    slot,
+    principal,
+    "PR",
+    { repositoryId: link.repositoryId, accountId },
+    purpose,
+  );
 }
 
 export function listCompletedTimerSessions(
@@ -96,10 +111,8 @@ export function listCompletedTimerSessions(
       }
 
       const slot = owner.type === "PERSONAL" ? project.githubRepository : null;
-      const available =
-        !!slot &&
-        !!resolveGitHubConnection(scope.workspaceId, slot).connection &&
-        githubRepositoryUrl(slot.name, slot.url) !== null;
+      const pilot = slot && resolveGitHubConnection(scope.workspaceId, slot).connection;
+      const available = !!pilot && githubRepositoryUrl(slot.name, slot.url) !== null;
       const rows = await db.completedTimerSession.findMany({
         where: { ...scope, ...boundary },
         orderBy: [{ stoppedAt: "desc" }, { id: "desc" }],
@@ -179,8 +192,10 @@ export function listCompletedTimerSessions(
                 number: Number(link.number),
                 canOpen:
                   slot?.binding === "app"
-                    ? canOpenLink(principal, slot, link)
-                    : available && link.repositoryId === slot?.repositoryId,
+                    ? canOpenLink(principal, slot, link, "list")
+                    : available &&
+                      link.repositoryId === slot.repositoryId &&
+                      matchesPilot(link, pilot.binding.accountId),
                 mergedAt: merge?.readyAt ? merge.mergedAt.toISOString() : null,
                 mergeStatus,
               }
@@ -320,7 +335,7 @@ export async function createCompletedSessionAssociation(
       principal,
       original.saved,
       { kind: "PR", number },
-      async (db, scope) => {
+      async (db, scope, verified) => {
         const session = await db.completedTimerSession.findUnique({
           where: { ...scope, id: sessionId },
           select: { id: true },
@@ -329,7 +344,7 @@ export async function createCompletedSessionAssociation(
         const parent = { ...scope, sessionId };
         const previous = await replay(db, parent);
         if (previous) return previous.replay;
-        await capacity(db, parent);
+        if (verified) await capacity(db, parent);
       },
       (db, scope, verified) =>
         save(
@@ -419,7 +434,8 @@ export async function resolveCompletedSessionPullRequest(
           select: savedSelect,
         });
         if (slot?.binding === "app") {
-          if (!canOpenLink(principal, slot, link)) throw conflict("github_connection_changed");
+          if (!canOpenLink(principal, slot, link, "open"))
+            throw conflict("github_connection_changed");
           return { link, saved: slot };
         }
         const pilot = resolveGitHubConnection(scope.workspaceId, slot).connection;
@@ -427,7 +443,8 @@ export async function resolveCompletedSessionPullRequest(
           !slot ||
           !pilot ||
           !githubRepositoryUrl(slot.name, slot.url) ||
-          link.repositoryId !== slot.repositoryId
+          link.repositoryId !== slot.repositoryId ||
+          !matchesPilot(link, pilot.binding.accountId)
         ) {
           throw conflict("github_connection_changed");
         }
@@ -439,15 +456,17 @@ export async function resolveCompletedSessionPullRequest(
   const previous = await readContext();
   if (previous.saved) {
     const number = Number(previous.link.number);
-    const result = await openSavedItem(
+    return openSavedItem(
       principal,
       previous.saved,
       { link: true, sessionId, id: associationId },
       { kind: "PR", number },
+      (result) => {
+        const url = githubPullRequestUrl(result.repositoryName, number);
+        if (!url) throw new ApiError("SERVICE_UNAVAILABLE");
+        return url;
+      },
     );
-    const url = githubPullRequestUrl(result.repositoryName, number);
-    if (!url) throw new ApiError("SERVICE_UNAVAILABLE");
-    return url;
   }
   // Resolve only when the owner opens the link. Verify the repository, including for closed PRs.
   const current = await verifyGitHubRepository(previous.pilot);

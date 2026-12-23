@@ -1391,3 +1391,20 @@ it("restricts pause values and removes at most 100 old keys per limit", async ()
   expect(await pauses.count()).toBe(2);
   expect((await pauses.findUniqueOrThrow({ where: { key: row.key } })).count).toBe(1);
 });
+
+it("keeps all four lists independent of missing snapshot permissions", async () => {
+  await age(1);
+  await slots.updateMany({ data: { listPermissions: 0 } });
+  const before = await slot();
+  const events = savedEvents();
+  for (const list of lists) {
+    expect(await data(await api(a, list))).toMatchObject(list.expected);
+    server.handlers[base + list.path] = () => new Response(null, { status: 500 });
+    expect((await api(a, list)).status).toBe(503);
+  }
+  expect(paths()).not.toContain(lookup[3]);
+  expect(await slot()).toEqual(before);
+  expect(events).toMatchObject(
+    lists.map(() => ({ stage: "list", outcome: "unexpected_http_status", httpStatus: 500 })),
+  );
+});

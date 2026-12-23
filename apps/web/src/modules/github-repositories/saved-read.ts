@@ -25,7 +25,7 @@ export async function readSaved<
   permission: Permission,
   read: (source: VerifiedRepository) => Promise<T>,
   finish: (value: T | { status: "permission_missing" }) => U | Promise<U>,
-  item?: { unavailable: string; permissionMissing: string; replay?: () => Promise<U | undefined> },
+  item?: { unavailable: string; permissionMissing: string; create?: boolean },
 ): Promise<U> {
   function requireFresh(value: typeof access.first) {
     if (!fresh(value)) throw new Expired();
@@ -42,10 +42,11 @@ export async function readSaved<
   }
 
   let before = access.first;
-  if (!fresh(before)) before = await refresh(before);
+  if (!fresh(before) || (item && !hasPermission(before.slot.listPermissions!, permission)))
+    before = await refresh(before);
   for (let attempt = 0; ; attempt++) {
     try {
-      if (!fresh(before)) throw new Expired();
+      requireFresh(before);
       const result = await readWithApp(
         before.app,
         access.target,
@@ -58,13 +59,9 @@ export async function readSaved<
         },
         read,
       );
-      if (item?.replay) {
-        if (result.status === "selected" || result.status === "verified")
-          return await finish(result);
-        // The other request can have saved this receipt while this lookup failed.
-        const receipt = await item.replay();
-        if (receipt) return receipt;
-      }
+      // A verified create makes its final decision under the save lock.
+      if (item?.create && (result.status === "selected" || result.status === "verified"))
+        return await finish(result);
       const after = await access.current();
       if (result.status === "temporary_failure") {
         access.operation.report(

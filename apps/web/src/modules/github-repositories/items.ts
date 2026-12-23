@@ -6,7 +6,8 @@ import { limitRequestsPerMinute } from "@/lib/api/rate-limit";
 import { getDb } from "@/lib/db";
 import type { Principal } from "@/modules/workspaces/authorization";
 import { configuredApp } from "./app";
-import { Expired, hasPermission, type Permission } from "./app-provider";
+import { Expired, hasPermission, SavedOperation, type Permission } from "./app-provider";
+import { requireWritableRepositoryOwner } from "./connection";
 import { fresh, hasSnapshot, lockConnectionProject, savedAccess } from "./flow";
 import {
   verifyGitHubAttachment,
@@ -48,6 +49,7 @@ export function canOpenSaved(
   principal: Principal,
   kind: Kind,
   row: { repositoryId: string | null; accountId: string | null },
+  purpose: "list" | "open",
 ) {
   return (
     slot.connectedBy === principal.userId &&
@@ -57,7 +59,9 @@ export function canOpenSaved(
     !!githubRepositoryUrl(slot.name, slot.url) &&
     row.repositoryId === slot.repositoryId &&
     row.accountId === slot.accountId &&
-    (!hasSnapshot(slot) || hasPermission(slot.listPermissions, permissions[kind]))
+    (purpose === "open" ||
+      !hasSnapshot(slot) ||
+      hasPermission(slot.listPermissions, permissions[kind]))
   );
 }
 
@@ -68,11 +72,16 @@ async function lookup(source: VerifiedRepository, item: Item, open: boolean) {
 }
 type Verified = Extract<Awaited<ReturnType<typeof lookup>>, { status: "selected" | "verified" }>;
 
-async function accessFor(principal: Principal, original: Saved, kind: Kind, open?: OpenItem) {
+async function accessFor(
+  principal: Principal,
+  original: Saved,
+  kind: Kind,
+  { open, report }: { open?: OpenItem; report?: SavedOperation["report"] },
+) {
   const { workspaceId, projectId } = original;
   if (kind === "PR" && !open) await limitRequestsPerMinute("github|link|" + principal.userId, 20);
   const context = await readContext(principal, workspaceId, projectId, false, open);
-  return savedAccess(context, accessLost(kind), { original, open });
+  return savedAccess(context, accessLost(kind), { original, open, report });
 }
 
 function confirmed(result: Awaited<ReturnType<typeof lookup>>, kind: Kind): Verified {
@@ -81,19 +90,20 @@ function confirmed(result: Awaited<ReturnType<typeof lookup>>, kind: Kind): Veri
   throw conflict(unavailable(kind));
 }
 
-export async function openSavedItem(
+export async function openSavedItem<T>(
   principal: Principal,
   original: Saved,
   open: OpenItem,
   item: Item,
+  finish: (verified: Verified, operation: SavedOperation) => T,
 ) {
-  const access = await accessFor(principal, original, item.kind, open);
+  const access = await accessFor(principal, original, item.kind, { open });
   return readSaved(
     access,
     accessLost(item.kind),
     permissions[item.kind],
     (source) => lookup(source, item, true),
-    (result) => confirmed(result, item.kind),
+    (result) => finish(confirmed(result, item.kind), access.operation),
     { unavailable: unavailable(item.kind), permissionMissing: permissionMissing(item.kind) },
   );
 }
@@ -105,51 +115,67 @@ export async function createSavedItem<T>(
   local: (db: Db, scope: Scope, verified?: Verified) => Promise<T | undefined>,
   insert: (db: Db, scope: Scope, verified: Verified) => Promise<T>,
 ) {
-  const access = await accessFor(principal, original, item.kind);
+  let diagnostic: ReturnType<SavedOperation["diagnostic"]> | undefined;
   const lock = (db: Db) =>
     lockConnectionProject(db, principal, original.workspaceId, original.projectId);
-  const replay = () =>
-    getDb().$transaction(async (db) => {
+  try {
+    const access = await accessFor(principal, original, item.kind, {
+      report: (failure) => {
+        diagnostic = failure;
+      },
+    });
+    return await readSaved(
+      access,
+      accessLost(item.kind),
+      permissions[item.kind],
+      (source) => {
+        requireWritableRepositoryOwner(source.name);
+        return lookup(source, item, false);
+      },
+      async (result) => {
+        const verified = confirmed(result, item.kind);
+        return getDb().$transaction(async (db) => {
+          const { scope, project, checkExpiry } = await lock(db);
+          const previous = await local(db, scope, verified);
+          if (previous) return previous;
+          const row = await db.projectGitHubRepository.findUnique({
+            where: { workspaceId_projectId: scope },
+            select: savedSelect,
+          });
+          const { slot } = access.validate(row, project, access.first.slot);
+          async function checkAge() {
+            const sent = performance.now();
+            const started = await checkExpiry();
+            if (!fresh({ slot, started, sent })) throw new Expired();
+            if (!hasPermission(slot.listPermissions!, permissions[item.kind])) {
+              access.operation.failure("permission_missing");
+              throw conflict(permissionMissing(item.kind));
+            }
+          }
+          await checkAge();
+          const receipt = await insert(db, scope, verified);
+          // The INSERT itself can wait for a foreign key or a table lock.
+          // On expiry roll it back before the bounded repeat outside this transaction.
+          await checkAge();
+          return receipt;
+        });
+      },
+      {
+        unavailable: unavailable(item.kind),
+        permissionMissing: permissionMissing(item.kind),
+        create: true,
+      },
+    );
+  } catch (error) {
+    // Another request can commit the receipt during any check or lookup.
+    const receipt = await getDb().$transaction(async (db) => {
       const { scope } = await lock(db);
       return local(db, scope);
     });
-  return readSaved(
-    access,
-    accessLost(item.kind),
-    permissions[item.kind],
-    (source) => lookup(source, item, false),
-    async (result) => {
-      const verified = confirmed(result, item.kind);
-      return getDb().$transaction(async (db) => {
-        const { scope, project, checkExpiry } = await lock(db);
-        const previous = await local(db, scope, verified);
-        if (previous) return previous;
-        const row = await db.projectGitHubRepository.findUnique({
-          where: { workspaceId_projectId: scope },
-          select: savedSelect,
-        });
-        const { slot } = access.validate(row, project, access.first.slot);
-        async function checkAge() {
-          const sent = performance.now();
-          const started = await checkExpiry();
-          if (!fresh({ slot, started, sent })) throw new Expired();
-          if (!hasPermission(slot.listPermissions!, permissions[item.kind])) {
-            access.operation.failure("permission_missing");
-            throw conflict(permissionMissing(item.kind));
-          }
-        }
-        await checkAge();
-        const receipt = await insert(db, scope, verified);
-        // The INSERT itself can wait for a foreign key or a table lock.
-        // On expiry roll it back before the bounded repeat outside this transaction.
-        await checkAge();
-        return receipt;
-      });
-    },
-    {
-      unavailable: unavailable(item.kind),
-      permissionMissing: permissionMissing(item.kind),
-      replay,
-    },
-  );
+    if (!receipt) throw error;
+    diagnostic = undefined;
+    return receipt;
+  } finally {
+    if (diagnostic) SavedOperation.report(diagnostic);
+  }
 }

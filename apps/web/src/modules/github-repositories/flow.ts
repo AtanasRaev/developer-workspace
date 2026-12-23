@@ -479,10 +479,10 @@ export function fresh({ slot, started, sent }: { slot: Slot; started: Date; sent
 export function savedAccess(
   initial: Context,
   accessLost?: string,
-  item?: { original: Saved; open?: OpenItem },
+  item?: { original: Saved; open?: OpenItem; report?: SavedOperation["report"] },
 ) {
   const { principal, workspaceId } = initial;
-  const operation = new SavedOperation(item ? "item" : "list");
+  const operation = new SavedOperation(item ? "item" : "list", item?.report);
   const automatic = accessLost !== undefined;
 
   function binding(slot: Saved | null, app: App) {

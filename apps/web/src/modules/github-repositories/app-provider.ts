@@ -319,7 +319,10 @@ class Recheck extends Error {}
 
 type Stage = Exclude<Endpoint, "discovery"> | "signing" | "item";
 export class SavedOperation {
-  constructor(readonly dataStage: "list" | "item" = "list") {}
+  constructor(
+    readonly dataStage: "list" | "item" = "list",
+    readonly report = SavedOperation.report,
+  ) {}
   confirmationUsed = false;
   private stage: Stage = "signing";
   private status?: number;
@@ -349,7 +352,7 @@ export class SavedOperation {
     this.report(this.diagnostic(error));
   }
 
-  report(diagnostic: ReturnType<SavedOperation["diagnostic"]>) {
+  static report(diagnostic: ReturnType<SavedOperation["diagnostic"]>) {
     try {
       getLogger({ bindRequest: false }).warn(
         {

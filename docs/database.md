@@ -572,6 +572,20 @@ Migration `20261223130000_github_session_link_origin` adds two nullable columns 
 
 The runtime table grants cover both columns. The webhook installer grants the function owner read access to `connectionId` only in addition to its existing grants. The receiver and worker get no new grants. The exports omit both fields. They identify internal access and merge checks. The workspace export keeps the repository, PR number and original revision.
 
-Apply the migration before the new server. For an existing receiver, stop delivery before the upgrade. Install the updated [ingest function and column grant](github-merge-webhook.md#database-roles-implemented-locally) before the first saved App link. The migration alone does not replace the operator-owned function. Keep the migration, grant and updated function on application rollback.
+Apply the migration before the new server. If the database has an installed receiver, use this order.
+
+1. Disable webhook delivery.
+2. Stop the receiver.
+3. Disable receiver execution of the ingest function.
+4. Apply the migration.
+5. Install the updated [ingest function and column grant](github-merge-webhook.md#operator-procedure-implemented-v03).
+6. Verify the function, grants and disabled receiver execution.
+7. Start the new server only after these checks pass.
+8. Enable receiver execution when approved.
+9. Verify the enabled state.
+10. Start the receiver.
+11. Resume delivery.
+
+The migration alone does not replace the function. If the pilot returns, the old function can accept a merge for a saved App link. The new function does not undo a merge that the old function accepted. Keep the migration, grant and updated function on application rollback.
 
 The G2 and G3 part 1 readers ignore both columns. With a saved App connection, they show the session link as text. With a matching pilot connection, they can open it as a pilot link. Both builds can show a pilot merge status and time for a saved App link with the same project, repository and PR number. This display does not change the merge record.

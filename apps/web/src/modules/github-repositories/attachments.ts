@@ -20,6 +20,7 @@ import { requireGitHubListingConnection } from ".";
 import { isAttachmentBranchName } from "./attachment-branch";
 import { requireWritableRepositoryOwner, resolveGitHubConnection } from "./connection";
 import { savedSelect } from "./read-context";
+import type { SavedOperation } from "./app-provider";
 import { canOpenSaved, createSavedItem, openSavedItem, savedCandidate } from "./items";
 import { verifyGitHubAttachment } from "./provider";
 
@@ -301,11 +302,11 @@ export async function verifyAndCreateGitHubAttachment(
       principal,
       before.saved,
       target,
-      async (db, scope) => {
+      async (db, scope, verified) => {
         const current = await requireParent(db, scope.workspaceId, parent);
         const local = await localCreation(db, current, request);
         if (local.replay) return local.replay;
-        await capacity(db, current, repositoryId!, local.kind, local.value);
+        if (verified) await capacity(db, current, repositoryId!, local.kind, local.value);
       },
       (db, scope, verified) => {
         if (verified.status !== "verified") throw new ApiError("INTERNAL_ERROR");
@@ -354,8 +355,9 @@ function canOpen(
     accountId: string | null;
     kind: GitHubAttachmentTarget["kind"];
   },
+  purpose: "list" | "open",
 ) {
-  if (current?.saved) return canOpenSaved(current.saved, principal, row.kind, row);
+  if (current?.saved) return canOpenSaved(current.saved, principal, row.kind, row, purpose);
   return (
     !!current &&
     row.repositoryId === String(current.pilot.binding.repositoryId) &&
@@ -405,7 +407,7 @@ export function listGitHubAttachments(principal: Principal, parent: Parent) {
           id: row.id,
           repositoryName: row.repositoryName!,
           createdAt: row.createdAt.toISOString(),
-          canOpen: canOpen(principal, current, row),
+          canOpen: canOpen(principal, current, row, "list"),
           ...(target.kind === "BRANCH" ? { ...target, initialTipSha: row.initialTipSha! } : target),
         };
       });
@@ -432,7 +434,7 @@ export async function openGitHubAttachment(principal: Principal, parent: Parent,
       });
       if (!row) throw new ApiError("NOT_FOUND");
       const current = await connection(db, scope);
-      if (!current || !canOpen(principal, current, row))
+      if (!current || !canOpen(principal, current, row, "open"))
         throw conflict("github_connection_changed");
       return { ...current, target: savedTarget(row), nodeId: row.issueNodeId };
     });
@@ -440,9 +442,16 @@ export async function openGitHubAttachment(principal: Principal, parent: Parent,
   const before = await read();
   await charge(principal);
   if (before.saved) {
-    const verified = await openSavedItem(principal, before.saved, { ...parent, id }, before.target);
-    if (verified.status !== "verified") throw new ApiError("INTERNAL_ERROR");
-    return destination(verified, before.nodeId);
+    return openSavedItem(
+      principal,
+      before.saved,
+      { ...parent, id },
+      before.target,
+      (verified, operation) => {
+        if (verified.status !== "verified") throw new ApiError("INTERNAL_ERROR");
+        return destination(verified, before.nodeId, operation);
+      },
+    );
   }
   const result = await verifyGitHubAttachment(before.pilot, before.target);
   const after = await read();
@@ -454,9 +463,12 @@ export async function openGitHubAttachment(principal: Principal, parent: Parent,
 function destination(
   { target, repositoryName }: ReturnType<typeof confirmed>,
   nodeId: string | null,
+  operation?: SavedOperation,
 ) {
-  if (target.kind === "ISSUE" && target.nodeId !== nodeId)
+  if (target.kind === "ISSUE" && target.nodeId !== nodeId) {
+    operation?.failure("unavailable");
     throw conflict("github_attachment_unavailable");
+  }
   const url =
     target.kind === "ISSUE"
       ? githubIssueUrl(repositoryName, target.number)
