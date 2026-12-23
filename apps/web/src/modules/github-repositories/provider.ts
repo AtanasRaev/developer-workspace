@@ -641,9 +641,9 @@ async function withVerifiedRepository(
       hasIssuesRead || pullRequestsAndContentsRead.safeParse(installation.permissions).success;
     const hasPullRequestsRead =
       hasContentsRead || pullRequestsRead.safeParse(installation.permissions).success;
+    if (installation.id !== binding.installationId || installation.app_id !== binding.appId)
+      throw new Error("Unexpected installation identity");
     if (
-      installation.id !== binding.installationId ||
-      installation.app_id !== binding.appId ||
       installation.account.id !== binding.accountId ||
       installation.account.type !== binding.accountType ||
       installation.suspended_at !== null ||

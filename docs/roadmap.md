@@ -57,7 +57,9 @@ The [API](api.md#personal-github-app-connections-implemented-g2) supports author
 
 ### Next phases (Planned)
 
-G3 uses saved connections for lists, links and attachments. G4 adds webhook handling for multiple repositories. G5 adds Team authorization and confirmation. G6 expands repository details and CI status. The pilot remains until the owner moves the existing project.
+G3 uses saved connections for lists, links and attachments. Wait until this G2 build is the oldest rollback target before changing the attachment database constraint. Then enable writes for owner names with underscores in attachments, manual repository links and task and completed session pull request links. Test the G2 readers on the new rows before deployment.
+
+G4 adds webhook handling for multiple repositories. G5 adds Team authorization and confirmation. G6 expands repository details and CI status. The pilot remains until the owner moves the existing project.
 
 ## v0.3 — GitHub integration (Implemented and owner-accepted)
 

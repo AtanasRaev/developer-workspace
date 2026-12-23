@@ -273,3 +273,19 @@ it.each(["session check", "batch claim"])(
     expect(stderr).toHaveBeenCalledExactlyOnceWith(commandFailed);
   },
 );
+
+it("reports the batch even if the cleanup function check fails", async () => {
+  const client = makeClient();
+  client.query
+    .mockReset()
+    .mockResolvedValueOnce({ rows: [{ name: "devws_dev", role: "devws_outbox_worker" }] })
+    .mockResolvedValueOnce({ rows: [{ unhealthy: false }] })
+    .mockResolvedValueOnce({ rows: [] })
+    .mockResolvedValueOnce({ rows: [{ unhealthy: false }] })
+    .mockRejectedValueOnce(new Error(workerUrl));
+  const { exitCode, stdout, stderr } = await run(client);
+  expect(exitCode).toBe(1);
+  expect(stdout).toHaveBeenCalledExactlyOnceWith("Selected 0 events. Delivered 0 events.\n");
+  expect(stderr).toHaveBeenCalledExactlyOnceWith("GitHub flow cleanup failed.\n");
+  expect(stdout).toHaveBeenCalledBefore(stderr);
+});

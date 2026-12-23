@@ -18,7 +18,7 @@ import { getDb } from "@/lib/db";
 import { requirePersonalWorkspaceOwner, type Principal } from "@/modules/workspaces/authorization";
 import { requireGitHubListingConnection } from ".";
 import { isAttachmentBranchName } from "./attachment-branch";
-import { resolveGitHubConnection, slotSelect } from "./connection";
+import { requireWritableRepositoryOwner, resolveGitHubConnection, slotSelect } from "./connection";
 import { verifyGitHubAttachment } from "./provider";
 
 const accessLost = {
@@ -191,6 +191,7 @@ function saveAttachment(
       repositoryId !== pilot.binding.repositoryId
     )
       throw conflict("github_binding_unavailable");
+    requireWritableRepositoryOwner(repositoryName);
     const fields =
       target.kind === "ISSUE"
         ? { issueNumber: BigInt(target.number), issueNodeId: target.nodeId }

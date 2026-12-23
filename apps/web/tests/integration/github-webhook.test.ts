@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { Client, Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
@@ -876,6 +877,39 @@ it("reclaims expired leases and counts the final expired attempt as terminal", a
     await connection.end();
   }
 });
+
+it.each([false, true])(
+  "reports delivery before cleanup fails and avoids a second delivery (late: %s)",
+  async (late) => {
+    const { workspaceId } = await connectedProject();
+    await bindWorkspace(workspaceId);
+    expect(await ingest(delivery())).toBe("accepted");
+    if (late) await db.outboxEvent.updateMany({ data: { createdAt: new Date(0) } });
+    const run = () =>
+      spawnSync(process.execPath, ["scripts/merge-outbox.ts"], {
+        encoding: "utf8",
+        env: { NODE_ENV: "test", TEST_DATABASE_URL: process.env.TEST_DATABASE_URL },
+      });
+    await db.$transaction(async (tx) => {
+      await tx.$executeRaw`LOCK TABLE "GitHubConnectionFlow" IN SHARE MODE`;
+      const first = run();
+      expect(first.stdout).toBe("Selected 1 events. Delivered 1 events.\n");
+      expect(first.stderr).toBe(
+        (late ? "Terminal or delayed merge events require attention.\n" : "") +
+          "GitHub flow cleanup failed.\n",
+      );
+      expect(first.status).toBe(1);
+    });
+    const next = run();
+    expect(next.stdout).toBe("Selected 0 events. Delivered 0 events.\n");
+    expect(next.stderr).toBe("");
+    expect(next.status).toBe(0);
+    expect(await db.outboxEvent.findMany()).toMatchObject([
+      { attempts: 1, deliveredAt: expect.any(Date) },
+    ]);
+  },
+  15000,
+);
 
 it("retries failed processing eight times, then replays the same terminal event with an audit record", async () => {
   const { workspaceId } = await connectedProject();

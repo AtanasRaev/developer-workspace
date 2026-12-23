@@ -140,25 +140,33 @@ async function choices(
   );
   if (page.total_count < page.installations.length) throw new Error("Invalid installation count");
   const candidates: GitHubCandidate[] = [];
-  let incomplete = page.total_count > page.installations.length;
+  let limited = page.total_count > page.installations.length;
   let omittedBelowWrite = false;
   let failed = false;
+  let suspended = false;
+  let permissions = false;
   let remaining = 8;
   for (const item of page.installations) {
     const install = installationSchema.safeParse(item).data;
-    if (
-      !install ||
-      install.app_id !== Number(app.appId) ||
-      install.suspended_at !== null ||
-      !permitted(install.permissions)
-    ) {
-      incomplete = true;
-      if (!install) failed = true;
+    if (!install || install.app_id !== Number(app.appId)) {
+      failed = true;
+      continue;
+    }
+    if (install.suspended_at !== null) {
+      suspended = true;
+      continue;
+    }
+    if (!permitted(install.permissions)) {
+      permissions = true;
       continue;
     }
     for (let n = 1; ; n++) {
-      if (remaining-- <= 0 || candidates.length >= 300 || signal.aborted) {
-        incomplete = true;
+      if (signal.aborted) {
+        failed = true;
+        break;
+      }
+      if (remaining-- <= 0 || candidates.length >= 300) {
+        limited = true;
         break;
       }
       const path = `/user/installations/${install.id}/repositories?per_page=100&page=${n}`;
@@ -168,7 +176,7 @@ async function choices(
         if ((n - 1) * 100 + result.repositories.length > result.total_count)
           throw new Error("Invalid repository count");
       } catch {
-        failed = incomplete = true;
+        failed = true;
         break;
       }
       for (const [index, item] of result.repositories.entries()) {
@@ -178,7 +186,7 @@ async function choices(
           repo.owner.id !== install.account.id ||
           repo.owner.type !== install.account.type
         ) {
-          failed = incomplete = true;
+          failed = true;
           continue;
         }
         const p = repo.permissions;
@@ -196,27 +204,35 @@ async function choices(
           accountType: repo.owner.type,
         });
         if (candidates.length === 300) {
-          if (index < result.repositories.length - 1) incomplete = true;
+          if (index < result.repositories.length - 1) limited = true;
           break;
         }
       }
       if ((n - 1) * 100 + result.repositories.length >= result.total_count) break;
       if (result.repositories.length < 100) {
-        failed = incomplete = true;
+        failed = true;
         break;
       }
     }
   }
+  const incomplete = failed || limited || permissions || suspended;
+  const reason = failed
+    ? "provider"
+    : limited
+      ? "limit"
+      : permissions
+        ? "permissions"
+        : suspended
+          ? "suspended"
+          : omittedBelowWrite
+            ? "below_write"
+            : undefined;
   if (!candidates.length) {
-    if (failed || omittedBelowWrite || incomplete)
-      return {
-        status: "failed",
-        reason: failed ? "provider" : "permissions",
-        ...(omittedBelowWrite && { omittedBelowWrite }),
-      };
+    if (reason) return { status: "failed", reason, incomplete, omittedBelowWrite };
     return { status: "install_required", incomplete: false };
   }
   return {
+    reason,
     status: "choose",
     githubUserId: user.id,
     githubLogin: user.login,
@@ -257,7 +273,7 @@ export async function discover(app: App, state: string, code: string): Promise<D
     const user = identity.parse(await json(await request("/user", token, signal)));
     return await choices(app, user, token, signal);
   } catch {
-    return { status: "failed", reason: "provider" };
+    return { status: "failed", reason: "provider", incomplete: true };
   } finally {
     if (token) await revoke(token, app);
   }
@@ -292,12 +308,9 @@ export async function verifyAccess(app: App, target: Target) {
     const install = installationSchema.parse(
       await json(await request(path, jwt, signal), "installation"),
     );
-    if (
-      install.id !== target.installationId ||
-      install.app_id !== Number(app.appId) ||
-      !permitted(install.permissions)
-    )
-      throw new Denied("access_denied");
+    if (install.id !== target.installationId || install.app_id !== Number(app.appId))
+      throw new Error("Unexpected installation identity");
+    if (!permitted(install.permissions)) throw new Denied("access_denied");
     if (install.suspended_at !== null) throw new Denied("installation_suspended");
     if (install.account.id !== target.accountId || install.account.type !== target.accountType)
       throw new Denied("owner_changed");
@@ -329,7 +342,7 @@ export async function verifyAccess(app: App, target: Target) {
     const user = identity.parse(
       await json(await request(`/user/${target.githubUserId}`, token, signal), "user"),
     );
-    if (user.id !== target.githubUserId) throw new Denied("role_lost");
+    if (user.id !== target.githubUserId) throw new Error("Unexpected user identity");
     const rolePath = `/repos/${repo.full_name}/collaborators/${user.login}/permission`;
     const role = collaborator.parse(
       await json(await request(rolePath, token, signal), "collaborator"),

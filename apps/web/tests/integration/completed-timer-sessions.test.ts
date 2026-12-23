@@ -710,3 +710,12 @@ it.each(["disconnect", "archive", "competing selection", "exact retry"] as const
     expect(await db.completedTimerSessionPullRequest.count()).toBe(winner ? 1 : 0);
   },
 );
+
+it("refuses a managed owner before saving a session pull request", async () => {
+  const target = await owner();
+  const session = await complete(target);
+  await configureConnection(target);
+  provider({ name: "owner_org/Renamed" });
+  await failure(await select(target, session.id), 409, "github_owner_unsupported");
+  expect((await listed(target))[0]?.pullRequest).toBeNull();
+});

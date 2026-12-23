@@ -82,6 +82,18 @@ export function mockGitHub(
       throw new Error("Unexpected GitHub destination");
     }
     const target = new URL(url);
+    const path = target.pathname;
+    const method =
+      path === "/app/installations/22/access_tokens"
+        ? "POST"
+        : path === "/installation/token"
+          ? "DELETE"
+          : "GET";
+    const auth = new Headers(init.headers).get("authorization");
+    const authorized = path.startsWith("/app/installations/")
+      ? /^Bearer [\w-]+\.[\w-]+\.[\w-]+$/.test(auth ?? "")
+      : auth === "Bearer " + token;
+    if (init.method !== method || !authorized) throw new Error("Unexpected GitHub request");
     if (overrides.attachment && target.pathname.startsWith("/repos/"))
       return overrides.attachment(target);
     if (overrides.branches && target.pathname.endsWith("/branches")) {

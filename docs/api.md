@@ -248,6 +248,10 @@ Access requires the actual Personal workspace owner with `OWNER` membership. Arc
 - A duplicate canonical URL, the 20-link limit, a stale revision, or a write to an archived project returns `409 CONFLICT`. A missing or removed link returns `404 NOT_FOUND`. Read the list after an unknown result.
 - Refer to the [approved slice](manual-links-slice.md) for the address format and normalization rules. All three write methods use same-origin JSON with the standard body limit.
 
+### GitHub owner names (Implemented, G2)
+
+Readers accept an underscore in a GitHub owner name. A connection can save this name. To keep lists readable after rollback, the server refuses to save this owner in a manual repository link, a task or completed session pull request link, or an attachment. This applies to new links, edits and names from GitHub after a rename. The API returns `409 CONFLICT` with detail `github_owner_unsupported`. An underscore in the repository part is valid. Opening an attachment verifies the current name and leaves the saved name unchanged.
+
 ## GitHub attachments (Implemented in the repository)
 
 Use a Personal Owner session. Start with `/api/v1/workspaces/{id}/projects/{projectId}`. Append `/tasks/{taskId}/github-attachments` or `/completed-timer-sessions/{sessionId}/github-attachments`. Mutations require the exact application Origin. All responses use `Cache-Control: no-store`.
@@ -692,13 +696,13 @@ Use the Personal workspace Owner's browser session. Send the exact Origin and a 
 
 1. Send `POST .../github-repository/flow` with `{"action":"start"}` for an active project with a free slot. Open `data.authorizeUrl` in the same browser. A new start replaces your previous flow for the project.
 2. GitHub returns to `GET /api/v1/github/callback` with `state` and either `code` or `error`. The server consumes the state once. The browser receives a 303 redirect. A valid state, user and session can return to the saved project if the Owner still has access. The only query field is `github`. Its value is `choose`, `install_required` or `failed`. An archived project or an occupied slot gives `failed`.
-3. Read `GET .../github-repository/flow` in the original session. This read takes no row locks and deletes no records. A flow expires ten minutes after start.
+3. Read `GET .../github-repository/flow` in the original session. This read takes no row locks and deletes no records. A flow expires ten minutes after start. The server uses the database clock. It checks both the flow and the session after it locks the flow and before it completes a write.
 
 | `data.status`      | Meaning                                                                                                                                                          |
 | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `pending`          | Authorization or lookup has no result. Start again if the callback was interrupted.                                                                              |
 | `expired`          | This session has no current flow. Start again.                                                                                                                   |
-| `failed`           | `reason` is `denied`, `authorization`, `provider` or `permissions`. Start again after correction.                                                                |
+| `failed`           | Authorization failed (`denied` or `authorization`), or discovery found no choices. See the discovery reasons below.                                              |
 | `install_required` | Open `installUrl`. After installation, `GET /api/v1/github/setup` ignores all parameters and redirects to `/app`. Start again.                                   |
 | `choose`           | Check `githubUserId` and `githubLogin`. Keep `flowId`. Each candidate has a repository ID, name, visibility, role, installation ID, account ID and account type. |
 
@@ -711,13 +715,21 @@ Both browser routes return 303 with `Referrer-Policy: no-referrer` and `Cache-Co
 
 The server reads up to 10 installations and 8 repository pages of 100. It keeps up to 300 candidates with write, maintain or admin access. It excludes lower roles before storage and counting. If `omittedBelowWrite` is true, tell the user that some repositories require more access. This field can also occur on a failed lookup.
 
-The server sets `incomplete` when it skips unsupported data or reaches a limit. A later page error or timeout preserves valid choices with this flag. A failed lookup without valid choices gives `failed`. Only a complete empty result can suggest installation. Each list response has a 2 MiB limit. Other GitHub responses have a 64 KiB limit. Each operation allows six seconds for GitHub requests and one additional second for token cleanup.
+A failed discovery and a partial choice list use the same `reason` values. If several causes apply, the first applicable row takes priority. The server keeps valid choices. It sets `incomplete` when an error, a limit or a skipped installation prevents a complete lookup. Lower roles alone do not set this flag. The independent `omittedBelowWrite` flag also applies when another reason takes priority.
 
-If the repository is missing, ask the installation owner to select fewer repositories in the App installation. Check the effect on other connections first. Start authorization again. Search is planned.
+| `reason`      | Cause and action                                                                                                                                                   |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `provider`    | GitHub returned an error or invalid data, or the time expired. Try again.                                                                                          |
+| `limit`       | The lookup reached an installation, page or candidate limit. Select fewer repositories or installations. Check the effect on other connections first. Start again. |
+| `permissions` | The App permissions do not meet the requirements. Check the installation permissions.                                                                              |
+| `suspended`   | GitHub suspended an installation. Ask the installation owner to check it.                                                                                          |
+| `below_write` | The omitted repositories require at least write access. Ask the repository owner to check your role.                                                               |
+
+Only a complete empty result without omissions can suggest installation. Each list response has a 2 MiB limit. Other GitHub responses have a 64 KiB limit. Each operation allows six seconds for GitHub requests and one additional second for token cleanup. Search is planned.
 
 ### Saved connections (Implemented, G2)
 
-A successful check updates the name, login, effective permission and `verifiedAt`. A confirmed loss clears the URL and sets `access_lost` and `lossReason`. A visibility change records the new visibility and requires another successful check. Recovery requires the same App, installation, account, repository and GitHub user. A temporary failure gives 503 and preserves the connection. A repository scope denial can establish `repository_removed`. The server reserves `repository_deleted` for a future webhook. Lists, links and attachments still require the pilot.
+A successful check updates the name, login, effective permission and `verifiedAt`. A confirmed loss clears the URL and sets `access_lost` and `lossReason`. A visibility change records the new visibility and requires another successful check. Recovery requires the same App, installation, account, repository and GitHub user. A temporary failure gives 503 and preserves the connection. This includes a different installation, App or user ID in a numeric lookup. A different user ID in the collaborator lookup by login gives `role_lost`. A repository scope denial can establish `repository_removed`. The server reserves `repository_deleted` for a future webhook. Lists, links and attachments still require the pilot.
 
 ### Check control (Planned)
 

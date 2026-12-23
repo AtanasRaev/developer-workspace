@@ -1803,7 +1803,10 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           security: SESSION_SECURITY,
           parameters: [workspaceIdParameter, projectIdParameter],
           responses: {
-            "200": successResponse("The current flow.", "GitHubFlowEnvelope"),
+            "200": successResponse(
+              "The current flow. Failed and partial discoveries report a reason. Retry provider errors. Reduce the installation or repository count for a limit.",
+              "GitHubFlowEnvelope",
+            ),
             "409": githubConflict,
             ...PROJECT_ERRORS,
           },

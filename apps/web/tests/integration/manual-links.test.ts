@@ -138,6 +138,21 @@ function archive(parent: Parent) {
 }
 
 describe.each(kinds)("manual $name links", (kind) => {
+  it("refuses a managed owner on create and edit without changing the list", async () => {
+    const parent = await makeParent(kind, await personalOwner());
+    const saved = await read<Link>(await create(kind, parent), 201);
+    const url = kind.url(2).replace("devws", "dev_ws");
+    for (const response of [
+      await create(kind, parent, 2, { url }),
+      await request(kind, parent, "PATCH", { revision: 0, url }, saved.id),
+    ]) {
+      expect(await expectError(response, 409, "CONFLICT")).toEqual([
+        { path: [], code: "github_owner_unsupported" },
+      ]);
+    }
+    expect(await read(await request(kind, parent, "GET"), 200)).toEqual([saved]);
+  });
+
   it("uses canonical addresses, keeps list order after editing, and rejects duplicate or stale writes", async () => {
     const owner = await personalOwner();
     const parent = await makeParent(kind, owner);

@@ -16,7 +16,6 @@ export const GET = githubNavigation(
       return callback(principal, query);
     },
   }),
-  true,
 );
 // A HEAD request must never consume the state.
 export const { HEAD, OPTIONS, POST, PUT, PATCH, DELETE } = getExplicitRouteFallbackHandlers(

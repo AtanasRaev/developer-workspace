@@ -247,7 +247,11 @@ it("discards credentials after failures, including failed revocation", async () 
   for (const path of authorization) {
     server.handlers[path] = () => Response.json({ ...oauth, code }, { status: 500 });
     await finish((await start()).state);
-    expect(await data(await call(a))).toEqual({ status: "failed", reason: "provider" });
+    expect(await data(await call(a))).toMatchObject({
+      status: "failed",
+      reason: "provider",
+      incomplete: true,
+    });
     delete server.handlers[path];
   }
   await ready();
@@ -381,7 +385,6 @@ it("checks each loss reason, preserves the last verification and restores only t
   for (const [step, answer, lossReason] of [
     [0, 404, "installation_removed"],
     [0, { ...installation, suspended_at: "2026-01-01T00:00:00Z" }, "installation_suspended"],
-    [0, { ...installation, app_id: 12 }, "access_denied"],
     [0, { ...installation, account: { id: 99, type: "User" } }, "owner_changed"],
     [2, { total_count: 0, repositories: [] }, "repository_removed"],
     [
@@ -623,22 +626,56 @@ it("redirects an occupied flow once and hides it on replay or rate limit", async
   expect(server.calls).not.toHaveBeenCalled();
 });
 
-it("does not delete expired choices on GET and purges them across workspaces without waiting", async () => {
+it("skips cleanup on reads, refused requests and disabled requests", async () => {
   const b = await owner();
-  await ready();
+  const { state } = await start();
+  await ready(b);
+  await flows.updateMany({ where: { workspaceId: b.id }, data: { expiresAt: new Date(0) } });
+  expect(await data(await call(b))).toEqual({ status: "expired" });
+  await failed(await apiRequest(callback.GET, "/github/callback"));
+  await failed(await finish("x".repeat(43)));
+  await failed(await finish(state, b));
+  expect((await call({ ...a, cookie: b.cookie }, { action: "start" })).status).toBe(404);
+  expect(await flows.count()).toBe(2);
+  vi.stubEnv("GITHUB_APP_ID", "");
+  expect((await call(a, { action: "start" })).status).toBe(409);
+  await failed(await finish(state));
+  expect(await flows.count()).toBe(2);
+  vi.stubEnv("GITHUB_APP_ID", "11");
+  for (const operation of ["start", "callback"]) {
+    await db.rateLimit.update({
+      where: { key: `github|${operation}|${a.userId}` },
+      data: { count: 10, lastRequest: BigInt(Date.now() + 60000) },
+    });
+  }
+  expect((await call(a, { action: "start" })).status).toBe(429);
+  await failed(await finish(state));
+  expect(await flows.count()).toBe(2);
+  await db.rateLimit.deleteMany();
+  await db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "GitHubConnectionFlow" WHERE "workspaceId"=${b.id}::uuid FOR UPDATE`;
+    const fresh = await start();
+    await finish(fresh.state);
+    expect(await flows.count()).toBe(2);
+  });
+  await start();
+  expect(await flows.count()).toBe(1);
+});
+
+it.each(["error", "timeout"])("isolates cleanup %s from start and callback", async (failure) => {
+  const b = await owner();
   await ready(b);
   await flows.updateMany({ data: { expiresAt: new Date(0) } });
-  expect(await data(await call(a))).toEqual({ status: "expired" });
-  expect(await flows.count()).toBe(2);
-  await db.session.updateMany({ where: { userId: b.userId }, data: { expiresAt: new Date(0) } });
-  vi.stubEnv("GITHUB_APP_ID", "");
-  await db.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT id FROM "GitHubConnectionFlow" WHERE "workspaceId"=${a.id}::uuid FOR UPDATE`;
-    expect((await call(a, { action: "start" })).status).toBe(409);
-    expect(await flows.count()).toBe(1);
-  });
-  await failed(await finish("x".repeat(43), b));
-  expect(await flows.count()).toBe(0);
+  await db.$executeRawUnsafe(`CREATE FUNCTION test_fail_purge() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN ${failure === "timeout" ? "PERFORM pg_sleep(2);" : "RAISE EXCEPTION 'synthetic';"} RETURN OLD; END $$`);
+  try {
+    await db.$executeRaw`CREATE TRIGGER test_fail_purge BEFORE DELETE ON "GitHubConnectionFlow" FOR EACH ROW EXECUTE FUNCTION test_fail_purge()`;
+    await ready();
+    expect(logs.match(/github.flow_purge_failed/g)).toHaveLength(2);
+    expect(await flows.count()).toBe(2);
+  } finally {
+    await db.$executeRaw`DROP FUNCTION test_fail_purge() CASCADE`;
+  }
 });
 
 it("purges abandoned choices in bounded worker batches without a live App or session", async () => {
@@ -702,6 +739,9 @@ const denial = {
 };
 type Probe = [number, number, unknown, string?];
 const probes: Probe[] = [
+  [0, 200, { ...installation, app_id: 12 }],
+  [0, 200, { ...installation, id: 23 }],
+  [3, 200, { ...githubUser, id: 77 }],
   [0, 404, { message: "Not Found" }, "installation_removed"],
   [0, 200, { ...installation, suspended_at: "" }],
   [0, 200, { ...installation, suspended_at: "2026-02-30T00:00:00Z" }],
@@ -790,12 +830,57 @@ it.each(["choose", "check"])(
   30000,
 );
 
-it("hides internal failures before and after authentication without logging callback data", async () => {
+it("hides internal lookup failures without logging callback data", async () => {
   const { state } = await start();
   const error = new Error(code + state);
-  vi.spyOn(db, "$executeRaw").mockRejectedValueOnce(error);
-  await failed(await finish(state));
   vi.spyOn(db.gitHubConnectionFlow, "findFirst").mockRejectedValueOnce(error);
   await failed(await finish(state));
   expect(server.calls).not.toHaveBeenCalled();
 });
+
+it.each(["flow", "session"])(
+  "makes no GitHub requests if the %s expires at the callback flow lock",
+  async (expiry) => {
+    const { state } = await start();
+    if (expiry === "flow")
+      await db.$executeRaw`UPDATE "GitHubConnectionFlow" SET "expiresAt" = clock_timestamp() + interval '650 milliseconds'`;
+    else
+      await db.$executeRaw`UPDATE "Session" SET "expiresAt" = clock_timestamp() + interval '650 milliseconds' WHERE "userId"=${a.userId}::uuid`;
+    let pending: Promise<Response>;
+    await db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "GitHubConnectionFlow" FOR UPDATE`;
+      pending = finish(state);
+      await waitForBlock(tx);
+      await tx.$executeRaw`SELECT pg_sleep(0.9)`;
+    });
+    await failed(await pending!);
+    expect(server.calls).not.toHaveBeenCalled();
+    expect((await flows.findFirstOrThrow()).stateHash).not.toBeNull();
+  },
+);
+
+it.each(["choose-flow", "choose-session", "check-session"])(
+  "rolls back a connection write if authorization expires at the last wait (%s)",
+  async (mode) => {
+    const choice = await ready();
+    if (mode === "check-session") await data(await call(a, choice));
+    const before = await slots.findFirst();
+    server.handlers[lookup[4]!] = async () => {
+      if (mode === "choose-flow")
+        await db.$executeRaw`UPDATE "GitHubConnectionFlow" SET "expiresAt" = clock_timestamp() + interval '650 milliseconds'`;
+      else
+        await db.$executeRaw`UPDATE "Session" SET "expiresAt" = clock_timestamp() + interval '650 milliseconds' WHERE "userId"=${a.userId}::uuid`;
+      return Response.json(role);
+    };
+    let pending: Promise<Response>;
+    await db.$transaction(async (tx) => {
+      await tx.$executeRaw`LOCK TABLE "ProjectGitHubRepository" IN SHARE MODE`;
+      pending = mode === "check-session" ? check(1) : call(a, choice);
+      await waitForBlock(tx);
+      await tx.$executeRaw`SELECT pg_sleep(0.9)`;
+    });
+    expect((await pending!).status).toBe(mode === "choose-flow" ? 409 : 401);
+    expect(await slots.findFirst()).toEqual(before);
+    expect(await flows.count()).toBe(before ? 0 : 1);
+  },
+);

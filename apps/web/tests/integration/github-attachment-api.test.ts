@@ -334,18 +334,26 @@ it("returns the winning receipt when a concurrent retry completes during verific
   expect(await db.gitHubAttachment.count()).toBe(1);
 });
 
-it("creates task and session attachments after a managed owner renames a repository", async () => {
+it("rejects managed owners on task and session writes and preserves the original name after rename", async () => {
   const { task, session } = await fixture();
   for (const parent of [task, session]) {
-    let name = "test_managed/Renamed";
+    let name = "TestOwner/Original_Name";
     attachmentProvider(() => ref(sha), branchTokenPermissions, {
       repositories: () => Response.json({ total_count: 1, repositories: [repository(name)] }),
     });
     const { id } = await data(await parent.post(input(branch)), 201);
-    expect(await data(await parent.list())).toMatchObject([{ repositoryName: name }]);
     name = "test_managed/NewName";
     const opened = await parent.open(id);
     expect(opened.status).toBe(303);
     expect(opened.headers.get("location")).toBe(`https://github.com/${name}/commit/${sha}`);
+    attachmentProvider(() => Response.json({ sha }), branchTokenPermissions, {
+      repositories: () => Response.json({ total_count: 1, repositories: [repository(name)] }),
+    });
+    const refused = await parent.post(input(commit));
+    expect(refused.status).toBe(409);
+    expect((await refused.json()).error.details[0].code).toBe("github_owner_unsupported");
+    expect(await data(await parent.list())).toMatchObject([
+      { repositoryName: "TestOwner/Original_Name" },
+    ]);
   }
 });

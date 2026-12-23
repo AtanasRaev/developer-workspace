@@ -30,11 +30,13 @@ export const GitHubCallback = z.object({
   error: z.string().min(1).max(128).optional(),
 });
 export type GitHubCallback = z.infer<typeof GitHubCallback>;
+const discoveryReason = z.enum(["provider", "limit", "suspended", "permissions", "below_write"]);
 export const GitHubDiscovery = z.object({
   status: z.literal("choose"),
   githubUserId: id,
   githubLogin: GitHubLogin,
   candidates: z.array(GitHubCandidate).max(300),
+  reason: discoveryReason.optional(),
   incomplete: z.boolean(),
   omittedBelowWrite: z.boolean(),
 });
@@ -44,7 +46,8 @@ export const GitHubFlow = z.discriminatedUnion("status", [
   z.object({
     status: z.literal("failed"),
     omittedBelowWrite: z.boolean().optional(),
-    reason: z.enum(["denied", "provider", "authorization", "permissions"]),
+    incomplete: z.boolean().optional(),
+    reason: discoveryReason.or(z.enum(["denied", "authorization"])),
   }),
   z.object({ status: z.literal("install_required"), installUrl: z.url(), incomplete: z.boolean() }),
   GitHubDiscovery.extend({ flowId }),

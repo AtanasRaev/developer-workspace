@@ -339,7 +339,7 @@ export async function changeGitHubRepository(
 
   try {
     return await db.$transaction(async (transaction) => {
-      const { scope, project } = await lockConnectionProject(
+      const { scope, project, checkExpiry } = await lockConnectionProject(
         transaction,
         principal,
         workspaceId,
@@ -404,6 +404,7 @@ export async function changeGitHubRepository(
         select: slotSelect,
       });
       await transaction.gitHubConnectionFlow.deleteMany({ where: scope });
+      await checkExpiry();
       return { state: state(saved, project, pilot) };
     });
   } catch (error) {
