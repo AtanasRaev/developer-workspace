@@ -55,6 +55,7 @@ const excluded = {
     "lossReason",
     "listPermissions",
     "permissionsRevision",
+    "recheckAt",
     "connectionId",
     // The following fields belong only to the connector's account export.
     "connectedBy",

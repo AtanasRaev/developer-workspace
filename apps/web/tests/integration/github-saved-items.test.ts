@@ -1,6 +1,9 @@
+import { readFile } from "node:fs/promises";
+import { signedAccessEvent } from "../setup/github-access-event";
+import { loopbackTestUrl } from "../setup/integration";
 import { randomUUID } from "node:crypto";
 import { Client, Pool, type QueryConfig, type QueryResult } from "pg";
-import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
 import * as logger from "@/lib/logger";
@@ -1391,4 +1394,153 @@ it("reports the failed refresh when another target claimed the key", async () =>
   };
   await failure(await task.create(body), "attachment_creation_key_reused");
   expect(events).toMatchObject([{ stage: "installation", httpStatus: 500 }]);
+});
+
+describe("signed access events", () => {
+  // Use the real SQL in a private session. The role suite installs both public endpoints.
+  const client = new Client({ connectionString: process.env.TEST_DATABASE_URL });
+  beforeAll(async () => {
+    await client.connect();
+    loopbackTestUrl(client);
+    const sql = await readFile("prisma/webhook/access.sql", "utf8");
+    await client.query(sql.replace("devws_webhook.", "pg_temp."));
+  });
+  afterAll(() => client.end());
+  const send = signedAccessEvent(async (hint) => {
+    await client.query("SELECT pg_temp.github_webhook_access($1,$2,$3,$4)", [
+      hint.appId,
+      hint.installationId,
+      hint.accountId,
+      hint.repositoryIds,
+    ]);
+  });
+  const collaborator = path + "collaborators/" + githubUser.login + "/permission";
+  const list = path + "pulls";
+  beforeEach(() => {
+    server.handlers[list] = () => Response.json([{ ...pullBody(), title: "Test" }]);
+  });
+
+  for (const [event, action, fields] of [
+    ["installation", "deleted", {}],
+    ["installation_repositories", "removed", { repositories_removed: [{ id: 44 }] }],
+    [
+      "repository",
+      "privatized",
+      { installation: { id: 22 }, repository: { id: 44, owner: { id: 33 } } },
+    ],
+  ] as const) {
+    it.each(["list", "create", "open"])("checks before %s after " + event, async (kind) => {
+      const open = kind === "open";
+      const saved = open ? await data(await sessionPr(input()), 201) : null;
+      const run = () => (open ? openPr(saved.id) : kind === "list" ? listPrs() : taskPr(input()));
+      const endpoint = kind === "list" ? list : pull;
+      const id = randomUUID();
+      const deliver = async () => {
+        server.calls.mockClear();
+        expect((await send(event, action, fields, id)).status).toBe(200);
+      };
+      await deliver();
+      await deliver();
+      expect(await current()).toEqual({ ...a.slot, recheckAt: expect.any(Date) });
+      expect((await run()).status).toBe(open ? 303 : kind === "list" ? 200 : 201);
+      expect(paths().filter((p) => p === collaborator || p === endpoint)).toEqual([
+        collaborator,
+        endpoint,
+      ]);
+      await reconnect();
+      await deliver();
+      server.handlers[collaborator] = () => new Response(null, { status: 502 });
+      const before = await current();
+      const retry = () => (kind === "create" ? task.create(input(issue)) : run());
+      expect((await retry()).status).toBe(503);
+      expect(await current()).toEqual(before);
+      expect(paths()).not.toContain(endpoint);
+      expect(paths()).not.toContain(ticket);
+      server.handlers[collaborator] = () => Response.json({ ...role, permission: "read" });
+      await failure(
+        await retry(),
+        kind === "create" ? "github_issue_access_lost" : "github_pr_access_lost",
+      );
+      expect(await current()).toMatchObject({ accessLost: true, revision: 2 });
+      expect(paths()).not.toContain(endpoint);
+      expect(paths()).not.toContain(ticket);
+    });
+  }
+
+  it("counts a check at the event time as stale", async () => {
+    await send();
+    await db.$executeRaw`UPDATE "ProjectGitHubRepository" SET "verifiedAt" = "recheckAt"`;
+    expect((await listPrs()).status).toBe(200);
+    expect((await listPrs()).status).toBe(200);
+    expect(paths().filter((p) => p === collaborator)).toHaveLength(1);
+  });
+
+  it.each(["check", "scope", "data", "cleanup", "twice"])(
+    "rechecks a list during %s",
+    async (stage) => {
+      const endpoint =
+        stage === "check"
+          ? collaborator
+          : stage === "scope"
+            ? lookup[2]!
+            : stage === "cleanup"
+              ? "/installation/token"
+              : list;
+      if (stage === "check") await send();
+      const original = server.handlers[endpoint];
+      let calls = 0;
+      server.handlers[endpoint] = async (url, init) => {
+        if (++calls === 1 || stage === "twice") await send();
+        return original ? original(url, init) : new Response(null, { status: 204 });
+      };
+      const response = await listPrs();
+      expect(response.status).toBe(stage === "twice" ? 503 : 200);
+      expect(paths().filter((p) => p === collaborator)).toHaveLength(stage === "check" ? 2 : 1);
+      expect(paths().filter((p) => p === list)).toHaveLength(
+        ["check", "scope"].includes(stage) ? 1 : 2,
+      );
+      expect((await current()).accessLost).toBe(false);
+    },
+  );
+
+  it.each(["open", "create", "insert"])(
+    "discards the first result on an event during %s",
+    async (stage) => {
+      const open = stage === "open";
+      const saved = open ? await data(await sessionPr(input()), 201) : null;
+      server.calls.mockClear();
+      const trigger = async () => {
+        await send();
+        server.handlers[collaborator] = () => Response.json({ ...role, permission: "read" });
+      };
+      if (stage === "insert") {
+        // A second project in the same workspace must not supply the event time.
+        const other = await db.project.create({
+          data: { workspaceId: a.scope.workspaceId, name: "Other", creationKey: randomUUID() },
+        });
+        await slots.create({
+          data: { ...a.data, projectId: other.id, installationId: "23", repositoryId: "45" },
+        });
+        const driver: { query(config: QueryConfig): Promise<QueryResult> } = Client.prototype;
+        const query = driver.query;
+        vi.spyOn(driver, "query").mockImplementation(async function (
+          this: Client,
+          config,
+          ...rest: unknown[]
+        ) {
+          const result = await Reflect.apply(query, this, [config, ...rest]);
+          if (config.text?.includes('INSERT INTO "public"."TaskPullRequestLink"')) await trigger();
+          return result;
+        });
+      } else {
+        server.handlers[pull] = async () => {
+          await trigger();
+          return Response.json(pullBody());
+        };
+      }
+      await failure(await (open ? openPr(saved.id) : taskPr(input())), "github_pr_access_lost");
+      expect(paths().filter((p) => p === collaborator || p === pull)).toEqual([pull, collaborator]);
+      expect(await db.taskPullRequestLink.count()).toBe(0);
+    },
+  );
 });

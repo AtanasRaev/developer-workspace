@@ -134,7 +134,7 @@ export async function createSavedItem<T>(
       async (result) => {
         const verified = confirmed(result, item.kind);
         return getDb().$transaction(async (db) => {
-          const { scope, project, checkExpiry } = await lock(db);
+          const { scope, project, checkTime } = await lock(db);
           const previous = await local(db, scope, verified);
           if (previous) return previous;
           const row = await db.projectGitHubRepository.findUnique({
@@ -144,8 +144,15 @@ export async function createSavedItem<T>(
           const { slot } = access.validate(row, project, access.first.slot);
           async function checkAge() {
             const sent = performance.now();
-            const started = await checkExpiry();
-            if (!fresh({ slot, started, sent })) throw new Expired();
+            // The project lock does not block a webhook during the insert.
+            const [clock] = await db.$queryRaw<{ now: Date; recheckAt: Date | null }[]>`
+              SELECT clock_timestamp() AS now, (
+                SELECT "recheckAt" FROM "ProjectGitHubRepository"
+                WHERE "workspaceId" = ${scope.workspaceId}::uuid AND "projectId" = ${scope.projectId}::uuid
+              ) AS "recheckAt"`;
+            const started = checkTime(clock!.now);
+            if (!fresh({ slot: { ...slot, recheckAt: clock!.recheckAt }, started, sent }))
+              throw new Expired();
             if (!hasPermission(slot.listPermissions!, permissions[item.kind])) {
               access.operation.failure("permission_missing");
               throw conflict(permissionMissing(item.kind));

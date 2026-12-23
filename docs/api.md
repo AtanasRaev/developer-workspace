@@ -731,7 +731,13 @@ Only a complete empty result without omissions can suggest installation. Each li
 
 ### Saved connections (Implemented, G2)
 
-A successful check updates the name, login, effective permission and `verifiedAt`. A confirmed loss clears the URL and sets `access_lost` and `lossReason`. A visibility change records the new visibility and requires another successful check. Recovery requires the same App, installation, account, repository and GitHub user. A temporary failure gives 503 and preserves the connection. This includes a different installation, App or user ID in a numeric lookup. A different user ID in the collaborator lookup by login gives `role_lost`. A repository scope denial can establish `repository_removed`. The server reserves `repository_deleted` for a future webhook. See [saved links and attachments](#saved-links-and-attachments-implemented-g3-part-2).
+A successful check updates the name, login, effective permission and `verifiedAt`. A confirmed loss clears the URL and sets `access_lost` and `lossReason`. A visibility change records the new visibility and requires another successful check. Recovery requires the same App, installation, account, repository and GitHub user. A temporary failure gives 503 and preserves the connection. This includes a different installation, App or user ID in a numeric lookup. A different user ID in the collaborator lookup by login gives `role_lost`. A repository scope denial can establish `repository_removed`. The code `repository_deleted` stays unused. See [saved links and attachments](#saved-links-and-attachments-implemented-g3-part-2).
+
+### Access after a webhook (Implemented, G4 part 1)
+
+A [matching event](github-merge-webhook.md#personal-app-access-events-implemented-in-the-repository-g4-part-1) makes a saved check stale if it started at or before the event time. The next repository list, new link, attachment creation or verified open must check access first. Only the GitHub check can confirm loss. An unavailable check returns no data or redirect. A local error takes precedence if access changed during the check.
+
+The same rule applies before the data request and before the answer. A create checks again before and after the insert. The server discards a stale result and can repeat the operation within the existing limits. A second expiry gives 503. A saved receipt, a list of saved records and the `canOpen` hint need no new check. The event time is internal.
 
 ### Saved repository lists (Implemented, G3 part 1)
 

@@ -134,12 +134,16 @@ Replays of saved feedback submissions do not count against the feedback rate lim
 
 Each user can start 20 verifications per UTC minute across creation and opening. A GET for one attachment checks access again and updates the same counter. The server verifies the destination before it sends a redirect. Collection reads, removals and confirmed retries use no quota.
 
-### Webhook receiver
+### Webhook receiver (Implemented)
 
-| Route                                   | Authentication                   | Origin control                                      | Rate limit                                                 | Audit status    |
-| --------------------------------------- | -------------------------------- | --------------------------------------------------- | ---------------------------------------------------------- | --------------- |
-| `POST /api/github/webhook` (Vercel)     | GitHub HMAC and database binding | Exempt. The receiver uses no cookie authentication. | Body, header and execution limits. No request count limit. | Delivery ledger |
-| `POST /github/webhook` (local receiver) | GitHub HMAC and database binding | Exempt. The receiver uses no cookie authentication. | Body, header and execution limits. No request count limit. | Delivery ledger |
+| Route                                       | Authentication                   | Origin control                                      | Rate limit                                                 | Audit status    |
+| ------------------------------------------- | -------------------------------- | --------------------------------------------------- | ---------------------------------------------------------- | --------------- |
+| `POST /api/github/webhook` (Vercel)         | GitHub HMAC and database binding | Exempt. The receiver uses no cookie authentication. | Body, header and execution limits. No request count limit. | Delivery ledger |
+| `POST /github/webhook` (local receiver)     | GitHub HMAC and database binding | Exempt. The receiver uses no cookie authentication. | Body, header and execution limits. No request count limit. | Delivery ledger |
+| `POST /api/github/app-webhook` (Vercel)     | Separate App HMAC                | Exempt. The receiver uses no cookie authentication. | Pilot intake limits                                        | Check time only |
+| `POST /github/app-webhook` (local receiver) | Separate App HMAC                | Exempt. The receiver uses no cookie authentication. | Pilot intake limits                                        | Check time only |
+
+The [App route](github-merge-webhook.md#personal-app-access-events-implemented-in-the-repository-g4-part-1) selects its secret before it reads headers or the body. A replay, a late event after reconnection or a changed event header can cause an extra access check. It cannot grant access, change a revision, confirm loss or restore a connection. Replays can increase GitHub traffic. The installation pause and request limits still apply. The receiver returns the same result for a match and a miss. It logs no request data. Missing events leave the normal age limit in effect.
 
 ### Read and maintenance effects
 

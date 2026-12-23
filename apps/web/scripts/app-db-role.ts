@@ -104,6 +104,7 @@ export const runtimeGrants: Grant[] = [
     columns: [
       ...connectionInsert,
       "connectionId",
+      "recheckAt",
       "sharingConfirmedBy",
       "sharingConfirmedAt",
       "sharingTextVersion",

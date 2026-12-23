@@ -15,6 +15,7 @@ export const savedSelect = {
   githubUserId: true,
   visibility: true,
   connectionId: true,
+  recheckAt: true,
 };
 export type Saved = Prisma.ProjectGitHubRepositoryGetPayload<{ select: typeof savedSelect }>;
 
@@ -75,7 +76,7 @@ export async function readContext(
       slot."workspaceId", slot."projectId", slot.revision, slot.binding, slot."repositoryId",
       slot.name, slot.url, slot."verifiedAt", slot."accessLost", slot."appId", slot."lossReason",
       slot."connectedBy", slot."listPermissions", slot."permissionsRevision", slot."installationId",
-      slot."accountId", slot."accountType", slot."githubUserId", slot.visibility, slot."connectionId"
+      slot."accountId", slot."accountType", slot."githubUserId", slot.visibility, slot."connectionId", slot."recheckAt"
     FROM "WorkspaceMember" m
     LEFT JOIN "Workspace" w ON w.id = m."workspaceId"
       AND w."ownerId" = ${owner.workspace.ownerId}::uuid AND w.type = ${owner.workspace.type}::"WorkspaceType"

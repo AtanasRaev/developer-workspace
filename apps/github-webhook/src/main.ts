@@ -1,9 +1,9 @@
 import { createReceiverDatabase, receiverDatabaseConfig } from "./database.ts";
-import { createWebhookServer } from "./receiver.ts";
+import { appRoute, createWebhookServer } from "./receiver.ts";
 
 try {
   const secret = process.env.GITHUB_WEBHOOK_SECRET;
-  if (!secret || !/^[A-Za-z0-9_-]{43,128}$/.test(secret)) throw new Error("invalid_configuration");
+  if (secret && !/^[A-Za-z0-9_-]{43,128}$/.test(secret)) throw new Error("invalid_configuration");
   const port = Number(process.env.GITHUB_WEBHOOK_PORT ?? "3097");
   if (!Number.isInteger(port) || port < 1 || port > 65_535)
     throw new Error("invalid_configuration");
@@ -11,8 +11,11 @@ try {
     receiverDatabaseConfig(process.env.GITHUB_WEBHOOK_DATABASE_URL),
     process.env.GITHUB_WEBHOOK_DATABASE_SCHEMA ?? "devws_webhook",
   );
+  const app = appRoute(process.env, db.recheck);
+  if (!secret && !app) throw new Error("invalid_configuration");
   const server = createWebhookServer({
-    secret: Buffer.from(secret),
+    app,
+    secret: secret ? Buffer.from(secret) : undefined,
     ingest: db.ingest,
     trustProxy: process.env.GITHUB_WEBHOOK_TRUSTED_PROXY === "1",
   });

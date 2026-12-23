@@ -17,7 +17,12 @@ import {
   receiverDatabaseConfig,
 } from "./database.ts";
 import { maxBodyBytes, requestTimeoutMs, type Ingest } from "./receiver.ts";
-import { createHostedConfiguration, createVercelWebhookHandler } from "./vercel.ts";
+import {
+  createAppWebhookHandler,
+  hostedAppRoute,
+  createHostedConfiguration,
+  createVercelWebhookHandler,
+} from "./vercel.ts";
 
 const endpoint = "https://receiver.example/api/github/webhook";
 const host = "ep-synthetic.us-east-2.aws.neon.tech";
@@ -47,12 +52,12 @@ const body = JSON.stringify(
   2,
 );
 
-function signed(data: string, event = "pull_request") {
+function signed(data: string, event = "pull_request", key = secret) {
   return new Headers({
     "content-type": "application/json",
     "x-github-delivery": randomUUID(),
     "x-github-event": event,
-    "x-hub-signature-256": `sha256=${createHmac("sha256", secret).update(data).digest("hex")}`,
+    "x-hub-signature-256": `sha256=${createHmac("sha256", key).update(data).digest("hex")}`,
   });
 }
 
@@ -468,6 +473,7 @@ function fakeDatabase(
   t.after(() => database.end());
   return {
     fetch: handler(database.ingest),
+    recheck: database.recheck,
     connect,
     query,
     release,
@@ -752,4 +758,162 @@ test("sends HSTS on the Vercel HTTPS URL only", async (t) => {
     await check(response, 200, "accepted");
     assert.equal(response.headers.get("strict-transport-security"), hsts);
   }
+});
+
+const appEndpoint = "https://receiver.example/api/github/app-webhook";
+const appSecret = randomBytes(32).toString("base64url");
+const key = Buffer.from(appSecret);
+const installation = { id: 22, app_id: 11, account: { id: 33 } };
+function appPost(data: string, headers = signed(data, "installation", key)) {
+  return new Request(appEndpoint, { method: "POST", headers, body: data });
+}
+
+test("requires complete independent App settings even for a ping or method error", async () => {
+  const env = {
+    VERCEL: "1",
+    VERCEL_ENV: "production",
+    GITHUB_WEBHOOK_DATABASE_URL: hostedUrl.href,
+    GITHUB_WEBHOOK_DATABASE_HOST: host,
+    GITHUB_APP_ID: "11",
+    GITHUB_APP_WEBHOOK_SECRET: appSecret,
+  };
+  const ping = () => appPost("{}", signed("{}", "ping", key));
+  const handle = createAppWebhookHandler(hostedAppRoute(env));
+  await check(await handle(ping()), 200, "ping");
+  await check(await handle(new Request(appEndpoint)), 405, "invalid_method");
+  await check(await handle(new Request(appEndpoint + "?")), 404, "unknown_path");
+  await check(await handle(post(body)), 404, "unknown_path");
+  for (const change of [
+    { VERCEL: undefined },
+    { VERCEL_ENV: "preview" },
+    { GITHUB_WEBHOOK_DATABASE_URL: undefined },
+    { GITHUB_WEBHOOK_DATABASE_HOST: undefined },
+    { GITHUB_APP_ID: undefined },
+    { GITHUB_APP_ID: "01" },
+    { GITHUB_APP_ID: "9007199254740992" },
+    { GITHUB_APP_WEBHOOK_SECRET: undefined },
+    { GITHUB_APP_WEBHOOK_SECRET: "short" },
+    { GITHUB_WEBHOOK_SECRET: appSecret },
+  ]) {
+    const offline = createAppWebhookHandler(hostedAppRoute({ ...env, ...change }));
+    await check(await offline(ping()), 404, "unknown_path");
+    await check(await offline(new Request(appEndpoint)), 404, "unknown_path");
+  }
+});
+
+test("separates signing keys and passes only signed identifiers to the access function", async () => {
+  const seen: unknown[] = [];
+  const handle = createAppWebhookHandler({
+    secret: key,
+    appId: "11",
+    recheck: async (hint) => {
+      seen.push(hint);
+    },
+  });
+  const data = JSON.stringify({ installation, action: "deleted" }, null, 2);
+  const headers = signed(data, "installation", key);
+  await check(
+    await handler(async () => "accepted")(post(body, signed(body, "pull_request", key))),
+    401,
+    "invalid_signature",
+  );
+  await check(await handle(appPost(data, signed(data, "installation"))), 401, "invalid_signature");
+  await check(
+    await handle(appPost(data, signed(data, "installation", randomBytes(32)))),
+    401,
+    "invalid_signature",
+  );
+  await check(await handle(appPost(data + " ", headers)), 401, "invalid_signature");
+  const missing = new Headers(headers);
+  missing.delete("x-hub-signature-256");
+  await check(await handle(appPost(data, missing)), 401, "invalid_signature");
+  await check(await handle(appPost("invalid", headers)), 401, "invalid_signature");
+  await check(await handle(appPost("invalid")), 400, "invalid_payload");
+  await check(await handle(appPost("x".repeat(maxBodyBytes + 1))), 413, "body_too_large");
+  const send = (event: string, action: unknown, fields: object = {}) => {
+    const json = JSON.stringify({ installation, action, ...fields });
+    return handle(appPost(json, signed(json, event, key)));
+  };
+  await check(await handle(appPost(body, signed(body, "pull_request", key))), 200, "ignored");
+  for (const event of ["installation", "installation_repositories", "repository"])
+    await check(await send(event, "unknown"), 200, "ignored");
+  await check(await send("other", "deleted"), 200, "ignored");
+  await check(await send("repository", "deleted", { repository }), 200, "ignored");
+  await check(await send("installation", null), 200, "ignored");
+  await check(
+    await send("installation", "deleted", { installation: { id: 22, app_id: 12 } }),
+    200,
+    "ignored",
+  );
+  for (const value of [null, { id: 0 }, { id: "22" }, { id: 22, account: {} }])
+    await check(
+      await send("installation", "deleted", { installation: value }),
+      400,
+      "invalid_payload",
+    );
+  await check(
+    await send("repository", "renamed", { repository: { id: 0 } }),
+    400,
+    "invalid_payload",
+  );
+  await check(await send("installation_repositories", "removed"), 400, "invalid_payload");
+  await check(
+    await send("installation_repositories", "removed", { repositories_removed: [repository, {}] }),
+    400,
+    "invalid_payload",
+  );
+  assert.deepEqual(seen, []);
+  const scope = { appId: "11", installationId: "22", accountId: "33", repositoryIds: null };
+  for (const action of ["created", "deleted", "suspend", "unsuspend", "new_permissions_accepted"]) {
+    await check(await send("installation", action), 200, "recheck");
+    assert.deepEqual(seen.pop(), scope);
+  }
+  for (const action of ["added", "removed"]) {
+    await check(
+      await send("installation_repositories", action, {
+        ["repositories_" + action]: [{ id: 45 }, repository],
+      }),
+      200,
+      "recheck",
+    );
+    assert.deepEqual(seen.pop(), { ...scope, repositoryIds: ["45", "44"] });
+  }
+  await check(
+    await send("installation_repositories", "removed", { repositories_removed: [] }),
+    200,
+    "recheck",
+  );
+  assert.deepEqual(seen.pop(), scope);
+  for (const action of [
+    "renamed",
+    "transferred",
+    "privatized",
+    "publicized",
+    "archived",
+    "unarchived",
+  ]) {
+    await check(
+      await send("repository", action, { installation: { id: 22 }, repository }),
+      200,
+      "recheck",
+    );
+    assert.deepEqual(seen.pop(), { ...scope, repositoryIds: ["44"] });
+  }
+  await check(
+    await send("installation", "suspend", { installation: { id: 22, account: null } }),
+    200,
+    "recheck",
+  );
+  assert.deepEqual(seen, [{ ...scope, accountId: null }]);
+});
+
+test("rejects an unexpected database answer without a merge marker", async (t) => {
+  const db = fakeDatabase(t, [() => {}]);
+  const handle = createAppWebhookHandler({ secret: key, appId: "11", recheck: db.recheck });
+  await check(
+    await handle(appPost(JSON.stringify({ action: "suspend", installation }))),
+    503,
+    "temporarily_unavailable",
+  );
+  assert.equal(db.query.mock.callCount(), 1);
 });

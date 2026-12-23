@@ -1,3 +1,5 @@
+import { signedAccessEvent } from "../setup/github-access-event";
+import { createTeamWorkspace } from "../setup/users";
 import { spawnSync } from "node:child_process";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { Client, Pool } from "pg";
@@ -16,7 +18,7 @@ import {
   receiverDatabaseConfig,
 } from "../../../github-webhook/src/database";
 import { createVercelWebhookHandler } from "../../../github-webhook/src/vercel";
-import { savedConnection } from "../fixtures/github-connection";
+import { savedConnection, sharingConfirmation } from "../fixtures/github-connection";
 import { loopbackTestUrl } from "../setup/integration";
 import { resetTestDatabase } from "../setup/reset-db";
 
@@ -115,6 +117,9 @@ beforeAll(async () => {
         ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM devws_app_runtime;
         RESET ROLE`);
     }
+    await expect(
+      webhookRoleOperation(connection, identity.database, "check", undefined, "app"),
+    ).rejects.toThrow("unsafe_webhook_privileges");
     await webhookRoleOperation(connection, identity.database, "enable");
     receiverPool = new Pool(poolConfig(receiverUrl));
   } finally {
@@ -1229,6 +1234,192 @@ it("ignores a saved session link after the pilot reconnects to the same reposito
     expect(
       await db.completedTimerSessionPullRequest.findUnique({ where: { id: saved.id } }),
     ).toEqual(saved);
+  } finally {
+    await connection.end();
+  }
+});
+
+async function savedProject(change = {}) {
+  const { workspaceId, projectId, userId } = await connectedProject();
+  await db.projectGitHubRepository.delete({
+    where: { workspaceId_projectId: { workspaceId, projectId } },
+  });
+  return db.projectGitHubRepository.create({
+    data: { ...savedConnection(workspaceId, projectId, userId), ...change },
+  });
+}
+
+it("isolates App execution, checks both grant lists and changes only matching Personal timestamps", async () => {
+  const { connection } = await connectToTestDatabase();
+  const target = databaseIdentity(process.env.TEST_DATABASE_URL!).database;
+  const operate = (
+    action: "install" | "enable" | "disable" | "check",
+    kind: "app" | "pilot" = "app",
+  ) => webhookRoleOperation(connection, target, action, undefined, kind);
+  const receiver = createReceiverDatabase(receiverDatabaseConfig(receiverUrl), "devws_webhook");
+  const send = signedAccessEvent(receiver.recheck);
+  const slots = db.projectGitHubRepository;
+  try {
+    await operate("install");
+    expect(await operate("check")).toBe(false);
+    expect(await operate("check", "pilot")).toBe(true);
+    expect((await send()).status).toBe(503);
+    await operate("enable");
+    await operate("install", "pilot");
+    expect(await operate("check")).toBe(true);
+    expect(await operate("check", "pilot")).toBe(false);
+    await operate("enable", "pilot");
+    await operate("disable");
+    expect(await operate("check", "pilot")).toBe(true);
+    expect((await send()).status).toBe(503);
+    await operate("enable");
+    for (const [modify, restore] of [
+      [
+        'REVOKE UPDATE ("recheckAt") ON "ProjectGitHubRepository" FROM devws_webhook_owner',
+        'GRANT UPDATE ("recheckAt") ON "ProjectGitHubRepository" TO devws_webhook_owner',
+      ],
+      [
+        'GRANT SELECT ("recheckAt") ON "ProjectGitHubRepository" TO devws_webhook_receiver',
+        'REVOKE SELECT ("recheckAt") ON "ProjectGitHubRepository" FROM devws_webhook_receiver',
+      ],
+      [
+        'GRANT UPDATE ("recheckAt") ON "ProjectGitHubRepository" TO devws_app_runtime',
+        'REVOKE UPDATE ("recheckAt") ON "ProjectGitHubRepository" FROM devws_app_runtime',
+      ],
+    ] as const) {
+      await connection.query(modify);
+      try {
+        await expect(operate("check")).rejects.toThrow("unexpected_table_privileges");
+      } finally {
+        await connection.query(restore);
+      }
+    }
+    await expect(
+      receiverPool.query('SELECT * FROM "ProjectGitHubRepository"'),
+    ).rejects.toMatchObject({ code: "42501" });
+    const active = await savedProject();
+    const sibling = await db.project.create({
+      data: { workspaceId: active.workspaceId, name: "Other", creationKey: randomUUID() },
+    });
+    await slots.create({
+      data: {
+        ...savedConnection(active.workspaceId, sibling.id, active.connectedBy!),
+        repositoryId: "45",
+      },
+    });
+    const archived = await savedProject();
+    await db.project.update({
+      where: { id: archived.projectId },
+      data: { archivedAt: new Date() },
+    });
+    await savedProject({ appId: "12" });
+    await savedProject({ installationId: "23" });
+    await savedProject({ accountId: "34" });
+    await savedProject({ repositoryId: "45" });
+    await savedProject({ accessLost: true, lossReason: "role_lost", url: null });
+    await connectedProject();
+    const disconnected = await savedProject();
+    await connection.query(disconnect, [disconnected.projectId, disconnected.workspaceId]);
+    const user = active.connectedBy!;
+    const team = await createTeamWorkspace(db, user);
+    const project = await db.project.create({
+      data: { workspaceId: team, name: "Team", creationKey: randomUUID() },
+    });
+    await slots.create({
+      data: { ...savedConnection(team, project.id, user), ...sharingConfirmation(user) },
+    });
+    const rows = () => slots.findMany({ orderBy: { projectId: "asc" } });
+    const before = await rows();
+    const id = randomUUID();
+    const deliver = (repo = 44) =>
+      send(
+        "repository",
+        "privatized",
+        { installation: { id: 22 }, repository: { id: repo, owner: { id: 33 } } },
+        id,
+      );
+    expect(await (await deliver(99)).json()).toEqual({ outcome: "recheck" });
+    expect(await rows()).toEqual(before);
+    for (const response of await Promise.all([deliver(), deliver()]))
+      expect(await response.json()).toEqual({ outcome: "recheck" });
+    expect(await rows()).toEqual(
+      before.map((row) =>
+        [active, archived].some((match) => match.projectId === row.projectId)
+          ? { ...row, recheckAt: expect.any(Date) }
+          : row,
+      ),
+    );
+    const all = await send("installation", "suspend", { installation: { id: 22, account: null } });
+    expect(await all.json()).toEqual({ outcome: "recheck" });
+    expect(await slots.count({ where: { recheckAt: { not: null } } })).toBe(5);
+    expect(await receipts()).toHaveLength(0);
+    expect(await db.outboxEvent.count()).toBe(0);
+  } finally {
+    await receiver.end();
+    await connection.end();
+  }
+});
+
+it("orders concurrent access events with check saves, disconnect, archive, deletion and time writes", async () => {
+  const { connection } = await connectToTestDatabase();
+  const target = databaseIdentity(process.env.TEST_DATABASE_URL!).database;
+  try {
+    await webhookRoleOperation(connection, target, "install", undefined, "app");
+    await webhookRoleOperation(connection, target, "enable", undefined, "app");
+    const rows = await Promise.all(Array.from({ length: 10 }, () => savedProject()));
+    const send = signedAccessEvent(async ({ appId, installationId, accountId }) => {
+      await receiverPool.query("SELECT devws_webhook.github_webhook_access($1,$2,$3,NULL)", [
+        appId,
+        installationId,
+        accountId,
+      ]);
+    });
+    const events = Array.from({ length: 12 }, async () => {
+      for (let i = 0; i < 5; i++) expect((await send()).status).toBe(200);
+    });
+    const writes = rows.map(async ({ workspaceId, projectId, connectedBy }, index) => {
+      const where = { workspaceId, projectId };
+      await db.$transaction(async (tx) => {
+        if (index % 5 === 0) {
+          await tx.workspace.delete({ where: { id: workspaceId } });
+          await tx.user.delete({ where: { id: connectedBy! } });
+          return;
+        }
+        await tx.$queryRaw`SELECT id FROM "Workspace" WHERE id=${workspaceId}::uuid FOR SHARE`;
+        await tx.$queryRaw`SELECT id FROM "Project" WHERE id=${projectId}::uuid FOR NO KEY UPDATE`;
+        switch (index % 5) {
+          case 1:
+            await tx.projectGitHubRepository.updateMany({
+              where,
+              data: { verifiedAt: new Date() },
+            });
+            break;
+          case 2:
+            await tx.$executeRawUnsafe(disconnect, projectId, workspaceId);
+            break;
+          case 3:
+            await tx.project.update({ where: { id: projectId }, data: { archivedAt: new Date() } });
+            break;
+          case 4:
+            await tx.timeEntry.create({
+              data: {
+                ...where,
+                creationKey: randomUUID(),
+                startsAt: mergedAt,
+                endsAt: differentMergeTime,
+                billable: false,
+              },
+            });
+        }
+      });
+    });
+    const results = await Promise.allSettled([...events, ...writes]);
+    expect(results.filter((result) => result.status === "rejected")).toEqual([]);
+    expect(
+      await db.projectGitHubRepository.count({
+        where: { binding: "app", recheckAt: { not: null } },
+      }),
+    ).toBe(6);
   } finally {
     await connection.end();
   }

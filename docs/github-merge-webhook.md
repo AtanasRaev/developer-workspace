@@ -1,8 +1,49 @@
 # GitHub merge webhook
 
+## Personal App access events (Implemented in the repository, G4 part 1)
+
+Use `POST /api/github/app-webhook` on the separate development receiver. For loopback tests use `POST /github/app-webhook`. The path selects the signing secret. The App route requires a valid `GITHUB_APP_ID`, a separate `GITHUB_APP_WEBHOOK_SECRET` and the receiver database configuration. Incomplete settings or a shared secret give the unknown path response. The pilot keeps its own route, secret, function and delivery ledger.
+
+Both routes check [GitHub's SHA-256 signature](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries) on the original bytes before JSON parsing. The signature covers the body. The event header selects the parser. The delivery header supplies no authority. The [intake limits](v0.5-outbox.md#intake-implemented-v05) apply to both routes.
+
+GitHub sends [installation](https://docs.github.com/en/webhooks/webhook-events-and-payloads#installation) and [installation_repositories](https://docs.github.com/en/webhooks/webhook-events-and-payloads#installation_repositories) automatically to Apps. Neither event has a subscription switch. Subscribe to [repository](https://docs.github.com/en/webhooks/webhook-events-and-payloads#repository) with Metadata read access. See the [official action and field definitions](https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json) under `x-webhooks` and `components.schemas`.
+
+| Event                       | Actions that cause a check                                                     | Scope                                                                                                                                                                                                |
+| --------------------------- | ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `installation`              | `created`, `deleted`, `suspend`, `unsuspend`, `new_permissions_accepted`       | The installation                                                                                                                                                                                     |
+| `installation_repositories` | `added`, `removed`                                                             | IDs in `repositories_added` or `repositories_removed` for the action. An empty array selects the installation. GitHub can send an empty removal array on a change from all to selected repositories. |
+| `repository`                | `archived`, `unarchived`, `renamed`, `transferred`, `privatized`, `publicized` | Only `repository.id` in the installation                                                                                                                                                             |
+
+Match the configured App and `installation.id`. If present, `installation.app_id` must match. A full installation can include `account.id`. A repository event can have only the short installation object. In that case the receiver uses `repository.owner.id` for the account check. The receiver accepts only positive safe integer IDs.
+
+**Delivery limits.** In the [GitHub event definitions](https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json), see `repository-deleted` and `repository-transferred`. GitHub does not send repository deletion to Apps. A transfer goes only to the new account with the App installed and the Repository subscription. Do not expect a transfer event on the old installation. A missing event leaves the existing ten-minute check in effect.
+
+A valid access event gives HTTP 200 with outcome `recheck` after the database call, even without a match. A signed [ping](https://docs.github.com/en/webhooks/webhook-events-and-payloads#ping) gives `ping`. Other events, including `pull_request`, give `ignored`. No response indicates a workspace, row count or access state. Database failure gives 503. The receiver saves no payload, digest or delivery ID for these requests.
+
+[GitHub limits payloads to 25 MB](https://docs.github.com/en/webhooks/webhook-events-and-payloads#payload-cap) and omits larger deliveries. The receiver rejects bodies above 1 MiB. [GitHub expects a 2xx response within ten seconds](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks). [Delivery order can change](https://docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/troubleshooting-webhooks#webhooks-deliveries-are-out-of-order). GitHub does not retry failures automatically. After repair, [redeliver manually within three days](https://docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/redelivering-webhooks#redelivering-github-app-webhooks). [Redelivery keeps the delivery ID](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks#use-the-x-github-delivery-header). For an oversized or missing delivery, use a manual access check.
+
+### Development activation (Planned, owner)
+
+Get separate approval for each hosted change. Keep production off. Leave the pilot settings unchanged.
+
+1. Keep delivery off for the user App. Verify the approved development target and migration ledger. Apply the [access migration](database.md#github-access-events-implemented-g4-part-1). Check the runtime column grant and the hourly worker.
+2. Deploy the web version that reads `recheckAt`. Verify readiness and the limited runtime login. Retire older readers before activation.
+3. Use the [operator procedure](#operator-procedure-implemented-v03) with direct development connections in `DIRECT_URL` and `DATABASE_URL`. Provision roles only on a new installation. Record the pilot execution state if installed. Run the following commands from the repository root.
+
+   ```sh
+   pnpm --filter @devws/web exec node scripts/webhook-db-roles.ts install --development --app
+   pnpm --filter @devws/web exec node scripts/webhook-db-roles.ts check --development --app
+   ```
+
+4. Verify that App execution is disabled. If the pilot is installed, check its state again without `--app`. The preflight checks the combined grants and both installed functions. Each command changes only the selected function. Use the same flag with `--test` on loopback.
+5. Set the user App ID and a new random signing secret of 43 to 128 base64url characters in the development receiver. Use the existing restricted receiver login. Keep App tokens, private keys and browser credentials out of the receiver. Deploy the receiver. Check the App route with a signed ping. If the pilot is configured, check its own signed ping. Verify that each route rejects the other key.
+6. Run `pnpm --filter @devws/web exec node scripts/webhook-db-roles.ts enable --development --app`. Repeat the App check. Verify enabled execution and the original pilot state.
+7. Set the HTTPS App URL and the matching secret in the development GitHub App. Select Repository events. Activate delivery last. Verify a signed delivery on a test connection. Check that the next read verifies access and the pilot still works. Keep payloads and credentials out of the report.
+8. For rollback, stop user App delivery first. Run `pnpm --filter @devws/web exec node scripts/webhook-db-roles.ts disable --development --app`. Verify disabled execution. Restore the receiver or web version as necessary. Keep the migration and grants. Older readers ignore the timestamp and use their previous age limit. Repeat the checks before activation.
+
 ## Behavior (Implemented, v0.3)
 
-The development receiver accepts the GitHub App `pull_request` event when the action is `closed` and the pull request is merged. A signed `ping` does not write data. Other events do not change the app.
+The development pilot route accepts the GitHub App `pull_request` event when the action is `closed` and the pull request is merged. A signed `ping` does not write data. Other events do not change the app.
 
 On the project Time page, the owner can see **Merged** and the merge time for an explicitly linked pull request. The app matches the saved project, repository ID, and pull request number. Use the same authorization and link-opening checks as for an existing association. Do not fetch GitHub on page load. Do not create links, change tasks, or change time entries.
 
@@ -10,7 +51,7 @@ An accepted merge fact stays in the project after archive, disconnect, or confir
 
 ## Intake and local setup (Implemented, v0.3)
 
-The receiver is a separate process with one POST route. Verify the SHA-256 HMAC on the raw request body before JSON parsing. Limit the body to 1 MiB. Bound request, database connection, and statement times. Use fixed responses. Keep payloads, headers, keys, connection strings, and raw errors out of diagnostics.
+The pilot uses a dedicated POST route on the separate receiver. Verify the SHA-256 HMAC on the raw request body before JSON parsing. Limit the body to 1 MiB. Bound request, database connection, and statement times. Use fixed responses. Keep payloads, headers, keys, connection strings, and raw errors out of diagnostics.
 
 Use a webhook signing secret distinct from the GitHub App private key. Give the receiver only a dedicated database credential. The ingest operation checks the signed installation ID, repository ID and owner ID against the operator binding. It checks the current Personal workspace owner and verified, active project connection under the project lock. The signature authenticates the body only. Do not use the delivery ID or event header as proof of identity.
 
@@ -22,7 +63,7 @@ Store the first accepted delivery receipt and the merge fact in one transaction.
 
 Use an isolated PostgreSQL 17 or later database for tests. The ordinary migration adds empty tables and an index. It does not create roles, create the ingest function, or grant access. The index build can briefly block writes to the association table. The previous application can use the expanded schema.
 
-Use three separate login identities. Keep the existing database owner for migrations. Use `devws_app_runtime` to run the application. Use `devws_webhook_receiver` in the receiver only. The `devws_webhook_owner` role has `NOLOGIN`. It owns only the ingest function in schema `devws_webhook`. The app and receiver cannot assume this role. The operator permits the migration identity to assume this role to install the function and manage its grants.
+Use three separate login identities. Keep the existing database owner for migrations. Use `devws_app_runtime` to run the application. Use `devws_webhook_receiver` in the receiver only. The `devws_webhook_owner` role has `NOLOGIN`. It owns only the installed receiver functions in schema `devws_webhook`. The app and receiver cannot assume this role. The operator permits the migration identity to assume this role to install the function and manage its grants.
 
 The installer grants the app the table operations it needs. It grants the app read access to merge facts. It gives the app no access to the binding or delivery receipts. The function owner receives column privileges for its queries and inserts. PostgreSQL also requires an update privilege on at least one column of each table it locks. The installer removes the owner’s temporary schema create privilege after it installs the function.
 

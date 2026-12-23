@@ -5,6 +5,9 @@
     "deploymentEnabled": false
   },
   "functions": {
+    "api/github/app-webhook.ts": {
+      "maxDuration": 8
+    },
     "api/github/webhook.ts": {
       "maxDuration": 8
     }

@@ -121,14 +121,14 @@ export async function lockConnectionProject(
     SELECT "archivedAt" FROM "Project" WHERE "workspaceId"=${workspaceId}::uuid AND id=${projectId}::uuid FOR NO KEY UPDATE`;
   await requirePersonalWorkspaceOwner(principal, workspaceId, db);
   if (!project) throw new ApiError("NOT_FOUND");
-  const checkExpiry: CheckExpiry = async (flowExpiry) => {
-    const now = await databaseTime(db);
+  const checkTime = (now: Date, flowExpiry?: Date) => {
     if (!login || login.expiresAt <= now) throw new ApiError("UNAUTHENTICATED");
     if (flowExpiry && flowExpiry <= now) throw conflict();
     return now;
   };
+  const checkExpiry: CheckExpiry = async (expiry) => checkTime(await databaseTime(db), expiry);
   await checkExpiry();
-  return { scope: { workspaceId, projectId }, project, checkExpiry };
+  return { scope: { workspaceId, projectId }, project, checkExpiry, checkTime };
 }
 
 async function locked<T>(
@@ -466,8 +466,9 @@ function identity(slot: Saved): Target {
 }
 
 const margin = 10_000;
-export function fresh({ slot, started, sent }: { slot: Slot; started: Date; sent: number }) {
-  if (!hasSnapshot(slot)) return false;
+export function fresh({ slot, started, sent }: { slot: Saved; started: Date; sent: number }) {
+  if (!hasSnapshot(slot) || (slot.recheckAt !== null && slot.verifiedAt <= slot.recheckAt))
+    return false;
   const age = started.getTime() - slot.verifiedAt.getTime();
   return age >= 0 && age < 600_000 - margin && performance.now() - sent < margin;
 }
