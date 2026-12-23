@@ -11,7 +11,8 @@ ALTER TABLE "ProjectGitHubRepository"
     ADD COLUMN "visibility" VARCHAR(8),
     ADD COLUMN "connectedBy" UUID,
     ADD COLUMN "githubUserId" VARCHAR(16),
-    ADD COLUMN "githubLogin" VARCHAR(39),
+    -- Check the full input. VARCHAR(39) can discard trailing spaces before the check.
+    ADD COLUMN "githubLogin" TEXT,
     ADD COLUMN "repositoryRole" VARCHAR(8),
     ADD COLUMN "lossReason" VARCHAR(32),
     ADD COLUMN "sharingConfirmedBy" UUID,
@@ -32,7 +33,7 @@ ALTER TABLE "ProjectGitHubRepository"
             AND "accountType" IN ('User', 'Organization')
             AND "visibility" IN ('public', 'private', 'internal')
             AND "connectedBy" IS NOT NULL
-            AND "githubLogin" ~ '^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$'
+            AND "githubLogin" COLLATE "C" ~ '^[A-Za-z0-9_-]{1,39}$'
             AND "repositoryRole" IN ('read', 'triage', 'write', 'maintain', 'admin')
             AND ("accessLost" = ("lossReason" IS NOT NULL))
             AND ("lossReason" IS NULL OR "lossReason" IN (
@@ -83,6 +84,17 @@ BEGIN
         NEW."sharingConfirmedAt" := NULL;
         NEW."sharingTextVersion" := NULL;
     ELSIF NEW."binding" = 'app' THEN
+        -- A recheck can change the login, but a new identity or target needs a disconnect.
+        IF TG_OP = 'UPDATE' AND OLD."binding" = 'app' AND (
+            NEW."connectedBy" IS DISTINCT FROM OLD."connectedBy"
+            OR NEW."githubUserId" IS DISTINCT FROM OLD."githubUserId"
+            OR NEW."appId" IS DISTINCT FROM OLD."appId"
+            OR NEW."installationId" IS DISTINCT FROM OLD."installationId"
+            OR NEW."accountId" IS DISTINCT FROM OLD."accountId"
+            OR NEW."repositoryId" IS DISTINCT FROM OLD."repositoryId"
+        ) THEN
+            RAISE EXCEPTION 'github_disconnect_required' USING ERRCODE = '23514';
+        END IF;
         EXECUTE format('SELECT "type" = ''TEAM'' FROM %I."Workspace" WHERE id = $1', TG_TABLE_SCHEMA)
             INTO team USING NEW."workspaceId";
         IF team IS DISTINCT FROM (NEW."sharingConfirmedBy" IS NOT NULL) THEN

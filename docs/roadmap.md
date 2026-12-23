@@ -53,7 +53,13 @@ The [project slot](database.md#github-project-connections-implemented-g1) can st
 
 ### Next phases (Planned)
 
-G2 adds Personal connection and access checks. G3 uses saved connections for lists, links and attachments. G4 adds webhook handling for multiple repositories. G5 adds Team authorization and confirmation. G6 expands repository details and CI status. The pilot remains until the owner moves the existing project.
+G2 adds Personal connections and access checks. Before you enable saved connections, do these checks.
+
+- Check GitHub's rules for repository owners with an underscore. The current owner pattern in `packages/contracts` excludes underscores.
+- Save GitHub's effective base permission (`permission`) in `repositoryRole` after a successful check. Do not save a custom `role_name`.
+- If the connector loses the required permission, keep the last successful role. Set `accessLost` to `true` and `lossReason` to `role_lost`. Clear the URL.
+
+G3 uses saved connections for lists, links and attachments. G4 adds webhook handling for multiple repositories. G5 adds Team authorization and confirmation. G6 expands repository details and CI status. The pilot remains until the owner moves the existing project.
 
 ## v0.3 — GitHub integration (Implemented and owner-accepted)
 

@@ -427,7 +427,7 @@ model ProjectGitHubRepository {
   visibility         String?   @db.VarChar(8)
   connectedBy        String?   @db.Uuid
   githubUserId       String?   @db.VarChar(16)
-  githubLogin        String?   @db.VarChar(39)
+  githubLogin        String?
   repositoryRole     String?   @db.VarChar(8)
   lossReason         String?   @db.VarChar(32)
   sharingConfirmedBy String?   @db.Uuid
