@@ -1,3 +1,5 @@
+import * as limits from "@/lib/api/rate-limit";
+import { Client, type QueryConfig, type QueryResult } from "pg";
 import { readContext } from "@/modules/github-repositories/read-context";
 import { getGitHubPilot } from "@/modules/github-repositories/provider";
 import { randomUUID } from "node:crypto";
@@ -648,10 +650,11 @@ it("refuses a matching Team pilot even with legacy records", async () => {
     await call(member, "resolveCompletedSessionPullRequest", undefined, pr.id),
     await call(member, "openTaskGitHubAttachment", undefined, saved.id),
     await call(member, taskCreate, issue(1)),
-    await call(member, sessionCreate, input()),
     await call(member, addPr, input()),
   ])
     expect(res.status).toBe(409);
+  sessionId = await completed(id, projectId, member.userId);
+  expect((await call(member, sessionCreate, input())).status).toBe(409);
   expect(server.calls).not.toHaveBeenCalled();
 });
 
@@ -693,6 +696,18 @@ it("rejects a sibling project and a shared start key in another Team", async () 
     },
   });
   expect((await call(other, "listCompletedSessionGitHubAttachments")).status).toBe(404);
+  const sameKey = await db.completedTimerSession.create({
+    data: {
+      workspaceId: foreign,
+      projectId: project.id,
+      startRequestKey: request.startRequestKey,
+      stoppedAt: new Date(),
+    },
+  });
+  const result = await readContext(other, foreign, project.id, {
+    request: { parent: { sessionId: sameKey.id }, change: true },
+  });
+  expect(result.canChange).toBe(true);
   projectId = sibling.id;
   for (const response of [
     await call(owner, taskList),
@@ -729,4 +744,55 @@ it("checks membership versions after the project lock even for removal", async (
   });
   expect((await pending).status).toBe(409);
   expect((await ok(await call(owner, "listPullRequestLinks"))).data).toEqual([link]);
+});
+
+it("checks each assignment separately in the same project", async () => {
+  taskId = (
+    await db.task.create({
+      data: { ...scope(), title: "Unassigned", type: "FEATURE", creationKey: randomUUID() },
+    })
+  ).id;
+  expect((await ok(await call(member, taskList))).rights).toEqual({
+    canAdd: false,
+    canRemove: false,
+  });
+  expect((await call(member, addPr, input())).status).toBe(403);
+  taskId = randomUUID();
+  expect((await call(owner, taskList)).status).toBe(404);
+  expect(server.calls).not.toHaveBeenCalled();
+});
+
+it("rejects a new membership between the receipt lookup and the first GitHub request", async () => {
+  const limit = limits.limitRequestsPerMinute;
+  vi.spyOn(limits, "limitRequestsPerMinute").mockImplementation(async (key, max, tx) => {
+    await limit(key, max, tx);
+    if (key.startsWith("github|link|"))
+      await db.workspaceMember.updateMany({
+        where: { workspaceId: id, userId: member.userId },
+        data: { membershipVersion: randomUUID() },
+      });
+  });
+  expect((await call(member, addPr, input())).status).toBe(409);
+  expect(server.calls).not.toHaveBeenCalled();
+});
+
+it("rolls back a removal if the session expires during the update", async () => {
+  const receipt = (await ok(await call(member, taskCreate, issue()), 201)).data;
+  const client: { query(config: QueryConfig): Promise<QueryResult> } = Client.prototype;
+  const run = client.query;
+  let updated = false;
+  vi.spyOn(client, "query").mockImplementation(function (this: Client, config, ...rest: unknown[]) {
+    if (config.text?.includes('UPDATE "public"."GitHubAttachment"')) updated = true;
+    if (updated && config.text?.includes("clock_timestamp() AS now")) {
+      config = {
+        ...config,
+        text: config.text.replace("clock_timestamp()", "clock_timestamp() + interval '1 year'"),
+      };
+    }
+    return Reflect.apply(run, this, [config, ...rest]);
+  });
+  expect((await call(member, "removeTaskGitHubAttachment", undefined, receipt.id)).status).toBe(
+    401,
+  );
+  expect((await ok(await call(member, taskList))).data).toMatchObject([{ id: receipt.id }]);
 });

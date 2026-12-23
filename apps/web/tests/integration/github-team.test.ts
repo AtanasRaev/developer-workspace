@@ -795,6 +795,7 @@ it("excludes Personal checks from Team limits, versions and transfer state", asy
     data: { membershipVersion: randomUUID() },
   });
   await access.current();
+  await access.check(access.first);
   await load(member);
   expect(await db.rateLimit.count({ where: { key: { startsWith: "github|automatic|" } } })).toBe(0);
 });
