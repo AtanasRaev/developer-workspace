@@ -534,7 +534,7 @@ export function savedAccess(
 
   async function check(before: typeof first, permission?: Permission): Promise<Slot> {
     const previous = operation.pending;
-    const result = await verifyAccess(before.app, target, operation);
+    const result = await verifyAccess(before.app, identity(before.slot), operation);
     if (result.status === "unavailable") {
       await current();
       throw new ApiError("SERVICE_UNAVAILABLE");

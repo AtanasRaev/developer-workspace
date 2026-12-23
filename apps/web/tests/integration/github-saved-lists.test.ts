@@ -1397,6 +1397,7 @@ it("checks session ownership under the save lock", async () => {
 });
 
 it("returns a temporary failure when a second older loss still races a new success", async () => {
+  const events = savedEvents();
   let checks = 0;
   server.handlers[lookup[4]!] = async () => {
     const checkedAt = new Date(Date.now() + 1000 * ++checks);
@@ -1407,7 +1408,38 @@ it("returns a temporary failure when a second older loss still races a new succe
   };
   expect((await load()).status).toBe(503);
   expect(checks).toBe(2);
+  expect(events).toMatchObject([{ outcome: "check_race" }]);
   expect((await slot()).accessLost).toBe(false);
+});
+
+it("uses the visibility at confirmation after a competing success and loss", async () => {
+  let denied = false;
+  server.handlers[lookup[4]!] = async () => {
+    if (denied) return Response.json(role);
+    await slots.updateMany({
+      data: { verifiedAt: new Date(Date.now() + 1000), listPermissions: 7, permissionsRevision: 1 },
+    });
+    denied = true;
+    return Response.json({ ...role, permission: "read" });
+  };
+  observeReads(async () => {
+    if (denied)
+      await slots.updateMany({
+        data: {
+          visibility: "public",
+          accessLost: true,
+          url: null,
+          lossReason: "visibility_changed",
+          revision: 2,
+        },
+      });
+  });
+  expect((await data(await manual())).state).toMatchObject({
+    status: "access_lost",
+    lossReason: "visibility_changed",
+    revision: 3,
+  });
+  expect(await slot()).toMatchObject({ visibility: "private", accessLost: true });
 });
 
 function savedEvents() {
