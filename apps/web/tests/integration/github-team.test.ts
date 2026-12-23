@@ -316,15 +316,21 @@ it("limits loss details to the Owner and isolates two Teams and a Personal proje
     expect(await slots.findFirstOrThrow({ where: { projectId: row.projectId } })).toEqual(row);
 });
 
+function emptyLists() {
+  for (const suffix of ["pulls", "branches", "issues", "commits"])
+    server.handlers["/repos/" + repo.full_name + "/" + suffix] = () => Response.json([]);
+  return ["PullRequests", "Branches", "Commits", "Issues"].map(
+    (list) => ["listGitHub" + list, undefined, "?revision=1"] as const,
+  );
+}
+
 it("scopes all four lists and controls after transfer and removal", async () => {
   const other = await createTeamWorkspace(db, owner.userId);
   const another = await project(other);
   await transfer();
   await seed(member);
   await fresh();
-  const reads = ["PullRequests", "Branches", "Commits", "Issues"].map(
-    (list) => ["listGitHub" + list, undefined, "?revision=1"] as const,
-  );
+  const reads = emptyLists();
   const writes = [
     ["getGitHubFlow"],
     ["changeGitHubFlow", { action: "start" }],
@@ -332,8 +338,6 @@ it("scopes all four lists and controls after transfer and removal", async () => 
     ["changeGitHubRepositoryConnection", { action: "disconnect", revision: 1 }],
     ["changeGitHubRepositoryConnection", { action: "check", revision: 1 }],
   ] as const;
-  for (const suffix of ["pulls", "branches", "issues", "commits"])
-    server.handlers["/repos/" + repo.full_name + "/" + suffix] = () => Response.json([]);
   for (const [op, body, query] of reads)
     expect((await request(owner, op, body, { id, projectId }, query)).status).toBe(200);
   server.calls.mockClear();
@@ -484,6 +488,37 @@ it.each(["removed", "signed out", "transferred", "disconnected", "rejoined"])(
   },
 );
 
+function holdChecks() {
+  let release!: () => void;
+  const barrier = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  server.handlers[lookup[4]!] = async () => {
+    await barrier;
+    return Response.json(admin);
+  };
+  return { release, count: () => paths().filter((path) => path === lookup[4]).length };
+}
+
+it("loads all four lists in parallel for one Team Member after the check expires", async () => {
+  await seed();
+  await slots.updateMany({
+    where: scope(),
+    data: { verifiedAt: new Date(0), listPermissions: 7, permissionsRevision: 1 },
+  });
+  const checks = holdChecks();
+  const responses = Promise.all(
+    emptyLists().map(([op, body, query]) => request(member, op, body, { id, projectId }, query)),
+  );
+  try {
+    await expect.poll(checks.count, { timeout: 3000 }).toBe(4);
+  } finally {
+    checks.release();
+    await responses;
+  }
+  expect((await responses).map((response) => response.status)).toEqual([200, 200, 200, 200]);
+});
+
 it("bounds simultaneous automatic checks across Team members", async () => {
   const saved = await seed();
   // Keep the test in one rate window even across a UTC minute boundary.
@@ -494,16 +529,9 @@ it("bounds simultaneous automatic checks across Team members", async () => {
       lastRequest: BigInt(Date.now() + 60000),
     },
   });
-  const readers = await Promise.all(Array.from({ length: 8 }, () => actor()));
+  const readers = await Promise.all(Array.from({ length: 25 }, () => actor()));
   await Promise.all(readers.map(add));
-  let release!: () => void;
-  const barrier = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  server.handlers[lookup[4]!] = async () => {
-    await barrier;
-    return Response.json(admin);
-  };
+  const checks = holdChecks();
   let limited = 0;
   const results = Promise.allSettled(
     readers.map((reader) =>
@@ -514,14 +542,17 @@ it("bounds simultaneous automatic checks across Team members", async () => {
     ),
   );
   try {
-    await expect.poll(() => limited).toBe(5);
-    await expect.poll(() => paths().filter((p) => p === lookup[4]).length).toBe(3);
+    await expect.poll(() => limited, { timeout: 3000 }).toBe(5);
+    await expect.poll(checks.count, { timeout: 3000 }).toBe(20);
+    const excess = await request(member, "listGitHubBranches", undefined, undefined, "?revision=1");
+    expect(excess.status).toBe(429);
   } finally {
-    release();
+    checks.release();
     await results;
   }
-  expect((await results).filter((r) => r.status === "fulfilled")).toHaveLength(3);
+  expect((await results).filter((r) => r.status === "fulfilled")).toHaveLength(20);
   expect(await load()).toMatchObject({ names: ["topic"] });
+  expect(checks.count()).toBe(20);
 });
 
 it("serializes Team check saves with transfer, departure, removal, disconnect, archive and time writes", async () => {

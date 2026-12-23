@@ -701,7 +701,9 @@ Use the [Personal connection routes](#personal-github-app-connections-implemente
 
 The required GitHub role is admin for private and internal repositories. Public repositories require write, maintain or admin. The server applies this rule to discovery, choice and each check. For Teams, the discovery fields `below_write` and `omittedBelowWrite` refer to this minimum. If a public repository becomes private, a connector below admin gets `role_lost` at the next check.
 
-Every current Member who can read the project can read the state and the [four lists](#saved-repository-lists-implemented-g3-part-1). A Member other than the Owner gets `canCheck: false`. The only loss reasons for this Member are `owner_changed` and `access_denied`. The state omits the GitHub identity, role, installation and confirmation. A list can start an automatic check for the connector. All users of one Team connection share a limit of three automatic checks per UTC minute. Excess requests give 429. The per-user limits still apply.
+Every current Member who can read the project can read the state and the [four lists](#saved-repository-lists-implemented-g3-part-1). A Member other than the Owner gets `canCheck: false`. The only loss reasons for this Member are `owner_changed` and `access_denied`. The state omits the GitHub identity, role, installation and confirmation.
+
+A successful access check is valid for ten minutes. When it expires, each of the four lists can start a check for the connector at the same time. The shared limit of 20 automatic checks per Team connection per UTC minute allows five Members to load all four lists at once. Additional checks give 429. The per-user limits and the installation pause still apply.
 
 An ownership transfer stops the lists immediately. The state gives `access_lost`, `owner_changed` and a null URL. The new Owner can disconnect and connect with their own GitHub account. If the original Owner gets the Team back, the next list requires a new check. If the connector leaves the Team, the database disconnects the repository.
 

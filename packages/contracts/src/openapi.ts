@@ -544,7 +544,7 @@ const githubRedirect = {
   },
 };
 const githubListAccess =
-  "Use a Personal Owner or Team Member session. The connector must still own the workspace. Each Team connection permits three automatic checks per UTC minute.";
+  "Use a Personal Owner or Team Member session. The connector must still own the workspace. Each Team connection permits 20 automatic checks per UTC minute. This allows five Members to load all four lists at the same time after a check expires.";
 const githubLimit = errorResponse("The user or connection request limit was reached.");
 const githubConflict = errorResponse("The App, project, connection or flow is unavailable.");
 

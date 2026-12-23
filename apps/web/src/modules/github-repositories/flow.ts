@@ -572,7 +572,7 @@ export function savedAccess(
   async function check(before: typeof first, permission?: Permission): Promise<Slot> {
     const previous = operation.pending;
     if (automatic && initial.team)
-      await limitRequestsPerMinute("github|automatic|" + before.slot.connectionId, 3);
+      await limitRequestsPerMinute("github|automatic|" + before.slot.connectionId, 20);
     const result = await verifyAccess(
       before.app,
       { ...identity(before.slot), team: initial.team },
