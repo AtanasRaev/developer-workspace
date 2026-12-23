@@ -33,7 +33,7 @@ import {
 } from "../setup/github-app";
 import { token } from "../setup/github-pilot";
 import { resetTestDatabase } from "../setup/reset-db";
-import { createSignedInUser, PASSWORD } from "../setup/users";
+import { createSignedInUser, createTeamWorkspace, PASSWORD } from "../setup/users";
 
 const db = getDb();
 const flows = db.gitHubConnectionFlow;
@@ -161,6 +161,14 @@ async function signIn() {
   return { ...a, cookie: sessionCookie(response)! };
 }
 
+async function addOwnerMember() {
+  const { id: userId } = await db.user.create({
+    data: { name: "Other", email: "other@example.com" },
+  });
+  await db.workspaceMember.create({ data: { workspaceId: a.id, userId, role: "OWNER" } });
+  return userId;
+}
+
 it("binds state to the exact session, spends it once and revokes before redirect", async () => {
   const { state, challenge } = await start();
   expect(await data(await call(a))).toEqual({ status: "pending" });
@@ -200,10 +208,46 @@ it("binds state to the exact session, spends it once and revokes before redirect
   expect(JSON.parse(String(calls.at(-1)![1].body)).access_token === oauth.access_token).toBe(true);
 });
 
+it.each(["App", "session", "user", "project"])(
+  "hides completed choices from another %s",
+  async (other) => {
+    const { flowId } = await ready();
+    let reader = a;
+    if (other === "App") vi.stubEnv("GITHUB_APP_ID", "12");
+    if (other === "session") reader = await signIn();
+    if (other === "user") {
+      const { userId } = await owner();
+      const { id: sessionId } = await db.session.findFirstOrThrow({ where: { userId } });
+      await db.workspaceMember.create({ data: { workspaceId: a.id, userId, role: "OWNER" } });
+      await flows.update({ where: { id: flowId }, data: { userId, sessionId } });
+    }
+    if (other === "project") reader = { ...a, projectId: await project(a.id) };
+    const response = await call(reader);
+    expect(await response.clone().text()).not.toContain('"candidates"');
+    expect(await data(response)).toEqual({ status: "expired" });
+    expect(logs).not.toContain("api.unhandled_error");
+  },
+);
+
+it("reads only the requested project and its own slot in the requested workspace", async () => {
+  const b = await owner();
+  await slots.create({ data: { workspaceId: a.id, projectId: await project(a.id), revision: 1 } });
+  await ready();
+  for (const projectId of [b.projectId, randomUUID()]) {
+    const response = await call({ ...a, projectId });
+    expect(response.status).toBe(404);
+    expect((await response.json()).error.code).toBe("NOT_FOUND");
+  }
+});
+
 it.each([
   "sign-out",
   "account deletion",
   "ownership transfer",
+  "workspace type change",
+  "replacement Personal workspace",
+  "session and flow user change",
+  "session user change",
   "role change",
   "session expiry by update",
   "session expiry by time",
@@ -216,7 +260,18 @@ it.each([
 ])("withholds choices after %s before the final flow read", async (change) => {
   const scope = { workspaceId: a.id, projectId: a.projectId };
   if (change === "slot connection") await slots.create({ data: { ...scope, revision: 1 } });
-  await ready();
+  const { flowId } = await ready();
+  const { sessionId } = await flows.findUniqueOrThrow({ where: { id: flowId } });
+  const otherUserId =
+    change === "session and flow user change" || change === "session user change"
+      ? await addOwnerMember()
+      : undefined;
+  if (change === "role change") {
+    // A different member and a different workspace each still have an OWNER.
+    await addOwnerMember();
+    await createTeamWorkspace(db, a.userId);
+  }
+  if (change === "session expiry by update") await signIn();
   if (change === "session expiry by time")
     await db.$executeRaw`UPDATE "Session" SET "expiresAt" = clock_timestamp() + interval '650 milliseconds' WHERE "userId"=${a.userId}::uuid`;
 
@@ -236,14 +291,25 @@ it.each([
         await db.workspace.update({ where: { id: a.id }, data: { ownerId: next.id } });
         if (change === "account deletion") await db.user.delete({ where: { id: a.userId } });
       }
+      if (change === "workspace type change" || change === "replacement Personal workspace")
+        await db.workspace.update({ where: { id: a.id }, data: { type: "TEAM" } });
+      if (change === "replacement Personal workspace") {
+        const id = await createTeamWorkspace(db, a.userId);
+        await db.workspace.update({ where: { id }, data: { type: "PERSONAL" } });
+      }
+      if (otherUserId) {
+        await db.session.update({ where: { id: sessionId }, data: { userId: otherUserId } });
+        if (change === "session and flow user change")
+          await flows.update({ where: { id: flowId }, data: { userId: otherUserId } });
+      }
       if (change === "role change")
-        await db.workspaceMember.updateMany({
-          where: { workspaceId: a.id },
+        await db.workspaceMember.update({
+          where: { workspaceId_userId: { workspaceId: a.id, userId: a.userId } },
           data: { role: "ADMIN" },
         });
       if (change === "session expiry by update")
-        await db.session.updateMany({
-          where: { userId: a.userId },
+        await db.session.update({
+          where: { id: sessionId },
           data: { expiresAt: new Date(0) },
         });
       if (change === "session expiry by time") await db.$executeRaw`SELECT pg_sleep(0.9)`;
@@ -577,7 +643,7 @@ async function waitForBlock(tx: Prisma.TransactionClient) {
   );
 }
 
-it.each(["session", "flow", "ownership"])(
+it.each(["session", "flow", "ownership", "state hash"])(
   "rejects a callback if %s changes while waiting",
   async (change) => {
     const { state } = await start();
@@ -593,6 +659,8 @@ it.each(["session", "flow", "ownership"])(
         });
       if (change === "flow")
         await tx.gitHubConnectionFlow.updateMany({ data: { expiresAt: new Date(0) } });
+      if (change === "state hash")
+        await tx.gitHubConnectionFlow.updateMany({ data: { stateHash: "a".repeat(64) } });
       if (change === "ownership")
         await tx.workspaceMember.updateMany({
           where: { workspaceId: a.id },
@@ -666,6 +734,55 @@ it("checks the flow user even when the session and state match", async () => {
   await failed(await finish(state));
   expect(server.calls).not.toHaveBeenCalled();
 });
+
+it.each(["state", "session", "user", "App"])(
+  "rejects a different %s at the callback lookup before locking",
+  async (field) => {
+    const { state } = await start();
+    const { sessionId, userId, id } = await flows.findFirstOrThrow();
+    if (field === "state")
+      await flows.update({ where: { id }, data: { stateHash: "a".repeat(64) } });
+    if (field === "session") {
+      await signIn();
+      const other = await db.session.findFirstOrThrow({
+        where: { userId, id: { not: sessionId } },
+      });
+      await flows.update({ where: { id }, data: { sessionId: other.id } });
+    }
+    if (field === "user")
+      await flows.update({ where: { id }, data: { userId: await addOwnerMember() } });
+    if (field === "App") vi.stubEnv("GITHUB_APP_ID", "12");
+    // The redirect hides the difference between a lookup failure and a later lock conflict.
+    const principal = { authMethod: "session", userId, sessionId } as const;
+    await expect(finishFlow(principal, { state, code })).rejects.toMatchObject({
+      code: "CONFLICT",
+      details: [{ code: "github_flow_invalid" }],
+    });
+    await failed(await finish(state));
+    expect(server.calls).not.toHaveBeenCalled();
+  },
+);
+
+it.each(["flow ID", "user", "App", "revision"])(
+  "rejects a different %s at the choice lock",
+  async (field) => {
+    const choice = await ready();
+    server.calls.mockClear();
+    if (field === "flow ID") choice.flowId = randomUUID();
+    if (field === "user")
+      await flows.update({
+        where: { id: choice.flowId },
+        data: { userId: await addOwnerMember() },
+      });
+    if (field === "App") vi.stubEnv("GITHUB_APP_ID", "12");
+    if (field === "revision")
+      await slots.create({ data: { workspaceId: a.id, projectId: a.projectId, revision: 1 } });
+    const response = await call(a, choice);
+    expect(response.status).toBe(409);
+    expect((await response.json()).error.details[0].code).toBe("github_connection_changed");
+    expect(server.calls).not.toHaveBeenCalled();
+  },
+);
 
 it("rejects an old tab after another GitHub identity connects the same repository", async () => {
   const old = await ready();
