@@ -404,7 +404,7 @@ function gate() {
 }
 
 it.each(["lost", "visibility", "sign-out", "archive"])(
-  "discards a late check after %s",
+  "withholds list data after %s during a check",
   async (change) => {
     const first = gate();
     const resume = gate();
@@ -425,10 +425,49 @@ it.each(["lost", "visibility", "sign-out", "archive"])(
     const saved = await slot();
     resume.resolve();
     expect((await late).status).toBe(change === "sign-out" ? 401 : 409);
-    expect(await slot()).toEqual(saved);
+    if (change === "archive")
+      expect(await slot()).toMatchObject({
+        name: repo.full_name,
+        permissionsRevision: saved.revision,
+        revision: saved.revision,
+      });
+    else expect(await slot()).toEqual(saved);
     expect(paths().filter((p) => p === base + "branches")).toHaveLength(0);
   },
 );
+
+it("confirms a competing loss after archive without starting another list", async () => {
+  await age(1);
+  server.handlers[base + "branches"] = () => new Response(null, { status: 404 });
+  let checks = 0;
+  server.handlers[lookup[4]!] = async () => {
+    if (++checks === 1) {
+      await age(0);
+      await db.project.updateMany({ data: { archivedAt: new Date() } });
+    }
+    return Response.json({ ...role, permission: "read" });
+  };
+  expect((await (await load()).json()).error.details[0].code).toBe("github_branch_access_lost");
+  expect(checks).toBe(2);
+  expect(await slot()).toMatchObject({ accessLost: true, lossReason: "role_lost" });
+});
+
+it.each(["save", "confirmation"])("blocks a manual check on archive before %s", async (step) => {
+  const archive = () => db.project.updateMany({ data: { archivedAt: new Date() } });
+  observeReads(async (_, n) => {
+    if (step === "confirmation" && n === 2) await archive();
+  });
+  server.handlers[lookup[4]!] = async () => {
+    if (step === "save") await archive();
+    else await age(0);
+    return Response.json({ ...role, permission: "read" });
+  };
+  const response = await manual();
+  expect(response.status).toBe(409);
+  expect((await response.json()).error.details[0].code).toBe("github_archived");
+  expect(paths().filter((p) => p === lookup[4])).toHaveLength(1);
+  expect(await slot()).toMatchObject({ revision: 1, accessLost: false });
+});
 
 it("checks session expiry after the last lock wait and rolls back a late save", async () => {
   const original = await slot();

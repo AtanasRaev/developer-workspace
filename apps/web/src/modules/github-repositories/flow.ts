@@ -491,18 +491,20 @@ export function savedAccess(
     return slot;
   }
 
-  function validate(row: Saved | null, project: { archivedAt: Date | null }, previous?: Saved) {
+  type Phase = "data" | "check" | "result";
+  function validate(
+    row: Saved | null,
+    project: Context["project"],
+    previous?: Saved,
+    phase: Phase = "result",
+  ) {
     const app = requireApp();
-    if (!item?.open && project.archivedAt) throw conflict("github_archived");
+    if (phase !== "check" && !item?.open && project.archivedAt) throw conflict("github_archived");
     const slot = binding(row, app);
     if (slot.revision === 2147483647) throw conflict("github_revision");
     if (previous) sameConnection(slot, previous);
     if (accessLost && slot.accessLost) throw conflict(accessLost);
     return { app, slot };
-  }
-
-  function snapshot(context: Context, previous?: Saved) {
-    return { ...context, ...validate(context.slot, context.project, previous) };
   }
 
   // G1 prevents changes to the IDs of a bound connection. Account type and
@@ -518,14 +520,18 @@ export function savedAccess(
       throw conflict();
   }
 
-  const first = snapshot(initial, item?.original);
+  const first = { ...initial, ...validate(initial.slot, initial.project, item?.original) };
   const target = identity(first.slot);
   const projectId = first.slot.projectId;
-  async function current(checkPause = false) {
-    return snapshot(
-      await readContext(principal, workspaceId, projectId, checkPause, item?.open),
-      first.slot,
+  async function current(phase: Phase = "result") {
+    const context = await readContext(
+      principal,
+      workspaceId,
+      projectId,
+      phase === "data",
+      item?.open,
     );
+    return { ...context, ...validate(context.slot, context.project, first.slot, phase) };
   }
 
   async function check(before: typeof first): Promise<Slot> {
@@ -574,7 +580,8 @@ export function savedAccess(
           select: slotSelect,
         });
       },
-      !!item?.open,
+      // An automatic check can update only the same connection after archive.
+      automatic,
     );
     if (value) {
       if (value.accessLost) operation.failure("access_denied");
@@ -585,7 +592,7 @@ export function savedAccess(
       throw new ApiError("SERVICE_UNAVAILABLE");
     }
     operation.confirmationUsed = true;
-    return check(await current());
+    return check(await current(automatic ? "check" : "result"));
   }
   return { first, current, check, target, operation, validate };
 }

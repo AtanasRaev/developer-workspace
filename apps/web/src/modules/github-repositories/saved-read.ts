@@ -53,7 +53,7 @@ export async function readSaved<
         permission,
         access.operation,
         async () => {
-          const gate = await access.current(true);
+          const gate = await access.current("data");
           if (gate.paused) throw new Paused();
           requireFresh(gate);
         },
@@ -62,27 +62,30 @@ export async function readSaved<
       // A verified create makes its final decision under the save lock.
       if (item?.create && (result.status === "selected" || result.status === "verified"))
         return await finish(result);
-      const after = await access.current();
       if (result.status === "temporary_failure") {
         access.operation.report(
           "diagnostic" in result ? result.diagnostic : access.operation.diagnostic(),
         );
+        await access.current();
         throw new ApiError("SERVICE_UNAVAILABLE");
       }
       if (result.status === "recheck") {
-        const checked = await refresh(after);
-        if (fresh(checked) && !hasPermission(checked.slot.listPermissions!, permission)) {
-          access.operation.failure("permission_missing");
-          return finish({ status: "permission_missing" });
-        }
-        if (item && result.itemDenied && fresh(checked)) {
+        try {
+          const checked = await refresh(await access.current("check"));
+          if (checked.project.archivedAt) throw conflict("github_archived");
+          if (!fresh(checked)) throw new ApiError("SERVICE_UNAVAILABLE");
+          if (!hasPermission(checked.slot.listPermissions!, permission)) {
+            access.operation.failure("permission_missing");
+            return finish({ status: "permission_missing" });
+          }
+          if (item && result.itemDenied) throw conflict(item.unavailable);
+          throw new ApiError("SERVICE_UNAVAILABLE");
+        } finally {
+          // Keep the denial if the full check did not report a more specific failure.
           access.operation.report(result.diagnostic);
-          throw conflict(item.unavailable);
         }
-        access.operation.report(result.diagnostic);
-        throw new ApiError("SERVICE_UNAVAILABLE");
       }
-      requireFresh(after);
+      requireFresh(await access.current());
       if (result.status === "permission_missing") access.operation.failure(result.status);
       if (result.status === "unavailable") access.operation.failure("unavailable");
       return finish(result);

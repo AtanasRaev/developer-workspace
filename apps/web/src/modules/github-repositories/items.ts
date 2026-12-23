@@ -4,6 +4,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
 import { limitRequestsPerMinute } from "@/lib/api/rate-limit";
 import { getDb } from "@/lib/db";
+import { getLogger, reduceLogArg } from "@/lib/logger";
 import type { Principal } from "@/modules/workspaces/authorization";
 import { configuredApp } from "./app";
 import { Expired, hasPermission, SavedOperation, type Permission } from "./app-provider";
@@ -168,10 +169,20 @@ export async function createSavedItem<T>(
     );
   } catch (error) {
     // Another request can commit the receipt during any check or lookup.
-    const receipt = await getDb().$transaction(async (db) => {
-      const { scope } = await lock(db);
-      return local(db, scope);
-    });
+    let receipt;
+    try {
+      receipt = await getDb().$transaction(async (db) => {
+        const { scope } = await lock(db);
+        return local(db, scope);
+      });
+    } catch (readError) {
+      if (readError instanceof ApiError && readError.code !== "INTERNAL_ERROR") throw readError;
+      getLogger().error(
+        { event: "github.receipt_read_failed", error: reduceLogArg(readError) },
+        "GitHub receipt read failed",
+      );
+      throw error;
+    }
     if (!receipt) throw error;
     diagnostic = undefined;
     return receipt;

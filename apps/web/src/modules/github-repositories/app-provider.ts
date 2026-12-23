@@ -321,9 +321,10 @@ type Stage = Exclude<Endpoint, "discovery"> | "signing" | "item";
 export class SavedOperation {
   constructor(
     readonly dataStage: "list" | "item" = "list",
-    readonly report = SavedOperation.report,
+    private readonly emit = SavedOperation.report,
   ) {}
   confirmationUsed = false;
+  private reported = false;
   private stage: Stage = "signing";
   private status?: number;
 
@@ -350,6 +351,12 @@ export class SavedOperation {
 
   failure(error?: unknown) {
     this.report(this.diagnostic(error));
+  }
+
+  report(diagnostic: ReturnType<SavedOperation["diagnostic"]>) {
+    if (this.reported) return;
+    this.reported = true;
+    this.emit(diagnostic);
   }
 
   static report(diagnostic: ReturnType<SavedOperation["diagnostic"]>) {
