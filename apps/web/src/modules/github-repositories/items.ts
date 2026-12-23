@@ -82,7 +82,10 @@ async function accessFor(
 ) {
   const { workspaceId, projectId } = original;
   if (kind === "PR" && !open) await limitRequestsPerMinute("github|link|" + principal.userId, 20);
-  const context = await readContext(principal, workspaceId, projectId, false, open);
+  const context = await readContext(principal, workspaceId, projectId, {
+    item: open,
+    ownerOnly: true,
+  });
   return savedAccess(context, accessLost(kind), { original, open, operation });
 }
 

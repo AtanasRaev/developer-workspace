@@ -71,11 +71,15 @@ The [App webhook](github-merge-webhook.md#personal-app-access-events-implemented
 
 The [App receiver](github-merge-webhook.md#personal-app-merges-implemented-g4-part-2) records each linked merge once in each eligible Personal workspace. The session list shows the marker on commit. Development activation and live checks remain open.
 
+### Team connections and lists (Implemented in the repository, G5 part 1)
+
+The [Team API](api.md#team-github-app-connections-implemented-g5-part-1) records the Owner's confirmation and permits current Members to read the four lists. Transfer stops access. The App functions support both workspace types. Deployment and live checks remain open.
+
 ### Next phases (Planned)
 
 After a production release that includes G2, check that every rollback target includes G2 before changing the attachment database constraint. Then enable writes for owner names with underscores in attachments, manual repository links and task and completed session pull request links. Test the G2 readers on the new rows before deployment.
 
-G5 adds Team authorization and confirmation. G6 expands repository details and CI status. The pilot remains until the owner moves the existing project.
+G5 part 2 adds Team links, attachments and merge markers. G6 expands repository details and CI status. The pilot remains until the owner moves the existing project.
 
 ## AI Agents monitoring (Planned)
 

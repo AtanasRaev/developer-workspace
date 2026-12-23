@@ -1,0 +1,743 @@
+import { randomUUID } from "node:crypto";
+import { GITHUB_TEAM_SHARING } from "@devws/contracts";
+import { beforeAll, beforeEach, afterAll, afterEach, it, expect, vi } from "vitest";
+import { getGitHubPilot } from "@/modules/github-repositories/provider";
+import { getDb } from "@/lib/db";
+import { readGitHubBranches, changeGitHubRepository } from "@/modules/github-repositories";
+import { createSavedItem } from "@/modules/github-repositories/items";
+import { transferTeamOwnership, leaveTeam, removeTeamMember } from "@/modules/workspaces/members";
+import { updateProject } from "@/modules/projects";
+import { createTimeEntry } from "@/modules/time-tracking";
+import { savedConnection, sharingConfirmation } from "../fixtures/github-connection";
+import { operationRequest, writeHeaders } from "../setup/authorization-fixtures";
+import {
+  fakeApp,
+  authorization,
+  listing,
+  repo,
+  githubUser,
+  role,
+  installation,
+  issued,
+  lookup,
+} from "../setup/github-app";
+import { configureGitHubPilot, issueInstallationPermissions } from "../setup/github-pilot";
+import { resetTestDatabase } from "../setup/reset-db";
+import { createSignedInUser, createTeamWorkspace } from "../setup/users";
+
+const db = getDb();
+const slots = db.projectGitHubRepository;
+const branches = "/repos/" + repo.full_name + "/branches";
+const admin = { ...role, permission: "admin" };
+const sharing = { confirmed: true, version: GITHUB_TEAM_SHARING.version };
+const branch = [{ name: "topic" }];
+async function actor(signIn = false) {
+  const email = randomUUID() + "@example.com";
+  const { userId, cookie } = signIn
+    ? await createSignedInUser(db, email)
+    : { userId: (await db.user.create({ data: { email, name: "Test" } })).id, cookie: "" };
+  const session = signIn
+    ? await db.session.findFirstOrThrow({ where: { userId } })
+    : await db.session.create({
+        data: { userId, token: randomUUID(), expiresAt: new Date(Date.now() + 600000) },
+      });
+  return { userId, cookie, authMethod: "session" as const, sessionId: session.id };
+}
+type Actor = Awaited<ReturnType<typeof actor>>;
+let owner: Actor, member: Actor;
+let server: ReturnType<typeof fakeApp>;
+let id: string, projectId: string;
+const scope = () => ({ workspaceId: id, projectId });
+const slot = () => slots.findFirstOrThrow({ where: scope() });
+const paths = () => server.calls.mock.calls.map(([url]) => new URL(url).pathname);
+async function project(workspaceId: string) {
+  return (
+    await db.project.create({ data: { workspaceId, name: "Synthetic", creationKey: randomUUID() } })
+  ).id;
+}
+async function membership(person: Actor) {
+  const { userId, membershipVersion } = await db.workspaceMember.findUniqueOrThrow({
+    where: { workspaceId_userId: { workspaceId: id, userId: person.userId } },
+  });
+  return { userId, membershipVersion };
+}
+async function add(person: Actor) {
+  await db.workspaceMember.create({
+    data: { userId: person.userId, workspaceId: id, role: "MEMBER" },
+  });
+}
+const transfer = async (from = owner, to = member) =>
+  transferTeamOwnership(from, id, await membership(to));
+const load = (person = member) =>
+  readGitHubBranches(person, id, projectId, { revision: 1, page: 1 });
+function request(person: Actor, op: string, body?: object, params = { id, projectId }, query = "") {
+  return operationRequest(
+    op,
+    { cookie: person.cookie, params, headers: writeHeaders, query, body: JSON.stringify(body) },
+    false,
+  );
+}
+async function data(res: Response) {
+  const body = await res.json();
+  expect(res.status, JSON.stringify(body.error)).toBe(200);
+  return body.data;
+}
+const state = (person: Actor) => request(person, "getGitHubRepositoryConnection").then(data);
+const change = (person: Actor, action: string, revision = 1) =>
+  request(person, "changeGitHubRepositoryConnection", { action, revision });
+const flow = (person: Actor, body?: object) =>
+  request(person, body ? "changeGitHubFlow" : "getGitHubFlow", body);
+async function start(person: Actor) {
+  return new URL(
+    (await data(await flow(person, { action: "start" }))).authorizeUrl,
+  ).searchParams.get("state")!;
+}
+const callback = (person: Actor, key: string) =>
+  request(
+    person,
+    "finishGitHubAuthorization",
+    undefined,
+    undefined,
+    "?state=" + key + "&code=synthetic",
+  );
+async function choice(person = owner) {
+  const res = await callback(person, await start(person));
+  expect(res.headers.get("location")).toContain("?github=choose");
+  const result = await data(await flow(person));
+  expect(result.candidates).toMatchObject([{ role: "admin", repositoryId: 44 }]);
+  return { action: "choose", repositoryId: 44, flowId: result.flowId };
+}
+async function seed(connected = owner, workspaceId = id, project = projectId) {
+  return slots.create({
+    data: {
+      ...savedConnection(workspaceId, project, connected.userId),
+      ...sharingConfirmation(connected.userId),
+    },
+  });
+}
+async function fresh() {
+  await slots.updateMany({
+    where: scope(),
+    data: { verifiedAt: new Date(), listPermissions: 7, permissionsRevision: 1 },
+  });
+}
+beforeAll(async () => {
+  await resetTestDatabase(db);
+  owner = await actor(true);
+  member = await actor(true);
+});
+beforeEach(async () => {
+  await db.rateLimit.deleteMany();
+  id = await createTeamWorkspace(db, owner.userId, [{ userId: member.userId, role: "MEMBER" }]);
+  projectId = await project(id);
+  server = fakeApp();
+  const candidate = { ...repo, permissions: { push: true, pull: true, admin: true } };
+  server.handlers[authorization[3]!] = () =>
+    Response.json({ ...listing, repositories: [candidate] });
+  server.handlers[lookup[0]!] = () =>
+    Response.json({ ...installation, permissions: issueInstallationPermissions });
+  server.handlers[lookup[1]!] = (_, init) =>
+    Response.json(
+      { ...issued, permissions: JSON.parse(String(init.body)).permissions },
+      { status: 201 },
+    );
+  server.handlers[lookup[4]!] = () => Response.json(admin);
+  server.handlers[branches] = () => Response.json(branch);
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+afterAll(() => db.$disconnect());
+
+it("binds explicit Team confirmation to the named candidate and preserves it through checks", async () => {
+  const input = await choice();
+  const personal = (
+    await db.workspace.findFirstOrThrow({ where: { ownerId: owner.userId, type: "PERSONAL" } })
+  ).id;
+  server.calls.mockClear();
+  for (const field of [
+    undefined,
+    { ...sharing, confirmed: false },
+    { confirmed: true },
+    { ...sharing, version: 2 },
+  ]) {
+    expect((await flow(owner, { ...input, sharing: field })).status).toBe(400);
+  }
+  expect(
+    (
+      await request(
+        owner,
+        "changeGitHubFlow",
+        { ...input, sharing },
+        { id: personal, projectId: await project(personal) },
+      )
+    ).status,
+  ).toBe(400);
+  expect(server.calls).not.toHaveBeenCalled();
+  const confirm = () => flow(owner, { ...input, sharing });
+  server.handlers[lookup[4]!] = () => Response.json(role);
+  expect((await confirm()).status).toBe(409);
+  server.handlers[lookup[4]!] = () => Response.json(admin);
+  server.handlers[lookup[2]!] = () =>
+    Response.json({ ...listing, repositories: [{ ...repo, full_name: "owner_org/Renamed" }] });
+  server.handlers["/repos/owner_org/Renamed/collaborators/connector_org/permission"] = () =>
+    Response.json(admin);
+  expect((await (await confirm()).json()).error.details[0].code).toBe(
+    "github_confirmation_changed",
+  );
+  expect(await slots.count({ where: scope() })).toBe(0);
+  delete server.handlers[lookup[2]!];
+  const clock = async () =>
+    (await db.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`)[0]!.now;
+  const before = await clock();
+  vi.spyOn(Date, "now").mockReturnValue(0);
+  await data(await confirm());
+  vi.restoreAllMocks();
+  const { sharingConfirmedAt } = await slot();
+  expect(sharingConfirmedAt!.getTime()).toBeGreaterThanOrEqual(before.getTime());
+  expect(sharingConfirmedAt!.getTime()).toBeLessThanOrEqual((await clock()).getTime() + 1);
+  const proof = {
+    sharingConfirmedAt,
+    sharingConfirmedBy: owner.userId,
+    sharingTextVersion: sharing.version,
+  };
+  expect(await slot()).toMatchObject(proof);
+  await slots.updateMany({ where: scope(), data: { verifiedAt: new Date(0) } });
+  expect(await load()).toMatchObject({ names: ["topic"] });
+  expect(await slot()).toMatchObject(proof);
+  await data(await change(owner, "check"));
+  expect(await slot()).toMatchObject(proof);
+  await data(await change(owner, "disconnect", 2));
+  expect(await slot()).toMatchObject({
+    sharingConfirmedAt: null,
+    sharingConfirmedBy: null,
+    sharingTextVersion: null,
+  });
+});
+
+it("refuses Member controls and isolates a transfer before callback or during choice", async () => {
+  const input = await choice();
+  server.calls.mockClear();
+  for (const res of [
+    await flow(member),
+    await flow(member, { action: "start" }),
+    await flow(member, { ...input, sharing }),
+    await change(member, "check"),
+    await change(member, "disconnect"),
+  ])
+    expect(res.status).toBe(403);
+  expect(server.calls).not.toHaveBeenCalled();
+  server.handlers[lookup[4]!] = async () => {
+    await transfer();
+    return Response.json(admin);
+  };
+  expect((await flow(owner, { ...input, sharing })).status).toBe(403);
+  expect(await slots.count({ where: scope() })).toBe(0);
+  const key = await start(member);
+  await transfer(member, owner);
+  server.calls.mockClear();
+  expect((await callback(member, key)).headers.get("location")).toMatch(/\/app\?github=failed$/);
+  expect(server.calls).not.toHaveBeenCalled();
+});
+
+it("computes owner_changed without a write, checks again on return and accepts a new connector", async () => {
+  await seed();
+  await fresh();
+  const old = await slot();
+  await transfer();
+  for (const person of [owner, member]) {
+    expect(await state(person)).toMatchObject({
+      status: "access_lost",
+      lossReason: "owner_changed",
+      url: null,
+      capabilities: { canCheck: false },
+    });
+    await expect(load(person)).rejects.toMatchObject({ code: "CONFLICT" });
+  }
+  expect((await change(owner, "disconnect")).status).toBe(403);
+  expect((await change(member, "check")).status).toBe(409);
+  expect(await slot()).toEqual(old);
+  expect(server.calls).not.toHaveBeenCalled();
+  await transfer(member, owner);
+  expect(await load()).toMatchObject({ names: ["topic"] });
+  expect(paths()).toContain(lookup[3]);
+  await transfer();
+  await data(await change(member, "disconnect"));
+  const user = { ...githubUser, id: 66, login: "second" };
+  server.handlers["/user"] = server.handlers["/user/66"] = () => Response.json(user);
+  server.handlers["/repos/" + repo.full_name + "/collaborators/second/permission"] = () =>
+    Response.json({ ...admin, user });
+  await data(await flow(member, { ...(await choice(member)), sharing }));
+  expect(await slot()).toMatchObject({
+    connectedBy: member.userId,
+    sharingConfirmedBy: member.userId,
+    githubUserId: "66",
+  });
+  await expect(load(owner)).rejects.toMatchObject({ code: "CONFLICT" });
+  expect(await readGitHubBranches(owner, id, projectId, { revision: 3, page: 1 })).toMatchObject({
+    names: ["topic"],
+  });
+});
+
+it("limits loss details to the Owner and isolates two Teams and a Personal project", async () => {
+  await seed();
+  const other = await createTeamWorkspace(db, owner.userId);
+  const sibling = await seed(owner, other, await project(other));
+  const personal = (
+    await db.workspace.findFirstOrThrow({ where: { ownerId: owner.userId, type: "PERSONAL" } })
+  ).id;
+  const own = await slots.create({
+    data: savedConnection(personal, await project(personal), owner.userId),
+  });
+  server.handlers[lookup[4]!] = () => new Response(null, { status: 502 });
+  await expect(load()).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+  expect((await slot()).accessLost).toBe(false);
+  server.handlers[lookup[4]!] = () => Response.json({ ...admin, user: { ...githubUser, id: 88 } });
+  const denied = await request(member, "listGitHubBranches", undefined, undefined, "?revision=1");
+  expect(denied.status).toBe(409);
+  expect(await denied.text()).not.toMatch(/role|connector|permission|installation/i);
+  const visible = await state(member);
+  expect(visible).toMatchObject({
+    status: "access_lost",
+    url: null,
+    lossReason: "access_denied",
+    capabilities: { canCheck: false },
+  });
+  expect(JSON.stringify(visible)).not.toMatch(
+    /role|connector|githubUser|githubLogin|installation|sharing|connectedBy/i,
+  );
+  expect(await state(owner)).toMatchObject({
+    lossReason: "role_lost",
+    capabilities: { canCheck: true },
+  });
+  for (const row of [own, sibling])
+    expect(await slots.findFirstOrThrow({ where: { projectId: row.projectId } })).toEqual(row);
+});
+
+it("scopes all four lists and controls after transfer and removal", async () => {
+  const other = await createTeamWorkspace(db, owner.userId);
+  const another = await project(other);
+  await transfer();
+  await seed(member);
+  await fresh();
+  const reads = ["PullRequests", "Branches", "Commits", "Issues"].map(
+    (list) => ["listGitHub" + list, undefined, "?revision=1"] as const,
+  );
+  const writes = [
+    ["getGitHubFlow"],
+    ["changeGitHubFlow", { action: "start" }],
+    ["changeGitHubFlow", { action: "choose", repositoryId: 44, flowId: randomUUID(), sharing }],
+    ["changeGitHubRepositoryConnection", { action: "disconnect", revision: 1 }],
+    ["changeGitHubRepositoryConnection", { action: "check", revision: 1 }],
+  ] as const;
+  for (const suffix of ["pulls", "branches", "issues", "commits"])
+    server.handlers["/repos/" + repo.full_name + "/" + suffix] = () => Response.json([]);
+  for (const [op, body, query] of reads)
+    expect((await request(owner, op, body, { id, projectId }, query)).status).toBe(200);
+  server.calls.mockClear();
+  for (const [op, body] of writes) expect((await request(owner, op, body)).status).toBe(403);
+  await removeTeamMember(member, id, await membership(owner));
+  for (const [op, body, query] of [
+    ...reads,
+    ...writes,
+    ["getGitHubRepositoryConnection"] as const,
+  ]) {
+    for (const [person, params, code] of [
+      [owner, { id, projectId }, "WORKSPACE_NOT_FOUND"],
+      [member, { id: other, projectId: another }, "WORKSPACE_NOT_FOUND"],
+      [member, { id, projectId: another }, "NOT_FOUND"],
+      [owner, { id: other, projectId }, "NOT_FOUND"],
+    ] as const) {
+      const response = await request(person, op, body, params, query);
+      expect(response.status, op).toBe(404);
+      expect((await response.json()).error.code, op).toBe(code);
+    }
+  }
+  expect(server.calls).not.toHaveBeenCalled();
+});
+
+it("requires admin immediately when a public Team repository becomes private", async () => {
+  await seed();
+  await slots.updateMany({ where: scope(), data: { visibility: "public" } });
+  server.handlers[lookup[4]!] = () => Response.json(role);
+  await expect(load()).rejects.toMatchObject({ code: "CONFLICT" });
+  expect(await slot()).toMatchObject({ visibility: "private", lossReason: "role_lost" });
+  expect(paths()).not.toContain(branches);
+});
+
+it.each(["access", "scope", "data", "cleanup"])(
+  "stops a Team list on transfer during %s",
+  async (stage) => {
+    await seed();
+    if (stage !== "access") await fresh();
+    const path = {
+      access: lookup[4]!,
+      scope: lookup[2]!,
+      data: branches,
+      cleanup: "/installation/token",
+    }[stage]!;
+    let moved = false;
+    server.handlers[path] = async () => {
+      await transfer();
+      moved = true;
+      if (stage === "cleanup") return new Response(null, { status: 204 });
+      return Response.json(stage === "access" ? admin : stage === "scope" ? listing : branch);
+    };
+    await expect(load()).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(moved).toBe(true);
+    expect(paths().includes(branches)).toBe(stage === "data" || stage === "cleanup");
+    expect((await slot()).verifiedAt).toEqual(
+      stage === "access" ? new Date("2026-01-02T03:04:05.000Z") : expect.any(Date),
+    );
+  },
+);
+
+it.each([
+  "remove",
+  "leave",
+  "delete",
+  "sign out",
+  "rejoin",
+  "connector leaves",
+  "connector removed",
+  "connector deleted",
+])("withholds a Team list during and after %s", async (change) => {
+  const reader = await actor();
+  await add(reader);
+  const connector = change === "connector deleted" ? await actor() : owner;
+  if (connector !== owner) {
+    await add(connector);
+    await transfer(owner, connector);
+  }
+  const old = await seed(connector);
+  const version = await membership(reader);
+  const departure = change.startsWith("connector");
+  if (!departure) await fresh();
+  const endpoint = departure ? lookup[4]! : branches;
+  let changed = false;
+  server.handlers[endpoint] = async () => {
+    if (departure) {
+      await transfer(connector, member);
+      const oldOwner = await membership(connector);
+      if (change === "connector leaves") await leaveTeam(connector, id, oldOwner);
+      if (change === "connector removed") await removeTeamMember(member, id, oldOwner);
+      if (change === "connector deleted") await db.user.delete({ where: { id: connector.userId } });
+    } else if (change === "remove") await removeTeamMember(owner, id, version);
+    else if (change === "sign out") await db.session.delete({ where: { id: reader.sessionId } });
+    else if (change === "delete") await db.user.delete({ where: { id: reader.userId } });
+    else {
+      await leaveTeam(reader, id, version);
+      if (change === "rejoin") await add(reader);
+    }
+    changed = true;
+    return Response.json(departure ? admin : branch);
+  };
+  const error =
+    departure || change === "rejoin"
+      ? "CONFLICT"
+      : change === "sign out"
+        ? "UNAUTHENTICATED"
+        : "WORKSPACE_NOT_FOUND";
+  await expect(load(reader)).rejects.toMatchObject({ code: error });
+  expect(changed).toBe(true);
+  if (departure)
+    expect(await slot()).toMatchObject({
+      connectedBy: null,
+      binding: null,
+      sharingConfirmedAt: null,
+      revision: old.revision + 1,
+    });
+  server.calls.mockClear();
+  delete server.handlers[endpoint];
+  if (change !== "rejoin") await expect(load(reader)).rejects.toMatchObject({ code: error });
+  expect(server.calls).not.toHaveBeenCalled();
+});
+
+it.each(["removed", "signed out", "transferred", "disconnected", "rejoined"])(
+  "drops a confirmed denial if the caller is %s during a check",
+  async (change) => {
+    const reader = await actor();
+    await add(reader);
+    const old = await seed();
+    server.handlers[lookup[4]!] = async () => {
+      if (change === "removed" || change === "rejoined")
+        await removeTeamMember(owner, id, await membership(reader));
+      if (change === "rejoined") await add(reader);
+      if (change === "signed out") await db.session.delete({ where: { id: reader.sessionId } });
+      if (change === "transferred") await transfer();
+      if (change === "disconnected")
+        await changeGitHubRepository(owner, id, projectId, { action: "disconnect", revision: 1 });
+      return Response.json(role);
+    };
+    await expect(load(reader)).rejects.toMatchObject({
+      code:
+        change === "removed"
+          ? "WORKSPACE_NOT_FOUND"
+          : change === "signed out"
+            ? "UNAUTHENTICATED"
+            : "CONFLICT",
+    });
+    if (change === "disconnected") expect((await slot()).binding).toBeNull();
+    else expect(await slot()).toEqual(old);
+  },
+);
+
+it("bounds simultaneous automatic checks across Team members", async () => {
+  const saved = await seed();
+  // Keep the test in one rate window even across a UTC minute boundary.
+  await db.rateLimit.create({
+    data: {
+      key: "github|automatic|" + saved.connectionId,
+      count: 0,
+      lastRequest: BigInt(Date.now() + 60000),
+    },
+  });
+  const readers = await Promise.all(Array.from({ length: 8 }, () => actor()));
+  await Promise.all(readers.map(add));
+  let release!: () => void;
+  const barrier = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  server.handlers[lookup[4]!] = async () => {
+    await barrier;
+    return Response.json(admin);
+  };
+  let limited = 0;
+  const results = Promise.allSettled(
+    readers.map((reader) =>
+      load(reader).catch((error) => {
+        if (error.code === "RATE_LIMITED") limited++;
+        throw error;
+      }),
+    ),
+  );
+  try {
+    await expect.poll(() => limited).toBe(5);
+    await expect.poll(() => paths().filter((p) => p === lookup[4]).length).toBe(3);
+  } finally {
+    release();
+    await results;
+  }
+  expect((await results).filter((r) => r.status === "fulfilled")).toHaveLength(3);
+  expect(await load()).toMatchObject({ names: ["topic"] });
+});
+
+it("serializes Team check saves with transfer, departure, removal, disconnect, archive and time writes", async () => {
+  await seed();
+  const readers = await Promise.all([actor(), actor(), actor()]);
+  await Promise.all(readers.map(add));
+  const [leaving, removed, next] = await Promise.all([
+    membership(readers[0]!),
+    membership(readers[1]!),
+    membership(member),
+  ]);
+  let reads: Promise<PromiseSettledResult<unknown>[]> | undefined;
+  let writes: Promise<PromiseSettledResult<unknown>[]> | undefined;
+  await db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "Project" WHERE id=${projectId}::uuid FOR NO KEY UPDATE`;
+    reads = Promise.allSettled(readers.map(load));
+    // Each save already holds SHARE on the Team and both membership rows.
+    await expect
+      .poll(
+        async () => {
+          await tx.$executeRaw`SELECT pg_stat_clear_snapshot()`;
+          const [row] = await tx.$queryRaw<{ waiting: number }[]>`
+        SELECT count(*)::int AS waiting FROM pg_locks WHERE NOT granted AND pid IN (
+          SELECT pid FROM pg_stat_activity WHERE datname=current_database() AND query LIKE '%FROM "Project" WHERE "workspaceId"%FOR NO KEY UPDATE%'
+        )`;
+          return row?.waiting;
+        },
+        { timeout: 3000 },
+      )
+      .toBe(3);
+    for (const { userId } of [owner, ...readers]) {
+      await tx.$executeRaw`SAVEPOINT probe`;
+      await expect(
+        tx.$queryRaw`SELECT 1 FROM "WorkspaceMember" WHERE "workspaceId"=${id}::uuid AND "userId"=${userId}::uuid FOR NO KEY UPDATE NOWAIT`,
+      ).rejects.toMatchObject({
+        code: "P2010",
+        meta: { driverAdapterError: { cause: { code: "55P03" } } },
+      });
+      await tx.$executeRaw`ROLLBACK TO SAVEPOINT probe`;
+    }
+    await tx.$queryRaw`SELECT 1 FROM "WorkspaceMember" WHERE "workspaceId"=${id}::uuid AND "userId"=${member.userId}::uuid FOR NO KEY UPDATE NOWAIT`;
+    writes = Promise.allSettled([
+      transferTeamOwnership(owner, id, next!),
+      leaveTeam(readers[0]!, id, leaving!),
+      removeTeamMember(owner, id, removed!),
+      changeGitHubRepository(owner, id, projectId, { action: "disconnect", revision: 1 }),
+      updateProject(owner, id, projectId, { archive: true, revision: 0 }),
+      createTimeEntry(owner, id, projectId, {
+        creationKey: randomUUID(),
+        startsAt: "2026-01-01T10:00:00Z",
+        endsAt: "2026-01-01T10:05:00Z",
+      }),
+    ]);
+    await expect
+      .poll(
+        async () => {
+          await tx.$executeRaw`SELECT pg_stat_clear_snapshot()`;
+          const [row] = await tx.$queryRaw<{ waiting: number }[]>`
+        SELECT count(*)::int AS waiting FROM pg_locks WHERE NOT granted AND pid IN (
+          SELECT pid FROM pg_stat_activity WHERE datname=current_database() AND query LIKE '%FROM "Workspace"%FOR NO KEY UPDATE%'
+        )`;
+          return row?.waiting;
+        },
+        { timeout: 2000 },
+      )
+      .toBeGreaterThan(0);
+  });
+  const results = [...(await reads!), ...(await writes!)];
+  expect(results).toHaveLength(9);
+  for (const result of results)
+    if (result.status === "rejected")
+      expect(["FORBIDDEN", "CONFLICT", "WORKSPACE_NOT_FOUND"]).toContain(result.reason.code);
+  expect((await writes!)[0]!.status).toBe("fulfilled");
+  expect(paths().filter((p) => p === lookup[4])).toHaveLength(3);
+});
+
+it.each(["owner ID", "membership role", "connector ID"])(
+  "requires the connector's %s in this Team",
+  async (field) => {
+    await seed(field === "connector ID" ? member : owner);
+    await createTeamWorkspace(db, owner.userId);
+    if (field === "owner ID")
+      await db.workspace.update({ where: { id }, data: { ownerId: member.userId } });
+    if (field === "membership role")
+      await db.workspaceMember.updateMany({
+        where: { workspaceId: id, userId: owner.userId },
+        data: { role: "MEMBER" },
+      });
+    expect(await state(member)).toMatchObject({
+      status: "access_lost",
+      lossReason: "owner_changed",
+      url: null,
+    });
+    await expect(load()).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(server.calls).not.toHaveBeenCalled();
+  },
+);
+
+it("keeps the pilot unavailable even with matching Team settings", async () => {
+  configureGitHubPilot(id);
+  expect(await state(owner)).toMatchObject({ status: "disconnected", canVerify: false });
+  expect((await change(owner, "preview", 0)).status).toBe(404);
+  await slots.create({
+    data: {
+      ...scope(),
+      revision: 1,
+      binding: getGitHubPilot(id)!.fingerprint,
+      repositoryId: "44",
+      name: repo.full_name,
+      url: repo.html_url,
+      verifiedAt: new Date(),
+    },
+  });
+  expect((await change(owner, "check")).status).toBe(409);
+  await expect(load()).rejects.toMatchObject({ details: [{ code: "github_connection_changed" }] });
+  expect((await data(await change(owner, "disconnect"))).state.canVerify).toBe(false);
+  await expect(load()).rejects.toMatchObject({ details: [{ code: "github_connection_changed" }] });
+  expect(server.calls).not.toHaveBeenCalled();
+});
+
+it("keeps Team links disabled at the saved item check", async () => {
+  const saved = await seed();
+  await expect(
+    createSavedItem(
+      owner,
+      saved,
+      { kind: "PR", number: 31 },
+      async () => undefined,
+      async () => undefined,
+    ),
+  ).rejects.toMatchObject({ code: "WORKSPACE_NOT_FOUND" });
+  expect(server.calls).not.toHaveBeenCalled();
+});
+
+it("checks ownership again after a disconnect waits for the workspace", async () => {
+  const old = await seed();
+  let disconnect!: Promise<Response>;
+  await db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "Workspace" WHERE id=${id}::uuid FOR NO KEY UPDATE`;
+    disconnect = change(owner, "disconnect");
+    await expect
+      .poll(async () => {
+        await tx.$executeRaw`SELECT pg_stat_clear_snapshot()`;
+        const [row] = await tx.$queryRaw<{ blocked: boolean }[]>`
+        SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname=current_database()
+          AND pg_backend_pid()=ANY(pg_blocking_pids(pid))) AS blocked`;
+        return row?.blocked;
+      })
+      .toBe(true);
+    await tx.workspace.update({ where: { id }, data: { ownerId: member.userId } });
+    await tx.workspaceMember.updateMany({
+      where: { workspaceId: id, userId: owner.userId },
+      data: { role: "MEMBER" },
+    });
+    await tx.workspaceMember.updateMany({
+      where: { workspaceId: id, userId: member.userId },
+      data: { role: "OWNER" },
+    });
+  });
+  expect((await disconnect).status).toBe(403);
+  expect(await slot()).toEqual(old);
+});
+
+it("discards a check if ownership changes twice during the request", async () => {
+  const reader = await actor();
+  await add(reader);
+  const old = await seed();
+  server.handlers[lookup[4]!] = async () => {
+    await transfer();
+    await transfer(member, owner);
+    return Response.json(admin);
+  };
+  await expect(load(reader)).rejects.toMatchObject({ code: "CONFLICT" });
+  expect(await slot()).toEqual(old);
+});
+
+it("does not give a new Member a role error after transfer during choice", async () => {
+  const input = await choice();
+  server.handlers[lookup[4]!] = async () => {
+    await transfer();
+    return Response.json(role);
+  };
+  const res = await flow(owner, { ...input, sharing });
+  expect(res.status).toBe(403);
+  expect(await res.text()).not.toContain("role_lost");
+});
+
+it("omits a private Team candidate with write access", async () => {
+  delete server.handlers[authorization[3]!];
+  await callback(owner, await start(owner));
+  expect(await data(await flow(owner))).toMatchObject({ status: "failed", reason: "below_write" });
+});
+
+it("checks a visibility change before the Team data call and requires another check", async () => {
+  await seed();
+  await fresh();
+  expect(await state(member)).toMatchObject({
+    capabilities: { canCheck: false, branches: "available" },
+    lossReason: null,
+  });
+  server.handlers[lookup[2]!] = () =>
+    Response.json({ ...listing, repositories: [{ ...repo, visibility: "internal" }] });
+  await expect(load()).rejects.toMatchObject({ code: "CONFLICT" });
+  expect(paths()).not.toContain(branches);
+  expect(await slot()).toMatchObject({ lossReason: "visibility_changed", visibility: "internal" });
+  expect(await state(member)).toMatchObject({ lossReason: "access_denied" });
+});
+
+it("distinguishes a stored owner change from a role failure", async () => {
+  await seed();
+  await slots.updateMany({
+    where: scope(),
+    data: { url: null, accessLost: true, lossReason: "owner_changed" },
+  });
+  expect(await state(member)).toMatchObject({
+    lossReason: "owner_changed",
+    capabilities: { canCheck: false },
+  });
+});

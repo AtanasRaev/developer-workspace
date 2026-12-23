@@ -4,7 +4,7 @@ import { z } from "zod";
 import { Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
-import { personalOwnerFilter, type Principal } from "@/modules/workspaces/authorization";
+import { type Principal } from "@/modules/workspaces/authorization";
 import { slotSelect } from "./connection";
 
 export const savedSelect = {
@@ -22,7 +22,11 @@ export type Saved = Prisma.ProjectGitHubRepositoryGetPayload<{ select: typeof sa
 type Row = Saved & {
   workspace: string;
   role: string;
+  team: boolean;
   owned: boolean;
+  connectorOwner: boolean;
+  connectorVersion: string | null;
+  membershipVersion: string | null;
   live: boolean;
   project: string | null;
   archivedAt: Date | null;
@@ -51,23 +55,32 @@ function activeItem(item?: OpenItem) {
       AND a."workspaceId" = p."workspaceId" AND a."projectId" = p.id AND a."removedAt" IS NULL)`;
 }
 
-// Use the membership's workspace ID for both joins. Keep the error order of
-// requirePersonalWorkspaceOwner, even for an invalid or foreign project.
+// Match project read access. Check the caller and connector in the same snapshot
+// as the project, even when the caller can only read the connection.
 export async function readContext(
   principal: Principal,
   workspace: string,
   projectId: string,
-  checkPause = false,
-  item?: OpenItem,
+  {
+    checkPause = false,
+    item,
+    ownerOnly = false,
+    db = getDb(),
+  }: {
+    checkPause?: boolean;
+    item?: OpenItem;
+    ownerOnly?: boolean;
+    db?: Prisma.TransactionClient;
+  } = {},
 ) {
   if (principal.authMethod !== "session") throw new ApiError("UNAUTHENTICATED");
   if (!z.uuid().safeParse(workspace).success) throw new ApiError("WORKSPACE_NOT_FOUND");
   const project = ProjectIdParams.shape.projectId.safeParse(projectId).data ?? null;
-  const owner = personalOwnerFilter(principal.userId);
   const sent = performance.now();
-  const [row] = await getDb().$queryRaw<Row[]>`
+  const [row] = await db.$queryRaw<Row[]>`
     SELECT statement_timestamp() AS started, ${activeItem(item)} AS active, m."workspaceId" AS workspace, m.role,
-      w.id IS NOT NULL AS owned, p.id AS project, p."archivedAt",
+      w.type='TEAM' AS team, w."ownerId"=m."userId" AS owned, m."membershipVersion",
+      connector."userId" IS NOT NULL AS "connectorOwner", connector."membershipVersion" AS "connectorVersion", p.id AS project, p."archivedAt",
       EXISTS (SELECT FROM "Session" s WHERE s.id = ${principal.sessionId}::uuid
         AND s."userId" = m."userId" AND s."expiresAt" > statement_timestamp()) AS live,
       ${checkPause} AND EXISTS (SELECT FROM "GitHubPause" r
@@ -76,24 +89,34 @@ export async function readContext(
       slot."workspaceId", slot."projectId", slot.revision, slot.binding, slot."repositoryId",
       slot.name, slot.url, slot."verifiedAt", slot."accessLost", slot."appId", slot."lossReason",
       slot."connectedBy", slot."listPermissions", slot."permissionsRevision", slot."installationId",
-      slot."accountId", slot."accountType", slot."githubUserId", slot.visibility, slot."connectionId", slot."recheckAt"
+      slot."accountId", slot."accountType", slot."githubUserId", slot.visibility, slot."connectionId",
+      -- A transfer back to the connector must invalidate even a recent check.
+      greatest(slot."recheckAt", CASE WHEN w.type='TEAM' THEN w."updatedAt" END) AS "recheckAt"
     FROM "WorkspaceMember" m
-    LEFT JOIN "Workspace" w ON w.id = m."workspaceId"
-      AND w."ownerId" = ${owner.workspace.ownerId}::uuid AND w.type = ${owner.workspace.type}::"WorkspaceType"
+    JOIN "Workspace" w ON w.id = m."workspaceId"
     LEFT JOIN "Project" p ON p."workspaceId" = w.id AND p.id = ${project}::uuid
     LEFT JOIN "ProjectGitHubRepository" slot ON slot."workspaceId" = p."workspaceId" AND slot."projectId" = p.id
+    LEFT JOIN "WorkspaceMember" connector ON connector."workspaceId"=m."workspaceId"
+      AND connector."userId"=slot."connectedBy" AND connector."userId"=w."ownerId" AND connector.role='OWNER'
     WHERE m."workspaceId" = ${workspace}::uuid AND m."userId" = ${principal.userId}::uuid`;
   if (!row) throw new ApiError("WORKSPACE_NOT_FOUND");
-  if (row.role !== owner.role) throw new ApiError("FORBIDDEN");
-  if (!row.owned) throw new ApiError("WORKSPACE_NOT_FOUND");
+  if (ownerOnly || !row.team) {
+    if (row.role !== "OWNER") throw new ApiError("FORBIDDEN");
+    if (!row.owned) throw new ApiError("WORKSPACE_NOT_FOUND");
+  }
   if (!row.project) throw new ApiError("NOT_FOUND");
   if (!row.live) throw new ApiError("UNAUTHENTICATED");
   if (!row.active) throw new ApiError("NOT_FOUND");
   return {
     principal,
     workspaceId: row.workspace,
+    team: row.team,
+    owner: row.owned && row.role === "OWNER",
+    membershipVersion: row.membershipVersion,
+    connectorOwner: row.connectorOwner,
+    connectorVersion: row.connectorVersion,
     project: { archivedAt: row.archivedAt },
-    slot: row.revision === null ? null : row,
+    slot: row.revision === null ? null : (row as Saved),
     started: row.started,
     sent,
     paused: row.paused,

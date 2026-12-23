@@ -353,6 +353,7 @@ it.each([
   "sign-out",
   "account deletion",
   "transfer",
+  "workspace type",
   "membership",
   "session owner",
   "App off",
@@ -372,6 +373,8 @@ it.each([
     if (change === "archive") await db.project.update({ where, data: { archivedAt: new Date() } });
     if (change === "project deletion") await db.project.delete({ where });
     if (change === "sign-out") await db.session.deleteMany();
+    if (change === "workspace type")
+      await db.$executeRaw`UPDATE "Workspace" SET type='TEAM' WHERE id=${a.id}::uuid`;
     if (change === "membership") await db.workspaceMember.updateMany({ data: { role: "ADMIN" } });
     if (["account deletion", "transfer", "session owner"].includes(change)) {
       const { id } = await db.user.create({ data: { name: "Other", email: "other@example.com" } });
@@ -1300,8 +1303,11 @@ it("isolates each workspace, member, project and slot in one read", async () => 
   const teamProject = await db.project.create({
     data: { workspaceId: team, name: "Team", creationKey: randomUUID() },
   });
-  await state({ ...a, id: team, projectId: teamProject.id }, "WORKSPACE_NOT_FOUND");
-  await state({ ...a, id: team }, "WORKSPACE_NOT_FOUND");
+  expect(await data(await api({ ...a, id: team, projectId: teamProject.id }))).toMatchObject({
+    status: "disconnected",
+    canVerify: false,
+  });
+  await state({ ...a, id: team }, "NOT_FOUND");
   await state({ ...a, id: randomUUID() }, "WORKSPACE_NOT_FOUND");
   await state({ ...a, projectId: teamProject.id }, "NOT_FOUND");
   await state({ ...a, projectId: randomUUID() }, "NOT_FOUND");
@@ -1322,6 +1328,16 @@ it("isolates each workspace, member, project and slot in one read", async () => 
   ).rejects.toMatchObject({ code: "FORBIDDEN" });
   const other = await db.user.create({ data: { name: "Other", email: "other@example.com" } });
   await db.workspaceMember.create({ data: { workspaceId: a.id, userId: other.id, role: "OWNER" } });
+  const second = await db.session.create({
+    data: { userId: other.id, token: randomUUID(), expiresAt: new Date(Date.now() + 60000) },
+  });
+  await expect(
+    readGitHubRepository(
+      { authMethod: "session", userId: other.id, sessionId: second.id },
+      a.id,
+      a.projectId,
+    ),
+  ).rejects.toMatchObject({ code: "WORKSPACE_NOT_FOUND" });
   await db.workspaceMember.deleteMany({ where: { workspaceId: a.id, userId: a.userId } });
   const login = await db.session.findFirstOrThrow({ where: { userId: a.userId } });
   await expect(

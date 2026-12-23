@@ -143,7 +143,7 @@ export async function transferTeamOwnership(
       data: { role: "MEMBER", membershipVersion: randomUUID() },
     });
     await db.$executeRaw`
-      UPDATE "Workspace" SET "ownerId" = ${input.userId}::uuid WHERE id = ${workspaceId}::uuid
+      UPDATE "Workspace" SET "ownerId" = ${input.userId}::uuid, "updatedAt" = clock_timestamp() WHERE id = ${workspaceId}::uuid
     `;
     return { ownerId: input.userId.toLowerCase() };
   });

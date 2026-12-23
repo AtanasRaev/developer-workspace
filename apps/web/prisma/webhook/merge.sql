@@ -23,7 +23,7 @@ BEGIN
     JOIN public."Project" p ON p."workspaceId" = w.id AND p.id = s."projectId"
     WHERE (after_workspace IS NULL OR w.id > after_workspace)
       AND (next_workspace IS NULL OR (w.id = next_workspace AND p.id = locked_project))
-      AND w.type = 'PERSONAL' AND w."ownerId" = s."connectedBy"
+      AND w."ownerId" = s."connectedBy"
       AND p."archivedAt" IS NULL AND NOT s."accessLost"
       AND s."appId" = app_id AND s."installationId" = installation_id
       AND s."repositoryId" = repository_id AND s."accountId" = account_id

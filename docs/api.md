@@ -273,7 +273,7 @@ Duplicates, the 20-item limit, stale state, unavailable targets and new writes o
 
 ## GitHub repository connection (Implemented, v0.3 first slice)
 
-Use `/api/v1/workspaces/{id}/projects/{projectId}/github-repository` with a browser session for the Personal workspace owner. For the pilot, only the configured workspace can verify a repository. The pilot uses the configured installation and repository. For saved App connections, see [Personal GitHub App connections](#personal-github-app-connections-implemented-g2).
+Use `/api/v1/workspaces/{id}/projects/{projectId}/github-repository` with a browser session for the Personal workspace owner. For the pilot, only the configured workspace can verify a repository. The pilot uses the configured installation and repository. For saved App connections, see [Personal connections](#personal-github-app-connections-implemented-g2) and [Team connections](#team-github-app-connections-implemented-g5-part-1).
 
 - `GET` reads the saved state. It makes no GitHub request.
 - `POST` takes `action` and the current slot `revision`. Use `preview` to review the repository. Send the returned `confirmation` with `connect`. Use `check` to verify a saved connection or `disconnect` to clear it. Disconnect also works offline and on archived projects.
@@ -690,6 +690,23 @@ An admin write requires the exact Origin and a JSON body of up to 8,192 bytes. S
 
 For each PATCH, set the `X-Feedback-Updated-At` header to the saved record's `updatedAt` value. A missing or invalid header gives `400 VALIDATION_ERROR`. If the record changed, the server returns `409 CONFLICT`. Read the record again before you retry. A status change adds one audit event in the same transaction. A request that saves the current status adds no event.
 
+## Team GitHub App connections (Implemented, G5 part 1)
+
+Use the [Personal connection routes](#personal-github-app-connections-implemented-g2) with the Team workspace and project IDs. Use a browser session. Only the current Owner can start authorization, complete the callback, read the choices, choose a repository, check access manually or disconnect. Each project has one slot. Pilot setup, links, attachments and merge markers remain unavailable for Teams.
+
+1. Show the selected candidate name and the text of `GITHUB_TEAM_SHARING` from `@devws/contracts` to the Owner.
+2. Get explicit confirmation for that repository.
+3. Include `"sharing":{"confirmed":true,"version":1}` in the `choose` request. Omit this field for a Personal workspace. A missing Team confirmation, a false value, an unknown version or a Personal confirmation gives 400 before any GitHub call.
+4. If the name changes before the choice, start again. The server returns 409 with `github_confirmation_changed`. It also refuses a different repository, account or visibility.
+
+The required GitHub role is admin for private and internal repositories. Public repositories require write, maintain or admin. The server applies this rule to discovery, choice and each check. For Teams, the discovery fields `below_write` and `omittedBelowWrite` refer to this minimum. If a public repository becomes private, a connector below admin gets `role_lost` at the next check.
+
+Every current Member who can read the project can read the state and the [four lists](#saved-repository-lists-implemented-g3-part-1). A Member other than the Owner gets `canCheck: false`. The only loss reasons for this Member are `owner_changed` and `access_denied`. The state omits the GitHub identity, role, installation and confirmation. A list can start an automatic check for the connector. All users of one Team connection share a limit of three automatic checks per UTC minute. Excess requests give 429. The per-user limits still apply.
+
+An ownership transfer stops the lists immediately. The state gives `access_lost`, `owner_changed` and a null URL. The new Owner can disconnect and connect with their own GitHub account. If the original Owner gets the Team back, the next list requires a new check. If the connector leaves the Team, the database disconnects the repository.
+
+GitHub cannot verify company policy. The Owner confirms permission to share the repository. Members can still read lists for up to ten minutes after the connector loses the required GitHub role.
+
 ## Personal GitHub App connections (Implemented, G2)
 
 Use the Personal workspace Owner's browser session. Send the exact Origin and a JSON body of up to 512 bytes on POST. The base path is `/api/v1/workspaces/{id}/projects/{projectId}/github-repository`. The App requires [development configuration](github-app-development.md). Missing or invalid settings give `409 CONFLICT` with detail `github_binding_unavailable`. State and disconnect remain available.
@@ -741,7 +758,7 @@ The same rule applies before the data request and before the answer. A create ch
 
 ### Saved repository lists (Implemented, G3 part 1)
 
-Use the Personal Owner session that belongs to the connector. Append `/pull-requests`, `/branches`, `/commits` or `/issues` to the repository path. Send a GET request with the current `revision` and an optional `page` from 1 to 50. The default is 1. The response has the same fields and page limits as the [pilot](github-repository-pilot.md). Commits use the default branch. The issues list excludes pull requests.
+Use the Personal connector’s session or a [Team Member session](#team-github-app-connections-implemented-g5-part-1). Append `/pull-requests`, `/branches`, `/commits` or `/issues` to the repository path. Send a GET request with the current `revision` and an optional `page` from 1 to 50. The default is 1. The response has the same fields and page limits as the [pilot](github-repository-pilot.md). Commits use the default branch. The issues list excludes pull requests.
 
 A new repository list request, a repository choice and a manual check require an active project. Archive does not cancel an automatic check after a denial. The server can also save an automatic check that started before archive. The check can update only the connection. If it confirms loss, the request returns the access loss code. If it confirms access after archive, the list request returns `github_archived`. If the project, session or connection changed during an unavailable check, the server returns the local error instead of 503.
 
@@ -749,7 +766,7 @@ For a choice, a manual check or an automatic check, `verifiedAt` records the dat
 
 The server checks access again at 9 minutes 50 seconds. This gives a margin of 10 seconds before the ten-minute limit. An event during the first repository choice can arrive before the server saves the connection. In this case the ten-minute limit still applies. An event during recovery sets the event time on the lost connection. Only a successful check can restore access. A database round trip of 10 seconds or more also requires a new check. If access expires during a list request, the server can check once more and repeat the read once. A second expiry gives 503. The server discards expired data.
 
-The state request for the pilot or a saved connection uses one SQL statement. A saved list uses one statement immediately before the data request and one after token cleanup. The first includes the installation pause. Each statement checks the session, Personal Owner, membership, project and connection together. The final statement decides the response. A change that commits after that statement starts is a later event.
+The state request for the pilot or a saved connection uses one SQL statement. A saved list uses one statement immediately before the data request and one after token cleanup. The first includes the installation pause. Each statement checks the session, caller membership, connector ownership, project and connection together. The final statement decides the response. A change that commits after that statement starts is a later event.
 
 A list can use a successful check of the same connection that finishes during the request. This includes a manual check. If another check saves a visibility loss on the same connection, each list returns its access loss code. A disconnect and a new choice invalidate the old request even for the same repository and revision.
 

@@ -2506,7 +2506,13 @@ it(
         upgradedGrants.filter(
           ({ attname }) => attname !== "webStartedAndStopped" && attname !== "shareWorkProject",
         ),
-      ).toEqual(preservedGrants);
+      ).toEqual(
+        preservedGrants.map((grant) =>
+          grant.relname === "Workspace" && grant.attname === "updatedAt" && grant.op === "UPDATE"
+            ? { ...grant, allowed: true }
+            : grant,
+        ),
+      );
       expect(upgradedGrants.filter(({ attname }) => attname === "shareWorkProject")).toEqual(
         ["INSERT", "REFERENCES", "SELECT", "UPDATE"].map((op) => ({
           relname: "WorkspaceMember",

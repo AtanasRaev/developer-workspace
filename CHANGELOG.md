@@ -6,6 +6,7 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Added
 
+- Implemented [Team GitHub connections](docs/api.md#team-github-app-connections-implemented-g5-part-1). The Owner confirms sharing. Current Members can read the state and four lists. Transfer stops access.
 - Implemented [merge markers](docs/api.md#session-merge-status-implemented-g4-part-2) for completed sessions with saved Personal GitHub App connections. Each eligible workspace records the first merge time.
 - Added [webhook access checks](docs/github-merge-webhook.md#personal-app-access-events-implemented-in-the-repository-g4-part-1) for saved Personal GitHub connections. The hourly worker also removes expired GitHub pauses.
 - Implemented [task and session links and attachments](docs/api.md#saved-links-and-attachments-implemented-g3-part-2) for saved Personal GitHub App connections. The pilot merge receiver ignores session links from the App.
@@ -17,6 +18,8 @@ All notable changes to this project are in this file. The format is based on [Ke
 - Added [optional project sharing](docs/api.md#work-status-and-project-sharing-implemented-in-the-repository) to the Team work status API. Project sharing starts off for all members. The personal export includes the new preference. No page can turn it on yet.
 - Added [GitHub attachment storage](docs/github-attachments.md) for tasks and completed timer sessions. The Personal workspace Owner's workspace ZIP includes active issue, branch and commit attachments.
 - Added eight session-only [GitHub attachment API operations](docs/api.md#github-attachments-implemented-in-the-repository) for the Personal workspace Owner. Creation and opening verify the target with GitHub. Branches open at the current tip. Web controls remain planned.
+
+<!-- api-breaking-change-approved: sha256:8aa8af57a73f4a27c44a308605e5874a3e50c0e4da353c2d9debb4727eb1d6bf The choose alternative adds sharing for new Team connections. Personal clients omit it as before. No client migration is necessary. -->
 
 ### Changed
 

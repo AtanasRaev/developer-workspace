@@ -14,10 +14,22 @@ export const GitHubCandidate = z.object({
   accountType: z.enum(["User", "Organization"]),
 });
 export type GitHubCandidate = z.infer<typeof GitHubCandidate>;
+export const GITHUB_TEAM_SHARING = {
+  version: 1,
+  text: "All Members of this Team will see the pull requests, branches, commits, issues and CI status of this repository, even without access on GitHub. As the Owner, I confirm that I am allowed to share it.",
+} as const;
 const flowId = z.uuid();
 export const GitHubFlowWrite = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("start") }),
-  z.strictObject({ action: z.literal("choose"), repositoryId: id, flowId }),
+  z.strictObject({
+    action: z.literal("choose"),
+    repositoryId: id,
+    flowId,
+    sharing: z
+      .strictObject({ confirmed: z.literal(true), version: z.literal(GITHUB_TEAM_SHARING.version) })
+      .meta({ description: GITHUB_TEAM_SHARING.text })
+      .optional(),
+  }),
 ]);
 export type GitHubFlowWrite = z.infer<typeof GitHubFlowWrite>;
 export const GitHubFlowResult = z.union([

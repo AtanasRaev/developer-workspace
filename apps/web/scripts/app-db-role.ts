@@ -94,6 +94,9 @@ const connectionFields = [
   "lossReason",
   "listPermissions",
   "permissionsRevision",
+  "sharingConfirmedBy",
+  "sharingConfirmedAt",
+  "sharingTextVersion",
 ];
 const connectionInsert = ["workspaceId", "projectId", ...connectionFields];
 export const runtimeGrants: Grant[] = [
@@ -102,14 +105,7 @@ export const runtimeGrants: Grant[] = [
   {
     table: "ProjectGitHubRepository",
     privilege: "SELECT",
-    columns: [
-      ...connectionInsert,
-      "connectionId",
-      "recheckAt",
-      "sharingConfirmedBy",
-      "sharingConfirmedAt",
-      "sharingTextVersion",
-    ],
+    columns: [...connectionInsert, "connectionId", "recheckAt"],
   },
   { table: "ProjectGitHubRepository", privilege: "INSERT", columns: connectionInsert },
   { table: "ProjectGitHubRepository", privilege: "UPDATE", columns: connectionFields },
@@ -253,7 +249,7 @@ export const runtimeGrants: Grant[] = [
   { table: "PlanGrant", privilege: "UPDATE", columns: ["revokedAt", "revokedBy", "updatedAt"] },
   { table: "Account", privilege: "UPDATE", columns: ["password", "updatedAt"] },
   { table: "UserPreferences", privilege: "UPDATE", columns: ["onboardingHidden", "updatedAt"] },
-  { table: "Workspace", privilege: "UPDATE", columns: ["name", "ownerId"] },
+  { table: "Workspace", privilege: "UPDATE", columns: ["name", "ownerId", "updatedAt"] },
   { table: "Client", privilege: "UPDATE", columns: ["name", "updatedAt"] },
   { table: "Invoice", privilege: "UPDATE", columns: ["number", "finalizedAt"] },
   { table: "TeamInvitation", privilege: "UPDATE", columns: ["acceptedAt", "revokedAt"] },

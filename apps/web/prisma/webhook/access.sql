@@ -11,9 +11,7 @@ AS $access$
   WITH targets AS (
     SELECT s."workspaceId", s."projectId"
     FROM public."ProjectGitHubRepository" s
-    JOIN public."Workspace" w ON w.id = s."workspaceId"
-    WHERE w.type = 'PERSONAL'
-      AND s."appId" = app_id AND s."installationId" = installation_id
+    WHERE s."appId" = app_id AND s."installationId" = installation_id
       AND (account_id IS NULL OR s."accountId" = account_id)
       AND (repository_ids IS NULL OR s."repositoryId" = ANY(repository_ids))
     ORDER BY s."workspaceId", s."projectId" FOR NO KEY UPDATE OF s

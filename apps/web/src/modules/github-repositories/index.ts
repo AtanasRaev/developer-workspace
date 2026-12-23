@@ -89,12 +89,14 @@ export async function readGitHubRepository(
   projectId: string,
 ): Promise<GitHubRepositoryState> {
   const context = await readContext(principal, workspaceId, projectId);
-  if (context.slot?.binding === "app")
-    return appState(context.slot, principal.userId, !!context.project.archivedAt);
+  if (context.slot?.binding === "app") return appState(context.slot, principal.userId, context);
   return state(
     context.slot,
     context.project,
-    resolveGitHubConnection(context.workspaceId, context.slot, { purpose: "verify" }).connection,
+    context.team
+      ? null
+      : resolveGitHubConnection(context.workspaceId, context.slot, { purpose: "verify" })
+          .connection,
   );
 }
 
@@ -160,6 +162,7 @@ async function list<
   const context = await readContext(principal, workspace, projectId);
   const { workspaceId, project, slot } = context;
   if (slot?.binding !== "app") {
+    if (context.team) throw conflict("github_connection_changed");
     const pilot = requireGitHubListingConnection(workspaceId, project, slot, revision, accessLost);
     const result = await read(pilot, page);
     const after = await readContext(principal, workspaceId, projectId);
@@ -315,9 +318,11 @@ export async function changeGitHubRepository(
   let checkedBinding: string | undefined;
   let verification: Awaited<ReturnType<typeof verifyGitHubRepository>> | undefined;
   if (input.action !== "disconnect") {
-    const context = await readContext(principal, workspaceId, projectId);
+    const context = await readContext(principal, workspaceId, projectId, { ownerOnly: true });
+    if (context.team && input.action !== "check") throw new ApiError("WORKSPACE_NOT_FOUND");
     checkChange(input, context.slot, context.project);
     if (input.action === "check" && context.slot?.binding === "app") return checkApp(context);
+    if (context.team) throw conflict("github_binding_unavailable");
     const config = requireBinding(
       resolveGitHubConnection(context.workspaceId, context.slot, {
         purpose: "verify",
@@ -330,22 +335,18 @@ export async function changeGitHubRepository(
 
   try {
     return await db.$transaction(async (transaction) => {
-      const { scope, project, checkExpiry } = await lockConnectionProject(
+      const { scope, project, checkExpiry, team, slot } = await lockConnectionProject(
         transaction,
         principal,
         workspaceId,
         projectId,
       );
       const where = slotKey(scope);
-      const slot = await transaction.projectGitHubRepository.findUnique({
-        where,
-        select: slotSelect,
-      });
-      const pilot = resolveGitHubConnection(
-        scope.workspaceId,
-        input.action === "disconnect" ? null : slot,
-        { purpose: "verify" },
-      ).connection;
+      const pilot = team
+        ? null
+        : resolveGitHubConnection(scope.workspaceId, input.action === "disconnect" ? null : slot, {
+            purpose: "verify",
+          }).connection;
       checkChange(input, slot, project);
 
       let data: Pick<Slot, keyof typeof emptySlot> = emptySlot;
