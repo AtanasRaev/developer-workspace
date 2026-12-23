@@ -745,7 +745,7 @@ The server checks access again at 9 minutes 50 seconds. This gives a margin of 1
 
 The state request for the pilot or a saved connection uses one SQL statement. A saved list uses one statement immediately before the data request and one after token cleanup. The first includes the installation pause. Each statement checks the session, Personal Owner, membership, project and connection together. The final statement decides the response. A change that commits after that statement starts is a later event.
 
-A list can use a successful check of the same connection that finishes during the request. This includes a manual check. A disconnect and a new choice invalidate the old request even for the same repository and revision.
+A list can use a successful check of the same connection that finishes during the request. This includes a manual check. If another check saves a visibility loss on the same connection, each list returns its access loss code. A disconnect and a new choice invalidate the old request even for the same repository and revision.
 
 One list request can make at most four full access checks and two requests for list data. The server can check at entry, after expiry and after a data denial. If an earlier or simultaneous denial conflicts with a saved success, the server can make one additional check per request. A second unresolved conflict gives 503.
 

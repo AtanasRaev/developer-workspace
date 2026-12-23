@@ -176,13 +176,14 @@ async function list<
 
   if (revision !== slot.revision) throw conflict("github_revision");
   await limitRequestsPerMinute(`github|list|${principal.userId}`, 30);
+  const access = savedAccess(context, accessLost);
   return readSaved(
-    savedAccess(context, accessLost),
+    access,
     accessLost,
     permission,
     (source) => read(source, page),
     (value) => value,
-  );
+  ).finally(() => access.operation.report());
 }
 
 export async function readGitHubPullRequests(

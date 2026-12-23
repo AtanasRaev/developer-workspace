@@ -297,11 +297,9 @@ export async function writeFlow(
   const selected = selection(row.result);
   const operation = new SavedOperation();
   const verified = await verifyAccess(initialApp, selected, operation);
+  operation.report();
   if (verified.status === "unavailable") throw new ApiError("SERVICE_UNAVAILABLE");
-  if (verified.status === "lost") {
-    operation.failure("access_denied");
-    throw conflict("github_" + verified.reason);
-  }
+  if (verified.status === "lost") throw conflict("github_" + verified.reason);
   try {
     const chosen = await locked(
       principal,
@@ -479,10 +477,10 @@ export function fresh({ slot, started, sent }: { slot: Slot; started: Date; sent
 export function savedAccess(
   initial: Context,
   accessLost?: string,
-  item?: { original: Saved; open?: OpenItem; report?: SavedOperation["report"] },
+  item?: { original: Saved; open?: OpenItem; operation: SavedOperation },
 ) {
   const { principal, workspaceId } = initial;
-  const operation = new SavedOperation(item ? "item" : "list", item?.report);
+  const operation = item?.operation ?? new SavedOperation();
   const automatic = accessLost !== undefined;
 
   function binding(slot: Saved | null, app: App) {
@@ -514,7 +512,7 @@ export function savedAccess(
       slot.connectionId !== previous.connectionId ||
       slot.revision < previous.revision ||
       slot.accountType !== previous.accountType ||
-      slot.visibility !== previous.visibility ||
+      (!slot.accessLost && slot.visibility !== previous.visibility) ||
       (slot.revision !== previous.revision && !slot.accessLost && !hasSnapshot(slot))
     )
       throw conflict();
@@ -534,9 +532,19 @@ export function savedAccess(
     return { ...context, ...validate(context.slot, context.project, first.slot, phase) };
   }
 
-  async function check(before: typeof first): Promise<Slot> {
+  async function check(before: typeof first, permission?: Permission): Promise<Slot> {
+    const previous = operation.pending;
     const result = await verifyAccess(before.app, target, operation);
-    if (result.status === "unavailable") throw new ApiError("SERVICE_UNAVAILABLE");
+    if (result.status === "unavailable") {
+      await current();
+      throw new ApiError("SERVICE_UNAVAILABLE");
+    }
+    if (
+      result.status === "verified" &&
+      permission &&
+      !hasPermission(result.listPermissions, permission)
+    )
+      operation.failure("permission_missing");
     const value = await locked(
       principal,
       workspaceId,
@@ -547,11 +555,10 @@ export function savedAccess(
         const competing =
           slot.revision !== before.slot.revision ||
           slot.verifiedAt!.getTime() !== before.slot.verifiedAt!.getTime();
-        if (competing && slot.accessLost) return slot;
-        if (competing && slot.verifiedAt! >= before.started) {
-          // Equal millisecond timestamps do not establish which check started first.
-          if (result.status === "verified") return slot;
-          return null;
+        // Equal start times do not establish which check started first.
+        if (competing && (slot.accessLost || slot.verifiedAt! >= before.started)) {
+          operation.pending = previous;
+          return slot.accessLost || result.status === "verified" ? slot : null;
         }
         const revision =
           automatic && result.status === "verified" ? slot.revision : slot.revision + 1;
@@ -583,16 +590,13 @@ export function savedAccess(
       // An automatic check can update only the same connection after archive.
       automatic,
     );
-    if (value) {
-      if (value.accessLost) operation.failure("access_denied");
-      return value;
-    }
+    if (value) return value;
     if (operation.confirmationUsed) {
       operation.failure("check_race");
       throw new ApiError("SERVICE_UNAVAILABLE");
     }
     operation.confirmationUsed = true;
-    return check(await current(automatic ? "check" : "result"));
+    return check(await current(automatic ? "check" : "result"), permission);
   }
   return { first, current, check, target, operation, validate };
 }
@@ -601,5 +605,6 @@ export async function checkApp(context: Context) {
   const { principal } = context;
   await limit(principal, "check");
   const access = savedAccess(context);
-  return { state: appState(await access.check(access.first), principal.userId) };
+  const slot = await access.check(access.first).finally(() => access.operation.report());
+  return { state: appState(slot, principal.userId) };
 }

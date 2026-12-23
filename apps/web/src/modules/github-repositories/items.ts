@@ -77,12 +77,13 @@ async function accessFor(
   principal: Principal,
   original: Saved,
   kind: Kind,
-  { open, report }: { open?: OpenItem; report?: SavedOperation["report"] },
+  operation: SavedOperation,
+  open?: OpenItem,
 ) {
   const { workspaceId, projectId } = original;
   if (kind === "PR" && !open) await limitRequestsPerMinute("github|link|" + principal.userId, 20);
   const context = await readContext(principal, workspaceId, projectId, false, open);
-  return savedAccess(context, accessLost(kind), { original, open, report });
+  return savedAccess(context, accessLost(kind), { original, open, operation });
 }
 
 function confirmed(result: Awaited<ReturnType<typeof lookup>>, kind: Kind): Verified {
@@ -98,7 +99,8 @@ export async function openSavedItem<T>(
   item: Item,
   finish: (verified: Verified, operation: SavedOperation) => T,
 ) {
-  const access = await accessFor(principal, original, item.kind, { open });
+  const operation = new SavedOperation("item");
+  const access = await accessFor(principal, original, item.kind, operation, open);
   return readSaved(
     access,
     accessLost(item.kind),
@@ -106,7 +108,7 @@ export async function openSavedItem<T>(
     (source) => lookup(source, item, true),
     (result) => finish(confirmed(result, item.kind), access.operation),
     { unavailable: unavailable(item.kind), permissionMissing: permissionMissing(item.kind) },
-  );
+  ).finally(() => operation.report());
 }
 
 export async function createSavedItem<T>(
@@ -116,15 +118,11 @@ export async function createSavedItem<T>(
   local: (db: Db, scope: Scope, verified?: Verified) => Promise<T | undefined>,
   insert: (db: Db, scope: Scope, verified: Verified) => Promise<T>,
 ) {
-  let diagnostic: ReturnType<SavedOperation["diagnostic"]> | undefined;
+  const operation = new SavedOperation("item");
   const lock = (db: Db) =>
     lockConnectionProject(db, principal, original.workspaceId, original.projectId);
   try {
-    const access = await accessFor(principal, original, item.kind, {
-      report: (failure) => {
-        diagnostic = failure;
-      },
-    });
+    const access = await accessFor(principal, original, item.kind, operation);
     return await readSaved(
       access,
       accessLost(item.kind),
@@ -177,16 +175,16 @@ export async function createSavedItem<T>(
       });
     } catch (readError) {
       if (readError instanceof ApiError && readError.code !== "INTERNAL_ERROR") throw readError;
-      getLogger().error(
+      getLogger({ bindRequest: false }).error(
         { event: "github.receipt_read_failed", error: reduceLogArg(readError) },
         "GitHub receipt read failed",
       );
       throw error;
     }
     if (!receipt) throw error;
-    diagnostic = undefined;
+    operation.pending = undefined;
     return receipt;
   } finally {
-    if (diagnostic) SavedOperation.report(diagnostic);
+    operation.report();
   }
 }

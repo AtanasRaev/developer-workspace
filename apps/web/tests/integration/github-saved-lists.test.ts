@@ -766,6 +766,47 @@ it("rejects inconsistent Metadata tokens on automatic checks without saving loss
   }
 });
 
+it.each(["parallel lists", "manual first", "manual last"])(
+  "returns the visibility loss saved by a competing request during %s",
+  async (mode) => {
+    const events = savedEvents();
+    const started = gate();
+    const resume = gate();
+    let calls = 0;
+    server.handlers[lookup[2]!] = async () => {
+      if (++calls === lists.length) resume.resolve();
+      started.resolve();
+      if (mode === "parallel lists" || calls === 1) await resume.promise;
+      return Response.json({ total_count: 1, repositories: [{ ...repo, visibility: "public" }] });
+    };
+    async function listLoss(list: List) {
+      const response = await api(a, list);
+      expect(response.status).toBe(409);
+      expect((await response.json()).error.details[0].code).toBe(
+        "github_" + list.code + "_access_lost",
+      );
+    }
+    async function manualLoss() {
+      expect((await data(await manual())).state.status).toBe("access_lost");
+    }
+    if (mode === "parallel lists") await Promise.all(lists.map(listLoss));
+    else {
+      const list = () => listLoss(lists[0]);
+      const late = mode === "manual first" ? list() : manualLoss();
+      await started.promise;
+      await (mode === "manual first" ? manualLoss() : list());
+      resume.resolve();
+      await late;
+    }
+    expect(await slot()).toMatchObject({
+      revision: 2,
+      visibility: "public",
+      lossReason: "visibility_changed",
+    });
+    expect(events).toMatchObject([{ stage: "scope", outcome: "access_denied" }]);
+  },
+);
+
 it("returns all four parallel lists after expiry", async () => {
   await age(601);
   const all = gate();
@@ -776,6 +817,7 @@ it("returns all four parallel lists after expiry", async () => {
     return Response.json(role);
   };
   const pages = await Promise.all(lists.map((list) => api(a, list).then(data)));
+  expect(calls).toBe(4);
   lists.forEach((list, i) => expect(pages[i]).toMatchObject(list.expected));
   expect((await slot()).revision).toBe(1);
 });
@@ -867,9 +909,33 @@ it.each(["write", "read"])(
   },
 );
 
+it("confirms a denial when a competing success has the same start time", async () => {
+  const events = savedEvents();
+  const started = new Date();
+  observeReads(async (config) => {
+    config.text = config.text.replace(
+      "statement_timestamp() AS started",
+      "timestamptz '" + started.toISOString() + "' AS started",
+    );
+  });
+  let calls = 0;
+  server.handlers[lookup[4]!] = async () => {
+    if (++calls > 1) return Response.json(role);
+    await slots.updateMany({
+      data: { verifiedAt: started, listPermissions: 7, permissionsRevision: 1 },
+    });
+    return Response.json({ ...role, permission: "read" });
+  };
+  expect((await load()).status).toBe(200);
+  expect(calls).toBe(2);
+  expect(events).toEqual([]);
+  expect((await slot()).accessLost).toBe(false);
+});
+
 it("accepts a manual success in the same millisecond during a list but rejects the old revision at entry", async () => {
   await age(1);
   const previous = await slot();
+  const events = savedEvents();
   observeReads(async (config) => {
     config.text = config.text.replace(
       "statement_timestamp() AS started",
@@ -886,6 +952,7 @@ it("accepts a manual success in the same millisecond during a list but rejects t
     verifiedAt: previous.verifiedAt,
     permissionsRevision: 2,
   });
+  expect(events).toEqual([]);
   expect((await load()).status).toBe(409);
 });
 
@@ -1097,26 +1164,55 @@ it("checks the installation pause after scope and permits only cleanup", async (
   expect(paths().at(-1)).toBe("/installation/token");
 });
 
-it("keeps the longer deadline when two limit responses overlap", async () => {
-  const started = gate(),
-    resume = gate();
+it.each([4, 8])("counts %i parallel limits without a header as one pause", async (size) => {
+  const targets = size === 4 ? [a] : [a, await owner()];
+  const all = gate();
   let calls = 0;
   server.handlers[lookup[0]!] = async () => {
-    const first = ++calls === 1;
-    if (first) {
-      started.resolve();
-      await resume.promise;
-    }
-    return new Response(null, { status: 429, headers: { "retry-after": first ? "10" : "600" } });
+    if (++calls === size) all.resolve();
+    await all.promise;
+    return new Response(null, { status: 429 });
   };
-  const shorter = load();
-  await started.promise;
-  expect((await load()).status).toBe(503);
-  resume.resolve();
-  expect((await shorter).status).toBe(503);
-  const pause = await db.gitHubPause.findUniqueOrThrow({ where: { key: "11|22" } });
-  expect(Number(pause.deadline) - Date.now()).toBeGreaterThan(590000);
+  const responses = await Promise.all(
+    targets.flatMap((target) => lists.map((list) => api(target, list))),
+  );
+  for (const response of responses) expect(response.status).toBe(503);
+  const where = { key: "11|22" };
+  for (const count of [1, 2]) {
+    const pause = await db.gitHubPause.findUniqueOrThrow({ where });
+    expect(pause.count).toBe(count);
+    expect(Math.abs(Number(pause.deadline) - Date.now() - count * 60000)).toBeLessThan(1500);
+    if (count === 1) {
+      await db.gitHubPause.update({ where, data: { deadline: new Date(Date.now() - 1000) } });
+      expect((await load()).status).toBe(503);
+    }
+  }
 });
+
+it.each(["10", ""])(
+  "keeps the longer deadline when two limit responses overlap (retry %s)",
+  async (retry) => {
+    const started = gate(),
+      resume = gate();
+    let calls = 0;
+    server.handlers[lookup[0]!] = async () => {
+      const first = ++calls === 1;
+      if (first) {
+        started.resolve();
+        await resume.promise;
+      }
+      return new Response(null, { status: 429, headers: { "retry-after": first ? retry : "600" } });
+    };
+    const shorter = load();
+    await started.promise;
+    expect((await load()).status).toBe(503);
+    resume.resolve();
+    expect((await shorter).status).toBe(503);
+    const pause = await db.gitHubPause.findUniqueOrThrow({ where: { key: "11|22" } });
+    expect(Number(pause.deadline) - Date.now()).toBeGreaterThan(590000);
+    expect(pause.count).toBe(0);
+  },
+);
 
 it("ignores secondary resets and doubles repeated fallback delays up to one hour", async () => {
   const key = "11|22";
@@ -1131,6 +1227,7 @@ it("ignores secondary resets and doubles repeated fallback delays up to one hour
     ["", 1920, 6],
     ["", 3600, 7],
     ["", 3600, 7],
+    ["90", 90, 0],
   ] as const) {
     server.handlers[lookup[0]!] = () =>
       Response.json(
@@ -1326,6 +1423,21 @@ function savedEvents() {
   return events;
 }
 
+it("keeps the failed role lookup after a denial and sign-out", async () => {
+  await age(1);
+  const events = savedEvents();
+  server.handlers[base + "branches"] = () => new Response(null, { status: 404 });
+  server.handlers[lookup[4]!] = async () => {
+    await db.session.deleteMany();
+    return new Response(null, { status: 502 });
+  };
+  expect((await load()).status).toBe(401);
+  expect((await slot()).accessLost).toBe(false);
+  expect(events).toMatchObject([
+    { stage: "collaborator", outcome: "unexpected_http_status", httpStatus: 502 },
+  ]);
+});
+
 it("attributes a missing permission after a data denial to the installation", async () => {
   await age(1);
   const events = savedEvents();
@@ -1429,6 +1541,16 @@ it("restricts pause values and removes at most 100 old keys per limit", async ()
   expect((await load()).status).toBe(503);
   expect(await pauses.count()).toBe(2);
   expect((await pauses.findUniqueOrThrow({ where: { key: row.key } })).count).toBe(1);
+});
+
+it("discards a missing snapshot grant when the list lookup succeeds", async () => {
+  const events = savedEvents();
+  server.handlers[lookup[0]!] = () => {
+    server.handlers[lookup[0]!] = () => install();
+    return install({ permissions: { metadata: "read" } });
+  };
+  expect((await load()).status).toBe(200);
+  expect(events).toEqual([]);
 });
 
 it("keeps all four lists independent of missing snapshot permissions", async () => {

@@ -16,6 +16,7 @@ import {
   issueInstallationPermissions as permissions,
   repository,
 } from "../setup/github-pilot";
+import { captureLogs } from "../setup/logs";
 import { resetTestDatabase } from "../setup/reset-db";
 import { exportFiles } from "../setup/export-zip";
 import { createSignedInUser, createTeamWorkspace } from "../setup/users";
@@ -458,14 +459,13 @@ it("enforces capacity before charging or contacting GitHub", async () => {
   expect(server.calls).not.toHaveBeenCalled();
 });
 
-function diagnostics(receiptErrors: Record<string, unknown>[] = []) {
+function diagnostics() {
   const events: Record<string, unknown>[] = [];
   vi.spyOn(logger, "getLogger").mockReturnValue(
     logger.createLogger({
       write(line) {
         const event = JSON.parse(line);
         if (event.event === "github.saved_operation_failed") events.push(event);
-        if (event.event === "github.receipt_read_failed") receiptErrors.push(event);
       },
     }),
   );
@@ -1126,6 +1126,22 @@ it.each([
 );
 
 for (const action of ["create", "list", "open"]) {
+  it("keeps the missing grant on disconnect during " + action, async () => {
+    const link = action === "open" ? await data(await sessionPr(input()), 201) : null;
+    const events = diagnostics();
+    server.handlers[lookup[0]!] = async () => {
+      await disconnect();
+      return Response.json({ ...installation, permissions: { metadata: "read" } });
+    };
+    await failure(
+      await (link ? openPr(link.id) : action === "list" ? listPrs() : sessionPr(input())),
+      "github_binding_unavailable",
+    );
+    expect(events).toMatchObject([
+      { stage: "installation", outcome: "permission_missing", httpStatus: 200 },
+    ]);
+  });
+
   it.each([
     [404, archive, action === "open" ? "github_pr_unavailable" : "github_archived"],
     [500, disconnect, "github_binding_unavailable"],
@@ -1152,6 +1168,64 @@ for (const action of ["create", "list", "open"]) {
   );
 }
 
+it("keeps the unavailable item event when the project is archived", async () => {
+  const events = diagnostics();
+  server.handlers[pull] = async () => {
+    await archive();
+    return Response.json({ ...pullBody(), state: "closed" });
+  };
+  await failure(await taskPr(input()), "github_archived");
+  expect(events).toMatchObject([{ stage: "item", outcome: "unavailable", httpStatus: 200 }]);
+});
+
+it.each(["list", "create", "confirmation"])(
+  "keeps the confirmed missing grant after archive during %s",
+  async (step) => {
+    const events = diagnostics();
+    const collaborator = path + "collaborators/" + githubUser.login + "/permission";
+    if (step === "confirmation") {
+      server.handlers[collaborator] = async () => {
+        await db.$executeRaw`UPDATE "ProjectGitHubRepository" SET "verifiedAt" = statement_timestamp()`;
+        server.handlers[collaborator] = () => Response.json(role);
+        return Response.json({ ...role, permission: "read" });
+      };
+    }
+    server.handlers[step === "list" ? path + "pulls" : pull] = async () => {
+      await archive();
+      install({ metadata: "read" });
+      return new Response(null, { status: 404 });
+    };
+    await failure(await (step === "list" ? listPrs() : taskPr(input())), "github_archived");
+    expect(paths().filter((p) => p === collaborator)).toHaveLength(step === "confirmation" ? 2 : 1);
+    expect(events).toMatchObject([
+      { stage: "installation", outcome: "permission_missing", httpStatus: 200 },
+    ]);
+  },
+);
+
+it.each(["entry", "denial", "expiry"])(
+  "keeps the role denial without saving loss after sign-out at %s",
+  async (step) => {
+    const events = diagnostics();
+    const expire = () => slots.updateMany({ data: { verifiedAt: new Date(0) } });
+    if (step === "entry") await expire();
+    server.handlers[pull] = async () => {
+      if (step === "denial") return new Response(null, { status: 404 });
+      await expire();
+      return Response.json(pullBody());
+    };
+    server.handlers[path + "collaborators/" + githubUser.login + "/permission"] = async () => {
+      await db.session.deleteMany();
+      return Response.json({ ...role, permission: "read" });
+    };
+    expect((await taskPr(input())).status).toBe(401);
+    expect(await current()).toMatchObject({ accessLost: false, revision: 1 });
+    expect(events).toMatchObject([
+      { stage: "collaborator", outcome: "access_denied", httpStatus: 200 },
+    ]);
+  },
+);
+
 it.each(["archive", "sign-out"])("keeps the create failure event after %s", async (change) => {
   const events = diagnostics();
   server.handlers[pull] = async () => {
@@ -1170,8 +1244,7 @@ it.each([
   [503, sessionPr, new Error("private detail")],
   [429, taskPr, new ApiError("INTERNAL_ERROR")],
 ] as const)("keeps %i when the receipt read fails (#%#)", async (status, create, error) => {
-  const errors: Record<string, unknown>[] = [];
-  const events = diagnostics(errors);
+  const logs = captureLogs();
   if (status === 429) {
     await db.$executeRaw`INSERT INTO "RateLimit" (id,key,count,"lastRequest")
       VALUES (gen_random_uuid(), ${"github|link|" + a.userId}, 20, (extract(epoch FROM clock_timestamp())*1000)::bigint+60000)`;
@@ -1184,8 +1257,16 @@ it.each([
   expect((await response.json()).error.code).toBe(
     status === 429 ? "RATE_LIMITED" : "SERVICE_UNAVAILABLE",
   );
-  expect(errors).toMatchObject([{ error: logger.reduceLogArg(error) }]);
-  expect(JSON.stringify(errors)).not.toContain("private detail");
+  expect(logs.lines().filter((line) => line.event === "github.receipt_read_failed")).toEqual([
+    {
+      level: "error",
+      time: expect.any(String),
+      msg: "GitHub receipt read failed",
+      event: "github.receipt_read_failed",
+      error: logger.reduceLogArg(error),
+    },
+  ]);
+  const events = logs.lines().filter((line) => line.event === "github.saved_operation_failed");
   expect(events).toMatchObject(status === 429 ? [] : [{ stage: "item", httpStatus: 500 }]);
   if (status === 429) expect(server.calls).not.toHaveBeenCalled();
 });

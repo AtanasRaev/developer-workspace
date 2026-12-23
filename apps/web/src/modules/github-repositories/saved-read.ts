@@ -27,18 +27,23 @@ export async function readSaved<
   finish: (value: T | { status: "permission_missing" }) => U | Promise<U>,
   item?: { unavailable: string; permissionMissing: string; create?: boolean },
 ): Promise<U> {
+  const { operation } = access;
   function requireFresh(value: typeof access.first) {
     if (!fresh(value)) throw new Expired();
     if (item && !hasPermission(value.slot.listPermissions!, permission)) {
-      access.operation.failure("permission_missing");
+      operation.failure("permission_missing");
       throw conflict(item.permissionMissing);
     }
   }
 
   async function refresh(before: typeof access.first) {
-    const checked = await access.check(before);
+    const previous = operation.pending;
+    const checked = await access.check(before, permission);
     if (checked.accessLost) throw conflict(accessLost);
-    return access.current();
+    const current = await access.current();
+    // The current snapshot now decides which grants apply.
+    operation.pending = previous;
+    return current;
   }
 
   let before = access.first;
@@ -51,7 +56,7 @@ export async function readSaved<
         before.app,
         access.target,
         permission,
-        access.operation,
+        operation,
         async () => {
           const gate = await access.current("data");
           if (gate.paused) throw new Paused();
@@ -63,37 +68,32 @@ export async function readSaved<
       if (item?.create && (result.status === "selected" || result.status === "verified"))
         return await finish(result);
       if (result.status === "temporary_failure") {
-        access.operation.report(
-          "diagnostic" in result ? result.diagnostic : access.operation.diagnostic(),
-        );
+        operation.pending = "diagnostic" in result ? result.diagnostic : operation.diagnostic();
         await access.current();
         throw new ApiError("SERVICE_UNAVAILABLE");
       }
       if (result.status === "recheck") {
-        try {
-          const checked = await refresh(await access.current("check"));
-          if (!fresh(checked)) throw new ApiError("SERVICE_UNAVAILABLE");
-          if (!hasPermission(checked.slot.listPermissions!, permission)) {
-            access.operation.failure("permission_missing");
-            return finish({ status: "permission_missing" });
-          }
-          if (item && result.itemDenied) throw conflict(item.unavailable);
-          throw new ApiError("SERVICE_UNAVAILABLE");
-        } finally {
-          // Keep the denial if the full check did not report a more specific failure.
-          access.operation.report(result.diagnostic);
+        operation.pending = result.diagnostic;
+        const checked = await refresh(await access.current("check"));
+        if (!fresh(checked)) throw new ApiError("SERVICE_UNAVAILABLE");
+        if (!hasPermission(checked.slot.listPermissions!, permission)) {
+          operation.failure("permission_missing");
+          return finish({ status: "permission_missing" });
         }
+        if (item && result.itemDenied) throw conflict(item.unavailable);
+        throw new ApiError("SERVICE_UNAVAILABLE");
       }
+      if (result.status === "permission_missing" || result.status === "unavailable")
+        operation.failure(result.status);
       requireFresh(await access.current());
-      if (result.status === "permission_missing") access.operation.failure(result.status);
-      if (result.status === "unavailable") access.operation.failure("unavailable");
       return finish(result);
     } catch (error) {
       if (!(error instanceof Expired)) throw error;
       if (attempt) {
-        access.operation.failure(error);
+        operation.failure(error);
         throw new ApiError("SERVICE_UNAVAILABLE");
       }
+      operation.pending = undefined;
       before = await refresh(await access.current());
     }
   }
