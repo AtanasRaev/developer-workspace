@@ -8,7 +8,7 @@ import {
 import { getRouteFallbackHandlers } from "@/lib/api/fallback";
 import { apiHandler } from "@/lib/api/handler";
 import {
-  listGitHubAttachments,
+  attachmentList,
   verifyAndCreateGitHubAttachment,
 } from "@/modules/github-repositories/attachments";
 
@@ -22,13 +22,11 @@ export const GET = apiHandler({
   params: CompletedTimerSessionParams,
   response: GitHubAttachmentList,
   async handle({ principal, params }) {
-    return {
-      data: await listGitHubAttachments(principal, {
-        workspaceId: params.id,
-        projectId: params.projectId,
-        sessionId: params.sessionId,
-      }),
-    };
+    return attachmentList(principal, {
+      workspaceId: params.id,
+      projectId: params.projectId,
+      sessionId: params.sessionId,
+    });
   },
 });
 

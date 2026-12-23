@@ -33,7 +33,48 @@ type Row = Saved & {
   started: Date;
   paused: boolean;
   active: boolean;
+  parentUser: string | null;
+  parentExists: boolean;
 };
+
+export type ItemParent =
+  { taskId: string; sessionId?: never } | { sessionId: string; taskId?: never };
+export type ItemRequest = { parent: ItemParent; change: boolean };
+
+function parentJoin(item?: ItemRequest) {
+  if (!item) return Prisma.empty;
+  const { taskId, sessionId } = item.parent;
+  if (
+    (taskId === undefined) === (sessionId === undefined) ||
+    !z.uuid().safeParse(taskId ?? sessionId).success
+  )
+    throw new ApiError("NOT_FOUND");
+  return taskId !== undefined
+    ? Prisma.sql`LEFT JOIN "Task" parent ON parent."workspaceId"=p."workspaceId"
+        AND parent."projectId"=p.id AND parent.id=${taskId}::uuid
+      LEFT JOIN "TeamTaskAssignment" actor ON actor."workspaceId"=parent."workspaceId"
+        AND actor."projectId"=parent."projectId" AND actor."taskId"=parent.id`
+    : Prisma.sql`LEFT JOIN "CompletedTimerSession" parent ON parent."workspaceId"=p."workspaceId"
+        AND parent."projectId"=p.id AND parent.id=${sessionId}::uuid
+      LEFT JOIN "ProjectTimerRequest" actor ON actor."workspaceId"=parent."workspaceId"
+        AND actor."requestKey"=parent."startRequestKey"`;
+}
+
+function canReadItem(row: Row, item: ItemRequest, sessionUser?: string) {
+  return (
+    row.parentExists &&
+    (item.parent.taskId !== undefined || !sessionUser || row.parentUser === sessionUser)
+  );
+}
+
+function canChangeItem(row: Row, owner: boolean, userId: string, item?: ItemRequest) {
+  // A visible session belongs to this caller or the caller owns the workspace.
+  return (
+    owner ||
+    item?.parent.taskId === undefined ||
+    (row.role === "MEMBER" && row.parentUser === userId)
+  );
+}
 
 // Only removal changes an item. Its primary key and composite parent foreign
 // key identify the original target through both authorization statements.
@@ -64,11 +105,13 @@ export async function readContext(
   {
     checkPause = false,
     item,
+    request,
     ownerOnly = false,
     db = getDb(),
   }: {
     checkPause?: boolean;
     item?: OpenItem;
+    request?: ItemRequest;
     ownerOnly?: boolean;
     db?: Prisma.TransactionClient;
   } = {},
@@ -76,9 +119,16 @@ export async function readContext(
   if (principal.authMethod !== "session") throw new ApiError("UNAUTHENTICATED");
   if (!z.uuid().safeParse(workspace).success) throw new ApiError("WORKSPACE_NOT_FOUND");
   const project = ProjectIdParams.shape.projectId.safeParse(projectId).data ?? null;
+  const join = parentJoin(request);
+  const actor = !request
+    ? Prisma.sql`NULL::uuid`
+    : request.parent.taskId !== undefined
+      ? Prisma.sql`actor."userId"`
+      : Prisma.sql`actor."timerUserId"`;
   const sent = performance.now();
   const [row] = await db.$queryRaw<Row[]>`
-    SELECT statement_timestamp() AS started, ${activeItem(item)} AS active, m."workspaceId" AS workspace, m.role,
+    SELECT ${request ? Prisma.sql`parent.id IS NOT NULL` : Prisma.sql`true`} AS "parentExists", ${actor} AS "parentUser",
+      statement_timestamp() AS started, ${activeItem(item)} AS active, m."workspaceId" AS workspace, m.role,
       w.type='TEAM' AS team, w."ownerId"=m."userId" AS owned, m."membershipVersion",
       connector."userId" IS NOT NULL AS "connectorOwner", connector."membershipVersion" AS "connectorVersion", p.id AS project, p."archivedAt",
       EXISTS (SELECT FROM "Session" s WHERE s.id = ${principal.sessionId}::uuid
@@ -91,10 +141,11 @@ export async function readContext(
       slot."connectedBy", slot."listPermissions", slot."permissionsRevision", slot."installationId",
       slot."accountId", slot."accountType", slot."githubUserId", slot.visibility, slot."connectionId",
       -- A transfer back to the connector must invalidate even a recent check.
-      greatest(slot."recheckAt", CASE WHEN w.type='TEAM' THEN w."updatedAt" END) AS "recheckAt"
+      greatest(slot."recheckAt", CASE WHEN w.type='TEAM' AND w."updatedAt" <= statement_timestamp() THEN w."updatedAt" END) AS "recheckAt"
     FROM "WorkspaceMember" m
     JOIN "Workspace" w ON w.id = m."workspaceId"
     LEFT JOIN "Project" p ON p."workspaceId" = w.id AND p.id = ${project}::uuid
+    ${join}
     LEFT JOIN "ProjectGitHubRepository" slot ON slot."workspaceId" = p."workspaceId" AND slot."projectId" = p.id
     LEFT JOIN "WorkspaceMember" connector ON connector."workspaceId"=m."workspaceId"
       AND connector."userId"=slot."connectedBy" AND connector."userId"=w."ownerId" AND connector.role='OWNER'
@@ -107,11 +158,19 @@ export async function readContext(
   if (!row.project) throw new ApiError("NOT_FOUND");
   if (!row.live) throw new ApiError("UNAUTHENTICATED");
   if (!row.active) throw new ApiError("NOT_FOUND");
+  const owner = row.owned && row.role === "OWNER";
+  const sessionUser = owner ? undefined : principal.userId;
+  if (request && !canReadItem(row, request, sessionUser)) throw new ApiError("NOT_FOUND");
+  const canChange = canChangeItem(row, owner, principal.userId, request);
+  if (request?.change && !canChange) throw new ApiError("FORBIDDEN");
   return {
+    request,
+    sessionUser,
+    canChange,
     principal,
     workspaceId: row.workspace,
     team: row.team,
-    owner: row.owned && row.role === "OWNER",
+    owner,
     membershipVersion: row.membershipVersion,
     connectorOwner: row.connectorOwner,
     connectorVersion: row.connectorVersion,

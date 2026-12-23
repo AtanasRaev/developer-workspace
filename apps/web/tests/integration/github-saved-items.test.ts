@@ -370,11 +370,7 @@ it("checks local ownership, project, Team, connector, App, loss and revision bef
 it("uses local facts for canOpen and keeps lists read-only", async () => {
   const link = await data(await sessionPr(input()), 201);
   const attachment = await data(await session.create(input(issue)), 201);
-  const login = await db.session.findFirstOrThrow({ where: { userId: a.userId } });
-  const principal = { userId: a.userId, authMethod: "session" as const, sessionId: login.id };
-  expect(canOpenSaved({ ...a.slot, accessLost: true }, principal, "PR", a.slot, "list")).toBe(
-    false,
-  );
+  expect(canOpenSaved({ ...a.slot, accessLost: true }, true, "PR", a.slot, "list")).toBe(false);
   server.calls.mockClear();
   async function check(pr: boolean, issue: boolean, blocked = false) {
     const before = await current();
@@ -773,12 +769,15 @@ it.each(["before data", "before insert", "after insert", "issue", "after cleanup
     ) {
       const table = attachment ? "GitHubAttachment" : "TaskPullRequestLink";
       if (config.text?.includes(`INSERT INTO "public"."${table}"`)) inserts++;
-      if (config.text?.includes("clock_timestamp() AS now")) {
+      if (
+        config.text?.includes("clock_timestamp() AS now") &&
+        config.text.includes('AS "recheckAt"')
+      ) {
         clocks++;
         if (
-          (stage === "before insert" && clocks === 2) ||
-          ((stage === "after insert" || attachment) && clocks === 3) ||
-          (stage === "twice" && (clocks === 3 || clocks === 8))
+          (stage === "before insert" && clocks === 1) ||
+          ((stage === "after insert" || attachment) && clocks === 2) ||
+          (stage === "twice" && (clocks === 2 || clocks === 4))
         )
           config = advance(config, "clock_timestamp()");
       }

@@ -1,10 +1,13 @@
+import { readFileSync } from "node:fs";
+import { appState, savedAccess } from "@/modules/github-repositories/flow";
+import { readContext } from "@/modules/github-repositories/read-context";
 import { randomUUID } from "node:crypto";
 import { GITHUB_TEAM_SHARING } from "@devws/contracts";
 import { beforeAll, beforeEach, afterAll, afterEach, it, expect, vi } from "vitest";
 import { getGitHubPilot } from "@/modules/github-repositories/provider";
 import { getDb } from "@/lib/db";
 import { readGitHubBranches, changeGitHubRepository } from "@/modules/github-repositories";
-import { createSavedItem } from "@/modules/github-repositories/items";
+
 import { transferTeamOwnership, leaveTeam, removeTeamMember } from "@/modules/workspaces/members";
 import { updateProject } from "@/modules/projects";
 import { createTimeEntry } from "@/modules/time-tracking";
@@ -145,6 +148,7 @@ beforeEach(async () => {
   server.handlers[branches] = () => Response.json(branch);
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -192,8 +196,9 @@ it("binds explicit Team confirmation to the named candidate and preserves it thr
   const clock = async () =>
     (await db.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`)[0]!.now;
   const before = await clock();
-  vi.spyOn(Date, "now").mockReturnValue(0);
+  vi.useFakeTimers({ toFake: ["Date"], now: 0 });
   await data(await confirm());
+  vi.useRealTimers();
   vi.restoreAllMocks();
   const { sharingConfirmedAt } = await slot();
   expect(sharingConfirmedAt!.getTime()).toBeGreaterThanOrEqual(before.getTime());
@@ -673,20 +678,6 @@ it("keeps the pilot unavailable even with matching Team settings", async () => {
   expect(server.calls).not.toHaveBeenCalled();
 });
 
-it("keeps Team links disabled at the saved item check", async () => {
-  const saved = await seed();
-  await expect(
-    createSavedItem(
-      owner,
-      saved,
-      { kind: "PR", number: 31 },
-      async () => undefined,
-      async () => undefined,
-    ),
-  ).rejects.toMatchObject({ code: "WORKSPACE_NOT_FOUND" });
-  expect(server.calls).not.toHaveBeenCalled();
-});
-
 it("checks ownership again after a disconnect waits for the workspace", async () => {
   const old = await seed();
   let disconnect!: Promise<Response>;
@@ -761,14 +752,74 @@ it("checks a visibility change before the Team data call and requires another ch
   expect(await state(member)).toMatchObject({ lossReason: "access_denied" });
 });
 
-it("distinguishes a stored owner change from a role failure", async () => {
+it("hides a stored installation owner change from a Member", async () => {
   await seed();
   await slots.updateMany({
     where: scope(),
     data: { url: null, accessLost: true, lossReason: "owner_changed" },
   });
   expect(await state(member)).toMatchObject({
-    lossReason: "owner_changed",
+    lossReason: "access_denied",
     capabilities: { canCheck: false },
   });
+});
+
+it("keeps the manual Owner check available at the Team automatic limit", async () => {
+  const { connectionId } = await seed();
+  await db.rateLimit.create({
+    data: {
+      key: "github|automatic|" + connectionId,
+      count: 20,
+      lastRequest: BigInt(Date.now() + 600000),
+    },
+  });
+  await expect(load()).rejects.toMatchObject({ code: "RATE_LIMITED" });
+  expect(server.calls).not.toHaveBeenCalled();
+  await data(await change(owner, "check"));
+  expect(paths()).toContain(lookup[4]);
+});
+
+it("excludes Personal checks from Team limits, versions and transfer state", async () => {
+  id = (
+    await db.workspace.findFirstOrThrow({ where: { ownerId: member.userId, type: "PERSONAL" } })
+  ).id;
+  projectId = await project(id);
+  const saved = await slots.create({ data: savedConnection(id, projectId, member.userId) });
+  const context = await readContext(member, id, projectId);
+  expect(appState(saved, member.userId, { ...context, connectorOwner: false }).status).toBe(
+    "verified",
+  );
+  const access = savedAccess(context, "github_branch_access_lost");
+  await db.workspaceMember.updateMany({
+    where: { workspaceId: id },
+    data: { membershipVersion: randomUUID() },
+  });
+  await access.current();
+  await access.check(access.first);
+  await load(member);
+  expect(await db.rateLimit.count({ where: { key: { startsWith: "github|automatic|" } } })).toBe(0);
+});
+
+it("hides list availability after transfer even with the App off", async () => {
+  await seed();
+  await fresh();
+  await transfer();
+  for (const enabled of [true, false]) {
+    if (!enabled) vi.stubEnv("GITHUB_APP_ID", "12");
+    expect(await state(owner)).toMatchObject({
+      status: "access_lost",
+      capabilities: { branches: "unknown" },
+    });
+  }
+});
+
+it("ignores an initial workspace clock ahead of the statement", async () => {
+  await db.workspace.update({ where: { id }, data: { updatedAt: new Date(Date.now() + 600000) } });
+  await seed();
+  expect(await load()).toMatchObject({ names: ["topic"] });
+});
+
+it("logs the merge failure with a fixed message and SQLSTATE only", () => {
+  const sql = readFileSync("prisma/webhook/merge.sql", "utf8");
+  expect(sql).toContain("RAISE LOG 'github_webhook_merge failed: %', SQLSTATE;");
 });

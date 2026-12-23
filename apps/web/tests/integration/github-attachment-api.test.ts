@@ -99,6 +99,7 @@ async function error(response: Response, status: number, code: string) {
 
 it("saves the initial branch tip, follows the ref after repository rename and permits archived opens and retries", async () => {
   const { session, scope } = await fixture();
+  expect(await (await session.list()).json()).not.toHaveProperty("rights");
   const body = input(branch);
   const fetch = attachmentProvider(() => ref(sha), branchTokenPermissions);
   const receipt = await data(await session.post(body), 201);

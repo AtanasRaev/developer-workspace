@@ -3,7 +3,7 @@ import { buildOpenApiDocument, ERROR_STATUS, WorkspaceRole, WorkspaceType } from
 import { EXPECTED_FEEDBACK_UPDATED_AT_HEADER } from "@devws/contracts/feedback-values";
 import { Ajv2020 } from "ajv/dist/2020";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { savedConnection, sharingConfirmation } from "../fixtures/github-connection";
+import { teamProvider, teamConnection, completed } from "../setup/github-team-items";
 import { configureApp } from "../setup/github-pilot";
 import { getDb } from "@/lib/db";
 import { uuidv7 } from "@/lib/uuidv7";
@@ -178,15 +178,7 @@ beforeAll(async () => {
     "Session Team read",
   );
   await db.projectGitHubRepository.create({
-    data: {
-      ...savedConnection(team.id, team.projectId, people.teamOwner.userId),
-      ...sharingConfirmation(people.teamOwner.userId),
-      name: "TestOwner/TestRepo",
-      url: "https://github.com/TestOwner/TestRepo",
-      verifiedAt: new Date(),
-      listPermissions: 7,
-      permissionsRevision: 1,
-    },
+    data: teamConnection(team.id, team.projectId, people.teamOwner.userId),
   });
   feedbackId = (
     await db.feedback.create({
@@ -496,6 +488,59 @@ async function prepare(operation: Operation, principal: Principal, allowed: bool
     configureRepositoryProvider(personalId);
   if (target === "team" && op.startsWith("listGitHub")) configureApp();
   if (connectedWrites.has(op)) configureRepositoryProvider(target === "personal" ? id : personalId);
+  if (
+    target === "team" &&
+    person &&
+    allowed &&
+    (op.includes("GitHubAttachment") ||
+      op.includes("CompletedSession") ||
+      op.includes("PullRequestLink"))
+  ) {
+    teamProvider();
+    const scope = { workspaceId: id, projectId };
+    if (workspaceWrite)
+      await db.projectGitHubRepository.create({
+        data: teamConnection(id, projectId, owner.userId),
+      });
+    if (apiAuthorizationMatrix[op]!.session === "itemWriter")
+      await db.teamTaskAssignment.create({
+        data: { ...scope, taskId, userId: people.teamMember.userId },
+      });
+    params.sessionId = await completed(id, projectId, person.userId);
+    const input = { connectionRevision: 1, creationKey: uuidv7() };
+    if (op === "removePullRequestLink") {
+      params.linkId = (
+        await call("createConnectedPullRequestLink", owner, params, { ...input, number: 31 }, 201)
+      ).id;
+    }
+    if (op === "resolveCompletedSessionPullRequest" || op === "removeCompletedSessionAssociation")
+      params.associationId = (
+        await call(
+          "createCompletedSessionAssociation",
+          owner,
+          params,
+          { ...input, number: 31 },
+          201,
+        )
+      ).id;
+    if (/^(remove|open).*GitHubAttachment$/.test(op)) {
+      if (!workspaceWrite && op.includes("Task"))
+        params.taskId = (
+          await db.task.create({
+            data: { ...scope, title: "Read", type: "FEATURE", creationKey: uuidv7() },
+          })
+        ).id;
+      params.attachmentId = (
+        await call(
+          op.replace(/^(remove|open)/, "create"),
+          owner,
+          params,
+          { ...input, kind: "ISSUE", number: 42 },
+          201,
+        )
+      ).id;
+    }
+  }
   let timerRevision = 0;
   if (op === "updateProjectTimer") {
     timerRevision = (await call("getProjectTimer", owner, { id })).revision;

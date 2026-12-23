@@ -6,6 +6,8 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Added
 
+- Implemented [Team GitHub items](docs/api.md#team-github-items-implemented-g5-part-2). Members can read task links and attachments, change items on assigned tasks and use their own completed sessions. Session PRs can show merge markers.
+
 - Implemented [Team GitHub connections](docs/api.md#team-github-app-connections-implemented-g5-part-1). The Owner confirms sharing. Current Members can read the state and four lists. Transfer stops access.
 - Implemented [merge markers](docs/api.md#session-merge-status-implemented-g4-part-2) for completed sessions with saved Personal GitHub App connections. Each eligible workspace records the first merge time.
 - Added [webhook access checks](docs/github-merge-webhook.md#personal-app-access-events-implemented-in-the-repository-g4-part-1) for saved Personal GitHub connections. The hourly worker also removes expired GitHub pauses.
@@ -22,6 +24,8 @@ All notable changes to this project are in this file. The format is based on [Ke
 <!-- api-breaking-change-approved: sha256:8aa8af57a73f4a27c44a308605e5874a3e50c0e4da353c2d9debb4727eb1d6bf The choose alternative adds sharing for new Team connections. Personal clients omit it as before. No client migration is necessary. -->
 
 ### Changed
+
+- Team Members see `owner_changed` only after a change of Team Owner. Automatic checks ignore a workspace timestamp ahead of the database clock.
 
 - Task pull request and completed session lists now read the session without creating preferences. A manual GitHub check uses the latest saved visibility for confirmation.
 - If a PostgreSQL or Node.js pull from Docker Hub fails, CI tries ECR Public once with the same tag and digest. CI stops if it cannot verify the local digest.

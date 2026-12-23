@@ -234,7 +234,7 @@ The response is `200` with the task. An archived project, an archived task, or a
 
 Repository link routes use `/api/v1/workspaces/{id}/projects/{projectId}/repository-links`.
 Pull-request link routes use `/api/v1/workspaces/{id}/projects/{projectId}/tasks/{taskId}/pull-request-links`.
-Access requires the actual Personal workspace owner with `OWNER` membership. Archived projects and their tasks permit reads only.
+Manual URL creation, edits and all repository link operations require the Personal Owner. For task PR reads and removals, see [Team items](#team-github-items-implemented-g5-part-2). Archived projects and their tasks permit reads only.
 
 | Method   | Path        | Body                                   | Result                                                      |
 | -------- | ----------- | -------------------------------------- | ----------------------------------------------------------- |
@@ -254,7 +254,7 @@ Readers accept an underscore in a GitHub owner name. A connection can save this 
 
 ## GitHub attachments (Implemented in the repository)
 
-Use a Personal Owner session. Start with `/api/v1/workspaces/{id}/projects/{projectId}`. Append `/tasks/{taskId}/github-attachments` or `/completed-timer-sessions/{sessionId}/github-attachments`. Mutations require the exact application Origin. All responses use `Cache-Control: no-store`.
+Use a Personal Owner session or an authorized [Team session](#team-github-items-implemented-g5-part-2). Start with `/api/v1/workspaces/{id}/projects/{projectId}`. Append `/tasks/{taskId}/github-attachments` or `/completed-timer-sessions/{sessionId}/github-attachments`. Mutations require the exact application Origin. All responses use `Cache-Control: no-store`.
 
 | Method and suffix        | Request                       | Result                                                                                                |
 | ------------------------ | ----------------------------- | ----------------------------------------------------------------------------------------------------- |
@@ -351,7 +351,7 @@ Use `/api/v1/workspaces/{id}/timer`. In a Personal workspace, access requires th
 - Use the same timer route with a session cookie. Each current Team member can read and change their own timer in that Team.
 - The response contains the revision, state, project ID, and project name for the caller's timer. It contains no timestamps or duration.
 - The app scopes the revision and request key to the workspace and caller. A retry of a successful request returns the caller's current state.
-- Only a Team Owner can set `billable: true` when they stop their own timer. Team time, completed timer sessions, rates, and earnings require Team ownership.
+- Only a Team Owner can set `billable: true` when they stop their own timer. Team time entries, rates and earnings require Team ownership. Members can read [their own completed sessions](#team-github-items-implemented-g5-part-2).
 - Use `GET /api/v1/workspaces/{id}/work-status/shared` with a current Team member session. The list includes only current members who share their status and have an unfinished timer on an active project in this Team. Each item contains `userId`, `name`, `state` (**Working** or **Paused**), and `project`. In either state, `project` is `null` unless the member also shares their project. With both preferences on, it contains only `id` and `name`. To select one project, filter the list by `project.id`.
 
 ### Terminal timer access (Implemented, v0.2)
@@ -692,7 +692,7 @@ For each PATCH, set the `X-Feedback-Updated-At` header to the saved record's `up
 
 ## Team GitHub App connections (Implemented, G5 part 1)
 
-Use the [Personal connection routes](#personal-github-app-connections-implemented-g2) with the Team workspace and project IDs. Use a browser session. Only the current Owner can start authorization, complete the callback, read the choices, choose a repository, check access manually or disconnect. Each project has one slot. Pilot setup, links, attachments and merge markers remain unavailable for Teams.
+Use the [Personal connection routes](#personal-github-app-connections-implemented-g2) with the Team workspace and project IDs. Use a browser session. Only the current Owner can start authorization, complete the callback, read the choices, choose a repository, check access manually or disconnect. Each project has one slot. Pilot setup remains Personal only. See [Team items](#team-github-items-implemented-g5-part-2).
 
 1. Show the selected candidate name and the text of `GITHUB_TEAM_SHARING` from `@devws/contracts` to the Owner.
 2. Get explicit confirmation for that repository.
@@ -708,6 +708,23 @@ A successful access check is valid for ten minutes. When it expires, each of the
 An ownership transfer stops the lists immediately. The state gives `access_lost`, `owner_changed` and a null URL. The new Owner can disconnect and connect with their own GitHub account. If the original Owner gets the Team back, the next list requires a new check. If the connector leaves the Team, the database disconnects the repository.
 
 GitHub cannot verify company policy. The Owner confirms permission to share the repository. Members can still read lists for up to ten minutes after the connector loses the required GitHub role.
+
+## Team GitHub items (Implemented, G5 part 2)
+
+Use a browser session and the [saved item routes](#saved-links-and-attachments-implemented-g3-part-2). A new item requires the connected repository. The pilot and manual URL writes remain Personal only.
+
+| Parent                  | Read and open                             | Add and remove                   |
+| ----------------------- | ----------------------------------------- | -------------------------------- |
+| Task                    | All current Members with task access      | Owner or current assigned Member |
+| Completed timer session | Owner or the Member who started the timer | Same as read                     |
+
+Use `from-github` for task PRs. A task PR keeps its saved URL. Only attachments and session PRs have `canOpen` and verified redirects. The server checks the current assignment again under the save lock. An unassigned Member cannot change task items and gets 403. Task archive alone does not block item changes. Project archive permits reads, verified opens and exact creation retries only.
+
+The completed session list filters by starter before pagination. A Member gets `404 NOT_FOUND` for a hidden or missing session, including a valid cursor for that session. Only the Owner can see sessions without a starter. The response includes no user, rate or amount. Only a visible session can show a merge marker.
+
+The task PR list, both attachment lists and the completed session list include an optional `rights` object beside `data`. Team responses include it even on empty pages. `canRemove` indicates permission to change items on an active project. `canAdd` also requires a usable local App connection. The server still checks the target, permission and capacity on creation.
+
+Transfer, disconnect and access loss preserve saved text and removal rights. They set `canOpen` to false. A new connection to the same repository and owner account can restore verified opens. The [Team access rules](#team-github-app-connections-implemented-g5-part-1) and the shared limit of 20 automatic checks per connection per UTC minute apply to creates and opens. Excess checks give 429. A manual Owner check uses its own limit.
 
 ## Personal GitHub App connections (Implemented, G2)
 
@@ -791,13 +808,13 @@ Each list value is `available` or `permission_missing` from the last successful 
 
 ### Saved links and attachments (Implemented, G3 part 2)
 
-Use the existing [task PR link](#link-an-open-pull-request-to-a-task-implemented-v03), [session PR link](completed-timer-session-pr-links.md#api-implemented-v03) and [attachment](#github-attachments-implemented-in-the-repository) requests. Use the Personal Owner session of the connector. Send the revision from the repository state. Each new PR link requires an open PR. A session link can still open after the PR closes. A task link keeps its original URL.
+Use the existing [task PR link](#link-an-open-pull-request-to-a-task-implemented-v03), [session PR link](completed-timer-session-pr-links.md#api-implemented-v03) and [attachment](#github-attachments-implemented-in-the-repository) requests. Use the Personal Owner session of the connector or an authorized [Team session](#team-github-items-implemented-g5-part-2). Send the revision from the repository state. Each new PR link requires an open PR. A session link can still open after the PR closes. A task link keeps its original URL.
 
 The two PR creation routes share a limit of 20 new verifications per user per UTC minute on saved connections. Excess requests give 429. Attachment creation and opening keep their separate shared limit. A confirmed retry requires the same parent, creation key, target and original revision. The retry needs no GitHub request or quota. The receipt keeps the request revision even if a successful check increased the current revision during creation. If verification fails, the server checks authorization and the receipt again. It returns an exact match without a failure event. A sign-out, a missing parent, a reused key or a removed record takes precedence over the original error. If a database error prevents the receipt check, the server returns the original error.
 
 The [list access checks](#saved-repository-lists-implemented-g3-part-1) and installation pause apply. Each lookup needs Metadata and only Pull requests for a PR, Issues for an issue or Contents for a branch or commit. An item response of 401, 403 without a rate limit, 404 or 410 starts one full check. Confirmed loss, missing permission and an unavailable item give distinct conflict details. An inconclusive check gives 503.
 
-Lists of saved records do not contact GitHub or change the connection, links or attachments. The task PR and completed session lists read the session without a refresh or a write to Personal records. For session links and attachments, `canOpen` requires the Owner, connector, configured App, repository and account to match. Loss or a missing permission in the snapshot sets `canOpen` to false.
+Lists of saved records do not contact GitHub or change the connection, links or attachments. The task PR and completed session lists read the session without a refresh or a write to Personal records. For session links and attachments, `canOpen` requires the current Owner to be the connector. The configured App, repository and account must match. Loss or a missing permission in the snapshot sets `canOpen` to false.
 
 A create or open starts one full check if the snapshot is old, unknown or lacks the required permission. One check covers all three conditions. If the permission is still missing, the server returns 409 with the permission code for that item. Archive permits verified opens, including this check, and confirmed retries. It blocks new links, attachments and removals.
 

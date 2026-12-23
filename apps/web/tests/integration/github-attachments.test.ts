@@ -25,7 +25,11 @@ const commit = { kind: "COMMIT", sha: "b".repeat(40) } as const;
 
 async function fixture() {
   const { userId, cookie } = await createSignedInUser(db, "attachments@example.test");
-  const owner = { authMethod: "session" as const, userId, sessionId: randomUUID() };
+  const owner = {
+    authMethod: "session" as const,
+    userId,
+    sessionId: (await db.session.findFirstOrThrow({ where: { userId } })).id,
+  };
   const { id: workspaceId } = await db.workspace.findFirstOrThrow({
     where: { ownerId: userId, type: "PERSONAL" },
   });
@@ -274,7 +278,7 @@ it("scopes every operation to the Personal owner, project and parent", async () 
     data: { workspaceId: scope.workspaceId, creationKey: randomUUID(), name: "Other" },
   });
   for (const [parent, code] of [
-    [{ ...task, workspaceId: team }, "WORKSPACE_NOT_FOUND"],
+    [{ ...task, workspaceId: team }, "NOT_FOUND"],
     [{ ...session, workspaceId: foreign.id }, "WORKSPACE_NOT_FOUND"],
     [{ ...task, projectId: project.id }, "NOT_FOUND"],
     [{ ...task, projectId: "invalid" }, "NOT_FOUND"],

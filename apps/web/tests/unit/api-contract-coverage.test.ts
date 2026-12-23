@@ -3,6 +3,7 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   buildOpenApiDocument,
+  GitHubItemRights,
   ERROR_STATUS,
   ErrorResponse,
   BillingProviderErrorResponse,
@@ -154,7 +155,15 @@ const paginated = new Set([
 ]);
 
 function responseEnvelope(response: z.ZodType, operationId: string): Schema {
-  const envelope = dataEnvelope(response);
+  const base = dataEnvelope(response);
+  const envelope = [
+    "listTaskGitHubAttachments",
+    "listCompletedSessionGitHubAttachments",
+    "listPullRequestLinks",
+    "listCompletedTimerSessions",
+  ].includes(operationId)
+    ? base.extend({ rights: GitHubItemRights.optional() })
+    : base;
   if (paginated.has(operationId)) {
     return runtimeSchema(envelope.extend({ pagination: Pagination }), "output");
   }
@@ -371,7 +380,7 @@ const errorGroups: [number[], string[]][] = [
     [400, 401, 403, 404, 409, 413, 429, 500, 503],
     ["createConnectedPullRequestLink", "createCompletedSessionAssociation"],
   ],
-  [[400, 401, 403, 404, 409, 500, 503], ["resolveCompletedSessionPullRequest"]],
+  [[400, 401, 403, 404, 409, 429, 500, 503], ["resolveCompletedSessionPullRequest"]],
   [
     [400, 401, 403, 404, 409, 413, 429, 500, 503],
     ["createTaskGitHubAttachment", "createCompletedSessionGitHubAttachment"],

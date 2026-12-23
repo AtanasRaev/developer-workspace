@@ -14,11 +14,11 @@ A parent is one task or one `CompletedTimerSession`. An active timer, a manual e
 
 The service accepts the branch name `@`. It rejects names that contain `@{`. It checks Git branch syntax and limits the name to 1,024 UTF-16 code units. It rejects control characters, unpaired surrogates and bidirectional formatting characters. Both SHA fields use `GitHubCommitSha` with 40 lowercase hexadecimal digits.
 
-Only the Personal owner can use the service with a session. The service lists active rows first by creation time and then by ID, both in descending order. Saved text stays available after GitHub access ends. The [workspace ZIP](data-export.md) includes active rows for that owner.
+The pilot requires a Personal Owner session. For Team access, see [Team items](api.md#team-github-items-implemented-g5-part-2). The service lists active rows first by creation time and then by ID, both in descending order. Saved text stays available after GitHub access ends. The [workspace ZIP](data-export.md) includes active rows for that owner.
 
 ### Writes and retries (Implemented in the repository)
 
-1. Check ownership. Lock the project with `FOR NO KEY UPDATE`. Check the owner and the parent again in the authorized workspace.
+1. Check access to the parent. Lock the workspace, memberships and session. Lock the project with `FOR NO KEY UPDATE`. Check access again.
 2. Check the creation key for this parent. Compare the fingerprint of the kind, target and connection revision. An exact retry returns the saved ID and revision. Reject a different request or a removed receipt.
 3. For a new attachment, check the project, connection revision, binding, repository ID and owner account ID. Check the active target and count under the same lock. Insert one record.
 4. Remove by exact ID. Clear the repository and target fields. Keep the receipt and actor history until parent deletion. A repeated removal returns the same ID. Use a new creation key to attach the target again.
@@ -33,7 +33,7 @@ For rollback, restore the previous compatible application build. Keep the migrat
 
 ## Slice 2 — Verification and API (Implemented in the repository)
 
-The [API](api.md#github-attachments-implemented-in-the-repository) supports list, create, open and remove operations on both parents. Each operation requires a Personal Owner session. A mutation requires the exact application Origin. The routes read the session without a refresh or membership repair.
+The [API](api.md#github-attachments-implemented-in-the-repository) supports list, create, open and remove operations on both parents. Each operation requires an authorized browser session. A mutation requires the exact application Origin. The routes read the session without a refresh or membership repair.
 
 - A new attachment requires a verified connection. The server checks the receipt, active target and capacity under the project lock. It releases the lock before it contacts GitHub. It repeats the checks before insertion. If a concurrent request saved the same receipt, the server returns that receipt.
 - A user can start **20 verifications per UTC minute** across both parents, all three kinds, creation and opening. Failed attempts count. Lists, removals and confirmed retries use no quota.
@@ -45,7 +45,7 @@ The [API](api.md#github-attachments-implemented-in-the-repository) supports list
 
 ## Slice 3 — Web controls (Planned)
 
-Add sections to task details and completed sessions on the Time page. Show the initial verified tip SHA. Warn that a deleted and recreated branch name can point to unrelated work. Load pickers on request. Do not prefetch links. Test reload, keyboard use, narrow screens, removal after disconnect and Team denial.
+Add sections to task details and completed sessions on the Time page. Show the initial verified tip SHA. Warn that a deleted and recreated branch name can point to unrelated work. Load pickers on request. Do not prefetch links. Test reload, keyboard use, narrow screens, removal after disconnect and Team permissions.
 
 Keep file, line and comment links, automatic linking, synchronization and repository writes out of scope. The CLI, MCP, Herdr and existing merge processing stay unchanged.
 
@@ -64,3 +64,9 @@ Get separate owner approval for each hosted action in each environment. This inc
 Use the [same attachment requests](api.md#saved-links-and-attachments-implemented-g3-part-2) on tasks and completed sessions. The server checks the receipt, active target and capacity before it charges the user. It repeats these checks under the project lock before insertion. After a failed lookup, it checks only the authorized parent and the receipt. The installation pause applies across servers. If access expires during verification or the save, the server can check and repeat the lookup once. A second expiry gives 503.
 
 The list uses only local records. A missing permission in the snapshot sets `canOpen` to false. A create or open checks the grant again, including an open on an archived project. The server compares the repository and owner account IDs on open. A different connection to the same repository and account can open an old attachment. A change of connection during an open prevents the redirect. Loss and disconnect preserve the records. The owner name restriction and attachment constraints stay in effect.
+
+## Team items (Implemented, G5 part 2)
+
+All current Members can read and open task attachments. The Owner and the assigned Member can add and remove them. Removal, departure or account deletion of the person who added an attachment preserves the task attachment. The Owner can use all completed sessions in the project. Each other Member can use only sessions that they started.
+
+The [list rights](api.md#team-github-items-implemented-g5-part-2) apply even to an empty list. A transfer stops verification. A new Owner can disconnect and reconnect the same repository and account. The Team workspace ZIP omits attachments. See [storage and export](database.md#team-github-items-implemented-g5-part-2).

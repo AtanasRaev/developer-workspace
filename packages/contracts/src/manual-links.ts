@@ -14,6 +14,7 @@ import { TaskIdParams } from "./tasks";
 export const RepositoryLinkIdParams = ProjectIdParams.extend({ linkId: ManualLinkId });
 export const PullRequestLinkIdParams = TaskIdParams.extend({ linkId: ManualLinkId });
 
+export const GitHubItemRights = z.object({ canAdd: z.boolean(), canRemove: z.boolean() });
 export const ManualLinkItem = z.object({
   id: ManualLinkId,
   url: z.string().max(MANUAL_LINK_URL_MAX_LENGTH),

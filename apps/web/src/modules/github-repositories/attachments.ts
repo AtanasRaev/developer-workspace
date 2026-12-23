@@ -15,13 +15,21 @@ import type { GitHubAttachment, Prisma } from "@/generated/prisma/client";
 import { ApiError, validationError } from "@/lib/api/errors";
 import { limitRequestsPerMinute } from "@/lib/api/rate-limit";
 import { getDb } from "@/lib/db";
-import { requirePersonalWorkspaceOwner, type Principal } from "@/modules/workspaces/authorization";
+import { type Principal } from "@/modules/workspaces/authorization";
 import { requireGitHubListingConnection } from ".";
 import { isAttachmentBranchName } from "./attachment-branch";
 import { requireWritableRepositoryOwner, resolveGitHubConnection } from "./connection";
-import { savedSelect } from "./read-context";
+import { readContext, type Context, type ItemParent } from "./read-context";
 import type { SavedOperation } from "./app-provider";
-import { canOpenSaved, createSavedItem, openSavedItem, savedCandidate } from "./items";
+import {
+  withItemLock,
+  itemRights,
+  requirePersonalPilot,
+  canOpenSaved,
+  createSavedItem,
+  openSavedItem,
+  savedCandidate,
+} from "./items";
 import { verifyGitHubAttachment } from "./provider";
 
 const accessLost = {
@@ -34,9 +42,7 @@ const conflict = (code: string) => new ApiError("CONFLICT", { details: [{ path: 
 const digest = (value: string) => createHash("sha256").update(value, "utf8").digest("hex");
 const receipt = { id: true, connectionRevision: true } as const;
 
-type Parent = { workspaceId: string; projectId: string } & (
-  { taskId: string; sessionId?: never } | { sessionId: string; taskId?: never }
-);
+type Parent = { workspaceId: string; projectId: string } & ItemParent;
 type Db = Prisma.TransactionClient;
 
 const verifiedAttachment = z.strictObject({
@@ -62,51 +68,13 @@ const verifiedAttachment = z.strictObject({
 });
 type VerifiedAttachment = z.infer<typeof verifiedAttachment>;
 
-async function authorize(db: Db, principal: Principal, parent: Parent) {
-  if (principal.authMethod !== "session") throw new ApiError("UNAUTHENTICATED");
-  const access = await requirePersonalWorkspaceOwner(principal, parent.workspaceId, db);
-  if (
-    !idSchema.safeParse(parent.projectId).success ||
-    (parent.taskId === undefined) === (parent.sessionId === undefined) ||
-    !idSchema.safeParse(parent.taskId ?? parent.sessionId).success
-  )
-    throw new ApiError("NOT_FOUND");
-  return access;
-}
-
-async function requireParent(db: Db, workspaceId: string, parent: Parent): Promise<Parent> {
-  const scope = { workspaceId, projectId: parent.projectId };
-  const select = { id: true };
-  if (parent.taskId !== undefined) {
-    const task = await db.task.findUnique({ where: { ...scope, id: parent.taskId }, select });
-    if (task) return { ...scope, taskId: task.id };
-  } else {
-    const session = await db.completedTimerSession.findUnique({
-      where: { ...scope, id: parent.sessionId },
-      select,
-    });
-    if (session) return { ...scope, sessionId: session.id };
-  }
-  throw new ApiError("NOT_FOUND");
-}
-
 function withLockedParent<T>(
   principal: Principal,
   parent: Parent,
-  action: (db: Db, scope: Parent, project: { archivedAt: Date | null }) => Promise<T>,
+  action: (db: Db, scope: Parent, context: Context) => Promise<T>,
+  change = true,
 ) {
-  return getDb().$transaction(async (db) => {
-    const access = await authorize(db, principal, parent);
-    // Archive and connection changes take the same lock. Recheck access after the wait.
-    const [project] = await db.$queryRaw<{ archivedAt: Date | null }[]>`
-      SELECT "archivedAt" FROM "Project"
-      WHERE "workspaceId" = ${access.workspaceId}::uuid AND id = ${parent.projectId}::uuid
-      FOR NO KEY UPDATE
-    `;
-    if (!project) throw new ApiError("NOT_FOUND");
-    const owner = await requirePersonalWorkspaceOwner(principal, access.workspaceId, db);
-    return action(db, await requireParent(db, owner.workspaceId, parent), project);
-  });
+  return withItemLock(principal, parent.workspaceId, parent.projectId, parent, action, change);
 }
 
 type Creation = { creationKey: string; connectionRevision: number; target: GitHubAttachmentTarget };
@@ -116,13 +84,6 @@ function confirmed(result: Verification) {
   if (result.status === "temporary_failure") throw new ApiError("SERVICE_UNAVAILABLE");
   if (result.status !== "verified") throw conflict("github_attachment_unavailable");
   return result;
-}
-
-function readSlot(db: Db, { workspaceId, projectId }: Parent) {
-  return db.projectGitHubRepository.findUnique({
-    where: { workspaceId_projectId: { workspaceId, projectId } },
-    select: savedSelect,
-  });
 }
 
 async function localCreation(
@@ -176,25 +137,22 @@ async function capacity(
   return identity;
 }
 
-async function checkCreation(
-  db: Db,
-  scope: Parent,
-  project: { archivedAt: Date | null },
-  request: Creation,
-) {
+async function checkCreation(db: Db, scope: Parent, context: Context, request: Creation) {
   const local = await localCreation(db, scope, request);
   if (local.replay) return { replay: local.replay } as const;
   const { kind, value, creationFingerprint } = local;
   const { connectionRevision } = request;
-  const slot = await readSlot(db, scope);
+  const { slot, project } = context;
   if (slot?.binding === "app") {
     const identity = await capacity(db, scope, slot.repositoryId!, kind, value);
     return {
+      context,
       saved: savedCandidate(slot, project, connectionRevision),
       identity,
       creationFingerprint,
     } as const;
   }
+  requirePersonalPilot(context);
   const pilot = requireGitHubListingConnection(
     scope.workspaceId,
     project,
@@ -249,8 +207,8 @@ function saveAttachment(
   request: Creation,
   verified: () => VerifiedAttachment,
 ) {
-  return withLockedParent(principal, parent, async (db, scope, project) => {
-    const current = await checkCreation(db, scope, project, request);
+  return withLockedParent(principal, parent, async (db, scope, context) => {
+    const current = await checkCreation(db, scope, context, request);
     if (current.replay) return current.replay;
     const { pilot } = current;
     if (!pilot) throw conflict("github_binding_unavailable");
@@ -290,8 +248,8 @@ export async function verifyAndCreateGitHubAttachment(
 ) {
   const { creationKey, connectionRevision, ...target } = input;
   const request = { creationKey, connectionRevision, target };
-  const before = await withLockedParent(principal, parent, (db, scope, project) =>
-    checkCreation(db, scope, project, request),
+  const before = await withLockedParent(principal, parent, (db, scope, context) =>
+    checkCreation(db, scope, context, request),
   );
   if (before.replay) return before.replay;
 
@@ -301,9 +259,10 @@ export async function verifyAndCreateGitHubAttachment(
     return createSavedItem(
       principal,
       before.saved,
+      before.context,
       target,
       async (db, scope, verified) => {
-        const current = await requireParent(db, scope.workspaceId, parent);
+        const current = { ...parent, ...scope };
         const local = await localCreation(db, current, request);
         if (local.replay) return local.replay;
         if (verified) await capacity(db, current, repositoryId!, local.kind, local.value);
@@ -339,16 +298,16 @@ export async function verifyAndCreateGitHubAttachment(
   });
 }
 
-async function connection(db: Db, scope: Parent) {
-  const slot = await readSlot(db, scope);
-  if (slot?.binding === "app") return { saved: slot };
-  const pilot = resolveGitHubConnection(scope.workspaceId, slot).connection;
+function connection(context: Context) {
+  const { slot, workspaceId, connectorOwner } = context;
+  if (slot?.binding === "app") return { saved: slot, context, connectorOwner };
+  if (context.team) return null;
+  const pilot = resolveGitHubConnection(workspaceId, slot).connection;
   if (!slot || !pilot || !githubRepositoryUrl(slot.name, slot.url)) return null;
   return { pilot, revision: slot.revision };
 }
 
 function canOpen(
-  principal: Principal,
   current: Awaited<ReturnType<typeof connection>>,
   row: {
     repositoryId: string | null;
@@ -357,7 +316,8 @@ function canOpen(
   },
   purpose: "list" | "open",
 ) {
-  if (current?.saved) return canOpenSaved(current.saved, principal, row.kind, row, purpose);
+  if (current?.saved)
+    return canOpenSaved(current.saved, current.connectorOwner, row.kind, row, purpose);
   return (
     !!current &&
     row.repositoryId === String(current.pilot.binding.repositoryId) &&
@@ -378,12 +338,19 @@ function savedTarget(
   }
 }
 
-export function listGitHubAttachments(principal: Principal, parent: Parent) {
+export async function listGitHubAttachments(principal: Principal, parent: Parent) {
+  return (await attachmentList(principal, parent)).data;
+}
+
+export function attachmentList(principal: Principal, parent: Parent) {
   return getDb().$transaction(
     async (db) => {
-      const access = await authorize(db, principal, parent);
-      const scope = await requireParent(db, access.workspaceId, parent);
-      const current = await connection(db, scope);
+      const context = await readContext(principal, parent.workspaceId, parent.projectId, {
+        db,
+        request: { parent, change: false },
+      });
+      const scope = { ...parent, workspaceId: context.workspaceId };
+      const current = connection(context);
       const rows = await db.gitHubAttachment.findMany({
         where: { ...scope, removedAt: null },
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
@@ -401,16 +368,17 @@ export function listGitHubAttachments(principal: Principal, parent: Parent) {
           createdAt: true,
         },
       });
-      return rows.map((row) => {
+      const data = rows.map((row) => {
         const target = savedTarget(row);
         return {
           id: row.id,
           repositoryName: row.repositoryName!,
           createdAt: row.createdAt.toISOString(),
-          canOpen: canOpen(principal, current, row, "list"),
+          canOpen: canOpen(current, row, "list"),
           ...(target.kind === "BRANCH" ? { ...target, initialTipSha: row.initialTipSha! } : target),
         };
       });
+      return { data, rights: itemRights(context) };
     },
     { isolationLevel: "RepeatableRead" },
   );
@@ -418,26 +386,30 @@ export function listGitHubAttachments(principal: Principal, parent: Parent) {
 
 export async function openGitHubAttachment(principal: Principal, parent: Parent, id: string) {
   const read = () =>
-    withLockedParent(principal, parent, async (db, scope) => {
-      if (!idSchema.safeParse(id).success) throw new ApiError("NOT_FOUND");
-      const row = await db.gitHubAttachment.findUnique({
-        where: { ...scope, id, removedAt: null },
-        select: {
-          repositoryId: true,
-          accountId: true,
-          kind: true,
-          issueNumber: true,
-          issueNodeId: true,
-          branchName: true,
-          commitSha: true,
-        },
-      });
-      if (!row) throw new ApiError("NOT_FOUND");
-      const current = await connection(db, scope);
-      if (!current || !canOpen(principal, current, row, "open"))
-        throw conflict("github_connection_changed");
-      return { ...current, target: savedTarget(row), nodeId: row.issueNodeId };
-    });
+    withLockedParent(
+      principal,
+      parent,
+      async (db, scope, context) => {
+        if (!idSchema.safeParse(id).success) throw new ApiError("NOT_FOUND");
+        const row = await db.gitHubAttachment.findUnique({
+          where: { ...scope, id, removedAt: null },
+          select: {
+            repositoryId: true,
+            accountId: true,
+            kind: true,
+            issueNumber: true,
+            issueNodeId: true,
+            branchName: true,
+            commitSha: true,
+          },
+        });
+        if (!row) throw new ApiError("NOT_FOUND");
+        const current = connection(context);
+        if (!current || !canOpen(current, row, "open")) throw conflict("github_connection_changed");
+        return { ...current, target: savedTarget(row), nodeId: row.issueNodeId };
+      },
+      false,
+    );
 
   const before = await read();
   await charge(principal);
@@ -445,6 +417,7 @@ export async function openGitHubAttachment(principal: Principal, parent: Parent,
     return openSavedItem(
       principal,
       before.saved,
+      before.context,
       { ...parent, id },
       before.target,
       (verified, operation) => {
@@ -481,7 +454,7 @@ function destination(
 }
 
 export function removeGitHubAttachment(principal: Principal, parent: Parent, id: string) {
-  return withLockedParent(principal, parent, async (db, scope, project) => {
+  return withLockedParent(principal, parent, async (db, scope, context) => {
     if (!idSchema.safeParse(id).success) throw new ApiError("NOT_FOUND");
     const row = await db.gitHubAttachment.findUnique({
       where: { ...scope, id },
@@ -489,7 +462,7 @@ export function removeGitHubAttachment(principal: Principal, parent: Parent, id:
     });
     if (!row) throw new ApiError("NOT_FOUND");
     if (row.removedAt) return { id: row.id };
-    if (project.archivedAt) throw conflict("github_archived");
+    if (context.project.archivedAt) throw conflict("github_archived");
     return db.gitHubAttachment.update({
       where: { ...scope, id: row.id },
       data: {
