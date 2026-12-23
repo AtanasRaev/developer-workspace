@@ -3,7 +3,6 @@ import { createHash } from "node:crypto";
 import {
   GitHubRepositoryName,
   githubRepositoryUrl,
-  ProjectIdParams,
   type GitHubBranchPage,
   type GitHubBranchQuery,
   type GitHubCommitPage,
@@ -16,18 +15,22 @@ import {
   type GitHubRepositoryState,
   type GitHubRepositoryWrite,
 } from "@devws/contracts";
-import type { Prisma } from "@/generated/prisma/client";
+import { readContext } from "./read-context";
+import { Paused } from "./installation-limit";
 import { ApiError } from "@/lib/api/errors";
+import { limitRequestsPerMinute } from "@/lib/api/rate-limit";
 import { getDb } from "@/lib/db";
 import { isUniqueViolation } from "@/lib/prisma-errors";
-import { requirePersonalWorkspaceOwner, type Principal } from "@/modules/workspaces/authorization";
+import { type Principal } from "@/modules/workspaces/authorization";
 import { resolveGitHubConnection, slotSelect, type Connection, type Slot } from "./connection";
-import { appState, checkApp, lockConnectionProject } from "./flow";
+import { Expired, readWithApp, hasPermission, type Permission } from "./app-provider";
+import { appState, checkApp, lockConnectionProject, fresh, savedAccess } from "./flow";
 import {
   listGitHubBranches,
   listGitHubCommits,
   listGitHubIssues,
   listGitHubPullRequests,
+  type VerifiedRepository,
   verifyGitHubRepository,
 } from "./provider";
 
@@ -51,19 +54,6 @@ const emptySlot = {
 
 const conflict = (code: string) => new ApiError("CONFLICT", { details: [{ path: [], code }] });
 
-async function authorize(
-  principal: Principal,
-  requestedWorkspaceId: string,
-  projectId: string,
-  db: Pick<Prisma.TransactionClient, "workspaceMember" | "workspace">,
-): Promise<Scope> {
-  if (principal.authMethod !== "session") throw new ApiError("UNAUTHENTICATED");
-  const { workspaceId } = await requirePersonalWorkspaceOwner(principal, requestedWorkspaceId, db);
-  if (!ProjectIdParams.shape.projectId.safeParse(projectId).success)
-    throw new ApiError("NOT_FOUND");
-  return { workspaceId, projectId };
-}
-
 function slotKey(scope: Scope) {
   return { workspaceId_projectId: scope };
 }
@@ -73,7 +63,6 @@ function state(
   project: ProjectState,
   pilot: Connection | null,
 ): GitHubRepositoryState {
-  if (slot?.binding === "app") return appState(slot);
   const connected = slot?.binding != null;
   const matches = connected && pilot?.fingerprint === slot.binding;
   const status = !connected
@@ -94,23 +83,14 @@ function state(
   };
 }
 
-async function readContext(principal: Principal, requestedWorkspaceId: string, projectId: string) {
-  const db = getDb();
-  const scope = await authorize(principal, requestedWorkspaceId, projectId, db);
-  const project = await db.project.findUnique({
-    where: { workspaceId_id: { workspaceId: scope.workspaceId, id: projectId } },
-    select: { archivedAt: true, githubRepository: { select: slotSelect } },
-  });
-  if (!project) throw new ApiError("NOT_FOUND");
-  return { project, slot: project.githubRepository, workspaceId: scope.workspaceId };
-}
-
 export async function readGitHubRepository(
   principal: Principal,
   workspaceId: string,
   projectId: string,
 ): Promise<GitHubRepositoryState> {
   const context = await readContext(principal, workspaceId, projectId);
+  if (context.slot?.binding === "app")
+    return appState(context.slot, principal.userId, !!context.project.archivedAt);
   return state(
     context.slot,
     context.project,
@@ -166,21 +146,88 @@ export function requireGitHubListingConnection(
   return requireBinding(result.connection);
 }
 
-async function authorizeListing(
+async function list<
+  T extends { status: "listed" | "permission_missing" | "access_lost" | "temporary_failure" },
+>(
   principal: Principal,
-  workspaceId: string,
+  workspace: string,
   projectId: string,
-  revision: number,
+  { revision, page }: { revision: number; page: number },
   accessLost: ListingAccessLost,
+  permission: Permission,
+  read: (reader: Connection | VerifiedRepository, page: number) => Promise<T>,
 ) {
-  const context = await readContext(principal, workspaceId, projectId);
-  return requireGitHubListingConnection(
-    context.workspaceId,
-    context.project,
-    context.slot,
-    revision,
-    accessLost,
-  );
+  const context = await readContext(principal, workspace, projectId);
+  const { workspaceId, project, slot } = context;
+  if (slot?.binding !== "app") {
+    const pilot = requireGitHubListingConnection(workspaceId, project, slot, revision, accessLost);
+    const result = await read(pilot, page);
+    const after = await readContext(principal, workspaceId, projectId);
+    const current = requireGitHubListingConnection(
+      workspaceId,
+      after.project,
+      after.slot,
+      revision,
+      accessLost,
+    );
+    if (current.fingerprint !== pilot.fingerprint) throw conflict("github_binding_unavailable");
+    return result;
+  }
+
+  if (revision !== slot.revision) throw conflict("github_revision");
+  await limitRequestsPerMinute(`github|list|${principal.userId}`, 30);
+  const access = savedAccess(context, accessLost);
+  async function refresh(before: typeof access.first) {
+    const checked = await access.check(before);
+    if (checked.accessLost) throw conflict(accessLost);
+    return access.current();
+  }
+
+  let before = access.first;
+  if (!fresh(before)) before = await refresh(before);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      if (!fresh(before)) throw new Expired();
+      const result = await readWithApp(
+        before.app,
+        access.target,
+        permission,
+        access.operation,
+        async () => {
+          const gate = await access.current(true);
+          if (gate.paused) throw new Paused();
+          if (!fresh(gate)) throw new Expired();
+        },
+        (source) => read(source, page),
+      );
+      const after = await access.current();
+      if (result.status === "temporary_failure") {
+        access.operation.report(
+          "diagnostic" in result ? result.diagnostic : access.operation.diagnostic(),
+        );
+        throw new ApiError("SERVICE_UNAVAILABLE");
+      }
+      if (result.status === "recheck") {
+        const checked = await refresh(after);
+        if (fresh(checked) && !hasPermission(checked.slot.listPermissions!, permission)) {
+          access.operation.failure("permission_missing");
+          return { status: "permission_missing" } as const;
+        }
+        access.operation.report(result.diagnostic);
+        throw new ApiError("SERVICE_UNAVAILABLE");
+      }
+      if (!fresh(after)) throw new Expired();
+      if (result.status === "permission_missing") access.operation.failure(result.status);
+      return result;
+    } catch (error) {
+      if (!(error instanceof Expired)) throw error;
+      if (attempt) {
+        access.operation.failure(error);
+        throw new ApiError("SERVICE_UNAVAILABLE");
+      }
+      before = await refresh(await access.current());
+    }
+  }
 }
 
 export async function readGitHubPullRequests(
@@ -189,23 +236,15 @@ export async function readGitHubPullRequests(
   projectId: string,
   query: GitHubPullRequestQuery,
 ): Promise<GitHubPullRequestPage> {
-  const pilot = await authorizeListing(
+  const result = await list(
     principal,
     workspaceId,
     projectId,
-    query.revision,
+    query,
     "github_pr_access_lost",
+    "pull_requests",
+    listGitHubPullRequests,
   );
-  const result = await listGitHubPullRequests(pilot, query.page);
-  // Recheck local authorization after the network request. Do not hold database locks during it.
-  const current = await authorizeListing(
-    principal,
-    workspaceId,
-    projectId,
-    query.revision,
-    "github_pr_access_lost",
-  );
-  if (current.fingerprint !== pilot.fingerprint) throw conflict("github_binding_unavailable");
   switch (result.status) {
     case "listed":
       return { items: result.items, hasNext: result.hasNext };
@@ -224,18 +263,15 @@ export async function readGitHubBranches(
   projectId: string,
   query: GitHubBranchQuery,
 ): Promise<GitHubBranchPage> {
-  const authorize = () =>
-    authorizeListing(
-      principal,
-      workspaceId,
-      projectId,
-      query.revision,
-      "github_branch_access_lost",
-    );
-  const pilot = await authorize();
-  const result = await listGitHubBranches(pilot, query.page);
-  const current = await authorize();
-  if (current.fingerprint !== pilot.fingerprint) throw conflict("github_binding_unavailable");
+  const result = await list(
+    principal,
+    workspaceId,
+    projectId,
+    query,
+    "github_branch_access_lost",
+    "contents",
+    listGitHubBranches,
+  );
   switch (result.status) {
     case "listed":
       return { names: result.names, hasNext: result.hasNext, limitReached: result.limitReached };
@@ -254,18 +290,15 @@ export async function readGitHubCommits(
   projectId: string,
   query: GitHubCommitQuery,
 ): Promise<GitHubCommitPage> {
-  const authorize = () =>
-    authorizeListing(
-      principal,
-      workspaceId,
-      projectId,
-      query.revision,
-      "github_commit_access_lost",
-    );
-  const pilot = await authorize();
-  const result = await listGitHubCommits(pilot, query.page);
-  const current = await authorize();
-  if (current.fingerprint !== pilot.fingerprint) throw conflict("github_binding_unavailable");
+  const result = await list(
+    principal,
+    workspaceId,
+    projectId,
+    query,
+    "github_commit_access_lost",
+    "contents",
+    listGitHubCommits,
+  );
   switch (result.status) {
     case "listed":
       return { items: result.items, hasNext: result.hasNext, limitReached: result.limitReached };
@@ -284,12 +317,15 @@ export async function readGitHubIssues(
   projectId: string,
   query: GitHubIssueQuery,
 ): Promise<GitHubIssuePage> {
-  const authorize = () =>
-    authorizeListing(principal, workspaceId, projectId, query.revision, "github_issue_access_lost");
-  const pilot = await authorize();
-  const result = await listGitHubIssues(pilot, query.page);
-  const current = await authorize();
-  if (current.fingerprint !== pilot.fingerprint) throw conflict("github_binding_unavailable");
+  const result = await list(
+    principal,
+    workspaceId,
+    projectId,
+    query,
+    "github_issue_access_lost",
+    "issues",
+    listGitHubIssues,
+  );
   switch (result.status) {
     case "listed":
       return {
@@ -325,8 +361,7 @@ export async function changeGitHubRepository(
   if (input.action !== "disconnect") {
     const context = await readContext(principal, workspaceId, projectId);
     checkChange(input, context.slot, context.project);
-    if (input.action === "check" && context.slot?.binding === "app")
-      return checkApp(principal, workspaceId, projectId, input.revision);
+    if (input.action === "check" && context.slot?.binding === "app") return checkApp(context);
     const config = requireBinding(
       resolveGitHubConnection(context.workspaceId, context.slot, {
         purpose: "verify",

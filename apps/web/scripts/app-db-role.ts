@@ -29,6 +29,7 @@ const appTables = {
   ExternalReport: "SELECT, INSERT",
   GitHubConnectionFlow: "SELECT, INSERT, DELETE",
   GitHubAttachment: "SELECT, INSERT",
+  GitHubPause: "SELECT, INSERT, DELETE",
   GitHubPullRequestMerge: "SELECT",
   HerdrAgentState: "SELECT",
   HerdrAssociation: "SELECT, DELETE",
@@ -90,15 +91,19 @@ const connectionFields = [
   "repositoryRole",
   "visibility",
   "lossReason",
+  "listPermissions",
+  "permissionsRevision",
 ];
 const connectionInsert = ["workspaceId", "projectId", ...connectionFields];
 export const runtimeGrants: Grant[] = [
+  { table: "GitHubPause", privilege: "UPDATE", columns: ["deadline", "count"] },
   { table: "GitHubConnectionFlow", privilege: "UPDATE", columns: ["stateHash", "result"] },
   {
     table: "ProjectGitHubRepository",
     privilege: "SELECT",
     columns: [
       ...connectionInsert,
+      "connectionId",
       "sharingConfirmedBy",
       "sharingConfirmedAt",
       "sharingTextVersion",

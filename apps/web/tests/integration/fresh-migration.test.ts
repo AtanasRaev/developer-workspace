@@ -404,6 +404,7 @@ describe("fresh migration", () => {
           "Feedback",
           "GitHubAttachment",
           "GitHubConnectionFlow",
+          "GitHubPause",
           "GitHubPullRequestMerge",
           "GitHubWebhookBinding",
           "GitHubWebhookDelivery",

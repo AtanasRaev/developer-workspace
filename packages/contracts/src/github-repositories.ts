@@ -31,7 +31,17 @@ export const GitHubRepositoryWrite = z.discriminatedUnion("action", [
 ]);
 export type GitHubRepositoryWrite = z.infer<typeof GitHubRepositoryWrite>;
 
+const availability = z.enum(["available", "permission_missing", "unknown"]);
 export const GitHubRepositoryState = z.object({
+  capabilities: z
+    .object({
+      canCheck: z.boolean(),
+      pullRequests: availability,
+      branches: availability,
+      commits: availability,
+      issues: availability,
+    })
+    .optional(),
   lossReason: z
     .enum([
       "installation_removed",

@@ -1,4 +1,5 @@
 import "server-only";
+import { randomUUID } from "node:crypto";
 import {
   type GitHubCandidate,
   GitHubDiscovery,
@@ -9,12 +10,14 @@ import {
   type GitHubRepositoryState,
 } from "@devws/contracts";
 import { z } from "zod";
+import { ApiError } from "@/lib/api/errors";
 import { getLogger } from "@/lib/logger";
+import { limitedRequest, Paused, ProviderLimit } from "./installation-limit";
 import { type App, verifier } from "./app";
 import {
   appToken,
   installationSchema,
-  metadataRead,
+  type VerifiedRepository,
   readJson,
   request,
   tokenCredential,
@@ -55,7 +58,10 @@ function permitted(permissions: Record<string, string>) {
 
 type Loss = NonNullable<GitHubRepositoryState["lossReason"]>;
 class Denied extends Error {
-  constructor(readonly reason: Loss) {
+  constructor(
+    readonly reason: Loss,
+    readonly visibility?: Target["visibility"],
+  ) {
     super();
   }
 }
@@ -89,7 +95,7 @@ async function json(response: Response, endpoint: Endpoint = "discovery") {
   throw new Error("GitHub request failed");
 }
 
-async function revoke(token: string, app?: App) {
+async function revoke(token: string, app?: App, send = request) {
   try {
     const signal = AbortSignal.timeout(1000);
     const response = app
@@ -108,7 +114,7 @@ async function revoke(token: string, app?: App) {
           },
           body: JSON.stringify({ access_token: token }),
         })
-      : await request("/installation/token", token, signal, "DELETE");
+      : await send("/installation/token", token, signal, "DELETE");
     await response.body?.cancel();
     if (response.status === 204) return;
   } catch {
@@ -135,8 +141,9 @@ async function choices(
   token: string,
   signal: AbortSignal,
 ): Promise<Discovery> {
+  const send = limitedRequest(String(user.id));
   const page = installations.parse(
-    await json(await request("/user/installations?per_page=10", token, signal), "list"),
+    await json(await send("/user/installations?per_page=10", token, signal), "list"),
   );
   if (page.total_count < page.installations.length) throw new Error("Invalid installation count");
   const candidates: GitHubCandidate[] = [];
@@ -170,7 +177,7 @@ async function choices(
       const path = `/user/installations/${install.id}/repositories?per_page=100&page=${n}`;
       let result;
       try {
-        result = repositories.parse(await json(await request(path, token, signal), "list"));
+        result = repositories.parse(await json(await send(path, token, signal), "list"));
         if ((n - 1) * 100 + result.repositories.length > result.total_count)
           throw new Error("Invalid repository count");
       } catch {
@@ -282,6 +289,8 @@ export type Target = Pick<
   "repositoryId" | "accountId" | "installationId" | "accountType" | "visibility"
 > & { githubUserId: number };
 const scopedToken = tokenDetails.extend({
+  // Keep the original JSON keys, including __proto__, until the exact scope check.
+  permissions: z.unknown(),
   repository_selection: z.literal("selected").optional(),
   repositories: z
     .array(z.object({ id: z.int().positive() }))
@@ -297,14 +306,93 @@ const collaborator = z.object({
   user: identity,
 });
 
-export async function verifyAccess(app: App, target: Target) {
+const permissionBits = { pull_requests: 1, contents: 2, issues: 4 };
+export type Permission = keyof typeof permissionBits;
+
+export function hasPermission(mask: number, permission: Permission) {
+  return (mask & permissionBits[permission]) !== 0;
+}
+
+export class Expired extends Error {}
+class MissingPermission extends Error {}
+class Recheck extends Error {}
+
+type Stage = Exclude<Endpoint, "discovery"> | "signing";
+export class SavedOperation {
+  confirmationUsed = false;
+  private stage: Stage = "signing";
+  private status?: number;
+
+  async send(stage: Stage, send: typeof request, ...args: Parameters<typeof request>) {
+    this.stage = stage;
+    this.status = undefined;
+    const response = await send(...args);
+    this.status = response.status;
+    return response;
+  }
+
+  diagnostic(error?: unknown) {
+    // A successful installation lookup supplies the grants, even if a role
+    // lookup completes the full check after a data denial.
+    if (error === "permission_missing")
+      return { stage: "installation", outcome: error, httpStatus: 200 } as const;
+    const status = error instanceof ProviderLimit ? error.status : this.status;
+    const httpStatus =
+      status !== undefined && Number.isInteger(status) && status >= 100 && status <= 599
+        ? status
+        : undefined;
+    return { stage: this.stage, outcome: this.outcome(error, httpStatus), httpStatus };
+  }
+
+  failure(error?: unknown) {
+    this.report(this.diagnostic(error));
+  }
+
+  report(diagnostic: ReturnType<SavedOperation["diagnostic"]>) {
+    try {
+      getLogger({ bindRequest: false }).warn(
+        {
+          event: "github.saved_operation_failed",
+          correlationId: randomUUID(),
+          ...diagnostic,
+        },
+        "GitHub saved operation failed",
+      );
+    } catch {
+      // A diagnostic failure cannot change the response.
+    }
+  }
+  private outcome(error: unknown, status?: number) {
+    if (error instanceof Paused) return "local_pause";
+    if (error instanceof ProviderLimit) return "provider_limit";
+    if (error instanceof Denied || error === "access_denied") return "access_denied";
+    if (error instanceof Expired) return "expired";
+    if (error === "check_race") return "check_race";
+    if (status === undefined) return "request_error";
+    return status === (this.stage === "token" ? 201 : 200)
+      ? "invalid_response"
+      : "unexpected_http_status";
+  }
+}
+
+async function withRepository<T>(
+  app: App,
+  target: Target,
+  permission: Permission | null,
+  operation: SavedOperation,
+  read: (source: VerifiedRepository, mask: number) => Promise<T>,
+  beforeData?: () => Promise<void>,
+) {
+  const key = `${app.appId}|${target.installationId}`;
+  const send = limitedRequest(key);
+  const data = limitedRequest(key, beforeData);
   const signal = AbortSignal.timeout(6000);
   let token: string | undefined;
   try {
     const jwt = appToken(Number(app.appId), app.key);
     const path = `/app/installations/${target.installationId}`;
     const install = installationSchema.parse(
-      await json(await request(path, jwt, signal), "installation"),
+      await json(await operation.send("installation", send, path, jwt, signal), "installation"),
     );
     if (install.id !== target.installationId || install.app_id !== Number(app.appId))
       throw new Error("Unexpected installation identity");
@@ -312,9 +400,11 @@ export async function verifyAccess(app: App, target: Target) {
     if (install.suspended_at !== null) throw new Denied("installation_suspended");
     if (install.account.id !== target.accountId || install.account.type !== target.accountType)
       throw new Denied("owner_changed");
-    const mint = await request(path + "/access_tokens", jwt, signal, "POST", {
+    if (permission && !install.permissions[permission]) throw new MissingPermission();
+    const permissions = { metadata: "read", ...(permission && { [permission]: "read" }) };
+    const mint = await operation.send("token", send, path + "/access_tokens", jwt, signal, "POST", {
       repository_ids: [target.repositoryId],
-      permissions: { metadata: "read" },
+      permissions,
     });
     const issued = mint.ok ? await readJson(mint) : await json(mint, "token");
     token = tokenCredential.parse(issued).token;
@@ -323,9 +413,20 @@ export async function verifyAccess(app: App, target: Target) {
     if (details.repositories && details.repositories[0]?.id !== target.repositoryId)
       throw new Error("Unexpected token scope");
     if (Date.parse(details.expires_at) <= Date.now()) throw new Error("Expired token");
-    if (!metadataRead.safeParse(details.permissions).success) throw new Denied("access_denied");
+    if (
+      !details.permissions ||
+      typeof details.permissions !== "object" ||
+      Object.keys(details.permissions).length !== Object.keys(permissions).length ||
+      Object.entries(details.permissions).some(
+        ([key, value]) => !Object.hasOwn(permissions, key) || value !== "read",
+      )
+    )
+      throw new Error("Unexpected token permissions");
     const result = scoped.parse(
-      await json(await request("/installation/repositories?per_page=2", token, signal), "scope"),
+      await json(
+        await operation.send("scope", send, "/installation/repositories?per_page=2", token, signal),
+        "scope",
+      ),
     );
     if (result.total_count !== result.repositories.length)
       throw new Error("Incomplete installation scope");
@@ -336,28 +437,106 @@ export async function verifyAccess(app: App, target: Target) {
     if (repo.owner.id !== target.accountId) throw new Denied("repository_transferred");
     if (repo.owner.type !== target.accountType) throw new Error("Unexpected owner type");
     if (repo.visibility !== target.visibility)
-      return { status: "lost", reason: "visibility_changed", visibility: repo.visibility } as const;
-    const user = identity.parse(
-      await json(await request(`/user/${target.githubUserId}`, token, signal), "user"),
+      throw new Denied("visibility_changed", repo.visibility);
+
+    const mask = Object.entries(permissionBits).reduce(
+      (bits, [key, bit]) => (install.permissions[key] === "read" ? bits | bit : bits),
+      0,
     );
-    if (user.id !== target.githubUserId) throw new Error("Unexpected user identity");
-    const rolePath = `/repos/${repo.full_name}/collaborators/${user.login}/permission`;
-    const role = collaborator.parse(
-      await json(await request(rolePath, token, signal), "collaborator"),
+    return await read(
+      {
+        name: repo.full_name,
+        repositoryId: repo.id,
+        get: (path) =>
+          permission
+            ? operation.send("list", data, path, token!, signal)
+            : operation.send(
+                path.startsWith("/user/") ? "user" : "collaborator",
+                send,
+                path,
+                token!,
+                signal,
+              ),
+      },
+      mask,
     );
-    if (role.user.id !== user.id || !["admin", "maintain", "write"].includes(role.permission))
-      throw new Denied("role_lost");
-    return {
-      status: "verified",
-      name: repo.full_name,
-      url: `https://github.com/${repo.full_name}`,
-      githubLogin: user.login,
-      repositoryRole: role.permission,
-    } as const;
-  } catch (error) {
-    if (error instanceof Denied) return { status: "lost", reason: error.reason } as const;
-    return { status: "unavailable" } as const;
   } finally {
-    if (token) await revoke(token);
+    if (token) await revoke(token, undefined, send);
+  }
+}
+
+export async function verifyAccess(app: App, target: Target, operation = new SavedOperation()) {
+  try {
+    return await withRepository(
+      app,
+      target,
+      null,
+      operation,
+      async ({ name, get }, listPermissions) => {
+        const user = identity.parse(await json(await get(`/user/${target.githubUserId}`), "user"));
+        if (user.id !== target.githubUserId) throw new Error("Unexpected user identity");
+        const rolePath = `/repos/${name}/collaborators/${user.login}/permission`;
+        const role = collaborator.parse(await json(await get(rolePath), "collaborator"));
+        if (role.user.id !== user.id || !["admin", "maintain", "write"].includes(role.permission))
+          throw new Denied("role_lost");
+        return {
+          status: "verified",
+          name,
+          listPermissions,
+          url: `https://github.com/${name}`,
+          githubLogin: user.login,
+          repositoryRole: role.permission,
+        } as const;
+      },
+    );
+  } catch (error) {
+    // A competing success can require a second check before a loss is final.
+    if (error instanceof Denied)
+      return {
+        status: "lost",
+        reason: error.reason,
+        ...(error.visibility && { visibility: error.visibility }),
+      } as const;
+    operation.failure(error);
+    return { status: "unavailable" } as const;
+  }
+}
+
+// Only verifyAccess can establish a loss. A data endpoint cannot distinguish
+// a missing item from lost access or a revoked installation token.
+export async function readWithApp<T extends { status: string }>(
+  app: App,
+  target: Target,
+  permission: Permission,
+  operation: SavedOperation,
+  beforeData: () => Promise<void>,
+  read: (source: VerifiedRepository) => Promise<T>,
+) {
+  try {
+    return await withRepository(
+      app,
+      target,
+      permission,
+      operation,
+      async ({ get, ...repo }) =>
+        read({
+          ...repo,
+          async get(path) {
+            const response = await get(path);
+            if ([401, 403, 404, 410].includes(response.status)) {
+              await response.body?.cancel().catch(() => undefined);
+              throw new Recheck();
+            }
+            return response;
+          },
+        }),
+      beforeData,
+    );
+  } catch (error) {
+    if (error instanceof ApiError || error instanceof Expired) throw error;
+    if (error instanceof MissingPermission) return { status: "permission_missing" } as const;
+    if (error instanceof Denied || error instanceof Recheck)
+      return { status: "recheck", diagnostic: operation.diagnostic(error) } as const;
+    return { status: "temporary_failure", diagnostic: operation.diagnostic(error) } as const;
   }
 }

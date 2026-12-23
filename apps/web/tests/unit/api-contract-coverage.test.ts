@@ -371,23 +371,21 @@ const errorGroups: [number[], string[]][] = [
     [400, 401, 403, 404, 409, 413, 500, 503],
     ["createConnectedPullRequestLink", "createCompletedSessionAssociation"],
   ],
-  [
-    [400, 401, 403, 404, 409, 500, 503],
-    [
-      "listGitHubPullRequests",
-      "listGitHubBranches",
-      "listGitHubCommits",
-      "listGitHubIssues",
-      "resolveCompletedSessionPullRequest",
-    ],
-  ],
+  [[400, 401, 403, 404, 409, 500, 503], ["resolveCompletedSessionPullRequest"]],
   [
     [400, 401, 403, 404, 409, 413, 429, 500, 503],
     ["createTaskGitHubAttachment", "createCompletedSessionGitHubAttachment"],
   ],
   [
     [400, 401, 403, 404, 409, 429, 500, 503],
-    ["openTaskGitHubAttachment", "openCompletedSessionGitHubAttachment"],
+    [
+      "listGitHubPullRequests",
+      "listGitHubBranches",
+      "listGitHubCommits",
+      "listGitHubIssues",
+      "openTaskGitHubAttachment",
+      "openCompletedSessionGitHubAttachment",
+    ],
   ],
   [
     [400, 401, 403, 404, 409, 500],

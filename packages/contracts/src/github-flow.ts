@@ -22,7 +22,8 @@ export const GitHubFlowWrite = z.discriminatedUnion("action", [
 export type GitHubFlowWrite = z.infer<typeof GitHubFlowWrite>;
 export const GitHubFlowResult = z.union([
   z.object({ authorizeUrl: z.url() }),
-  z.object({ state: GitHubRepositoryState }),
+  // Keep the existing choice receipt. GET github-repository returns capabilities.
+  z.object({ state: GitHubRepositoryState.omit({ capabilities: true }) }),
 ]);
 export const GitHubCallback = z.object({
   state: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
