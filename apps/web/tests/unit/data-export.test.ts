@@ -54,6 +54,8 @@ const excluded = {
     "visibility",
     "lossReason",
     "listPermissions",
+    "permissionsCheckedAt",
+    "connectionRevision",
     // The following fields belong only to the connector's account export.
     "connectedBy",
     "githubUserId",

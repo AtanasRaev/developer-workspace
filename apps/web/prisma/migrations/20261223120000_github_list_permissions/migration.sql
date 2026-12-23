@@ -1,14 +1,27 @@
 BEGIN;
 SET LOCAL lock_timeout = '2s';
 
-ALTER TABLE "ProjectGitHubRepository" ADD COLUMN "listPermissions" SMALLINT;
+ALTER TABLE "ProjectGitHubRepository"
+    ADD COLUMN "listPermissions" SMALLINT,
+    ADD COLUMN "permissionsCheckedAt" TIMESTAMPTZ(3),
+    ADD COLUMN "connectionRevision" INTEGER;
 
 -- Run after the G1 trigger, including on disconnect by the previous application
 -- or by the membership foreign key. A null value means no permission snapshot.
 CREATE FUNCTION guard_github_list_permissions() RETURNS trigger
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
+    -- Keep a boundary across checks, even when a disconnect and a new
+    -- choice select exactly the same repository and connector.
+    IF NEW.binding IS DISTINCT FROM 'app' THEN
+        NEW."connectionRevision" := NULL;
+    ELSIF TG_OP = 'INSERT' OR OLD.binding IS DISTINCT FROM 'app'
+        OR (NEW.revision <> OLD.revision AND NOT NEW."accessLost"
+            AND NEW."verifiedAt" IS NOT DISTINCT FROM OLD."verifiedAt") THEN
+        NEW."connectionRevision" := NEW.revision;
+    END IF;
     IF NEW.binding IS DISTINCT FROM 'app' OR NEW."accessLost" THEN
+        NEW."permissionsCheckedAt" := NULL;
         NEW."listPermissions" := NULL;
     ELSIF NEW."listPermissions" NOT BETWEEN 0 AND 7 THEN
         RAISE EXCEPTION 'invalid_github_list_permissions' USING ERRCODE = '23514';
@@ -34,7 +47,9 @@ BEGIN
         EXECUTE format('REVOKE ALL ON FUNCTION guard_github_list_permissions() FROM %I', grantee_name);
     END LOOP;
     IF to_regrole('devws_app_runtime') IS NOT NULL THEN
-        GRANT SELECT ("listPermissions"), INSERT ("listPermissions"), UPDATE ("listPermissions")
+        GRANT SELECT ("listPermissions", "permissionsCheckedAt", "connectionRevision"),
+              INSERT ("listPermissions", "permissionsCheckedAt"),
+              UPDATE ("listPermissions", "permissionsCheckedAt")
             ON "ProjectGitHubRepository" TO devws_app_runtime;
     END IF;
 END

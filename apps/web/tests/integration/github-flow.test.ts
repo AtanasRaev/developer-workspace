@@ -7,12 +7,8 @@ import * as flow from "@/app/api/v1/workspaces/[id]/projects/[projectId]/github-
 import * as connection from "@/app/api/v1/workspaces/[id]/projects/[projectId]/github-repository/route";
 import type { Prisma } from "@/generated/prisma/client";
 import { getDb } from "@/lib/db";
-import {
-  readFlow,
-  writeFlow,
-  callback as finishFlow,
-  checkApp,
-} from "@/modules/github-repositories/flow";
+import { readFlow, writeFlow, callback as finishFlow } from "@/modules/github-repositories/flow";
+import { changeGitHubRepository } from "@/modules/github-repositories";
 import * as logger from "@/lib/logger";
 import { lockWorkspaceForTimeWrite, lockTimeProject } from "@/modules/time-tracking/locks";
 import { apiRequest } from "../setup/api-request";
@@ -717,7 +713,7 @@ it("rejects a direct terminal principal before any flow query or provider call",
   for (const invoke of [
     () => readFlow(...args),
     () => writeFlow(...args, { action: "start" }),
-    () => checkApp(...args, 1),
+    () => changeGitHubRepository(...args, { action: "check", revision: 1 }),
     () => finishFlow(principal, { state, code }),
   ])
     await expect(invoke()).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
@@ -967,6 +963,8 @@ const probes: Probe[] = [
   [1, 201, { ...issued, repositories: [{ id: 45 }] }],
   [1, 201, { ...issued, repositories: [{ id: 44 }, { id: 45 }] }],
   [1, 201, { ...issued, permissions: {} }],
+  [1, 201, { ...issued, permissions: { metadata: "write" } }],
+  [1, 201, { ...issued, permissions: { metadata: "read", issues: "read" } }],
   [1, 201, { ...issued, permissions: { metadata: "invalid" } }],
   [1, 201, { ...issued, expires_at: "invalid" }],
   [1, 422, denial, "repository_removed"],
@@ -1086,5 +1084,57 @@ it.each(["choose-flow", "choose-session", "check-session"])(
     expect((await pending!).status).toBe(mode === "choose-flow" ? 409 : 401);
     expect(await slots.findFirst()).toEqual(before);
     expect(await flows.count()).toBe(before ? 0 : 1);
+  },
+);
+
+it("timestamps choice and manual success before the role lookup", async () => {
+  const choice = await ready();
+  let started: Date | undefined;
+  server.handlers[lookup[4]!] = async () => {
+    const [row] = await db.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`;
+    started = row!.now;
+    await db.$executeRaw`SELECT pg_sleep(0.02)`;
+    return Response.json(role);
+  };
+  for (const run of [() => call(a, choice), () => check(1)]) {
+    started = undefined;
+    expect((await run()).status).toBe(200);
+    const saved = await slots.findFirstOrThrow();
+    expect(saved.verifiedAt!.getTime()).toBeLessThanOrEqual(Number(started));
+    expect(saved.permissionsCheckedAt).toEqual(saved.verifiedAt);
+  }
+});
+
+it.each(["candidate", "revision", "App", "binding"])(
+  "rejects a changed %s at the final choice lock",
+  async (field) => {
+    if (field === "binding")
+      await slots.create({ data: { workspaceId: a.id, projectId: a.projectId, revision: 1 } });
+    const choice = await ready();
+    server.handlers[lookup[4]!] = async () => {
+      if (field === "candidate") {
+        const flow = await flows.findFirstOrThrow();
+        await flows.updateMany({ data: { result: { ...Object(flow.result), githubUserId: 88 } } });
+      }
+      if (field === "revision")
+        await slots.create({ data: { workspaceId: a.id, projectId: a.projectId, revision: 1 } });
+      if (field === "binding")
+        await slots.updateMany({
+          data: {
+            binding: "b".repeat(64),
+            repositoryId: "77",
+            name: "Team/Repo",
+            url: "https://github.com/Team/Repo",
+            verifiedAt: new Date(),
+          },
+        });
+      if (field === "App") {
+        vi.stubEnv("GITHUB_APP_ID", "12");
+        await flows.updateMany({ data: { appId: "12" } });
+      }
+      return Response.json(role);
+    };
+    expect((await call(a, choice)).status).toBe(409);
+    expect(await slots.count({ where: { binding: "app" } })).toBe(0);
   },
 );

@@ -91,6 +91,7 @@ const connectionFields = [
   "visibility",
   "lossReason",
   "listPermissions",
+  "permissionsCheckedAt",
 ];
 const connectionInsert = ["workspaceId", "projectId", ...connectionFields];
 export const runtimeGrants: Grant[] = [
@@ -100,6 +101,7 @@ export const runtimeGrants: Grant[] = [
     privilege: "SELECT",
     columns: [
       ...connectionInsert,
+      "connectionRevision",
       "sharingConfirmedBy",
       "sharingConfirmedAt",
       "sharingTextVersion",

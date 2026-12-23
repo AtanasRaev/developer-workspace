@@ -737,7 +737,13 @@ A successful check updates the name, login, effective permission and `verifiedAt
 
 Use the Personal Owner session that belongs to the connector. Append `/pull-requests`, `/branches`, `/commits` or `/issues` to the repository path. Send a GET request with the current `revision` and an optional `page` from 1 to 50. The default is 1. The response has the same fields and page limits as the [pilot](github-repository-pilot.md). Commits use the default branch. The issues list excludes pull requests.
 
-The project must be active. A successful check is valid for less than ten minutes by the database clock. An automatic check updates the name, URL, login, role, permissions and verification time. Success keeps the revision. A confirmed loss increases the revision and clears the URL. Use a manual check for recovery. A manual check still increases the revision.
+The project must be active. For a choice, a manual check or an automatic check, `verifiedAt` records the database time before the first GitHub call. An automatic success updates the name, URL, login, role, permissions and verification time. It keeps the revision. A confirmed loss increases the revision and clears the URL. Use a manual check for recovery. A manual check increases the revision when the server saves its result.
+
+The server checks access again at 9 minutes 50 seconds. This gives a margin of 10 seconds before the ten-minute limit. A database round trip of 10 seconds or more also requires a new check. If access expires during a list request, the server can check once more and repeat the read once. A second expiry gives 503. The server discards expired data.
+
+The state request for the pilot or a saved connection uses one SQL statement. A saved list uses one statement immediately before the data request and one after token cleanup. The first includes the installation pause. Each statement checks the session, Personal Owner, membership, project and connection together. The final statement decides the response. A change that commits after that statement starts is a later event.
+
+A list can use a successful check of the same connection that finishes during the request. This includes a manual check. A disconnect and a new choice invalidate the old request even for the same repository.
 
 - A stale revision, a lost connection or a missing permission gives `409 CONFLICT`. A temporary failure gives `503 SERVICE_UNAVAILABLE`. The server returns no list in either case.
 - A 401, 403 without a rate limit, 404 or 410 from the list endpoint causes one full access check. If access and permission still apply, the failed request gives 503.
@@ -752,4 +758,4 @@ The repository state can include `capabilities` on GET and manual check. The cho
 | `branches`, `commits`   | Contents read permission                                             |
 | `issues`                | Issues read permission                                               |
 
-Each list value is `available` or `permission_missing` from the last successful check. It is `unknown` before the first G3 check, after a loss or when the Owner cannot check. A list request always checks the current installation permissions.
+Each list value is `available` or `permission_missing` from the last successful check. It is `unknown` if the permission record is missing or its check time differs from `verifiedAt`. This includes a successful G2 check after rollback. It is also `unknown` after a loss or when the Owner cannot check. A list request always checks the current installation permissions.

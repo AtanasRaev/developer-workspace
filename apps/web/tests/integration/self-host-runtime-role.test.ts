@@ -918,7 +918,7 @@ it("limits flow updates after setup and an upgrade with default privileges", asy
       CREATE TABLE "WorkspaceMember" ("workspaceId" uuid, "userId" uuid, PRIMARY KEY ("workspaceId","userId"));
       CREATE TABLE "Session" (id uuid PRIMARY KEY);
       CREATE TABLE "ProjectGitHubRepository" (LIKE public."ProjectGitHubRepository");
-      ALTER TABLE "ProjectGitHubRepository" DROP COLUMN "listPermissions";
+      ALTER TABLE "ProjectGitHubRepository" DROP COLUMN "listPermissions", DROP COLUMN "permissionsCheckedAt", DROP COLUMN "connectionRevision";
       ALTER DEFAULT PRIVILEGES IN SCHEMA ${schema} GRANT ALL ON TABLES TO devws_app_runtime;
       ALTER DEFAULT PRIVILEGES IN SCHEMA ${schema} GRANT UPDATE ON TABLES TO PUBLIC;`);
     await operator.query(

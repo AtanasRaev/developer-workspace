@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { Client, type QueryConfig, type QueryResult } from "pg";
+import { Pool, type QueryConfig, type QueryResult } from "pg";
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import { GET as branches } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/github-repository/branches/route";
 import { GET as commits } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/github-repository/commits/route";
@@ -10,11 +10,27 @@ import {
   POST,
 } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/github-repository/route";
 import { getDb } from "@/lib/db";
-import { readGitHubBranches } from "@/modules/github-repositories";
+import * as logger from "@/lib/logger";
+import { requireApp } from "@/modules/github-repositories/app";
+import { discover } from "@/modules/github-repositories/app-provider";
+import {
+  changeGitHubRepository,
+  readGitHubRepository,
+  readGitHubBranches,
+} from "@/modules/github-repositories";
 import { savedConnection } from "../fixtures/github-connection";
 import { apiRequest } from "../setup/api-request";
 import { BASE_URL } from "../setup/auth-request";
-import { fakeApp, installation, issued, githubUser, lookup, repo, role } from "../setup/github-app";
+import {
+  code,
+  fakeApp,
+  installation,
+  issued,
+  githubUser,
+  lookup,
+  repo,
+  role,
+} from "../setup/github-app";
 import { issueInstallationPermissions as permissions } from "../setup/github-pilot";
 import { resetTestDatabase } from "../setup/reset-db";
 import { createSignedInUser, createTeamWorkspace } from "../setup/users";
@@ -76,7 +92,7 @@ let server: ReturnType<typeof fakeApp>;
 const paths = () => server.calls.mock.calls.map(([url]) => new URL(url).pathname);
 const slot = () => slots.findFirstOrThrow({ where: { workspaceId: a.id } });
 function age(seconds: number) {
-  return db.$executeRaw`UPDATE "ProjectGitHubRepository" SET "verifiedAt" = clock_timestamp() - ${seconds} * interval '1 second' WHERE "workspaceId" = ${a.id}::uuid`;
+  return db.$executeRaw`UPDATE "ProjectGitHubRepository" SET "listPermissions" = 7, "permissionsCheckedAt" = statement_timestamp() - ${seconds} * interval '1 second', "verifiedAt" = statement_timestamp() - ${seconds} * interval '1 second' WHERE "workspaceId" = ${a.id}::uuid`;
 }
 function api(target: Owner, list?: List, revision = 1, page = 1, action?: string) {
   const { id, projectId, cookie } = target;
@@ -133,7 +149,6 @@ afterEach(() => {
 afterAll(() => db.$disconnect());
 
 it.each(lists)("checks stale access once and scopes every $path page", async (list) => {
-  await age(601);
   expect(await data(await api(a))).toMatchObject({
     canVerify: false,
     capabilities: { canCheck: true, branches: "unknown" },
@@ -197,7 +212,7 @@ it("checks local access on each list before GitHub", async () => {
   vi.stubEnv("GITHUB_APP_ID", "");
   await blocked(409);
   vi.stubEnv("GITHUB_APP_ID", "11");
-  await slots.updateMany({ data: { listPermissions: 7 } });
+  await age(1);
   await db.project.update({ where: { id: a.projectId }, data: { archivedAt: new Date() } });
   await blocked(409);
   expect((await data(await api(a))).capabilities).toMatchObject({
@@ -227,15 +242,18 @@ it("requires the actual connector even for a current Personal Owner", async () =
 });
 
 it("uses the database clock and refuses an expired result after a read", async () => {
-  await age(595);
+  await age(580);
   vi.spyOn(Date, "now").mockImplementation(() => new Date().getTime() + 120000);
   expect((await load()).status).toBe(200);
   expect(paths()).not.toContain(lookup[3]);
   server.handlers[base + "branches"] = async () => {
+    delete server.handlers[base + "branches"];
     await age(600);
     return Response.json(lists[1].body);
   };
-  expect((await load()).status).toBe(409);
+  server.handlers[lookup[4]!] = () => new Response(null, { status: 502 });
+  expect((await load()).status).toBe(503);
+  expect(paths()).toContain(lookup[4]);
 });
 
 it("keeps a failed check local and recovers only by manual check", async () => {
@@ -382,7 +400,7 @@ function gate() {
   return { resolve, promise };
 }
 
-it.each(["lost", "verified", "visibility", "sign-out", "archive"])(
+it.each(["lost", "visibility", "sign-out", "archive"])(
   "discards a late check after %s",
   async (change) => {
     const first = gate();
@@ -390,14 +408,13 @@ it.each(["lost", "verified", "visibility", "sign-out", "archive"])(
     server.handlers[lookup[4]!] = async () => {
       first.resolve();
       await resume.promise;
-      return Response.json({ ...role, permission: change === "verified" ? "read" : "admin" });
+      return Response.json({ ...role, permission: "admin" });
     };
     const late = load();
     await first.promise;
-    if (change === "lost" || change === "verified") {
-      server.handlers[lookup[4]!] = () =>
-        Response.json({ ...role, permission: change === "lost" ? "read" : "write" });
-      expect((await load()).status).toBe(change === "lost" ? 409 : 200);
+    if (change === "lost") {
+      server.handlers[lookup[4]!] = () => Response.json({ ...role, permission: "read" });
+      expect((await load()).status).toBe(409);
     }
     if (change === "visibility") await slots.updateMany({ data: { visibility: "public" } });
     if (change === "sign-out") await db.session.deleteMany();
@@ -406,9 +423,7 @@ it.each(["lost", "verified", "visibility", "sign-out", "archive"])(
     resume.resolve();
     expect((await late).status).toBe(change === "sign-out" ? 401 : 409);
     expect(await slot()).toEqual(saved);
-    expect(paths().filter((p) => p === base + "branches")).toHaveLength(
-      change === "verified" ? 1 : 0,
-    );
+    expect(paths().filter((p) => p === base + "branches")).toHaveLength(0);
   },
 );
 
@@ -527,36 +542,107 @@ it("revokes the token even when the data request starts a pause", async () => {
   expect(server.calls).not.toHaveBeenCalled();
 });
 
-it("checks again before the data endpoint if the token took too long", async () => {
-  await age(1);
-  server.handlers[lookup[2]!] = async () => {
-    await age(601);
-    return Response.json({ total_count: 1, repositories: [repo] });
-  };
-  expect((await load()).status).toBe(409);
-  expect(paths()).not.toContain(base + "branches");
-  expect(paths().at(-1)).toBe("/installation/token");
+// Intercept only the plain access statement. Keep the driver, SQL joins and
+// transaction boundaries real. Each invocation can advance either clock.
+function observeReads(intercept: (config: QueryConfig, number: number) => Promise<void>) {
+  const pool: { query(config: QueryConfig): Promise<QueryResult> } = Pool.prototype;
+  const query = pool.query;
+  let reads = 0;
+  vi.spyOn(pool, "query").mockImplementation(async function (this: Pool, config) {
+    if (config.text.includes("AS started") && config.text.includes('FROM "WorkspaceMember"')) {
+      config = { ...config };
+      await intercept(config, ++reads);
+    }
+    return query.call(this, config);
+  });
+  return () => reads;
+}
+
+it("enforces the exact database age boundary and ten second margin", async () => {
+  const initial = a.data.verifiedAt;
+  let ageMs = 589999;
+  observeReads(async (config) => {
+    config.text = config.text.replace(
+      "statement_timestamp() AS started",
+      "timestamptz '" +
+        initial.toISOString() +
+        "' + interval '" +
+        ageMs +
+        " milliseconds' AS started",
+    );
+  });
+  for (const ms of [589999, 590000, 600000, -1]) {
+    ageMs = ms;
+    await slots.updateMany({
+      data: { verifiedAt: initial, permissionsCheckedAt: initial, listPermissions: 7 },
+    });
+    server.calls.mockClear();
+    expect((await load()).status).toBe(200);
+    expect(paths().includes(lookup[4]!)).toBe(ms !== 589999);
+  }
 });
 
-it("rejects a slow check without extending the verification interval", async () => {
-  const original = await slot();
-  // Advance only the database clock used by the final transaction.
-  server.handlers[lookup[4]!] = () => {
-    const client: { query(config: QueryConfig): Promise<QueryResult> } = Client.prototype;
-    const query = client.query;
-    vi.spyOn(client, "query").mockImplementation(function (
-      this: Client,
-      config,
-      ...rest: unknown[]
-    ) {
-      if (config.text?.includes("SELECT clock_timestamp() AS now"))
-        config = { ...config, text: "SELECT clock_timestamp()+interval '10 minutes' AS now" };
-      return Reflect.apply(query, this, [config, ...rest]);
+it.each(["installation", "token", "scope", "data", "cleanup", "pre-read", "answer"])(
+  "rechecks once when access expires during %s",
+  async (wait) => {
+    await age(580);
+    const original = server.handlers[base + "branches"]!;
+    let reads = 0;
+    let offset = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => Date.now() + offset);
+    observeReads(async (_, n) => {
+      if ((wait === "pre-read" && n === 2) || (wait === "answer" && n === 3)) offset += 10001;
     });
+    const delays: Record<string, string | undefined> = {
+      installation: lookup[0],
+      token: lookup[1],
+      scope: lookup[2],
+      cleanup: "/installation/token",
+    };
+    const slow = delays[wait];
+    if (slow) {
+      const handler = server.handlers[slow];
+      server.handlers[slow] = async (url, init) => {
+        await age(600);
+        if (handler) {
+          server.handlers[slow] = handler;
+          return handler(url, init);
+        }
+        delete server.handlers[slow];
+        return wait === "cleanup"
+          ? new Response(null, { status: 204 })
+          : Response.json({ total_count: 1, repositories: [repo] });
+      };
+    }
+    const repeats = ["data", "cleanup", "answer"].includes(wait);
+    server.handlers[base + "branches"] = async (url, init) => {
+      if (++reads === 1 && repeats) {
+        if (wait === "data") await age(600);
+        return Response.json([{ name: "obsolete" }]);
+      }
+      return original(url, init);
+    };
+    expect(await data(await load())).toMatchObject(lists[1].expected);
+    expect(reads).toBe(repeats ? 2 : 1);
+    expect(paths().filter((p) => p === lookup[4])).toHaveLength(1);
+    expect(paths().at(-1)).toBe("/installation/token");
+  },
+);
+
+it("bounds repeated expiry after a slow check", async () => {
+  let offset = 0;
+  observeReads(async (config) => {
+    config.text = config.text.replace(
+      "statement_timestamp() AS started",
+      "statement_timestamp()+interval '" + offset + " minutes' AS started",
+    );
+  });
+  server.handlers[lookup[4]!] = () => {
+    offset += 10;
     return Response.json(role);
   };
-  expect((await load()).status).toBe(409);
-  expect(await slot()).toEqual(original);
+  expect((await load()).status).toBe(503);
+  expect(paths().filter((p) => p === lookup[4])).toHaveLength(2);
   expect(paths()).not.toContain(base + "branches");
 });
 
@@ -596,6 +682,16 @@ it("refuses extra or incorrect token permissions without saving a loss", async (
 
 it("reports confirmed loss after a list denial", async () => {
   await age(1);
+  const reads = observeReads(async () => {});
+  const failures: string[] = [];
+  vi.spyOn(logger, "getLogger").mockReturnValue(
+    logger.createLogger({
+      write(line) {
+        if (JSON.parse(line).event === "github.saved_operation_failed")
+          failures.push(JSON.parse(line).outcome);
+      },
+    }),
+  );
   server.handlers[base + "branches"] = () => {
     server.handlers[lookup[4]!] = () => Response.json({ ...role, permission: "read" });
     return new Response(null, { status: 404 });
@@ -604,6 +700,8 @@ it("reports confirmed loss after a list denial", async () => {
   expect(res.status).toBe(409);
   expect((await res.json()).error.details[0].code).toBe("github_branch_access_lost");
   expect(await slot()).toMatchObject({ revision: 2, lossReason: "role_lost" });
+  expect(failures).toEqual(["unexpected_http_status"]);
+  expect(reads()).toBe(3);
 });
 
 it("limits check controls to a usable revision", async () => {
@@ -611,4 +709,545 @@ it("limits check controls to a usable revision", async () => {
   expect((await data(await api(a))).capabilities.canCheck).toBe(false);
   expect((await api(a, lists[1], 2147483647)).status).toBe(409);
   expect(server.calls).not.toHaveBeenCalled();
+});
+
+it("rejects inconsistent Metadata tokens on automatic checks without saving loss", async () => {
+  const before = await slot();
+  for (const permissions of [{ metadata: "write" }, { metadata: "read", issues: "read" }]) {
+    server.handlers[lookup[1]!] = () => Response.json({ ...issued, permissions }, { status: 201 });
+    expect((await load()).status).toBe(503);
+    expect(paths().at(-1)).toBe("/installation/token");
+    expect(await slot()).toEqual(before);
+  }
+});
+
+it("returns all four parallel lists after expiry", async () => {
+  await age(601);
+  const all = gate();
+  let calls = 0;
+  server.handlers[lookup[4]!] = async () => {
+    if (++calls === 4) all.resolve();
+    await all.promise;
+    return Response.json(role);
+  };
+  const pages = await Promise.all(lists.map((list) => api(a, list).then(data)));
+  lists.forEach((list, i) => expect(pages[i]).toMatchObject(list.expected));
+  expect((await slot()).revision).toBe(1);
+});
+
+for (const pair of ["auto-auto", "manual-auto", "auto-manual"]) {
+  for (const last of [0, 1]) {
+    it.each(["neither", "first", "second"])(
+      `orders ${pair} when check ${last + 1} finishes last and %s denies`,
+      async (loss) => {
+        const starts = [gate(), gate()];
+        const ends = [gate(), gate()];
+        const denied = loss === "first" ? 0 : loss === "second" ? 1 : -1;
+        let count = 0;
+        server.handlers[lookup[4]!] = async () => {
+          const i = count++;
+          if (i < 2) {
+            starts[i]!.resolve();
+            await ends[i]!.promise;
+          }
+          // Confirm an older denial on the one permitted repeat.
+          return Response.json({
+            ...role,
+            permission: i === denied || i === 2 ? "read" : i === 0 ? "admin" : "maintain",
+          });
+        };
+        const manualIndex = pair.split("-").indexOf("manual");
+        const run = (i: number) => (manualIndex === i ? manual() : load());
+        const a1 = run(0);
+        await starts[0]!.promise;
+        const a2 = run(1);
+        await starts[1]!.promise;
+        const pending = [a1, a2];
+        for (const i of [1 - last, last]) {
+          ends[i]!.resolve();
+          const response = await pending[i]!;
+          const lost = denied === i || (i === last && denied !== -1);
+          if (manualIndex === i) {
+            expect((await data(response)).state.status).toBe(lost ? "access_lost" : "verified");
+          } else if (lost) {
+            expect((await response.json()).error.details[0].code).toBe("github_branch_access_lost");
+          } else expect(response.status).toBe(200);
+        }
+        expect(count).toBe(denied === 0 && last === 0 ? 3 : 2);
+        if (denied !== -1) {
+          const manualSavedFirst = manualIndex === 1 - last && last === denied;
+          expect(await slot()).toMatchObject({
+            revision: manualSavedFirst ? 3 : 2,
+            accessLost: true,
+            lossReason: "role_lost",
+          });
+        } else {
+          const revision = pair === "auto-auto" || (pair === "manual-auto" && last === 0) ? 1 : 2;
+          expect(await slot()).toMatchObject({ revision, repositoryRole: "maintain" });
+        }
+      },
+    );
+  }
+}
+
+it.each(["write", "read"])(
+  "repeats an older loss once and saves the new %s role",
+  async (permission) => {
+    const failures: string[] = [];
+    vi.spyOn(logger, "getLogger").mockReturnValue(
+      logger.createLogger({
+        write(line) {
+          if (JSON.parse(line).event === "github.saved_operation_failed")
+            failures.push(JSON.parse(line).outcome);
+        },
+      }),
+    );
+    const started = gate();
+    const end = gate();
+    let count = 0;
+    server.handlers[lookup[4]!] = async () => {
+      const i = ++count;
+      if (i === 1) {
+        started.resolve();
+        await end.promise;
+      }
+      return Response.json({
+        ...role,
+        permission: i === 1 ? "read" : i === 2 ? "admin" : permission,
+      });
+    };
+    const first = load();
+    await started.promise;
+    expect((await load()).status).toBe(200);
+    end.resolve();
+    expect((await first).status).toBe(permission === "write" ? 200 : 409);
+    expect(count).toBe(3);
+    expect(failures).toEqual(permission === "read" ? ["access_denied"] : []);
+    expect(await slot()).toMatchObject({
+      accessLost: permission === "read",
+      revision: permission === "write" ? 1 : 2,
+    });
+  },
+);
+
+it("accepts a manual success during a list but rejects the old revision at entry", async () => {
+  await age(1);
+  server.handlers[base + "branches"] = async () => {
+    expect((await data(await manual())).state.revision).toBe(2);
+    return Response.json(lists[1].body);
+  };
+  expect((await load()).status).toBe(200);
+  expect((await load()).status).toBe(409);
+});
+
+it("uses the automatic start time and reads local changes after the save", async () => {
+  let start: Date | undefined;
+  server.handlers[lookup[4]!] = async () => {
+    const [row] = await db.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`;
+    start = row!.now;
+    await db.$executeRaw`SELECT pg_sleep(0.02)`;
+    return Response.json(role);
+  };
+  observeReads(async (_, n) => {
+    if (n === 2) await db.project.updateMany({ data: { archivedAt: new Date() } });
+  });
+  expect((await load()).status).toBe(409);
+  const saved = await slot();
+  expect(saved.verifiedAt!.getTime()).toBeLessThanOrEqual(start!.getTime());
+  expect(saved.permissionsCheckedAt).toEqual(saved.verifiedAt);
+  expect(paths().filter((p) => p === lookup[0])).toHaveLength(1);
+});
+
+it("invalidates the permission time after a G2 success and refreshes an unchanged mask", async () => {
+  await age(1);
+  const state = async () => (await data(await api(a))).capabilities.branches;
+  expect(await state()).toBe("available");
+  await db.$executeRaw`UPDATE "ProjectGitHubRepository" SET revision=revision+1, "verifiedAt"=clock_timestamp()`;
+  expect(await state()).toBe("unknown");
+  expect((await api(a, lists[1], 2)).status).toBe(200);
+  expect(paths()).toContain(lookup[4]);
+  expect(await state()).toBe("available");
+  const checked = await slot();
+  expect(checked.permissionsCheckedAt).toEqual(checked.verifiedAt);
+  await manual(2);
+  const changed = await slot();
+  expect(changed.permissionsCheckedAt).toEqual(changed.verifiedAt);
+  expect(changed.permissionsCheckedAt).not.toEqual(checked.permissionsCheckedAt);
+});
+
+it("treats a recent G2 row without a snapshot as due", async () => {
+  await slots.updateMany({ data: { verifiedAt: new Date() } });
+  expect((await load()).status).toBe(200);
+  expect(paths()).toContain(lookup[4]);
+});
+
+it("preserves Organization accounts and rejects a conflicting scope owner type", async () => {
+  await slots.updateMany({ data: { accountType: "Organization" } });
+  server.handlers[lookup[0]!] = () =>
+    install({ account: { ...installation.account, type: "Organization" } });
+  const before = await slot();
+  expect((await load()).status).toBe(503);
+  expect(await slot()).toEqual(before);
+  server.handlers[lookup[2]!] = () =>
+    Response.json({
+      total_count: 1,
+      repositories: [{ ...repo, owner: { ...repo.owner, type: "Organization" } }],
+    });
+  expect((await load()).status).toBe(200);
+  expect((await slot()).accountType).toBe("Organization");
+});
+
+for (const change of ["sign-out", "transfer"]) {
+  it.each(["state", "pilot state", "before data", "after cleanup"])(
+    `withholds %s on ${change} immediately before the access statement`,
+    async (stage) => {
+      await age(1);
+      const state = stage.includes("state");
+      if (stage === "pilot state") {
+        await slots.deleteMany();
+        await slots.create({
+          data: {
+            workspaceId: a.id,
+            projectId: a.projectId,
+            revision: 1,
+            binding: "b".repeat(64),
+            name: a.data.name,
+            url: a.data.url,
+            repositoryId: "44",
+            verifiedAt: new Date(),
+          },
+        });
+      }
+      const when = state ? 1 : stage === "before data" ? 2 : 3;
+      const reads = observeReads(async (_, n) => {
+        if (n !== when) return;
+        if (change === "sign-out") await db.session.deleteMany();
+        else {
+          const user = await db.user.create({
+            data: { name: "Other", email: "other@example.com" },
+          });
+          await db.workspace.update({ where: { id: a.id }, data: { ownerId: user.id } });
+        }
+      });
+      const response = state ? await api(a) : await load();
+      expect(reads()).toBe(when);
+      expect(response.status).toBe(change === "sign-out" ? 401 : 404);
+      expect(await response.text()).not.toMatch(/Synthetic|synthetic-branch|capabilities/);
+      expect(paths().includes(base + "branches")).toBe(stage === "after cleanup");
+    },
+  );
+}
+
+it("checks session identity, expiry and project format in the state statement", async () => {
+  const login = await db.session.findFirstOrThrow({ where: { userId: a.userId } });
+  const principal = { authMethod: "session", userId: a.userId, sessionId: login.id } as const;
+  const read = (sessionId: string) =>
+    readGitHubRepository({ ...principal, sessionId }, a.id, a.projectId);
+  await expect(read(randomUUID())).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
+  await expect(readGitHubRepository(principal, a.id, "x")).rejects.toMatchObject({
+    code: "NOT_FOUND",
+  });
+  await expect(readGitHubRepository(principal, "x", a.projectId)).rejects.toMatchObject({
+    code: "WORKSPACE_NOT_FOUND",
+  });
+  await db.session.updateMany({ data: { expiresAt: new Date(0) } });
+  await expect(read(login.id)).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
+});
+
+it("blocks competing writers only on the authorized rows until the save", async () => {
+  const other = await owner();
+  const second = await db.session.create({
+    data: { userId: a.userId, token: randomUUID(), expiresAt: new Date(Date.now() + 60000) },
+  });
+  const team = await createTeamWorkspace(db, a.userId);
+  await db.workspaceMember.create({
+    data: { workspaceId: a.id, userId: other.userId, role: "MEMBER" },
+  });
+  let pending: Promise<Response>;
+  await db.$transaction(async (tx) => {
+    await tx.$executeRaw`LOCK TABLE "ProjectGitHubRepository" IN SHARE MODE`;
+    pending = load();
+    await vi.waitFor(
+      async () => {
+        const rows = await tx.$queryRaw<
+          unknown[]
+        >`SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid))`;
+        expect(rows.length).toBeGreaterThan(0);
+      },
+      { timeout: 2000 },
+    );
+    await tx.$executeRaw`SET LOCAL lock_timeout='150ms'`;
+    // A missing predicate would also lock another workspace or member.
+    await tx.$executeRaw`UPDATE "Workspace" SET name=name WHERE id=${team}::uuid`;
+    await tx.$executeRaw`UPDATE "WorkspaceMember" SET role=role WHERE "userId"=${other.userId}::uuid OR "workspaceId"=${team}::uuid`;
+    await tx.$executeRaw`UPDATE "Session" SET "expiresAt"="expiresAt" WHERE "userId"=${other.userId}::uuid OR id=${second.id}::uuid`;
+    await tx.$executeRaw`UPDATE "Project" SET name=name WHERE id=${other.projectId}::uuid`;
+    for (const write of [
+      () => tx.$executeRaw`UPDATE "Workspace" SET name=name WHERE id=${a.id}::uuid`,
+      () =>
+        tx.$executeRaw`UPDATE "WorkspaceMember" SET role='ADMIN' WHERE "userId"=${a.userId}::uuid AND "workspaceId"=${a.id}::uuid`,
+      () => tx.$executeRaw`DELETE FROM "Session" WHERE "userId"=${a.userId}::uuid`,
+      () => tx.$executeRaw`UPDATE "Project" SET "archivedAt"=now() WHERE id=${a.projectId}::uuid`,
+    ]) {
+      await tx.$executeRaw`SAVEPOINT writer`;
+      await expect(write()).rejects.toMatchObject({ code: "P2010" });
+      await tx.$executeRaw`ROLLBACK TO SAVEPOINT writer`;
+    }
+  });
+  expect((await pending!).status).toBe(200);
+});
+
+it("isolates discovery by verified user from the installation pause", async () => {
+  const app = requireApp();
+  const path = "/user/installations/22/repositories";
+  server.handlers[path] = () => new Response(null, { status: 429 });
+  const run = () => discover(app, "synthetic", code);
+  expect(await run()).toMatchObject({ status: "failed", reason: "provider" });
+  delete server.handlers[path];
+  server.calls.mockClear();
+  expect(await run()).toMatchObject({ status: "failed", reason: "provider" });
+  expect(paths()).not.toContain("/user/installations");
+  expect((await load()).status).toBe(200);
+  server.handlers[lookup[0]!] = () => new Response(null, { status: 429 });
+  expect((await load()).status).toBe(503);
+  server.handlers["/user"] = () => Response.json({ ...githubUser, id: 77 });
+  expect(await run()).toMatchObject({ status: "choose", githubUserId: 77 });
+});
+
+it("checks the installation pause after scope and permits only cleanup", async () => {
+  await age(1);
+  server.handlers[lookup[2]!] = async () => {
+    await db.rateLimit.create({
+      data: {
+        id: randomUUID(),
+        key: "github|pause|11|22",
+        count: 1,
+        lastRequest: BigInt(Date.now() + 60000),
+      },
+    });
+    return Response.json({ total_count: 1, repositories: [repo] });
+  };
+  expect((await load()).status).toBe(503);
+  expect(paths()).not.toContain(base + "branches");
+  expect(paths().at(-1)).toBe("/installation/token");
+});
+
+it("keeps the longer deadline when two limit responses overlap", async () => {
+  const started = gate(),
+    resume = gate();
+  let calls = 0;
+  server.handlers[lookup[0]!] = async () => {
+    const first = ++calls === 1;
+    if (first) {
+      started.resolve();
+      await resume.promise;
+    }
+    return new Response(null, { status: 429, headers: { "retry-after": first ? "10" : "600" } });
+  };
+  const shorter = load();
+  await started.promise;
+  expect((await load()).status).toBe(503);
+  resume.resolve();
+  expect((await shorter).status).toBe(503);
+  const pause = await db.rateLimit.findUniqueOrThrow({ where: { key: "github|pause|11|22" } });
+  expect(Number(pause.lastRequest) - Date.now()).toBeGreaterThan(590000);
+});
+
+it("ignores secondary resets and doubles repeated fallback delays up to one hour", async () => {
+  const key = "github|pause|11|22";
+  const reset = String(Math.floor(Date.now() / 1000) + 1800);
+  for (const [retry, seconds] of [
+    ["5", 5],
+    ["", 60],
+    ["", 120],
+    ["", 240],
+    ["", 480],
+    ["", 960],
+    ["", 1920],
+    ["", 3600],
+    ["", 3600],
+  ] as const) {
+    server.handlers[lookup[0]!] = () =>
+      Response.json(
+        { message: "secondary rate limit" },
+        {
+          status: 403,
+          headers: {
+            "x-ratelimit-remaining": "1500",
+            "x-ratelimit-reset": reset,
+            ...(retry ? { "retry-after": retry } : {}),
+          },
+        },
+      );
+    expect((await load()).status).toBe(503);
+    const saved = await db.rateLimit.findUniqueOrThrow({ where: { key } });
+    expect(Math.abs(Number(saved.lastRequest) - Date.now() - seconds * 1000)).toBeLessThan(1500);
+    await db.rateLimit.update({ where: { key }, data: { lastRequest: BigInt(Date.now() - 1000) } });
+  }
+});
+
+it("logs one fixed redacted diagnostic per failed saved operation", async () => {
+  await age(1);
+  const records: Record<string, unknown>[] = [];
+  const log = vi.spyOn(logger, "getLogger").mockReturnValue(
+    logger.createLogger({
+      write(line) {
+        const row = JSON.parse(line);
+        if (row.event === "github.saved_operation_failed") records.push(row);
+      },
+    }),
+  );
+  const raw = repo.full_name + githubUser.login + issued.token + a.userId;
+  const ids = new Set();
+  for (const [outcome, status, reply] of [
+    ["unexpected_http_status", 502, () => new Response(raw, { status: 502 })],
+    ["invalid_response", 200, () => new Response(raw)],
+    [
+      "request_error",
+      undefined,
+      () => {
+        throw new Error(raw);
+      },
+    ],
+    ["unexpected_http_status", 404, () => new Response(raw, { status: 404 })],
+    ["provider_limit", 429, () => new Response(raw, { status: 429 })],
+    ["local_pause", undefined, () => Response.json([])],
+  ] as const) {
+    server.handlers[base + "branches"] = reply;
+    expect((await load()).status).toBe(503);
+    expect(records).toHaveLength(1);
+    const event = records.pop()!;
+    expect(event).toEqual({
+      event: "github.saved_operation_failed",
+      level: "warn",
+      msg: "GitHub saved operation failed",
+      time: expect.any(String),
+      correlationId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      stage: outcome === "local_pause" ? "installation" : "list",
+      outcome,
+      ...(status ? { httpStatus: status } : {}),
+    });
+    expect(ids.has(event.correlationId)).toBe(false);
+    ids.add(event.correlationId);
+    expect(log).toHaveBeenCalledWith({ bindRequest: false });
+  }
+});
+
+it("isolates each workspace, member, project and slot in one read", async () => {
+  const state = async (target: Owner, code: string) => {
+    const response = await api(target);
+    expect((await response.json()).error.code).toBe(code);
+  };
+  const team = await createTeamWorkspace(db, a.userId);
+  const teamProject = await db.project.create({
+    data: { workspaceId: team, name: "Team", creationKey: randomUUID() },
+  });
+  await state({ ...a, id: team, projectId: teamProject.id }, "WORKSPACE_NOT_FOUND");
+  await state({ ...a, id: team }, "WORKSPACE_NOT_FOUND");
+  await state({ ...a, id: randomUUID() }, "WORKSPACE_NOT_FOUND");
+  await state({ ...a, projectId: teamProject.id }, "NOT_FOUND");
+  await state({ ...a, projectId: randomUUID() }, "NOT_FOUND");
+  const empty = await db.project.create({
+    data: { workspaceId: a.id, name: "Empty", creationKey: randomUUID() },
+  });
+  expect(await data(await api({ ...a, projectId: empty.id }))).toMatchObject({
+    status: "disconnected",
+  });
+  await db.workspaceMember.updateMany({ where: { workspaceId: a.id }, data: { role: "ADMIN" } });
+  const session = await db.session.findFirstOrThrow({ where: { userId: a.userId } });
+  await expect(
+    readGitHubRepository(
+      { authMethod: "session", userId: a.userId, sessionId: session.id },
+      a.id,
+      a.projectId,
+    ),
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  const other = await db.user.create({ data: { name: "Other", email: "other@example.com" } });
+  await db.workspaceMember.create({ data: { workspaceId: a.id, userId: other.id, role: "OWNER" } });
+  await db.workspaceMember.deleteMany({ where: { workspaceId: a.id, userId: a.userId } });
+  const login = await db.session.findFirstOrThrow({ where: { userId: a.userId } });
+  await expect(
+    readGitHubRepository(
+      { authMethod: "session", userId: a.userId, sessionId: login.id },
+      a.id,
+      a.projectId,
+    ),
+  ).rejects.toMatchObject({ code: "WORKSPACE_NOT_FOUND" });
+});
+
+it("refuses a backward revision during a successful read", async () => {
+  await age(1);
+  await slots.updateMany({ data: { revision: 3 } });
+  server.handlers[base + "branches"] = async () => {
+    const earlier = new Date(Date.now() - 2000);
+    await slots.updateMany({
+      data: { revision: 2, verifiedAt: earlier, permissionsCheckedAt: earlier },
+    });
+    return Response.json(lists[1].body);
+  };
+  expect((await api(a, lists[1], 3)).status).toBe(409);
+});
+
+it("requires both the mask and its matching check time", async () => {
+  await age(1);
+  await slots.updateMany({ data: { listPermissions: null } });
+  expect((await data(await api(a))).capabilities.branches).toBe("unknown");
+  expect((await load()).status).toBe(200);
+  expect(paths()).toContain(lookup[4]);
+});
+
+it("rejects terminal access before a state query or disconnect lock", async () => {
+  const terminal = {
+    authMethod: "token",
+    userId: a.userId,
+    workspaceId: a.id,
+    projectId: a.projectId,
+    purpose: "TIMER",
+    control: false,
+  } as const;
+  const reads = observeReads(async () => {});
+  await expect(readGitHubRepository(terminal, a.id, a.projectId)).rejects.toMatchObject({
+    code: "UNAUTHENTICATED",
+  });
+  expect(reads()).toBe(0);
+  await expect(
+    changeGitHubRepository(terminal, "invalid", a.projectId, { action: "disconnect", revision: 1 }),
+  ).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
+});
+
+it("checks project format and session expiry before a locked disconnect", async () => {
+  const { id: sessionId } = await db.session.findFirstOrThrow();
+  const principal = { authMethod: "session", userId: a.userId, sessionId } as const;
+  const disconnect = (project: string) =>
+    changeGitHubRepository(principal, a.id, project, { action: "disconnect", revision: 2 });
+  const other = await owner();
+  await expect(disconnect(other.projectId)).rejects.toMatchObject({ code: "NOT_FOUND" });
+  await expect(disconnect("invalid")).rejects.toMatchObject({ code: "NOT_FOUND" });
+  await db.session.updateMany({ data: { expiresAt: new Date(0) } });
+  await expect(disconnect(a.projectId)).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
+});
+
+it("checks session ownership under the save lock", async () => {
+  const other = await db.user.create({ data: { name: "Other", email: "other@example.com" } });
+  const before = await slot();
+  server.handlers[lookup[4]!] = async () => {
+    await db.session.updateMany({ data: { userId: other.id } });
+    return Response.json(role);
+  };
+  expect((await load()).status).toBe(401);
+  expect(await slot()).toEqual(before);
+});
+
+it("returns a temporary failure when a second older loss still races a new success", async () => {
+  let checks = 0;
+  server.handlers[lookup[4]!] = async () => {
+    const checkedAt = new Date(Date.now() + 1000 * ++checks);
+    await slots.updateMany({
+      data: { listPermissions: 7, verifiedAt: checkedAt, permissionsCheckedAt: checkedAt },
+    });
+    return Response.json({ ...role, permission: "read" });
+  };
+  expect((await load()).status).toBe(503);
+  expect(checks).toBe(2);
+  expect((await slot()).accessLost).toBe(false);
 });
