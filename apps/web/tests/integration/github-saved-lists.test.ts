@@ -1619,3 +1619,32 @@ it("keeps all four lists independent of missing snapshot permissions", async () 
     lists.map(() => ({ stage: "list", outcome: "unexpected_http_status", httpStatus: 500 })),
   );
 });
+
+it("reads Personal opinions for the full page with the same token and one query", async () => {
+  await age(1);
+  const rows = Array.from({ length: 20 }, (_, i) => ({ ...lists[0].body[0], number: i + 1 }));
+  server.handlers[base + "pulls"] = () => Response.json(rows);
+  const repository = Object.fromEntries(
+    rows.map(({ number }, i) => [
+      "pr" + i,
+      {
+        number,
+        reviewDecision: "APPROVED",
+        latestOpinionatedReviews: { totalCount: 0, nodes: [] },
+      },
+    ]),
+  );
+  server.handlers["/graphql"] = () =>
+    Response.json({ data: { repository: { databaseId: 44, ...repository } } });
+  const result = await data(await api(a, lists[0]));
+  expect(result.reviews).toBe("available");
+  expect(result.items[19].review.decision).toBe("APPROVED");
+  expect(paths()).toEqual([
+    ...lookup.slice(0, 3),
+    base + "pulls",
+    "/graphql",
+    "/installation/token",
+  ]);
+  const { variables } = JSON.parse(String(server.calls.mock.calls[4]![1].body));
+  expect(variables).toMatchObject({ use19: true, n19: 20 });
+});

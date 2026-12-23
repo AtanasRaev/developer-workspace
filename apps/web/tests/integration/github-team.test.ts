@@ -919,7 +919,7 @@ it("reads Team reviews once, keeps requests and opinions separate and omits priv
     expect(page.reviews).toBe("available");
     expect(page.items[0].author).toEqual({ login: "reader", type: "user" });
     expect(page.items[0].reviewers).toEqual([
-      { type: "user", login: "Reader", requested: true, result: "APPROVED" },
+      { type: "user", login: "reader", requested: true, result: "APPROVED" },
       { type: "team", login: "review-group", requested: true, result: null },
       { type: "team", login: "Test team", requested: true, result: null },
       { type: "bot", login: "check[bot]", requested: false, result: "CHANGES_REQUESTED" },
@@ -1108,4 +1108,72 @@ it.each([pulls, graphql])("rechecks the caller and connection after %s", async (
       await db.gitHubPause.deleteMany();
     }
   }
+});
+
+it.each([pulls, graphql])(
+  "discards expired access after %s before it repeats the page",
+  async (path) => {
+    await setupPulls();
+    let called = 0;
+    server.handlers[path] = async () => {
+      if (!called++)
+        await slots.updateMany({
+          where: scope(),
+          data: { verifiedAt: new Date(Date.now() - 600000) },
+        });
+      return Response.json(path === pulls ? rows : answer());
+    };
+    expect((await data(await readPulls())).reviews).toBe("available");
+    expect(paths()).toEqual([
+      ...(path === pulls ? fullPageCalls.filter((p) => p !== graphql) : fullPageCalls),
+      ...lookup,
+      "/installation/token",
+      ...fullPageCalls,
+    ]);
+  },
+);
+
+it("keeps a short installation pause separate from a longer review reset", async () => {
+  await setupPulls();
+  const reset = Math.floor(Date.now() / 1000) + 600;
+  server.handlers[graphql] = () =>
+    Response.json(
+      { errors: [{ message: "rate limit" }] },
+      {
+        headers: {
+          "retry-after": "90",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-remaining": "0",
+          "x-ratelimit-reset": String(reset),
+        },
+      },
+    );
+  try {
+    expect((await data(await readPulls())).reviews).toBe("unavailable");
+    const shared = await db.gitHubPause.findUniqueOrThrow({ where: { key: "11|22" } });
+    expect(Math.abs(Number(shared.deadline) - Date.now() - 90000)).toBeLessThan(3000);
+    expect(
+      Number(
+        (await db.rateLimit.findUniqueOrThrow({ where: { key: "github|graphql|11|22" } }))
+          .lastRequest,
+      ),
+    ).toBe(reset * 1000);
+  } finally {
+    await db.gitHubPause.deleteMany();
+  }
+});
+
+it("uses the original deadline and skips reviews when the list uses the time budget", async () => {
+  await setupPulls();
+  const controller = new AbortController();
+  const timeout = AbortSignal.timeout;
+  vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) =>
+    ms === 6000 ? controller.signal : timeout(ms),
+  );
+  server.handlers[pulls] = () => {
+    controller.abort();
+    return Response.json(rows);
+  };
+  expect((await data(await readPulls())).reviews).toBe("unavailable");
+  expect(paths()).toEqual(fullPageCalls.filter((p) => p !== graphql));
 });

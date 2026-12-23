@@ -1,8 +1,8 @@
 import "server-only";
 import {
   GITHUB_ISSUE_TITLE_LIMIT,
-  GitHubPullRequestItem,
   GITHUB_PULL_REQUEST_PAGE_SIZE,
+  GitHubPullRequestItem,
 } from "@devws/contracts";
 import { z } from "zod";
 
@@ -14,6 +14,7 @@ export function issueTitle(title: string, fallback = "Untitled issue"): string {
   return characters.slice(0, GITHUB_ISSUE_TITLE_LIMIT - 1).join("") + "…";
 }
 
+const loginPattern = /^[\w-]{1,95}(?:\[bot\])?$/;
 const actor = z.object({ login: z.string(), type: z.string() });
 const team = z.object({ slug: z.string().nullish(), name: z.string().nullish() });
 const pull = z
@@ -36,7 +37,7 @@ export const pullRequestsSchema = z.array(pull).max(GITHUB_PULL_REQUEST_PAGE_SIZ
 type Person = NonNullable<GitHubPullRequestItem["author"]>;
 type Reviewer = GitHubPullRequestItem["reviewers"][number];
 function person(value?: z.infer<typeof actor> | null): Person | null {
-  if (!value || !/^[\w-]{1,95}(?:\[bot\])?$/.test(value.login)) return null;
+  if (!value || !loginPattern.test(value.login)) return null;
   return { login: value.login, type: value.type === "Bot" ? "bot" : "user" };
 }
 
@@ -55,10 +56,12 @@ export function pullRequestItem(
       omitted++;
       return;
     }
-    const key = who.type + ":" + who.login.toLowerCase();
+    // The GraphQL Bot login can omit the REST suffix.
+    const login = who.type === "bot" ? who.login.replace(/\[bot\]$/, "") : who.login;
+    const key = who.type + ":" + login.toLowerCase();
     const previous = reviewers.get(key);
     reviewers.set(key, {
-      ...who,
+      ...(previous ?? who),
       requested: previous?.requested ?? state === null,
       result: state,
     });
@@ -90,16 +93,18 @@ export function pullRequestItem(
     labelCount: row.labels.length,
     reviewers: [...reviewers.values()].slice(0, 10),
     reviewerCount: reviewers.size + omitted,
-    review:
-      result && opinions
-        ? {
-            decision: result.reviewDecision,
-            totalCount: opinions.totalCount,
-            approvals: opinions.nodes.filter((node) => node.state === "APPROVED").length,
-            changesRequested: opinions.nodes.filter((node) => node.state === "CHANGES_REQUESTED")
-              .length,
-          }
-        : null,
+    review: result
+      ? {
+          decision: result.reviewDecision,
+          totalCount: result.latestOpinionatedReviews.totalCount,
+          approvals: result.latestOpinionatedReviews.nodes.filter(
+            (node) => node.state === "APPROVED",
+          ).length,
+          changesRequested: result.latestOpinionatedReviews.nodes.filter(
+            (node) => node.state === "CHANGES_REQUESTED",
+          ).length,
+        }
+      : null,
   };
 }
 
@@ -128,7 +133,12 @@ const opinion = z.object({
         .array(
           z.object({
             state: GitHubPullRequestItem.shape.reviewers.element.shape.result.unwrap(),
-            author: actor.nullable(),
+            author: actor
+              .extend({
+                login: z.string().regex(loginPattern),
+                type: z.enum(["User", "Bot", "Mannequin"]),
+              })
+              .nullable(),
           }),
         )
         .max(100),

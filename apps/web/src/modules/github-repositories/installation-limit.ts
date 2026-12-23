@@ -104,10 +104,6 @@ export async function reviewRequest(key: string, token: string, signal: AbortSig
     messages?.message,
     ...(messages?.errors ?? []).map((error) => error.message),
   ].some((message) => message && /secondary rate limit|abuse detection/i.test(message));
-  if (headers.has("retry-after") || secondary || (status === 429 && !primary)) {
-    await pause(key, headers);
-    throw new ProviderLimit(status);
-  }
   if (primary) {
     const budget = "github|graphql|" + key;
     const reset = Number(headers.get("x-ratelimit-reset")) * 1000;
@@ -118,6 +114,13 @@ export async function reviewRequest(key: string, token: string, signal: AbortSig
       INSERT INTO "RateLimit" (id,key,count,"lastRequest")
       VALUES (gen_random_uuid(),${budget},1,${deadline})
       ON CONFLICT (key) DO UPDATE SET "lastRequest"=greatest("RateLimit"."lastRequest",excluded."lastRequest")`;
+  }
+  if (headers.has("retry-after") || secondary || (status === 429 && !primary)) {
+    // The GraphQL reset must not extend an installation-wide pause.
+    const shared = new Headers(headers);
+    shared.delete("x-ratelimit-reset");
+    await pause(key, shared);
+    throw new ProviderLimit(status);
   }
   return status === 200 ? value : null;
 }
