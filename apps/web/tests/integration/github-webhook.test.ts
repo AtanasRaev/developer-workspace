@@ -15,6 +15,7 @@ import {
   receiverDatabaseConfig,
 } from "../../../github-webhook/src/database";
 import { createVercelWebhookHandler } from "../../../github-webhook/src/vercel";
+import { savedConnection } from "../fixtures/github-connection";
 import { resetTestDatabase } from "../setup/reset-db";
 
 const db = getDb();
@@ -741,6 +742,14 @@ it("separates the actual runtime and receiver connections from the ingest owner"
     await runtime.query('SELECT "mergedAt" FROM public."GitHubPullRequestMerge"');
     await denied(receiver, 'SELECT * FROM public."Project"');
     await denied(receiver, 'SELECT * FROM public."GitHubPullRequestMerge"');
+    await denied(receiver, 'SELECT "githubLogin" FROM public."ProjectGitHubRepository"');
+    await denied(runtime, 'SELECT "installationId" FROM public."ProjectGitHubRepository"');
+    await denied(runtime, 'UPDATE public."ProjectGitHubRepository" SET "appId" = NULL');
+    await denied(
+      runtime,
+      'INSERT INTO public."ProjectGitHubRepository" ("githubLogin") VALUES (NULL)',
+    );
+    await runtime.query('SELECT "githubLogin", "appId" FROM public."ProjectGitHubRepository"');
     await denied(receiver, 'SELECT * FROM public."GitHubAttachment"');
     await denied(receiver, 'INSERT INTO public."GitHubAttachment" DEFAULT VALUES');
     await denied(receiver, 'SELECT * FROM public."OutboxEvent"');
@@ -1077,6 +1086,81 @@ it("allows the app runtime to read the report projection with no outbox table ac
     });
     await expect(runtime.query('SELECT 1 FROM "OutboxConsumerCompletion"')).rejects.toMatchObject({
       code: "42501",
+    });
+  } finally {
+    await runtime.end();
+  }
+});
+
+it("supports previous SQL readers and writers under the runtime role after migration", async () => {
+  const { workspaceId, projectId, userId } = await connectedProject();
+  const runtime = new Client(poolConfig(runtimeUrl));
+  const params = [projectId, workspaceId];
+  const where = 'WHERE "projectId" = $1 AND "workspaceId" = $2';
+  const read = async () =>
+    (
+      await runtime.query(
+        `SELECT "workspaceId","projectId",revision,binding,"repositoryId",name,url,"verifiedAt","accessLost"
+    FROM "ProjectGitHubRepository" ${where}`,
+        params,
+      )
+    ).rows[0];
+  try {
+    await runtime.connect();
+    expect((await read()).binding).toBe(binding);
+    await runtime.query(disconnect, params);
+    expect(await read()).toMatchObject({ revision: 2, binding: null });
+    await runtime.query(
+      `INSERT INTO "ProjectGitHubRepository"
+      ("projectId","workspaceId",revision,binding,"repositoryId",name,url,"verifiedAt","accessLost")
+      VALUES ($1,$2,3,$3,'44','Synthetic/Repo','https://github.com/Synthetic/Repo',now(),false)
+      ON CONFLICT ("workspaceId","projectId") DO UPDATE SET
+      revision=excluded.revision,binding=excluded.binding,"repositoryId"=excluded."repositoryId",
+      name=excluded.name,url=excluded.url,"verifiedAt"=excluded."verifiedAt","accessLost"=excluded."accessLost"`,
+      [...params, binding],
+    );
+    await runtime.query(
+      `UPDATE "ProjectGitHubRepository" SET revision=4,"accessLost"=true,url=NULL ${where}`,
+      params,
+    );
+    expect(await read()).toMatchObject({ revision: 4, accessLost: true });
+    await runtime.query(
+      `UPDATE "ProjectGitHubRepository" SET revision=5,"accessLost"=false,
+      url='https://github.com/Synthetic/Repo',"verifiedAt"=now() ${where}`,
+      params,
+    );
+    await runtime.query(
+      'UPDATE "Project" SET "archivedAt"=now() WHERE id=$1 AND "workspaceId"=$2',
+      params,
+    );
+    expect(await read()).toMatchObject({ revision: 5, accessLost: false });
+    await runtime.query(disconnect, params);
+    const saved = await db.project.create({
+      data: { workspaceId, name: "Saved", creationKey: randomUUID() },
+    });
+    await db.projectGitHubRepository.create({
+      data: {
+        ...savedConnection(workspaceId, saved.id, userId),
+        accessLost: true,
+        url: null,
+        lossReason: "access_denied",
+      },
+    });
+    await runtime.query(
+      `UPDATE "ProjectGitHubRepository" SET binding=NULL,"repositoryId"=NULL,
+      name=NULL,url=NULL,"verifiedAt"=NULL,"accessLost"=false,revision=revision+1 ${where}`,
+      [saved.id, workspaceId],
+    );
+    expect(
+      await db.projectGitHubRepository.findFirstOrThrow({ where: { projectId: saved.id } }),
+    ).toMatchObject({
+      binding: null,
+      appId: null,
+      connectedBy: null,
+      githubUserId: null,
+      githubLogin: null,
+      lossReason: null,
+      revision: 2,
     });
   } finally {
     await runtime.end();

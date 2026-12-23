@@ -12,6 +12,7 @@ import { writeWorkspaceRows } from "@/modules/data-export/workspace";
 import { ExportZip } from "@/modules/data-export/zip";
 import { enrollHerdrDevice } from "@/modules/herdr/devices";
 import { authenticateTerminalToken, issueProjectTerminalToken } from "@/modules/terminal-tokens";
+import { savedConnection, sharingConfirmation } from "../fixtures/github-connection";
 import { apiRequest } from "../setup/api-request";
 import { expectExportFields } from "../setup/export-fields";
 import { populateExport } from "../setup/export-fixture";
@@ -355,7 +356,7 @@ it("selects only the caller's account records and only the selected workspace's 
       workspaceId: team,
       projectId: sharedProject.id,
       revision: 1,
-      binding: "synthetic-binding",
+      binding: "a".repeat(64),
       repositoryId: "123",
       name: "sample/project",
       verifiedAt: new Date("2025-01-02T00:00:00Z"),
@@ -451,7 +452,7 @@ it("selects only the caller's account records and only the selected workspace's 
   expect(JSON.parse(teamFiles["githubRepositories.json"]!)).toMatchObject([
     { projectId: sharedProject.id, name: "sample/project", accessLost: true },
   ]);
-  expect(Object.values(teamFiles).join("")).not.toContain("synthetic-binding");
+  expect(Object.values(teamFiles).join("")).not.toContain("a".repeat(64));
   expect(teamFiles["sessions.json"]).toBeUndefined();
 });
 
@@ -538,4 +539,42 @@ it("exports exactly the approved files and fields in both scopes", async () => {
     await exportFiles(await workspaceExport(workspaceId, owner.cookie)),
     await exportFiles(await workspaceExport(personalId, owner.cookie)),
   ]);
+});
+
+it("exports the connector identity and Team confirmation only to the connector", async () => {
+  const owner = await createSignedInUser(db, "connector@example.com");
+  const admin = await createSignedInUser(db, "admin@example.com");
+  const workspaceId = await createTeamWorkspace(db, owner.userId, [
+    { userId: admin.userId, role: "ADMIN" },
+  ]);
+  const { id: projectId } = await project(workspaceId, "Shared");
+  const connection = savedConnection(workspaceId, projectId, owner.userId);
+  const confirmation = sharingConfirmation(owner.userId);
+  await db.projectGitHubRepository.create({ data: { ...connection, ...confirmation } });
+  const own = await exportFiles(await accountExport(owner.cookie));
+  expect(JSON.parse(own["githubConnections.json"]!)).toEqual([
+    {
+      workspaceId,
+      projectId,
+      connectedBy: owner.userId,
+      githubUserId: connection.githubUserId,
+      githubLogin: connection.githubLogin,
+      repositoryRole: "admin",
+      verifiedAt: connection.verifiedAt.toISOString(),
+      ...confirmation,
+      sharingConfirmedAt: confirmation.sharingConfirmedAt.toISOString(),
+    },
+  ]);
+  expect(JSON.parse(own["manifest.json"]!).counts.githubConnections).toBe(1);
+  for (const archive of [
+    await accountExport(admin.cookie),
+    await workspaceExport(workspaceId, admin.cookie),
+    await workspaceExport(workspaceId, owner.cookie),
+  ]) {
+    const files = await exportFiles(archive);
+    expect(files["githubConnections.json"]).toBeUndefined();
+    expect(Object.values(files).join("")).not.toMatch(
+      /synthetic-connector|githubUserId|sharingConfirmed|sharingTextVersion/,
+    );
+  }
 });

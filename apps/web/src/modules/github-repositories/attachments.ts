@@ -18,7 +18,8 @@ import { getDb } from "@/lib/db";
 import { requirePersonalWorkspaceOwner, type Principal } from "@/modules/workspaces/authorization";
 import { requireGitHubListingConnection } from ".";
 import { isAttachmentBranchName } from "./attachment-branch";
-import { getGitHubPilot, verifyGitHubAttachment } from "./provider";
+import { resolveGitHubConnection, slotSelect } from "./connection";
+import { verifyGitHubAttachment } from "./provider";
 
 const accessLost = {
   ISSUE: "github_issue_access_lost",
@@ -117,6 +118,7 @@ function confirmed(result: Verification) {
 function readSlot(db: Db, { workspaceId, projectId }: Parent) {
   return db.projectGitHubRepository.findUnique({
     where: { workspaceId_projectId: { workspaceId, projectId } },
+    select: slotSelect,
   });
 }
 
@@ -259,16 +261,8 @@ export async function verifyAndCreateGitHubAttachment(
 
 async function connection(db: Db, scope: Parent) {
   const slot = await readSlot(db, scope);
-  const pilot = getGitHubPilot(scope.workspaceId);
-  if (
-    !slot ||
-    !pilot ||
-    slot.binding !== pilot.fingerprint ||
-    slot.accessLost ||
-    slot.repositoryId !== String(pilot.binding.repositoryId) ||
-    !githubRepositoryUrl(slot.name, slot.url)
-  )
-    return null;
+  const pilot = resolveGitHubConnection(scope.workspaceId, slot).connection;
+  if (!slot || !pilot || !githubRepositoryUrl(slot.name, slot.url)) return null;
   return { pilot, revision: slot.revision };
 }
 

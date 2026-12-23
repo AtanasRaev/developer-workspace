@@ -354,6 +354,16 @@ Do not set `DIRECT_URL`, `TEST_DATABASE_URL`, `BETTER_AUTH_TRUSTED_ORIGINS`, `BE
 
 `vercel pull` writes the Production variables to `.vercel/.env.production.local` on the runner (https://vercel.com/docs/cli/pull). The file contains the Config values. It can also contain an entry for each Secret variable with a placeholder value, not the real value: Vercel does not give the value of a Secret variable to the CLI, and for `vercel env pull` the documentation says "the CLI writes a placeholder" (https://vercel.com/docs/cli/env). The `vercel pull` page does not describe this case, so the file is not "Config values only". The build does not use these values: the app reads `DATABASE_URL` and the authentication variables only at runtime, and Vercel gives the real values to the deployment at runtime. The workflow deletes the directory at the end.
 
+### GitHub connections in production (Implemented, G1)
+
+Production GitHub connections stay off. Keep the development App, database and settings separate. Do not copy development credentials to production. The production check stops the release before migration if it finds any of these names in the workflow environment, pulled production settings or production variable metadata. Empty values and hidden Secrets also stop the release.
+
+- `GITHUB_PILOT_BINDING`, `GITHUB_PILOT_PRIVATE_KEY`
+- `GITHUB_APP_ID`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_APP_WEBHOOK_SECRET`
+- `GITHUB_WEBHOOK_SECRET`
+
+A production App requires separate approval and a change to this check. See the [server settings](github-repository-pilot.md#server-configuration-for-saved-connections-implemented-g1) and [database rollback procedure](database.md#github-project-connections-implemented-g1).
+
 ### Stripe billing configuration (Implemented in the repository, v1.0)
 
 The billing configuration is optional. Set all three variables to enable test-mode billing. Keep the actual values outside Git.
@@ -708,6 +718,34 @@ Before you change the production domain assignment or promote a deployment manua
 
 - Migrations are forward-only. To undo a migration, make a new migration that reverses it, with the normal check.
 - The Neon Free plan has a restore window of up to 6 hours (https://neon.com/docs/introduction/plans). Use it only for data loss. A restore also removes the changes of the local development work, because both use `devws_dev`.
+
+### GitHub connection migration recovery (Implemented, G1)
+
+Keep the previous build in service. Wait for the migration process to stop. In a private session, check the target database, the failed step and the unfinished entry in `_prisma_migrations`. Compare its checksum with the migration file. Get the owner's approval before you repair data, remove an index or resolve a failure. A retry with an unresolved failure stops with `P3009`.
+
+- If `20261223100000_github_connections` timed out, confirm that PostgreSQL rolled back the transaction. Remove the cause of the lock timeout.
+- If `20261223101000_validate_github_connections` failed, keep the expansion. Identify the failed constraint and the rows that violate it. For example, a pilot fingerprint must contain 64 lowercase hexadecimal characters. Repair the invalid data with the owner. Check both the connection constraint and the connector foreign key before you retry.
+- If `20261223102000_github_connector_index` failed, check the index before you resolve the failure. A cancelled `CREATE INDEX CONCURRENTLY` can leave an invalid index. A retry with that index in place fails with `42P07`.
+
+Use this query for the index in the `public` schema. Use the installation's schema if it differs.
+
+```sql
+SELECT indisvalid, pg_get_indexdef(indexrelid)
+FROM pg_index
+WHERE indexrelid = to_regclass('public."ProjectGitHubRepository_connectedBy_workspaceId_projectId_idx"');
+```
+
+If the index is absent, skip the removal. If it is valid or its table or columns differ from the migration, stop for review. If the definition matches and `indisvalid` is false, run this statement outside a transaction.
+
+```sql
+DROP INDEX CONCURRENTLY public."ProjectGitHubRepository_connectedBy_workspaceId_projectId_idx";
+```
+
+1. After the repair, set `DIRECT_URL` for the verified target in a private session.
+2. Replace `<failed_migration>` with the exact failed directory name. Run `pnpm --filter @devws/web exec prisma migrate resolve --rolled-back <failed_migration>`. Keep the records of successful migrations.
+3. Use the normal approved deployment procedure to apply the pending migrations (`pnpm --filter @devws/web db:deploy`).
+4. Check that the ledger shows all three migrations as complete. Check that both constraints have `convalidated = true` in `pg_constraint`. Check that the index query returns `indisvalid = true`.
+5. Check the [runtime grants](database.md#runtime-role-upgrade-implemented-g1) before you switch builds.
 
 ### Project timer recovery (Implemented, v0.1 fourth slice)
 

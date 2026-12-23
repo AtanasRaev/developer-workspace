@@ -509,3 +509,31 @@ Migration `20261222120000_github_attachments` adds `GitHubAttachmentKind` and `G
 The database checks the fields for each kind and the cleared state after removal. Each parent has a list index and two partial unique indexes. One reserves each creation key, including removed receipts. The other prevents duplicate active targets by repository ID, kind and SHA-256 digest. The digest covers the decimal issue number, exact UTF-8 branch name or full commit SHA. On a digest match, the service compares the original target and rejects a mismatch. The API releases the project lock before GitHub verification. It repeats the checks under the lock before insertion.
 
 The runtime can select and insert records. It can update only removal and clearing fields. The backup role has SELECT access. The receiver and worker have no access. See [GitHub attachments](github-attachments.md) for retry, upgrade and rollback rules.
+
+## GitHub project connections (Implemented, G1)
+
+`ProjectGitHubRepository` keeps one slot per workspace and project. The unique key on workspace and repository permits the same repository in different workspaces. Both the project and connector foreign keys include the workspace ID. GitHub IDs are positive decimal strings in the JavaScript safe integer range.
+
+| Slot         | Stored data                                                                                                                                                                                                                                                                             |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Disconnected | Workspace ID, project ID and revision. The access loss flag is false.                                                                                                                                                                                                                   |
+| Pilot        | The existing SHA-256 binding fingerprint, repository ID, name, URL, verification time and access loss flag. Access loss clears the URL.                                                                                                                                                 |
+| Saved App    | The binding marker `app`, the common repository fields, App ID, installation ID, account ID and type, visibility, connector ID, GitHub user ID and login, and repository role. `verifiedAt` records the last successful access check. Access loss requires a reason and clears the URL. |
+
+The GitHub user ID identifies the GitHub user. The login is for display only. It can contain 1 to 39 ASCII letters, digits, hyphens or underscores. A recheck can update the login, repository details, role, verification time and access status. Disconnect first to change the connector, GitHub user ID, App ID, installation ID, account ID or repository ID.
+
+A saved Team connection requires the connector's confirmation, time and text version. A Personal connection has no sharing confirmation. A disconnect clears all connection fields. Deletion of the connector's membership also disconnects the slot. This includes membership deletion when the account is deleted. PostgreSQL sets only `connectedBy` to null in the composite foreign key. The trigger clears the other fields and advances the revision up to its maximum. Project or workspace deletion removes the slot.
+
+The first migration adds nullable columns, constraints and a trigger. The next migration validates the constraints after the first transaction releases its locks. Both transactions use a two-second lock timeout. The last migration builds the connector index concurrently. If a migration fails, follow the [GitHub connection recovery procedure](deployment.md#github-connection-migration-recovery-implemented-g1). Keep all three migrations on application rollback. The previous app can operate the pilot and disconnect either connection type. The trigger clears the extra fields when the previous app clears the binding.
+
+The runtime role can read the pilot fields, App ID and personal export fields. It can insert the original columns and update the pilot state and revision. It cannot write the new fields. The webhook roles have no new grants.
+
+### Runtime role upgrade (Implemented, G1)
+
+The migration changes grants only for `devws_app_runtime`. The Compose `migrate` service runs `apps/web/scripts/self-host-runtime-role.ts`. The production workflow runs `apps/web/scripts/grant-production-roles.ts`. Both scripts apply and check grants for this fixed role.
+
+If the application uses another role, a table grant on `ProjectGitHubRepository` also applies to the new columns. For example, table-level `UPDATE` gives the role write access to `installationId`. The trigger still checks each change. Old column grants alone prevent reads of `appId` and the personal export fields. Repository reads and personal exports can then fail.
+
+1. Before migration, replace broad grants on this table with the pilot column grants for the running build. Check grants through other roles and `PUBLIC`.
+2. After migration, apply the `SELECT`, `INSERT` and `UPDATE` column lists for `ProjectGitHubRepository` from `runtimeGrants` in [app-db-role.ts](../apps/web/scripts/app-db-role.ts).
+3. Before you switch builds, check effective access with `checkTableGrants(db, role, runtimeGrants)` from the same file. Use the actual role name. This function checks all application tables. Stop if it reports missing or additional access.

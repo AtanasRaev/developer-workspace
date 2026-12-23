@@ -41,7 +41,18 @@ const TIMER_LOCK_MIGRATIONS = [
   { migration: "20261214121000_team_timer_active_membership", ownershipTransfer: true },
 ].map((item) => ({ ...item, schema: `timer_lock_${randomBytes(6).toString("hex")}` }));
 const BASELINE_MIGRATIONS = ["20261130170000_init", "20261130200000_auth"];
-// Compare only the membership columns present in the baseline and upgraded schemas.
+// Compare only the columns present in both schemas.
+const pilotColumns = {
+  workspaceId: true,
+  projectId: true,
+  revision: true,
+  binding: true,
+  repositoryId: true,
+  name: true,
+  url: true,
+  verifiedAt: true,
+  accessLost: true,
+} as const;
 const baselineMembership = {
   workspaceId: true,
   userId: true,
@@ -1194,6 +1205,7 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
       const connection =
         "preserveGitHubConnection" in fixture
           ? await client.projectGitHubRepository.create({
+              select: pilotColumns,
               data: {
                 workspaceId,
                 projectId: active.id,
@@ -1448,7 +1460,15 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
       expect(await readTimeEntries()).toEqual(timeEntriesBefore);
       if (timersBefore) expect(await readTimers()).toEqual(timersBefore);
       if (connection) {
-        expect(await client.projectGitHubRepository.findMany()).toEqual([connection]);
+        expect(await client.projectGitHubRepository.findMany({ select: pilotColumns })).toEqual([
+          connection,
+        ]);
+        expect(await client.projectGitHubRepository.findFirstOrThrow()).toMatchObject({
+          appId: null,
+          connectedBy: null,
+          githubLogin: null,
+          sharingConfirmedAt: null,
+        });
         expect(await client.completedTimerSession.count()).toBe(sessionLink ? 3 : 0);
         expect(
           await client.$queryRawUnsafe(

@@ -15,11 +15,12 @@ import { getDb } from "@/lib/db";
 import { requirePersonalWorkspaceOwner, type Principal } from "@/modules/workspaces/authorization";
 import { requireWorkspaceOwner } from "@/modules/workspaces/team-owner";
 import { requireGitHubPullRequestConnection } from ".";
-import { getGitHubPilot, verifyGitHubPullRequest, verifyGitHubRepository } from "./provider";
+import { resolveGitHubConnection, slotSelect } from "./connection";
+import { verifyGitHubPullRequest, verifyGitHubRepository } from "./provider";
 
 type Scope = { workspaceId: string; projectId: string };
 type ProjectState = { archivedAt: Date | null };
-type Slot = Prisma.ProjectGitHubRepositoryGetPayload<object>;
+
 const pageSize = 20;
 const conflict = (code: string) => new ApiError("CONFLICT", { details: [{ path: [], code }] });
 
@@ -40,16 +41,6 @@ function slotKey(scope: Scope) {
   return { workspaceId_projectId: { workspaceId: scope.workspaceId, projectId: scope.projectId } };
 }
 
-function hasVerifiedConnection(slot: Slot | null, pilot: ReturnType<typeof getGitHubPilot>) {
-  return (
-    !!slot?.binding &&
-    slot.binding === pilot?.fingerprint &&
-    !slot.accessLost &&
-    slot.repositoryId === String(pilot.binding.repositoryId) &&
-    githubRepositoryUrl(slot.name, slot.url) !== null
-  );
-}
-
 export function listCompletedTimerSessions(
   principal: Principal,
   workspaceId: string,
@@ -64,7 +55,7 @@ export function listCompletedTimerSessions(
       const scope = { workspaceId: owner.workspaceId, projectId };
       const project = await db.project.findUnique({
         where: { workspaceId_id: { workspaceId: scope.workspaceId, id: projectId } },
-        select: { archivedAt: true, githubRepository: true },
+        select: { archivedAt: true, githubRepository: { select: slotSelect } },
       });
       if (!project) throw new ApiError("NOT_FOUND");
 
@@ -89,7 +80,10 @@ export function listCompletedTimerSessions(
       }
 
       const slot = owner.type === "PERSONAL" ? project.githubRepository : null;
-      const available = hasVerifiedConnection(slot, getGitHubPilot(scope.workspaceId));
+      const available =
+        !!slot &&
+        !!resolveGitHubConnection(scope.workspaceId, slot).connection &&
+        githubRepositoryUrl(slot.name, slot.url) !== null;
       const rows = await db.completedTimerSession.findMany({
         where: { ...scope, ...boundary },
         orderBy: [{ stoppedAt: "desc" }, { id: "desc" }],
@@ -235,7 +229,10 @@ export async function createCompletedSessionAssociation(
       return { replay: receipt(original) } as const;
     }
 
-    const slot = await db.projectGitHubRepository.findUnique({ where: slotKey(scope) });
+    const slot = await db.projectGitHubRepository.findUnique({
+      where: slotKey(scope),
+      select: slotSelect,
+    });
     const pilot = requireGitHubPullRequestConnection(
       scope.workspaceId,
       project,
@@ -328,12 +325,15 @@ export async function resolveCompletedSessionPullRequest(
           select: { repositoryId: true, number: true },
         });
         if (!link) throw new ApiError("NOT_FOUND");
-        const slot = await db.projectGitHubRepository.findUnique({ where: slotKey(scope) });
-        const pilot = getGitHubPilot(scope.workspaceId);
+        const slot = await db.projectGitHubRepository.findUnique({
+          where: slotKey(scope),
+          select: slotSelect,
+        });
+        const pilot = resolveGitHubConnection(scope.workspaceId, slot).connection;
         if (
           !slot ||
           !pilot ||
-          !hasVerifiedConnection(slot, pilot) ||
+          !githubRepositoryUrl(slot.name, slot.url) ||
           link.repositoryId !== slot.repositoryId
         ) {
           throw conflict("github_connection_changed");

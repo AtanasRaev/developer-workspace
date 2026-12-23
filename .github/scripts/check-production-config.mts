@@ -7,6 +7,17 @@ import {
 import { productionDatabaseUrl } from "../../apps/web/src/lib/env/production.ts";
 import { BillingEnvValidationError, parseBillingEnv } from "../../apps/web/src/lib/env/billing.ts";
 
+const githubSettings = [
+  "GITHUB_PILOT_BINDING",
+  "GITHUB_PILOT_PRIVATE_KEY",
+  "GITHUB_APP_ID",
+  "GITHUB_APP_CLIENT_ID",
+  "GITHUB_APP_CLIENT_SECRET",
+  "GITHUB_APP_PRIVATE_KEY",
+  "GITHUB_APP_WEBHOOK_SECRET",
+  "GITHUB_WEBHOOK_SECRET",
+];
+
 export async function checkProductionConfig(
   env: Readonly<Record<string, string | undefined>>,
   mode: string | undefined,
@@ -14,6 +25,11 @@ export async function checkProductionConfig(
   readSettings = () => readFileSync(".vercel/.env.production.local", "utf8"),
 ) {
   const settings = mode === "vercel" ? parseEnv(readSettings()) : undefined;
+  for (const name of githubSettings) {
+    if (Object.hasOwn(env, name) || (settings && Object.hasOwn(settings, name))) {
+      return `Remove ${name} from production. GitHub connections are disabled.`;
+    }
+  }
   try {
     parseBillingEnv(env);
     if (settings) parseBillingEnv(settings);
@@ -65,6 +81,16 @@ export async function checkProductionConfig(
       }
       return value as Record<string, unknown>;
     });
+    for (const name of githubSettings) {
+      if (
+        variables.some(
+          ({ key, target }) =>
+            key === name && (target === undefined || [target].flat().includes("production")),
+        )
+      ) {
+        return `Remove ${name} from production. GitHub connections are disabled.`;
+      }
+    }
     for (const name of [
       "DATABASE_URL",
       "BETTER_AUTH_SECRET",

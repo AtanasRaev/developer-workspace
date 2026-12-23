@@ -1,4 +1,5 @@
 import "server-only";
+import { slotSelect } from "@/modules/github-repositories/connection";
 import { createHash } from "node:crypto";
 import {
   ProjectIdParams,
@@ -254,6 +255,7 @@ export async function createConnectedPullRequestLink(
     const replay = await readCreationReceipt(db, scope, creationKey, creationFingerprint);
     if (replay) return { replay };
     const slot = await db.projectGitHubRepository.findUnique({
+      select: slotSelect,
       where: {
         workspaceId_projectId: { workspaceId: scope.workspaceId, projectId: scope.projectId },
       },

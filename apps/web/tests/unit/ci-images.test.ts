@@ -142,8 +142,11 @@ it("reports each failure and stops after two pulls", timeout, () => {
   expect(result.pulls).toEqual([hub, postgres].map((pin) => `pull --quiet ${pin}`));
   expect(result.start).toBeUndefined();
   expect(result.stderr).toContain(`::warning::Pull failed for ${hub} (exit 42)`);
-  const block = /::stop-commands::([\w-]+)\nfirst line\n::error::example\nlast line\n\n::\1::/g;
-  expect(result.stderr.match(block)).toHaveLength(2);
+  const block =
+    /::stop-commands::([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\nfirst line\n::error::example\nlast line\n\n::\1::/g;
+  const markers = Array.from(result.stderr.matchAll(block), (match) => match[1]);
+  expect(markers).toHaveLength(2);
+  expect(new Set(markers).size).toBe(2);
   expect(result.stderr).toContain("Both registries failed");
 });
 

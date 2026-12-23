@@ -21,8 +21,8 @@ import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
 import { isUniqueViolation } from "@/lib/prisma-errors";
 import { requirePersonalWorkspaceOwner, type Principal } from "@/modules/workspaces/authorization";
+import { resolveGitHubConnection, slotSelect, type Connection, type Slot } from "./connection";
 import {
-  getGitHubPilot,
   listGitHubBranches,
   listGitHubCommits,
   listGitHubIssues,
@@ -38,8 +38,6 @@ type ListingAccessLost =
 
 type Scope = { workspaceId: string; projectId: string };
 type ProjectState = { archivedAt: Date | null };
-type Slot = Prisma.ProjectGitHubRepositoryGetPayload<object>;
-type Pilot = NonNullable<ReturnType<typeof getGitHubPilot>>;
 
 const emptySlot = {
   binding: null,
@@ -72,7 +70,7 @@ function slotKey(scope: Scope) {
 function state(
   slot: Slot | null,
   project: ProjectState,
-  pilot: Pilot | null,
+  pilot: Connection | null,
 ): GitHubRepositoryState {
   const connected = slot?.binding != null;
   const matches = connected && pilot?.fingerprint === slot.binding;
@@ -99,7 +97,7 @@ async function readContext(principal: Principal, requestedWorkspaceId: string, p
   const scope = await authorize(principal, requestedWorkspaceId, projectId, db);
   const project = await db.project.findUnique({
     where: { workspaceId_id: { workspaceId: scope.workspaceId, id: projectId } },
-    select: { archivedAt: true, githubRepository: true },
+    select: { archivedAt: true, githubRepository: { select: slotSelect } },
   });
   if (!project) throw new ApiError("NOT_FOUND");
   return { project, slot: project.githubRepository, workspaceId: scope.workspaceId };
@@ -111,7 +109,11 @@ export async function readGitHubRepository(
   projectId: string,
 ): Promise<GitHubRepositoryState> {
   const context = await readContext(principal, workspaceId, projectId);
-  return state(context.slot, context.project, getGitHubPilot(context.workspaceId));
+  return state(
+    context.slot,
+    context.project,
+    resolveGitHubConnection(context.workspaceId, context.slot, { purpose: "verify" }).connection,
+  );
 }
 
 function checkChange(input: GitHubRepositoryWrite, slot: Slot | null, project: ProjectState) {
@@ -125,8 +127,8 @@ function checkChange(input: GitHubRepositoryWrite, slot: Slot | null, project: P
   }
 }
 
-function requireBinding(pilot: Pilot | null, slot: Slot | null): Pilot {
-  if (!pilot || (slot?.binding && slot.binding !== pilot.fingerprint)) {
+function requireBinding(pilot: Connection | null): Connection {
+  if (!pilot) {
     throw conflict("github_binding_unavailable");
   }
   return pilot;
@@ -137,7 +139,7 @@ export function requireGitHubPullRequestConnection(
   project: ProjectState,
   slot: Slot | null,
   revision: number,
-): Pilot {
+): Connection {
   return requireGitHubListingConnection(
     workspaceId,
     project,
@@ -153,16 +155,13 @@ export function requireGitHubListingConnection(
   slot: Slot | null,
   revision: number,
   accessLost: ListingAccessLost,
-): Pilot {
+): Connection {
   if (project.archivedAt !== null) throw conflict("github_archived");
   if (!slot?.binding) throw conflict("github_connection_changed");
   if (slot.revision !== revision) throw conflict("github_revision");
-  const pilot = requireBinding(getGitHubPilot(workspaceId, { diagnoseMissingKey: true }), slot);
-  if (slot.repositoryId !== String(pilot.binding.repositoryId)) {
-    throw conflict("github_binding_unavailable");
-  }
-  if (slot.accessLost) throw conflict(accessLost);
-  return pilot;
+  const result = resolveGitHubConnection(workspaceId, slot, { diagnoseMissingKey: true });
+  if (result.reason === "access_lost") throw conflict(accessLost);
+  return requireBinding(result.connection);
 }
 
 async function authorizeListing(
@@ -306,7 +305,7 @@ export async function readGitHubIssues(
   }
 }
 
-function fingerprint(pilot: Pilot, projectId: string, revision: number, name: string) {
+function fingerprint(pilot: Connection, projectId: string, revision: number, name: string) {
   return createHash("sha256")
     .update(JSON.stringify([pilot.fingerprint, projectId, revision, name]))
     .digest("hex");
@@ -325,8 +324,10 @@ export async function changeGitHubRepository(
     const context = await readContext(principal, workspaceId, projectId);
     checkChange(input, context.slot, context.project);
     const config = requireBinding(
-      getGitHubPilot(context.workspaceId, { diagnoseMissingKey: true }),
-      context.slot,
+      resolveGitHubConnection(context.workspaceId, context.slot, {
+        purpose: "verify",
+        diagnoseMissingKey: true,
+      }).connection,
     );
     checkedBinding = config.fingerprint;
     verification = await verifyGitHubRepository(config);
@@ -345,13 +346,20 @@ export async function changeGitHubRepository(
       if (!project) throw new ApiError("NOT_FOUND");
       await authorize(principal, workspaceId, projectId, transaction);
       const where = slotKey(scope);
-      const slot = await transaction.projectGitHubRepository.findUnique({ where });
-      const pilot = getGitHubPilot(scope.workspaceId);
+      const slot = await transaction.projectGitHubRepository.findUnique({
+        where,
+        select: slotSelect,
+      });
+      const pilot = resolveGitHubConnection(
+        scope.workspaceId,
+        input.action === "disconnect" ? null : slot,
+        { purpose: "verify" },
+      ).connection;
       checkChange(input, slot, project);
 
-      let data: Omit<Slot, keyof Scope | "revision"> = emptySlot;
+      let data: Pick<Slot, keyof typeof emptySlot> = emptySlot;
       if (input.action !== "disconnect") {
-        const config = requireBinding(pilot, slot);
+        const config = requireBinding(pilot);
         if (checkedBinding !== config.fingerprint) throw conflict("github_binding_unavailable");
         if (!verification || verification.status === "temporary_failure") {
           throw new ApiError("SERVICE_UNAVAILABLE");
@@ -393,6 +401,7 @@ export async function changeGitHubRepository(
         where,
         create: { ...scope, ...next },
         update: next,
+        select: slotSelect,
       });
       return { state: state(saved, project, pilot) };
     });

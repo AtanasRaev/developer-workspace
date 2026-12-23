@@ -23,6 +23,8 @@ import { POST as createProject } from "@/app/api/v1/workspaces/[id]/projects/rou
 import { PATCH as updateTimer } from "@/app/api/v1/workspaces/[id]/timer/route";
 import { PrismaClient } from "@/generated/prisma/client";
 import { getDb, poolConfig } from "@/lib/db";
+import { changeGitHubRepository, readGitHubRepository } from "@/modules/github-repositories";
+import { configureGitHubPilot, mockGitHub } from "../setup/github-pilot";
 import { readOnboardingSteps } from "@/modules/onboarding";
 import { assertConnectedToTestDatabase, databaseIdentity } from "../../prisma/db-target-guard";
 import { identifier } from "../../scripts/app-db-role";
@@ -809,5 +811,41 @@ it("limits attachment updates to removal and clearing fields on setup and upgrad
     await operator.query(
       `ROLLBACK; RESET search_path; DROP SCHEMA IF EXISTS ${identifier(schema)} CASCADE`,
     );
+  }
+});
+
+it("can read, connect, check and disconnect a pilot with the restricted login", async () => {
+  const { userId } = await createSignedInUser(runtimeDb!, "runtime-pilot@example.com");
+  const { id: workspaceId } = await fixtureDb.workspace.findFirstOrThrow({
+    where: { ownerId: userId },
+  });
+  const { id: projectId } = await fixtureDb.project.create({
+    data: { workspaceId, name: "Pilot", creationKey: randomUUID() },
+  });
+  const args = [
+    { authMethod: "session", userId, sessionId: randomUUID() },
+    workspaceId,
+    projectId,
+  ] as const;
+  configureGitHubPilot(workspaceId);
+  mockGitHub();
+  try {
+    const { preview } = await changeGitHubRepository(...args, { action: "preview", revision: 0 });
+    await changeGitHubRepository(...args, {
+      action: "connect",
+      revision: 0,
+      confirmation: preview!.confirmation,
+    });
+    expect(await readGitHubRepository(...args)).toMatchObject({ status: "verified", revision: 1 });
+    await changeGitHubRepository(...args, { action: "check", revision: 1 });
+    await changeGitHubRepository(...args, { action: "disconnect", revision: 2 });
+    expect(await readGitHubRepository(...args)).toMatchObject({
+      status: "disconnected",
+      revision: 3,
+    });
+  } finally {
+    vi.unstubAllGlobals();
+    vi.stubEnv("GITHUB_PILOT_BINDING", "");
+    vi.stubEnv("GITHUB_PILOT_PRIVATE_KEY", "");
   }
 });

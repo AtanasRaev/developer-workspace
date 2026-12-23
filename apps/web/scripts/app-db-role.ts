@@ -41,7 +41,6 @@ const appTables = {
   ProcessedStripeEvent: "SELECT, INSERT",
   Project: "SELECT, INSERT, UPDATE",
   Client: "SELECT, INSERT",
-  ProjectGitHubRepository: "SELECT, INSERT, UPDATE",
   ProjectRate: "SELECT, INSERT",
   ProjectRepositoryLink: "SELECT, INSERT, UPDATE",
   ProjectTerminalToken: "SELECT, INSERT, UPDATE",
@@ -69,7 +68,34 @@ const appTables = {
 
 export type Grant = { table: string; privilege: string; columns?: string[] };
 
+const pilotFields = [
+  "revision",
+  "binding",
+  "repositoryId",
+  "name",
+  "url",
+  "verifiedAt",
+  "accessLost",
+];
+const pilotInsert = ["workspaceId", "projectId", ...pilotFields];
 export const runtimeGrants: Grant[] = [
+  {
+    table: "ProjectGitHubRepository",
+    privilege: "SELECT",
+    columns: [
+      ...pilotInsert,
+      "appId",
+      "connectedBy",
+      "githubUserId",
+      "githubLogin",
+      "repositoryRole",
+      "sharingConfirmedBy",
+      "sharingConfirmedAt",
+      "sharingTextVersion",
+    ],
+  },
+  { table: "ProjectGitHubRepository", privilege: "INSERT", columns: pilotInsert },
+  { table: "ProjectGitHubRepository", privilege: "UPDATE", columns: pilotFields },
   ...Object.entries(appTables).flatMap(([table, privileges]) =>
     privileges.split(", ").map((privilege) => ({ table, privilege })),
   ),
