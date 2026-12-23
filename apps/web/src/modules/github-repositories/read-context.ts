@@ -91,7 +91,7 @@ export async function readContext(
       slot."connectedBy", slot."listPermissions", slot."permissionsRevision", slot."installationId",
       slot."accountId", slot."accountType", slot."githubUserId", slot.visibility, slot."connectionId",
       -- A transfer back to the connector must invalidate even a recent check.
-      greatest(slot."recheckAt", CASE WHEN w.type='TEAM' THEN w."updatedAt" END) AS "recheckAt"
+      greatest(slot."recheckAt", CASE WHEN w.type='TEAM' AND w."updatedAt" <= statement_timestamp() THEN w."updatedAt" END) AS "recheckAt"
     FROM "WorkspaceMember" m
     JOIN "Workspace" w ON w.id = m."workspaceId"
     LEFT JOIN "Project" p ON p."workspaceId" = w.id AND p.id = ${project}::uuid

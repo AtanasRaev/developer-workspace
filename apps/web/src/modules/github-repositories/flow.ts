@@ -73,7 +73,7 @@ export function appState(slot: Slot, userId: string, context?: Context): GitHubR
     url: available && !lost ? githubRepositoryUrl(name, slot.url) : null,
     lossReason: changed
       ? "owner_changed"
-      : member && slot.lossReason && slot.lossReason !== "owner_changed"
+      : member && slot.lossReason
         ? "access_denied"
         : (slot.lossReason as GitHubRepositoryState["lossReason"]),
     verifiedAt: slot.verifiedAt?.toISOString() ?? null,
