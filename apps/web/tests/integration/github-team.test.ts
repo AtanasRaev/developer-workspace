@@ -14,6 +14,9 @@ import { createTimeEntry } from "@/modules/time-tracking";
 import { savedConnection, sharingConfirmation } from "../fixtures/github-connection";
 import { operationRequest, writeHeaders } from "../setup/authorization-fixtures";
 import {
+  branchSha,
+  branchTip,
+  detailsAnswer,
   fakeApp,
   authorization,
   listing,
@@ -887,6 +890,30 @@ async function setupPulls() {
   server.handlers[pulls] = () => Response.json(rows);
   server.handlers[graphql] = () => Response.json(answer());
 }
+async function setupBranches() {
+  await setupPulls();
+  const list = branchNames.map((name) => ({ name, commit: { sha: "0".repeat(40) } }));
+  server.handlers[branches] = () => Response.json(list);
+  server.handlers[graphql] = (_, init) => Response.json(detailsAnswer(init));
+}
+const branchNames = ["main", "topic/one", "50%#&,ü"];
+const readBranchPage = (person = member, query = "") =>
+  request(person, "listGitHubBranches", undefined, undefined, "?revision=1" + query);
+const branchCalls = [...lookup.slice(0, 3), branches, graphql, "/installation/token"];
+const detailPages = [
+  { path: pulls, setup: setupPulls, read: readPulls, calls: () => fullPageCalls },
+  { path: graphql, setup: setupPulls, read: readPulls, calls: () => fullPageCalls },
+  { path: branches, setup: setupBranches, read: readBranchPage, calls: () => branchCalls },
+  { path: graphql, setup: setupBranches, read: readBranchPage, calls: () => branchCalls },
+];
+// Run a change while GitHub answers, then give the normal answer.
+function during(path: string, action: () => Promise<unknown>) {
+  const respond = server.handlers[path]!;
+  server.handlers[path] = async (url, init) => {
+    await action();
+    return respond(url, init);
+  };
+}
 const fullPageCalls = [...lookup.slice(0, 3), pulls, graphql, "/installation/token"];
 
 it("reads Team reviews once, keeps requests and opinions separate and omits private fields", async () => {
@@ -1056,7 +1083,8 @@ it.each([
   },
 );
 
-it.each([pulls, graphql])("rechecks the caller and connection after %s", async (path) => {
+it.each(detailPages)("rechecks the caller and connection after $path", async (page) => {
+  const { path, setup, read, calls } = page;
   const prior = (await db.session.findUniqueOrThrow({ where: { id: member.sessionId } })).expiresAt;
   const changes = [
     [404, async () => removeTeamMember(owner, id, await membership(member))],
@@ -1094,21 +1122,16 @@ it.each([pulls, graphql])("rechecks the caller and connection after %s", async (
   for (const [status, invalidate] of changes) {
     id = await createTeamWorkspace(db, owner.userId, [{ userId: member.userId, role: "MEMBER" }]);
     projectId = await project(id);
-    await setupPulls();
+    await setup();
     server.calls.mockClear();
-    server.handlers[path] = async () => {
-      await invalidate();
-      return Response.json(path === pulls ? rows : answer());
-    };
+    during(path, invalidate);
     try {
-      const response = await readPulls();
+      const response = await read();
       expect(response.status).toBe(status);
       expect(await response.text()).not.toMatch(
-        /Sample detail|reader|role|connector|installation|githubUser/i,
+        /Sample detail|topic|reader|role|connector|installation|githubUser/i,
       );
-      expect(paths()).toEqual(
-        path === pulls ? fullPageCalls.filter((p) => p !== graphql) : fullPageCalls,
-      );
+      expect(paths()).toEqual(calls().filter((p) => p !== graphql || path === graphql));
     } finally {
       await db.session.update({ where: { id: member.sessionId }, data: { expiresAt: prior } });
       await db.gitHubPause.deleteMany();
@@ -1116,25 +1139,25 @@ it.each([pulls, graphql])("rechecks the caller and connection after %s", async (
   }
 });
 
-it.each([pulls, graphql])(
-  "discards expired access after %s before it repeats the page",
-  async (path) => {
-    await setupPulls();
+it.each(detailPages)(
+  "discards expired access after $path before it repeats the page",
+  async ({ path, setup, read, calls }) => {
+    await setup();
     let called = 0;
-    server.handlers[path] = async () => {
+    during(path, async () => {
       if (!called++)
         await slots.updateMany({
           where: scope(),
           data: { verifiedAt: new Date(Date.now() - 600000) },
         });
-      return Response.json(path === pulls ? rows : answer());
-    };
-    expect((await data(await readPulls())).reviews).toBe("available");
+    });
+    const page = await data(await read());
+    expect(page.reviews ?? page.details).toBe("available");
     expect(paths()).toEqual([
-      ...(path === pulls ? fullPageCalls.filter((p) => p !== graphql) : fullPageCalls),
+      ...calls().filter((p) => p !== graphql || path === graphql),
       ...lookup,
       "/installation/token",
-      ...fullPageCalls,
+      ...calls(),
     ]);
   },
 );
@@ -1320,4 +1343,361 @@ it("uses the original deadline and skips reviews when the list uses the time bud
   };
   expect((await data(await readPulls())).reviews).toBe("unavailable");
   expect(paths()).toEqual(fullPageCalls.filter((p) => p !== graphql));
+});
+
+it("reads Team branch details with the same token and one query", async () => {
+  await setupBranches();
+  const previous = await slot();
+  for (const person of [owner, member]) {
+    server.calls.mockClear();
+    const page = await data(await readBranchPage(person));
+    expect(paths()).toEqual(branchCalls);
+    const [, options] = server.calls.mock.calls[4]!;
+    expect(options.signal).toBe(server.calls.mock.calls[3]![1].signal);
+    const { query, variables } = JSON.parse(String(options.body));
+    expect(query).not.toMatch(/owner_org|Example|topic|50%/);
+    expect(variables).toMatchObject({
+      owner: "owner_org",
+      name: "Example",
+      n1: "topic/one",
+      ref1: "refs/heads/topic/one",
+      n2: "50%#&,ü",
+    });
+    expect(page).toEqual({
+      names: branchNames,
+      items: branchNames.map((name, i) => ({
+        name,
+        isDefault: i === 0,
+        lastCommit: {
+          sha: branchSha(name),
+          subject: "Subject of " + name,
+          committedAt: "2026-01-02T03:04:05Z",
+          author: { login: "reader", type: "user" },
+          url: "https://github.com/owner_org/Example/commit/" + branchSha(name),
+        },
+        comparison: { aheadBy: i, behindBy: 0 },
+      })),
+      details: "available",
+      hasNext: false,
+      limitReached: false,
+    });
+  }
+  expect(await slot()).toEqual(previous);
+  const outsider = await actor(true);
+  for (const person of [outsider, { ...member, cookie: "" }]) {
+    server.calls.mockClear();
+    expect((await readBranchPage(person)).status).toBe(person === outsider ? 404 : 401);
+    expect(server.calls).not.toHaveBeenCalled();
+  }
+});
+
+it("sends one branch query for one or twenty branches and none for an empty page", async () => {
+  await setupBranches();
+  for (const size of [1, 20]) {
+    const names = Array.from({ length: size }, (_, i) => "branch-" + i);
+    server.calls.mockClear();
+    server.handlers[branches] = () => Response.json(names.map((name) => ({ name })));
+    const page = await data(await readBranchPage());
+    expect(paths()).toEqual(branchCalls);
+    expect(page.details).toBe("available");
+    expect(page.items.at(-1)).toMatchObject({
+      name: names.at(-1),
+      isDefault: false,
+      lastCommit: { sha: branchSha(names.at(-1)!) },
+      comparison: { aheadBy: size - 1, behindBy: 0 },
+    });
+  }
+  server.calls.mockClear();
+  server.handlers[branches] = () => Response.json([]);
+  expect(await data(await readBranchPage())).toMatchObject({
+    names: [],
+    items: [],
+    details: "available",
+  });
+  expect(paths()).toEqual(branchCalls.filter((path) => path !== graphql));
+});
+
+it("keeps the branch names and the connection when the details fail", async () => {
+  await setupBranches();
+  const previous = await slot();
+  const events = savedEvents();
+  type Answer = ReturnType<typeof detailsAnswer>;
+  const changed = (extra: object) => (value: Answer) =>
+    Response.json({ data: { repository: { ...value.data.repository, ...extra } } });
+  const errors = [{ message: hidden }];
+  const status = (code: number) => (value: Answer) => Response.json(value, { status: code });
+  type Failure = [(value: Answer) => Response, string, number | undefined];
+  const failures: Failure[] = [
+    ...[401, 403, 404, 502].map((code): Failure => [status(code), "unexpected_http_status", code]),
+    [
+      () => {
+        throw new DOMException(hidden, "TimeoutError");
+      },
+      "request_error",
+      undefined,
+    ],
+    [() => new Response("<html>" + hidden), "invalid_response", 200],
+    [(value) => Response.json({ ...value, x: "x".repeat(512 * 1024) }), "invalid_response", 200],
+    [() => Response.json({ errors, data: null }), "invalid_response", 200],
+    [(value) => Response.json({ ...value, errors }), "invalid_response", 200],
+    [changed({ databaseId: 45 }), "invalid_response", 200],
+    [changed({ b1: branchTip("other") }), "invalid_response", 200],
+    [changed({ b1: undefined }), "invalid_response", 200],
+  ];
+  for (const [i, [fail, outcome, httpStatus]] of failures.entries()) {
+    server.calls.mockClear();
+    server.handlers[graphql] = (_, init) => fail(detailsAnswer(init));
+    const page = await data(await readBranchPage());
+    expect(paths()).toEqual(branchCalls);
+    expect(page).toMatchObject({ names: branchNames, details: "unavailable" });
+    expect(page.items).toEqual(
+      branchNames.map((name) => ({ name, isDefault: null, lastCommit: null, comparison: null })),
+    );
+    expect(events()).toHaveLength(i + 1);
+    expect(events()[i]).toMatchObject({ stage: "branch_details", outcome });
+    expect(events()[i].httpStatus).toBe(httpStatus);
+  }
+  expect(JSON.stringify(events())).not.toMatch(/synthetic-private-value|topic|owner_org/);
+  expect(await slot()).toEqual(previous);
+});
+
+it("uses one source for a moved branch and keeps the rest after a deletion", async () => {
+  await setupBranches();
+  server.handlers[graphql] = (_, init) => {
+    const value = detailsAnswer(init);
+    const moved = { ...branchTip("main").target, oid: "b".repeat(40), message: "Moved" };
+    return Response.json({
+      data: {
+        repository: {
+          ...value.data.repository,
+          b0: { ...branchTip("main"), target: moved },
+          b1: null,
+        },
+      },
+      errors: [{ type: "NOT_FOUND", path: ["repository", "b1"], message: hidden }],
+    });
+  };
+  const page = await data(await readBranchPage());
+  expect(page.details).toBe("available");
+  expect(page.names).toEqual(branchNames);
+  expect(page.items).toMatchObject([
+    { lastCommit: { sha: "b".repeat(40), subject: "Moved" }, comparison: null },
+    { lastCommit: null, comparison: null },
+    { lastCommit: { sha: branchSha("50%#&,ü") }, comparison: { aheadBy: 2 } },
+  ]);
+  expect(JSON.stringify(page)).not.toMatch(/0{40}|synthetic-private-value/);
+});
+
+it("shares the GraphQL pause between reviews and branches", async () => {
+  await setupBranches();
+  const reset = Math.floor(Date.now() / 1000) + 120;
+  const headers = {
+    "x-ratelimit-resource": "graphql",
+    "x-ratelimit-remaining": "0",
+    "x-ratelimit-reset": String(reset),
+  };
+  server.handlers[graphql] = () =>
+    Response.json({ errors: [{ message: "API rate limit exceeded" }] }, { headers });
+  expect((await data(await readBranchPage())).details).toBe("unavailable");
+  const where = { key: "github|graphql|11|22" };
+  expect(Number((await db.rateLimit.findUniqueOrThrow({ where })).lastRequest)).toBe(reset * 1000);
+  expect(await db.gitHubPause.count({ where: { key: "11|22" } })).toBe(0);
+  server.calls.mockClear();
+  expect((await data(await readBranchPage(owner))).details).toBe("unavailable");
+  expect((await data(await readPulls())).reviews).toBe("unavailable");
+  expect(paths()).not.toContain(graphql);
+});
+
+it.each([
+  [200, { errors: [{ message: "You have exceeded a secondary rate limit" }] }, {}],
+  [403, { message: "secondary rate limit" }, {}],
+  [200, {}, { "retry-after": "90" }],
+] as const)(
+  "pauses the installation after a branch query limit (%i)",
+  async (status, body, headers) => {
+    await setupBranches();
+    try {
+      server.handlers[graphql] = () => Response.json(body, { status, headers });
+      expect(await data(await readBranchPage())).toMatchObject({
+        names: branchNames,
+        details: "unavailable",
+      });
+      expect(paths()).toEqual(branchCalls);
+      server.calls.mockClear();
+      expect((await readBranchPage(owner)).status).toBe(503);
+      expect(server.calls).not.toHaveBeenCalled();
+    } finally {
+      await db.gitHubPause.deleteMany();
+    }
+  },
+);
+
+it("returns the branch names when the list uses the time budget", async () => {
+  await setupBranches();
+  const controller = new AbortController();
+  const timeout = AbortSignal.timeout;
+  vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) =>
+    ms === 6000 ? controller.signal : timeout(ms),
+  );
+  during(branches, async () => controller.abort());
+  expect(await data(await readBranchPage())).toMatchObject({
+    names: branchNames,
+    details: "unavailable",
+  });
+  expect(paths()).toEqual(branchCalls.filter((path) => path !== graphql));
+});
+
+const commits = "/repos/" + repo.full_name + "/commits";
+const commitCalls = [...lookup.slice(0, 3), commits, "/installation/token"];
+const gitPerson = { name: hidden + "@example.com", email: hidden + "@example.com" };
+const gitCommit = (i: number, author?: object | null) => ({
+  sha: branchSha("commit " + i),
+  author: author && { ...privateFields, ...author },
+  committer: { login: "web-flow", type: "User" },
+  commit: {
+    message: "Change " + i + "\n\nCo-authored-by: " + gitPerson.name,
+    author: { ...gitPerson, date: "2026-01-02T03:04:05Z" },
+    committer: { ...gitPerson, date: "2026-01-02T03:04:05Z" },
+  },
+});
+const readCommitPage = (person = member, query: Record<string, string> = {}) =>
+  request(
+    person,
+    "listGitHubCommits",
+    undefined,
+    undefined,
+    "?" + new URLSearchParams({ revision: "1", ...query }),
+  );
+async function detailCode(response: Response, status = 409) {
+  expect(response.status).toBe(status);
+  const { error } = await response.json();
+  return error.details?.[0]?.code;
+}
+
+it("gives the linked account of each commit and no Git name or email", async () => {
+  await seed();
+  await fresh();
+  const lines: string[] = [];
+  vi.spyOn(process.stdout, "write").mockImplementation((line) => {
+    lines.push(String(line));
+    return true;
+  });
+  server.handlers[commits] = () =>
+    Response.json([
+      gitCommit(1, { login: "reader", type: "User" }),
+      gitCommit(2, { login: "check[bot]", type: "Bot" }),
+      gitCommit(3, null),
+      gitCommit(4),
+      { ...gitCommit(5), author: {} },
+    ]);
+  for (const person of [owner, member]) {
+    server.calls.mockClear();
+    const page = await data(await readCommitPage(person));
+    expect(paths()).toEqual(commitCalls);
+    expect(new URL(server.calls.mock.calls[3]![0]).searchParams.has("sha")).toBe(false);
+    expect(page.items.map(({ author }: { author: unknown }) => author)).toEqual([
+      { login: "reader", type: "user" },
+      { login: "check[bot]", type: "bot" },
+      null,
+      null,
+      null,
+    ]);
+    expect(page.items[0].subject).toBe("Change 1");
+    expect(JSON.stringify(page)).not.toMatch(/synthetic-private-value|@|web-flow/);
+  }
+  expect(lines.join("")).not.toContain(hidden);
+});
+
+it.each(["release/one", "50%", "a#b&c=d+e,f", "ветка/ü"])(
+  "reads and pages the commits of the branch %s",
+  async (branch) => {
+    await seed();
+    await fresh();
+    let next = branch;
+    server.handlers[commits] = (url) => {
+      expect([...url.searchParams.keys()].sort()).toEqual(["page", "per_page", "sha"]);
+      expect(url.searchParams.get("sha")).toBe(branch);
+      const page = Number(url.searchParams.get("page"));
+      url.searchParams.set("page", String(page + 1));
+      url.searchParams.set("sha", next);
+      const link = "<" + url.href + '>; rel="next"';
+      return Response.json([gitCommit(page)], { headers: page === 1 ? { link } : {} });
+    };
+    const first = await data(await readCommitPage(member, { branch }));
+    expect(first).toMatchObject({ items: [{ subject: "Change 1" }], hasNext: true });
+    expect(paths()).toEqual(commitCalls);
+    const second = await data(await readCommitPage(member, { branch, page: "2" }));
+    expect(second).toMatchObject({ items: [{ subject: "Change 2" }], hasNext: false });
+    next = "other";
+    expect((await data(await readCommitPage(member, { branch }))).hasNext).toBe(false);
+  },
+);
+
+it.each([401, 403, 404, 410])(
+  "distinguishes a missing branch from lost access after a %i",
+  async (status) => {
+    await seed();
+    await fresh();
+    const events = savedEvents();
+    server.handlers[commits] = () => new Response(null, { status });
+    expect(await detailCode(await readCommitPage(member, { branch: "old" }))).toBe(
+      "github_branch_unavailable",
+    );
+    expect(paths()).toEqual([...commitCalls, ...lookup, "/installation/token"]);
+    expect(await slot()).toMatchObject({ accessLost: false, revision: 1 });
+    expect(events()).toMatchObject([{ stage: "list", httpStatus: status }]);
+    // Without a branch, the present answer stays.
+    expect(await detailCode(await readCommitPage(), 503)).toBeUndefined();
+    server.handlers[lookup[4]!] = () => new Response(null, { status: 502 });
+    expect(await detailCode(await readCommitPage(member, { branch: "old" }), 503)).toBeUndefined();
+    expect(await slot()).toMatchObject({ accessLost: false });
+    server.handlers[lookup[4]!] = () => Response.json({ ...admin, permission: "read" });
+    const denied = await readCommitPage(member, { branch: "old" });
+    expect(await denied.clone().text()).not.toMatch(/role|connector|installation|old/i);
+    expect(await detailCode(denied)).toBe("github_commit_access_lost");
+    expect(await slot()).toMatchObject({ accessLost: true, lossReason: "role_lost" });
+  },
+);
+
+it("keeps the commit permission error and an empty repository with a branch", async () => {
+  await seed();
+  await fresh();
+  server.handlers[commits] = () =>
+    Response.json({ message: "Git Repository is empty." }, { status: 409 });
+  expect(await data(await readCommitPage(member, { branch: "main" }))).toEqual({
+    items: [],
+    hasNext: false,
+    limitReached: false,
+  });
+  // The snapshot can lack a permission that the installation has now.
+  await slots.updateMany({ where: scope(), data: { listPermissions: 0 } });
+  server.calls.mockClear();
+  await data(await readCommitPage(member, { branch: "main" }));
+  expect(paths()).toEqual(commitCalls);
+  server.handlers[lookup[0]!] = () =>
+    Response.json({ ...installation, permissions: { metadata: "read" } });
+  expect(await detailCode(await readCommitPage(member, { branch: "main" }))).toBe(
+    "github_commit_permission",
+  );
+});
+
+it("discards a missing branch after the caller or connection changes", async () => {
+  const changes = [
+    [404, async () => removeTeamMember(owner, id, await membership(member))],
+    [409, () => transfer()],
+    [409, () => change(owner, "disconnect")],
+  ] as const;
+  for (const [status, invalidate] of changes) {
+    id = await createTeamWorkspace(db, owner.userId, [{ userId: member.userId, role: "MEMBER" }]);
+    projectId = await project(id);
+    await seed();
+    await fresh();
+    server.handlers[commits] = async () => {
+      await invalidate();
+      return new Response(null, { status: 404 });
+    };
+    const response = await readCommitPage(member, { branch: "old" });
+    expect(await response.clone().text()).not.toContain("github_branch_unavailable");
+    expect(response.status).toBe(status);
+  }
 });

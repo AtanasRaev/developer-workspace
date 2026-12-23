@@ -616,7 +616,8 @@ function mockCommits(
       expect(parsed.origin).toBe("https://api.github.com");
       expect(init?.redirect).toBe("error");
       expect(init?.method).toBe("GET");
-      expect([...parsed.searchParams.keys()].sort()).toEqual(["page", "per_page"]);
+      const branch = parsed.searchParams.has("sha") ? ["sha"] : [];
+      expect([...parsed.searchParams.keys()].sort()).toEqual(["page", "per_page", ...branch]);
       expect(parsed.searchParams.get("per_page")).toBe("20");
       return response(parsed);
     }
@@ -674,6 +675,10 @@ it("rejects unauthorized and stale commit requests before contacting GitHub", as
     "revision=1&page=51",
     "revision=1&page=1&page=2",
     "revision=1&sha=main",
+    "revision=1&branch=",
+    "revision=1&branch=main&branch=main",
+    "revision=1&branch=main~1",
+    "revision=1&branch=" + commitSha,
   ]) {
     await listError(await listCommits(target, query), 400, "VALIDATION_ERROR");
   }

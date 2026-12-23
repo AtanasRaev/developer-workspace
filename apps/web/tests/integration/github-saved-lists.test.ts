@@ -23,6 +23,7 @@ import { apiRequest } from "../setup/api-request";
 import { authRequest, BASE_URL, PASSWORD } from "../setup/auth-request";
 import {
   code,
+  detailsAnswer,
   fakeApp,
   installation,
   issued,
@@ -55,7 +56,11 @@ const lists = [
     permission: "contents",
     code: "branch",
     body: [{ name: "synthetic-branch" }],
-    expected: { names: ["synthetic-branch"] },
+    expected: {
+      names: ["synthetic-branch"],
+      details: "available",
+      items: [{ isDefault: false, comparison: { aheadBy: 0, behindBy: 0 } }],
+    },
   },
   {
     route: commits,
@@ -135,6 +140,7 @@ beforeEach(async () => {
       { ...issued, permissions: JSON.parse(String(init.body)).permissions },
       { status: 201 },
     );
+  server.handlers["/graphql"] = (_, init) => Response.json(detailsAnswer(init));
   for (const list of lists)
     server.handlers[base + list.path] = (url) => {
       url.searchParams.set("page", String(Number(url.searchParams.get("page")) + 1));
@@ -158,9 +164,9 @@ it.each(lists)("checks stale access once and scopes every $path page", async (li
       ...list.expected,
       hasNext: page < 50,
     });
-    expect(server.calls.mock.calls.at(list.route === pulls ? -3 : -2)?.[0]).toContain(
-      "page=" + page,
-    );
+    expect(
+      server.calls.mock.calls.at(["pulls", "branches"].includes(list.path) ? -3 : -2)?.[0],
+    ).toContain("page=" + page);
     expect(paths().at(-1)).toBe("/installation/token");
   }
   expect(paths().filter((p) => p === lookup[3])).toHaveLength(1);
@@ -1616,16 +1622,11 @@ it("keeps all four lists independent of missing snapshot permissions", async () 
   expect(paths()).not.toContain(lookup[3]);
   expect(await slot()).toEqual(before);
   expect(events).toMatchObject(
-    // The fake has no answer for the review query of the first pull request page.
-    [{ stage: "reviews", outcome: "request_error" }, ...lists].map((event) =>
-      "stage" in event
-        ? event
-        : { stage: "list", outcome: "unexpected_http_status", httpStatus: 500 },
-    ),
+    lists.map(() => ({ stage: "list", outcome: "unexpected_http_status", httpStatus: 500 })),
   );
 });
 
-it("blocks only a pull request page for a pause that starts during the list request", async () => {
+it("blocks only the pages with an optional query for a pause that starts during the list", async () => {
   await age(1);
   for (const list of lists) {
     server.handlers[base + list.path] = async () => {
@@ -1634,7 +1635,7 @@ it("blocks only a pull request page for a pause that starts during the list requ
       });
       return Response.json(list.body);
     };
-    expect((await api(a, list)).status).toBe(list.path === "pulls" ? 503 : 200);
+    expect((await api(a, list)).status).toBe(["pulls", "branches"].includes(list.path) ? 503 : 200);
     await db.gitHubPause.deleteMany();
   }
 });
