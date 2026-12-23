@@ -77,16 +77,53 @@ const queryInteger = z
   .transform(Number);
 
 export const GitHubPullRequestQuery = z.strictObject({
+  state: z.enum(["open", "closed", "all"]).optional(),
   revision: queryInteger.pipe(revision),
   page: queryInteger.pipe(z.int().min(1).max(GITHUB_PULL_REQUEST_MAX_PAGE)).default(1),
 });
 export type GitHubPullRequestQuery = z.infer<typeof GitHubPullRequestQuery>;
+
+const actor = z.object({
+  type: z.enum(["user", "bot"]),
+  login: z.string().min(1).max(100),
+});
+const reviewer = actor.extend({
+  type: z.enum(["user", "bot", "team"]),
+  requested: z.boolean(),
+  result: z.enum(["APPROVED", "CHANGES_REQUESTED", "DISMISSED", "COMMENTED", "PENDING"]).nullable(),
+});
+const label = z.object({
+  name: z
+    .string()
+    .min(1)
+    .max(GITHUB_ISSUE_TITLE_LIMIT * 2),
+  color: z
+    .string()
+    .regex(/^[a-fA-F0-9]{6}$/)
+    .nullable(),
+});
 
 export const GitHubPullRequestItem = z
   .object({
     number: z.int().positive(),
     title: z.string().min(1).max(256),
     draft: z.boolean(),
+    state: z.enum(["open", "closed", "merged"]),
+    mergedAt: z.iso.datetime().nullable(),
+    closedAt: z.iso.datetime().nullable(),
+    author: actor.nullable(),
+    labels: label.array().max(10),
+    labelCount: z.int().nonnegative(),
+    reviewers: reviewer.array().max(10),
+    reviewerCount: z.int().nonnegative(),
+    review: z
+      .object({
+        decision: z.enum(["APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED"]).nullable(),
+        approvals: z.int().nonnegative(),
+        changesRequested: z.int().nonnegative(),
+        totalCount: z.int().nonnegative(),
+      })
+      .nullable(),
     url: z.string().max(181),
   })
   .refine(({ number, url }) => {
@@ -96,6 +133,7 @@ export const GitHubPullRequestItem = z
 export type GitHubPullRequestItem = z.infer<typeof GitHubPullRequestItem>;
 
 export const GitHubPullRequestPage = z.object({
+  reviews: z.enum(["available", "unavailable"]),
   items: GitHubPullRequestItem.array().max(GITHUB_PULL_REQUEST_PAGE_SIZE),
   hasNext: z.boolean(),
 });

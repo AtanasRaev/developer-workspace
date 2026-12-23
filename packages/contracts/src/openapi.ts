@@ -1889,7 +1889,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
         get: {
           operationId: "listGitHubPullRequests",
           description: githubListAccess,
-          summary: "List open pull requests for the active project's verified GitHub repository.",
+          summary: "List pull requests for the active project's verified GitHub repository.",
           security: SESSION_SECURITY,
           parameters: [
             workspaceIdParameter,
@@ -1912,10 +1912,17 @@ export function buildOpenApiDocument(sessionCookieName: string) {
                 default: 1,
               },
             },
+            {
+              name: "state",
+              in: "query",
+              required: false,
+              description: "Closed includes merged pull requests. Each item gives its state.",
+              schema: { type: "string", enum: ["open", "closed", "all"], default: "open" },
+            },
           ],
           responses: {
             "200": successResponse(
-              "One page of open pull requests.",
+              "One page of pull requests. A null review indicates unavailable results. A null decision can accompany approvals.",
               "GitHubPullRequestPageEnvelope",
             ),
             "409": errorResponse(

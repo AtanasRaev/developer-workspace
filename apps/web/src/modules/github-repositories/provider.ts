@@ -8,7 +8,6 @@ import {
   GITHUB_COMMIT_SUBJECT_LIMIT,
   GITHUB_ISSUE_MAX_PAGE,
   GITHUB_ISSUE_PAGE_SIZE,
-  GITHUB_ISSUE_TITLE_LIMIT,
   GITHUB_PULL_REQUEST_MAX_PAGE,
   GITHUB_PULL_REQUEST_PAGE_SIZE,
   GitHubAttachmentTarget,
@@ -21,12 +20,15 @@ import {
   type GitHubBranchPage,
   type GitHubCommitPage,
   type GitHubIssuePage,
-  type GitHubPullRequestItem,
+  type GitHubPullRequestPage,
+  type GitHubPullRequestQuery,
 } from "@devws/contracts";
 import { PullRequestLinkUrl } from "@devws/contracts/manual-link-values";
 import { z } from "zod";
 import { getLogger } from "@/lib/logger";
 import { attachmentBranchPath } from "./attachment-branch";
+
+import { issueTitle, pullRequestsSchema, pullRequestItem } from "./pull-requests";
 
 const githubId = z.int().positive();
 const accountType = z.enum(["User", "Organization"]);
@@ -117,18 +119,6 @@ const repositoriesSchema = z.object({
     )
     .max(2),
 });
-const pullRequestsSchema = z
-  .array(
-    z.object({
-      number: githubId,
-      title: z.string().min(1).max(256),
-      draft: z.boolean().default(false),
-      state: z.literal("open"),
-      base: z.object({ repo: z.object({ id: githubId }) }),
-    }),
-  )
-  .max(GITHUB_PULL_REQUEST_PAGE_SIZE);
-
 const branchesSchema = z.array(z.object({ name: GitHubBranchName })).max(GITHUB_BRANCH_PAGE_SIZE);
 const commitsSchema = z
   .array(
@@ -164,8 +154,9 @@ const MAX_ISSUE_RESPONSE_BYTES = 2 * 1024 * 1024;
 
 type ProviderFailure = { status: "access_lost" } | { status: "temporary_failure" };
 type Verification = { status: "verified"; name: string; url: string } | ProviderFailure;
+type PullPage = { page: number; state: NonNullable<GitHubPullRequestQuery["state"]> };
 type PullRequestListing =
-  | { status: "listed"; items: GitHubPullRequestItem[]; hasNext: boolean }
+  | ({ status: "listed" } & GitHubPullRequestPage)
   | { status: "permission_missing" }
   | ProviderFailure;
 
@@ -184,7 +175,7 @@ type BranchOperation = { branchPage: number };
 type CommitOperation = { commitPage: number };
 type RepositoryOperation =
   | AttachmentOperation
-  | { page: number }
+  | PullPage
   | { number: number; allowClosed?: boolean }
   | BranchOperation
   | CommitOperation
@@ -362,9 +353,9 @@ async function unavailable(
   return { status: response.status === 404 ? "access_lost" : "temporary_failure" };
 }
 
-function pullRequestQuery(page: number) {
+function pullRequestQuery(page: number, state: PullPage["state"]) {
   return {
-    state: "open",
+    state,
     sort: "created",
     direction: "desc",
     per_page: String(GITHUB_PULL_REQUEST_PAGE_SIZE),
@@ -392,6 +383,7 @@ function hasNextPage(
     }
     return (
       url.searchParams.get("page") === expected.page &&
+      (resource !== "pulls" || (url.searchParams.get("state") ?? "open") === expected.state) &&
       [...url.searchParams.keys()].every(
         (key) =>
           Object.hasOwn(expected, key) &&
@@ -431,14 +423,6 @@ function issueQuery(page: number) {
   };
 }
 
-function issueTitle(title: string): string {
-  const characters = Array.from(
-    title.replace(/[\p{Cc}\p{Cs}\p{Bidi_Control}\u2028\u2029]/gu, "\uFFFD").trim(),
-  );
-  if (characters.length <= GITHUB_ISSUE_TITLE_LIMIT) return characters.join("") || "Untitled issue";
-  return characters.slice(0, GITHUB_ISSUE_TITLE_LIMIT - 1).join("") + "…";
-}
-
 export function listGitHubIssues(pilot: Reader, page: number): Promise<IssueListing> {
   if (!Number.isInteger(page) || page < 1 || page > GITHUB_ISSUE_MAX_PAGE) {
     return Promise.resolve({ status: "temporary_failure" });
@@ -464,11 +448,15 @@ export function verifyGitHubRepository(pilot: Pilot): Promise<Verification> {
   return withVerifiedRepository(pilot);
 }
 
-export function listGitHubPullRequests(pilot: Reader, page: number): Promise<PullRequestListing> {
+export function listGitHubPullRequests(
+  pilot: Reader,
+  page: number,
+  state: PullPage["state"] = "open",
+): Promise<PullRequestListing> {
   if (!Number.isInteger(page) || page < 1 || page > GITHUB_PULL_REQUEST_MAX_PAGE) {
     return Promise.resolve({ status: "temporary_failure" });
   }
-  return withVerifiedRepository(pilot, { page });
+  return withVerifiedRepository(pilot, { page, state });
 }
 
 export function verifyGitHubPullRequest(
@@ -592,10 +580,7 @@ function withVerifiedRepository(
   operation: AttachmentOperation,
 ): Promise<AttachmentVerification>;
 function withVerifiedRepository(pilot: Reader): Promise<Verification>;
-function withVerifiedRepository(
-  pilot: Reader,
-  operation: { page: number },
-): Promise<PullRequestListing>;
+function withVerifiedRepository(pilot: Reader, operation: PullPage): Promise<PullRequestListing>;
 function withVerifiedRepository(
   pilot: Reader,
   operation: { number: number; allowClosed?: boolean },
@@ -967,8 +952,8 @@ async function readRepository(
         ? { status: "selected", url: canonical.data, repositoryName: name }
         : { status: "unavailable" };
     }
-    const { page } = operation;
-    const query = new URLSearchParams(pullRequestQuery(page));
+    const { page, state } = operation;
+    const query = new URLSearchParams(pullRequestQuery(page, state));
     const response = await get(`/repos/${name}/pulls?${query}`);
     httpStatus = response.status;
     if (httpStatus !== 200) {
@@ -982,20 +967,27 @@ async function readRepository(
     const pullRequests = pullRequestsSchema.parse(
       await readJson(response, MAX_PULL_REQUEST_RESPONSE_BYTES),
     );
-    const items: GitHubPullRequestItem[] = [];
+    const items = [];
     const numbers = new Set<number>();
-    for (const { number, title, draft, base } of pullRequests) {
+    for (const pull of pullRequests) {
+      const { number, base } = pull;
       const link = githubPullRequestUrl(name, number);
-      if (base.repo.id !== repositoryId || numbers.has(number) || !link) {
+      if (
+        (state !== "all" && pull.state !== state) ||
+        base.repo.id !== repositoryId ||
+        numbers.has(number) ||
+        !link
+      ) {
         logFailure("scope_mismatch");
         return { status: "temporary_failure" };
       }
       numbers.add(number);
-      items.push({ number, title, draft, url: link });
+      items.push(pullRequestItem(pull, link));
     }
     return {
       status: "listed",
       items,
+      reviews: "unavailable",
       hasNext:
         page < GITHUB_PULL_REQUEST_MAX_PAGE &&
         hasNextPage(
@@ -1003,7 +995,7 @@ async function readRepository(
           name,
           repositoryId,
           "pulls",
-          pullRequestQuery(page + 1),
+          pullRequestQuery(page + 1, state),
         ),
     };
   } catch (error) {

@@ -202,11 +202,11 @@ export async function readGitHubPullRequests(
     query,
     "github_pr_access_lost",
     "pull_requests",
-    listGitHubPullRequests,
+    (source, page) => listGitHubPullRequests(source, page, query.state),
   );
   switch (result.status) {
     case "listed":
-      return { items: result.items, hasNext: result.hasNext };
+      return { items: result.items, hasNext: result.hasNext, reviews: result.reviews };
     case "permission_missing":
       throw conflict("github_pr_permission");
     case "access_lost":
