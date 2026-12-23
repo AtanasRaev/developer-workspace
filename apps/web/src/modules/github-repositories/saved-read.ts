@@ -72,7 +72,6 @@ export async function readSaved<
       if (result.status === "recheck") {
         try {
           const checked = await refresh(await access.current("check"));
-          if (checked.project.archivedAt) throw conflict("github_archived");
           if (!fresh(checked)) throw new ApiError("SERVICE_UNAVAILABLE");
           if (!hasPermission(checked.slot.listPermissions!, permission)) {
             access.operation.failure("permission_missing");

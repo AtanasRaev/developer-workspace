@@ -774,7 +774,9 @@ The [list access checks](#saved-repository-lists-implemented-g3-part-1) and inst
 
 Lists of saved records do not contact GitHub or change the connection, links or attachments. Authentication on the task PR and completed session lists can refresh the session or repair missing Personal records. For session links and attachments, `canOpen` requires the Owner, connector, configured App, repository and account to match. Loss or a missing permission in the snapshot sets `canOpen` to false.
 
-A create or open starts one full check if the snapshot is old, unknown or lacks the required permission. One check covers all three conditions. If the permission is still missing, the server returns 409 with the permission code for that item. Archive permits verified opens, including this check, and confirmed retries. It blocks new links, attachments and removals. After a denial on an archived project, a check that confirms loss gives the access loss code. A check that confirms access gives `github_archived`.
+A create or open starts one full check if the snapshot is old, unknown or lacks the required permission. One check covers all three conditions. If the permission is still missing, the server returns 409 with the permission code for that item. Archive permits verified opens, including this check, and confirmed retries. It blocks new links, attachments and removals.
+
+After a denial, a full check that confirms loss gives the access loss code for all projects. If the check confirms access on an archived project, a repository list or create request gives `github_archived`. An open gives the same response on active and archived projects. It returns the permission code for a missing grant, the unavailable code for a missing item or 503 for an inconclusive result.
 
 One item request can make at most four full checks and two item requests to GitHub. The server can check at entry, after expiry and after a denial. It can make one additional check to resolve a conflict between concurrent checks. A second expiry or unresolved conflict gives 503.
 

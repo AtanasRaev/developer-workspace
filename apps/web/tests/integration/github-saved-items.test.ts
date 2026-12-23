@@ -1090,9 +1090,44 @@ for (const timing of ["before denial", "during check"]) {
   );
 }
 
+it.each([
+  ["session link", sessionPr, pr, openPr, pull, "github_pr_unavailable", "github_pr_permission"],
+  [
+    "attachment",
+    task.create,
+    issue,
+    task.open,
+    ticket,
+    "github_attachment_unavailable",
+    "github_issue_permission",
+  ],
+] as const)(
+  "returns the item error for a denied %s open on an archived project",
+  async (_, create, target, open, endpoint, unavailable, missing) => {
+    const saved = await data(await create(input(target)), 201);
+    await archive();
+    const events = diagnostics();
+    server.calls.mockClear();
+    server.handlers[endpoint] = () => new Response(null, { status: 404 });
+    await failure(await open(saved.id), unavailable);
+    server.handlers[endpoint] = () => {
+      install({ metadata: "read" });
+      return new Response(null, { status: 404 });
+    };
+    await failure(await open(saved.id), missing);
+    expect(paths().filter((p) => p === endpoint)).toHaveLength(2);
+    expect(paths().filter((p) => p === lookup[3])).toHaveLength(2);
+    expect(await current()).toMatchObject({ accessLost: false, listPermissions: 0 });
+    expect(events).toMatchObject([
+      { stage: "item", httpStatus: 404 },
+      { stage: "installation", outcome: "permission_missing" },
+    ]);
+  },
+);
+
 for (const action of ["create", "list", "open"]) {
   it.each([
-    [404, archive, "github_archived"],
+    [404, archive, action === "open" ? "github_pr_unavailable" : "github_archived"],
     [500, disconnect, "github_binding_unavailable"],
   ] as const)(
     "keeps the " + action + " failure event for HTTP %i",
