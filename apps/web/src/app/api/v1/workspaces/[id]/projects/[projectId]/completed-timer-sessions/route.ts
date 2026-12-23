@@ -12,6 +12,7 @@ const route = "/api/v1/workspaces/[id]/projects/[projectId]/completed-timer-sess
 export const GET = apiHandler({
   route,
   auth: true,
+  readOnlySession: true,
   params: ProjectIdParams,
   query: CompletedTimerSessionQuery,
   response: CompletedTimerSessionItem.array(),

@@ -8,6 +8,7 @@ const route = "/api/v1/workspaces/[id]/projects/[projectId]/tasks/[taskId]/pull-
 export const GET = apiHandler({
   route,
   auth: true,
+  readOnlySession: true,
   params: TaskIdParams,
   response: ManualLinkItem.array(),
   async handle({ principal, params }) {

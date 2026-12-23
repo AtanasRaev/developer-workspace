@@ -1330,14 +1330,12 @@ it("reports a changed issue node ID once", async () => {
   expect(events).toMatchObject([{ stage: "item", outcome: "unavailable", httpStatus: 200 }]);
 });
 
-it("preserves session maintenance on link lists and skips it on attachment lists", async () => {
+it("reads link and attachment lists without creating preferences", async () => {
   const where = { userId: a.userId };
-  for (const list of [sessions, () => call("listPullRequestLinks")]) {
-    await db.userPreferences.deleteMany({ where });
-    await data(await task.list());
-    expect(await db.userPreferences.count({ where })).toBe(0);
+  await db.userPreferences.deleteMany({ where });
+  for (const list of [sessions, () => call("listPullRequestLinks"), task.list]) {
     await data(await list());
-    expect(await db.userPreferences.count({ where })).toBe(1);
+    expect(await db.userPreferences.count({ where })).toBe(0);
   }
   expect(await current()).toEqual(a.slot);
   expect(server.calls).not.toHaveBeenCalled();

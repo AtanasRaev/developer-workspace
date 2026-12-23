@@ -772,7 +772,7 @@ The two PR creation routes share a limit of 20 new verifications per user per UT
 
 The [list access checks](#saved-repository-lists-implemented-g3-part-1) and installation pause apply. Each lookup needs Metadata and only Pull requests for a PR, Issues for an issue or Contents for a branch or commit. An item response of 401, 403 without a rate limit, 404 or 410 starts one full check. Confirmed loss, missing permission and an unavailable item give distinct conflict details. An inconclusive check gives 503.
 
-Lists of saved records do not contact GitHub or change the connection, links or attachments. Authentication on the task PR and completed session lists can refresh the session or repair missing Personal records. For session links and attachments, `canOpen` requires the Owner, connector, configured App, repository and account to match. Loss or a missing permission in the snapshot sets `canOpen` to false.
+Lists of saved records do not contact GitHub or change the connection, links or attachments. The task PR and completed session lists read the session without a refresh or a write to Personal records. For session links and attachments, `canOpen` requires the Owner, connector, configured App, repository and account to match. Loss or a missing permission in the snapshot sets `canOpen` to false.
 
 A create or open starts one full check if the snapshot is old, unknown or lacks the required permission. One check covers all three conditions. If the permission is still missing, the server returns 409 with the permission code for that item. Archive permits verified opens, including this check, and confirmed retries. It blocks new links, attachments and removals.
 
