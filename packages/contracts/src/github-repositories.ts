@@ -148,16 +148,14 @@ export type GitHubBranchQuery = z.infer<typeof GitHubBranchQuery>;
 
 export const GitHubBranchName = z.string().min(1).max(1024).refine(isGitHubBranchName);
 
-export const GitHubBranchPage = z.object({
-  names: GitHubBranchName.array().max(GITHUB_BRANCH_PAGE_SIZE),
-  hasNext: z.boolean(),
-  limitReached: z.boolean(),
-});
-export type GitHubBranchPage = z.infer<typeof GitHubBranchPage>;
-
 export const GitHubCommitQuery = z.strictObject({
   revision: queryInteger.pipe(revision),
   page: queryInteger.pipe(z.int().min(1).max(GITHUB_COMMIT_MAX_PAGE)).default(1),
+  // GitHub resolves this value as a revision. Refuse syntax that no branch name can have:
+  // Git revision operators, a full object ID and the refs/ prefix.
+  branch: GitHubBranchName.refine(
+    (name) => !/[ ~^:?*[\\]|\.\.|@\{|^refs\/|^[a-fA-F\d]{40}$/.test(name),
+  ).optional(),
 });
 export type GitHubCommitQuery = z.infer<typeof GitHubCommitQuery>;
 
@@ -168,6 +166,7 @@ const GitHubCommitItem = z
     sha: GitHubCommitSha,
     subject: z.string().max(GITHUB_COMMIT_SUBJECT_LIMIT * 2),
     committedAt: z.iso.datetime(),
+    author: actor.nullable(),
     url: z.string().max(207),
   })
   .refine(({ sha, url }) => {
@@ -181,6 +180,25 @@ export const GitHubCommitPage = z.object({
   limitReached: z.boolean(),
 });
 export type GitHubCommitPage = z.infer<typeof GitHubCommitPage>;
+
+export const GitHubBranchPage = z.object({
+  names: GitHubBranchName.array().max(GITHUB_BRANCH_PAGE_SIZE),
+  items: z
+    .object({
+      name: GitHubBranchName,
+      isDefault: z.boolean().nullable(),
+      lastCommit: GitHubCommitItem.nullable(),
+      comparison: z
+        .object({ aheadBy: z.int().nonnegative(), behindBy: z.int().nonnegative() })
+        .nullable(),
+    })
+    .array()
+    .max(GITHUB_BRANCH_PAGE_SIZE),
+  details: z.enum(["available", "unavailable"]),
+  hasNext: z.boolean(),
+  limitReached: z.boolean(),
+});
+export type GitHubBranchPage = z.infer<typeof GitHubBranchPage>;
 
 export const GitHubIssueQuery = z.strictObject({
   revision: queryInteger.pipe(revision),

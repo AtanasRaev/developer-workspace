@@ -345,7 +345,7 @@ export class Expired extends Error {}
 class MissingPermission extends Error {}
 class Recheck extends Error {}
 
-type Stage = Exclude<Endpoint, "discovery"> | "signing" | "item" | "reviews";
+type Stage = Exclude<Endpoint, "discovery"> | "signing" | "item" | "reviews" | "branch_details";
 export class SavedOperation {
   constructor(readonly dataStage: "list" | "item" = "list") {}
   confirmationUsed = false;
@@ -608,7 +608,7 @@ export async function readWithApp<T extends { status: string }>(
     if (error instanceof Denied || error instanceof Recheck)
       return {
         status: "recheck",
-        itemDenied: error instanceof Recheck && operation.dataStage === "item",
+        itemDenied: error instanceof Recheck,
         diagnostic: operation.diagnostic(error),
       } as const;
     return { status: "temporary_failure", diagnostic: operation.diagnostic(error) } as const;

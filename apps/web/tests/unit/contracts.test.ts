@@ -3,6 +3,7 @@ import {
   ERROR_STATUS,
   ErrorCode,
   CreateFeedbackInput,
+  GitHubCommitQuery,
   GitHubPullRequestPage,
   GitHubPullRequestQuery,
   ListWorkspacesQuery,
@@ -76,6 +77,40 @@ describe("WorkspaceIdParams", () => {
   it("accepts a UUID", () => {
     const id = "01937a3c-0000-7000-8000-000000000001";
     expect(WorkspaceIdParams.parse({ id })).toEqual({ id });
+  });
+});
+
+describe("GitHub commit query", () => {
+  it.each(["main", "release/one", "50%", "a#b&c", "ветка", "-topic", "HEAD", "a@b", "abc1234"])(
+    "accepts the branch %s",
+    (branch) => {
+      expect(GitHubCommitQuery.parse({ revision: "1", branch })).toEqual({
+        revision: 1,
+        page: 1,
+        branch,
+      });
+    },
+  );
+  it.each([
+    "",
+    "a\nb",
+    "\ud800",
+    "a".repeat(1025),
+    "a b",
+    "main~1",
+    "main^",
+    "main:file",
+    "main..topic",
+    "main@{1}",
+    "a?",
+    "a*",
+    "a[b",
+    "a\\b",
+    "refs/heads/main",
+    "a".repeat(40),
+    "A1".repeat(20),
+  ])("refuses the branch %j", (branch) => {
+    expect(GitHubCommitQuery.safeParse({ revision: "1", branch }).success).toBe(false);
   });
 });
 

@@ -16,7 +16,7 @@ export function issueTitle(title: string, fallback = "Untitled issue"): string {
 }
 
 const loginPattern = /^[\w-]{1,95}(?:\[bot\])?$/;
-const actor = z.object({ login: z.string(), type: z.string() });
+export const actor = z.object({ login: z.string(), type: z.string() });
 const team = z.object({
   slug: z.string().nullish(),
   name: z.string().nullish(),
@@ -41,7 +41,7 @@ export const pullRequestsSchema = z.array(pull).max(GITHUB_PULL_REQUEST_PAGE_SIZ
 
 type Person = NonNullable<GitHubPullRequestItem["author"]>;
 type Reviewer = GitHubPullRequestItem["reviewers"][number];
-function person(value?: z.infer<typeof actor> | null): Person | null {
+export function person(value?: z.infer<typeof actor> | null): Person | null {
   if (!value || !loginPattern.test(value.login)) return null;
   return { login: value.login, type: value.type === "Bot" ? "bot" : "user" };
 }
@@ -114,8 +114,20 @@ export function pullRequestItem(
   };
 }
 
+// One slot for each entry of a page. The review and branch queries have the same page size.
+export const slots = Array.from({ length: GITHUB_PULL_REQUEST_PAGE_SIZE }, (_, i) => i);
+// GitHub requires a value for each declared variable, also in an inactive slot.
+export function slotVariables(fullName: string, values: (string | number)[]) {
+  const [owner, name] = fullName.split("/");
+  const variables: Record<string, unknown> = { owner, name };
+  for (const i of slots) {
+    variables["n" + i] = values[i] ?? values[0];
+    variables["use" + i] = i < values.length;
+  }
+  return variables;
+}
+
 // Keep the document fixed. Inactive slots do not select a pull request.
-const slots = Array.from({ length: GITHUB_PULL_REQUEST_PAGE_SIZE }, (_, i) => i);
 const query = `query PullReviews($owner:String!, $name:String!,
   ${slots.map((i) => `$n${i}:Int!, $use${i}:Boolean!`).join(", ")}) {
   repository(owner:$owner, name:$name) {
@@ -161,12 +173,7 @@ export async function readReviews(
   repositoryId: number,
   numbers: number[],
 ) {
-  const [owner, name] = fullName.split("/");
-  const variables: Record<string, unknown> = { owner, name };
-  for (const i of slots) {
-    variables["n" + i] = numbers[i] ?? numbers[0];
-    variables["use" + i] = i < numbers.length;
-  }
+  const variables = slotVariables(fullName, numbers);
   return send("reviews", { query, variables }, (value) => {
     const repository = answer.safeParse(value).data?.data.repository;
     if (

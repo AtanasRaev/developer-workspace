@@ -5,7 +5,6 @@ import {
   GITHUB_BRANCH_PAGE_SIZE,
   GITHUB_COMMIT_MAX_PAGE,
   GITHUB_COMMIT_PAGE_SIZE,
-  GITHUB_COMMIT_SUBJECT_LIMIT,
   GITHUB_ISSUE_MAX_PAGE,
   GITHUB_ISSUE_PAGE_SIZE,
   GITHUB_PULL_REQUEST_MAX_PAGE,
@@ -27,7 +26,14 @@ import { PullRequestLinkUrl } from "@devws/contracts/manual-link-values";
 import { z } from "zod";
 import { getLogger } from "@/lib/logger";
 import { attachmentBranchPath } from "./attachment-branch";
-import { issueTitle, pullRequestsSchema, pullRequestItem, readReviews } from "./pull-requests";
+import { commitItem, readBranches } from "./commits";
+import {
+  actor,
+  issueTitle,
+  pullRequestsSchema,
+  pullRequestItem,
+  readReviews,
+} from "./pull-requests";
 
 const githubId = z.int().positive();
 const accountType = z.enum(["User", "Organization"]);
@@ -127,6 +133,8 @@ const commitsSchema = z
         message: z.string(),
         committer: z.object({ date: z.iso.datetime() }),
       }),
+      // GitHub gives null or an empty object without a linked account.
+      author: actor.nullish().catch(null),
     }),
   )
   .max(GITHUB_COMMIT_PAGE_SIZE);
@@ -166,12 +174,14 @@ type PullRequestSelection =
 type BranchListing =
   ({ status: "listed" } & GitHubBranchPage) | { status: "permission_missing" } | ProviderFailure;
 type CommitListing =
-  ({ status: "listed" } & GitHubCommitPage) | { status: "permission_missing" } | ProviderFailure;
+  | ({ status: "listed" } & GitHubCommitPage)
+  | { status: "permission_missing" | "unavailable" }
+  | ProviderFailure;
 type IssueListing =
   ({ status: "listed" } & GitHubIssuePage) | { status: "permission_missing" } | ProviderFailure;
 type IssueOperation = { issuePage: number };
 type BranchOperation = { branchPage: number };
-type CommitOperation = { commitPage: number };
+type CommitOperation = { commitPage: number; branch?: string };
 type RepositoryOperation =
   | AttachmentOperation
   | PullPage
@@ -370,7 +380,8 @@ function hasNextPage(
   expected: Record<string, string>,
 ): boolean {
   if (!header || header.length > 8192) return false;
-  return header.split(",").some((entry) => {
+  // A branch name in the address can contain a comma.
+  return header.split(/,(?=\s*<)/).some((entry) => {
     const target = /^\s*<([^>]+)>\s*;\s*rel="next"\s*$/.exec(entry)?.[1];
     const url = target ? URL.parse(target) : null;
     if (!url || url.origin !== API_ORIGIN || url.username || url.password || url.hash) return false;
@@ -383,6 +394,7 @@ function hasNextPage(
     return (
       url.searchParams.get("page") === expected.page &&
       (resource !== "pulls" || (url.searchParams.get("state") ?? "open") === expected.state) &&
+      (expected.sha === undefined || url.searchParams.get("sha") === expected.sha) &&
       [...url.searchParams.keys()].every(
         (key) =>
           Object.hasOwn(expected, key) &&
@@ -397,19 +409,13 @@ function branchQuery(page: number) {
   return { per_page: String(GITHUB_BRANCH_PAGE_SIZE), page: String(page) };
 }
 
-function commitQuery(page: number) {
+function commitQuery(page: number, branch?: string) {
   // Omit sha to use the verified repository's current default history.
-  return { per_page: String(GITHUB_COMMIT_PAGE_SIZE), page: String(page) };
-}
-
-function commitSubject(message: string): string {
-  const firstLineEnd = message.search(/[\n\r\u0085\u2028\u2029]/);
-  const firstLine = firstLineEnd < 0 ? message : message.slice(0, firstLineEnd);
-  const characters = Array.from(
-    firstLine.replace(/[\p{Cc}\p{Cs}\p{Bidi_Control}]/gu, "\uFFFD").trim(),
-  );
-  if (characters.length <= GITHUB_COMMIT_SUBJECT_LIMIT) return characters.join("");
-  return characters.slice(0, GITHUB_COMMIT_SUBJECT_LIMIT - 1).join("") + "…";
+  return {
+    ...(branch !== undefined && { sha: branch }),
+    per_page: String(GITHUB_COMMIT_PAGE_SIZE),
+    page: String(page),
+  };
 }
 
 function issueQuery(page: number) {
@@ -429,11 +435,15 @@ export function listGitHubIssues(pilot: Reader, page: number): Promise<IssueList
   return withVerifiedRepository(pilot, { issuePage: page });
 }
 
-export function listGitHubCommits(pilot: Reader, page: number): Promise<CommitListing> {
+export function listGitHubCommits(
+  pilot: Reader,
+  page: number,
+  branch?: string,
+): Promise<CommitListing> {
   if (!Number.isInteger(page) || page < 1 || page > GITHUB_COMMIT_MAX_PAGE) {
     return Promise.resolve({ status: "temporary_failure" });
   }
-  return withVerifiedRepository(pilot, { commitPage: page });
+  return withVerifiedRepository(pilot, { commitPage: page, branch });
 }
 
 export function listGitHubBranches(pilot: Reader, page: number): Promise<BranchListing> {
@@ -573,7 +583,7 @@ export type VerifiedRepository = {
   get: (path: string) => Promise<Response>;
   // One optional GraphQL query. It returns null on a failure or an invalid answer.
   details?: <T>(
-    stage: "reviews",
+    stage: "reviews" | "branch_details",
     body: object,
     parse: (value: unknown) => T | null,
   ) => Promise<T | null>;
@@ -789,7 +799,6 @@ async function readRepository(
   | IssueListing
 > {
   const { repositoryId, name, get } = source;
-  const url = `https://github.com/${name}`;
   const kind = "attachment" in operation ? operation.attachment.kind : undefined;
   let stage: VerificationStage = "repository_validation";
   let httpStatus: number | undefined;
@@ -848,10 +857,10 @@ async function readRepository(
     }
 
     if ("commitPage" in operation) {
-      const { commitPage: page } = operation;
+      const { commitPage: page, branch } = operation;
       stage = "commit_lookup";
       httpStatus = undefined;
-      const query = new URLSearchParams(commitQuery(page));
+      const query = new URLSearchParams(commitQuery(page, branch));
       const response = await get(`/repos/${name}/commits?${query}`);
       httpStatus = response.status;
       if (httpStatus === 409 && emptyRepository.safeParse(await readJson(response)).success) {
@@ -860,7 +869,8 @@ async function readRepository(
       if (httpStatus !== 200) {
         logFailure("unexpected_http_status");
         if (!response.bodyUsed) await response.body?.cancel().catch(() => undefined);
-        return { status: "temporary_failure" };
+        const missing = httpStatus === 404 || httpStatus === 410;
+        return { status: branch !== undefined && missing ? "unavailable" : "temporary_failure" };
       }
 
       stage = "commit_validation";
@@ -869,18 +879,15 @@ async function readRepository(
         logFailure("invalid_response");
         return { status: "temporary_failure" };
       }
-      const items = commits.map(({ sha, commit }) => ({
-        sha,
-        subject: commitSubject(commit.message),
-        committedAt: commit.committer.date,
-        url: `${url}/commit/${sha}`,
-      }));
+      const items = commits.map(({ sha, commit, author }) =>
+        commitItem(name, sha, commit.message, commit.committer.date, author),
+      );
       const more = hasNextPage(
         response.headers.get("link"),
         name,
         repositoryId,
         "commits",
-        commitQuery(page + 1),
+        commitQuery(page + 1, branch),
       );
       return {
         status: "listed",
@@ -916,9 +923,17 @@ async function readRepository(
         "branches",
         branchQuery(page + 1),
       );
+      const details = source.details
+        ? names.length
+          ? await readBranches(source.details, name, repositoryId, names)
+          : []
+        : null;
+      const unknown = { isDefault: null, lastCommit: null, comparison: null };
       return {
         status: "listed",
         names,
+        items: details ?? names.map((name) => ({ name, ...unknown })),
+        details: details ? "available" : "unavailable",
         hasNext: more && page < GITHUB_BRANCH_MAX_PAGE,
         limitReached: more && page === GITHUB_BRANCH_MAX_PAGE,
       };
