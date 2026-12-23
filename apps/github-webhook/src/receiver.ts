@@ -22,6 +22,7 @@ export type IngestResult = "accepted" | "duplicate" | "conflict" | "ignored";
 
 export const webhookStatuses = {
   accepted: 200,
+  processed: 200,
   recheck: 200,
   duplicate: 200,
   ignored: 200,
@@ -134,9 +135,15 @@ export type AccessHint = {
 };
 export type Recheck = (hint: AccessHint, deadline: number) => Promise<void>;
 export type PilotRoute = { secret: Buffer; ingest: Ingest };
-export type AppRoute = { secret: Buffer; appId: string; recheck: Recheck };
+export type AppMerge = Omit<MergeDelivery, "digest" | "deliveryId"> & { appId: string };
+export type SaveMerge = (merge: AppMerge, deadline: number) => Promise<void>;
+type AppDatabase = { recheck: Recheck; saveMerge: SaveMerge };
+export type AppRoute = { secret: Buffer; appId: string } & AppDatabase;
 
-export function appRoute(env: NodeJS.ProcessEnv, recheck: Recheck): AppRoute | undefined {
+export function appRoute(
+  env: NodeJS.ProcessEnv,
+  { recheck, saveMerge }: AppDatabase,
+): AppRoute | undefined {
   const { GITHUB_APP_ID: appId = "", GITHUB_APP_WEBHOOK_SECRET: secret = "" } = env;
   if (
     !/^[1-9][0-9]{0,15}$/.test(appId) ||
@@ -145,7 +152,11 @@ export function appRoute(env: NodeJS.ProcessEnv, recheck: Recheck): AppRoute | u
     secret === env.GITHUB_WEBHOOK_SECRET
   )
     return undefined;
-  return { secret: Buffer.from(secret), appId, recheck };
+  return { secret: Buffer.from(secret), appId, recheck, saveMerge };
+}
+
+function wrongApp(installation: Record<string, unknown>, appId: string) {
+  return installation.app_id !== undefined && installation.app_id !== Number(appId);
 }
 
 function readAccess(payload: Record<string, unknown>, event: string, appId: string) {
@@ -190,7 +201,7 @@ function readAccess(payload: Record<string, unknown>, event: string, appId: stri
       return "ignored";
   }
   if (!positiveInteger(installation?.id)) return "invalid_payload";
-  if (installation.app_id !== undefined && installation.app_id !== Number(appId)) return "ignored";
+  if (wrongApp(installation, appId)) return "ignored";
   const accountId = record(account)?.id;
   if (account != null && !positiveInteger(accountId)) return "invalid_payload";
   return {
@@ -201,19 +212,14 @@ function readAccess(payload: Record<string, unknown>, event: string, appId: stri
   } satisfies AccessHint;
 }
 
-function readMerge(
-  payload: Record<string, unknown>,
-  body: Buffer,
-  event: string,
-  deliveryId: string,
-) {
+function readMerge(payload: Record<string, unknown>, event: string, appId?: string) {
   if (event !== "pull_request" || payload.action !== "closed") return "ignored";
 
   const pr = record(payload.pull_request);
-  if (!pr || typeof pr.merged !== "boolean") return "invalid_payload";
+  if (!pr || typeof pr.merged !== "boolean") return appId ? "ignored" : "invalid_payload";
   if (!pr.merged) return "ignored";
 
-  const installationId = record(payload.installation)?.id;
+  const installation = record(payload.installation);
   const repository = record(payload.repository);
   const repositoryId = repository?.id;
   const ownerId = record(repository?.owner)?.id;
@@ -221,7 +227,7 @@ function readMerge(
   const number = payload.number;
   if (
     pr.state !== "closed" ||
-    !positiveInteger(installationId) ||
+    !positiveInteger(installation?.id) ||
     !positiveInteger(repositoryId) ||
     !positiveInteger(ownerId) ||
     baseRepo?.id !== repositoryId ||
@@ -232,15 +238,21 @@ function readMerge(
   ) {
     return "invalid_payload";
   }
+  if (appId) {
+    if (wrongApp(installation, appId)) return "ignored";
+    if (installation.account != null) {
+      const account = record(installation.account)?.id;
+      if (!positiveInteger(account)) return "invalid_payload";
+      if (account !== ownerId) return "ignored";
+    }
+  }
   return {
-    deliveryId,
-    digest: createHash("sha256").update(body).digest("hex"),
-    installationId: String(installationId),
+    installationId: String(installation.id),
     repositoryId: String(repositoryId),
     ownerId: String(ownerId),
     number,
     mergedAt: pr.merged_at,
-  } satisfies MergeDelivery;
+  };
 }
 
 export async function verifyWebhook(
@@ -289,15 +301,27 @@ export async function verifyWebhook(
   }
   if (!payload) return "invalid_payload";
   if (event === "ping") return "ping";
-  if ("recheck" in route) {
+  const app = "saveMerge" in route;
+  if (app && event !== "pull_request") {
     const hint = readAccess(payload, event, route.appId);
     if (typeof hint === "string") return hint;
     await route.recheck(hint, deadline);
     return "recheck";
   }
-  const merge = readMerge(payload, body, event, deliveryId.toLowerCase());
+  const merge = readMerge(payload, event, app ? route.appId : undefined);
   if (typeof merge === "string") return merge;
-  const outcome = await route.ingest(merge, deadline);
+  if (app) {
+    await route.saveMerge({ ...merge, appId: route.appId }, deadline);
+    return "processed";
+  }
+  const outcome = await route.ingest(
+    {
+      ...merge,
+      deliveryId: deliveryId.toLowerCase(),
+      digest: createHash("sha256").update(body).digest("hex"),
+    },
+    deadline,
+  );
   if (
     outcome === "accepted" ||
     outcome === "duplicate" ||

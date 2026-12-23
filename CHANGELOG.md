@@ -6,6 +6,7 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Added
 
+- Implemented [merge markers](docs/api.md#session-merge-status-implemented-g4-part-2) for completed sessions with saved Personal GitHub App connections. Each eligible workspace records the first merge time.
 - Added [webhook access checks](docs/github-merge-webhook.md#personal-app-access-events-implemented-in-the-repository-g4-part-1) for saved Personal GitHub connections. The hourly worker also removes expired GitHub pauses.
 - Implemented [task and session links and attachments](docs/api.md#saved-links-and-attachments-implemented-g3-part-2) for saved Personal GitHub App connections. The pilot merge receiver ignores session links from the App.
 - Added the [four repository lists](docs/api.md#saved-repository-lists-implemented-g3-part-1) for saved Personal GitHub App connections. The server checks access and applies request limits.

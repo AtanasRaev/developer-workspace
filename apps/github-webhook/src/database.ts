@@ -1,6 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import pg, { type PoolClient, type PoolConfig } from "pg";
-import type { Ingest, IngestResult, Recheck } from "./receiver.ts";
+import type { Ingest, IngestResult, Recheck, SaveMerge } from "./receiver.ts";
 
 const retryDelayMs = 100;
 const clientCloseTimeoutMs = 100;
@@ -172,7 +172,7 @@ export function createReceiverDatabase(config: ReceiverDatabaseConfig, schema: s
     }
   }
 
-  async function execute<T extends string>(deadline: number, sql: string, values: unknown[]) {
+  async function withClient<T>(deadline: number, run: (client: PoolClient) => Promise<T>) {
     // Hold a slot through release so the pool never waits for a client to become free.
     if (activeIngests >= config.max) throw new Error("receiver_pool_busy");
     activeIngests += 1;
@@ -198,12 +198,11 @@ export function createReceiverDatabase(config: ReceiverDatabaseConfig, schema: s
           Math.ceil(remaining),
         );
       });
-      const result = await Promise.race([failure, client.query<{ outcome: T }>(sql, values)]);
+      const result = await Promise.race([failure, run(client)]);
       if (clientError) throw clientError;
-      if (result.rows.length !== 1 || !result.rows[0]) throw new Error("invalid_ingest_result");
       if (performance.now() >= deadline) throw new Error("receiver_deadline_exceeded");
       destroyClient = false;
-      return result.rows[0].outcome;
+      return result;
     } finally {
       clearTimeout(timer);
       try {
@@ -221,6 +220,48 @@ export function createReceiverDatabase(config: ReceiverDatabaseConfig, schema: s
       }
     }
   }
+  function execute<T extends string>(deadline: number, sql: string, values: unknown[]) {
+    return withClient(deadline, async (client) => {
+      const { rows } = await client.query<{ outcome: T }>(sql, values);
+      if (rows.length !== 1 || !rows[0]) throw new Error("invalid_ingest_result");
+      return rows[0].outcome;
+    });
+  }
+
+  const saveMerge: SaveMerge = (event, deadline) =>
+    withClient(deadline, async (client) => {
+      let position: string | null = null;
+      let failed = false;
+      // Each statement commits before the next workspace. Do not retry in this request.
+      type Step = { next_workspace: string | null; failed: boolean };
+      do {
+        if (performance.now() >= deadline) throw new Error("receiver_deadline_exceeded");
+        const result: pg.QueryResult<Step> = await client.query<Step>(
+          `SELECT * FROM "${schema}".github_webhook_merge($1,$2,$3,$4,$5,$6,$7)`,
+          [
+            event.appId,
+            event.installationId,
+            event.repositoryId,
+            event.ownerId,
+            event.number,
+            event.mergedAt,
+            position,
+          ],
+        );
+        const step = result.rows[0];
+        if (
+          result.rows.length !== 1 ||
+          !step ||
+          typeof step.failed !== "boolean" ||
+          (step.next_workspace !== null &&
+            (typeof step.next_workspace !== "string" || step.next_workspace <= (position ?? "")))
+        )
+          throw new Error("invalid_ingest_result");
+        failed ||= step.failed;
+        position = step.next_workspace;
+      } while (position !== null);
+      if (failed) throw new Error("receiver_workspace_failed");
+    });
   const ingest: Ingest = (delivery, deadline) =>
     execute<IngestResult>(
       deadline,
@@ -243,5 +284,5 @@ export function createReceiverDatabase(config: ReceiverDatabaseConfig, schema: s
     );
     if (outcome !== "recheck") throw new Error("invalid_ingest_result");
   };
-  return { ingest, recheck, end: () => pool.end() };
+  return { ingest, recheck, saveMerge, end: () => pool.end() };
 }

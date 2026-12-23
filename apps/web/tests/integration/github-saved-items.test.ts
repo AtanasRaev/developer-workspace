@@ -599,6 +599,31 @@ it("checks the active link and attachment before data and after cleanup", async 
   }
 });
 
+it("matches each App marker by repository and number in a mixed page", async () => {
+  const saved = await data(await sessionPr(input()), 201);
+  const original = await links.findUniqueOrThrow({ where: { id: saved.id } });
+  for (const change of [{ repositoryId: "45" }, { number: 32n }]) {
+    const startRequestKey = randomUUID();
+    await db.projectTimerRequest.create({
+      data: { ...a.scope, requestKey: startRequestKey, action: "start", inputRevision: 0 },
+    });
+    const { id: sessionId } = await db.completedTimerSession.create({
+      data: { ...a.scope, startRequestKey, stoppedAt: new Date("2099-01-01") },
+    });
+    await links.create({
+      data: { ...original, ...change, id: randomUUID(), creationKey: randomUUID(), sessionId },
+    });
+  }
+  await db.gitHubAppPullRequestMerge.create({
+    data: { ...a.scope, repositoryId: "44", accountId: "33", number: 31n, mergedAt: new Date() },
+  });
+  expect(await data(await sessions())).toMatchObject([
+    { pullRequest: { mergeStatus: null } },
+    { pullRequest: { mergeStatus: null } },
+    { pullRequest: { id: saved.id, mergeStatus: "merged" } },
+  ]);
+});
+
 it("keeps pilot merges separate even with the same project, repository and PR number", async () => {
   const saved = await data(await sessionPr(input()), 201);
   const startRequestKey = randomUUID();
@@ -622,15 +647,15 @@ it("keeps pilot merges separate even with the same project, repository and PR nu
   await db.gitHubPullRequestMerge.create({
     data: { ...a.scope, repositoryId: "44", number: 31n, mergedAt: new Date() },
   });
-  async function check(status: string, legacy: boolean) {
+  async function check(status: string, legacy: boolean, appTime: string | null = null) {
     const rows = await data(await sessions());
     expect(rows).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           pullRequest: expect.objectContaining({
             id: saved.id,
-            mergeStatus: null,
-            mergedAt: null,
+            mergeStatus: appTime ? "merged" : null,
+            mergedAt: appTime,
             canOpen: true,
           }),
         }),
@@ -638,6 +663,7 @@ it("keeps pilot merges separate even with the same project, repository and PR nu
           pullRequest: expect.objectContaining({
             id: pilot.id,
             mergeStatus: status,
+            mergedAt: status === "pending" ? null : expect.any(String),
             canOpen: legacy,
           }),
         }),
@@ -648,8 +674,16 @@ it("keeps pilot merges separate even with the same project, repository and PR nu
   await check("pending", false);
   configureGitHubPilot(a.params.id);
   await check("pending", true);
+  await links.update({ where: { id: pilot.id }, data: { accountId: "33" } });
+  const appTime = "2026-02-01T10:11:12.000Z";
+  const fact = { ...a.scope, repositoryId: "44", number: 31n, mergedAt: new Date(appTime) };
+  await db.gitHubAppPullRequestMerge.create({ data: { ...fact, accountId: "34" } });
+  await check("pending", true);
+  await db.gitHubAppPullRequestMerge.deleteMany();
+  await db.gitHubAppPullRequestMerge.create({ data: { ...fact, accountId: "33" } });
+  await check("pending", true, appTime);
   await db.gitHubPullRequestMerge.updateMany({ data: { readyAt: new Date() } });
-  await check("merged", true);
+  await check("merged", true, appTime);
   await disconnect();
   await slots.updateMany({
     data: {
@@ -660,9 +694,24 @@ it("keeps pilot merges separate even with the same project, repository and PR nu
       verifiedAt: new Date(),
     },
   });
-  await check("merged", true);
+  await check("merged", true, appTime);
   await reconnect();
   redirect(await openPr(saved.id), url + "/pull/31");
+  await check("merged", true, appTime);
+  for (const change of [lose, disconnect, archive]) {
+    await change();
+    expect(await data(await sessions())).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          pullRequest: expect.objectContaining({
+            id: saved.id,
+            mergeStatus: "merged",
+            mergedAt: appTime,
+          }),
+        }),
+      ]),
+    );
+  }
 });
 
 // Advance the SQL clocks at the existing statements. No test transaction

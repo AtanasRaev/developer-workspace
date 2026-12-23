@@ -136,14 +136,20 @@ Each user can start 20 verifications per UTC minute across creation and opening.
 
 ### Webhook receiver (Implemented)
 
-| Route                                       | Authentication                   | Origin control                                      | Rate limit                                                 | Audit status    |
-| ------------------------------------------- | -------------------------------- | --------------------------------------------------- | ---------------------------------------------------------- | --------------- |
-| `POST /api/github/webhook` (Vercel)         | GitHub HMAC and database binding | Exempt. The receiver uses no cookie authentication. | Body, header and execution limits. No request count limit. | Delivery ledger |
-| `POST /github/webhook` (local receiver)     | GitHub HMAC and database binding | Exempt. The receiver uses no cookie authentication. | Body, header and execution limits. No request count limit. | Delivery ledger |
-| `POST /api/github/app-webhook` (Vercel)     | Separate App HMAC                | Exempt. The receiver uses no cookie authentication. | Pilot intake limits                                        | Check time only |
-| `POST /github/app-webhook` (local receiver) | Separate App HMAC                | Exempt. The receiver uses no cookie authentication. | Pilot intake limits                                        | Check time only |
+| Route                                       | Authentication                   | Origin control                                      | Rate limit                                                 | Audit status             |
+| ------------------------------------------- | -------------------------------- | --------------------------------------------------- | ---------------------------------------------------------- | ------------------------ |
+| `POST /api/github/webhook` (Vercel)         | GitHub HMAC and database binding | Exempt. The receiver uses no cookie authentication. | Body, header and execution limits. No request count limit. | Delivery ledger          |
+| `POST /github/webhook` (local receiver)     | GitHub HMAC and database binding | Exempt. The receiver uses no cookie authentication. | Body, header and execution limits. No request count limit. | Delivery ledger          |
+| `POST /api/github/app-webhook` (Vercel)     | Separate App HMAC                | Exempt. The receiver uses no cookie authentication. | Pilot intake limits                                        | Check time or merge fact |
+| `POST /github/app-webhook` (local receiver) | Separate App HMAC                | Exempt. The receiver uses no cookie authentication. | Pilot intake limits                                        | Check time or merge fact |
 
 The [App route](github-merge-webhook.md#personal-app-access-events-implemented-in-the-repository-g4-part-1) selects its secret before it reads headers or the body. A replay, a late event after reconnection or a changed event header can cause an extra access check. It cannot grant access, change a revision, confirm loss or restore a connection. Replays can increase GitHub traffic. The installation pause and request limits still apply. The receiver returns the same result for a match and a miss. It logs no request data. Missing events leave the normal age limit in effect.
+
+### Personal App merges (Implemented, G4 part 2)
+
+A signed merge can apply to several Personal workspaces. The receiver checks the signed repository owner against the base repository and any installation account. The function checks the configured App, installation, repository, account and active link again under the workspace, membership and project locks. A merge cannot authorize a read or change the connection. The session list separates the two fact tables by link origin.
+
+The unique key prevents a replay from changing the first merge time. Redelivery can add facts for newly eligible workspaces. A failed request can leave earlier commits in place. The response and logs omit workspace IDs, counts and progress. Timing can vary with work and lock waits. One merge uses one pool slot until completion or the request deadline. If both slots are busy, other events can receive 503. Follow the [manual recovery procedure](github-merge-webhook.md#personal-app-merges-implemented-g4-part-2).
 
 ### Read and maintenance effects
 
@@ -215,7 +221,7 @@ The database checks the project and membership in the same workspace. Only the c
 - A missing permission in the snapshot causes a full check on create or open. The server checks the permission again before the data request and at the final decision. See the [request limits](api.md#saved-links-and-attachments-implemented-g3-part-2).
 - An item denial requires a full check even if a concurrent create used the same target. On failure, the server checks the authorized parent and receipt without a capacity or duplicate check. It discards the failure event only if it returns the receipt. If the receipt read fails unexpectedly, the server logs `github.receipt_read_failed` with only the error class and safe code. The event excludes the user ID and request ID.
 - Each open checks the active item, parent, connection and session together before the data request and after token cleanup. The final statement determines the response. A later removal cannot recall a redirect. The server builds the URL from verified data. Task PR links remain ordinary saved URLs.
-- A session link keeps its origin across connection changes. The pilot checks the stored owner account ID before it opens a session link from the saved App. Only pilot links can select a merge fact or qualify a delivery. The worker receives events for merge facts. It does not read links. See [rollback limits](database.md#github-session-link-origin-implemented-g3-part-2).
+- A session link keeps its origin across connection changes. The pilot checks the stored owner account ID before it opens a session link from the saved App. Only pilot links can select a pilot fact or qualify a pilot delivery. The worker receives events for pilot merge facts. It does not read links. See [rollback limits](database.md#github-session-link-origin-implemented-g3-part-2).
 
 ### Team authorization (Planned)
 

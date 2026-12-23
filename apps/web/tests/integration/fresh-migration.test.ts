@@ -402,6 +402,7 @@ describe("fresh migration", () => {
           "CompletedTimerSessionPullRequest",
           "ExternalReport",
           "Feedback",
+          "GitHubAppPullRequestMerge",
           "GitHubAttachment",
           "GitHubConnectionFlow",
           "GitHubPause",

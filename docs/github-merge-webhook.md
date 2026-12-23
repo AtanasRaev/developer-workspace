@@ -18,22 +18,34 @@ Match the configured App and `installation.id`. If present, `installation.app_id
 
 **Delivery limits.** In the [GitHub event definitions](https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json), see `repository-deleted` and `repository-transferred`. GitHub does not send repository deletion to Apps. A transfer goes only to the new account with the App installed and the Repository subscription. Do not expect a transfer event on the old installation. A missing event leaves the ten-minute limit in effect. The same limit applies if an event arrives during the first repository choice before the server saves the connection. A lost connection still gets the event time. An event during recovery requires another check on the next request.
 
-A valid access event gives HTTP 200 with outcome `recheck` after the database call, even without a match. A signed [ping](https://docs.github.com/en/webhooks/webhook-events-and-payloads#ping) gives `ping`. Other events, including `pull_request`, give `ignored`. No response indicates a workspace, row count or access state. Database failure gives 503. The receiver saves no payload, digest or delivery ID for these requests.
+A valid access event gives HTTP 200 with outcome `recheck` after the database call, even without a match. A signed [ping](https://docs.github.com/en/webhooks/webhook-events-and-payloads#ping) gives `ping`. For `pull_request`, see [App merges](#personal-app-merges-implemented-g4-part-2). Other events give `ignored`. No response indicates a workspace, row count or access state. Database failure gives 503. The receiver saves no payload, digest or delivery ID for these requests.
 
 [GitHub limits payloads to 25 MB](https://docs.github.com/en/webhooks/webhook-events-and-payloads#payload-cap) and omits larger deliveries. The receiver rejects bodies above 1 MiB. [GitHub expects a 2xx response within ten seconds](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks). [Delivery order can change](https://docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/troubleshooting-webhooks#webhooks-deliveries-are-out-of-order). GitHub does not retry failures automatically. After repair, [redeliver manually within three days](https://docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/redelivering-webhooks#redelivering-github-app-webhooks). [Redelivery keeps the delivery ID](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks#use-the-x-github-delivery-header). For an oversized or missing delivery, use a manual access check.
 
 After bulk changes, check GitHub for failed deliveries. A hosted process returns 503 when both database connections are busy. Without redelivery or a manual check, users can lose the immediate access check. The app can use the previous access decision for up to ten minutes.
 
+### Personal App merges (Implemented, G4 part 2)
+
+Subscribe to [Pull requests](https://docs.github.com/en/webhooks/webhook-events-and-payloads#pull_request). The GitHub App needs at least read access to Pull requests. The receiver accepts `pull_request` with action `closed` and `pull_request.merged` set to `true`. It checks the number, state, UTC merge time, repository and base repository as for the pilot. The signed installation must match. If present, the signed App and installation account IDs must match the configured App and repository owner.
+
+The receiver checks each Personal workspace in workspace ID order. The current Owner must have the Owner membership and be the connector. The active project must have a saved connection for this App, installation, repository and account with no recorded loss. At least one active completed session link in that project must have a connection ID and match the account, repository and number. A new connection to the same repository and account can qualify an old link.
+
+The receiver holds one pool connection. Each function call commits at most one workspace. A local error or lock timeout rolls back that call. The receiver continues and returns 503 at the end. Deadline expiry or loss of the database connection also gives 503. After repair, redeliver the event manually. The receiver skips recorded workspaces. The first merge time stays fixed. Success gives HTTP 200 with `{"outcome":"processed"}` for new facts, repeats and no matches. Neither logs nor responses include the position or count.
+
+The [session list](api.md#session-merge-status-implemented-g4-part-2) shows the merge immediately after commit. No outbox event is necessary. A merge changes no connection, check time, task, time entry or link. There is no backfill. Creating a link does not create a fact. A later link can show an existing fact. Redelivery checks the links then present.
+
 ### Development activation (Planned, owner)
 
 Get separate approval for each hosted change. Keep production and user App delivery off. Verify the development target and migration ledger. Keep the pilot binding and signing secret.
 
-**Before step 1**, update any pilot function from before G3 part 2. Follow all eleven steps in [GitHub session link origin](database.md#github-session-link-origin-implemented-g3-part-2). This causes a short pilot pause. Stop pilot delivery and the receiver. Run `disable --development` without `--app`. Apply both the session link and access migrations. Run `install --development` and `check --development` without `--app`. Verify disabled execution and the new `connectionId` grant before you deploy the new web app. Never deploy it with the old pilot function. Verify readiness. Enable pilot execution and verify it. Start the receiver and resume pilot delivery. In steps 1 and 2, verify the migration and deployment if already complete.
+**Before step 1**, run the state query below. If the access function is present, stop App delivery. Run `pnpm --filter @devws/web exec node scripts/webhook-db-roles.ts disable --development --app`. Verify that each installed App function is disabled. A G4 part 1 installation has only the access function. Apply the migrations through [App merges](database.md#github-app-merges-implemented-g4-part-2). In this state run step 3 to install the pair before any pilot preflight. Use the same catalog evidence procedure if necessary. A partial pair fails preflight.
+
+Update any pilot function from before G3 part 2. If you are not sure, do the update. It is safe to repeat. Follow all eleven steps in [GitHub session link origin](database.md#github-session-link-origin-implemented-g3-part-2). This causes a short pilot pause. Stop pilot delivery and the receiver. Run `disable --development` without `--app`. Apply all pending migrations through App merges. Run `install --development` and `check --development` without `--app`. Verify disabled execution and the new `connectionId` grant before you deploy the new web app. Never deploy it with the old pilot function. Verify readiness. Enable pilot execution and verify it. Start the receiver and resume pilot delivery. In steps 1 and 2, verify the migration and deployment if already complete.
 
 If only the hosting service has the runtime credential, use [catalog evidence](#development-catalog-evidence-for-install-and-check-implemented-v03) for each install and disabled check, including the pilot update. Use the [guarded SQL](#development-execution-without-the-runtime-credential-planned) for activation and state checks. The evidence check requires disabled execution. The `enable` command rejects evidence.
 
-1. Keep delivery off for the user App. Apply the [access migration](database.md#github-access-events-implemented-g4-part-1) if pending. Check the runtime column grant and the hourly worker.
-2. Deploy the web version that reads `recheckAt` if necessary. Verify readiness and the limited runtime login. Retire older readers before activation.
+1. Keep delivery off for the user App. Apply any pending [access](database.md#github-access-events-implemented-g4-part-1) and [App merge](database.md#github-app-merges-implemented-g4-part-2) migrations. Check the runtime column grant and the hourly worker.
+2. Deploy the web version that reads `recheckAt` and App merge facts. Verify readiness and the limited runtime login. Retire older readers before activation.
 3. Use the [operator procedure](#operator-procedure-implemented-v03) with the direct operator connection in `DIRECT_URL`. If available, supply the direct runtime connection in `DATABASE_URL`. Otherwise append `--catalog-evidence PID UTC_QUERY_START` after `--app` with a fresh observation for each command. Provision roles only on a new installation. Record the pilot execution state if installed. Run the following commands from the repository root.
 
    ```sh
@@ -41,11 +53,11 @@ If only the hosting service has the runtime credential, use [catalog evidence](#
    pnpm --filter @devws/web exec node scripts/webhook-db-roles.ts check --development --app
    ```
 
-4. Verify that App execution is disabled. If the pilot is installed, verify its original state with the SQL state query or a direct runtime check without `--app`. The preflight checks the combined grants and both installed functions. Each command changes only the selected function. Use the same flag with `--test` on loopback.
+4. Verify that both App functions exist and execution is disabled for both. If the pilot is installed, verify its original state with the SQL state query or a direct runtime check without `--app`. The preflight checks the combined grants and all installed functions. The App commands operate on the access and merge functions together. Use the same flag with `--test` on loopback.
 5. Set the user App ID and a new random signing secret of 43 to 128 base64url characters in the development receiver. Use the existing restricted receiver login. Keep App tokens, private keys and browser credentials out of the receiver. Deploy the receiver. Check the App route with a signed ping. If the pilot is configured, check its own signed ping. Verify that each route rejects the other key.
-6. With the runtime credential, run `pnpm --filter @devws/web exec node scripts/webhook-db-roles.ts enable --development --app`. Repeat the direct App check. Otherwise use the guarded App SQL block and the state query. Verify enabled execution and the original pilot state.
-7. Set the HTTPS App URL and the matching secret in the development GitHub App. Select Repository events. Activate delivery last. Verify a signed delivery on a test connection. Check that the next read verifies access and the pilot still works. Keep payloads and credentials out of the report.
-8. For rollback, stop user App delivery first. Run `pnpm --filter @devws/web exec node scripts/webhook-db-roles.ts disable --development --app`. Verify disabled execution. Restore the receiver or web version as necessary. Keep the migration and grants. Older readers ignore the timestamp and use their previous age limit. Repeat the checks before activation.
+6. With the runtime credential, run `pnpm --filter @devws/web exec node scripts/webhook-db-roles.ts enable --development --app`. Repeat the direct App check. Otherwise use the guarded App SQL block and the state query. Verify enabled execution for both App functions and the original pilot state.
+7. Set the HTTPS App URL and the matching secret in the development GitHub App. Select Repository and Pull requests events. Verify read access to Pull requests. Activate delivery last. Verify a signed delivery on a test connection. Check that the next read verifies access. Merge a linked test PR with approval. Verify the immediate marker and the pilot behavior. Keep payloads and credentials out of the report.
+8. For rollback, stop user App delivery first. Run `pnpm --filter @devws/web exec node scripts/webhook-db-roles.ts disable --development --app`. Verify disabled execution for both App functions. Restore the receiver or web version as necessary. Keep the migration and grants. G4 part 1 ignores App merge facts. Earlier readers also ignore the check timestamp. Repeat the checks before activation.
 
 ### Development execution without the runtime credential (Planned)
 
@@ -55,12 +67,13 @@ Use this state query on the approved direct development database before and afte
 SELECT oid::regprocedure, has_function_privilege('devws_webhook_receiver', oid, 'EXECUTE') AS enabled
 FROM pg_catalog.pg_proc WHERE oid IN (
   to_regprocedure('devws_webhook.github_webhook_ingest(uuid,text,text,text,text,bigint,timestamptz)'),
-  to_regprocedure('devws_webhook.github_webhook_access(text,text,text,text[])'));
+  to_regprocedure('devws_webhook.github_webhook_access(text,text,text,text[])'),
+  to_regprocedure('devws_webhook.github_webhook_merge(text,text,text,text,bigint,timestamptz,uuid)'));
 ```
 
-Keep delivery off for the selected function. Run its disabled `check` with fresh catalog evidence immediately before activation. Stop on failure. SQL cannot authenticate a separate runtime connection.
+Keep delivery off for the selected route. Run its disabled `check` with fresh catalog evidence immediately before activation. Stop on failure. SQL cannot authenticate a separate runtime connection.
 
-Use the same direct operator environment as for catalog evidence. In Bash at the repository root, define this function. It runs the SQL between the same two database checks as `enable` in one transaction. Each check includes both installed functions, all table and column grants, role boundaries and callable routines. Run the SQL only through this function. A failed check prevents commit.
+Use the same direct operator environment as for catalog evidence. In Bash at the repository root, define this function. It runs the SQL between the same two database checks as `enable` in one transaction. Each check includes all installed functions, all table and column grants, role boundaries and callable routines. Run the SQL only through this function. A failed check prevents commit.
 
 ```sh
 devws_grant_webhook_execution() {
@@ -114,11 +127,12 @@ For App activation, run this guarded SQL block.
 devws_grant_webhook_execution app <<'SQL'
 SET LOCAL ROLE devws_webhook_owner;
 GRANT EXECUTE ON FUNCTION devws_webhook.github_webhook_access(text,text,text,text[]) TO devws_webhook_receiver;
+GRANT EXECUTE ON FUNCTION devws_webhook.github_webhook_merge(text,text,text,text,bigint,timestamptz,uuid) TO devws_webhook_receiver;
 RESET ROLE;
 SQL
 ```
 
-Repeat the state query. Verify that only the selected function changed. On error or uncertain commit, keep delivery off and inspect the state before recovery.
+Repeat the state query. Verify that only the selected route changed. Both App rows must have the same state. On error or uncertain commit, keep delivery off and inspect the state before recovery.
 
 ## Behavior (Implemented, v0.3)
 

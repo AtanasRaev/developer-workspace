@@ -786,4 +786,10 @@ After a denial, a full check that confirms loss gives the access loss code for a
 
 One item request can make at most four full checks and two item requests to GitHub. The server can check at entry, after expiry and after a denial. It can make one additional check to resolve a conflict between concurrent checks. A second expiry or unresolved conflict gives 503.
 
-After loss or disconnect, keep the saved text. Removal on an active project still works. A connection to the same repository and account permits opening again. For a pilot session link without an account ID, the server needs a matching configured pilot to identify the account. The pilot can open a session link from the saved App only if the stored owner account ID matches the pilot account. Session links from the saved App always have null `mergeStatus` and `mergedAt`.
+After loss or disconnect, keep the saved text. Removal on an active project still works. A connection to the same repository and account permits opening again. For a pilot session link without an account ID, the server needs a matching configured pilot to identify the account. The pilot can open a session link from the saved App only if the stored owner account ID matches the pilot account.
+
+### Session merge status (Implemented, G4 part 2)
+
+The completed session list reads the links and merge facts in one snapshot. It reads up to 20 sessions per page. For each link, the workspace, project, repository and PR number must match. A link with a connection ID uses only an [App fact](github-merge-webhook.md#personal-app-merges-implemented-g4-part-2) with the same account ID. It shows `mergeStatus` of `merged` and the saved `mergedAt` immediately. A link without a connection ID uses only pilot facts. Only the pilot can show `pending` or `delayed`.
+
+Without a matching fact, both fields are null. Archive, disconnect and loss of access do not hide a saved merge. Removing the link hides its marker. Creating a link does not backfill a missing merge. A matching existing fact remains visible after reconnection.

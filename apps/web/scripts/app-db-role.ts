@@ -30,6 +30,7 @@ const appTables = {
   GitHubConnectionFlow: "SELECT, INSERT, DELETE",
   GitHubAttachment: "SELECT, INSERT",
   GitHubPause: "SELECT, INSERT, DELETE",
+  GitHubAppPullRequestMerge: "SELECT",
   GitHubPullRequestMerge: "SELECT",
   HerdrAgentState: "SELECT",
   HerdrAssociation: "SELECT, DELETE",

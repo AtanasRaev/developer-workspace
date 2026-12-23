@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { request, type OutgoingHttpHeaders } from "node:http";
@@ -144,6 +145,7 @@ test("rejects malformed, tampered, and ambiguous requests before ingest", async 
   const headers = signed(body);
   for (const invalid of [
     "not-json",
+    JSON.stringify({ ...payload, pull_request: {} }),
     JSON.stringify({ ...payload, installation: { id: Number.MAX_SAFE_INTEGER + 1 } }),
     JSON.stringify({ ...payload, number: 19 }),
     JSON.stringify({
@@ -292,6 +294,7 @@ test("binds the local App secret to its exact path", async (t) => {
     secret: key,
     appId: "11",
     recheck: async () => {},
+    saveMerge: async () => assert.fail(),
   });
   const app = new URL(appWebhookPath, pilot).href;
   const body = JSON.stringify(payload);
@@ -307,4 +310,28 @@ test("binds the local App secret to its exact path", async (t) => {
     (await post(new URL(appWebhookPath, await start(t, ingest)).href, body, headers)).status,
     404,
   );
+});
+
+test("main stops with a fixed message for incomplete route settings", () => {
+  const database = new URL("postgresql://test@127.0.0.1/receiver_test");
+  database.password = randomBytes(24).toString("hex");
+  const pilot = { GITHUB_WEBHOOK_SECRET: secret.toString() };
+  for (const settings of [
+    {},
+    { ...pilot, GITHUB_APP_ID: "11" },
+    { ...pilot, GITHUB_APP_WEBHOOK_SECRET: "" },
+    { ...pilot, GITHUB_APP_ID: "11", GITHUB_APP_WEBHOOK_SECRET: secret.toString() },
+  ]) {
+    const result = spawnSync(process.execPath, ["src/main.ts"], {
+      encoding: "utf8",
+      timeout: 3000,
+      env: {
+        GITHUB_WEBHOOK_DATABASE_URL: database.href,
+        ...settings,
+      },
+    });
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, "");
+    assert.equal(result.stderr, "invalid_configuration\n");
+  }
 });
