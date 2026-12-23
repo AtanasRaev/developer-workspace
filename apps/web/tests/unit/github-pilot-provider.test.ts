@@ -545,6 +545,7 @@ describe("GitHub pilot pull-request reads", () => {
     expect(await list()).toEqual({
       status: "listed",
       reviews: "unavailable",
+      limitReached: false,
       items: [
         {
           ...details,
@@ -588,6 +589,7 @@ describe("GitHub pilot pull-request reads", () => {
     expect(await list()).toEqual({
       status: "listed",
       reviews: "unavailable",
+      limitReached: false,
       items: [
         {
           ...details,
@@ -640,6 +642,7 @@ describe("GitHub pilot pull-request reads", () => {
     expect(await list(2)).toEqual({
       status: "listed",
       reviews: "unavailable",
+      limitReached: false,
       items: [],
       hasNext: false,
     });
@@ -663,7 +666,7 @@ describe("GitHub pilot pull-request reads", () => {
   it("does not offer a page beyond the limit", async () => {
     const link = '<https://api.github.com/repositories/44/pulls?page=51>; rel="next"';
     const fetch = mockPullRequests(() => Response.json([openPullRequest], { headers: { link } }));
-    expect(await list(50)).toMatchObject({ status: "listed", hasNext: false });
+    expect(await list(50)).toMatchObject({ status: "listed", hasNext: false, limitReached: true });
     fetch.mockClear();
     expect(await list(51)).toEqual({ status: "temporary_failure" });
     expect(fetch).not.toHaveBeenCalled();

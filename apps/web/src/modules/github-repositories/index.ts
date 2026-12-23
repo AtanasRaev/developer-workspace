@@ -206,7 +206,12 @@ export async function readGitHubPullRequests(
   );
   switch (result.status) {
     case "listed":
-      return { items: result.items, hasNext: result.hasNext, reviews: result.reviews };
+      return {
+        items: result.items,
+        hasNext: result.hasNext,
+        limitReached: result.limitReached,
+        reviews: result.reviews,
+      };
     case "permission_missing":
       throw conflict("github_pr_permission");
     case "access_lost":

@@ -420,11 +420,13 @@ it("returns bounded pages, preserves the saved connection and manual PR link on 
       url: html_url,
     })),
     hasNext: true,
+    limitReached: false,
   });
   expect(await data(await list(target, "revision=1&page=2"))).toEqual({
     reviews: "unavailable",
     items: [],
     hasNext: false,
+    limitReached: false,
   });
 
   mockGitHub();

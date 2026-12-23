@@ -287,16 +287,16 @@ Use `GET /api/v1/workspaces/{id}/projects/{projectId}/github-repository/pull-req
 
 - `page` is an integer from 1 to 50. The default is 1.
 - `state` accepts `open` (default), `closed` or `all`. GitHub includes merged pull requests in `closed`. It has no filter for merged pull requests alone. An invalid or repeated value gives 400.
-- A 200 response contains `data.items`, `data.hasNext` and `data.reviews`. Each page has up to 20 items in descending order of creation time. Keep the same state on the next page. The list can change between requests.
+- A 200 response contains `data.items`, `data.hasNext`, `data.limitReached` and `data.reviews`. If GitHub has more items after page 50, `hasNext` is false and `limitReached` is true. Each page has up to 20 items in descending order of creation time. Keep the same state on the next page. The list can change between requests.
 
 Each item has `number`, `title`, `url`, `draft`, `state`, `mergedAt` and `closedAt`. Times can be null. A merge time gives the item state `merged`. Other states are `open` and `closed`. Drafts use the same state filter. A new task or session link still requires an open pull request.
 
 - `author` has a `login` and a `type` of `user` or `bot`. A deleted author gives null.
 - `labels` gives up to ten names and colors. Each color has six hexadecimal digits or is null. `labelCount` gives the total.
-- `reviewers` gives up to ten entries, with requests first. Each has `login`, `type`, `requested` and `result`. For type `team`, the login is the team slug or name. The list omits unavailable identities. The `reviewerCount` total includes them. Subtract the list length from the total for the number of other entries.
+- `reviewers` gives up to ten entries, with requests first. Each has `login`, `type`, `requested` and `result`. For type `team`, the login is the team slug or name. The list omits unavailable identities, for example an unusual login or a review by an organization. It also omits the name of a secret team. The `reviewerCount` total includes them. Subtract the list length from the total for the number of other entries.
 - A new request and an earlier review by the same reviewer share one entry. The entry keeps `requested: true` and the earlier GitHub review state in `result`. A null result means that the response has no opinion for this reviewer.
 - With `reviews: "available"`, each `review` has the GitHub `decision`, `approvals`, `changesRequested` and `totalCount`. Counts use all latest opinionated reviews, including those outside the ten displayed entries. Zero is a valid count. A repository without a review rule can have a null decision even with approvals. Show approval only for the decision `APPROVED`.
-- With `reviews: "unavailable"`, each `review` is null. The pilot and empty pages skip the query. A failed, incomplete or invalid query also gives this response. The server keeps the REST fields and requested reviewers.
+- With `reviews: "unavailable"`, each `review` is null. The pilot skips the query. A failed, incomplete or invalid query also gives this response. An empty page of a saved connection also skips the query, but gives `available`. The server keeps the REST fields and requested reviewers.
 
 A changed connection, access loss or missing Pull requests read permission gives 409. A temporary REST failure gives 503. See [saved repository lists](#saved-repository-lists-implemented-g3-part-1). Responses use `Cache-Control: no-store`. The pilot leaves the connection and manual links unchanged.
 
@@ -806,7 +806,9 @@ One list request can make at most four full access checks and two attempts to re
 - A 401, 403 without a rate limit, 404 or 410 from the list endpoint causes one full access check. If access and permission still apply, the failed request gives 503.
 - The four lists share a limit of 30 requests per user per UTC minute. Excess requests give `429 RATE_LIMITED`. A REST rate limit pauses requests for the installation across servers and gives 503. See [installation limits](database.md#github-list-permissions-implemented-g3-part-1).
 
-A GraphQL refusal or error alone never starts a check or records access loss. The GraphQL hourly limit stops only review queries until reset. A secondary limit or `Retry-After` on the review query permits the current REST page and pauses later installation requests. A separate installation pause before the review query or final check blocks the page.
+A GraphQL refusal or error alone never starts a check or records access loss. The GraphQL hourly limit stops only review queries until reset. A secondary limit or `Retry-After` on the review query permits the current REST page and pauses later installation requests. A separate installation pause before the review query or final check blocks the page. A limit on the token cleanup of the same request does not block its finished page.
+
+A failed review query writes the server diagnostic `github.saved_operation_failed` with the stage `reviews`, the outcome and the HTTP status only.
 
 The repository state can include `capabilities` on GET and manual check. The choice receipt keeps its G2 fields. Read the state after a choice. The pilot field `canVerify` stays false for saved connections.
 

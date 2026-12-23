@@ -87,8 +87,8 @@ export async function readSaved<
         operation.failure(result.status);
       const page = result.status === "listed" && permission === "pull_requests";
       const final = await access.current(page ? "data" : "result");
-      // A limit from this optional query applies to subsequent calls.
-      if (final.paused && !operation.reviewLimited) throw new ApiError("SERVICE_UNAVAILABLE");
+      // A limit from the optional query or the token cleanup applies to subsequent calls.
+      if (final.paused && !operation.ownPause) throw new ApiError("SERVICE_UNAVAILABLE");
       requireFresh(final);
       return finish(result);
     } catch (error) {

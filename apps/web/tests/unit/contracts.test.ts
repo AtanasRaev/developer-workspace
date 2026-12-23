@@ -113,6 +113,7 @@ describe("GitHub pull request listing", () => {
         reviews: "unavailable",
         items: [{ ...item, url }],
         hasNext: false,
+        limitReached: false,
       });
     expect(parse("https://github.com/example/repo/pull/12").success).toBe(true);
     expect(parse("https://github.com/example/repo/pull/13").success).toBe(false);

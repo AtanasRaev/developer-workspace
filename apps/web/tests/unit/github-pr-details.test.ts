@@ -1,7 +1,10 @@
 import { expect, it, vi } from "vitest";
-import { listGitHubPullRequests } from "@/modules/github-repositories/provider";
+import {
+  listGitHubPullRequests,
+  type VerifiedRepository,
+} from "@/modules/github-repositories/provider";
 import { GitHubPullRequestQuery } from "@devws/contracts";
-import { reviewRequest } from "@/modules/github-repositories/installation-limit";
+import { graphqlRequest } from "@/modules/github-repositories/installation-limit";
 
 const base = { number: 1, title: "Test", state: "open", base: { repo: { id: 44 } } };
 const author = { login: "check", type: "Bot" };
@@ -11,13 +14,17 @@ const pr = {
   reviewDecision: null,
   latestOpinionatedReviews: { totalCount: 1, nodes: [node] },
 };
+const query = vi.fn();
 function read(row: object, result: object = pr) {
-  const reviews = vi.fn(async () => ({ data: { repository: { databaseId: 44, pr0: result } } }));
+  const details: NonNullable<VerifiedRepository["details"]> = async (stage, body, parse) => {
+    query(stage, body);
+    return parse({ data: { repository: { databaseId: 44, pr0: result } } });
+  };
   const source = {
     repositoryId: 44,
     name: "Sample/Project",
     get: async () => Response.json([row]),
-    reviews,
+    details,
   };
   return listGitHubPullRequests(source, 1);
 }
@@ -27,7 +34,14 @@ it("omits unsafe names, counts withheld teams and combines bot logins", async ()
     ...base,
     user: { ...author, login: "a\nb" },
     requested_reviewers: [{ ...author, login: "check[bot]" }],
-    requested_teams: [{ slug: "check" }, { name: "a\rb" }, { slug: "x".repeat(101) }, {}, null],
+    requested_teams: [
+      { slug: "check", privacy: "closed" },
+      { slug: "hidden-group", name: "Hidden group", privacy: "secret" },
+      { name: "a\rb" },
+      { slug: "x".repeat(101) },
+      {},
+      null,
+    ],
     labels: [
       { name: " ", color: 123456 },
       { name: "  title\n", color: "aabbcc" },
@@ -38,7 +52,7 @@ it("omits unsafe names, counts withheld teams and combines bot logins", async ()
     items: [
       {
         author: null,
-        reviewerCount: 6,
+        reviewerCount: 7,
         reviewers: [
           { login: "check[bot]", type: "bot", requested: true, result: "APPROVED" },
           { login: "check", type: "team", requested: true, result: null },
@@ -61,13 +75,44 @@ it.each([
   { totalCount: 101, nodes: Array(101).fill(node) },
   { totalCount: 2, nodes: [node] },
   { totalCount: 1, nodes: [{ ...node, state: "READ" }] },
-  { totalCount: 1, nodes: [{ ...node, author: { ...author, login: "bad\nlogin" } }] },
-  { totalCount: 1, nodes: [{ ...node, author: { ...author, type: "Unknown" } }] },
 ])("withholds incomplete or invalid opinions", async (latestOpinionatedReviews) => {
   expect(await read(base, { ...pr, latestOpinionatedReviews })).toMatchObject({
     reviews: "unavailable",
     items: [{ review: null }],
   });
+});
+
+it.each([
+  { login: "bad\nlogin", type: "User" },
+  { login: "a.b", type: "User" },
+  { login: "group", type: "Organization" },
+  { login: "group", type: "EnterpriseUserAccount" },
+])("counts the opinion of an unusual author without a name", async (unusual) => {
+  const nodes = [node, { state: "CHANGES_REQUESTED", author: unusual }];
+  const result = await read(base, {
+    ...pr,
+    latestOpinionatedReviews: { totalCount: 2, nodes },
+  });
+  expect(result).toMatchObject({
+    reviews: "available",
+    items: [{ reviewerCount: 2, review: { approvals: 1, changesRequested: 1, totalCount: 2 } }],
+  });
+  expect(result).toHaveProperty("items.0.reviewers", [
+    { login: "check", type: "bot", requested: false, result: "APPROVED" },
+  ]);
+});
+
+it("sends every declared variable for a short page", async () => {
+  query.mockClear();
+  await read(base);
+  const [stage, { query: text, variables }] = query.mock.calls[0]!;
+  expect(stage).toBe("reviews");
+  const declared = [...text.slice(0, text.indexOf("{")).matchAll(/\$(\w+):(\w+)!/g)];
+  expect(declared).toHaveLength(42);
+  expect(Object.keys(variables)).toHaveLength(42);
+  const types = { String: "string", Int: "number", Boolean: "boolean" };
+  for (const [, name, type] of declared)
+    expect(typeof variables[name!]).toBe(types[type as keyof typeof types]);
 });
 
 const execute = vi.hoisted(() => vi.fn());
@@ -98,7 +143,9 @@ it("requires both GraphQL budget headers and bounds the reset delay", async () =
           },
         ),
       );
-      await reviewRequest("11|22", "test", new AbortController().signal, {});
+      const sent = graphqlRequest("11|22", () => fetch("https://api.github.com/graphql"));
+      if (delay === null) await sent;
+      else await expect(sent).rejects.toMatchObject({ shared: false });
       if (delay === null) expect(execute).not.toHaveBeenCalled();
       else
         expect(execute).toHaveBeenCalledWith(

@@ -844,7 +844,12 @@ const first = {
   ...privateFields,
   user: reviewer,
   requested_reviewers: [reviewer, { ...reviewer, login: "bad\nlogin" }],
-  requested_teams: [{ slug: "review-group", name: hidden }, {}, { name: "Test team" }, null],
+  requested_teams: [
+    { slug: "review-group", name: hidden, privacy: "closed" },
+    { slug: hidden, name: hidden, privacy: "secret" },
+    { name: "Test team" },
+    null,
+  ],
 };
 const rows = [
   first,
@@ -947,7 +952,8 @@ it("reads Team reviews once, keeps requests and opinions separate and omits priv
   expect(await data(await readPulls())).toEqual({
     items: [],
     hasNext: false,
-    reviews: "unavailable",
+    limitReached: false,
+    reviews: "available",
   });
   expect(paths()).toEqual(fullPageCalls.filter((path) => path !== graphql));
 });
@@ -1132,6 +1138,144 @@ it.each([pulls, graphql])(
     ]);
   },
 );
+
+function savedEvents() {
+  const lines: string[] = [];
+  vi.spyOn(process.stdout, "write").mockImplementation((line) => {
+    lines.push(String(line));
+    return true;
+  });
+  return () =>
+    lines
+      .flatMap((line) => line.split("\n"))
+      .filter((line) => line.includes("github.saved_operation_failed"))
+      .map((line) => JSON.parse(line));
+}
+
+it("writes the stage, outcome and status of a failed review query only", async () => {
+  await setupPulls();
+  const events = savedEvents();
+  const failures = [
+    [() => Response.json({ message: hidden }, { status: 401 }), "unexpected_http_status", 401],
+    [() => new Response("<html>" + hidden), "invalid_response", 200],
+    [() => Response.json({ errors: [{ message: hidden }] }), "invalid_response", 200],
+    [() => Promise.reject(new Error(hidden)), "request_error", undefined],
+    [
+      () =>
+        Response.json(
+          { errors: [{ message: hidden }] },
+          { headers: { "x-ratelimit-resource": "graphql", "x-ratelimit-remaining": "0" } },
+        ),
+      "provider_limit",
+      200,
+    ],
+  ] as const;
+  for (const [i, [fail, outcome, httpStatus]] of failures.entries()) {
+    server.handlers[graphql] = fail;
+    expect((await data(await readPulls())).reviews).toBe("unavailable");
+    expect(events()).toHaveLength(i + 1);
+    const { correlationId, ...event } = events()[i];
+    expect(correlationId).toMatch(/^[a-f\d-]{36}$/);
+    expect(event).toMatchObject({ stage: "reviews", outcome });
+    expect(event.httpStatus).toBe(httpStatus);
+    expect(JSON.stringify(event)).not.toMatch(/synthetic-private-value|owner_org|Example|91|84/);
+  }
+  // A page during the GraphQL pause sends no query and has no failure.
+  expect((await data(await readPulls())).reviews).toBe("unavailable");
+  expect(events()).toHaveLength(failures.length);
+});
+
+const cleanup = "/installation/token";
+const sharedPause = () =>
+  db.gitHubPause.upsert({
+    where: { key: "11|22" },
+    create: { key: "11|22", deadline: new Date(Date.now() + 60000), count: 1 },
+    update: {},
+  });
+
+it.each([
+  [429, {}],
+  [403, { "retry-after": "90" }],
+  [503, { "retry-after": "90" }],
+] as const)(
+  "keeps a finished page after a %i on its own token cleanup",
+  async (status, headers) => {
+    await setupPulls();
+    server.handlers[cleanup] = () => new Response(null, { status, headers });
+    try {
+      expect((await data(await readPulls())).reviews).toBe("available");
+      expect(await db.gitHubPause.count({ where: { key: "11|22" } })).toBe(1);
+      server.calls.mockClear();
+      expect((await readPulls(owner)).status).toBe(503);
+      expect(server.calls).not.toHaveBeenCalled();
+    } finally {
+      await db.gitHubPause.deleteMany();
+    }
+  },
+);
+
+it("blocks a page for the pause of another request after a failed query or cleanup", async () => {
+  await setupPulls();
+  const fail = [
+    [graphql, () => Promise.reject(new DOMException("", "TimeoutError"))],
+    [
+      graphql,
+      () =>
+        Response.json(
+          { errors: [{ message: "rate limit" }] },
+          { headers: { "x-ratelimit-resource": "graphql", "x-ratelimit-remaining": "0" } },
+        ),
+    ],
+    [cleanup, () => new Response(null, { status: 500 })],
+  ] as const;
+  for (const [path, answers] of fail) {
+    const previous = server.handlers[path];
+    server.handlers[path] = async () => {
+      await sharedPause();
+      return answers();
+    };
+    try {
+      expect((await readPulls()).status).toBe(503);
+    } finally {
+      await db.gitHubPause.deleteMany();
+      await db.rateLimit.deleteMany();
+      if (previous) server.handlers[path] = previous;
+      else delete server.handlers[path];
+    }
+  }
+});
+
+it("keeps the later GraphQL reset after an answer with an earlier one", async () => {
+  await setupPulls();
+  const now = Math.floor(Date.now() / 1000);
+  const limited = (reset: number) => {
+    server.handlers[graphql] = () =>
+      Response.json(answer(), {
+        headers: {
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-remaining": "0",
+          "x-ratelimit-reset": String(reset),
+        },
+      });
+  };
+  const where = { key: "github|graphql|11|22" };
+  limited(now + 600);
+  // A complete answer with the last point of the budget still counts.
+  expect((await data(await readPulls())).reviews).toBe("available");
+  // Two pages can pass the local check before the first answer arrives.
+  await db.rateLimit.delete({ where });
+  server.handlers[graphql] = async (url, init) => {
+    await db.rateLimit.create({
+      data: { ...where, count: 1, lastRequest: BigInt((now + 600) * 1000) },
+    });
+    limited(now + 60);
+    return server.handlers[graphql]!(url, init);
+  };
+  expect((await data(await readPulls())).reviews).toBe("available");
+  expect(Number((await db.rateLimit.findUniqueOrThrow({ where })).lastRequest)).toBe(
+    (now + 600) * 1000,
+  );
+});
 
 it("keeps a short installation pause separate from a longer review reset", async () => {
   await setupPulls();

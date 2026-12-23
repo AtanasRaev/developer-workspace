@@ -571,7 +571,12 @@ export type VerifiedRepository = {
   repositoryId: number;
   name: string;
   get: (path: string) => Promise<Response>;
-  reviews?: (body: object) => Promise<unknown>;
+  // One optional GraphQL query. It returns null on a failure or an invalid answer.
+  details?: <T>(
+    stage: "reviews",
+    body: object,
+    parse: (value: unknown) => T | null,
+  ) => Promise<T | null>;
 };
 type Reader = Pilot | VerifiedRepository;
 
@@ -984,23 +989,24 @@ async function readRepository(
       numbers.add(number);
       links.push(link);
     }
-    const reviews =
-      source.reviews && numbers.size
-        ? await readReviews(source.reviews, name, repositoryId, [...numbers])
-        : null;
+    const reviews = source.details
+      ? numbers.size
+        ? await readReviews(source.details, name, repositoryId, [...numbers])
+        : []
+      : null;
+    const more = hasNextPage(
+      response.headers.get("link"),
+      name,
+      repositoryId,
+      "pulls",
+      pullRequestQuery(page + 1, state),
+    );
     return {
       status: "listed",
       items: pullRequests.map((row, i) => pullRequestItem(row, links[i]!, reviews?.[i])),
       reviews: reviews ? "available" : "unavailable",
-      hasNext:
-        page < GITHUB_PULL_REQUEST_MAX_PAGE &&
-        hasNextPage(
-          response.headers.get("link"),
-          name,
-          repositoryId,
-          "pulls",
-          pullRequestQuery(page + 1, state),
-        ),
+      hasNext: more && page < GITHUB_PULL_REQUEST_MAX_PAGE,
+      limitReached: more && page === GITHUB_PULL_REQUEST_MAX_PAGE,
     };
   } catch (error) {
     if (!correlationId) throw error;

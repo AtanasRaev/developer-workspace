@@ -1616,8 +1616,27 @@ it("keeps all four lists independent of missing snapshot permissions", async () 
   expect(paths()).not.toContain(lookup[3]);
   expect(await slot()).toEqual(before);
   expect(events).toMatchObject(
-    lists.map(() => ({ stage: "list", outcome: "unexpected_http_status", httpStatus: 500 })),
+    // The fake has no answer for the review query of the first pull request page.
+    [{ stage: "reviews", outcome: "request_error" }, ...lists].map((event) =>
+      "stage" in event
+        ? event
+        : { stage: "list", outcome: "unexpected_http_status", httpStatus: 500 },
+    ),
   );
+});
+
+it("blocks only a pull request page for a pause that starts during the list request", async () => {
+  await age(1);
+  for (const list of lists) {
+    server.handlers[base + list.path] = async () => {
+      await db.gitHubPause.create({
+        data: { key: "11|22", deadline: new Date(Date.now() + 60000), count: 1 },
+      });
+      return Response.json(list.body);
+    };
+    expect((await api(a, list)).status).toBe(list.path === "pulls" ? 503 : 200);
+    await db.gitHubPause.deleteMany();
+  }
 });
 
 it("reads Personal opinions for the full page with the same token and one query", async () => {

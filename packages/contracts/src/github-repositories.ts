@@ -136,6 +136,7 @@ export const GitHubPullRequestPage = z.object({
   reviews: z.enum(["available", "unavailable"]),
   items: GitHubPullRequestItem.array().max(GITHUB_PULL_REQUEST_PAGE_SIZE),
   hasNext: z.boolean(),
+  limitReached: z.boolean(),
 });
 export type GitHubPullRequestPage = z.infer<typeof GitHubPullRequestPage>;
 
