@@ -3,6 +3,8 @@ import { buildOpenApiDocument, ERROR_STATUS, WorkspaceRole, WorkspaceType } from
 import { EXPECTED_FEEDBACK_UPDATED_AT_HEADER } from "@devws/contracts/feedback-values";
 import { Ajv2020 } from "ajv/dist/2020";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { savedConnection, sharingConfirmation } from "../fixtures/github-connection";
+import { configureApp } from "../setup/github-pilot";
 import { getDb } from "@/lib/db";
 import { uuidv7 } from "@/lib/uuidv7";
 import {
@@ -175,6 +177,17 @@ beforeAll(async () => {
     people.teamOwner,
     "Session Team read",
   );
+  await db.projectGitHubRepository.create({
+    data: {
+      ...savedConnection(team.id, team.projectId, people.teamOwner.userId),
+      ...sharingConfirmation(people.teamOwner.userId),
+      name: "TestOwner/TestRepo",
+      url: "https://github.com/TestOwner/TestRepo",
+      verifiedAt: new Date(),
+      listPermissions: 7,
+      permissionsRevision: 1,
+    },
+  });
   feedbackId = (
     await db.feedback.create({
       data: {
@@ -481,6 +494,7 @@ async function prepare(operation: Operation, principal: Principal, allowed: bool
     op === "resolveCompletedSessionPullRequest"
   )
     configureRepositoryProvider(personalId);
+  if (target === "team" && op.startsWith("listGitHub")) configureApp();
   if (connectedWrites.has(op)) configureRepositoryProvider(target === "personal" ? id : personalId);
   let timerRevision = 0;
   if (op === "updateProjectTimer") {
@@ -528,7 +542,9 @@ async function prepare(operation: Operation, principal: Principal, allowed: bool
     finishGitHubAuthorization: { status: 303, query: await prepareApp(op, person) },
     returnFromGitHubSetup: { status: 303 },
     changeGitHubFlow: { body: { action: "start" } },
-    changeGitHubRepositoryConnection: { body: { action: "disconnect", revision: 1 } },
+    changeGitHubRepositoryConnection: {
+      body: { action: "disconnect", revision: target === "team" ? 0 : 1 },
+    },
     listGitHubPullRequests: { query: "?revision=1" },
     listGitHubBranches: { query: "?revision=1" },
     listGitHubCommits: { query: "?revision=1" },

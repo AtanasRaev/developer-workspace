@@ -365,3 +365,45 @@ it.each([
     incomplete: true,
   });
 });
+
+it.each(["public", "private", "internal"] as const)(
+  "applies the same %s role rule to discovery and verification",
+  async (visibility) => {
+    const app = requireApp();
+    for (const team of [true, false]) {
+      for (const permission of ["admin", "maintain", "write", "triage", "read", "none"]) {
+        const expected = (
+          team && visibility !== "public" ? ["admin"] : ["admin", "maintain", "write"]
+        ).includes(permission);
+        const candidate = {
+          ...repo,
+          visibility,
+          permissions: {
+            admin: permission === "admin",
+            maintain: permission === "maintain",
+            push: permission === "write",
+            triage: permission === "triage",
+            pull: permission !== "none",
+          },
+        };
+        server.handlers[authorization[3]!] = server.handlers[lookup[2]!] = () =>
+          Response.json({ ...listing, repositories: [candidate] });
+        server.handlers[lookup[4]!] = () =>
+          Response.json({
+            ...answers["/repos/owner_org/Example/collaborators/connector_org/permission"],
+            permission,
+          });
+        expect(await discover(app, "state", code, team)).toMatchObject(
+          expected
+            ? { status: "choose", candidates: [{ role: permission }] }
+            : { status: "failed", reason: "below_write" },
+        );
+        expect(await verifyAccess(app, { ...target, team, visibility })).toMatchObject(
+          expected
+            ? { status: "verified", repositoryRole: permission }
+            : { status: "lost", reason: "role_lost" },
+        );
+      }
+    }
+  },
+);

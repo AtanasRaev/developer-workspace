@@ -135,11 +135,23 @@ type Discovery =
   | Extract<GitHubFlow, { status: "failed" }>
   | { status: "install_required"; incomplete: boolean };
 
+function sufficientRole(
+  team: boolean,
+  visibility: Target["visibility"],
+  role: string | null,
+): role is GitHubCandidate["role"] {
+  return (
+    role === "admin" ||
+    ((!team || visibility === "public") && (role === "maintain" || role === "write"))
+  );
+}
+
 async function choices(
   app: App,
   user: z.infer<typeof identity>,
   token: string,
   signal: AbortSignal,
+  team: boolean,
 ): Promise<Discovery> {
   const send = limitedRequest(String(user.id));
   const page = installations.parse(
@@ -195,7 +207,8 @@ async function choices(
           continue;
         }
         const p = repo.permissions;
-        if (!p.admin && !p.maintain && !p.push) {
+        const role = p.admin ? "admin" : p.maintain ? "maintain" : p.push ? "write" : null;
+        if (!sufficientRole(team, repo.visibility, role)) {
           omittedBelowWrite = true;
           continue;
         }
@@ -203,7 +216,7 @@ async function choices(
           repositoryId: repo.id,
           name: repo.full_name,
           visibility: repo.visibility,
-          role: p.admin ? "admin" : p.maintain ? "maintain" : "write",
+          role,
           installationId: install.id,
           accountId: repo.owner.id,
           accountType: repo.owner.type,
@@ -247,7 +260,12 @@ async function choices(
   };
 }
 
-export async function discover(app: App, state: string, code: string): Promise<Discovery> {
+export async function discover(
+  app: App,
+  state: string,
+  code: string,
+  team = false,
+): Promise<Discovery> {
   const signal = AbortSignal.timeout(6000);
   let token: string | undefined;
   try {
@@ -276,7 +294,7 @@ export async function discover(app: App, state: string, code: string): Promise<D
       error: z.never().optional(),
     }).parse(body);
     const user = identity.parse(await json(await request("/user", token, signal)));
-    return await choices(app, user, token, signal);
+    return await choices(app, user, token, signal, team);
   } catch {
     return { status: "failed", reason: "provider", incomplete: true };
   } finally {
@@ -287,7 +305,7 @@ export async function discover(app: App, state: string, code: string): Promise<D
 export type Target = Pick<
   GitHubCandidate,
   "repositoryId" | "accountId" | "installationId" | "accountType" | "visibility"
-> & { githubUserId: number };
+> & { githubUserId: number; team?: boolean };
 const scopedToken = tokenDetails.extend({
   // Keep the original JSON keys, including __proto__, until the exact scope check.
   permissions: z.unknown(),
@@ -384,7 +402,7 @@ async function withRepository<T>(
   target: Target,
   permission: Permission | null,
   operation: SavedOperation,
-  read: (source: VerifiedRepository, mask: number) => Promise<T>,
+  read: (source: VerifiedRepository, mask: number, visibility: Target["visibility"]) => Promise<T>,
   beforeData?: () => Promise<void>,
 ) {
   const key = `${app.appId}|${target.installationId}`;
@@ -440,7 +458,7 @@ async function withRepository<T>(
       throw new Error("Unexpected repository scope");
     if (repo.owner.id !== target.accountId) throw new Denied("repository_transferred");
     if (repo.owner.type !== target.accountType) throw new Error("Unexpected owner type");
-    if (repo.visibility !== target.visibility)
+    if (repo.visibility !== target.visibility && (!target.team || permission))
       throw new Denied("visibility_changed", repo.visibility);
 
     const mask = Object.entries(permissionBits).reduce(
@@ -463,6 +481,7 @@ async function withRepository<T>(
               ),
       },
       mask,
+      repo.visibility,
     );
   } finally {
     if (token) await revoke(token, undefined, send);
@@ -476,13 +495,14 @@ export async function verifyAccess(app: App, target: Target, operation = new Sav
       target,
       null,
       operation,
-      async ({ name, get }, listPermissions) => {
+      async ({ name, get }, listPermissions, visibility) => {
         const user = identity.parse(await json(await get(`/user/${target.githubUserId}`), "user"));
         if (user.id !== target.githubUserId) throw new Error("Unexpected user identity");
         const rolePath = `/repos/${name}/collaborators/${user.login}/permission`;
         const role = collaborator.parse(await json(await get(rolePath), "collaborator"));
-        if (role.user.id !== user.id || !["admin", "maintain", "write"].includes(role.permission))
-          throw new Denied("role_lost");
+        if (role.user.id !== user.id || !sufficientRole(!!target.team, visibility, role.permission))
+          throw new Denied("role_lost", visibility !== target.visibility ? visibility : undefined);
+        if (visibility !== target.visibility) throw new Denied("visibility_changed", visibility);
         return {
           status: "verified",
           name,

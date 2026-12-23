@@ -953,6 +953,7 @@ it("limits flow updates after setup and an upgrade with default privileges", asy
       CREATE TABLE "Project" ("workspaceId" uuid, id uuid, PRIMARY KEY ("workspaceId",id));
       CREATE TABLE "WorkspaceMember" ("workspaceId" uuid, "userId" uuid, PRIMARY KEY ("workspaceId","userId"));
       CREATE TABLE "Session" (id uuid PRIMARY KEY);
+      CREATE TABLE "Workspace" (LIKE public."Workspace");
       CREATE TABLE "ProjectGitHubRepository" (LIKE public."ProjectGitHubRepository");
       ALTER TABLE "ProjectGitHubRepository" DROP COLUMN "listPermissions", DROP COLUMN "permissionsRevision", DROP COLUMN "connectionId", DROP COLUMN "recheckAt";
       ALTER DEFAULT PRIVILEGES IN SCHEMA ${schema} GRANT ALL ON TABLES TO devws_app_runtime;
@@ -972,8 +973,20 @@ it("limits flow updates after setup and an upgrade with default privileges", asy
     await operator.query(
       await readFile("prisma/migrations/20261223140000_github_access_events/migration.sql", "utf8"),
     );
+    await operator.query(
+      await readFile("prisma/migrations/20261223160000_github_team_grants/migration.sql", "utf8"),
+    );
     await client.connect();
     for (const name of ["public", schema]) {
+      await client.query(
+        `UPDATE ${name}."Workspace" SET "updatedAt"=clock_timestamp() WHERE false`,
+      );
+      await client.query(
+        `UPDATE ${name}."ProjectGitHubRepository" SET "sharingConfirmedBy"=null, "sharingTextVersion"=null, "sharingConfirmedAt"=null WHERE false`,
+      );
+      await client.query(
+        `INSERT INTO ${name}."ProjectGitHubRepository" ("sharingConfirmedBy","sharingTextVersion","sharingConfirmedAt") SELECT null::uuid,1,now() WHERE false`,
+      );
       await client.query(`SELECT "recheckAt" FROM ${name}."ProjectGitHubRepository" LIMIT 0`);
       await client.query(
         `UPDATE ${name}."ProjectGitHubRepository" SET "listPermissions" = "listPermissions" WHERE false`,

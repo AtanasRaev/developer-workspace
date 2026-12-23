@@ -543,7 +543,9 @@ const githubRedirect = {
     "Referrer-Policy": { required: true, schema: { type: "string", const: "no-referrer" } },
   },
 };
-const githubLimit = errorResponse("The account request limit was reached.");
+const githubListAccess =
+  "Use a Personal Owner or Team Member session. The connector must still own the workspace. Each Team connection permits 20 automatic checks per UTC minute. This allows five Members to load all four lists at the same time after a check expires.";
+const githubLimit = errorResponse("The user or connection request limit was reached.");
 const githubConflict = errorResponse("The App, project, connection or flow is unavailable.");
 
 const dataExportResponses = {
@@ -1799,7 +1801,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
       "/api/v1/workspaces/{id}/projects/{projectId}/github-repository/flow": {
         get: {
           operationId: "getGitHubFlow",
-          summary: "Read the current session's repository choice.",
+          summary: "Read the current Owner session's repository choice.",
           security: SESSION_SECURITY,
           parameters: [workspaceIdParameter, projectIdParameter],
           responses: {
@@ -1814,7 +1816,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
         post: {
           operationId: "changeGitHubFlow",
           summary:
-            "Start authorization or choose a repository once. Read the connection again after a conflict.",
+            "Only the current Owner can start authorization or choose a repository. A Team choice requires sharing. Omit sharing for Personal projects.",
           security: SESSION_SECURITY,
           parameters: [workspaceIdParameter, projectIdParameter, originParameter],
           requestBody: writeBody("GitHubFlowWrite", 512),
@@ -1834,7 +1836,8 @@ export function buildOpenApiDocument(sessionCookieName: string) {
       "/api/v1/workspaces/{id}/projects/{projectId}/github-repository": {
         get: {
           operationId: "getGitHubRepositoryConnection",
-          summary: "Read the saved GitHub repository connection.",
+          summary:
+            "Read the saved connection as a Personal Owner or Team Member. A change of Team Owner gives owner_changed and no URL.",
           security: SESSION_SECURITY,
           parameters: [workspaceIdParameter, projectIdParameter],
           responses: {
@@ -1844,7 +1847,8 @@ export function buildOpenApiDocument(sessionCookieName: string) {
         },
         post: {
           operationId: "changeGitHubRepositoryConnection",
-          summary: "Review, connect, check or disconnect one verified GitHub repository.",
+          summary:
+            "Only the current Owner can check or disconnect. Pilot preview and connection require a Personal workspace.",
           security: SESSION_SECURITY,
           parameters: [workspaceIdParameter, projectIdParameter, originParameter],
           requestBody: writeBody("GitHubRepositoryWrite", 512),
@@ -1864,6 +1868,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
       "/api/v1/workspaces/{id}/projects/{projectId}/github-repository/pull-requests": {
         get: {
           operationId: "listGitHubPullRequests",
+          description: githubListAccess,
           summary: "List open pull requests for the active project's verified GitHub repository.",
           security: SESSION_SECURITY,
           parameters: [
@@ -1905,6 +1910,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
       "/api/v1/workspaces/{id}/projects/{projectId}/github-repository/branches": {
         get: {
           operationId: "listGitHubBranches",
+          description: githubListAccess,
           summary: "List branches for the active project's verified GitHub repository.",
           security: SESSION_SECURITY,
           parameters: [
@@ -1943,6 +1949,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
       "/api/v1/workspaces/{id}/projects/{projectId}/github-repository/commits": {
         get: {
           operationId: "listGitHubCommits",
+          description: githubListAccess,
           summary:
             "List default branch commits for the active project's verified GitHub repository.",
           security: SESSION_SECURITY,
@@ -1982,6 +1989,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
       "/api/v1/workspaces/{id}/projects/{projectId}/github-repository/issues": {
         get: {
           operationId: "listGitHubIssues",
+          description: githubListAccess,
           summary:
             "List open and closed issues for the active project's verified GitHub repository.",
           security: SESSION_SECURITY,

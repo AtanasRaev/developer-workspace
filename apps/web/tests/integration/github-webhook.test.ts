@@ -831,13 +831,12 @@ it("separates the actual runtime and receiver connections from the ingest owner"
     await denied(receiver, 'SELECT "githubLogin" FROM public."ProjectGitHubRepository"');
     await denied(receiver, 'SELECT * FROM public."GitHubConnectionFlow"');
     await runtime.query('SELECT "installationId" FROM public."ProjectGitHubRepository"');
-    await denied(
-      runtime,
-      'UPDATE public."ProjectGitHubRepository" SET "sharingConfirmedBy" = NULL',
+    await denied(receiver, 'SELECT "sharingConfirmedBy" FROM public."ProjectGitHubRepository"');
+    await runtime.query(
+      'UPDATE public."ProjectGitHubRepository" SET "sharingConfirmedBy" = NULL WHERE false',
     );
-    await denied(
-      runtime,
-      'INSERT INTO public."ProjectGitHubRepository" ("sharingTextVersion") VALUES (NULL)',
+    await runtime.query(
+      'INSERT INTO public."ProjectGitHubRepository" ("sharingTextVersion") SELECT 1 WHERE false',
     );
     await runtime.query('SELECT "githubLogin", "appId" FROM public."ProjectGitHubRepository"');
     await denied(receiver, 'SELECT * FROM public."GitHubAttachment"');
@@ -1329,7 +1328,7 @@ async function savedProject(change = {}) {
   });
 }
 
-it("isolates App execution, checks both grant lists and changes only matching Personal timestamps", async () => {
+it("isolates App execution, checks both grant lists and changes only matching timestamps", async () => {
   const { connection } = await connectToTestDatabase();
   const target = databaseIdentity(process.env.TEST_DATABASE_URL!).database;
   const operate = (
@@ -1345,6 +1344,18 @@ it("isolates App execution, checks both grant lists and changes only matching Pe
     expect(await operate("check", "pilot")).toBe(true);
     expect((await send()).status).toBe(503);
     await operate("enable");
+    for (const missing of ["access", "merge"]) {
+      const remaining = missing === "access" ? "merge" : "access";
+      await connection.query(`DROP FUNCTION devws_webhook.github_webhook_${missing}`);
+      await operate("disable");
+      const { rows } = await connection.query(
+        "SELECT has_function_privilege('devws_webhook_receiver',oid,'EXECUTE') AS enabled FROM pg_proc WHERE proname=$1",
+        ["github_webhook_" + remaining],
+      );
+      expect(rows).toEqual([{ enabled: false }]);
+      await operate("install");
+      await operate("enable");
+    }
     await operate("install", "pilot");
     expect(await operate("check")).toBe(true);
     expect(await operate("check", "pilot")).toBe(false);
@@ -1413,7 +1424,7 @@ it("isolates App execution, checks both grant lists and changes only matching Pe
     const project = await db.project.create({
       data: { workspaceId: team, name: "Team", creationKey: randomUUID() },
     });
-    await slots.create({
+    const teamSlot = await slots.create({
       data: { ...savedConnection(team, project.id, user), ...sharingConfirmation(user) },
     });
     const rows = () => slots.findMany({ orderBy: { projectId: "asc" } });
@@ -1432,14 +1443,14 @@ it("isolates App execution, checks both grant lists and changes only matching Pe
       expect(await response.json()).toEqual({ outcome: "recheck" });
     expect(await rows()).toEqual(
       before.map((row) =>
-        [active, archived, lost].some((match) => match.projectId === row.projectId)
+        [active, archived, lost, teamSlot].some((match) => match.projectId === row.projectId)
           ? { ...row, recheckAt: expect.any(Date) }
           : row,
       ),
     );
     const all = await send("installation", "suspend", { installation: { id: 22, account: null } });
     expect(await all.json()).toEqual({ outcome: "recheck" });
-    expect(await slots.count({ where: { recheckAt: { not: null } } })).toBe(6);
+    expect(await slots.count({ where: { recheckAt: { not: null } } })).toBe(7);
     expect(await receipts()).toHaveLength(0);
     expect(await db.outboxEvent.count()).toBe(0);
   } finally {
@@ -1640,7 +1651,7 @@ describe("signed App merges", () => {
       outcome: "processed",
     });
     expect(await facts.findMany({ orderBy: { workspaceId: "asc" } })).toMatchObject(
-      [first, second]
+      [first, second, slot]
         .sort((a, b) => a.workspaceId.localeCompare(b.workspaceId))
         .map(({ workspaceId, projectId }) => ({
           workspaceId,
@@ -1691,6 +1702,50 @@ describe("signed App merges", () => {
       await writing;
     }
   });
+
+  it.each(["loss", "move"])(
+    "keeps the original project and workspace after a wait for %s",
+    async (change) => {
+      const [first, second] = [await linkedApp(), await linkedApp()].sort((a, b) =>
+        a.workspaceId.localeCompare(b.workspaceId),
+      );
+      const { workspaceId, projectId } = first!;
+      const sibling = await db.project.create({
+        data: { workspaceId, name: "Sibling", creationKey: randomUUID() },
+      });
+      if (change === "move") {
+        const link = await linkPullRequest({ workspaceId, projectId: sibling.id }, 7n);
+        await db.completedTimerSessionPullRequest.update({
+          where: { id: link.id },
+          data: { connectionId: randomUUID(), accountId: "33" },
+        });
+      }
+      const { connection, pid } = await connectToTestDatabase();
+      let writing: Promise<Response> | undefined;
+      try {
+        await connection.query("BEGIN");
+        await connection.query('SELECT id FROM "Project" WHERE id=$1 FOR NO KEY UPDATE', [
+          projectId,
+        ]);
+        writing = deliver();
+        await waitForBlock(pid);
+        await connection.query(
+          change === "move"
+            ? 'UPDATE "ProjectGitHubRepository" SET "projectId"=$2 WHERE "projectId"=$1'
+            : `UPDATE "ProjectGitHubRepository" SET "accessLost"=true, url=NULL, "lossReason"='role_lost' WHERE "projectId"=$1`,
+          change === "move" ? [projectId, sibling.id] : [projectId],
+        );
+        await connection.query("COMMIT");
+        expect(await (await writing).json()).toEqual({ outcome: "processed" });
+        expect(await facts.findMany()).toMatchObject([
+          { workspaceId: second!.workspaceId, projectId: second!.projectId },
+        ]);
+      } finally {
+        await connection.end();
+        await writing;
+      }
+    },
+  );
 
   it("commits in order, continues past a lock timeout and finishes on redelivery", async () => {
     const rows = await Promise.all(Array.from({ length: 3 }, () => linkedApp()));
