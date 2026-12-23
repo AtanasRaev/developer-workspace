@@ -62,6 +62,7 @@ BEGIN
 EXCEPTION WHEN query_canceled OR OTHERS THEN
   -- PostgreSQL rolls back this call's writes but keeps its local position.
   IF next_workspace IS NULL THEN RAISE; END IF;
+  RAISE LOG 'github_webhook_merge failed: %', SQLSTATE;
   failed := true;
 END;
 $merge$;

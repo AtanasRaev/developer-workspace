@@ -624,6 +624,25 @@ it("matches each App marker by repository and number in a mixed page", async () 
   ]);
 });
 
+it("ignores App and pilot facts in another workspace or a sibling project", async () => {
+  const saved = await data(await sessionPr(input()), 201);
+  const sibling = await db.project.create({
+    data: { workspaceId: a.scope.workspaceId, name: "Sibling", creationKey: randomUUID() },
+  });
+  const other = await fixture();
+  for (const scope of [other.scope, { ...a.scope, projectId: sibling.id }]) {
+    const fact = { ...scope, repositoryId: "44", number: 31n, mergedAt: new Date() };
+    await db.gitHubPullRequestMerge.create({ data: fact });
+    await db.gitHubAppPullRequestMerge.create({ data: { ...fact, accountId: "33" } });
+  }
+  for (const connectionId of [a.slot.connectionId, null]) {
+    await links.update({ where: { id: saved.id }, data: { connectionId } });
+    expect(await data(await sessions())).toMatchObject([
+      { pullRequest: { id: saved.id, mergeStatus: null, mergedAt: null } },
+    ]);
+  }
+});
+
 it("keeps pilot merges separate even with the same project, repository and PR number", async () => {
   const saved = await data(await sessionPr(input()), 201);
   const startRequestKey = randomUUID();

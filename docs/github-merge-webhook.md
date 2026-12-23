@@ -32,7 +32,7 @@ The receiver checks each Personal workspace in workspace ID order. The current O
 
 The receiver holds one pool connection. Each function call commits at most one workspace. A local error or lock timeout rolls back that call. The receiver continues and returns 503 at the end. Deadline expiry or loss of the database connection also gives 503. After repair, redeliver the event manually. The receiver skips recorded workspaces. The first merge time stays fixed. Success gives HTTP 200 with `{"outcome":"processed"}` for new facts, repeats and no matches. Neither logs nor responses include the position or count.
 
-The [session list](api.md#session-merge-status-implemented-g4-part-2) shows the merge immediately after commit. No outbox event is necessary. A merge changes no connection, check time, task, time entry or link. There is no backfill. Creating a link does not create a fact. A later link can show an existing fact. Redelivery checks the links then present.
+The [session list](api.md#session-merge-status-implemented-g4-part-2) shows the merge immediately after commit. No outbox event is necessary. A merge changes no connection, check time, task, time entry or link. There is no backfill. Creating a link does not create a fact. A later link can show an existing fact. Redelivery checks the links then present. If the repository moves to another project, the fact stays in the original project, even after redelivery.
 
 ### Development activation (Planned, owner)
 

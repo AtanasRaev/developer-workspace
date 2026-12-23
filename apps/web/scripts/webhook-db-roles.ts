@@ -462,13 +462,17 @@ export async function webhookRoleOperation(
         enabled = await checkWebhook(db, kind, true);
         break;
       case "disable": {
-        // A part 1 installation has only the access function.
-        const legacy =
-          kind === "app" &&
-          !(await db.query("SELECT to_regprocedure($1) AS installed", [merge])).rows[0].installed;
-        await db.query(
-          `SET LOCAL ROLE ${owner}; REVOKE EXECUTE ON FUNCTION ${legacy ? access : routine} FROM ${receiver}; RESET ROLE`,
-        );
+        for (const { signature } of routines[kind]) {
+          if (
+            kind === "app" &&
+            !(await db.query("SELECT to_regprocedure($1) AS installed", [signature])).rows[0]
+              .installed
+          )
+            continue;
+          await db.query(
+            `SET LOCAL ROLE ${owner}; REVOKE EXECUTE ON FUNCTION ${signature} FROM ${receiver}; RESET ROLE`,
+          );
+        }
         break;
       }
       case "check":
