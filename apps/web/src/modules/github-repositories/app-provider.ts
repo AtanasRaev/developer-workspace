@@ -317,9 +317,11 @@ export class Expired extends Error {}
 class MissingPermission extends Error {}
 class Recheck extends Error {}
 
-type Stage = Exclude<Endpoint, "discovery"> | "signing";
+type Stage = Exclude<Endpoint, "discovery"> | "signing" | "item";
 export class SavedOperation {
+  constructor(readonly dataStage: "list" | "item" = "list") {}
   confirmationUsed = false;
+  pending?: ReturnType<SavedOperation["diagnostic"]>;
   private stage: Stage = "signing";
   private status?: number;
 
@@ -345,16 +347,17 @@ export class SavedOperation {
   }
 
   failure(error?: unknown) {
-    this.report(this.diagnostic(error));
+    this.pending = this.diagnostic(error);
   }
 
-  report(diagnostic: ReturnType<SavedOperation["diagnostic"]>) {
+  report() {
+    if (!this.pending) return;
     try {
       getLogger({ bindRequest: false }).warn(
         {
           event: "github.saved_operation_failed",
           correlationId: randomUUID(),
-          ...diagnostic,
+          ...this.pending,
         },
         "GitHub saved operation failed",
       );
@@ -365,8 +368,9 @@ export class SavedOperation {
   private outcome(error: unknown, status?: number) {
     if (error instanceof Paused) return "local_pause";
     if (error instanceof ProviderLimit) return "provider_limit";
-    if (error instanceof Denied || error === "access_denied") return "access_denied";
+    if (error instanceof Denied) return "access_denied";
     if (error instanceof Expired) return "expired";
+    if (error === "unavailable") return "unavailable";
     if (error === "check_race") return "check_race";
     if (status === undefined) return "request_error";
     return status === (this.stage === "token" ? 201 : 200)
@@ -449,7 +453,7 @@ async function withRepository<T>(
         repositoryId: repo.id,
         get: (path) =>
           permission
-            ? operation.send("list", data, path, token!, signal)
+            ? operation.send(operation.dataStage, data, path, token!, signal)
             : operation.send(
                 path.startsWith("/user/") ? "user" : "collaborator",
                 send,
@@ -490,14 +494,14 @@ export async function verifyAccess(app: App, target: Target, operation = new Sav
       },
     );
   } catch (error) {
-    // A competing success can require a second check before a loss is final.
+    // This records the provider denial only. The caller decides whether to save the loss.
+    operation.failure(error);
     if (error instanceof Denied)
       return {
         status: "lost",
         reason: error.reason,
         ...(error.visibility && { visibility: error.visibility }),
       } as const;
-    operation.failure(error);
     return { status: "unavailable" } as const;
   }
 }
@@ -536,7 +540,11 @@ export async function readWithApp<T extends { status: string }>(
     if (error instanceof ApiError || error instanceof Expired) throw error;
     if (error instanceof MissingPermission) return { status: "permission_missing" } as const;
     if (error instanceof Denied || error instanceof Recheck)
-      return { status: "recheck", diagnostic: operation.diagnostic(error) } as const;
+      return {
+        status: "recheck",
+        itemDenied: error instanceof Recheck && operation.dataStage === "item",
+        diagnostic: operation.diagnostic(error),
+      } as const;
     return { status: "temporary_failure", diagnostic: operation.diagnostic(error) } as const;
   }
 }

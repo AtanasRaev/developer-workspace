@@ -293,7 +293,7 @@ Use `GET /api/v1/workspaces/{id}/projects/{projectId}/github-repository/pull-req
 
 Use `POST .../tasks/{taskId}/pull-request-links/from-github`. Send `number`, `connectionRevision`, and `creationKey`. A new request needs a browser session, a current verified connection, an active project, and an open PR in the connected repository. The server derives the canonical URL. It saves a normal task link with no label. Manual URL requests keep their existing format.
 
-An exact retry reads the creation receipt with current workspace and task authorization. The PR can be closed and the repository can be disconnected. A removed link returns a conflict. A stale connection, missing permission, or unavailable PR also returns a conflict. A temporary provider failure returns `503 SERVICE_UNAVAILABLE`. No provider failure changes the saved connection.
+An exact retry reads the creation receipt with current workspace and task authorization. The PR can be closed and the repository can be disconnected. A removed link returns a conflict. A stale connection, missing permission, or unavailable PR also returns a conflict. A temporary provider failure returns `503 SERVICE_UNAVAILABLE`. A pilot request leaves the connection unchanged. For a saved App, a full check can confirm loss.
 
 ## Herdr device routes (Implemented, v0.7 slice 3)
 
@@ -731,19 +731,21 @@ Only a complete empty result without omissions can suggest installation. Each li
 
 ### Saved connections (Implemented, G2)
 
-A successful check updates the name, login, effective permission and `verifiedAt`. A confirmed loss clears the URL and sets `access_lost` and `lossReason`. A visibility change records the new visibility and requires another successful check. Recovery requires the same App, installation, account, repository and GitHub user. A temporary failure gives 503 and preserves the connection. This includes a different installation, App or user ID in a numeric lookup. A different user ID in the collaborator lookup by login gives `role_lost`. A repository scope denial can establish `repository_removed`. The server reserves `repository_deleted` for a future webhook. Links and attachments still require the pilot.
+A successful check updates the name, login, effective permission and `verifiedAt`. A confirmed loss clears the URL and sets `access_lost` and `lossReason`. A visibility change records the new visibility and requires another successful check. Recovery requires the same App, installation, account, repository and GitHub user. A temporary failure gives 503 and preserves the connection. This includes a different installation, App or user ID in a numeric lookup. A different user ID in the collaborator lookup by login gives `role_lost`. A repository scope denial can establish `repository_removed`. The server reserves `repository_deleted` for a future webhook. See [saved links and attachments](#saved-links-and-attachments-implemented-g3-part-2).
 
 ### Saved repository lists (Implemented, G3 part 1)
 
 Use the Personal Owner session that belongs to the connector. Append `/pull-requests`, `/branches`, `/commits` or `/issues` to the repository path. Send a GET request with the current `revision` and an optional `page` from 1 to 50. The default is 1. The response has the same fields and page limits as the [pilot](github-repository-pilot.md). Commits use the default branch. The issues list excludes pull requests.
 
-The project must be active. For a choice, a manual check or an automatic check, `verifiedAt` records the database time before the first GitHub call. An automatic success updates the name, URL, login, role, permissions and verification time. It keeps the revision. A confirmed loss increases the revision and clears the URL. Use a manual check for recovery. A manual check increases the revision when the server saves its result.
+A new repository list request, a repository choice and a manual check require an active project. Archive does not cancel an automatic check after a denial. The server can also save an automatic check that started before archive. The check can update only the connection. If it confirms loss, the request returns the access loss code. If it confirms access after archive, the list request returns `github_archived`.
+
+For a choice, a manual check or an automatic check, `verifiedAt` records the database time before the first GitHub call. An automatic success updates the name, URL, login, role, permissions and verification time. It keeps the revision. A confirmed loss increases the revision and clears the URL. Use a manual check for recovery. A manual check increases the revision when the server saves its result.
 
 The server checks access again at 9 minutes 50 seconds. This gives a margin of 10 seconds before the ten-minute limit. A database round trip of 10 seconds or more also requires a new check. If access expires during a list request, the server can check once more and repeat the read once. A second expiry gives 503. The server discards expired data.
 
 The state request for the pilot or a saved connection uses one SQL statement. A saved list uses one statement immediately before the data request and one after token cleanup. The first includes the installation pause. Each statement checks the session, Personal Owner, membership, project and connection together. The final statement decides the response. A change that commits after that statement starts is a later event.
 
-A list can use a successful check of the same connection that finishes during the request. This includes a manual check. A disconnect and a new choice invalidate the old request even for the same repository and revision.
+A list can use a successful check of the same connection that finishes during the request. This includes a manual check. If another check saves a visibility loss on the same connection, each list returns its access loss code. A disconnect and a new choice invalidate the old request even for the same repository and revision.
 
 One list request can make at most four full access checks and two requests for list data. The server can check at entry, after expiry and after a data denial. If an earlier or simultaneous denial conflicts with a saved success, the server can make one additional check per request. A second unresolved conflict gives 503.
 
@@ -761,3 +763,21 @@ The repository state can include `capabilities` on GET and manual check. The cho
 | `issues`                | Issues read permission                                               |
 
 Each list value is `available` or `permission_missing` from the last successful check. It is `unknown` if the permission record is missing or its revision differs from the current revision. This includes a successful G2 check after rollback. It is also `unknown` after a loss or when the Owner cannot check. A list request always checks the current installation permissions.
+
+### Saved links and attachments (Implemented, G3 part 2)
+
+Use the existing [task PR link](#link-an-open-pull-request-to-a-task-implemented-v03), [session PR link](completed-timer-session-pr-links.md#api-implemented-v03) and [attachment](#github-attachments-implemented-in-the-repository) requests. Use the Personal Owner session of the connector. Send the revision from the repository state. Each new PR link requires an open PR. A session link can still open after the PR closes. A task link keeps its original URL.
+
+The two PR creation routes share a limit of 20 new verifications per user per UTC minute on saved connections. Excess requests give 429. Attachment creation and opening keep their separate shared limit. A confirmed retry requires the same parent, creation key, target and original revision. The retry needs no GitHub request or quota. The receipt keeps the request revision even if a successful check increased the current revision during creation. If verification fails, the server checks authorization and the receipt again. It returns an exact match without a failure event. A sign-out, a missing parent, a reused key or a removed record takes precedence over the original error. If a database error prevents the receipt check, the server returns the original error.
+
+The [list access checks](#saved-repository-lists-implemented-g3-part-1) and installation pause apply. Each lookup needs Metadata and only Pull requests for a PR, Issues for an issue or Contents for a branch or commit. An item response of 401, 403 without a rate limit, 404 or 410 starts one full check. Confirmed loss, missing permission and an unavailable item give distinct conflict details. An inconclusive check gives 503.
+
+Lists of saved records do not contact GitHub or change the connection, links or attachments. Authentication on the task PR and completed session lists can refresh the session or repair missing Personal records. For session links and attachments, `canOpen` requires the Owner, connector, configured App, repository and account to match. Loss or a missing permission in the snapshot sets `canOpen` to false.
+
+A create or open starts one full check if the snapshot is old, unknown or lacks the required permission. One check covers all three conditions. If the permission is still missing, the server returns 409 with the permission code for that item. Archive permits verified opens, including this check, and confirmed retries. It blocks new links, attachments and removals.
+
+After a denial, a full check that confirms loss gives the access loss code for all projects. If the check confirms access on an archived project, a repository list or create request gives `github_archived`. An open gives the same response on active and archived projects. It returns the permission code for a missing grant, the unavailable code for a missing item or 503 for an inconclusive result.
+
+One item request can make at most four full checks and two item requests to GitHub. The server can check at entry, after expiry and after a denial. It can make one additional check to resolve a conflict between concurrent checks. A second expiry or unresolved conflict gives 503.
+
+After loss or disconnect, keep the saved text. Removal on an active project still works. A connection to the same repository and account permits opening again. For a pilot session link without an account ID, the server needs a matching configured pilot to identify the account. The pilot can open a session link from the saved App only if the stored owner account ID matches the pilot account. Session links from the saved App always have null `mergeStatus` and `mergedAt`.

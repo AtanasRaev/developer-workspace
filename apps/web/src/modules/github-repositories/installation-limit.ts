@@ -33,11 +33,13 @@ async function pause(key: string, headers: Headers) {
     VALUES (${key}, statement_timestamp() + ${delay} * interval '1 millisecond', ${fallback ? 1 : 0})
     ON CONFLICT (key) DO UPDATE SET (deadline, count) = (
       SELECT greatest(prior.deadline, excluded.deadline +
-               (least(3600, 60 << exponent) - 60) * interval '1 second'),
-             excluded.count + exponent
-      FROM (SELECT CASE WHEN excluded.count = 1
-                   AND prior.deadline >= statement_timestamp() - interval '1 hour'
-               THEN least(6, greatest(0, prior.count)) ELSE 0 END AS exponent) AS backoff
+               (least(3600, 60 << greatest(0, next_count - 1)) - 60) * interval '1 second'),
+             next_count
+      FROM (SELECT CASE
+        WHEN excluded.count = 0 THEN 0
+        WHEN prior.deadline > statement_timestamp() THEN prior.count
+        WHEN prior.deadline >= statement_timestamp() - interval '1 hour' THEN least(7, prior.count + 1)
+        ELSE 1 END AS next_count) AS backoff
     )`;
 }
 

@@ -16,15 +16,15 @@ import {
   type GitHubRepositoryWrite,
 } from "@devws/contracts";
 import { readContext } from "./read-context";
-import { Paused } from "./installation-limit";
+import { readSaved } from "./saved-read";
 import { ApiError } from "@/lib/api/errors";
 import { limitRequestsPerMinute } from "@/lib/api/rate-limit";
 import { getDb } from "@/lib/db";
 import { isUniqueViolation } from "@/lib/prisma-errors";
 import { type Principal } from "@/modules/workspaces/authorization";
 import { resolveGitHubConnection, slotSelect, type Connection, type Slot } from "./connection";
-import { Expired, readWithApp, hasPermission, type Permission } from "./app-provider";
-import { appState, checkApp, lockConnectionProject, fresh, savedAccess } from "./flow";
+import { type Permission } from "./app-provider";
+import { appState, checkApp, lockConnectionProject, savedAccess } from "./flow";
 import {
   listGitHubBranches,
   listGitHubCommits,
@@ -177,57 +177,13 @@ async function list<
   if (revision !== slot.revision) throw conflict("github_revision");
   await limitRequestsPerMinute(`github|list|${principal.userId}`, 30);
   const access = savedAccess(context, accessLost);
-  async function refresh(before: typeof access.first) {
-    const checked = await access.check(before);
-    if (checked.accessLost) throw conflict(accessLost);
-    return access.current();
-  }
-
-  let before = access.first;
-  if (!fresh(before)) before = await refresh(before);
-  for (let attempt = 0; ; attempt++) {
-    try {
-      if (!fresh(before)) throw new Expired();
-      const result = await readWithApp(
-        before.app,
-        access.target,
-        permission,
-        access.operation,
-        async () => {
-          const gate = await access.current(true);
-          if (gate.paused) throw new Paused();
-          if (!fresh(gate)) throw new Expired();
-        },
-        (source) => read(source, page),
-      );
-      const after = await access.current();
-      if (result.status === "temporary_failure") {
-        access.operation.report(
-          "diagnostic" in result ? result.diagnostic : access.operation.diagnostic(),
-        );
-        throw new ApiError("SERVICE_UNAVAILABLE");
-      }
-      if (result.status === "recheck") {
-        const checked = await refresh(after);
-        if (fresh(checked) && !hasPermission(checked.slot.listPermissions!, permission)) {
-          access.operation.failure("permission_missing");
-          return { status: "permission_missing" } as const;
-        }
-        access.operation.report(result.diagnostic);
-        throw new ApiError("SERVICE_UNAVAILABLE");
-      }
-      if (!fresh(after)) throw new Expired();
-      if (result.status === "permission_missing") access.operation.failure(result.status);
-      return result;
-    } catch (error) {
-      if (!(error instanceof Expired)) throw error;
-      if (attempt) {
-        access.operation.failure(error);
-        throw new ApiError("SERVICE_UNAVAILABLE");
-      }
-      before = await refresh(await access.current());
-    }
-  }
+  return readSaved(
+    access,
+    accessLost,
+    permission,
+    (source) => read(source, page),
+    (value) => value,
+  ).finally(() => access.operation.report());
 }
 
 export async function readGitHubPullRequests(

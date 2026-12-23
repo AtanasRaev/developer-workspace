@@ -185,7 +185,7 @@ type CommitOperation = { commitPage: number };
 type RepositoryOperation =
   | AttachmentOperation
   | { page: number }
-  | { number: number }
+  | { number: number; allowClosed?: boolean }
   | BranchOperation
   | CommitOperation
   | IssueOperation;
@@ -472,10 +472,11 @@ export function listGitHubPullRequests(pilot: Reader, page: number): Promise<Pul
 }
 
 export function verifyGitHubPullRequest(
-  pilot: Pilot,
+  pilot: Reader,
   number: number,
+  allowClosed = false,
 ): Promise<PullRequestSelection> {
-  return withVerifiedRepository(pilot, { number });
+  return withVerifiedRepository(pilot, { number, allowClosed });
 }
 
 type AttachmentOperation = { attachment: GitHubAttachmentTarget };
@@ -492,10 +493,14 @@ type AttachmentVerification =
   | ProviderFailure;
 
 export function verifyGitHubAttachment(
-  pilot: Pilot,
+  pilot: Reader,
   target: GitHubAttachmentTarget,
 ): Promise<AttachmentVerification> {
-  if (attachmentBackoff?.binding === pilot.fingerprint && attachmentBackoff.until > Date.now())
+  if (
+    "fingerprint" in pilot &&
+    attachmentBackoff?.binding === pilot.fingerprint &&
+    attachmentBackoff.until > Date.now()
+  )
     return Promise.resolve({ status: "temporary_failure" });
   const attachment = GitHubAttachmentTarget.parse(target);
   return withVerifiedRepository(pilot, { attachment });
@@ -593,7 +598,7 @@ function withVerifiedRepository(
 ): Promise<PullRequestListing>;
 function withVerifiedRepository(
   pilot: Reader,
-  operation: { number: number },
+  operation: { number: number; allowClosed?: boolean },
 ): Promise<PullRequestSelection>;
 function withVerifiedRepository(pilot: Reader, operation: BranchOperation): Promise<BranchListing>;
 function withVerifiedRepository(pilot: Reader, operation: CommitOperation): Promise<CommitListing>;
@@ -958,7 +963,7 @@ async function readRepository(
         logFailure("scope_mismatch");
         return { status: "temporary_failure" };
       }
-      return pr.state === "open"
+      return pr.state === "open" || operation.allowClosed
         ? { status: "selected", url: canonical.data, repositoryName: name }
         : { status: "unavailable" };
     }

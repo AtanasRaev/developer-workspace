@@ -83,7 +83,7 @@ BEGIN
   PERFORM 1 FROM public."CompletedTimerSessionPullRequest" AS a
     WHERE a."workspaceId" = bound_workspace AND a."projectId" = connected_project
       AND a."repositoryId" = repository_id AND a."number" = pull_request_number
-      AND a."removedAt" IS NULL;
+      AND a."removedAt" IS NULL AND a."connectionId" IS NULL;
   IF NOT FOUND THEN RETURN 'ignored'; END IF;
 
   INSERT INTO public."GitHubWebhookDelivery" ("deliveryId", "workspaceId", "bodyDigest")

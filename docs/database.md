@@ -562,6 +562,30 @@ The key `github|list|<userId>` in `RateLimit` counts list requests. Better Auth 
 
 The server uses a valid `Retry-After` value. It uses `X-RateLimit-Reset` only when `X-RateLimit-Remaining` is zero. The later deadline applies. Concurrent writes also keep the later deadline. The maximum delay is one hour. This covers an hourly reset and limits the effect of an incorrect date. A new response can extend the pause.
 
-Without a usable deadline, the first pause lasts one minute. Each subsequent limit doubles the delay up to one hour. The database restricts `count` to 0 through 7. A usable deadline resets the count. The server ignores the count more than one hour after the last deadline. Each pause write removes up to 100 other rows past that point, oldest first. It skips locked rows. Rows can stay longer if writes stop, locks persist or a backlog remains.
+Without a usable deadline, the first pause lasts one minute. Other limit responses during the pause do not increase the count. The first limit after the pause ends doubles the delay, up to one hour, if it arrives within one hour of the deadline. The database restricts `count` to 0 through 7. A usable deadline resets the count. The server ignores the count more than one hour after the last deadline. Each pause write removes up to 100 other rows past that point, oldest first. It skips locked rows. Rows can stay longer if writes stop, locks persist or a backlog remains.
 
 The runtime role can read the three connection columns. It can write only the mask and its revision. It can read, insert and delete pauses. It can update only `deadline` and `count`. The trigger function has no public or runtime execution grant. The receiver and worker get no new grants. For a custom role, apply the connection and pause grants in `runtimeGrants`. On rollback, keep the migration and grants. G2 ignores the new fields and table. Check the migration ledger and checksum before recovery. If the migration failed, get owner approval before changing the ledger.
+
+## GitHub session link origin (Implemented, G3 part 2)
+
+Migration `20261223130000_github_session_link_origin` adds two nullable columns to `CompletedTimerSessionPullRequest`. It sets a two-second lock timeout. It changes no existing row. A null `connectionId` identifies the pilot. A saved App link keeps the UUID of its connection after removal or disconnect. A foreign key to the current slot would lose this history. New links store the GitHub owner account ID for checks after reconnection. Older pilot links have a null `accountId`.
+
+The runtime table grants cover both columns. The webhook installer grants the function owner read access to `connectionId` only in addition to its existing grants. The receiver and worker get no new grants. The exports omit both fields. They identify internal access and merge checks. The workspace export keeps the repository, PR number and original revision.
+
+Apply the migration before the new server. If the database has an installed receiver, use this order.
+
+1. Disable webhook delivery.
+2. Stop the receiver.
+3. Disable receiver execution of the ingest function.
+4. Apply the migration.
+5. Install the updated [ingest function and column grant](github-merge-webhook.md#operator-procedure-implemented-v03).
+6. Verify the function, grants and disabled receiver execution.
+7. Start the new server only after these checks pass.
+8. Enable receiver execution when approved.
+9. Verify the enabled state.
+10. Start the receiver.
+11. Resume delivery.
+
+The migration alone does not replace the function. If the pilot returns, the old function can accept a merge for a saved App link. The new function does not undo a merge that the old function accepted. Keep the migration, grant and updated function on application rollback.
+
+The G2 and G3 part 1 readers ignore both columns. With a saved App connection, they show the session link as text. With a matching pilot connection, they can open it as a pilot link. Both builds can show a pilot merge status and time for a saved App link with the same project, repository and PR number. This display does not change the merge record.

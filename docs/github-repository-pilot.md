@@ -131,4 +131,8 @@ For the Personal connection API, use the [separate development App](github-app-d
 
 ## Saved repository lists (Implemented, G3 part 1)
 
-The [saved list API](api.md#saved-repository-lists-implemented-g3-part-1) uses the development App. It supports installations with all or selected repositories. Each list uses a token for one repository. A missing Issues permission does not block branches or commits. The pilot keeps its existing permission combinations and limits. Keep the pilot settings unchanged. The project page has no new controls. Saved connections do not supply links, attachments or merge events yet.
+The [saved list API](api.md#saved-repository-lists-implemented-g3-part-1) uses the development App. It supports installations with all or selected repositories. Each list uses a token for one repository. A missing Issues permission does not block branches or commits. The pilot keeps its existing permission combinations and limits. Keep the pilot settings unchanged. The project page has no new controls.
+
+## Saved links and attachments (Implemented, G3 part 2)
+
+The [item API](api.md#saved-links-and-attachments-implemented-g3-part-2) uses the same App access checks. The pilot still uses its original permission combinations. Its session redirects still verify the repository with Metadata read. Keep the updated [ingest function](database.md#github-session-link-origin-implemented-g3-part-2) on rollback.

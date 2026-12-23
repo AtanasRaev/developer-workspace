@@ -1223,6 +1223,7 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
       const sessionLink =
         "preserveCompletedSessions" in fixture
           ? await client.completedTimerSessionPullRequest.create({
+              omit: { connectionId: true, accountId: true },
               data: {
                 workspaceId,
                 projectId: active.id,
@@ -1479,7 +1480,7 @@ describe.each(PROJECT_UPGRADES)("deployed $slice migration upgrade", (fixture) =
           ),
         ).toEqual(sessionLink ? [{ startRequestKey: legacyWebStart }] : []);
         expect(await client.completedTimerSessionPullRequest.findMany()).toEqual(
-          sessionLink ? [sessionLink] : [],
+          sessionLink ? [{ ...sessionLink, connectionId: null, accountId: null }] : [],
         );
         expect(await client.gitHubWebhookDelivery.count()).toBe(0);
         expect(await client.gitHubPullRequestMerge.findMany()).toEqual(

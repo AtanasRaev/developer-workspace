@@ -32,7 +32,7 @@ import {
   type Permission,
   type Target,
 } from "./app-provider";
-import { readContext, savedSelect, type Context, type Saved } from "./read-context";
+import { readContext, savedSelect, type Context, type Saved, type OpenItem } from "./read-context";
 import { slotSelect, type Slot } from "./connection";
 
 const conflict = (code = "github_connection_changed") =>
@@ -142,6 +142,7 @@ async function locked<T>(
     app: App,
     checkExpiry: CheckExpiry,
   ) => Promise<T>,
+  allowArchived = false,
 ) {
   return getDb().$transaction(async (db) => {
     const { scope, project, checkExpiry } = await lockConnectionProject(
@@ -151,7 +152,7 @@ async function locked<T>(
       projectId,
     );
     const app = requireApp();
-    if (project.archivedAt) throw conflict("github_archived");
+    if (!allowArchived && project.archivedAt) throw conflict("github_archived");
     const slot = await db.projectGitHubRepository.findUnique({
       where: { workspaceId_projectId: scope },
       select: savedSelect,
@@ -296,11 +297,9 @@ export async function writeFlow(
   const selected = selection(row.result);
   const operation = new SavedOperation();
   const verified = await verifyAccess(initialApp, selected, operation);
+  operation.report();
   if (verified.status === "unavailable") throw new ApiError("SERVICE_UNAVAILABLE");
-  if (verified.status === "lost") {
-    operation.failure("access_denied");
-    throw conflict("github_" + verified.reason);
-  }
+  if (verified.status === "lost") throw conflict("github_" + verified.reason);
   try {
     const chosen = await locked(
       principal,
@@ -445,7 +444,9 @@ export async function callback(principal: Principal, query: GitHubCallback) {
   return destination(result.status);
 }
 
-function hasSnapshot(slot: Slot): slot is Slot & { listPermissions: number; verifiedAt: Date } {
+export function hasSnapshot(
+  slot: Slot,
+): slot is Slot & { listPermissions: number; verifiedAt: Date } {
   return (
     slot.listPermissions !== null &&
     slot.permissionsRevision === slot.revision &&
@@ -473,9 +474,13 @@ export function fresh({ slot, started, sent }: { slot: Slot; started: Date; sent
 
 // The caller checks the request revision once. Only checks of the same
 // connection may change it while this request is in progress.
-export function savedAccess(initial: Context, accessLost?: string) {
+export function savedAccess(
+  initial: Context,
+  accessLost?: string,
+  item?: { original: Saved; open?: OpenItem; operation: SavedOperation },
+) {
   const { principal, workspaceId } = initial;
-  const operation = new SavedOperation();
+  const operation = item?.operation ?? new SavedOperation();
   const automatic = accessLost !== undefined;
 
   function binding(slot: Saved | null, app: App) {
@@ -484,14 +489,20 @@ export function savedAccess(initial: Context, accessLost?: string) {
     return slot;
   }
 
-  function snapshot(context: Context, previous?: Saved) {
+  type Phase = "data" | "check" | "result";
+  function validate(
+    row: Saved | null,
+    project: Context["project"],
+    previous?: Saved,
+    phase: Phase = "result",
+  ) {
     const app = requireApp();
-    if (context.project.archivedAt) throw conflict("github_archived");
-    const slot = binding(context.slot, app);
+    if (phase !== "check" && !item?.open && project.archivedAt) throw conflict("github_archived");
+    const slot = binding(row, app);
     if (slot.revision === 2147483647) throw conflict("github_revision");
     if (previous) sameConnection(slot, previous);
     if (accessLost && slot.accessLost) throw conflict(accessLost);
-    return { ...context, app, slot };
+    return { app, slot };
   }
 
   // G1 prevents changes to the IDs of a bound connection. Account type and
@@ -501,78 +512,99 @@ export function savedAccess(initial: Context, accessLost?: string) {
       slot.connectionId !== previous.connectionId ||
       slot.revision < previous.revision ||
       slot.accountType !== previous.accountType ||
-      slot.visibility !== previous.visibility ||
+      (!slot.accessLost && slot.visibility !== previous.visibility) ||
       (slot.revision !== previous.revision && !slot.accessLost && !hasSnapshot(slot))
     )
       throw conflict();
   }
 
-  const first = snapshot(initial);
+  const first = { ...initial, ...validate(initial.slot, initial.project, item?.original) };
   const target = identity(first.slot);
   const projectId = first.slot.projectId;
-  async function current(checkPause = false) {
-    return snapshot(await readContext(principal, workspaceId, projectId, checkPause), first.slot);
+  async function current(phase: Phase = "result") {
+    const context = await readContext(
+      principal,
+      workspaceId,
+      projectId,
+      phase === "data",
+      item?.open,
+    );
+    return { ...context, ...validate(context.slot, context.project, first.slot, phase) };
   }
 
-  async function check(before: typeof first): Promise<Slot> {
+  async function check(before: typeof first, permission?: Permission): Promise<Slot> {
+    const previous = operation.pending;
     const result = await verifyAccess(before.app, target, operation);
-    if (result.status === "unavailable") throw new ApiError("SERVICE_UNAVAILABLE");
-    const value = await locked(principal, workspaceId, projectId, async (db, scope, row, app) => {
-      const slot = binding(row, app);
-      sameConnection(slot, before.slot);
-      const competing =
-        slot.revision !== before.slot.revision ||
-        slot.verifiedAt!.getTime() !== before.slot.verifiedAt!.getTime();
-      if (competing && slot.accessLost) return slot;
-      if (competing && slot.verifiedAt! >= before.started) {
-        // Equal millisecond timestamps do not establish which check started first.
-        if (result.status === "verified") return slot;
-        return null;
-      }
-      const revision =
-        automatic && result.status === "verified" ? slot.revision : slot.revision + 1;
-      const data =
-        result.status === "verified"
-          ? {
-              accessLost: false,
-              lossReason: null,
-              url: result.url,
-              name: result.name,
-              githubLogin: result.githubLogin,
-              repositoryRole: result.repositoryRole,
-              listPermissions: result.listPermissions,
-              verifiedAt: before.started,
-              permissionsRevision: revision,
-            }
-          : {
-              accessLost: true,
-              url: null,
-              lossReason: result.reason,
-              ...("visibility" in result ? { visibility: result.visibility } : {}),
-            };
-      return db.projectGitHubRepository.update({
-        where: { workspaceId_projectId: scope },
-        data: { ...data, revision },
-        select: slotSelect,
-      });
-    });
-    if (value) {
-      if (value.accessLost) operation.failure("access_denied");
-      return value;
+    if (result.status === "unavailable") {
+      await current();
+      throw new ApiError("SERVICE_UNAVAILABLE");
     }
+    if (
+      result.status === "verified" &&
+      permission &&
+      !hasPermission(result.listPermissions, permission)
+    )
+      operation.failure("permission_missing");
+    const value = await locked(
+      principal,
+      workspaceId,
+      projectId,
+      async (db, scope, row, app) => {
+        const slot = binding(row, app);
+        sameConnection(slot, before.slot);
+        const competing =
+          slot.revision !== before.slot.revision ||
+          slot.verifiedAt!.getTime() !== before.slot.verifiedAt!.getTime();
+        // Equal start times do not establish which check started first.
+        if (competing && (slot.accessLost || slot.verifiedAt! >= before.started)) {
+          operation.pending = previous;
+          return slot.accessLost || result.status === "verified" ? slot : null;
+        }
+        const revision =
+          automatic && result.status === "verified" ? slot.revision : slot.revision + 1;
+        const data =
+          result.status === "verified"
+            ? {
+                accessLost: false,
+                lossReason: null,
+                url: result.url,
+                name: result.name,
+                githubLogin: result.githubLogin,
+                repositoryRole: result.repositoryRole,
+                listPermissions: result.listPermissions,
+                verifiedAt: before.started,
+                permissionsRevision: revision,
+              }
+            : {
+                accessLost: true,
+                url: null,
+                lossReason: result.reason,
+                ...("visibility" in result ? { visibility: result.visibility } : {}),
+              };
+        return db.projectGitHubRepository.update({
+          where: { workspaceId_projectId: scope },
+          data: { ...data, revision },
+          select: slotSelect,
+        });
+      },
+      // An automatic check can update only the same connection after archive.
+      automatic,
+    );
+    if (value) return value;
     if (operation.confirmationUsed) {
       operation.failure("check_race");
       throw new ApiError("SERVICE_UNAVAILABLE");
     }
     operation.confirmationUsed = true;
-    return check(await current());
+    return check(await current(automatic ? "check" : "result"), permission);
   }
-  return { first, current, check, target, operation };
+  return { first, current, check, target, operation, validate };
 }
 
 export async function checkApp(context: Context) {
   const { principal } = context;
   await limit(principal, "check");
   const access = savedAccess(context);
-  return { state: appState(await access.check(access.first), principal.userId) };
+  const slot = await access.check(access.first).finally(() => access.operation.report());
+  return { state: appState(slot, principal.userId) };
 }

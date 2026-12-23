@@ -67,7 +67,7 @@ const excluded = {
   ],
   ProjectRepositoryLink: ["creationFingerprint", "creationKey", "revision"],
   TaskPullRequestLink: ["creationFingerprint", "creationKey", "revision"],
-  CompletedTimerSessionPullRequest: ["creationKey"],
+  CompletedTimerSessionPullRequest: ["creationKey", "connectionId", "accountId"],
   GitHubAttachment: [
     "accountId",
     "issueNodeId",
