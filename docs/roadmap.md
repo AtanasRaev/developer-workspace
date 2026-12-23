@@ -53,11 +53,17 @@ The [project slot](database.md#github-project-connections-implemented-g1) can st
 
 ### Personal connection API (Implemented in the repository, G2)
 
-The [API](api.md#personal-github-app-connections-implemented-g2) supports authorization, repository choice, access checks and offline disconnect. The connection stores the effective base permission. A loss keeps the last successful role and verification time. The resolver still blocks provider reads for saved connections. The [development App](github-app-development.md) requires separate owner setup. Live checks and page controls remain open.
+The [API](api.md#personal-github-app-connections-implemented-g2) supports authorization, repository choice, access checks and offline disconnect. The connection stores the effective base permission. A loss keeps the last successful role and verification time. The [development App](github-app-development.md) requires separate owner setup. Live checks and page controls remain open.
+
+### Personal repository lists (Implemented in the repository, G3 part 1)
+
+The [saved list API](api.md#saved-repository-lists-implemented-g3-part-1) supports open pull requests, branches, default branch commits and issues. It checks access, restricts each token to one repository and shares installation limits across servers. Production stays off.
 
 ### Next phases (Planned)
 
-G3 uses saved connections for lists, links and attachments. Wait until this G2 build is the oldest rollback target before changing the attachment database constraint. Then enable writes for owner names with underscores in attachments, manual repository links and task and completed session pull request links. Test the G2 readers on the new rows before deployment.
+Complete G3 with task and completed session links and attachments. Keep saved links separate from pilot merge results.
+
+After a production release that includes G2, check that every rollback target includes G2 before changing the attachment database constraint. Then enable writes for owner names with underscores in attachments, manual repository links and task and completed session pull request links. Test the G2 readers on the new rows before deployment.
 
 G4 adds webhook handling for multiple repositories. G5 adds Team authorization and confirmation. G6 expands repository details and CI status. The pilot remains until the owner moves the existing project.
 

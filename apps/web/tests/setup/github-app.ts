@@ -55,7 +55,8 @@ export const lookup = Object.keys(answers).slice(5, 10);
 export const authorization = Object.keys(answers).slice(0, 4);
 export function fakeApp() {
   configureApp();
-  const handlers: Record<string, (url: URL) => Response | Promise<Response>> = {};
+  const handlers: Record<string, (url: URL, init: RequestInit) => Response | Promise<Response>> =
+    {};
   const calls = vi.fn(async (input: string, init: RequestInit) => {
     init.signal?.throwIfAborted();
     const url = new URL(input);
@@ -101,7 +102,7 @@ export function fakeApp() {
       )
         throw new Error("Invalid exchange");
     }
-    if (handlers[path]) return handlers[path](url);
+    if (handlers[path]) return handlers[path](url, init);
     const answer = answers[path as keyof typeof answers];
     if (answer === undefined) throw new Error("Unexpected request");
     if (answer === null) return new Response(null, { status: 204 });

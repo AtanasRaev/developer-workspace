@@ -23,8 +23,12 @@ import { POST as createProject } from "@/app/api/v1/workspaces/[id]/projects/rou
 import { PATCH as updateTimer } from "@/app/api/v1/workspaces/[id]/timer/route";
 import { PrismaClient } from "@/generated/prisma/client";
 import { getDb, poolConfig } from "@/lib/db";
-import { changeGitHubRepository, readGitHubRepository } from "@/modules/github-repositories";
-import { fakeApp } from "../setup/github-app";
+import {
+  changeGitHubRepository,
+  readGitHubRepository,
+  readGitHubBranches,
+} from "@/modules/github-repositories";
+import { fakeApp, installation, issued, lookup, repo } from "../setup/github-app";
 import { callback, readFlow, writeFlow } from "@/modules/github-repositories/flow";
 import { configureGitHubPilot, mockGitHub } from "../setup/github-pilot";
 import { readOnboardingSteps } from "@/modules/onboarding";
@@ -859,7 +863,7 @@ it("can complete a Personal connection with the restricted runtime grants", asyn
     data: { workspaceId, name: "Flow", creationKey: randomUUID() },
   });
   const args = [{ authMethod: "session", userId, sessionId }, workspaceId, projectId] as const;
-  fakeApp();
+  const { handlers } = fakeApp();
   try {
     const start = await writeFlow(...args, { action: "start" });
     if (!("authorizeUrl" in start)) throw new Error("Missing authorization URL");
@@ -871,6 +875,25 @@ it("can complete a Personal connection with the restricted runtime grants", asyn
       action: "choose",
       repositoryId: flow.candidates[0]!.repositoryId,
       flowId: flow.flowId,
+    });
+    const permissions = { metadata: "read", contents: "read" };
+    handlers[lookup[0]!] = () => Response.json({ ...installation, permissions });
+    handlers[lookup[1]!] = (_, init) =>
+      Response.json(
+        { ...issued, permissions: JSON.parse(String(init.body)).permissions },
+        { status: 201 },
+      );
+    handlers["/repos/" + repo.full_name + "/branches"] = () => Response.json([{ name: "main" }]);
+    await fixtureDb.projectGitHubRepository.updateMany({
+      where: { projectId },
+      data: { verifiedAt: new Date(0) },
+    });
+    expect(await readGitHubBranches(...args, { revision: 1, page: 1 })).toMatchObject({
+      names: ["main"],
+    });
+    expect((await readGitHubRepository(...args)).capabilities).toMatchObject({
+      branches: "available",
+      issues: "permission_missing",
     });
     expect(
       (await changeGitHubRepository(...args, { action: "check", revision: 1 })).state.status,
@@ -895,6 +918,7 @@ it("limits flow updates after setup and an upgrade with default privileges", asy
       CREATE TABLE "WorkspaceMember" ("workspaceId" uuid, "userId" uuid, PRIMARY KEY ("workspaceId","userId"));
       CREATE TABLE "Session" (id uuid PRIMARY KEY);
       CREATE TABLE "ProjectGitHubRepository" (LIKE public."ProjectGitHubRepository");
+      ALTER TABLE "ProjectGitHubRepository" DROP COLUMN "listPermissions";
       ALTER DEFAULT PRIVILEGES IN SCHEMA ${schema} GRANT ALL ON TABLES TO devws_app_runtime;
       ALTER DEFAULT PRIVILEGES IN SCHEMA ${schema} GRANT UPDATE ON TABLES TO PUBLIC;`);
     await operator.query(
@@ -903,8 +927,21 @@ it("limits flow updates after setup and an upgrade with default privileges", asy
         "utf8",
       ),
     );
+    await operator.query(
+      await readFile(
+        "prisma/migrations/20261223120000_github_list_permissions/migration.sql",
+        "utf8",
+      ),
+    );
     await client.connect();
     for (const name of ["public", schema]) {
+      await client.query(
+        `UPDATE ${name}."ProjectGitHubRepository" SET "listPermissions" = "listPermissions" WHERE false`,
+      );
+      const { rows } = await client.query(
+        `SELECT has_function_privilege(current_user, '${name}.guard_github_list_permissions()', 'EXECUTE') AS allowed`,
+      );
+      expect(rows[0].allowed).toBe(false);
       const table = `${name}."GitHubConnectionFlow"`;
       await client.query(`UPDATE ${table} SET "stateHash"=null, result=null WHERE false`);
       for (const field of [

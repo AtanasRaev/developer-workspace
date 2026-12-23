@@ -1896,6 +1896,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
             "409": errorResponse(
               "The connection, project, or GitHub permission does not permit listing.",
             ),
+            "429": githubLimit,
             "503": errorResponse("GitHub pull requests are temporarily unavailable."),
             ...PROJECT_ERRORS,
           },
@@ -1933,6 +1934,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
             "409": errorResponse(
               "The connection, project, or GitHub permission does not permit listing.",
             ),
+            "429": githubLimit,
             "503": errorResponse("GitHub branches are temporarily unavailable."),
             ...PROJECT_ERRORS,
           },
@@ -1971,6 +1973,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
             "409": errorResponse(
               "The connection, project, or GitHub permission does not permit listing.",
             ),
+            "429": githubLimit,
             "503": errorResponse("GitHub commits are temporarily unavailable."),
             ...PROJECT_ERRORS,
           },
@@ -2012,6 +2015,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
             "409": errorResponse(
               "The connection, project, or GitHub permission does not permit listing.",
             ),
+            "429": githubLimit,
             "503": errorResponse("GitHub issues are temporarily unavailable."),
             ...PROJECT_ERRORS,
           },

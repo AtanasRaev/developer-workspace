@@ -193,6 +193,14 @@ The database checks the project and membership in the same workspace. Only the c
 - The server accepts a repository ID only from the current flow for this user, session, project, App and slot revision. A successful choice deletes the flow. The server checks the current role by immutable GitHub user ID with a one-repository Metadata read token. It repeats local checks under database locks after the network requests. Transfer, suspension, removal or a visibility change blocks the choice. A changed login cannot transfer access to another user. An inconsistent numeric ID or App ID makes verification unavailable. Only the collaborator lookup by login can establish role loss from a different user ID.
 - GitHub grants Contents read for commits and branches. This also permits file reads. G2 requests only Metadata read for installation tokens. It uses no file endpoint and saves no file data.
 
-### Access checks for lists (Planned)
+### Access checks for lists (Implemented, G3 part 1)
 
-Before each list request, check the current Owner on each request. Verify the GitHub user ID after a login change. Check the installation, repository, account, visibility and role again if the last successful check is at least ten minutes old. A provider outage must block access without recording permanent loss. A role change can take up to ten minutes to detect. Team sharing also requires explicit confirmation from the Owner. GitHub cannot verify permission under an organization's sharing policy.
+- A list GET can update the verification record, record loss and count requests. These maintenance operations need no Origin check. The request cannot select a different installation, connector or repository. A role change on GitHub can take up to ten minutes to detect.
+- The server checks the Personal Owner, membership, session, project, connector, App ID, revision and loss status under local locks. It reads the database clock after lock waits. It releases the locks before each network operation. It checks access and age again before the list call and before it returns data.
+- Concurrent requests can both check GitHub. Under the project lock, the server compares the identity, revision and previous verification time before it saves a result. The first save makes a competing result stale. An automatic check measures age from the start of the check. A late success cannot restore a lost connection.
+- An installation can cover all or selected repositories. Each token covers one repository. A list needs Metadata and only its own read permission. The server verifies the token scope and current repository before the data request. It uses no file endpoint. A list denial alone cannot establish loss. A temporary failure returns no data.
+- The server checks the shared [installation limit](database.md#github-list-permissions-implemented-g3-part-1) before each installation request. Requests already in progress can finish. Token revocation is the only exception during a pause.
+
+### Team authorization (Planned)
+
+Team sharing requires explicit confirmation from the Owner. GitHub cannot verify permission under an organization's sharing policy.

@@ -273,7 +273,7 @@ Duplicates, the 20-item limit, stale state, unavailable targets and new writes o
 
 ## GitHub repository connection (Implemented, v0.3 first slice)
 
-Use `/api/v1/workspaces/{id}/projects/{projectId}/github-repository` with a browser session for the Personal workspace owner. Only the configured workspace can verify a repository. The server selects the installation and repository from its configuration.
+Use `/api/v1/workspaces/{id}/projects/{projectId}/github-repository` with a browser session for the Personal workspace owner. For the pilot, only the configured workspace can verify a repository. The pilot uses the configured installation and repository. For saved App connections, see [Personal GitHub App connections](#personal-github-app-connections-implemented-g2).
 
 - `GET` reads the saved state. It makes no GitHub request.
 - `POST` takes `action` and the current slot `revision`. Use `preview` to review the repository. Send the returned `confirmation` with `connect`. Use `check` to verify a saved connection or `disconnect` to clear it. Disconnect also works offline and on archived projects.
@@ -287,7 +287,7 @@ Use `GET /api/v1/workspaces/{id}/projects/{projectId}/github-repository/pull-req
 
 - A `200` response contains `data.items` and `data.hasNext`. Each item has `number`, `title`, `draft`, and `url`. There are up to 20 open pull requests per page, newest first. The list can change between requests.
 - A `409 CONFLICT` response covers changes to the project or connection, unavailable repository access, and missing Pull requests read permission. A `503 SERVICE_UNAVAILABLE` response indicates a temporary GitHub failure.
-- A list request does not change the saved connection or manual links. The response has `Cache-Control: no-store`.
+- A pilot list request does not change the connection or manual links. The response has `Cache-Control: no-store`.
 
 ### Link an open pull request to a task (Implemented, v0.3)
 
@@ -731,8 +731,25 @@ Only a complete empty result without omissions can suggest installation. Each li
 
 ### Saved connections (Implemented, G2)
 
-A successful check updates the name, login, effective permission and `verifiedAt`. A confirmed loss clears the URL and sets `access_lost` and `lossReason`. A visibility change records the new visibility and requires another successful check. Recovery requires the same App, installation, account, repository and GitHub user. A temporary failure gives 503 and preserves the connection. This includes a different installation, App or user ID in a numeric lookup. A different user ID in the collaborator lookup by login gives `role_lost`. A repository scope denial can establish `repository_removed`. The server reserves `repository_deleted` for a future webhook. Lists, links and attachments still require the pilot.
+A successful check updates the name, login, effective permission and `verifiedAt`. A confirmed loss clears the URL and sets `access_lost` and `lossReason`. A visibility change records the new visibility and requires another successful check. Recovery requires the same App, installation, account, repository and GitHub user. A temporary failure gives 503 and preserves the connection. This includes a different installation, App or user ID in a numeric lookup. A different user ID in the collaborator lookup by login gives `role_lost`. A repository scope denial can establish `repository_removed`. The server reserves `repository_deleted` for a future webhook. Links and attachments still require the pilot.
 
-### Check control (Planned)
+### Saved repository lists (Implemented, G3 part 1)
 
-Keep `canVerify` for the pilot controls. It stays false for saved connections. Add a separate server field such as `canCheckConnection` to the connection response before adding the page control. The server must check the current Owner, project, saved connector and App configuration. Permit checks for a matching connection even after access loss. The page must use this field and the current revision. Do not infer this permission from `canVerify` or the last check result.
+Use the Personal Owner session that belongs to the connector. Append `/pull-requests`, `/branches`, `/commits` or `/issues` to the repository path. Send a GET request with the current `revision` and an optional `page` from 1 to 50. The default is 1. The response has the same fields and page limits as the [pilot](github-repository-pilot.md). Commits use the default branch. The issues list excludes pull requests.
+
+The project must be active. A successful check is valid for less than ten minutes by the database clock. An automatic check updates the name, URL, login, role, permissions and verification time. Success keeps the revision. A confirmed loss increases the revision and clears the URL. Use a manual check for recovery. A manual check still increases the revision.
+
+- A stale revision, a lost connection or a missing permission gives `409 CONFLICT`. A temporary failure gives `503 SERVICE_UNAVAILABLE`. The server returns no list in either case.
+- A 401, 403 without a rate limit, 404 or 410 from the list endpoint causes one full access check. If access and permission still apply, the failed request gives 503.
+- The four lists share a limit of 30 requests per user per UTC minute. Excess requests give `429 RATE_LIMITED`. A GitHub rate limit pauses requests for the installation across servers and gives 503. See [installation limits](database.md#github-list-permissions-implemented-g3-part-1).
+
+The repository state can include `capabilities` on GET and manual check. The choice receipt keeps its G2 fields. Read the state after a choice. The pilot field `canVerify` stays false for saved connections.
+
+| Field in `capabilities` | Meaning                                                              |
+| ----------------------- | -------------------------------------------------------------------- |
+| `canCheck`              | The current Owner can check this connection, including after a loss. |
+| `pullRequests`          | Pull requests read permission                                        |
+| `branches`, `commits`   | Contents read permission                                             |
+| `issues`                | Issues read permission                                               |
+
+Each list value is `available` or `permission_missing` from the last successful check. It is `unknown` before the first G3 check, after a loss or when the Owner cannot check. A list request always checks the current installation permissions.

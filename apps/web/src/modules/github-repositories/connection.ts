@@ -15,6 +15,8 @@ export const slotSelect = {
   accessLost: true,
   appId: true,
   lossReason: true,
+  connectedBy: true,
+  listPermissions: true,
 } as const;
 
 export type Slot = Prisma.ProjectGitHubRepositoryGetPayload<{ select: typeof slotSelect }>;
@@ -38,8 +40,7 @@ export function parseGitHubAppConfig(value: string | undefined): AppConfig {
   return { appId: value };
 }
 
-// Verification can start a pilot connection or recover a lost one. Reads
-// require a verified slot. Neither path can use a saved App connection in G1.
+// This resolver supplies only pilot credentials. Saved lists use savedAccess.
 export function resolveGitHubConnection(
   workspaceId: string,
   slot: Pick<Slot, "workspaceId" | "binding" | "repositoryId" | "appId" | "accessLost"> | null,

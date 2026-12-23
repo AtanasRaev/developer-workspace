@@ -431,6 +431,7 @@ model ProjectGitHubRepository {
   githubLogin        String?
   repositoryRole     String?   @db.VarChar(8)
   lossReason         String?   @db.VarChar(32)
+  listPermissions    Int?      @db.SmallInt
   sharingConfirmedBy String?   @db.Uuid
   sharingConfirmedAt DateTime? @db.Timestamptz(3)
   sharingTextVersion Int?

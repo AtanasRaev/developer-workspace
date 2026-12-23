@@ -13,6 +13,9 @@ import {
   listing,
 } from "../setup/github-app";
 
+vi.mock("@/lib/db", () => ({
+  getDb: () => ({ $queryRaw: async () => [], $executeRaw: async () => 1 }),
+}));
 vi.mock("@/lib/env/server", () => ({
   getAuthEnv: () => ({ BETTER_AUTH_URL: "http://localhost:3000" }),
 }));

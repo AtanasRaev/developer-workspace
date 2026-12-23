@@ -303,7 +303,7 @@ export async function readJson(
 // One configured binding per process. Keep only the deadline and binding fingerprint.
 let attachmentBackoff: { binding: string; until: number } | undefined;
 
-function retryAfterDeadline(value: string | null, now: number): number {
+export function retryAfterDeadline(value: string | null, now: number): number {
   if (!value) return 0;
   if (/^\d+$/.test(value)) {
     const until = now + Number(value) * 1000;
@@ -439,21 +439,21 @@ function issueTitle(title: string): string {
   return characters.slice(0, GITHUB_ISSUE_TITLE_LIMIT - 1).join("") + "…";
 }
 
-export function listGitHubIssues(pilot: Pilot, page: number): Promise<IssueListing> {
+export function listGitHubIssues(pilot: Reader, page: number): Promise<IssueListing> {
   if (!Number.isInteger(page) || page < 1 || page > GITHUB_ISSUE_MAX_PAGE) {
     return Promise.resolve({ status: "temporary_failure" });
   }
   return withVerifiedRepository(pilot, { issuePage: page });
 }
 
-export function listGitHubCommits(pilot: Pilot, page: number): Promise<CommitListing> {
+export function listGitHubCommits(pilot: Reader, page: number): Promise<CommitListing> {
   if (!Number.isInteger(page) || page < 1 || page > GITHUB_COMMIT_MAX_PAGE) {
     return Promise.resolve({ status: "temporary_failure" });
   }
   return withVerifiedRepository(pilot, { commitPage: page });
 }
 
-export function listGitHubBranches(pilot: Pilot, page: number): Promise<BranchListing> {
+export function listGitHubBranches(pilot: Reader, page: number): Promise<BranchListing> {
   if (!Number.isInteger(page) || page < 1 || page > GITHUB_BRANCH_MAX_PAGE) {
     return Promise.resolve({ status: "temporary_failure" });
   }
@@ -464,7 +464,7 @@ export function verifyGitHubRepository(pilot: Pilot): Promise<Verification> {
   return withVerifiedRepository(pilot);
 }
 
-export function listGitHubPullRequests(pilot: Pilot, page: number): Promise<PullRequestListing> {
+export function listGitHubPullRequests(pilot: Reader, page: number): Promise<PullRequestListing> {
   if (!Number.isInteger(page) || page < 1 || page > GITHUB_PULL_REQUEST_MAX_PAGE) {
     return Promise.resolve({ status: "temporary_failure" });
   }
@@ -521,9 +521,8 @@ const selectedCommit = z.object({ sha: GitHubCommitSha });
 async function lookupAttachment(
   target: GitHubAttachmentTarget,
   repositoryName: string,
-  pilot: Pilot,
-  token: string,
-  signal: AbortSignal,
+  { repositoryId, get }: VerifiedRepository,
+  attachmentBinding?: string,
 ): Promise<AttachmentVerification> {
   const base = `/repos/${repositoryName}`;
   const path =
@@ -532,9 +531,9 @@ async function lookupAttachment(
       : target.kind === "BRANCH"
         ? `git/ref/heads/${attachmentBranchPath(target.name)}`
         : `git/commits/${target.sha}`;
-  const response = await request(`${base}/${path}`, token, signal);
+  const response = await get(`${base}/${path}`);
   if (response.status !== 200) {
-    rememberBackoff(response, pilot.fingerprint);
+    if (attachmentBinding) rememberBackoff(response, attachmentBinding);
     await response.body?.cancel().catch(() => undefined);
     return {
       status:
@@ -551,7 +550,7 @@ async function lookupAttachment(
       if (
         issue.number !== target.number ||
         issue.repository_url !== API_ORIGIN + base ||
-        (issue.repository && issue.repository.id !== pilot.binding.repositoryId) ||
+        (issue.repository && issue.repository.id !== repositoryId) ||
         (issue.html_url !== undefined &&
           issue.html_url !== githubIssueUrl(repositoryName, target.number))
       )
@@ -576,24 +575,31 @@ async function lookupAttachment(
   }
 }
 
+export type VerifiedRepository = {
+  repositoryId: number;
+  name: string;
+  get: (path: string) => Promise<Response>;
+};
+type Reader = Pilot | VerifiedRepository;
+
 function withVerifiedRepository(
-  pilot: Pilot,
+  pilot: Reader,
   operation: AttachmentOperation,
 ): Promise<AttachmentVerification>;
-function withVerifiedRepository(pilot: Pilot): Promise<Verification>;
+function withVerifiedRepository(pilot: Reader): Promise<Verification>;
 function withVerifiedRepository(
-  pilot: Pilot,
+  pilot: Reader,
   operation: { page: number },
 ): Promise<PullRequestListing>;
 function withVerifiedRepository(
-  pilot: Pilot,
+  pilot: Reader,
   operation: { number: number },
 ): Promise<PullRequestSelection>;
-function withVerifiedRepository(pilot: Pilot, operation: BranchOperation): Promise<BranchListing>;
-function withVerifiedRepository(pilot: Pilot, operation: CommitOperation): Promise<CommitListing>;
-function withVerifiedRepository(pilot: Pilot, operation: IssueOperation): Promise<IssueListing>;
+function withVerifiedRepository(pilot: Reader, operation: BranchOperation): Promise<BranchListing>;
+function withVerifiedRepository(pilot: Reader, operation: CommitOperation): Promise<CommitListing>;
+function withVerifiedRepository(pilot: Reader, operation: IssueOperation): Promise<IssueListing>;
 async function withVerifiedRepository(
-  pilot: Pilot,
+  pilot: Reader,
   operation?: RepositoryOperation,
 ): Promise<
   | Verification
@@ -604,6 +610,10 @@ async function withVerifiedRepository(
   | CommitListing
   | IssueListing
 > {
+  if ("get" in pilot) {
+    if (!operation) throw new Error("Missing operation");
+    return readRepository(pilot, operation);
+  }
   const { binding } = pilot;
   const attachmentBinding = operation && "attachment" in operation ? pilot.fingerprint : undefined;
   const signal = AbortSignal.timeout(6000);
@@ -732,227 +742,16 @@ async function withVerifiedRepository(
     }
     if (operation === undefined) return { status: "verified", name: repository.full_name, url };
 
-    if ("attachment" in operation) {
-      stage =
-        kind === "ISSUE" ? "issue_lookup" : kind === "BRANCH" ? "branch_lookup" : "commit_lookup";
-      httpStatus = undefined;
-      // Await before cleanup so the token stays valid through the bounded read.
-      return await lookupAttachment(
-        operation.attachment,
-        repository.full_name,
-        pilot,
-        token,
-        signal,
-      );
-    }
-
-    if ("issuePage" in operation) {
-      const { issuePage: page } = operation;
-      stage = "issue_lookup";
-      httpStatus = undefined;
-      const query = new URLSearchParams(issueQuery(page));
-      const response = await request(
-        `/repos/${repository.full_name}/issues?${query}`,
-        token,
-        signal,
-      );
-      httpStatus = response.status;
-      if (httpStatus !== 200) {
-        logFailure("unexpected_http_status");
-        await response.body?.cancel().catch(() => undefined);
-        return { status: "temporary_failure" };
-      }
-
-      stage = "issue_validation";
-      const entries = issuesSchema.parse(await readJson(response, MAX_ISSUE_RESPONSE_BYTES));
-      if (new Set(entries.map(({ number }) => number)).size !== entries.length) {
-        logFailure("invalid_response");
-        return { status: "temporary_failure" };
-      }
-      const issues = entries.filter((entry) => !Object.hasOwn(entry, "pull_request"));
-      const items = issues.map(({ number, title, state }) => ({
-        number,
-        title: issueTitle(title),
-        state,
-        url: githubIssueUrl(repository.full_name, number)!,
-      }));
-      const more = hasNextPage(
-        response.headers.get("link"),
-        repository.full_name,
-        binding.repositoryId,
-        "issues",
-        issueQuery(page + 1),
-      );
-      return {
-        status: "listed",
-        items,
-        filteredPullRequests: entries.length - items.length,
-        hasNext: more && page < GITHUB_ISSUE_MAX_PAGE,
-        limitReached: more && page === GITHUB_ISSUE_MAX_PAGE,
-      };
-    }
-
-    if ("commitPage" in operation) {
-      const { commitPage: page } = operation;
-      stage = "commit_lookup";
-      httpStatus = undefined;
-      const query = new URLSearchParams(commitQuery(page));
-      const response = await request(
-        `/repos/${repository.full_name}/commits?${query}`,
-        token,
-        signal,
-      );
-      httpStatus = response.status;
-      if (httpStatus === 409 && emptyRepository.safeParse(await readJson(response)).success) {
-        return { status: "listed", items: [], hasNext: false, limitReached: false };
-      }
-      if (httpStatus !== 200) {
-        logFailure("unexpected_http_status");
-        if (!response.bodyUsed) await response.body?.cancel().catch(() => undefined);
-        return { status: "temporary_failure" };
-      }
-
-      stage = "commit_validation";
-      const commits = commitsSchema.parse(await readJson(response, MAX_COMMIT_RESPONSE_BYTES));
-      if (new Set(commits.map(({ sha }) => sha)).size !== commits.length) {
-        logFailure("invalid_response");
-        return { status: "temporary_failure" };
-      }
-      const items = commits.map(({ sha, commit }) => ({
-        sha,
-        subject: commitSubject(commit.message),
-        committedAt: commit.committer.date,
-        url: `${url}/commit/${sha}`,
-      }));
-      const more = hasNextPage(
-        response.headers.get("link"),
-        repository.full_name,
-        binding.repositoryId,
-        "commits",
-        commitQuery(page + 1),
-      );
-      return {
-        status: "listed",
-        items,
-        hasNext: more && page < GITHUB_COMMIT_MAX_PAGE,
-        limitReached: more && page === GITHUB_COMMIT_MAX_PAGE,
-      };
-    }
-
-    if ("branchPage" in operation) {
-      const page = operation.branchPage;
-      stage = "branch_lookup";
-      httpStatus = undefined;
-      const query = new URLSearchParams(branchQuery(page));
-      const response = await request(
-        `/repos/${repository.full_name}/branches?${query}`,
-        token,
-        signal,
-      );
-      httpStatus = response.status;
-      if (httpStatus !== 200) {
-        logFailure("unexpected_http_status");
-        await response.body?.cancel().catch(() => undefined);
-        return { status: "temporary_failure" };
-      }
-
-      stage = "branch_validation";
-      const names = branchesSchema.parse(await readJson(response)).map(({ name }) => name);
-      if (new Set(names).size !== names.length) {
-        logFailure("invalid_response");
-        return { status: "temporary_failure" };
-      }
-      const more = hasNextPage(
-        response.headers.get("link"),
-        repository.full_name,
-        binding.repositoryId,
-        "branches",
-        branchQuery(page + 1),
-      );
-      return {
-        status: "listed",
-        names,
-        hasNext: more && page < GITHUB_BRANCH_MAX_PAGE,
-        limitReached: more && page === GITHUB_BRANCH_MAX_PAGE,
-      };
-    }
-
-    stage = "pull_request_lookup";
-    httpStatus = undefined;
-    if ("number" in operation) {
-      const expected = githubPullRequestUrl(repository.full_name, operation.number);
-      const canonical = PullRequestLinkUrl.safeParse(expected);
-      if (!canonical.success) {
-        logFailure("invalid_response");
-        return { status: "temporary_failure" };
-      }
-
-      const response = await request(
-        `/repos/${repository.full_name}/pulls/${operation.number}`,
-        token,
-        signal,
-      );
-      httpStatus = response.status;
-      if (httpStatus !== 200) {
-        logFailure("unexpected_http_status");
-        await response.body?.cancel().catch(() => undefined);
-        return { status: httpStatus === 404 ? "unavailable" : "temporary_failure" };
-      }
-      stage = "pull_request_validation";
-      const pr = selectedPullRequestSchema.parse(
-        await readJson(response, MAX_PULL_REQUEST_RESPONSE_BYTES),
-      );
-      if (
-        pr.number !== operation.number ||
-        pr.base.repo.id !== binding.repositoryId ||
-        pr.html_url !== expected
-      ) {
-        logFailure("scope_mismatch");
-        return { status: "temporary_failure" };
-      }
-      return pr.state === "open"
-        ? { status: "selected", url: canonical.data, repositoryName: repository.full_name }
-        : { status: "unavailable" };
-    }
-    const { page } = operation;
-    const query = new URLSearchParams(pullRequestQuery(page));
-    const response = await request(`/repos/${repository.full_name}/pulls?${query}`, token, signal);
-    httpStatus = response.status;
-    if (httpStatus !== 200) {
-      logFailure("unexpected_http_status");
-      await response.body?.cancel().catch(() => undefined);
-      // The listing endpoint alone cannot distinguish scope changes from provider failures.
-      return { status: "temporary_failure" };
-    }
-
-    stage = "pull_request_validation";
-    const pullRequests = pullRequestsSchema.parse(
-      await readJson(response, MAX_PULL_REQUEST_RESPONSE_BYTES),
+    return await readRepository(
+      {
+        repositoryId: binding.repositoryId,
+        name: repository.full_name,
+        get: (path) => request(path, token!, signal),
+      },
+      operation,
+      correlationId,
+      attachmentBinding,
     );
-    const items: GitHubPullRequestItem[] = [];
-    const numbers = new Set<number>();
-    for (const { number, title, draft, base } of pullRequests) {
-      const link = githubPullRequestUrl(repository.full_name, number);
-      if (base.repo.id !== binding.repositoryId || numbers.has(number) || !link) {
-        logFailure("scope_mismatch");
-        return { status: "temporary_failure" };
-      }
-      numbers.add(number);
-      items.push({ number, title, draft, url: link });
-    }
-    return {
-      status: "listed",
-      items,
-      hasNext:
-        page < GITHUB_PULL_REQUEST_MAX_PAGE &&
-        hasNextPage(
-          response.headers.get("link"),
-          repository.full_name,
-          binding.repositoryId,
-          "pulls",
-          pullRequestQuery(page + 1),
-        ),
-    };
   } catch {
     // Exceptions can contain credentials. Record only the stage and a fixed outcome.
     if (stage === "pem_signing") logFailure(signingFailure);
@@ -978,5 +777,233 @@ async function withVerifiedRepository(
         logFailure("cleanup_error");
       }
     }
+  }
+}
+
+async function readRepository(
+  source: VerifiedRepository,
+  operation: RepositoryOperation,
+  correlationId?: string,
+  attachmentBinding?: string,
+): Promise<
+  | AttachmentVerification
+  | PullRequestListing
+  | PullRequestSelection
+  | BranchListing
+  | CommitListing
+  | IssueListing
+> {
+  const { repositoryId, name, get } = source;
+  const url = `https://github.com/${name}`;
+  const kind = "attachment" in operation ? operation.attachment.kind : undefined;
+  let stage: VerificationStage = "repository_validation";
+  let httpStatus: number | undefined;
+  const logFailure = (outcome: VerificationOutcome) => {
+    if (correlationId) logVerificationFailure(correlationId, stage, outcome, httpStatus);
+  };
+  try {
+    if ("attachment" in operation) {
+      stage =
+        kind === "ISSUE" ? "issue_lookup" : kind === "BRANCH" ? "branch_lookup" : "commit_lookup";
+      httpStatus = undefined;
+      // Await before cleanup so the token stays valid through the bounded read.
+      return await lookupAttachment(operation.attachment, name, source, attachmentBinding);
+    }
+
+    if ("issuePage" in operation) {
+      const { issuePage: page } = operation;
+      stage = "issue_lookup";
+      httpStatus = undefined;
+      const query = new URLSearchParams(issueQuery(page));
+      const response = await get(`/repos/${name}/issues?${query}`);
+      httpStatus = response.status;
+      if (httpStatus !== 200) {
+        logFailure("unexpected_http_status");
+        await response.body?.cancel().catch(() => undefined);
+        return { status: "temporary_failure" };
+      }
+
+      stage = "issue_validation";
+      const entries = issuesSchema.parse(await readJson(response, MAX_ISSUE_RESPONSE_BYTES));
+      if (new Set(entries.map(({ number }) => number)).size !== entries.length) {
+        logFailure("invalid_response");
+        return { status: "temporary_failure" };
+      }
+      const issues = entries.filter((entry) => !Object.hasOwn(entry, "pull_request"));
+      const items = issues.map(({ number, title, state }) => ({
+        number,
+        title: issueTitle(title),
+        state,
+        url: githubIssueUrl(name, number)!,
+      }));
+      const more = hasNextPage(
+        response.headers.get("link"),
+        name,
+        repositoryId,
+        "issues",
+        issueQuery(page + 1),
+      );
+      return {
+        status: "listed",
+        items,
+        filteredPullRequests: entries.length - items.length,
+        hasNext: more && page < GITHUB_ISSUE_MAX_PAGE,
+        limitReached: more && page === GITHUB_ISSUE_MAX_PAGE,
+      };
+    }
+
+    if ("commitPage" in operation) {
+      const { commitPage: page } = operation;
+      stage = "commit_lookup";
+      httpStatus = undefined;
+      const query = new URLSearchParams(commitQuery(page));
+      const response = await get(`/repos/${name}/commits?${query}`);
+      httpStatus = response.status;
+      if (httpStatus === 409 && emptyRepository.safeParse(await readJson(response)).success) {
+        return { status: "listed", items: [], hasNext: false, limitReached: false };
+      }
+      if (httpStatus !== 200) {
+        logFailure("unexpected_http_status");
+        if (!response.bodyUsed) await response.body?.cancel().catch(() => undefined);
+        return { status: "temporary_failure" };
+      }
+
+      stage = "commit_validation";
+      const commits = commitsSchema.parse(await readJson(response, MAX_COMMIT_RESPONSE_BYTES));
+      if (new Set(commits.map(({ sha }) => sha)).size !== commits.length) {
+        logFailure("invalid_response");
+        return { status: "temporary_failure" };
+      }
+      const items = commits.map(({ sha, commit }) => ({
+        sha,
+        subject: commitSubject(commit.message),
+        committedAt: commit.committer.date,
+        url: `${url}/commit/${sha}`,
+      }));
+      const more = hasNextPage(
+        response.headers.get("link"),
+        name,
+        repositoryId,
+        "commits",
+        commitQuery(page + 1),
+      );
+      return {
+        status: "listed",
+        items,
+        hasNext: more && page < GITHUB_COMMIT_MAX_PAGE,
+        limitReached: more && page === GITHUB_COMMIT_MAX_PAGE,
+      };
+    }
+
+    if ("branchPage" in operation) {
+      const page = operation.branchPage;
+      stage = "branch_lookup";
+      httpStatus = undefined;
+      const query = new URLSearchParams(branchQuery(page));
+      const response = await get(`/repos/${name}/branches?${query}`);
+      httpStatus = response.status;
+      if (httpStatus !== 200) {
+        logFailure("unexpected_http_status");
+        await response.body?.cancel().catch(() => undefined);
+        return { status: "temporary_failure" };
+      }
+
+      stage = "branch_validation";
+      const names = branchesSchema.parse(await readJson(response)).map(({ name }) => name);
+      if (new Set(names).size !== names.length) {
+        logFailure("invalid_response");
+        return { status: "temporary_failure" };
+      }
+      const more = hasNextPage(
+        response.headers.get("link"),
+        name,
+        repositoryId,
+        "branches",
+        branchQuery(page + 1),
+      );
+      return {
+        status: "listed",
+        names,
+        hasNext: more && page < GITHUB_BRANCH_MAX_PAGE,
+        limitReached: more && page === GITHUB_BRANCH_MAX_PAGE,
+      };
+    }
+
+    stage = "pull_request_lookup";
+    httpStatus = undefined;
+    if ("number" in operation) {
+      const expected = githubPullRequestUrl(name, operation.number);
+      const canonical = PullRequestLinkUrl.safeParse(expected);
+      if (!canonical.success) {
+        logFailure("invalid_response");
+        return { status: "temporary_failure" };
+      }
+
+      const response = await get(`/repos/${name}/pulls/${operation.number}`);
+      httpStatus = response.status;
+      if (httpStatus !== 200) {
+        logFailure("unexpected_http_status");
+        await response.body?.cancel().catch(() => undefined);
+        return { status: httpStatus === 404 ? "unavailable" : "temporary_failure" };
+      }
+      stage = "pull_request_validation";
+      const pr = selectedPullRequestSchema.parse(
+        await readJson(response, MAX_PULL_REQUEST_RESPONSE_BYTES),
+      );
+      if (
+        pr.number !== operation.number ||
+        pr.base.repo.id !== repositoryId ||
+        pr.html_url !== expected
+      ) {
+        logFailure("scope_mismatch");
+        return { status: "temporary_failure" };
+      }
+      return pr.state === "open"
+        ? { status: "selected", url: canonical.data, repositoryName: name }
+        : { status: "unavailable" };
+    }
+    const { page } = operation;
+    const query = new URLSearchParams(pullRequestQuery(page));
+    const response = await get(`/repos/${name}/pulls?${query}`);
+    httpStatus = response.status;
+    if (httpStatus !== 200) {
+      logFailure("unexpected_http_status");
+      await response.body?.cancel().catch(() => undefined);
+      // The listing endpoint alone cannot distinguish scope changes from provider failures.
+      return { status: "temporary_failure" };
+    }
+
+    stage = "pull_request_validation";
+    const pullRequests = pullRequestsSchema.parse(
+      await readJson(response, MAX_PULL_REQUEST_RESPONSE_BYTES),
+    );
+    const items: GitHubPullRequestItem[] = [];
+    const numbers = new Set<number>();
+    for (const { number, title, draft, base } of pullRequests) {
+      const link = githubPullRequestUrl(name, number);
+      if (base.repo.id !== repositoryId || numbers.has(number) || !link) {
+        logFailure("scope_mismatch");
+        return { status: "temporary_failure" };
+      }
+      numbers.add(number);
+      items.push({ number, title, draft, url: link });
+    }
+    return {
+      status: "listed",
+      items,
+      hasNext:
+        page < GITHUB_PULL_REQUEST_MAX_PAGE &&
+        hasNextPage(
+          response.headers.get("link"),
+          name,
+          repositoryId,
+          "pulls",
+          pullRequestQuery(page + 1),
+        ),
+    };
+  } catch (error) {
+    if (!correlationId) throw error;
+    logFailure(httpStatus === undefined ? "request_error" : "invalid_response");
+    return { status: "temporary_failure" };
   }
 }

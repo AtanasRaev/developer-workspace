@@ -90,6 +90,7 @@ const connectionFields = [
   "repositoryRole",
   "visibility",
   "lossReason",
+  "listPermissions",
 ];
 const connectionInsert = ["workspaceId", "projectId", ...connectionFields];
 export const runtimeGrants: Grant[] = [

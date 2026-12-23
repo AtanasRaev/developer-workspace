@@ -24,7 +24,13 @@ import {
   type SessionPrincipal,
 } from "@/modules/workspaces/authorization";
 import { authorizeUrl, configuredApp, requireApp, type App } from "./app";
-import { discover, verifyAccess, type Target } from "./app-provider";
+import {
+  discover,
+  hasPermission,
+  verifyAccess,
+  type Permission,
+  type Target,
+} from "./app-provider";
 import { slotSelect, type Slot } from "./connection";
 
 const conflict = (code = "github_connection_changed") =>
@@ -37,7 +43,6 @@ const select = {
   accountId: true,
   accountType: true,
   githubUserId: true,
-  connectedBy: true,
   visibility: true,
 };
 type Saved = Prisma.ProjectGitHubRepositoryGetPayload<{ select: typeof select }>;
@@ -45,12 +50,25 @@ function session(principal: Principal): asserts principal is SessionPrincipal {
   if (principal.authMethod !== "session") throw new ApiError("UNAUTHENTICATED");
 }
 
-export function appState(slot: Slot): GitHubRepositoryState {
+export function appState(slot: Slot, userId: string, archived = false): GitHubRepositoryState {
   const available = configuredApp()?.appId === slot.appId;
+  const canCheck =
+    available && !archived && slot.connectedBy === userId && slot.revision < 2147483647;
+  function availability(permission: Permission) {
+    if (!canCheck || slot.listPermissions === null) return "unknown";
+    return hasPermission(slot.listPermissions, permission) ? "available" : "permission_missing";
+  }
   const name = GitHubRepositoryName.safeParse(slot.name).data ?? null;
   return {
     revision: slot.revision,
     canVerify: false,
+    capabilities: {
+      canCheck,
+      pullRequests: availability("pull_requests"),
+      branches: availability("contents"),
+      commits: availability("contents"),
+      issues: availability("issues"),
+    },
     name,
     status: !available ? "binding_changed" : slot.accessLost ? "access_lost" : "verified",
     url: available && !slot.accessLost ? githubRepositoryUrl(name, slot.url) : null,
@@ -147,8 +165,7 @@ async function locked<T>(
     });
     if (slot?.revision === 2147483647) throw conflict("github_revision");
     const result = await run(db, scope, slot, app, checkExpiry);
-    await checkExpiry();
-    return result;
+    return { value: result, at: await checkExpiry() };
   });
 }
 
@@ -256,7 +273,7 @@ export async function writeFlow(
       },
     );
     await purgeExpiredFlows();
-    return started;
+    return started.value;
   }
   const { repositoryId, flowId: id } = input;
   const selection = async (
@@ -280,12 +297,12 @@ export async function writeFlow(
       expiresAt: flow.expiresAt,
     };
   };
-  const before = await locked(principal, workspace, project, selection);
+  const { value: before } = await locked(principal, workspace, project, selection);
   const verified = await verifyAccess(before.app, before.target);
   if (verified.status === "unavailable") throw new ApiError("SERVICE_UNAVAILABLE");
   if (verified.status === "lost") throw conflict("github_" + verified.reason);
   try {
-    return await locked(
+    const chosen = await locked(
       principal,
       workspace,
       project,
@@ -305,6 +322,7 @@ export async function writeFlow(
           revision: current.revision + 1,
           githubLogin: verified.githubLogin,
           repositoryRole: verified.repositoryRole,
+          listPermissions: verified.listPermissions,
           name: verified.name,
           url: verified.url,
           verifiedAt: await databaseTime(db),
@@ -318,9 +336,10 @@ export async function writeFlow(
         });
         await db.gitHubConnectionFlow.deleteMany({ where: scope });
         await checkExpiry(current.expiresAt);
-        return { state: appState(saved) };
+        return { state: appState(saved, principal.userId) };
       },
     );
+    return chosen.value;
   } catch (error) {
     if (isUniqueViolation(error, "ProjectGitHubRepository_workspace_repository_key"))
       throw conflict("github_repository_already_connected");
@@ -409,6 +428,110 @@ export async function callback(principal: Principal, query: GitHubCallback) {
   return destination(result.status);
 }
 
+const maxAge = 10 * 60_000;
+
+export function fresh(verifiedAt: Date, now: Date) {
+  const age = now.getTime() - verifiedAt.getTime();
+  return age >= 0 && age < maxAge;
+}
+
+export function savedAccess(
+  principal: Principal,
+  workspace: string,
+  project: string,
+  revision: number,
+  accessLost?: string,
+) {
+  session(principal);
+  function target(slot: Saved | null, app: App) {
+    if (
+      slot?.revision !== revision ||
+      slot.binding !== "app" ||
+      slot.connectedBy !== principal.userId ||
+      slot.appId !== app.appId
+    )
+      throw conflict("github_binding_unavailable");
+    if (accessLost && slot.accessLost) throw conflict(accessLost);
+    return {
+      verifiedAt: slot.verifiedAt!,
+      identity: {
+        installationId: Number(slot.installationId),
+        accountId: Number(slot.accountId),
+        accountType: slot.accountType as Target["accountType"],
+        visibility: slot.visibility as Target["visibility"],
+        repositoryId: Number(slot.repositoryId),
+        githubUserId: Number(slot.githubUserId),
+      } satisfies Target,
+    };
+  }
+
+  const snapshot = async () => {
+    const { value, at } = await locked(
+      principal,
+      workspace,
+      project,
+      async (_db, _scope, slot, app) => ({
+        app,
+        ...target(slot, app),
+      }),
+    );
+    return { ...value, started: at };
+  };
+  type Snapshot = Awaited<ReturnType<typeof snapshot>>;
+
+  const check = async (before: Snapshot) => {
+    const result = await verifyAccess(before.app, before.identity);
+    if (result.status === "unavailable") throw new ApiError("SERVICE_UNAVAILABLE");
+    const { value } = await locked(
+      principal,
+      workspace,
+      project,
+      async (db, scope, slot, app, clock) => {
+        const current = target(slot, app);
+        if (
+          JSON.stringify(current.identity) !== JSON.stringify(before.identity) ||
+          current.verifiedAt.getTime() !== before.verifiedAt.getTime()
+        )
+          throw conflict();
+        // Start the ten-minute interval before contacting GitHub. A wait for
+        // the project lock must never extend the lifetime of a check.
+        const automatic = accessLost !== undefined;
+        const data =
+          result.status === "verified"
+            ? {
+                accessLost: false,
+                lossReason: null,
+                url: result.url,
+                name: result.name,
+                githubLogin: result.githubLogin,
+                repositoryRole: result.repositoryRole,
+                listPermissions: result.listPermissions,
+                verifiedAt: automatic ? before.started : await databaseTime(db),
+              }
+            : {
+                accessLost: true,
+                url: null,
+                lossReason: result.reason,
+                ...("visibility" in result ? { visibility: result.visibility } : {}),
+              };
+        const saved = await db.projectGitHubRepository.update({
+          where: { workspaceId_projectId: scope },
+          data: {
+            ...data,
+            revision: automatic && result.status === "verified" ? revision : revision + 1,
+          },
+          select: slotSelect,
+        });
+        if (automatic && result.status === "verified" && !fresh(before.started, await clock()))
+          throw conflict();
+        return saved;
+      },
+    );
+    return value;
+  };
+  return { snapshot, check };
+}
+
 export async function checkApp(
   principal: Principal,
   workspace: string,
@@ -417,53 +540,6 @@ export async function checkApp(
 ) {
   session(principal);
   await limit(principal, "check");
-  function target(slot: Saved | null, app: App): Target {
-    if (
-      slot?.revision !== revision ||
-      slot.binding !== "app" ||
-      slot.connectedBy !== principal.userId ||
-      slot.appId !== app.appId
-    )
-      throw conflict("github_binding_unavailable");
-    return {
-      installationId: Number(slot.installationId),
-      accountId: Number(slot.accountId),
-      accountType: slot.accountType as Target["accountType"],
-      visibility: slot.visibility as Target["visibility"],
-      repositoryId: Number(slot.repositoryId),
-      githubUserId: Number(slot.githubUserId),
-    };
-  }
-  const before = await locked(principal, workspace, project, async (_db, _scope, slot, app) => ({
-    app,
-    target: target(slot, app),
-  }));
-  const result = await verifyAccess(before.app, before.target);
-  if (result.status === "unavailable") throw new ApiError("SERVICE_UNAVAILABLE");
-  return locked(principal, workspace, project, async (db, scope, slot, app) => {
-    if (JSON.stringify(target(slot, app)) !== JSON.stringify(before.target)) throw conflict();
-    const data =
-      result.status === "verified"
-        ? {
-            accessLost: false,
-            lossReason: null,
-            url: result.url,
-            name: result.name,
-            githubLogin: result.githubLogin,
-            repositoryRole: result.repositoryRole,
-            verifiedAt: await databaseTime(db),
-          }
-        : {
-            accessLost: true,
-            url: null,
-            lossReason: result.reason,
-            ...("visibility" in result ? { visibility: result.visibility } : {}),
-          };
-    const saved = await db.projectGitHubRepository.update({
-      where: { workspaceId_projectId: scope },
-      data: { ...data, revision: revision + 1 },
-      select: slotSelect,
-    });
-    return { state: appState(saved) };
-  });
+  const access = savedAccess(principal, workspace, project, revision);
+  return { state: appState(await access.check(await access.snapshot()), principal.userId) };
 }

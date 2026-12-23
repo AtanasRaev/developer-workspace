@@ -128,3 +128,7 @@ The [attachment API](github-attachments.md) uses the current installation and on
 ## Additional server settings (Implemented, G2)
 
 For the Personal connection API, use the [separate development App](github-app-development.md). Keep the pilot settings unchanged. The new App has no webhook secret. The existing receiver uses its own `GITHUB_WEBHOOK_SECRET`.
+
+## Saved repository lists (Implemented, G3 part 1)
+
+The [saved list API](api.md#saved-repository-lists-implemented-g3-part-1) uses the development App. It supports installations with all or selected repositories. Each list uses a token for one repository. A missing Issues permission does not block branches or commits. The pilot keeps its existing permission combinations and limits. Keep the pilot settings unchanged. The project page has no new controls. Saved connections do not supply links, attachments or merge events yet.
