@@ -17,6 +17,7 @@ import {
 } from "../../../github-webhook/src/database";
 import { createVercelWebhookHandler } from "../../../github-webhook/src/vercel";
 import { savedConnection } from "../fixtures/github-connection";
+import { loopbackTestUrl } from "../setup/integration";
 import { resetTestDatabase } from "../setup/reset-db";
 
 const db = getDb();
@@ -56,6 +57,7 @@ beforeAll(async () => {
   }
   const { connection } = await connectToTestDatabase();
   try {
+    const target = loopbackTestUrl(connection);
     // PUBLIC can execute a new routine by default. Provisioning must fail before
     // committing role changes when it encounters any unreviewed callable routine.
     await connection.query(
@@ -73,7 +75,7 @@ beforeAll(async () => {
     for (const role of ["devws_app_runtime", "devws_webhook_receiver"]) {
       const password = randomBytes(24).toString("hex");
       await connection.query(`ALTER ROLE ${role} PASSWORD '${password}'`);
-      const url = new URL(process.env.TEST_DATABASE_URL!);
+      const url = new URL(target);
       url.username = role;
       url.password = password;
       if (role === "devws_app_runtime") runtimeUrl = url.toString();
@@ -338,9 +340,7 @@ it("handles signed Vercel deliveries with the restricted receiver and refuses ap
     });
   }
   function adapter(raw: string) {
-    const loopback = new URL(raw);
-    if (loopback.hostname === "localhost") loopback.hostname = "127.0.0.1";
-    const database = createReceiverDatabase(receiverDatabaseConfig(loopback.href), "devws_webhook");
+    const database = createReceiverDatabase(receiverDatabaseConfig(raw), "devws_webhook");
     return {
       fetch: createVercelWebhookHandler(() => ({ secret, ingest: database.ingest })),
       end: database.end,
@@ -885,15 +885,15 @@ it.each([false, true])(
     await bindWorkspace(workspaceId);
     expect(await ingest(delivery())).toBe("accepted");
     if (late) await db.outboxEvent.updateMany({ data: { createdAt: new Date(0) } });
-    const loopback = new URL(process.env.TEST_DATABASE_URL!);
-    if (loopback.hostname === "localhost") loopback.hostname = "127.0.0.1";
-    const run = () =>
-      spawnSync(process.execPath, ["scripts/merge-outbox.ts"], {
-        encoding: "utf8",
-        env: { NODE_ENV: "test", TEST_DATABASE_URL: loopback.href },
-      });
-    await db.$transaction(async (tx) => {
-      await tx.$executeRaw`LOCK TABLE "GitHubConnectionFlow" IN SHARE MODE`;
+    const { connection } = await connectToTestDatabase();
+    try {
+      await connection.query('BEGIN; LOCK TABLE "GitHubConnectionFlow" IN SHARE MODE');
+      const target = loopbackTestUrl(connection);
+      const run = () =>
+        spawnSync(process.execPath, ["scripts/merge-outbox.ts"], {
+          encoding: "utf8",
+          env: { NODE_ENV: "test", TEST_DATABASE_URL: target },
+        });
       const first = run();
       expect(first.stdout).toBe("Selected 1 events. Delivered 1 events.\n");
       expect(first.stderr).toBe(
@@ -901,11 +901,14 @@ it.each([false, true])(
           "GitHub flow cleanup failed.\n",
       );
       expect(first.status).toBe(1);
-    });
-    const next = run();
-    expect(next.stdout).toBe("Selected 0 events. Delivered 0 events.\n");
-    expect(next.stderr).toBe("");
-    expect(next.status).toBe(0);
+      await connection.query("ROLLBACK");
+      const next = run();
+      expect(next.stdout).toBe("Selected 0 events. Delivered 0 events.\n");
+      expect(next.stderr).toBe("");
+      expect(next.status).toBe(0);
+    } finally {
+      await connection.end();
+    }
     expect(await db.outboxEvent.findMany()).toMatchObject([
       { attempts: 1, deliveredAt: expect.any(Date) },
     ]);

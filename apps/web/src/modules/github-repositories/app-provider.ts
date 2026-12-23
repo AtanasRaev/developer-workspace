@@ -140,9 +140,10 @@ async function choices(
   );
   if (page.total_count < page.installations.length) throw new Error("Invalid installation count");
   const candidates: GitHubCandidate[] = [];
-  let limited = page.total_count > page.installations.length;
+  const moreInstallations = page.total_count > page.installations.length;
+  let limited = moreInstallations && page.installations.length === 10;
   let omittedBelowWrite = false;
-  let failed = false;
+  let failed = moreInstallations && page.installations.length < 10;
   let suspended = false;
   let permissions = false;
   let remaining = 8;
@@ -152,14 +153,11 @@ async function choices(
       failed = true;
       continue;
     }
-    if (install.suspended_at !== null) {
-      suspended = true;
-      continue;
-    }
-    if (!permitted(install.permissions)) {
-      permissions = true;
-      continue;
-    }
+    const isSuspended = install.suspended_at !== null;
+    const invalidPermissions = !permitted(install.permissions);
+    suspended ||= isSuspended;
+    permissions ||= invalidPermissions;
+    if (isSuspended || invalidPermissions) continue;
     for (let n = 1; ; n++) {
       if (signal.aborted) {
         failed = true;

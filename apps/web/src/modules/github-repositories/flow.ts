@@ -214,7 +214,8 @@ export async function readFlow(
   if (project.archivedAt) throw conflict("github_archived");
   const [flow] = project.githubFlows;
   const slot = project.githubRepository;
-  if (!flow || slot?.binding || flow.revision !== (slot?.revision ?? 0))
+  // Sign-out can remove the session between Prisma's flow and session queries.
+  if (!flow?.session || slot?.binding || flow.revision !== (slot?.revision ?? 0))
     return { status: "expired" };
   const now = await databaseTime(db);
   if (flow.expiresAt <= now || flow.session.expiresAt <= now) return { status: "expired" };

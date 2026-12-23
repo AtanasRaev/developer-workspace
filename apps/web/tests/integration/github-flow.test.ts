@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { Pool, type QueryConfig, type QueryResult } from "pg";
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as callback from "@/app/api/v1/github/callback/route";
 import * as setup from "@/app/api/v1/github/setup/route";
@@ -198,6 +199,34 @@ it("binds state to the exact session, spends it once and revokes before redirect
   expect(calls.at(-1)![1].method).toBe("DELETE");
   expect(JSON.parse(String(calls.at(-1)![1].body)).access_token === oauth.access_token).toBe(true);
 });
+
+it.each(["sign-out", "account deletion"])(
+  "returns expired on %s between the flow and session reads",
+  async (change) => {
+    await start();
+    // Let PostgreSQL return the flow, then end the session before Prisma reads its expiry.
+    const pool: { query(config: QueryConfig): Promise<QueryResult> } = Pool.prototype;
+    const query = pool.query;
+    const spy = vi.spyOn(pool, "query").mockImplementation(async function (this: Pool, config) {
+      const result = await query.call(this, config);
+      if (config.text.includes('FROM "public"."GitHubConnectionFlow"')) {
+        spy.mockRestore();
+        if (change === "sign-out") {
+          const response = await authRequest("/sign-out", { cookie: a.cookie, origin: BASE_URL });
+          expect(response.status).toBe(200);
+        } else {
+          const next = await db.user.create({ data: { name: "New", email: "next@example.com" } });
+          await db.workspace.update({ where: { id: a.id }, data: { ownerId: next.id } });
+          await db.user.delete({ where: { id: a.userId } });
+        }
+      }
+      return result;
+    });
+    expect(await data(await call(a))).toEqual({ status: "expired" });
+    expect(await flows.count()).toBe(0);
+    expect(logs).not.toContain("api.unhandled_error");
+  },
+);
 
 it("expires, replaces and removes the flow on sign-out", async () => {
   const old = await start();

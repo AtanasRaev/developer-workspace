@@ -271,6 +271,42 @@ it("rejects unexpected discovery statuses and OAuth errors", async () => {
   });
 });
 
+it.each(["installations", "repositories"])(
+  "reports a provider error for a short page of %s and keeps valid choices",
+  async (field) => {
+    const path = field === "installations" ? authorization[2]! : authorization[3]!;
+    server.handlers[path] = () => Response.json({ total_count: 1, [field]: [] });
+    expect(await discover(requireApp(), "state", code)).toMatchObject({
+      status: "failed",
+      reason: "provider",
+      incomplete: true,
+    });
+    server.handlers[path] = () =>
+      Response.json({ total_count: 2, [field]: [field === "installations" ? installation : repo] });
+    expect(await discover(requireApp(), "state", code)).toMatchObject({
+      status: "choose",
+      candidates: [{ repositoryId: repo.id }],
+      reason: "provider",
+      incomplete: true,
+    });
+  },
+);
+
+it("reports the installation limit only when a full page has more results", async () => {
+  const installations = Array.from({ length: 10 }, (_, i) => ({
+    ...installation,
+    id: 22 + i,
+    suspended_at: "2026-01-01T00:00:00Z",
+  }));
+  for (const total_count of [10, 11]) {
+    server.handlers[authorization[2]!] = () => Response.json({ total_count, installations });
+    expect(await discover(requireApp(), "state", code)).toMatchObject({
+      status: "failed",
+      reason: total_count === 10 ? "suspended" : "limit",
+    });
+  }
+});
+
 it("reports the page limit when only the ninth installation has choices", async () => {
   const installs = Array.from({ length: 9 }, (_, i) => ({ ...installation, id: 22 + i }));
   server.handlers[authorization[2]!] = () =>
@@ -303,8 +339,12 @@ it("reports a timeout before the first repository request", async () => {
 it.each([
   ["suspended", { suspended_at: "2026-01-01T00:00:00Z" }],
   ["permissions", { permissions: { metadata: "read", issues: "write" } }],
+  [
+    "permissions",
+    { suspended_at: "2026-01-01T00:00:00Z", permissions: { metadata: "read", issues: "write" } },
+  ],
   ["provider", { app_id: 12 }],
-] as const)("reports %s on failed and partial discovery", async (reason, change) => {
+] as const)("reports %s on failed and partial discovery for %j", async (reason, change) => {
   const installations = [{ ...installation, id: 23, ...change }];
   server.handlers[authorization[2]!] = () =>
     Response.json({ total_count: installations.length, installations });
@@ -317,6 +357,7 @@ it.each([
     Response.json({ total_count: 2, installations: [...installations, installation] });
   expect(await discover(requireApp(), "state", code)).toMatchObject({
     status: "choose",
+    candidates: [{ repositoryId: repo.id, installationId: installation.id }],
     reason,
     incomplete: true,
   });

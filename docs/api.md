@@ -715,6 +715,8 @@ Both browser routes return 303 with `Referrer-Policy: no-referrer` and `Cache-Co
 
 The server reads up to 10 installations and 8 repository pages of 100. It keeps up to 300 candidates with write, maintain or admin access. It excludes lower roles before storage and counting. If `omittedBelowWrite` is true, tell the user that some repositories require more access. This field can also occur on a failed lookup.
 
+If GitHub reports more results after a page with fewer than 10 installations or 100 repositories, the reason is `provider`. The installation limit applies only if GitHub returns 10 installations and reports more.
+
 A failed discovery and a partial choice list use the same `reason` values. If several causes apply, the first applicable row takes priority. The server keeps valid choices. It sets `incomplete` when an error, a limit or a skipped installation prevents a complete lookup. Lower roles alone do not set this flag. The independent `omittedBelowWrite` flag also applies when another reason takes priority.
 
 | `reason`      | Cause and action                                                                                                                                                   |
