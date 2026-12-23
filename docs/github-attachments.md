@@ -14,7 +14,7 @@ A parent is one task or one `CompletedTimerSession`. An active timer, a manual e
 
 The service accepts the branch name `@`. It rejects names that contain `@{`. It checks Git branch syntax and limits the name to 1,024 UTF-16 code units. It rejects control characters, unpaired surrogates and bidirectional formatting characters. Both SHA fields use `GitHubCommitSha` with 40 lowercase hexadecimal digits.
 
-The pilot requires a Personal Owner session. For Team access, see [Team items](api.md#team-github-items-implemented-g5-part-2). The service lists active rows first by creation time and then by ID, both in descending order. Saved text stays available after GitHub access ends. The [workspace ZIP](data-export.md) includes active rows for that owner.
+The pilot requires a Personal Owner session. If the login expires during the GitHub request, the pilot returns `401 UNAUTHENTICATED` for creation or opening of an attachment or pull request link. For Team access, see [Team items](api.md#team-github-items-implemented-g5-part-2). The service lists active rows first by creation time and then by ID, both in descending order. Saved text stays available after GitHub access ends. The [workspace ZIP](data-export.md) includes active rows for that owner.
 
 ### Writes and retries (Implemented in the repository)
 

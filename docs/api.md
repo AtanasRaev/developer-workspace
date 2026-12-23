@@ -145,7 +145,7 @@ Use a browser session. Current Team members can list and read projects. Only the
 
 ### Team financial data (Implemented, v0.4)
 
-Only the Team Owner can list and set project rates, list and read time entries, create and correct time entries, and read the time summary with earnings. These operations use the existing routes. A Member gets `403 FORBIDDEN`. Archived projects permit financial reads. Timer controls and repository routes require Personal workspace access.
+Only the Team Owner can list and set project rates, list and read time entries, create and correct time entries, and read the time summary with earnings. These operations use the existing routes. A Member gets `403 FORBIDDEN`. Archived projects permit financial reads. For Team access, see [Team GitHub items](#team-github-items-implemented-g5-part-2) and [Team connections](#team-github-app-connections-implemented-g5-part-1).
 
 ### Team project status overview (Implemented, v0.4)
 
@@ -267,7 +267,7 @@ For a new attachment, send a UUID `creationKey`, the current `connectionRevision
 
 Each list item has `id`, `repositoryName`, `kind`, the target field, `createdAt` and `canOpen`. Branches also have `initialTipSha`. The list uses saved names and local connection data. Opening verifies access and the target again. A branch opens the current tip commit, including after reuse of the branch name. Do not prefetch item URLs.
 
-Invalid input or mixed Authorization and cookie credentials give `400 VALIDATION_ERROR`. Excess bytes give `413 PAYLOAD_TOO_LARGE`. A missing session gives `401 UNAUTHENTICATED`. An invalid Origin or a Team member without the Owner role gets `403 FORBIDDEN`. A Team Owner or a caller outside the workspace gets `404 WORKSPACE_NOT_FOUND`. A missing or foreign child gives `404 NOT_FOUND`.
+Invalid input or mixed Authorization and cookie credentials give `400 VALIDATION_ERROR`. Excess bytes give `413 PAYLOAD_TOO_LARGE`. A missing session gives `401 UNAUTHENTICATED`. An invalid Origin or an unauthorized task change gives `403 FORBIDDEN`. A caller outside the workspace gets `404 WORKSPACE_NOT_FOUND`. A missing, foreign or hidden item or parent gives `404 NOT_FOUND`. See [Team GitHub items](#team-github-items-implemented-g5-part-2).
 
 Duplicates, the 20-item limit, stale state, unavailable targets and new writes on archived projects give `409 CONFLICT`. A user can start 20 verifications per UTC minute across both collections and both create and open. Further attempts give `429 RATE_LIMITED`. GitHub throttling, timeouts and inconclusive results give `503 SERVICE_UNAVAILABLE`. See [verification and retry rules](github-attachments.md).
 

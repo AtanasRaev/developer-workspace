@@ -109,6 +109,15 @@ afterEach(() => {
 });
 afterAll(() => db.$disconnect());
 
+it("requires both the Owner ID and role to read another starter's session or change another Member's task item", async () => {
+  await db.workspace.update({ where: { id }, data: { ownerId: other.userId } });
+  for (const person of [owner, other]) {
+    await ok(await call(person, "listCompletedSessionGitHubAttachments"), 404);
+    await ok(await call(person, taskCreate, issue()), 403);
+  }
+  expect(server.calls).not.toHaveBeenCalled();
+});
+
 it("returns Team rights even for empty lists and checks assignment before replay or removal", async () => {
   for (const person of [owner, member, other]) {
     for (const op of [
