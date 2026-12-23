@@ -342,7 +342,7 @@ export async function writeFlow(
           name: verified.name,
           url: verified.url,
           verifiedAt: row.started,
-          permissionsCheckedAt: row.started,
+          permissionsRevision: row.revision + 1,
           accessLost: false,
         };
         const saved = await db.projectGitHubRepository.upsert({
@@ -448,7 +448,8 @@ export async function callback(principal: Principal, query: GitHubCallback) {
 function hasSnapshot(slot: Slot): slot is Slot & { listPermissions: number; verifiedAt: Date } {
   return (
     slot.listPermissions !== null &&
-    slot.permissionsCheckedAt?.getTime() === slot.verifiedAt?.getTime()
+    slot.permissionsRevision === slot.revision &&
+    slot.verifiedAt !== null
   );
 }
 
@@ -493,11 +494,15 @@ export function savedAccess(initial: Context, accessLost?: string) {
     return { ...context, app, slot };
   }
 
+  // G1 prevents changes to the IDs of a bound connection. Account type and
+  // visibility can still change. Only a verified revision can replace a success.
   function sameConnection(slot: Saved, previous: Saved) {
     if (
-      slot.connectionRevision !== previous.connectionRevision ||
+      slot.connectionId !== previous.connectionId ||
       slot.revision < previous.revision ||
-      JSON.stringify(identity(slot)) !== JSON.stringify(identity(previous))
+      slot.accountType !== previous.accountType ||
+      slot.visibility !== previous.visibility ||
+      (slot.revision !== previous.revision && !slot.accessLost && !hasSnapshot(slot))
     )
       throw conflict();
   }
@@ -509,7 +514,7 @@ export function savedAccess(initial: Context, accessLost?: string) {
     return snapshot(await readContext(principal, workspaceId, projectId, checkPause), first.slot);
   }
 
-  async function check(before: typeof first, retry = true): Promise<Slot> {
+  async function check(before: typeof first): Promise<Slot> {
     const result = await verifyAccess(before.app, target, operation);
     if (result.status === "unavailable") throw new ApiError("SERVICE_UNAVAILABLE");
     const value = await locked(principal, workspaceId, projectId, async (db, scope, row, app) => {
@@ -524,6 +529,8 @@ export function savedAccess(initial: Context, accessLost?: string) {
         if (result.status === "verified") return slot;
         return null;
       }
+      const revision =
+        automatic && result.status === "verified" ? slot.revision : slot.revision + 1;
       const data =
         result.status === "verified"
           ? {
@@ -535,7 +542,7 @@ export function savedAccess(initial: Context, accessLost?: string) {
               repositoryRole: result.repositoryRole,
               listPermissions: result.listPermissions,
               verifiedAt: before.started,
-              permissionsCheckedAt: before.started,
+              permissionsRevision: revision,
             }
           : {
               accessLost: true,
@@ -545,10 +552,7 @@ export function savedAccess(initial: Context, accessLost?: string) {
             };
       return db.projectGitHubRepository.update({
         where: { workspaceId_projectId: scope },
-        data: {
-          ...data,
-          revision: automatic && result.status === "verified" ? slot.revision : slot.revision + 1,
-        },
+        data: { ...data, revision },
         select: slotSelect,
       });
     });
@@ -556,11 +560,12 @@ export function savedAccess(initial: Context, accessLost?: string) {
       if (value.accessLost) operation.failure("access_denied");
       return value;
     }
-    if (!retry) {
+    if (operation.confirmationUsed) {
       operation.failure("check_race");
       throw new ApiError("SERVICE_UNAVAILABLE");
     }
-    return check(await current(), false);
+    operation.confirmationUsed = true;
+    return check(await current());
   }
   return { first, current, check, target, operation };
 }

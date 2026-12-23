@@ -141,7 +141,7 @@ async function choices(
   token: string,
   signal: AbortSignal,
 ): Promise<Discovery> {
-  const send = limitedRequest(`github|user-pause|${user.id}`);
+  const send = limitedRequest(String(user.id));
   const page = installations.parse(
     await json(await send("/user/installations?per_page=10", token, signal), "list"),
   );
@@ -289,6 +289,8 @@ export type Target = Pick<
   "repositoryId" | "accountId" | "installationId" | "accountType" | "visibility"
 > & { githubUserId: number };
 const scopedToken = tokenDetails.extend({
+  // Keep the original JSON keys, including __proto__, until the exact scope check.
+  permissions: z.unknown(),
   repository_selection: z.literal("selected").optional(),
   repositories: z
     .array(z.object({ id: z.int().positive() }))
@@ -317,7 +319,7 @@ class Recheck extends Error {}
 
 type Stage = Exclude<Endpoint, "discovery"> | "signing";
 export class SavedOperation {
-  private logged = false;
+  confirmationUsed = false;
   private stage: Stage = "signing";
   private status?: number;
 
@@ -329,23 +331,30 @@ export class SavedOperation {
     return response;
   }
 
-  failure(error?: unknown) {
-    if (this.logged) return;
-    this.logged = true;
+  diagnostic(error?: unknown) {
+    // A successful installation lookup supplies the grants, even if a role
+    // lookup completes the full check after a data denial.
+    if (error === "permission_missing")
+      return { stage: "installation", outcome: error, httpStatus: 200 } as const;
     const status = error instanceof ProviderLimit ? error.status : this.status;
     const httpStatus =
       status !== undefined && Number.isInteger(status) && status >= 100 && status <= 599
         ? status
         : undefined;
-    const outcome = this.outcome(error, httpStatus);
+    return { stage: this.stage, outcome: this.outcome(error, httpStatus), httpStatus };
+  }
+
+  failure(error?: unknown) {
+    this.report(this.diagnostic(error));
+  }
+
+  report(diagnostic: ReturnType<SavedOperation["diagnostic"]>) {
     try {
       getLogger({ bindRequest: false }).warn(
         {
           event: "github.saved_operation_failed",
           correlationId: randomUUID(),
-          stage: this.stage,
-          outcome,
-          httpStatus,
+          ...diagnostic,
         },
         "GitHub saved operation failed",
       );
@@ -356,7 +365,6 @@ export class SavedOperation {
   private outcome(error: unknown, status?: number) {
     if (error instanceof Paused) return "local_pause";
     if (error instanceof ProviderLimit) return "provider_limit";
-    if (error instanceof MissingPermission) return "permission_missing";
     if (error instanceof Denied || error === "access_denied") return "access_denied";
     if (error instanceof Expired) return "expired";
     if (error === "check_race") return "check_race";
@@ -375,7 +383,7 @@ async function withRepository<T>(
   read: (source: VerifiedRepository, mask: number) => Promise<T>,
   beforeData?: () => Promise<void>,
 ) {
-  const key = `github|pause|${app.appId}|${target.installationId}`;
+  const key = `${app.appId}|${target.installationId}`;
   const send = limitedRequest(key);
   const data = limitedRequest(key, beforeData);
   const signal = AbortSignal.timeout(6000);
@@ -406,8 +414,12 @@ async function withRepository<T>(
       throw new Error("Unexpected token scope");
     if (Date.parse(details.expires_at) <= Date.now()) throw new Error("Expired token");
     if (
+      !details.permissions ||
+      typeof details.permissions !== "object" ||
       Object.keys(details.permissions).length !== Object.keys(permissions).length ||
-      Object.keys(permissions).some((key) => details.permissions[key] !== "read")
+      Object.entries(details.permissions).some(
+        ([key, value]) => !Object.hasOwn(permissions, key) || value !== "read",
+      )
     )
       throw new Error("Unexpected token permissions");
     const result = scoped.parse(
@@ -501,7 +513,7 @@ export async function readWithApp<T extends { status: string }>(
   read: (source: VerifiedRepository) => Promise<T>,
 ) {
   try {
-    const result = await withRepository(
+    return await withRepository(
       app,
       target,
       permission,
@@ -520,13 +532,11 @@ export async function readWithApp<T extends { status: string }>(
         }),
       beforeData,
     );
-    if (result.status === "temporary_failure") operation.failure();
-    return result;
   } catch (error) {
     if (error instanceof ApiError || error instanceof Expired) throw error;
-    operation.failure(error);
     if (error instanceof MissingPermission) return { status: "permission_missing" } as const;
-    if (error instanceof Denied || error instanceof Recheck) return { status: "recheck" } as const;
-    return { status: "temporary_failure" } as const;
+    if (error instanceof Denied || error instanceof Recheck)
+      return { status: "recheck", diagnostic: operation.diagnostic(error) } as const;
+    return { status: "temporary_failure", diagnostic: operation.diagnostic(error) } as const;
   }
 }

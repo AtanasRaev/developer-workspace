@@ -20,7 +20,7 @@ import {
 } from "@/modules/github-repositories";
 import { savedConnection } from "../fixtures/github-connection";
 import { apiRequest } from "../setup/api-request";
-import { BASE_URL } from "../setup/auth-request";
+import { authRequest, BASE_URL, PASSWORD } from "../setup/auth-request";
 import {
   code,
   fakeApp,
@@ -92,7 +92,7 @@ let server: ReturnType<typeof fakeApp>;
 const paths = () => server.calls.mock.calls.map(([url]) => new URL(url).pathname);
 const slot = () => slots.findFirstOrThrow({ where: { workspaceId: a.id } });
 function age(seconds: number) {
-  return db.$executeRaw`UPDATE "ProjectGitHubRepository" SET "listPermissions" = 7, "permissionsCheckedAt" = statement_timestamp() - ${seconds} * interval '1 second', "verifiedAt" = statement_timestamp() - ${seconds} * interval '1 second' WHERE "workspaceId" = ${a.id}::uuid`;
+  return db.$executeRaw`UPDATE "ProjectGitHubRepository" SET "listPermissions" = 7, "permissionsRevision" = revision, "verifiedAt" = statement_timestamp() - ${seconds} * interval '1 second' WHERE "workspaceId" = ${a.id}::uuid`;
 }
 function api(target: Owner, list?: List, revision = 1, page = 1, action?: string) {
   const { id, projectId, cookie } = target;
@@ -358,6 +358,7 @@ it.each([
   "App off",
   "loss",
   "visibility",
+  "account type",
   "revision",
 ])("returns no list after %s during the read", async (change) => {
   await age(1);
@@ -382,6 +383,8 @@ it.each([
     if (change === "loss")
       await slots.updateMany({ data: { accessLost: true, url: null, lossReason: "role_lost" } });
     if (change === "visibility") await slots.updateMany({ data: { visibility: "public" } });
+    if (change === "account type")
+      await slots.updateMany({ data: { accountType: "Organization" } });
     if (change === "revision") await slots.updateMany({ data: { revision: 2 } });
     changed = true;
     return Response.json(lists[1].body);
@@ -492,7 +495,7 @@ it("persists primary and secondary pauses across requests and isolates other ins
   server.handlers["/app/installations/23/access_tokens"] = server.handlers[lookup[1]!]!;
   const same = await owner();
   const sameRow = await slots.findFirstOrThrow({ where: { workspaceId: same.id } });
-  const key = "github|pause|11|22";
+  const key = "11|22";
   for (const [status, headers, seconds] of [
     [
       403,
@@ -513,7 +516,7 @@ it("persists primary and secondary pauses across requests and isolates other ins
       Response.json({ message: "secondary rate limit" }, { status, headers });
     expect((await load()).status).toBe(503);
     expect(await slot()).toEqual(original);
-    const stop = Number((await db.rateLimit.findUniqueOrThrow({ where: { key } })).lastRequest);
+    const stop = Number((await db.gitHubPause.findUniqueOrThrow({ where: { key } })).deadline);
     expect(Math.abs(stop - Date.now() - seconds * 1000)).toBeLessThan(5000);
     server.handlers[lookup[0]!] = () => install();
     server.calls.mockClear();
@@ -526,7 +529,7 @@ it("persists primary and secondary pauses across requests and isolates other ins
     expect((await api(b, lists[1])).status).toBe(200);
     if (before.listPermissions !== null)
       expect(await slots.findFirstOrThrow({ where: { workspaceId: b.id } })).toEqual(before);
-    await db.rateLimit.update({ where: { key }, data: { lastRequest: 0 } });
+    await db.gitHubPause.update({ where: { key }, data: { deadline: new Date(0) } });
     expect((await load()).status).toBe(200);
   }
 });
@@ -574,7 +577,7 @@ it("enforces the exact database age boundary and ten second margin", async () =>
   for (const ms of [589999, 590000, 600000, -1]) {
     ageMs = ms;
     await slots.updateMany({
-      data: { verifiedAt: initial, permissionsCheckedAt: initial, listPermissions: 7 },
+      data: { verifiedAt: initial, permissionsRevision: 1, listPermissions: 7 },
     });
     server.calls.mockClear();
     expect((await load()).status).toBe(200);
@@ -661,7 +664,11 @@ it("checks future dates, validates permission storage and clears the snapshot on
       revision: 2,
     },
   });
-  expect((await slot()).listPermissions).toBeNull();
+  expect(await slot()).toMatchObject({
+    connectionId: null,
+    listPermissions: null,
+    permissionsRevision: null,
+  });
 });
 
 it("refuses extra or incorrect token permissions without saving a loss", async () => {
@@ -669,6 +676,7 @@ it("refuses extra or incorrect token permissions without saving a loss", async (
   const original = await slot();
   for (const scope of [
     { metadata: "read", contents: "read", issues: "read" },
+    { metadata: "read", contents: "read", ["__proto__"]: "write" },
     { metadata: "read", issues: "read" },
   ]) {
     server.handlers[lookup[1]!] = () =>
@@ -683,15 +691,7 @@ it("refuses extra or incorrect token permissions without saving a loss", async (
 it("reports confirmed loss after a list denial", async () => {
   await age(1);
   const reads = observeReads(async () => {});
-  const failures: string[] = [];
-  vi.spyOn(logger, "getLogger").mockReturnValue(
-    logger.createLogger({
-      write(line) {
-        if (JSON.parse(line).event === "github.saved_operation_failed")
-          failures.push(JSON.parse(line).outcome);
-      },
-    }),
-  );
+  const failures = savedEvents();
   server.handlers[base + "branches"] = () => {
     server.handlers[lookup[4]!] = () => Response.json({ ...role, permission: "read" });
     return new Response(null, { status: 404 });
@@ -700,7 +700,9 @@ it("reports confirmed loss after a list denial", async () => {
   expect(res.status).toBe(409);
   expect((await res.json()).error.details[0].code).toBe("github_branch_access_lost");
   expect(await slot()).toMatchObject({ revision: 2, lossReason: "role_lost" });
-  expect(failures).toEqual(["unexpected_http_status"]);
+  expect(failures).toMatchObject([
+    { stage: "collaborator", outcome: "access_denied", httpStatus: 200 },
+  ]);
   expect(reads()).toBe(3);
 });
 
@@ -713,7 +715,11 @@ it("limits check controls to a usable revision", async () => {
 
 it("rejects inconsistent Metadata tokens on automatic checks without saving loss", async () => {
   const before = await slot();
-  for (const permissions of [{ metadata: "write" }, { metadata: "read", issues: "read" }]) {
+  for (const permissions of [
+    { metadata: "read", ["__proto__"]: "write" },
+    { metadata: "write" },
+    { metadata: "read", issues: "read" },
+  ]) {
     server.handlers[lookup[1]!] = () => Response.json({ ...issued, permissions }, { status: 201 });
     expect((await load()).status).toBe(503);
     expect(paths().at(-1)).toBe("/installation/token");
@@ -793,15 +799,7 @@ for (const pair of ["auto-auto", "manual-auto", "auto-manual"]) {
 it.each(["write", "read"])(
   "repeats an older loss once and saves the new %s role",
   async (permission) => {
-    const failures: string[] = [];
-    vi.spyOn(logger, "getLogger").mockReturnValue(
-      logger.createLogger({
-        write(line) {
-          if (JSON.parse(line).event === "github.saved_operation_failed")
-            failures.push(JSON.parse(line).outcome);
-        },
-      }),
-    );
+    const failures = savedEvents();
     const started = gate();
     const end = gate();
     let count = 0;
@@ -822,7 +820,7 @@ it.each(["write", "read"])(
     end.resolve();
     expect((await first).status).toBe(permission === "write" ? 200 : 409);
     expect(count).toBe(3);
-    expect(failures).toEqual(permission === "read" ? ["access_denied"] : []);
+    expect(failures).toMatchObject(permission === "read" ? [{ outcome: "access_denied" }] : []);
     expect(await slot()).toMatchObject({
       accessLost: permission === "read",
       revision: permission === "write" ? 1 : 2,
@@ -830,13 +828,25 @@ it.each(["write", "read"])(
   },
 );
 
-it("accepts a manual success during a list but rejects the old revision at entry", async () => {
+it("accepts a manual success in the same millisecond during a list but rejects the old revision at entry", async () => {
   await age(1);
+  const previous = await slot();
+  observeReads(async (config) => {
+    config.text = config.text.replace(
+      "statement_timestamp() AS started",
+      "timestamptz '" + previous.verifiedAt!.toISOString() + "' AS started",
+    );
+  });
   server.handlers[base + "branches"] = async () => {
     expect((await data(await manual())).state.revision).toBe(2);
     return Response.json(lists[1].body);
   };
   expect((await load()).status).toBe(200);
+  expect(await slot()).toMatchObject({
+    connectionId: previous.connectionId,
+    verifiedAt: previous.verifiedAt,
+    permissionsRevision: 2,
+  });
   expect((await load()).status).toBe(409);
 });
 
@@ -854,25 +864,25 @@ it("uses the automatic start time and reads local changes after the save", async
   expect((await load()).status).toBe(409);
   const saved = await slot();
   expect(saved.verifiedAt!.getTime()).toBeLessThanOrEqual(start!.getTime());
-  expect(saved.permissionsCheckedAt).toEqual(saved.verifiedAt);
+  expect(saved.permissionsRevision).toBe(1);
   expect(paths().filter((p) => p === lookup[0])).toHaveLength(1);
 });
 
-it("invalidates the permission time after a G2 success and refreshes an unchanged mask", async () => {
+it("invalidates the permission snapshot after a G2 success in the same millisecond and refreshes an unchanged mask", async () => {
   await age(1);
   const state = async () => (await data(await api(a))).capabilities.branches;
   expect(await state()).toBe("available");
-  await db.$executeRaw`UPDATE "ProjectGitHubRepository" SET revision=revision+1, "verifiedAt"=clock_timestamp()`;
+  await db.$executeRaw`UPDATE "ProjectGitHubRepository" SET revision=revision+1, "verifiedAt"="verifiedAt"`;
   expect(await state()).toBe("unknown");
   expect((await api(a, lists[1], 2)).status).toBe(200);
   expect(paths()).toContain(lookup[4]);
   expect(await state()).toBe("available");
   const checked = await slot();
-  expect(checked.permissionsCheckedAt).toEqual(checked.verifiedAt);
+  expect(checked.permissionsRevision).toBe(2);
   await manual(2);
   const changed = await slot();
-  expect(changed.permissionsCheckedAt).toEqual(changed.verifiedAt);
-  expect(changed.permissionsCheckedAt).not.toEqual(checked.permissionsCheckedAt);
+  expect(changed.permissionsRevision).toBe(3);
+  expect(changed.connectionId).toBe(checked.connectionId);
 });
 
 it("treats a recent G2 row without a snapshot as due", async () => {
@@ -1017,12 +1027,11 @@ it("isolates discovery by verified user from the installation pause", async () =
 it("checks the installation pause after scope and permits only cleanup", async () => {
   await age(1);
   server.handlers[lookup[2]!] = async () => {
-    await db.rateLimit.create({
+    await db.gitHubPause.create({
       data: {
-        id: randomUUID(),
-        key: "github|pause|11|22",
+        key: "11|22",
         count: 1,
-        lastRequest: BigInt(Date.now() + 60000),
+        deadline: new Date(Date.now() + 60000),
       },
     });
     return Response.json({ total_count: 1, repositories: [repo] });
@@ -1049,23 +1058,23 @@ it("keeps the longer deadline when two limit responses overlap", async () => {
   expect((await load()).status).toBe(503);
   resume.resolve();
   expect((await shorter).status).toBe(503);
-  const pause = await db.rateLimit.findUniqueOrThrow({ where: { key: "github|pause|11|22" } });
-  expect(Number(pause.lastRequest) - Date.now()).toBeGreaterThan(590000);
+  const pause = await db.gitHubPause.findUniqueOrThrow({ where: { key: "11|22" } });
+  expect(Number(pause.deadline) - Date.now()).toBeGreaterThan(590000);
 });
 
 it("ignores secondary resets and doubles repeated fallback delays up to one hour", async () => {
-  const key = "github|pause|11|22";
+  const key = "11|22";
   const reset = String(Math.floor(Date.now() / 1000) + 1800);
-  for (const [retry, seconds] of [
-    ["5", 5],
-    ["", 60],
-    ["", 120],
-    ["", 240],
-    ["", 480],
-    ["", 960],
-    ["", 1920],
-    ["", 3600],
-    ["", 3600],
+  for (const [retry, seconds, count] of [
+    ["5", 5, 0],
+    ["", 60, 1],
+    ["", 120, 2],
+    ["", 240, 3],
+    ["", 480, 4],
+    ["", 960, 5],
+    ["", 1920, 6],
+    ["", 3600, 7],
+    ["", 3600, 7],
   ] as const) {
     server.handlers[lookup[0]!] = () =>
       Response.json(
@@ -1080,23 +1089,19 @@ it("ignores secondary resets and doubles repeated fallback delays up to one hour
         },
       );
     expect((await load()).status).toBe(503);
-    const saved = await db.rateLimit.findUniqueOrThrow({ where: { key } });
-    expect(Math.abs(Number(saved.lastRequest) - Date.now() - seconds * 1000)).toBeLessThan(1500);
-    await db.rateLimit.update({ where: { key }, data: { lastRequest: BigInt(Date.now() - 1000) } });
+    const saved = await db.gitHubPause.findUniqueOrThrow({ where: { key } });
+    expect(saved.count).toBe(count);
+    expect(Math.abs(Number(saved.deadline) - Date.now() - seconds * 1000)).toBeLessThan(1500);
+    await db.gitHubPause.update({
+      where: { key },
+      data: { deadline: new Date(Date.now() - 1000) },
+    });
   }
 });
 
 it("logs one fixed redacted diagnostic per failed saved operation", async () => {
   await age(1);
-  const records: Record<string, unknown>[] = [];
-  const log = vi.spyOn(logger, "getLogger").mockReturnValue(
-    logger.createLogger({
-      write(line) {
-        const row = JSON.parse(line);
-        if (row.event === "github.saved_operation_failed") records.push(row);
-      },
-    }),
-  );
+  const records = savedEvents();
   const raw = repo.full_name + githubUser.login + issued.token + a.userId;
   const ids = new Set();
   for (const [outcome, status, reply] of [
@@ -1129,7 +1134,7 @@ it("logs one fixed redacted diagnostic per failed saved operation", async () => 
     });
     expect(ids.has(event.correlationId)).toBe(false);
     ids.add(event.correlationId);
-    expect(log).toHaveBeenCalledWith({ bindRequest: false });
+    expect(logger.getLogger).toHaveBeenCalledWith({ bindRequest: false });
   }
 });
 
@@ -1177,18 +1182,18 @@ it("isolates each workspace, member, project and slot in one read", async () => 
 
 it("refuses a backward revision during a successful read", async () => {
   await age(1);
-  await slots.updateMany({ data: { revision: 3 } });
+  await slots.updateMany({ data: { revision: 3, permissionsRevision: 3 } });
   server.handlers[base + "branches"] = async () => {
     const earlier = new Date(Date.now() - 2000);
     await slots.updateMany({
-      data: { revision: 2, verifiedAt: earlier, permissionsCheckedAt: earlier },
+      data: { revision: 2, verifiedAt: earlier, permissionsRevision: 2 },
     });
     return Response.json(lists[1].body);
   };
   expect((await api(a, lists[1], 3)).status).toBe(409);
 });
 
-it("requires both the mask and its matching check time", async () => {
+it("requires both the mask and its matching revision", async () => {
   await age(1);
   await slots.updateMany({ data: { listPermissions: null } });
   expect((await data(await api(a))).capabilities.branches).toBe("unknown");
@@ -1243,11 +1248,129 @@ it("returns a temporary failure when a second older loss still races a new succe
   server.handlers[lookup[4]!] = async () => {
     const checkedAt = new Date(Date.now() + 1000 * ++checks);
     await slots.updateMany({
-      data: { listPermissions: 7, verifiedAt: checkedAt, permissionsCheckedAt: checkedAt },
+      data: { listPermissions: 7, verifiedAt: checkedAt, permissionsRevision: 1 },
     });
     return Response.json({ ...role, permission: "read" });
   };
   expect((await load()).status).toBe(503);
   expect(checks).toBe(2);
   expect((await slot()).accessLost).toBe(false);
+});
+
+function savedEvents() {
+  const events: Record<string, unknown>[] = [];
+  vi.spyOn(logger, "getLogger").mockReturnValue(
+    logger.createLogger({
+      write(line) {
+        const row = JSON.parse(line);
+        if (row.event === "github.saved_operation_failed") events.push(row);
+      },
+    }),
+  );
+  return events;
+}
+
+it("attributes a missing permission after a data denial to the installation", async () => {
+  await age(1);
+  const events = savedEvents();
+  server.handlers[base + "branches"] = () => {
+    server.handlers[lookup[0]!] = () => install({ permissions: { metadata: "read" } });
+    return new Response(null, { status: 403 });
+  };
+  expect((await load()).status).toBe(409);
+  expect(events).toMatchObject([
+    { stage: "installation", outcome: "permission_missing", httpStatus: 200 },
+  ]);
+});
+
+it.each([200, 429])("discards an expired permission failure before a final %i", async (status) => {
+  await age(1);
+  const events = savedEvents();
+  server.handlers[lookup[0]!] = async () => {
+    await age(601);
+    server.handlers[lookup[0]!] = () =>
+      status === 200 ? install() : new Response(null, { status });
+    return install({ permissions: { metadata: "read" } });
+  };
+  expect((await load()).status).toBe(status === 200 ? 200 : 503);
+  expect(events).toMatchObject(
+    status === 200 ? [] : [{ stage: "installation", outcome: "provider_limit", httpStatus: 429 }],
+  );
+});
+
+it("shares one confirmation across expiry and a data denial", async () => {
+  let checks = 0,
+    requests = 0;
+  server.handlers[lookup[4]!] = async () => {
+    checks++;
+    if (checks === 1 || checks === 4) {
+      await db.$executeRaw`UPDATE "ProjectGitHubRepository" SET revision=revision+1,"listPermissions"=7,"permissionsRevision"=revision+1,"verifiedAt"=statement_timestamp()`;
+      return Response.json({ ...role, permission: "read" });
+    }
+    return Response.json(role);
+  };
+  server.handlers[base + "branches"] = async () => {
+    if (++requests === 2) return new Response(null, { status: 403 });
+    await age(601);
+    return Response.json(lists[1].body);
+  };
+  expect((await load()).status).toBe(503);
+  expect(requests).toBe(2);
+  expect(checks).toBe(4);
+  expect((await slot()).accessLost).toBe(false);
+});
+
+it("retains both fallback counts across sign-in window cleanup", async () => {
+  const signIn = () =>
+    authRequest("/sign-in/email", { body: { email: "unknown@example.com", password: PASSWORD } });
+  expect((await signIn()).status).toBe(401);
+  server.handlers["/user/installations"] = server.handlers[lookup[0]!] = () =>
+    new Response(null, { status: 429 });
+  async function both() {
+    expect((await load()).status).toBe(503);
+    expect(await discover(requireApp(), "synthetic", code)).toMatchObject({
+      status: "failed",
+      reason: "provider",
+    });
+  }
+  await both();
+  const old = BigInt(Date.now() - 125000);
+  await db.gitHubPause.updateMany({ data: { deadline: new Date(Number(old)) } });
+  await db.rateLimit.updateMany({ data: { lastRequest: old } });
+  await db.rateLimit.create({
+    data: { id: randomUUID(), key: "expired", count: 1, lastRequest: old },
+  });
+  expect((await signIn()).status).toBe(401);
+  expect(await db.rateLimit.findUnique({ where: { key: "expired" } })).toBeNull();
+  await both();
+  const pauses = await db.gitHubPause.findMany({ orderBy: { key: "asc" } });
+  expect(pauses.map((p) => p.key)).toEqual(["11|22", "55"]);
+  for (const pause of pauses) {
+    expect(pause.count).toBe(2);
+    expect(Math.abs(Number(pause.deadline) - Date.now() - 120000)).toBeLessThan(2000);
+  }
+});
+
+it("restricts pause values and removes at most 100 old keys per limit", async () => {
+  const pauses = db.gitHubPause;
+  const row = { key: "11|22", deadline: new Date(0), count: 7 };
+  for (const invalid of [
+    { count: -1 },
+    { count: 8 },
+    { count: 2147483647 },
+    { deadline: new Date(-1) },
+    { deadline: new Date(Date.now() + 7200000) },
+    { key: "name" },
+    { key: "0|1" },
+    { key: "9007199254740992" },
+  ])
+    await expect(pauses.create({ data: { ...row, ...invalid } })).rejects.toThrow();
+  await pauses.create({ data: row });
+  await pauses.createMany({
+    data: Array.from({ length: 101 }, (_, i) => ({ ...row, key: String(i + 1) })),
+  });
+  server.handlers[lookup[0]!] = () => new Response(null, { status: 429 });
+  expect((await load()).status).toBe(503);
+  expect(await pauses.count()).toBe(2);
+  expect((await pauses.findUniqueOrThrow({ where: { key: row.key } })).count).toBe(1);
 });

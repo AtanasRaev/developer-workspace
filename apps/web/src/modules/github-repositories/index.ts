@@ -201,14 +201,23 @@ async function list<
         (source) => read(source, page),
       );
       const after = await access.current();
-      if (result.status === "temporary_failure") throw new ApiError("SERVICE_UNAVAILABLE");
+      if (result.status === "temporary_failure") {
+        access.operation.report(
+          "diagnostic" in result ? result.diagnostic : access.operation.diagnostic(),
+        );
+        throw new ApiError("SERVICE_UNAVAILABLE");
+      }
       if (result.status === "recheck") {
         const checked = await refresh(after);
-        if (fresh(checked) && !hasPermission(checked.slot.listPermissions!, permission))
+        if (fresh(checked) && !hasPermission(checked.slot.listPermissions!, permission)) {
+          access.operation.failure("permission_missing");
           return { status: "permission_missing" } as const;
+        }
+        access.operation.report(result.diagnostic);
         throw new ApiError("SERVICE_UNAVAILABLE");
       }
       if (!fresh(after)) throw new Expired();
+      if (result.status === "permission_missing") access.operation.failure(result.status);
       return result;
     } catch (error) {
       if (!(error instanceof Expired)) throw error;

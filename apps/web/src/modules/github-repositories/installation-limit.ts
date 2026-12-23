@@ -9,8 +9,8 @@ export class ProviderLimit extends Error {
   }
 }
 
-// lastRequest is the deadline. Count consecutive limits without a usable
-// deadline. Ignore old history after an hour without a pause.
+// A single ID identifies a verified user. A pair identifies an App installation.
+// Exclude the upsert key from cleanup so the statement changes each row once.
 async function pause(key: string, headers: Headers) {
   const now = Date.now();
   const reset =
@@ -22,15 +22,23 @@ async function pause(key: string, headers: Headers) {
   const fallback = until <= now;
   const delay = fallback ? 60_000 : Math.min(3600_000, until - now);
   await getDb().$executeRaw`
-    INSERT INTO "RateLimit" AS prior (id, key, count, "lastRequest")
-    VALUES (gen_random_uuid(), ${key}, ${fallback ? 1 : 0},
-      (extract(epoch FROM statement_timestamp()) * 1000)::bigint + ${delay})
-    ON CONFLICT (key) DO UPDATE SET
-      count = CASE WHEN excluded.count = 1 AND prior."lastRequest" >= excluded."lastRequest" - 3660000
-        THEN least(prior.count + 1, 7) ELSE excluded.count END,
-      "lastRequest" = greatest(prior."lastRequest", excluded."lastRequest" +
-        CASE WHEN excluded.count = 1 AND prior."lastRequest" >= excluded."lastRequest" - 3660000
-          THEN least(3600000, 60000 << least(prior.count, 6)) - 60000 ELSE 0 END)`;
+    WITH expired AS (
+      DELETE FROM "GitHubPause" WHERE key IN (
+        SELECT key FROM "GitHubPause"
+        WHERE deadline < statement_timestamp() - interval '1 hour' AND key <> ${key}
+        ORDER BY deadline LIMIT 100 FOR UPDATE SKIP LOCKED
+      )
+    )
+    INSERT INTO "GitHubPause" AS prior (key, deadline, count)
+    VALUES (${key}, statement_timestamp() + ${delay} * interval '1 millisecond', ${fallback ? 1 : 0})
+    ON CONFLICT (key) DO UPDATE SET (deadline, count) = (
+      SELECT greatest(prior.deadline, excluded.deadline +
+               (least(3600, 60 << exponent) - 60) * interval '1 second'),
+             excluded.count + exponent
+      FROM (SELECT CASE WHEN excluded.count = 1
+                   AND prior.deadline >= statement_timestamp() - interval '1 hour'
+               THEN least(6, greatest(0, prior.count)) ELSE 0 END AS exponent) AS backoff
+    )`;
 }
 
 export function limitedRequest(key: string, beforeData?: () => Promise<void>) {
@@ -39,8 +47,7 @@ export function limitedRequest(key: string, beforeData?: () => Promise<void>) {
     if (beforeData) await beforeData();
     else if (args[3] !== "DELETE") {
       const [paused] = await getDb().$queryRaw<unknown[]>`
-        SELECT 1 FROM "RateLimit" WHERE key = ${key}
-          AND "lastRequest" > extract(epoch FROM statement_timestamp()) * 1000`;
+        SELECT 1 FROM "GitHubPause" WHERE key = ${key} AND deadline > statement_timestamp()`;
       if (paused) throw new Paused();
     }
     const response = await request(...args);

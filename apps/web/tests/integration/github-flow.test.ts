@@ -963,6 +963,7 @@ const probes: Probe[] = [
   [1, 201, { ...issued, repositories: [{ id: 45 }] }],
   [1, 201, { ...issued, repositories: [{ id: 44 }, { id: 45 }] }],
   [1, 201, { ...issued, permissions: {} }],
+  [1, 201, { ...issued, permissions: { metadata: "read", ["__proto__"]: "write" } }],
   [1, 201, { ...issued, permissions: { metadata: "write" } }],
   [1, 201, { ...issued, permissions: { metadata: "read", issues: "read" } }],
   [1, 201, { ...issued, permissions: { metadata: "invalid" } }],
@@ -1101,7 +1102,7 @@ it("timestamps choice and manual success before the role lookup", async () => {
     expect((await run()).status).toBe(200);
     const saved = await slots.findFirstOrThrow();
     expect(saved.verifiedAt!.getTime()).toBeLessThanOrEqual(Number(started));
-    expect(saved.permissionsCheckedAt).toEqual(saved.verifiedAt);
+    expect(saved.permissionsRevision).toBe(saved.revision);
   }
 });
 

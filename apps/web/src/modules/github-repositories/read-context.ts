@@ -14,7 +14,7 @@ export const savedSelect = {
   accountType: true,
   githubUserId: true,
   visibility: true,
-  connectionRevision: true,
+  connectionId: true,
 };
 export type Saved = Prisma.ProjectGitHubRepositoryGetPayload<{ select: typeof savedSelect }>;
 
@@ -47,13 +47,13 @@ export async function readContext(
       w.id IS NOT NULL AS owned, p.id AS project, p."archivedAt",
       EXISTS (SELECT FROM "Session" s WHERE s.id = ${principal.sessionId}::uuid
         AND s."userId" = m."userId" AND s."expiresAt" > statement_timestamp()) AS live,
-      ${checkPause} AND EXISTS (SELECT FROM "RateLimit" r
-        WHERE r.key = 'github|pause|' || slot."appId" || '|' || slot."installationId"
-          AND r."lastRequest" > extract(epoch FROM statement_timestamp()) * 1000) AS paused,
+      ${checkPause} AND EXISTS (SELECT FROM "GitHubPause" r
+        WHERE r.key = slot."appId" || '|' || slot."installationId"
+          AND r.deadline > statement_timestamp()) AS paused,
       slot."workspaceId", slot."projectId", slot.revision, slot.binding, slot."repositoryId",
       slot.name, slot.url, slot."verifiedAt", slot."accessLost", slot."appId", slot."lossReason",
-      slot."connectedBy", slot."listPermissions", slot."permissionsCheckedAt", slot."installationId",
-      slot."accountId", slot."accountType", slot."githubUserId", slot.visibility, slot."connectionRevision"
+      slot."connectedBy", slot."listPermissions", slot."permissionsRevision", slot."installationId",
+      slot."accountId", slot."accountType", slot."githubUserId", slot.visibility, slot."connectionId"
     FROM "WorkspaceMember" m
     LEFT JOIN "Workspace" w ON w.id = m."workspaceId"
       AND w."ownerId" = ${owner.workspace.ownerId}::uuid AND w.type = ${owner.workspace.type}::"WorkspaceType"

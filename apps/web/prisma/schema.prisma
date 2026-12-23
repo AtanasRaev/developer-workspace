@@ -432,8 +432,8 @@ model ProjectGitHubRepository {
   repositoryRole     String?   @db.VarChar(8)
   lossReason         String?   @db.VarChar(32)
   listPermissions    Int?      @db.SmallInt
-  permissionsCheckedAt DateTime? @db.Timestamptz(3)
-  connectionRevision Int?
+  permissionsRevision Int?
+  connectionId       String?   @db.Uuid
   sharingConfirmedBy String?   @db.Uuid
   sharingConfirmedAt DateTime? @db.Timestamptz(3)
   sharingTextVersion Int?
@@ -445,6 +445,14 @@ model ProjectGitHubRepository {
   @@id([workspaceId, projectId])
   @@unique([workspaceId, repositoryId], map: "ProjectGitHubRepository_workspace_repository_key")
   @@index([connectedBy, workspaceId, projectId])
+}
+
+model GitHubPause {
+  key      String   @id
+  deadline DateTime @db.Timestamptz(3)
+  count    Int      @db.SmallInt
+
+  @@index([deadline])
 }
 
 /// One trusted operator binding for the receiver. The database enforces a single row.
