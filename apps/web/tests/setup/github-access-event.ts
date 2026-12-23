@@ -1,10 +1,15 @@
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { createAppWebhookHandler } from "../../../github-webhook/src/vercel";
-import type { Recheck } from "../../../github-webhook/src/receiver";
+import type { Recheck, SaveMerge } from "../../../github-webhook/src/receiver";
 
-export function signedAccessEvent(recheck: Recheck) {
+export function signedAccessEvent(
+  recheck: Recheck,
+  saveMerge: SaveMerge = async () => {
+    throw new Error("unexpected merge");
+  },
+) {
   const secret = randomBytes(32);
-  const handle = createAppWebhookHandler({ secret, appId: "11", recheck });
+  const handle = createAppWebhookHandler({ secret, appId: "11", recheck, saveMerge });
   return (event = "installation", action = "suspend", fields = {}, id = randomUUID()) => {
     const body = JSON.stringify({
       action,

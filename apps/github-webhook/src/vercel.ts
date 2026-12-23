@@ -127,7 +127,7 @@ export function createHostedConfiguration(env: NodeJS.ProcessEnv) {
 
 export function hostedAppRoute(env: NodeJS.ProcessEnv) {
   try {
-    return appRoute(env, hostedDatabase(env).recheck);
+    return appRoute(env, hostedDatabase(env));
   } catch {
     return undefined;
   }

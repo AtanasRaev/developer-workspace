@@ -441,7 +441,7 @@ test("rejects a third request with a slow body and closes all stalled sockets by
 function fakeDatabase(
   t: TestContext,
   attempts: ((timeoutMs: number) => void | Promise<void>)[],
-  runQuery = async () => ({ rows: [{ outcome: "accepted" }] }),
+  runQuery: () => Promise<{ rows: unknown[] }> = async () => ({ rows: [{ outcome: "accepted" }] }),
 ) {
   let now = 100;
   t.mock.method(performance, "now", () => now);
@@ -474,6 +474,7 @@ function fakeDatabase(
   return {
     fetch: handler(database.ingest),
     recheck: database.recheck,
+    saveMerge: database.saveMerge,
     connect,
     query,
     release,
@@ -806,6 +807,7 @@ test("separates signing keys and passes only signed identifiers to the access fu
   const handle = createAppWebhookHandler({
     secret: key,
     appId: "11",
+    saveMerge: async () => assert.fail(),
     recheck: async (hint) => {
       seen.push(hint);
     },
@@ -834,7 +836,7 @@ test("separates signing keys and passes only signed identifiers to the access fu
     const json = JSON.stringify({ installation, action, ...fields });
     return handle(appPost(json, signed(json, event, key)));
   };
-  await check(await handle(appPost(body, signed(body, "pull_request", key))), 200, "ignored");
+
   for (const event of ["installation", "installation_repositories", "repository"])
     await check(await send(event, "unknown"), 200, "ignored");
   await check(await send("other", "deleted"), 200, "ignored");
@@ -909,11 +911,107 @@ test("separates signing keys and passes only signed identifiers to the access fu
 
 test("rejects an unexpected database answer without a merge marker", async (t) => {
   const db = fakeDatabase(t, [() => {}]);
-  const handle = createAppWebhookHandler({ secret: key, appId: "11", recheck: db.recheck });
+  const handle = createAppWebhookHandler({
+    secret: key,
+    appId: "11",
+    recheck: db.recheck,
+    saveMerge: db.saveMerge,
+  });
   await check(
     await handle(appPost(JSON.stringify({ action: "suspend", installation }))),
     503,
     "temporarily_unavailable",
   );
   assert.equal(db.query.mock.callCount(), 1);
+});
+
+test("authenticates App merges and checks the signed installation and repository", async () => {
+  const seen: unknown[] = [];
+  const handle = createAppWebhookHandler({
+    secret: key,
+    appId: "11",
+    recheck: async () => assert.fail(),
+    saveMerge: async (merge) => {
+      seen.push(merge);
+    },
+  });
+  const headers = signed(body, "pull_request", key);
+  await check(await handle(appPost(body, signed(body))), 401, "invalid_signature");
+  await check(await handle(appPost(body + " ", headers)), 401, "invalid_signature");
+  const payload = JSON.parse(body);
+  async function send(change: object, outcome = "ignored", status = 200) {
+    const value = JSON.stringify({ ...payload, ...change });
+    await check(await handle(appPost(value, signed(value, "pull_request", key))), status, outcome);
+  }
+  await send({ action: "opened" });
+  await send({ pull_request: {} });
+  await send({ pull_request: { ...payload.pull_request, merged: false } });
+  await send({ installation: { ...installation, app_id: 12 } });
+  await send({ installation: { ...installation, account: { id: 34 } } });
+  await send({ installation: { ...installation, account: { id: "33" } } }, "invalid_payload", 400);
+  await send({ number: 8 }, "invalid_payload", 400);
+  await send({ repository: { ...repository, id: 45 } }, "invalid_payload", 400);
+  await send({}, "processed");
+  assert.deepEqual(seen, [
+    {
+      appId: "11",
+      installationId: "22",
+      repositoryId: "44",
+      ownerId: "33",
+      number: 7,
+      mergedAt: "2026-02-01T10:11:12Z",
+    },
+  ]);
+});
+
+test("ends an App merge at the request deadline between workspace calls", async (t) => {
+  const db = fakeDatabase(t, [() => {}], async () => {
+    db.advance(requestTimeoutMs / 2);
+    return { rows: [{ next_workspace: String(db.query.mock.callCount()), failed: false }] };
+  });
+  const handle = createAppWebhookHandler({
+    secret: key,
+    appId: "11",
+    recheck: db.recheck,
+    saveMerge: db.saveMerge,
+  });
+  await check(
+    await handle(appPost(body, signed(body, "pull_request", key))),
+    503,
+    "temporarily_unavailable",
+  );
+  assert.equal(db.connect.mock.callCount(), 1);
+  assert.equal(db.query.mock.callCount(), 2);
+  assert.equal(db.release.mock.callCount(), 1);
+});
+
+test("rejects malformed App progress and a repeated position", async (t) => {
+  const step = { next_workspace: "first", failed: false };
+  const results: unknown[][] = [
+    [],
+    [step, step],
+    [null],
+    [{ next_workspace: null }],
+    [{ failed: false, next_workspace: 2 }],
+    [step],
+    [step],
+  ];
+  const db = fakeDatabase(
+    t,
+    Array.from({ length: 6 }, () => () => {}),
+    async () => ({ rows: results.shift()! }),
+  );
+  const handle = createAppWebhookHandler({
+    secret: key,
+    appId: "11",
+    recheck: db.recheck,
+    saveMerge: db.saveMerge,
+  });
+  for (let i = 0; i < 6; i++)
+    await check(
+      await handle(appPost(body, signed(body, "pull_request", key))),
+      503,
+      "temporarily_unavailable",
+    );
+  assert.equal(db.query.mock.callCount(), 7);
 });

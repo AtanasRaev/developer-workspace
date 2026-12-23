@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { Client, Pool } from "pg";
-import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Prisma } from "@/generated/prisma/client";
 import {
   processMergeOutboxBatch,
@@ -108,6 +108,15 @@ beforeAll(async () => {
           'GRANT SELECT ON public."GitHubPullRequestMerge" TO devws_app_runtime',
         );
       }
+      await expect(
+        webhookRoleOperation(connection, identity.database, "check", undefined, "app"),
+      ).rejects.toThrow("unsafe_webhook_privileges");
+      await webhookRoleOperation(connection, identity.database, "install", evidence, "app");
+      // The merge function needs accessLost. The pilot alone needs binding.
+      const { rows } = await connection.query(`SELECT
+        has_column_privilege('devws_webhook_owner','public."ProjectGitHubRepository"','accessLost','SELECT') AS loss,
+        has_column_privilege('devws_webhook_owner','public."ProjectGitHubRepository"','binding','SELECT') AS binding`);
+      expect(rows).toEqual([{ loss: true, binding: false }]);
       await webhookRoleOperation(connection, identity.database, "install", evidence);
       expect(await webhookRoleOperation(connection, identity.database, "check", evidence)).toBe(
         false,
@@ -118,9 +127,9 @@ beforeAll(async () => {
         ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM devws_app_runtime;
         RESET ROLE`);
     }
-    await expect(
-      webhookRoleOperation(connection, identity.database, "check", undefined, "app"),
-    ).rejects.toThrow("unsafe_webhook_privileges");
+    expect(
+      await webhookRoleOperation(connection, identity.database, "check", undefined, "app"),
+    ).toBe(false);
     await webhookRoleOperation(connection, identity.database, "enable");
     receiverPool = new Pool(poolConfig(receiverUrl));
   } finally {
@@ -191,6 +200,7 @@ it("updates only a disabled pilot with catalog evidence and preserves it on App 
       'REVOKE SELECT ("connectionId") ON "CompletedTimerSessionPullRequest" FROM devws_webhook_owner',
     );
     const old = await pilot();
+    await expect(install("app")).rejects.toThrow("unexpected_table_privileges");
     await expect(install("pilot")).rejects.toThrow("receiver_execution_enabled");
     expect(await pilot()).toEqual(old);
     await expect(webhookRoleOperation(connection, target, "check")).rejects.toThrow(
@@ -208,10 +218,22 @@ it("updates only a disabled pilot with catalog evidence and preserves it on App 
     } finally {
       await connection.query("ALTER SCHEMA devws_webhook OWNER TO CURRENT_USER");
     }
-    await expect(
-      webhookRoleOperation(connection, target, "check", undefined, "app"),
-    ).rejects.toThrow("unsafe_webhook_privileges");
+    expect(await webhookRoleOperation(connection, target, "check", undefined, "app")).toBe(false);
     await install("app");
+    const app = (action: "enable" | "disable" | "check") =>
+      webhookRoleOperation(connection, target, action, undefined, "app");
+    await app("enable");
+    await connection.query("DROP FUNCTION devws_webhook.github_webhook_merge");
+    await expect(app("check")).rejects.toThrow("unsafe_webhook_privileges");
+    await expect(install("app")).rejects.toThrow("receiver_execution_enabled");
+    await app("disable");
+    await install("app");
+    await connection.query(
+      "SET ROLE devws_webhook_owner; GRANT EXECUTE ON FUNCTION devws_webhook.github_webhook_merge TO devws_webhook_receiver; RESET ROLE",
+    );
+    await expect(app("check")).rejects.toThrow("unsafe_webhook_privileges");
+    await expect(install("app")).rejects.toThrow("receiver_execution_enabled");
+    await app("disable");
     expect(await webhookRoleOperation(connection, target, "check", evidence, "app")).toBe(false);
     expect(await webhookRoleOperation(connection, target, "check")).toBe(true);
     expect(await pilot()).toEqual(updated);
@@ -630,6 +652,22 @@ async function connectToTestDatabase() {
   }
 }
 
+async function waitForBlock(pid: number) {
+  await expect
+    .poll(
+      async () => {
+        const [row] = await db.$queryRaw<{ blocked: boolean }[]>`
+            SELECT EXISTS (
+              SELECT 1 FROM pg_stat_activity WHERE ${pid}::integer = ANY(pg_blocking_pids(pid))
+            ) AS blocked
+          `;
+        return row?.blocked;
+      },
+      { interval: 25, timeout: 2_500 },
+    )
+    .toBe(true);
+}
+
 const races = [
   {
     change: "archive",
@@ -679,19 +717,7 @@ it.each(races)("rechecks access after a concurrent $change", async ({ change, up
       change === "binding change" ? [workspaceId] : [targetIds[change] ?? projectId, workspaceId];
     await connection.query(update, parameters);
     writing = ingest(delivery({ number: 8n }));
-    await expect
-      .poll(
-        async () => {
-          const [row] = await db.$queryRaw<{ blocked: boolean }[]>`
-            SELECT EXISTS (
-              SELECT 1 FROM pg_stat_activity WHERE ${pid}::integer = ANY(pg_blocking_pids(pid))
-            ) AS blocked
-          `;
-          return row?.blocked;
-        },
-        { interval: 25, timeout: 2_500 },
-      )
-      .toBe(true);
+    await waitForBlock(pid);
     await connection.query("COMMIT");
     expect(await writing).toBe("ignored");
     expect(await ingest(original)).toBe("duplicate");
@@ -799,6 +825,9 @@ it("separates the actual runtime and receiver connections from the ingest owner"
     await runtime.query('SELECT "mergedAt" FROM public."GitHubPullRequestMerge"');
     await denied(receiver, 'SELECT * FROM public."Project"');
     await denied(receiver, 'SELECT * FROM public."GitHubPullRequestMerge"');
+    await denied(receiver, 'SELECT * FROM public."GitHubAppPullRequestMerge"');
+    await denied(runtime, 'INSERT INTO public."GitHubAppPullRequestMerge" DEFAULT VALUES');
+    await runtime.query('SELECT * FROM public."GitHubAppPullRequestMerge"');
     await denied(receiver, 'SELECT "githubLogin" FROM public."ProjectGitHubRepository"');
     await denied(receiver, 'SELECT * FROM public."GitHubConnectionFlow"');
     await runtime.query('SELECT "installationId" FROM public."ProjectGitHubRepository"');
@@ -1326,6 +1355,14 @@ it("isolates App execution, checks both grant lists and changes only matching Pe
     await operate("enable");
     for (const [modify, restore] of [
       [
+        'REVOKE INSERT ("accountId") ON "GitHubAppPullRequestMerge" FROM devws_webhook_owner',
+        'GRANT INSERT ("accountId") ON "GitHubAppPullRequestMerge" TO devws_webhook_owner',
+      ],
+      [
+        'GRANT SELECT ("receivedAt") ON "GitHubAppPullRequestMerge" TO devws_webhook_owner',
+        'REVOKE SELECT ("receivedAt") ON "GitHubAppPullRequestMerge" FROM devws_webhook_owner',
+      ],
+      [
         'REVOKE UPDATE ("recheckAt") ON "ProjectGitHubRepository" FROM devws_webhook_owner',
         'GRANT UPDATE ("recheckAt") ON "ProjectGitHubRepository" TO devws_webhook_owner',
       ],
@@ -1411,13 +1448,317 @@ it("isolates App execution, checks both grant lists and changes only matching Pe
   }
 });
 
-it("orders concurrent access events with check saves, disconnect, archive, deletion and time writes", async () => {
-  const { connection } = await connectToTestDatabase();
-  const target = databaseIdentity(process.env.TEST_DATABASE_URL!).database;
-  try {
-    await webhookRoleOperation(connection, target, "install", undefined, "app");
-    await webhookRoleOperation(connection, target, "enable", undefined, "app");
-    const rows = await Promise.all(Array.from({ length: 10 }, () => savedProject()));
+async function linkedApp(change = {}) {
+  const slot = await savedProject(change);
+  const link = await db.completedTimerSessionPullRequest.findFirstOrThrow({
+    where: { workspaceId: slot.workspaceId },
+  });
+  await db.completedTimerSessionPullRequest.update({
+    where: { id: link.id },
+    data: { connectionId: slot.connectionId, accountId: "33" },
+  });
+  return { ...slot, linkId: link.id };
+}
+
+describe("signed App merges", () => {
+  const facts = db.gitHubAppPullRequestMerge;
+  let receiver: ReturnType<typeof createReceiverDatabase>;
+  let send: ReturnType<typeof signedAccessEvent>;
+  const repository = { id: 44, owner: { id: 33 } };
+  const deliver = (id = randomUUID(), at = mergedAt) =>
+    send(
+      "pull_request",
+      "closed",
+      {
+        repository,
+        number: 7,
+        pull_request: {
+          number: 7,
+          state: "closed",
+          merged: true,
+          merged_at: at.toISOString().replace(".000Z", "Z"),
+          base: { repo: repository },
+        },
+      },
+      id,
+    );
+  beforeAll(async () => {
+    const { connection } = await connectToTestDatabase();
+    try {
+      const target = databaseIdentity(process.env.TEST_DATABASE_URL!).database;
+      await webhookRoleOperation(connection, target, "install", undefined, "app");
+      await webhookRoleOperation(connection, target, "enable", undefined, "app");
+    } finally {
+      await connection.end();
+    }
+    receiver = createReceiverDatabase(
+      { ...receiverDatabaseConfig(receiverUrl), max: 2 },
+      "devws_webhook",
+    );
+    send = signedAccessEvent(receiver.recheck, receiver.saveMerge);
+  });
+  afterAll(async () => {
+    await receiver?.end();
+  });
+
+  it("requires a fresh snapshot after a lock wait", async () => {
+    const client = await receiverPool.connect();
+    try {
+      await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
+      await expect(
+        client.query(
+          "SELECT * FROM devws_webhook.github_webhook_merge('11','22','44','33',7,$1,NULL)",
+          [mergedAt],
+        ),
+      ).rejects.toThrow("requires READ COMMITTED");
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
+  });
+
+  it("does not backfill a later link or revisit a recorded workspace", async () => {
+    const { workspaceId, projectId, connectionId } = await savedProject();
+    expect((await deliver()).status).toBe(200);
+    await db.completedTimerSessionPullRequest.updateMany({
+      where: { workspaceId },
+      data: { connectionId, accountId: "33" },
+    });
+    expect(await facts.count()).toBe(0);
+    const fact = {
+      workspaceId,
+      projectId,
+      repositoryId: "44",
+      accountId: "33",
+      number: 7n,
+      mergedAt,
+    };
+    await facts.createMany({
+      data: [
+        { ...fact, number: 8n },
+        { ...fact, repositoryId: "45" },
+      ],
+    });
+    expect((await deliver()).status).toBe(200);
+    expect(await facts.count()).toBe(3);
+    const step = await receiverPool.query(
+      "SELECT * FROM devws_webhook.github_webhook_merge('11','22','44','33',7,$1,NULL)",
+      [mergedAt],
+    );
+    expect(step.rows).toEqual([{ next_workspace: null, failed: false }]);
+    await db.workspace.delete({ where: { id: workspaceId } });
+    expect(await facts.count()).toBe(0);
+  });
+
+  it("records each eligible workspace once, including a reconnect, without side effects", async () => {
+    expect(await (await deliver()).json()).toEqual({ outcome: "processed" });
+    const first = await linkedApp();
+    const second = await linkedApp();
+    await db.$executeRawUnsafe(disconnect, second.projectId, second.workspaceId);
+    await db.projectGitHubRepository.updateMany({
+      where: { workspaceId: second.workspaceId },
+      data: savedConnection(second.workspaceId, second.projectId, second.connectedBy!),
+    });
+    await linkedApp({ accessLost: true, url: null, lossReason: "role_lost" });
+    await linkedApp({ appId: "12" });
+    await linkedApp({ installationId: "23" });
+    await linkedApp({ accountId: "34" });
+    await linkedApp({ repositoryId: "45" });
+    const otherProject = await savedProject();
+    const sibling = await db.project.create({
+      data: { workspaceId: otherProject.workspaceId, name: "Sibling", creationKey: randomUUID() },
+    });
+    const siblingLink = await linkPullRequest(
+      { workspaceId: otherProject.workspaceId, projectId: sibling.id },
+      7n,
+    );
+    await db.completedTimerSessionPullRequest.update({
+      where: { id: siblingLink.id },
+      data: { connectionId: randomUUID(), accountId: "33" },
+    });
+    const archived = await linkedApp();
+    await db.project.update({
+      where: { id: archived.projectId },
+      data: { archivedAt: new Date() },
+    });
+    const disconnected = await linkedApp();
+    await db.$executeRawUnsafe(disconnect, disconnected.projectId, disconnected.workspaceId);
+    const changed = await linkedApp();
+    const newOwner = await db.user.create({ data: { name: "Other", email: "other@example.com" } });
+    await db.workspace.update({
+      where: { id: changed.workspaceId },
+      data: { ownerId: newOwner.id },
+    });
+    const demoted = await linkedApp();
+    await db.workspaceMember.updateMany({
+      where: { workspaceId: demoted.workspaceId },
+      data: { role: "VIEWER" },
+    });
+    await db.workspaceMember.create({
+      data: { workspaceId: demoted.workspaceId, userId: newOwner.id, role: "OWNER" },
+    });
+    await createTeamWorkspace(db, demoted.connectedBy!);
+    const missing = await linkedApp();
+    await db.completedTimerSessionPullRequest.delete({ where: { id: missing.linkId } });
+    for (const data of [
+      { connectionId: null },
+      { removedAt: new Date() },
+      { accountId: "34" },
+      { repositoryId: "45" },
+      { number: 8n },
+    ]) {
+      const { linkId } = await linkedApp();
+      await db.completedTimerSessionPullRequest.update({ where: { id: linkId }, data });
+    }
+    const team = await createTeamWorkspace(db, first.connectedBy!);
+    const project = await db.project.create({
+      data: { workspaceId: team, name: "Team", creationKey: randomUUID() },
+    });
+    const slot = await db.projectGitHubRepository.create({
+      data: {
+        ...savedConnection(team, project.id, first.connectedBy!),
+        ...sharingConfirmation(first.connectedBy!),
+      },
+    });
+    const link = await linkPullRequest(slot, 7n);
+    await db.completedTimerSessionPullRequest.update({
+      where: { id: link.id },
+      data: { accountId: "33", connectionId: slot.connectionId },
+    });
+    const snapshot = () =>
+      Promise.all([
+        db.projectGitHubRepository.findMany({ orderBy: { workspaceId: "asc" } }),
+        db.completedTimerSessionPullRequest.findMany({ orderBy: { id: "asc" } }),
+        db.task.findMany(),
+        db.timeEntry.findMany(),
+      ]);
+    const before = await snapshot();
+    const id = randomUUID();
+    for (const response of await Promise.all([deliver(id), deliver(id)]))
+      expect(await response.json()).toEqual({ outcome: "processed" });
+    expect(await (await deliver(randomUUID(), differentMergeTime)).json()).toEqual({
+      outcome: "processed",
+    });
+    expect(await facts.findMany({ orderBy: { workspaceId: "asc" } })).toMatchObject(
+      [first, second]
+        .sort((a, b) => a.workspaceId.localeCompare(b.workspaceId))
+        .map(({ workspaceId, projectId }) => ({
+          workspaceId,
+          projectId,
+          repositoryId: "44",
+          accountId: "33",
+          number: 7n,
+          mergedAt,
+        })),
+    );
+    expect(await snapshot()).toEqual(before);
+    expect(await db.gitHubPullRequestMerge.count()).toBe(0);
+    expect(await receipts()).toHaveLength(0);
+    expect(await db.outboxEvent.count()).toBe(0);
+  });
+
+  it.each([
+    ...races.slice(0, 4),
+    { change: "ownership", update: 'UPDATE "Workspace" SET "ownerId"=$1 WHERE id=$2' },
+    { change: "account deletion", update: 'DELETE FROM "Workspace" WHERE "ownerId"=$1 AND id=$2' },
+  ])("rechecks after $change while waiting", async ({ change, update }) => {
+    const { workspaceId, projectId, connectedBy, linkId } = await linkedApp();
+    const other = await db.user.create({ data: { name: "Other", email: "other@example.com" } });
+    const { connection, pid } = await connectToTestDatabase();
+    let writing: Promise<Response> | undefined;
+    try {
+      await connection.query("BEGIN");
+      if (change === "disconnect" || change === "association removal")
+        await connection.query('SELECT id FROM "Project" WHERE id=$1 FOR NO KEY UPDATE', [
+          projectId,
+        ]);
+      const ids: Record<string, string> = {
+        "association removal": linkId,
+        ownership: other.id,
+        "account deletion": connectedBy!,
+        "owner membership change": connectedBy!,
+      };
+      await connection.query(update, [ids[change] ?? projectId, workspaceId]);
+      if (change === "account deletion")
+        await connection.query('DELETE FROM "User" WHERE id=$1', [connectedBy]);
+      writing = deliver();
+      await waitForBlock(pid);
+      await connection.query("COMMIT");
+      expect(await (await writing).json()).toEqual({ outcome: "processed" });
+      expect(await facts.count()).toBe(0);
+    } finally {
+      await connection.end();
+      await writing;
+    }
+  });
+
+  it("commits in order, continues past a lock timeout and finishes on redelivery", async () => {
+    const rows = await Promise.all(Array.from({ length: 3 }, () => linkedApp()));
+    const [first, blocked, last] = rows.sort((a, b) => a.workspaceId.localeCompare(b.workspaceId));
+    const { connection, pid } = await connectToTestDatabase();
+    const id = randomUUID();
+    let writing: Promise<Response> | undefined;
+    try {
+      await connection.query("BEGIN");
+      await connection.query('SELECT id FROM "Project" WHERE id=$1 FOR UPDATE', [
+        blocked!.projectId,
+      ]);
+      writing = deliver(id);
+      await waitForBlock(pid);
+      expect(await facts.findMany()).toMatchObject([{ workspaceId: first!.workspaceId }]);
+      await connection.query('SELECT id FROM "Workspace" WHERE id=$1 FOR UPDATE NOWAIT', [
+        first!.workspaceId,
+      ]);
+      await expect.poll(() => facts.count(), { timeout: 3000 }).toBe(2);
+      await connection.query("COMMIT");
+      expect(await (await writing).json()).toEqual({ outcome: "temporarily_unavailable" });
+      expect(await facts.findMany({ orderBy: { workspaceId: "asc" } })).toMatchObject([
+        { workspaceId: first!.workspaceId },
+        { workspaceId: last!.workspaceId },
+      ]);
+      expect((await deliver(id)).status).toBe(200);
+      expect(await facts.count()).toBe(3);
+    } finally {
+      await connection.end();
+      await writing;
+    }
+  });
+
+  it("skips a failed insert and retries only the missing workspace", async () => {
+    const workspaces = await Promise.all(Array.from({ length: 3 }, () => linkedApp()));
+    const middle = workspaces.map((row) => row.workspaceId).sort()[1]!;
+    const { connection } = await connectToTestDatabase();
+    try {
+      await connection.query(
+        `ALTER TABLE "GitHubAppPullRequestMerge" ADD CONSTRAINT synthetic_failure CHECK ("workspaceId" <> '${middle}')`,
+      );
+      expect((await deliver()).status).toBe(503);
+      expect(await facts.count()).toBe(2);
+    } finally {
+      await connection.query(
+        'ALTER TABLE "GitHubAppPullRequestMerge" DROP CONSTRAINT synthetic_failure',
+      );
+      await connection.end();
+    }
+    expect((await deliver()).status).toBe(200);
+    expect(await facts.count()).toBe(3);
+  });
+
+  it("processes 200 workspaces within the deadline alongside an access event", async () => {
+    for (let i = 0; i < 20; i++) await Promise.all(Array.from({ length: 10 }, () => linkedApp()));
+    const start = performance.now();
+    const writing = deliver();
+    await expect.poll(() => facts.count(), { interval: 5 }).toBeGreaterThan(0);
+    expect((await send()).status).toBe(200);
+    expect((await writing).status).toBe(200);
+    expect(performance.now() - start).toBeLessThan(6250);
+    expect(await facts.count()).toBe(200);
+    expect(await db.projectGitHubRepository.count({ where: { recheckAt: { not: null } } })).toBe(
+      200,
+    );
+  });
+  it("orders concurrent access events with check saves, disconnect, archive, deletion and time writes", async () => {
+    const rows = await Promise.all(Array.from({ length: 10 }, () => linkedApp()));
     const send = signedAccessEvent(async ({ appId, installationId, accountId }) => {
       await receiverPool.query("SELECT devws_webhook.github_webhook_access($1,$2,$3,NULL)", [
         appId,
@@ -1464,14 +1805,17 @@ it("orders concurrent access events with check saves, disconnect, archive, delet
         }
       });
     });
-    const results = await Promise.allSettled([...events, ...writes]);
+    const results = await Promise.allSettled([
+      ...events,
+      ...writes,
+      deliver().then((res) => expect(res.status).toBe(200)),
+      deliver().then((res) => expect(res.status).toBe(200)),
+    ]);
     expect(results.filter((result) => result.status === "rejected")).toEqual([]);
     expect(
       await db.projectGitHubRepository.count({
         where: { binding: "app", recheckAt: { not: null } },
       }),
     ).toBe(6);
-  } finally {
-    await connection.end();
-  }
+  });
 });

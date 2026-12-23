@@ -67,11 +67,15 @@ The [item API](api.md#saved-links-and-attachments-implemented-g3-part-2) support
 
 The [App webhook](github-merge-webhook.md#personal-app-access-events-implemented-in-the-repository-g4-part-1) can require a new check on saved Personal connections. The hourly worker removes old GitHub pauses. Development setup and live checks remain open.
 
+### Personal App merges (Implemented in the repository, G4 part 2)
+
+The [App receiver](github-merge-webhook.md#personal-app-merges-implemented-g4-part-2) records each linked merge once in each eligible Personal workspace. The session list shows the marker on commit. Development activation and live checks remain open.
+
 ### Next phases (Planned)
 
 After a production release that includes G2, check that every rollback target includes G2 before changing the attachment database constraint. Then enable writes for owner names with underscores in attachments, manual repository links and task and completed session pull request links. Test the G2 readers on the new rows before deployment.
 
-G4 part 2 adds merge handling for saved connections across workspaces. G5 adds Team authorization and confirmation. G6 expands repository details and CI status. The pilot remains until the owner moves the existing project.
+G5 adds Team authorization and confirmation. G6 expands repository details and CI status. The pilot remains until the owner moves the existing project.
 
 ## AI Agents monitoring (Planned)
 

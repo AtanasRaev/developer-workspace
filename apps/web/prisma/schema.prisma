@@ -321,6 +321,7 @@ model Project {
   completedTimerSessions  CompletedTimerSession[]
   herdrAssociations       HerdrAssociation[]
   githubPullRequestMerges GitHubPullRequestMerge[]
+  githubAppPullRequestMerges GitHubAppPullRequestMerge[]
   externalReports         ExternalReport[]
 
   @@unique([workspaceId, id])
@@ -498,6 +499,22 @@ model GitHubPullRequestMerge {
 
   @@id([workspaceId, repositoryId, number])
   @@index([workspaceId, projectId], map: "GitHubPullRequestMerge_project_idx")
+}
+
+/// App links use this fact immediately, without a pilot receipt or outbox event.
+model GitHubAppPullRequestMerge {
+  workspaceId  String    @db.Uuid
+  projectId    String    @db.Uuid
+  repositoryId String    @db.VarChar(16)
+  number       BigInt
+  mergedAt     DateTime  @db.Timestamptz(3)
+  receivedAt   DateTime  @default(now()) @db.Timestamptz(3)
+  accountId    String    @db.VarChar(16)
+
+  project Project @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade, map: "GitHubAppPullRequestMerge_project_fkey")
+
+  @@id([workspaceId, repositoryId, number])
+  @@index([workspaceId, projectId], map: "GitHubAppPullRequestMerge_project_idx")
 }
 
 /// One normalized report in the project bound to the intake.

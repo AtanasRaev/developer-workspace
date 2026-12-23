@@ -21,37 +21,74 @@ import {
 } from "./app-db-role.ts";
 const owner = "devws_webhook_owner";
 const receiver = "devws_webhook_receiver";
+const pilot = "devws_webhook.github_webhook_ingest(uuid,text,text,text,text,bigint,timestamptz)";
+const access = "devws_webhook.github_webhook_access(text,text,text,text[])";
+const merge = "devws_webhook.github_webhook_merge(text,text,text,text,bigint,timestamptz,uuid)";
 const routines = {
-  pilot: "devws_webhook.github_webhook_ingest(uuid,text,text,text,text,bigint,timestamptz)",
-  app: "devws_webhook.github_webhook_access(text,text,text,text[])",
+  pilot: [{ signature: pilot, file: "ingest.sql" }],
+  app: [
+    { signature: access, file: "access.sql" },
+    { signature: merge, file: "merge.sql" },
+  ],
 };
 type Receiver = keyof typeof routines;
-const accessGrants: Grant[] = [
-  { table: "Workspace", privilege: "SELECT", columns: ["id", "type"] },
-  {
-    table: "ProjectGitHubRepository",
-    privilege: "SELECT",
-    columns: ["workspaceId", "projectId", "appId", "installationId", "accountId", "repositoryId"],
-  },
-  { table: "ProjectGitHubRepository", privilege: "UPDATE", columns: ["recheckAt"] },
-];
-const ownerGrants: Grant[] = [
+const commonGrants: Grant[] = [
   { table: "Workspace", privilege: "SELECT", columns: ["ownerId", "id", "type"] },
   { table: "Workspace", privilege: "UPDATE", columns: ["type"] },
   { table: "WorkspaceMember", privilege: "SELECT", columns: ["workspaceId", "userId", "role"] },
   { table: "WorkspaceMember", privilege: "UPDATE", columns: ["role"] },
   { table: "Project", privilege: "SELECT", columns: ["workspaceId", "id", "archivedAt"] },
   { table: "Project", privilege: "UPDATE", columns: ["archivedAt"] },
+];
+const linkColumns = [
+  "workspaceId",
+  "projectId",
+  "repositoryId",
+  "number",
+  "removedAt",
+  "connectionId",
+];
+const appGrants: Grant[] = [
+  ...commonGrants,
+  {
+    table: "ProjectGitHubRepository",
+    privilege: "SELECT",
+    columns: [
+      "workspaceId",
+      "projectId",
+      "appId",
+      "installationId",
+      "accountId",
+      "repositoryId",
+      "accessLost",
+      "connectedBy",
+    ],
+  },
+  { table: "ProjectGitHubRepository", privilege: "UPDATE", columns: ["recheckAt"] },
+  {
+    table: "CompletedTimerSessionPullRequest",
+    privilege: "SELECT",
+    columns: [...linkColumns, "accountId"],
+  },
+  {
+    table: "GitHubAppPullRequestMerge",
+    privilege: "SELECT",
+    columns: ["workspaceId", "repositoryId", "number"],
+  },
+  {
+    table: "GitHubAppPullRequestMerge",
+    privilege: "INSERT",
+    columns: ["workspaceId", "projectId", "repositoryId", "number", "accountId", "mergedAt"],
+  },
+];
+const ownerGrants: Grant[] = [
+  ...commonGrants,
   {
     table: "ProjectGitHubRepository",
     privilege: "SELECT",
     columns: ["projectId", "workspaceId", "repositoryId", "binding", "accessLost", "verifiedAt"],
   },
-  {
-    table: "CompletedTimerSessionPullRequest",
-    privilege: "SELECT",
-    columns: ["workspaceId", "projectId", "repositoryId", "number", "removedAt", "connectionId"],
-  },
+  { table: "CompletedTimerSessionPullRequest", privilege: "SELECT", columns: linkColumns },
   {
     table: "GitHubWebhookBinding",
     privilege: "SELECT",
@@ -144,7 +181,6 @@ export async function assertOperator(db: Client, target: string) {
 }
 
 async function configureWebhook(db: Client, catalogEvidence: boolean, target: Receiver) {
-  const routine = routines[target];
   await requireRoles(db);
   await db.query("CREATE SCHEMA IF NOT EXISTS devws_webhook");
   const { rows } = await db.query<{ trusted: boolean }>(`
@@ -152,29 +188,38 @@ async function configureWebhook(db: Client, catalogEvidence: boolean, target: Re
     FROM pg_namespace WHERE nspname = 'devws_webhook'
   `);
   if (!rows[0]?.trusted) throw new RoleError("unexpected_webhook_schema_owner");
-  if (catalogEvidence && (await checkRoutine(db, routine)))
-    throw new RoleError("receiver_execution_enabled");
+  for (const { signature } of routines[target]) {
+    if (catalogEvidence && (await checkRoutine(db, signature)))
+      throw new RoleError("receiver_execution_enabled");
+  }
+  // An App install must not supply a missing connectionId grant to a pre-G3 pilot.
+  if (target === "app" && (await checkRoutine(db, pilot)) !== undefined) {
+    const { rows } = await db.query(`SELECT has_column_privilege('${owner}',
+      'public."CompletedTimerSessionPullRequest"', 'connectionId', 'SELECT') AS current`);
+    if (!rows[0].current) throw new RoleError("unexpected_table_privileges");
+  }
   // The receiver uses its own schema. Only the owner can read the app rows used by ingest.
   await db.query(`REVOKE ALL ON SCHEMA devws_webhook FROM PUBLIC;
     GRANT USAGE ON SCHEMA public TO ${owner};
     GRANT USAGE ON SCHEMA devws_webhook TO ${receiver};
     GRANT USAGE, CREATE ON SCHEMA devws_webhook TO ${owner}`);
-  await grantTables(db, owner, target === "pilot" ? ownerGrants : accessGrants);
+  await grantTables(db, owner, target === "pilot" ? ownerGrants : appGrants);
   await db.query(`SET LOCAL ROLE ${owner}`);
-  const file = target === "pilot" ? "ingest.sql" : "access.sql";
-  await db.query(await readFile(new URL(`../prisma/webhook/${file}`, import.meta.url), "utf8"));
-  // Custom default privileges can name roles in addition to PUBLIC. Drop every non-owner
-  // execution grant; enable the separately authenticated receiver with a separate command.
-  const { rows: grantees } = await db.query<{ name: string | null }>(`
+  for (const { signature: routine, file } of routines[target]) {
+    await db.query(await readFile(new URL(`../prisma/webhook/${file}`, import.meta.url), "utf8"));
+    // Custom default privileges can name roles in addition to PUBLIC. Drop every non-owner
+    // execution grant; enable the separately authenticated receiver with a separate command.
+    const { rows: grantees } = await db.query<{ name: string | null }>(`
     SELECT r.rolname AS name FROM pg_proc p
     CROSS JOIN LATERAL aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
     LEFT JOIN pg_roles r ON r.oid = a.grantee
     WHERE p.oid = '${routine}'::regprocedure AND a.grantee <> p.proowner
   `);
-  for (const { name } of grantees) {
-    await db.query(
-      `REVOKE ALL ON FUNCTION ${routine} FROM ${name ? identifier(name) : "PUBLIC"} CASCADE`,
-    );
+    for (const { name } of grantees) {
+      await db.query(
+        `REVOKE ALL ON FUNCTION ${routine} FROM ${name ? identifier(name) : "PUBLIC"} CASCADE`,
+      );
+    }
   }
   await db.query(`RESET ROLE; REVOKE CREATE ON SCHEMA devws_webhook FROM ${owner}`);
   await checkWebhook(db, target, false);
@@ -209,7 +254,7 @@ async function checkRoleBoundaries(db: Client) {
             OR (r.rolname = '${owner}' AND NOT EXISTS (
               SELECT FROM pg_proc p
               WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid
-                AND p.oid IN (to_regprocedure('${routines.pilot}'), to_regprocedure('${routines.app}'))
+                AND p.oid IN (to_regprocedure('${pilot}'), to_regprocedure('${access}'), to_regprocedure('${merge}'))
             )))
       )
       AS safe
@@ -244,8 +289,9 @@ async function checkCallableRoutines(db: Client) {
           'pg_catalog.plpgsql_validator(oid)'::regprocedure
         )
         AND p.oid <> ALL($1::regprocedure[])
-        AND p.oid IS DISTINCT FROM to_regprocedure('${routines.pilot}')::oid
-        AND p.oid IS DISTINCT FROM to_regprocedure('${routines.app}')::oid
+        AND p.oid IS DISTINCT FROM to_regprocedure('${pilot}')::oid
+        AND p.oid IS DISTINCT FROM to_regprocedure('${access}')::oid
+        AND p.oid IS DISTINCT FROM to_regprocedure('${merge}')::oid
         AND has_schema_privilege(r.oid, n.oid, 'USAGE')
         AND has_function_privilege(r.oid, p.oid, 'EXECUTE')
     ) AS safe
@@ -261,14 +307,19 @@ export async function checkWebhook(db: Client, target: Receiver, enabled?: boole
   await checkReceiverTableGrants(db);
   await checkRoleBoundaries(db);
   await checkCallableRoutines(db);
-  // Verify both installed routines, even when only one is changing state.
+  // Verify all installed routines, even when only one is changing state.
   const grants: Grant[] = [];
   let active: boolean | undefined;
   for (const name of ["pilot", "app"] as const) {
-    const state = await checkRoutine(db, routines[name]);
+    const [first, ...others] = routines[name];
+    const state = await checkRoutine(db, first!.signature);
+    for (const { signature } of others) {
+      if ((await checkRoutine(db, signature)) !== state)
+        throw new RoleError("unsafe_webhook_privileges");
+    }
     if (state === undefined) continue;
     if (name === target) active = state;
-    for (const grant of name === "pilot" ? ownerGrants : accessGrants) {
+    for (const grant of name === "pilot" ? ownerGrants : appGrants) {
       const match = grants.find((g) => g.table === grant.table && g.privilege === grant.privilege);
       if (match) match.columns = [...new Set([...match.columns!, ...grant.columns!])];
       else grants.push({ ...grant });
@@ -386,7 +437,7 @@ export async function webhookRoleOperation(
   runtimeEvidence?: RuntimeEvidence,
   kind: Receiver = "pilot",
 ) {
-  const routine = routines[kind];
+  const routine = routines[kind].map(({ signature }) => signature).join(", ");
   if (runtimeEvidence && action !== "install" && action !== "check") {
     throw new RoleError("invalid_catalog_evidence");
   }
@@ -410,11 +461,16 @@ export async function webhookRoleOperation(
         );
         enabled = await checkWebhook(db, kind, true);
         break;
-      case "disable":
+      case "disable": {
+        // A part 1 installation has only the access function.
+        const legacy =
+          kind === "app" &&
+          !(await db.query("SELECT to_regprocedure($1) AS installed", [merge])).rows[0].installed;
         await db.query(
-          `SET LOCAL ROLE ${owner}; REVOKE EXECUTE ON FUNCTION ${routine} FROM ${receiver}; RESET ROLE`,
+          `SET LOCAL ROLE ${owner}; REVOKE EXECUTE ON FUNCTION ${legacy ? access : routine} FROM ${receiver}; RESET ROLE`,
         );
         break;
+      }
       case "check":
         enabled = await checkWebhook(db, kind, runtimeEvidence ? false : undefined);
         break;

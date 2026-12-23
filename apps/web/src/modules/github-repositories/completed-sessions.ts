@@ -136,9 +136,18 @@ export function listCompletedTimerSessions(
         },
       });
       const page = rows.slice(0, pageSize);
-      const links = page
-        .flatMap((row) => row.pullRequests)
-        .filter((link) => link.connectionId === null);
+      const pageLinks = page.flatMap((row) => row.pullRequests);
+      const links = pageLinks.filter((link) => link.connectionId === null);
+      const appLinks = pageLinks.filter((link) => link.connectionId !== null);
+      const appFacts = appLinks.length
+        ? await db.gitHubAppPullRequestMerge.findMany({
+            where: {
+              ...scope,
+              OR: appLinks.map(({ repositoryId, number }) => ({ repositoryId, number })),
+            },
+            select: { repositoryId: true, number: true, accountId: true, mergedAt: true },
+          })
+        : [];
       const merges = links.length
         ? await db.gitHubPullRequestMerge.findMany({
             where: {
@@ -174,8 +183,16 @@ export function listCompletedTimerSessions(
           link?.connectionId === null
             ? mergeFacts.get(`${link.repositoryId}/${link.number}`)
             : undefined;
+        const appMerge = link?.connectionId
+          ? appFacts.find(
+              (fact) =>
+                fact.repositoryId === link.repositoryId &&
+                fact.number === link.number &&
+                fact.accountId === link.accountId,
+            )
+          : undefined;
         let mergeStatus: NonNullable<CompletedTimerSessionItem["pullRequest"]>["mergeStatus"] =
-          null;
+          appMerge ? "merged" : null;
         if (merge) {
           if (merge.readyAt) mergeStatus = "merged";
           else
@@ -196,7 +213,9 @@ export function listCompletedTimerSessions(
                     : available &&
                       link.repositoryId === slot.repositoryId &&
                       matchesPilot(link, pilot.binding.accountId),
-                mergedAt: merge?.readyAt ? merge.mergedAt.toISOString() : null,
+                mergedAt: merge?.readyAt
+                  ? merge.mergedAt.toISOString()
+                  : (appMerge?.mergedAt.toISOString() ?? null),
                 mergeStatus,
               }
             : null,

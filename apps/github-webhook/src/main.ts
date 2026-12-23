@@ -11,7 +11,7 @@ try {
     receiverDatabaseConfig(process.env.GITHUB_WEBHOOK_DATABASE_URL),
     process.env.GITHUB_WEBHOOK_DATABASE_SCHEMA ?? "devws_webhook",
   );
-  const app = appRoute(process.env, db.recheck);
+  const app = appRoute(process.env, db);
   const appConfigured =
     process.env.GITHUB_APP_ID !== undefined || process.env.GITHUB_APP_WEBHOOK_SECRET !== undefined;
   if (!app && (appConfigured || !secret)) throw new Error("invalid_configuration");
