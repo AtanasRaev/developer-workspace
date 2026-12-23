@@ -18,7 +18,9 @@ import { getDb } from "@/lib/db";
 import { requirePersonalWorkspaceOwner, type Principal } from "@/modules/workspaces/authorization";
 import { requireGitHubListingConnection } from ".";
 import { isAttachmentBranchName } from "./attachment-branch";
-import { requireWritableRepositoryOwner, resolveGitHubConnection, slotSelect } from "./connection";
+import { requireWritableRepositoryOwner, resolveGitHubConnection } from "./connection";
+import { savedSelect } from "./read-context";
+import { canOpenSaved, createSavedItem, openSavedItem, savedCandidate } from "./items";
 import { verifyGitHubAttachment } from "./provider";
 
 const accessLost = {
@@ -118,14 +120,13 @@ function confirmed(result: Verification) {
 function readSlot(db: Db, { workspaceId, projectId }: Parent) {
   return db.projectGitHubRepository.findUnique({
     where: { workspaceId_projectId: { workspaceId, projectId } },
-    select: slotSelect,
+    select: savedSelect,
   });
 }
 
-async function checkCreation(
+async function localCreation(
   db: Db,
   scope: Parent,
-  project: { archivedAt: Date | null },
   { creationKey, connectionRevision, target }: Creation,
 ) {
   const { kind } = target;
@@ -145,18 +146,18 @@ async function checkCreation(
     } as const;
   }
 
-  const slot = await readSlot(db, scope);
-  const pilot = requireGitHubListingConnection(
-    scope.workspaceId,
-    project,
-    slot,
-    connectionRevision,
-    accessLost[kind],
-  );
-  if (!slot || !githubRepositoryUrl(slot.name, slot.url))
-    throw conflict("github_binding_unavailable");
+  return { value, kind, creationFingerprint } as const;
+}
+
+async function capacity(
+  db: Db,
+  scope: Parent,
+  repositoryId: string,
+  kind: GitHubAttachmentTarget["kind"],
+  value: string,
+) {
   const identity = {
-    repositoryId: String(pilot.binding.repositoryId),
+    repositoryId,
     kind,
     targetKey: digest(value),
   };
@@ -171,7 +172,74 @@ async function checkCreation(
   }
   const count = await db.gitHubAttachment.count({ where: { ...scope, removedAt: null } });
   if (count >= GITHUB_ATTACHMENT_LIMIT) throw conflict("attachment_limit");
+  return identity;
+}
+
+async function checkCreation(
+  db: Db,
+  scope: Parent,
+  project: { archivedAt: Date | null },
+  request: Creation,
+) {
+  const local = await localCreation(db, scope, request);
+  if (local.replay) return { replay: local.replay } as const;
+  const { kind, value, creationFingerprint } = local;
+  const { connectionRevision } = request;
+  const slot = await readSlot(db, scope);
+  if (slot?.binding === "app") {
+    const identity = await capacity(db, scope, slot.repositoryId!, kind, value);
+    return {
+      saved: savedCandidate(slot, project, connectionRevision),
+      identity,
+      creationFingerprint,
+    } as const;
+  }
+  const pilot = requireGitHubListingConnection(
+    scope.workspaceId,
+    project,
+    slot,
+    connectionRevision,
+    accessLost[kind],
+  );
+  if (!slot || !githubRepositoryUrl(slot.name, slot.url))
+    throw conflict("github_binding_unavailable");
+  const identity = await capacity(db, scope, String(pilot.binding.repositoryId), kind, value);
   return { pilot, identity, creationFingerprint } as const;
+}
+
+function insertAttachment(
+  db: Db,
+  principal: Principal,
+  scope: Parent,
+  request: Creation,
+  {
+    identity,
+    creationFingerprint,
+  }: { identity: Awaited<ReturnType<typeof capacity>>; creationFingerprint: string },
+  accountId: string,
+  { target, repositoryName }: Pick<VerifiedAttachment, "target" | "repositoryName">,
+) {
+  requireWritableRepositoryOwner(repositoryName);
+  const fields =
+    target.kind === "ISSUE"
+      ? { issueNumber: BigInt(target.number), issueNodeId: target.nodeId }
+      : target.kind === "BRANCH"
+        ? { branchName: target.name, initialTipSha: target.initialTipSha }
+        : { commitSha: target.sha };
+  return db.gitHubAttachment.create({
+    data: {
+      ...scope,
+      ...identity,
+      ...fields,
+      repositoryName,
+      accountId,
+      connectionRevision: request.connectionRevision,
+      creationKey: request.creationKey,
+      creationFingerprint,
+      createdBy: principal.userId,
+    },
+    select: receipt,
+  });
 }
 
 function saveAttachment(
@@ -183,7 +251,8 @@ function saveAttachment(
   return withLockedParent(principal, parent, async (db, scope, project) => {
     const current = await checkCreation(db, scope, project, request);
     if (current.replay) return current.replay;
-    const { pilot, identity, creationFingerprint } = current;
+    const { pilot } = current;
+    if (!pilot) throw conflict("github_binding_unavailable");
     const { binding, accountId, repositoryId, target, repositoryName } = verified();
     if (
       binding !== pilot.fingerprint ||
@@ -191,26 +260,9 @@ function saveAttachment(
       repositoryId !== pilot.binding.repositoryId
     )
       throw conflict("github_binding_unavailable");
-    requireWritableRepositoryOwner(repositoryName);
-    const fields =
-      target.kind === "ISSUE"
-        ? { issueNumber: BigInt(target.number), issueNodeId: target.nodeId }
-        : target.kind === "BRANCH"
-          ? { branchName: target.name, initialTipSha: target.initialTipSha }
-          : { commitSha: target.sha };
-    return db.gitHubAttachment.create({
-      data: {
-        ...scope,
-        ...identity,
-        ...fields,
-        repositoryName,
-        accountId: String(accountId),
-        connectionRevision: request.connectionRevision,
-        creationKey: request.creationKey,
-        creationFingerprint,
-        createdBy: principal.userId,
-      },
-      select: receipt,
+    return insertAttachment(db, principal, scope, request, current, String(accountId), {
+      target,
+      repositoryName,
     });
   });
 }
@@ -243,6 +295,32 @@ export async function verifyAndCreateGitHubAttachment(
   if (before.replay) return before.replay;
 
   await charge(principal);
+  if (before.saved) {
+    const { repositoryId, accountId } = before.saved;
+    return createSavedItem(
+      principal,
+      before.saved,
+      target,
+      async (db, scope) => {
+        const current = await requireParent(db, scope.workspaceId, parent);
+        const local = await localCreation(db, current, request);
+        if (local.replay) return local.replay;
+        await capacity(db, current, repositoryId!, local.kind, local.value);
+      },
+      (db, scope, verified) => {
+        if (verified.status !== "verified") throw new ApiError("INTERNAL_ERROR");
+        return insertAttachment(
+          db,
+          principal,
+          { ...parent, ...scope },
+          request,
+          before,
+          accountId!,
+          verified,
+        );
+      },
+    );
+  }
   const { pilot } = before;
   const result = await verifyGitHubAttachment(pilot, target);
   // Recheck access and concurrent receipts even if the provider failed.
@@ -262,15 +340,22 @@ export async function verifyAndCreateGitHubAttachment(
 
 async function connection(db: Db, scope: Parent) {
   const slot = await readSlot(db, scope);
+  if (slot?.binding === "app") return { saved: slot };
   const pilot = resolveGitHubConnection(scope.workspaceId, slot).connection;
   if (!slot || !pilot || !githubRepositoryUrl(slot.name, slot.url)) return null;
   return { pilot, revision: slot.revision };
 }
 
 function canOpen(
+  principal: Principal,
   current: Awaited<ReturnType<typeof connection>>,
-  row: { repositoryId: string | null; accountId: string | null },
+  row: {
+    repositoryId: string | null;
+    accountId: string | null;
+    kind: GitHubAttachmentTarget["kind"];
+  },
 ) {
+  if (current?.saved) return canOpenSaved(current.saved, principal, row.kind, row);
   return (
     !!current &&
     row.repositoryId === String(current.pilot.binding.repositoryId) &&
@@ -320,7 +405,7 @@ export function listGitHubAttachments(principal: Principal, parent: Parent) {
           id: row.id,
           repositoryName: row.repositoryName!,
           createdAt: row.createdAt.toISOString(),
-          canOpen: canOpen(current, row),
+          canOpen: canOpen(principal, current, row),
           ...(target.kind === "BRANCH" ? { ...target, initialTipSha: row.initialTipSha! } : target),
         };
       });
@@ -347,18 +432,30 @@ export async function openGitHubAttachment(principal: Principal, parent: Parent,
       });
       if (!row) throw new ApiError("NOT_FOUND");
       const current = await connection(db, scope);
-      if (!current || !canOpen(current, row)) throw conflict("github_connection_changed");
+      if (!current || !canOpen(principal, current, row))
+        throw conflict("github_connection_changed");
       return { ...current, target: savedTarget(row), nodeId: row.issueNodeId };
     });
 
   const before = await read();
   await charge(principal);
+  if (before.saved) {
+    const verified = await openSavedItem(principal, before.saved, { ...parent, id }, before.target);
+    if (verified.status !== "verified") throw new ApiError("INTERNAL_ERROR");
+    return destination(verified, before.nodeId);
+  }
   const result = await verifyGitHubAttachment(before.pilot, before.target);
   const after = await read();
-  if (before.pilot.fingerprint !== after.pilot.fingerprint || before.revision !== after.revision)
+  if (before.pilot.fingerprint !== after.pilot?.fingerprint || before.revision !== after.revision)
     throw conflict("github_revision");
-  const { target, repositoryName } = confirmed(result);
-  if (target.kind === "ISSUE" && target.nodeId !== after.nodeId)
+  return destination(confirmed(result), after.nodeId);
+}
+
+function destination(
+  { target, repositoryName }: ReturnType<typeof confirmed>,
+  nodeId: string | null,
+) {
+  if (target.kind === "ISSUE" && target.nodeId !== nodeId)
     throw conflict("github_attachment_unavailable");
   const url =
     target.kind === "ISSUE"

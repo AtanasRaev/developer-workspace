@@ -59,9 +59,11 @@ The [API](api.md#personal-github-app-connections-implemented-g2) supports author
 
 The [saved list API](api.md#saved-repository-lists-implemented-g3-part-1) supports open pull requests, branches, default branch commits and issues. It checks access, restricts each token to one repository and shares installation limits across servers. Production stays off.
 
-### Next phases (Planned)
+### Personal links and attachments (Implemented in the repository, G3 part 2)
 
-Complete G3 with task and completed session links and attachments. Keep saved links separate from pilot merge results.
+The [item API](api.md#saved-links-and-attachments-implemented-g3-part-2) supports task and completed session PR links and issue, branch and commit attachments. The server separates saved session links from pilot merge results. Live checks, page controls and deployment remain open.
+
+### Next phases (Planned)
 
 After a production release that includes G2, check that every rollback target includes G2 before changing the attachment database constraint. Then enable writes for owner names with underscores in attachments, manual repository links and task and completed session pull request links. Test the G2 readers on the new rows before deployment.
 

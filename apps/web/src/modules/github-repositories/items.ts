@@ -1,0 +1,155 @@
+import "server-only";
+import { githubRepositoryUrl, type GitHubAttachmentTarget } from "@devws/contracts";
+import type { Prisma } from "@/generated/prisma/client";
+import { ApiError } from "@/lib/api/errors";
+import { limitRequestsPerMinute } from "@/lib/api/rate-limit";
+import { getDb } from "@/lib/db";
+import type { Principal } from "@/modules/workspaces/authorization";
+import { configuredApp } from "./app";
+import { Expired, hasPermission, type Permission } from "./app-provider";
+import { fresh, hasSnapshot, lockConnectionProject, savedAccess } from "./flow";
+import {
+  verifyGitHubAttachment,
+  verifyGitHubPullRequest,
+  type VerifiedRepository,
+} from "./provider";
+import { readContext, savedSelect, type OpenItem, type Saved } from "./read-context";
+import { readSaved } from "./saved-read";
+
+const conflict = (code: string) => new ApiError("CONFLICT", { details: [{ path: [], code }] });
+
+type Db = Prisma.TransactionClient;
+type Scope = { workspaceId: string; projectId: string };
+type Item = { kind: "PR"; number: number } | GitHubAttachmentTarget;
+type Kind = Item["kind"];
+const permissions: Record<Kind, Permission> = {
+  PR: "pull_requests",
+  ISSUE: "issues",
+  BRANCH: "contents",
+  COMMIT: "contents",
+};
+const accessLost = (kind: Kind) => "github_" + kind.toLowerCase() + "_access_lost";
+const permissionMissing = (kind: Kind) => "github_" + kind.toLowerCase() + "_permission";
+const unavailable = (kind: Kind) =>
+  kind === "PR" ? "github_pr_unavailable" : "github_attachment_unavailable";
+
+export function savedCandidate(
+  slot: Saved,
+  project: { archivedAt: Date | null },
+  revision: number,
+) {
+  if (project.archivedAt) throw conflict("github_archived");
+  if (revision !== slot.revision) throw conflict("github_revision");
+  return slot;
+}
+
+export function canOpenSaved(
+  slot: Saved,
+  principal: Principal,
+  kind: Kind,
+  row: { repositoryId: string | null; accountId: string | null },
+) {
+  return (
+    slot.connectedBy === principal.userId &&
+    configuredApp()?.appId === slot.appId &&
+    !slot.accessLost &&
+    slot.revision < 2147483647 &&
+    !!githubRepositoryUrl(slot.name, slot.url) &&
+    row.repositoryId === slot.repositoryId &&
+    row.accountId === slot.accountId &&
+    (!hasSnapshot(slot) || hasPermission(slot.listPermissions, permissions[kind]))
+  );
+}
+
+async function lookup(source: VerifiedRepository, item: Item, open: boolean) {
+  return item.kind === "PR"
+    ? verifyGitHubPullRequest(source, item.number, open)
+    : verifyGitHubAttachment(source, item);
+}
+type Verified = Extract<Awaited<ReturnType<typeof lookup>>, { status: "selected" | "verified" }>;
+
+async function accessFor(principal: Principal, original: Saved, kind: Kind, open?: OpenItem) {
+  const { workspaceId, projectId } = original;
+  if (kind === "PR" && !open) await limitRequestsPerMinute("github|link|" + principal.userId, 20);
+  const context = await readContext(principal, workspaceId, projectId, false, open);
+  return savedAccess(context, accessLost(kind), { original, open });
+}
+
+function confirmed(result: Awaited<ReturnType<typeof lookup>>, kind: Kind): Verified {
+  if (result.status === "selected" || result.status === "verified") return result;
+  if (result.status === "permission_missing") throw conflict(permissionMissing(kind));
+  throw conflict(unavailable(kind));
+}
+
+export async function openSavedItem(
+  principal: Principal,
+  original: Saved,
+  open: OpenItem,
+  item: Item,
+) {
+  const access = await accessFor(principal, original, item.kind, open);
+  return readSaved(
+    access,
+    accessLost(item.kind),
+    permissions[item.kind],
+    (source) => lookup(source, item, true),
+    (result) => confirmed(result, item.kind),
+    { unavailable: unavailable(item.kind), permissionMissing: permissionMissing(item.kind) },
+  );
+}
+
+export async function createSavedItem<T>(
+  principal: Principal,
+  original: Saved,
+  item: Item,
+  local: (db: Db, scope: Scope, verified?: Verified) => Promise<T | undefined>,
+  insert: (db: Db, scope: Scope, verified: Verified) => Promise<T>,
+) {
+  const access = await accessFor(principal, original, item.kind);
+  const lock = (db: Db) =>
+    lockConnectionProject(db, principal, original.workspaceId, original.projectId);
+  const replay = () =>
+    getDb().$transaction(async (db) => {
+      const { scope } = await lock(db);
+      return local(db, scope);
+    });
+  return readSaved(
+    access,
+    accessLost(item.kind),
+    permissions[item.kind],
+    (source) => lookup(source, item, false),
+    async (result) => {
+      const verified = confirmed(result, item.kind);
+      return getDb().$transaction(async (db) => {
+        const { scope, project, checkExpiry } = await lock(db);
+        const previous = await local(db, scope, verified);
+        if (previous) return previous;
+        const row = await db.projectGitHubRepository.findUnique({
+          where: { workspaceId_projectId: scope },
+          select: savedSelect,
+        });
+        const { slot } = access.validate(row, project, access.first.slot);
+        async function checkAge() {
+          const sent = performance.now();
+          const started = await checkExpiry();
+          if (!fresh({ slot, started, sent })) throw new Expired();
+          if (!hasPermission(slot.listPermissions!, permissions[item.kind])) {
+            access.operation.failure("permission_missing");
+            throw conflict(permissionMissing(item.kind));
+          }
+        }
+        await checkAge();
+        const receipt = await insert(db, scope, verified);
+        // The INSERT itself can wait for a foreign key or a table lock.
+        // On expiry roll it back before the bounded repeat outside this transaction.
+        await checkAge();
+        return receipt;
+      });
+    },
+    {
+      unavailable: unavailable(item.kind),
+      permissionMissing: permissionMissing(item.kind),
+      replay,
+    },
+  );
+}

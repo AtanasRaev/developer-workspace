@@ -2047,6 +2047,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
               "409": errorResponse(
                 "The link or connection conflicts, or the pull request is unavailable.",
               ),
+              "429": githubLimit,
               "503": errorResponse("GitHub is temporarily unavailable."),
               ...TASK_ERRORS,
             },
@@ -2094,6 +2095,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
               "409": errorResponse(
                 "The association or connection conflicts, or the pull request is unavailable.",
               ),
+              "429": githubLimit,
               "503": errorResponse("GitHub is temporarily unavailable."),
               ...PROJECT_ERRORS,
               "404": errorResponse(

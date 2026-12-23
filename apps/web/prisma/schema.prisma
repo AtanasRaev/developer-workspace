@@ -866,6 +866,8 @@ model CompletedTimerSessionPullRequest {
   repositoryName     String    @db.VarChar(140)
   number             BigInt
   connectionRevision Int
+  connectionId       String?   @db.Uuid
+  accountId          String?   @db.VarChar(16)
   creationKey        String    @db.Uuid
   removedAt          DateTime? @db.Timestamptz(3)
 

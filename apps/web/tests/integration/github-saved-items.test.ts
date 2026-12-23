@@ -1,0 +1,924 @@
+import { randomUUID } from "node:crypto";
+import { Client, Pool, type QueryConfig, type QueryResult } from "pg";
+import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
+import { getDb } from "@/lib/db";
+import * as logger from "@/lib/logger";
+import { canOpenSaved } from "@/modules/github-repositories/items";
+import { getGitHubPilot } from "@/modules/github-repositories/provider";
+import { savedConnection } from "../fixtures/github-connection";
+import { operationRequest, writeHeaders } from "../setup/authorization-fixtures";
+import { fakeApp, githubUser, installation, issued, lookup, role } from "../setup/github-app";
+import {
+  configureGitHubPilot,
+  issueInstallationPermissions as permissions,
+  repository,
+} from "../setup/github-pilot";
+import { resetTestDatabase } from "../setup/reset-db";
+import { exportFiles } from "../setup/export-zip";
+import { createSignedInUser, createTeamWorkspace } from "../setup/users";
+
+const db = getDb();
+const slots = db.projectGitHubRepository;
+const links = db.completedTimerSessionPullRequest;
+const sha = "a".repeat(40);
+const issue = { kind: "ISSUE", number: 7 };
+const branch = { kind: "BRANCH", name: "fix/topic" };
+const commit = { kind: "COMMIT", sha };
+const pr = { number: 31 };
+const input = (target: object = pr) => ({
+  ...target,
+  connectionRevision: 1,
+  creationKey: randomUUID(),
+});
+const path = "/repos/TestOwner/TestRepo/";
+const pull = path + "pulls/31";
+const ticket = path + "issues/7";
+const ref = path + "git/ref/heads/fix/topic";
+const gitCommit = path + "git/commits/" + sha;
+const url = "https://github.com/TestOwner/TestRepo";
+function pullBody(name = "TestOwner/TestRepo") {
+  return {
+    ...pr,
+    state: "open",
+    base: { repo: { id: 44 } },
+    html_url: "https://github.com/" + name + "/pull/31",
+  };
+}
+const issueBody = {
+  ...issue,
+  state: "closed",
+  node_id: "node",
+  repository_url: "https://api.github.com" + path.slice(0, -1),
+};
+let server: ReturnType<typeof fakeApp>;
+const paths = () => server.calls.mock.calls.map(([url]) => new URL(url).pathname);
+function install(grants: object = permissions) {
+  server.handlers[lookup[0]!] = () =>
+    Response.json({ ...installation, permissions: grants, repository_selection: "all" });
+}
+function repo(name: string) {
+  server.handlers[lookup[2]!] = () =>
+    Response.json({ total_count: 1, repositories: [repository(name)] });
+  server.handlers["/repos/" + name + "/collaborators/" + githubUser.login + "/permission"] = () =>
+    Response.json(role);
+  server.handlers["/repos/" + name + "/pulls/31"] = () => Response.json(pullBody(name));
+}
+async function fixture() {
+  const { userId, cookie } = await createSignedInUser(db, randomUUID() + "@example.com");
+  const { id } = await db.workspace.findFirstOrThrow({ where: { ownerId: userId } });
+  const { id: projectId } = await db.project.create({
+    data: { workspaceId: id, name: "Synthetic", creationKey: randomUUID() },
+  });
+  const scope = { workspaceId: id, projectId };
+  const { id: taskId } = await db.task.create({
+    data: { ...scope, creationKey: randomUUID(), title: "Synthetic", type: "FEATURE" },
+  });
+  const startRequestKey = randomUUID();
+  await db.projectTimerRequest.create({
+    data: { ...scope, requestKey: startRequestKey, action: "start", inputRevision: 0 },
+  });
+  const { id: sessionId } = await db.completedTimerSession.create({
+    data: { ...scope, startRequestKey, stoppedAt: new Date() },
+  });
+  const data = {
+    ...savedConnection(id, projectId, userId),
+    name: "TestOwner/TestRepo",
+    url,
+    listPermissions: 7,
+    permissionsRevision: 1,
+    verifiedAt: new Date(),
+  };
+  const slot = await slots.create({ data });
+  return { params: { id, projectId, taskId, sessionId }, scope, userId, cookie, data, slot };
+}
+let a: Awaited<ReturnType<typeof fixture>>;
+function call(operation: string, body?: object, id?: string) {
+  return operationRequest(
+    operation,
+    {
+      headers: writeHeaders,
+      cookie: a.cookie,
+      params: { ...a.params, ...(id && { attachmentId: id, associationId: id, linkId: id }) },
+      body: JSON.stringify(body),
+    },
+    false,
+  );
+}
+function attachments(parent: "Task" | "CompletedSession") {
+  const name = parent + "GitHubAttachment";
+  return {
+    create: (body: object) => call("create" + name, body),
+    list: () => call("list" + name + "s"),
+    open: (id: string) => call("open" + name, undefined, id),
+    remove: (id: string) => call("remove" + name, undefined, id),
+  };
+}
+const task = attachments("Task");
+const session = attachments("CompletedSession");
+const taskPr = (body: object) => call("createConnectedPullRequestLink", body);
+const sessionPr = (body: object) => call("createCompletedSessionAssociation", body);
+const openPr = (id: string) => call("resolveCompletedSessionPullRequest", undefined, id);
+const sessions = () => call("listCompletedTimerSessions");
+const removePr = (associationId: string) =>
+  call("removeCompletedSessionAssociation", { associationId });
+const current = () => slots.findFirstOrThrow({ where: a.scope });
+async function data(res: Response, status = 200) {
+  const body = await res.json();
+  expect(res.status, JSON.stringify(body.error)).toBe(status);
+  return body.data;
+}
+async function failure(res: Response, code: string, status = 409) {
+  expect(res.status).toBe(status);
+  expect((await res.json()).error.details[0].code).toBe(code);
+}
+function redirect(res: Response, destination: string) {
+  expect(res.status).toBe(303);
+  expect(res.headers.get("location")).toBe(destination);
+}
+async function disconnect() {
+  await slots.updateMany({
+    where: a.scope,
+    data: {
+      binding: null,
+      repositoryId: null,
+      name: null,
+      url: null,
+      verifiedAt: null,
+      accessLost: false,
+      revision: 2,
+    },
+  });
+}
+async function reconnect() {
+  await disconnect();
+  await slots.updateMany({ where: a.scope, data: a.data });
+}
+async function lose() {
+  await slots.updateMany({
+    where: a.scope,
+    data: { accessLost: true, url: null, lossReason: "role_lost" },
+  });
+}
+const archive = () =>
+  db.project.update({ where: { id: a.params.projectId }, data: { archivedAt: new Date() } });
+beforeEach(async () => {
+  await resetTestDatabase(db);
+  a = await fixture();
+  server = fakeApp();
+  install();
+  repo(a.data.name);
+  server.handlers[lookup[1]!] = (_, init) =>
+    Response.json(
+      { ...issued, permissions: JSON.parse(String(init.body)).permissions },
+      { status: 201 },
+    );
+  server.handlers[ticket] = () => Response.json(issueBody);
+  server.handlers[ref] = () =>
+    Response.json({ ref: "refs/heads/fix/topic", object: { type: "commit", sha } });
+  server.handlers[gitCommit] = () => Response.json({ sha });
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+afterAll(() => db.$disconnect());
+
+it("creates both links, replays receipts and opens a closed PR at its verified current name", async () => {
+  const body = input();
+  const first = await data(await taskPr(body), 201);
+  expect(first.url).toBe(url.toLowerCase() + "/pull/31");
+  const second = await data(await sessionPr(body), 201);
+  expect(second.revision).toBe(1);
+  expect(await links.findFirstOrThrow()).toMatchObject({
+    connectionId: a.slot.connectionId,
+    accountId: "33",
+  });
+  expect(paths().filter((p) => p === pull)).toHaveLength(2);
+  expect(await data(await sessions())).toMatchObject([
+    { pullRequest: { canOpen: true, mergeStatus: null, mergedAt: null } },
+  ]);
+  server.calls.mockClear();
+  for (const [create, expected, duplicate] of [
+    [taskPr, first, "link_duplicate"],
+    [sessionPr, second, "session_pr_exists"],
+  ] as const) {
+    expect(await data(await create(body), 201)).toEqual(expected);
+    await failure(await create({ ...body, number: 8 }), "link_creation_key_reused");
+    await failure(await create(input()), duplicate);
+  }
+  expect(server.calls).not.toHaveBeenCalled();
+  repo("NewOwner/NewName");
+  server.handlers["/repos/NewOwner/NewName/pulls/31"] = () =>
+    Response.json({ ...pullBody("NewOwner/NewName"), state: "closed" });
+  redirect(await openPr(second.id), "https://github.com/NewOwner/NewName/pull/31");
+  await disconnect();
+  expect((await openPr(second.id)).status).toBe(409);
+  expect(await data(await sessions())).toMatchObject([{ pullRequest: { canOpen: false } }]);
+  expect(await data(await taskPr(body), 201)).toEqual(first);
+  expect(await data(await sessionPr(body), 201)).toEqual(second);
+  await data(await call("removePullRequestLink", { revision: 0 }, first.id));
+  await data(await removePr(second.id));
+  for (const create of [taskPr, sessionPr])
+    await failure(await create(body), "link_create_removed");
+  expect((await openPr(second.id)).status).toBe(404);
+});
+
+it.each(["Task", "CompletedSession"] as const)(
+  "handles all %s attachment receipts, opens and removals",
+  async (parent) => {
+    const api = attachments(parent);
+    for (const [target, location, permission] of [
+      [issue, "/issues/7", "issues"],
+      [branch, "/commit/" + sha, "contents"],
+      [commit, "/commit/" + sha, "contents"],
+    ] as const) {
+      server.calls.mockClear();
+      const body = input(target);
+      const saved = await data(await api.create(body), 201);
+      expect(saved).toEqual({ id: expect.any(String), connectionRevision: 1 });
+      expect(await data(await api.create(body), 201)).toEqual(saved);
+      await failure(
+        await api.create({
+          ...input(target === issue ? commit : issue),
+          creationKey: body.creationKey,
+        }),
+        "attachment_creation_key_reused",
+      );
+      await failure(await api.create(input(target)), "attachment_exists");
+      expect(await data(await api.list())).toMatchObject([{ ...target, canOpen: true }]);
+      expect(paths()).toHaveLength(5);
+      redirect(await api.open(saved.id), url + location);
+      expect(paths()).toHaveLength(10);
+      for (const [, init] of server.calls.mock.calls.filter(([url]) =>
+        url.endsWith("access_tokens"),
+      ))
+        expect(JSON.parse(String(init.body))).toEqual({
+          repository_ids: [44],
+          permissions: { metadata: "read", [permission]: "read" },
+        });
+      await lose();
+      expect(await data(await api.list())).toMatchObject([{ canOpen: false }]);
+      expect((await api.open(saved.id)).status).toBe(409);
+      expect(await data(await api.create(body), 201)).toEqual(saved);
+      await reconnect();
+      redirect(await api.open(saved.id), url + location);
+      await disconnect();
+      expect((await api.open(saved.id)).status).toBe(409);
+      await data(await api.remove(saved.id));
+      await data(await api.remove(saved.id));
+      await failure(await api.create(body), "attachment_create_removed");
+      expect((await api.open(saved.id)).status).toBe(404);
+      await slots.updateMany({ data: a.data });
+    }
+  },
+);
+
+it("checks each permission separately and uses the installation pause", async () => {
+  for (const [permission, create, target, code] of [
+    ["pull_requests", taskPr, pr, "pr"],
+    ["issues", session.create, issue, "issue"],
+    ["contents", task.create, branch, "branch"],
+    ["contents", session.create, commit, "commit"],
+  ] as const) {
+    install({ ...permissions, [permission]: undefined });
+    await failure(await create(input(target)), "github_" + code + "_permission");
+    install({ metadata: "read", [permission]: "read" });
+    await data(await create(input(target)), 201);
+  }
+  install();
+  server.handlers[pull] = () =>
+    new Response(null, { status: 403, headers: { "retry-after": "120" } });
+  expect((await sessionPr(input())).status).toBe(503);
+  expect(paths().at(-1)).toBe("/installation/token");
+  server.calls.mockClear();
+  expect((await task.create(input(issue))).status).toBe(503);
+  expect(server.calls).not.toHaveBeenCalled();
+});
+
+it("does not save closed or foreign PRs, issue results for PRs or unsupported owners", async () => {
+  server.handlers[pull] = () => Response.json({ ...pullBody(), state: "closed" });
+  await failure(await taskPr(input()), "github_pr_unavailable");
+  server.handlers[pull] = () => Response.json({ ...pullBody(), base: { repo: { id: 45 } } });
+  expect((await sessionPr(input())).status).toBe(503);
+  server.handlers[ticket] = () => Response.json({ ...issueBody, pull_request: {} });
+  await failure(await task.create(input(issue)), "github_attachment_unavailable");
+  repo("owner_org/Example");
+  server.handlers["/repos/owner_org/Example/git/commits/" + sha] = () => Response.json({ sha });
+  for (const create of [taskPr, sessionPr])
+    await failure(await create(input()), "github_owner_unsupported");
+  await failure(await task.create(input(commit)), "github_owner_unsupported");
+});
+
+it("checks local ownership, project, Team, connector, App, loss and revision before provider access", async () => {
+  const other = await fixture();
+  const team = await createTeamWorkspace(db, a.userId);
+  const own = a;
+  const creates = [taskPr, sessionPr, task.create, session.create];
+  for (const params of [
+    { id: team },
+    { id: other.params.id },
+    { projectId: other.params.projectId },
+    { cookie: other.cookie },
+  ]) {
+    a = { ...own, params: { ...own.params, ...params }, cookie: params.cookie ?? own.cookie };
+    for (const create of creates)
+      expect(
+        (await create(input(create === taskPr || create === sessionPr ? pr : issue))).status,
+      ).toBe(404);
+    for (const api of [task, session]) {
+      expect((await api.list()).status).toBe(404);
+      expect((await api.open(randomUUID())).status).toBe(404);
+      expect((await api.remove(randomUUID())).status).toBe(404);
+    }
+    expect((await openPr(randomUUID())).status).toBe(404);
+    expect((await removePr(randomUUID())).status).toBe(404);
+  }
+  a = own;
+  for (const state of ["stale", "wrong", "off", "lost", "disconnected", "archive"]) {
+    vi.stubEnv("GITHUB_APP_ID", state === "wrong" ? "12" : state === "off" ? "" : "11");
+    if (state === "lost") await lose();
+    if (state === "disconnected") await disconnect();
+    if (state === "archive") {
+      await slots.updateMany({ where: a.scope, data: a.data });
+      await archive();
+    }
+    for (const create of creates) {
+      const body = input(create === taskPr || create === sessionPr ? pr : issue);
+      if (state === "stale") body.connectionRevision = 0;
+      expect((await create(body)).status).toBe(409);
+    }
+  }
+  expect(server.calls).not.toHaveBeenCalled();
+  expect(await slots.findFirstOrThrow({ where: other.scope })).toEqual(other.slot);
+});
+
+it("uses local facts for canOpen and keeps lists read-only", async () => {
+  const link = await data(await sessionPr(input()), 201);
+  const attachment = await data(await session.create(input(issue)), 201);
+  const login = await db.session.findFirstOrThrow({ where: { userId: a.userId } });
+  const principal = { userId: a.userId, authMethod: "session" as const, sessionId: login.id };
+  expect(canOpenSaved({ ...a.slot, accessLost: true }, principal, "PR", a.slot)).toBe(false);
+  server.calls.mockClear();
+  async function check(pr: boolean, issue: boolean) {
+    const before = await current();
+    expect(await data(await sessions())).toMatchObject([{ pullRequest: { canOpen: pr } }]);
+    expect(await data(await session.list())).toMatchObject([{ canOpen: issue }]);
+    if (!pr) expect((await openPr(link.id)).status).toBe(409);
+    if (!issue) expect((await session.open(attachment.id)).status).toBe(409);
+    expect(await current()).toEqual(before);
+    expect(server.calls).not.toHaveBeenCalled();
+  }
+  for (const [mask, pr, issue] of [
+    [1, true, false],
+    [4, false, true],
+    [null, true, true],
+    [0, false, false],
+  ] as const) {
+    await slots.updateMany({ data: { verifiedAt: new Date(0), listPermissions: mask } });
+    await check(pr, issue);
+  }
+  await slots.updateMany({ data: { permissionsRevision: 2 } });
+  await check(true, true);
+  for (const app of ["", "12"]) {
+    vi.stubEnv("GITHUB_APP_ID", app);
+    await check(false, false);
+  }
+  vi.stubEnv("GITHUB_APP_ID", "11");
+  await slots.updateMany({ data: { revision: 2147483647 } });
+  await check(false, false);
+  await reconnect();
+  for (const mismatch of [{ accountId: "99" }, { repositoryId: "99" }]) {
+    await disconnect();
+    await slots.updateMany({ data: { ...a.data, ...mismatch } });
+    await check(false, false);
+  }
+  await reconnect();
+  await lose();
+  await check(false, false);
+  await reconnect();
+  const other = await db.user.create({ data: { name: "Other", email: "other@example.com" } });
+  await db.workspaceMember.create({
+    data: { workspaceId: a.params.id, userId: other.id, role: "MEMBER" },
+  });
+  await disconnect();
+  await slots.updateMany({ data: { ...a.data, connectedBy: other.id } });
+  await check(false, false);
+});
+
+it("uses separate limits after local checks and preserves archived reads and retries", async () => {
+  const body = input();
+  const saved = await data(await sessionPr(body), 201);
+  const attachment = await data(await task.create(input(issue)), 201);
+  for (const key of ["github|link|" + a.userId, "github-attachment|" + a.userId]) {
+    await db.$executeRaw`UPDATE "RateLimit" SET count=20,"lastRequest"=(extract(epoch FROM clock_timestamp())*1000)::bigint+60000 WHERE key=${key}`;
+  }
+  server.calls.mockClear();
+  expect((await taskPr(input())).status).toBe(429);
+  expect((await task.create(input(branch))).status).toBe(429);
+  await failure(await sessionPr(input()), "session_pr_exists");
+  await failure(await task.create(input(issue)), "attachment_exists");
+  await archive();
+  await failure(await taskPr(input()), "github_archived");
+  await failure(await task.create(input(commit)), "github_archived");
+  expect(await data(await sessionPr(body), 201)).toEqual(saved);
+  expect((await removePr(saved.id)).status).toBe(409);
+  expect((await task.remove(attachment.id)).status).toBe(409);
+  expect(server.calls).not.toHaveBeenCalled();
+  await slots.updateMany({ data: { verifiedAt: new Date(0) } });
+  redirect(await openPr(saved.id), url + "/pull/31");
+  await db.rateLimit.deleteMany();
+  redirect(await task.open(attachment.id), url + "/issues/7");
+});
+
+it("enforces capacity before charging or contacting GitHub", async () => {
+  for (let n = 1; n <= 20; n++) {
+    await data(
+      await call("createPullRequestLink", { creationKey: randomUUID(), url: url + "/pull/" + n }),
+      201,
+    );
+    server.handlers[path + "issues/" + n] = () => Response.json({ ...issueBody, number: n });
+    await data(await session.create(input({ ...issue, number: n })), 201);
+  }
+  server.calls.mockClear();
+  await failure(await session.create(input(commit)), "attachment_limit");
+  await failure(await taskPr(input()), "link_limit");
+  expect(server.calls).not.toHaveBeenCalled();
+});
+
+function diagnostics() {
+  const events: Record<string, unknown>[] = [];
+  vi.spyOn(logger, "getLogger").mockReturnValue(
+    logger.createLogger({
+      write(line) {
+        const event = JSON.parse(line);
+        if (event.event === "github.saved_operation_failed") events.push(event);
+      },
+    }),
+  );
+  return events;
+}
+
+it("checks item denials once and distinguishes missing items, permissions, outages and loss", async () => {
+  const events = diagnostics();
+  const rolePath = path + "collaborators/" + githubUser.login + "/permission";
+  for (const status of [401, 403, 404, 410]) {
+    server.calls.mockClear();
+    server.handlers[pull] = () => new Response(null, { status });
+    await failure(await sessionPr(input()), "github_pr_unavailable");
+    expect(paths().filter((p) => p === rolePath)).toHaveLength(1);
+    expect(events.pop()).toMatchObject({ stage: "item", httpStatus: status });
+    expect((await current()).accessLost).toBe(false);
+  }
+  server.handlers[ticket] = () => {
+    install({ metadata: "read" });
+    return new Response(null, { status: 404 });
+  };
+  await failure(await task.create(input(issue)), "github_issue_permission");
+  expect(events.pop()).toMatchObject({ outcome: "permission_missing" });
+  install();
+  server.handlers[rolePath] = () => new Response(null, { status: 500 });
+  await slots.updateMany({ data: { verifiedAt: new Date(0) } });
+  expect((await taskPr(input())).status).toBe(503);
+  expect(events.pop()).toMatchObject({ stage: "collaborator", httpStatus: 500 });
+  expect((await current()).accessLost).toBe(false);
+  server.handlers[rolePath] = () => Response.json({ ...role, permission: "read" });
+  await failure(await taskPr(input()), "github_pr_access_lost");
+  expect(await current()).toMatchObject({ revision: 2, accessLost: true, lossReason: "role_lost" });
+  expect(events).toMatchObject([{ outcome: "access_denied" }]);
+});
+
+it("accepts concurrent successful checks and a concurrent receipt with the original revision", async () => {
+  for (const [create, target, endpoint] of [
+    [sessionPr, pr, pull],
+    [task.create, issue, ticket],
+    [taskPr, pr, pull],
+  ] as const) {
+    const body = input(target);
+    const original = server.handlers[endpoint]!;
+    let ready!: () => void;
+    const both = new Promise<void>((resolve) => {
+      ready = resolve;
+    });
+    let reads = 0;
+    server.handlers[endpoint] = async (url, init) => {
+      if (++reads === 2) {
+        server.handlers[endpoint] = original;
+        await slots.updateMany({
+          data: { revision: 2, permissionsRevision: 2, verifiedAt: new Date() },
+        });
+        ready();
+      }
+      await both;
+      return original(url, init);
+    };
+    const [left, right] = await Promise.all([create(body), create(body)]);
+    expect(await data(left, 201)).toEqual(await data(right, 201));
+    expect(await data(await create(body), 201)).toHaveProperty("id");
+    await slots.updateMany({ data: a.data });
+  }
+  expect((await links.findFirstOrThrow()).connectionRevision).toBe(1);
+  expect((await db.gitHubAttachment.findFirstOrThrow()).connectionRevision).toBe(1);
+});
+
+it.each([
+  "disconnect",
+  "reconnect",
+  "archive",
+  "parent",
+  "sign-out",
+  "transfer",
+  "account deletion",
+  "loss",
+  "permission",
+])("discards a pending save on %s", async (change) => {
+  let changed = false;
+  server.handlers[pull] = async () => {
+    if (change === "disconnect") await disconnect();
+    if (change === "reconnect") await reconnect();
+    if (change === "archive") await archive();
+    if (change === "parent") await db.completedTimerSession.deleteMany();
+    if (change === "sign-out") await db.session.deleteMany();
+    if (change === "loss") await lose();
+    if (change === "permission")
+      await slots.updateMany({ data: { revision: 2, permissionsRevision: 2, listPermissions: 6 } });
+    if (change === "transfer" || change === "account deletion") {
+      const { id } = await db.user.create({ data: { name: "Other", email: "other@example.com" } });
+      await db.workspace.update({ where: { id: a.params.id }, data: { ownerId: id } });
+      if (change === "account deletion") await db.user.delete({ where: { id: a.userId } });
+    }
+    changed = true;
+    return Response.json(pullBody());
+  };
+  const res = await sessionPr(input());
+  expect(changed).toBe(true);
+  expect([401, 403, 404, 409]).toContain(res.status);
+  expect(await links.count()).toBe(0);
+});
+
+it("checks the active link and attachment before data and after cleanup", async () => {
+  for (const stage of [lookup[2]!, "/installation/token"]) {
+    for (const [create, target, open, remove, endpoint] of [
+      [sessionPr, pr, openPr, removePr, pull],
+      [task.create, issue, task.open, task.remove, ticket],
+      [session.create, commit, session.open, session.remove, gitCommit],
+    ] as const) {
+      const saved = await data(await create(input(target)), 201);
+      server.calls.mockClear();
+      const original = server.handlers[stage];
+      server.handlers[stage] = async (url, init) => {
+        await data(await remove(saved.id));
+        if (original) {
+          server.handlers[stage] = original;
+          return original(url, init);
+        }
+        delete server.handlers[stage];
+        return new Response(null, { status: 204 });
+      };
+      const res = await open(saved.id);
+      expect(res.status).toBe(404);
+      expect(res.headers.has("location")).toBe(false);
+      expect(paths().includes(endpoint)).toBe(stage === "/installation/token");
+    }
+  }
+});
+
+it("keeps pilot merges separate even with the same project, repository and PR number", async () => {
+  const saved = await data(await sessionPr(input()), 201);
+  const startRequestKey = randomUUID();
+  await db.projectTimerRequest.create({
+    data: { ...a.scope, requestKey: startRequestKey, action: "start", inputRevision: 0 },
+  });
+  const { id: sessionId } = await db.completedTimerSession.create({
+    data: { ...a.scope, startRequestKey, stoppedAt: new Date() },
+  });
+  const pilot = await links.create({
+    data: {
+      ...a.scope,
+      sessionId,
+      repositoryId: "44",
+      repositoryName: a.data.name,
+      number: 31n,
+      connectionRevision: 1,
+      creationKey: randomUUID(),
+    },
+  });
+  await db.gitHubPullRequestMerge.create({
+    data: { ...a.scope, repositoryId: "44", number: 31n, mergedAt: new Date() },
+  });
+  async function check(status: string, legacy: boolean) {
+    const rows = await data(await sessions());
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          pullRequest: expect.objectContaining({
+            id: saved.id,
+            mergeStatus: null,
+            mergedAt: null,
+            canOpen: true,
+          }),
+        }),
+        expect.objectContaining({
+          pullRequest: expect.objectContaining({
+            id: pilot.id,
+            mergeStatus: status,
+            canOpen: legacy,
+          }),
+        }),
+      ]),
+    );
+  }
+  vi.stubEnv("GITHUB_PILOT_BINDING", "");
+  await check("pending", false);
+  configureGitHubPilot(a.params.id);
+  await check("pending", true);
+  await db.gitHubPullRequestMerge.updateMany({ data: { readyAt: new Date() } });
+  await check("merged", true);
+  await disconnect();
+  await slots.updateMany({
+    data: {
+      binding: getGitHubPilot(a.params.id)!.fingerprint,
+      repositoryId: "44",
+      name: a.data.name,
+      url,
+      verifiedAt: new Date(),
+    },
+  });
+  await check("merged", true);
+  await reconnect();
+  redirect(await openPr(saved.id), url + "/pull/31");
+});
+
+// Advance the SQL clocks at the existing statements. No test transaction
+// holds a lock when it waits for the application.
+it.each(["before data", "before insert", "after insert", "after cleanup", "twice"])(
+  "rechecks once on expiry %s",
+  async (stage) => {
+    const open = stage === "after cleanup" || stage === "before data";
+    const saved = open ? await data(await task.create(input(issue)), 201) : null;
+    const events = diagnostics();
+    server.calls.mockClear();
+    let changes = 0,
+      reads = 0,
+      clocks = 0,
+      inserts = 0;
+    function advance(config: QueryConfig, fragment: string) {
+      changes++;
+      return {
+        ...config,
+        text: config.text.replace(fragment, fragment + " + interval '10 minutes'"),
+      };
+    }
+    const pool: { query(config: QueryConfig): Promise<QueryResult> } = Pool.prototype;
+    const query = pool.query;
+    vi.spyOn(pool, "query").mockImplementation(function (this: Pool, config) {
+      if (config.text.includes("AS started") && config.text.includes('FROM "WorkspaceMember"')) {
+        reads++;
+        if ((stage === "before data" && reads === 2) || (stage === "after cleanup" && reads === 3))
+          config = advance(config, "statement_timestamp()");
+      }
+      return query.call(this, config);
+    });
+    const client: { query(config: QueryConfig): Promise<QueryResult> } = Client.prototype;
+    const run = client.query;
+    vi.spyOn(client, "query").mockImplementation(function (
+      this: Client,
+      config,
+      ...rest: unknown[]
+    ) {
+      if (config.text?.includes('INSERT INTO "public"."TaskPullRequestLink"')) inserts++;
+      if (config.text?.includes("clock_timestamp() AS now")) {
+        clocks++;
+        if (
+          (stage === "before insert" && clocks === 2) ||
+          (stage === "after insert" && clocks === 3) ||
+          (stage === "twice" && (clocks === 3 || clocks === 8))
+        )
+          config = advance(config, "clock_timestamp()");
+      }
+      return Reflect.apply(run, this, [config, ...rest]);
+    });
+    const res = open ? await task.open(saved.id) : await taskPr(input());
+    expect(changes).toBe(stage === "twice" ? 2 : 1);
+    expect(inserts).toBe(open ? 0 : stage === "before insert" ? 1 : 2);
+    expect(paths().filter((p) => p === lookup[3])).toHaveLength(1);
+    expect(paths().filter((p) => p === (open ? ticket : pull))).toHaveLength(
+      stage === "before data" ? 1 : 2,
+    );
+    expect(res.status).toBe(stage === "twice" ? 503 : open ? 303 : 201);
+    expect(await db.taskPullRequestLink.count()).toBe(open || stage === "twice" ? 0 : 1);
+    expect(events.map((e) => e.outcome)).toEqual(stage === "twice" ? ["expired"] : []);
+  },
+);
+
+it("refuses a second connection and a changed permission during opens", async () => {
+  const link = await data(await sessionPr(input()), 201);
+  const attachment = await data(await task.create(input(issue)), 201);
+  for (const [endpoint, open, id] of [
+    [pull, openPr, link.id],
+    [ticket, task.open, attachment.id],
+  ] as const) {
+    const original = server.handlers[endpoint]!;
+    for (const change of [
+      reconnect,
+      lose,
+      () => slots.updateMany({ data: { revision: 2, permissionsRevision: 2, listPermissions: 0 } }),
+    ]) {
+      server.handlers[endpoint] = async (url, init) => {
+        await change();
+        return original(url, init);
+      };
+      expect((await open(id)).status).toBe(409);
+      await reconnect();
+    }
+  }
+});
+
+it("exports the saved rows without internal connection identifiers", async () => {
+  await data(await taskPr(input()), 201);
+  await data(await sessionPr(input()), 201);
+  for (const api of [task, session])
+    for (const target of [issue, branch, commit]) await data(await api.create(input(target)), 201);
+  await db.gitHubPullRequestMerge.create({
+    data: {
+      ...a.scope,
+      repositoryId: "44",
+      number: 31n,
+      mergedAt: new Date(),
+      readyAt: new Date(),
+    },
+  });
+  expect(await data(await sessions())).toMatchObject([
+    { pullRequest: { mergeStatus: null, mergedAt: null } },
+  ]);
+  const files = await exportFiles(await call("exportWorkspaceData"));
+  const [row] = JSON.parse(files["completedTimerSessionPullRequests.json"]!);
+  expect(row).toMatchObject({ repositoryName: a.data.name });
+  expect(row).not.toHaveProperty("accountId");
+  expect(row).not.toHaveProperty("connectionId");
+});
+
+it("refuses a mismatch at either local gate and a stale installation result", async () => {
+  const link = await data(await sessionPr(input()), 201);
+  const old = server.handlers[lookup[2]!]!;
+  server.calls.mockClear();
+  server.handlers[lookup[2]!] = async (url, init) => {
+    await slots.updateMany({ data: { revision: 2, permissionsRevision: 2, listPermissions: 6 } });
+    return old(url, init);
+  };
+  expect((await openPr(link.id)).status).toBe(409);
+  expect(paths()).not.toContain(pull);
+  expect(paths().at(-1)).toBe("/installation/token");
+  await reconnect();
+  server.handlers[lookup[2]!] = old;
+  server.handlers[pull] = async () => {
+    await slots.updateMany({
+      data: { revision: 2, permissionsRevision: 2, verifiedAt: new Date() },
+    });
+    return Response.json(pullBody());
+  };
+  redirect(await openPr(link.id), url + "/pull/31");
+  await slots.updateMany({ data: { url: "https://github.com/Synthetic/Other" } });
+  expect(await data(await sessions())).toMatchObject([{ pullRequest: { canOpen: false } }]);
+});
+
+it("checks a denial after cleanup and discards an expired confirmation", async () => {
+  const events = diagnostics();
+  server.handlers[pull] = () => new Response(null, { status: 404 });
+  let offset = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => Date.now() + offset);
+  const pool: { query(config: QueryConfig): Promise<QueryResult> } = Pool.prototype;
+  const query = pool.query;
+  vi.spyOn(pool, "query").mockImplementation(function (this: Pool, config) {
+    if (config.text.includes("AS started") && paths().includes(lookup[3]!)) offset += 10001;
+    return query.call(this, config);
+  });
+  expect((await taskPr(input())).status).toBe(503);
+  expect(events).toHaveLength(1);
+});
+
+it("does not read pilot merge state for a page of saved links", async () => {
+  await data(await sessionPr(input()), 201);
+  const pool: { query(config: QueryConfig): Promise<QueryResult> } = Pool.prototype;
+  const query = pool.query;
+  vi.spyOn(pool, "query").mockImplementation(function (this: Pool, config) {
+    if (config.text.includes("GitHubPullRequestMerge")) throw new Error("Unexpected merge read");
+    return query.call(this, config);
+  });
+  const client: { query(config: QueryConfig): Promise<QueryResult> } = Client.prototype;
+  const run = client.query;
+  vi.spyOn(client, "query").mockImplementation(function (this: Client, config, ...rest: unknown[]) {
+    if (config.text?.includes("GitHubPullRequestMerge")) throw new Error("Unexpected merge read");
+    return Reflect.apply(run, this, [config, ...rest]);
+  });
+  expect(await data(await sessions())).toMatchObject([{ pullRequest: { mergeStatus: null } }]);
+});
+
+it("binds both open decisions to the original parent and item ID", async () => {
+  const startRequestKey = randomUUID();
+  await db.projectTimerRequest.create({
+    data: { ...a.scope, requestKey: startRequestKey, action: "start", inputRevision: 0 },
+  });
+  const { id: sessionId } = await db.completedTimerSession.create({
+    data: { ...a.scope, startRequestKey, stoppedAt: new Date() },
+  });
+  const { id: taskId } = await db.task.create({
+    data: { ...a.scope, creationKey: randomUUID(), title: "Other", type: "FEATURE" },
+  });
+  for (const [create, target, open, endpoint, move] of [
+    [sessionPr, pr, openPr, pull, { sessionId }],
+    [task.create, issue, task.open, ticket, { taskId }],
+    [session.create, commit, session.open, gitCommit, { sessionId }],
+  ] as const) {
+    const original = server.handlers[endpoint]!;
+    for (const change of [move, { id: randomUUID() }]) {
+      const saved = await data(await create(input(target)), 201);
+      server.handlers[endpoint] = async (url, init) => {
+        const where = { id: saved.id };
+        if (create === sessionPr) await links.update({ where, data: change });
+        else await db.gitHubAttachment.update({ where, data: change });
+        return original(url, init);
+      };
+      expect((await open(saved.id)).status).toBe(404);
+      server.handlers[endpoint] = original;
+    }
+  }
+});
+
+it("checks age at installation, token, scope, data and cleanup waits", async () => {
+  const saved = await data(await session.create(input(issue)), 201);
+  for (const stage of [lookup[0]!, lookup[1]!, lookup[2]!, ticket, "/installation/token"]) {
+    server.calls.mockClear();
+    const handler = server.handlers[stage];
+    server.handlers[stage] = async (url, init) => {
+      await slots.updateMany({ data: { verifiedAt: new Date(0) } });
+      if (handler) {
+        server.handlers[stage] = handler;
+        return handler(url, init);
+      }
+      delete server.handlers[stage];
+      return new Response(null, { status: 204 });
+    };
+    redirect(await session.open(saved.id), url + "/issues/7");
+    expect(paths().filter((p) => p === lookup[3])).toHaveLength(1);
+    expect(paths().filter((p) => p === ticket)).toHaveLength(
+      stage === ticket || stage === "/installation/token" ? 2 : 1,
+    );
+  }
+});
+
+it("returns a concurrent receipt without a failure event when the losing lookup fails", async () => {
+  const events = diagnostics();
+  for (const [create, target, endpoint] of [
+    [sessionPr, pr, pull],
+    [task.create, issue, ticket],
+    [taskPr, pr, pull],
+  ] as const) {
+    const body = input(target);
+    const original = server.handlers[endpoint]!;
+    let receipt: unknown;
+    server.handlers[endpoint] = async () => {
+      server.handlers[endpoint] = original;
+      receipt = await data(await create(body), 201);
+      return new Response(null, { status: 500 });
+    };
+    expect(await data(await create(body), 201)).toEqual(receipt);
+  }
+  expect(events).toHaveLength(0);
+});
+
+it("checks a denied item for loss and isolates the second workspace", async () => {
+  const other = await fixture();
+  server.handlers[pull] = () => {
+    server.handlers[path + "collaborators/" + githubUser.login + "/permission"] = () =>
+      Response.json({ ...role, permission: "read" });
+    return new Response(null, { status: 410 });
+  };
+  await failure(await taskPr(input()), "github_pr_access_lost");
+  expect(await current()).toMatchObject({ accessLost: true, lossReason: "role_lost" });
+  expect(await slots.findFirstOrThrow({ where: other.scope })).toEqual(other.slot);
+  expect(paths().filter((p) => p === lookup[3])).toHaveLength(1);
+});
+
+it("rejects a connection replacement between preflight and the first access statement", async () => {
+  const pool: { query(config: QueryConfig): Promise<QueryResult> } = Pool.prototype;
+  const query = pool.query;
+  let changed = false;
+  vi.spyOn(pool, "query").mockImplementation(async function (this: Pool, config) {
+    if (!changed && config.text.includes("AS started")) {
+      changed = true;
+      await reconnect();
+    }
+    return query.call(this, config);
+  });
+  await failure(await taskPr(input()), "github_connection_changed");
+  expect(changed).toBe(true);
+  expect(server.calls).not.toHaveBeenCalled();
+});
+
+it("reports unavailable diagnostics only for failed lookups", async () => {
+  const events = diagnostics();
+  server.handlers[pull] = () => Response.json({ ...pullBody(), state: "closed" });
+  await failure(await taskPr(input()), "github_pr_unavailable");
+  expect(events).toMatchObject([{ stage: "item", outcome: "unavailable", httpStatus: 200 }]);
+});

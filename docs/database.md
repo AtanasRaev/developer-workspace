@@ -565,3 +565,13 @@ The server uses a valid `Retry-After` value. It uses `X-RateLimit-Reset` only wh
 Without a usable deadline, the first pause lasts one minute. Each subsequent limit doubles the delay up to one hour. The database restricts `count` to 0 through 7. A usable deadline resets the count. The server ignores the count more than one hour after the last deadline. Each pause write removes up to 100 other rows past that point, oldest first. It skips locked rows. Rows can stay longer if writes stop, locks persist or a backlog remains.
 
 The runtime role can read the three connection columns. It can write only the mask and its revision. It can read, insert and delete pauses. It can update only `deadline` and `count`. The trigger function has no public or runtime execution grant. The receiver and worker get no new grants. For a custom role, apply the connection and pause grants in `runtimeGrants`. On rollback, keep the migration and grants. G2 ignores the new fields and table. Check the migration ledger and checksum before recovery. If the migration failed, get owner approval before changing the ledger.
+
+## GitHub session link origin (Implemented, G3 part 2)
+
+Migration `20261223130000_github_session_link_origin` adds two nullable columns to `CompletedTimerSessionPullRequest`. It sets a two-second lock timeout. It changes no existing row. A null `connectionId` identifies the pilot. A saved App link keeps the UUID of its connection after removal or disconnect. A foreign key to the current slot would lose this history. New links store the GitHub owner account ID for checks after reconnection. Older pilot links have a null `accountId`.
+
+The runtime table grants cover both columns. The webhook installer grants the function owner read access to `connectionId` only in addition to its existing grants. The receiver and worker get no new grants. The exports omit both fields. They identify internal access and merge checks. The workspace export keeps the repository, PR number and original revision.
+
+Apply the migration before the new server. For an existing receiver, stop delivery before the upgrade. Install the updated [ingest function and column grant](github-merge-webhook.md#database-roles-implemented-locally) before the first saved App link. The migration alone does not replace the operator-owned function. Keep the migration, grant and updated function on application rollback.
+
+The G2 and G3 part 1 readers ignore both columns. With a saved App connection, they show the session link as text. With a matching pilot connection, they can open it as a pilot link. Both builds can show a pilot merge status and time for a saved App link with the same project, repository and PR number. This display does not change the merge record.

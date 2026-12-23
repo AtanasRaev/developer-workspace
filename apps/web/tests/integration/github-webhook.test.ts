@@ -1209,3 +1209,27 @@ it("supports previous SQL readers and writers under the runtime role after migra
     await runtime.end();
   }
 });
+
+it("ignores a saved session link after the pilot reconnects to the same repository", async () => {
+  const scope = await connectedProject();
+  await bindWorkspace(scope.workspaceId);
+  await db.completedTimerSessionPullRequest.updateMany({
+    data: { connectionId: randomUUID(), accountId: "33" },
+  });
+  const saved = await db.completedTimerSessionPullRequest.findFirstOrThrow();
+  expect(await ingest(delivery())).toBe("ignored");
+  expect(await db.gitHubWebhookDelivery.count()).toBe(0);
+  expect(await db.gitHubPullRequestMerge.count()).toBe(0);
+  const { connection } = await connectToTestDatabase();
+  try {
+    expect(await processMergeOutboxBatch(connection)).toMatchObject({ selected: 0 });
+    await linkPullRequest(scope, 7n);
+    expect(await ingest(delivery())).toBe("accepted");
+    expect(await processMergeOutboxBatch(connection)).toMatchObject({ selected: 1, delivered: 1 });
+    expect(
+      await db.completedTimerSessionPullRequest.findUnique({ where: { id: saved.id } }),
+    ).toEqual(saved);
+  } finally {
+    await connection.end();
+  }
+});

@@ -1,7 +1,7 @@
 import "server-only";
 import { ProjectIdParams } from "@devws/contracts";
 import { z } from "zod";
-import type { Prisma } from "@/generated/prisma/client";
+import { Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
 import { personalOwnerFilter, type Principal } from "@/modules/workspaces/authorization";
@@ -27,7 +27,28 @@ type Row = Saved & {
   archivedAt: Date | null;
   started: Date;
   paused: boolean;
+  active: boolean;
 };
+
+// Only removal changes an item. Its primary key and composite parent foreign
+// key identify the original target through both authorization statements.
+export type OpenItem = { id: string } & (
+  { link: true; sessionId: string } | { taskId: string } | { sessionId: string }
+);
+function activeItem(item?: OpenItem) {
+  if (!item) return Prisma.sql`true`;
+  if ("link" in item)
+    return Prisma.sql`EXISTS (SELECT FROM "CompletedTimerSessionPullRequest" l
+      WHERE l.id = ${item.id}::uuid AND l."sessionId" = ${item.sessionId}::uuid
+        AND l."workspaceId" = p."workspaceId" AND l."projectId" = p.id AND l."removedAt" IS NULL)`;
+  const parent =
+    "taskId" in item
+      ? Prisma.sql`a."taskId" = ${item.taskId}::uuid`
+      : Prisma.sql`a."sessionId" = ${item.sessionId}::uuid`;
+  return Prisma.sql`EXISTS (SELECT FROM "GitHubAttachment" a
+    WHERE a.id = ${item.id}::uuid AND ${parent}
+      AND a."workspaceId" = p."workspaceId" AND a."projectId" = p.id AND a."removedAt" IS NULL)`;
+}
 
 // Use the membership's workspace ID for both joins. Keep the error order of
 // requirePersonalWorkspaceOwner, even for an invalid or foreign project.
@@ -36,6 +57,7 @@ export async function readContext(
   workspace: string,
   projectId: string,
   checkPause = false,
+  item?: OpenItem,
 ) {
   if (principal.authMethod !== "session") throw new ApiError("UNAUTHENTICATED");
   if (!z.uuid().safeParse(workspace).success) throw new ApiError("WORKSPACE_NOT_FOUND");
@@ -43,7 +65,7 @@ export async function readContext(
   const owner = personalOwnerFilter(principal.userId);
   const sent = performance.now();
   const [row] = await getDb().$queryRaw<Row[]>`
-    SELECT statement_timestamp() AS started, m."workspaceId" AS workspace, m.role,
+    SELECT statement_timestamp() AS started, ${activeItem(item)} AS active, m."workspaceId" AS workspace, m.role,
       w.id IS NOT NULL AS owned, p.id AS project, p."archivedAt",
       EXISTS (SELECT FROM "Session" s WHERE s.id = ${principal.sessionId}::uuid
         AND s."userId" = m."userId" AND s."expiresAt" > statement_timestamp()) AS live,
@@ -65,6 +87,7 @@ export async function readContext(
   if (!row.owned) throw new ApiError("WORKSPACE_NOT_FOUND");
   if (!row.project) throw new ApiError("NOT_FOUND");
   if (!row.live) throw new ApiError("UNAUTHENTICATED");
+  if (!row.active) throw new ApiError("NOT_FOUND");
   return {
     principal,
     workspaceId: row.workspace,

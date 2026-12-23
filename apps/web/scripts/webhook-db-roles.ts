@@ -37,7 +37,7 @@ const ownerGrants: Grant[] = [
   {
     table: "CompletedTimerSessionPullRequest",
     privilege: "SELECT",
-    columns: ["workspaceId", "projectId", "repositoryId", "number", "removedAt"],
+    columns: ["workspaceId", "projectId", "repositoryId", "number", "removedAt", "connectionId"],
   },
   {
     table: "GitHubWebhookBinding",

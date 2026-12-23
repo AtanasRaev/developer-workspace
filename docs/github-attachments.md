@@ -58,3 +58,9 @@ Use the [GitHub App](github-repository-pilot.md) with one selected repository. T
 - Self-hosted operators authorize the installation and configure `GITHUB_PILOT_BINDING` and `GITHUB_PILOT_PRIVATE_KEY`. No receiver is necessary.
 
 Get separate owner approval for each hosted action in each environment. This includes App creation, installation, grant changes and acceptance, repository selection, keys, secrets, binding and connection changes, migrations, database grants, deployment, rollback and live test writes. Changes to webhooks, workers, hosted CLI access, token scope, Team access or existing security limits also require separate approval.
+
+## Saved Personal App connections (Implemented, G3 part 2)
+
+Use the [same attachment requests](api.md#saved-links-and-attachments-implemented-g3-part-2) on tasks and completed sessions. The server checks the receipt, active target and capacity before it charges the user. It checks them again under the project lock. The installation pause applies across servers. If access expires during verification or the save, the server can check and repeat the lookup once. A second expiry gives 503.
+
+The list uses only local records. The server compares the repository and owner account IDs on open. A different connection to the same repository and account can open an old attachment. A change of connection during an open prevents the redirect. Loss and disconnect preserve the records. The owner name restriction and attachment constraints stay in effect.

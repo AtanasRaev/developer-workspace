@@ -1,11 +1,11 @@
 import "server-only";
-import {
-  requireWritableRepositoryOwner,
-  slotSelect,
-} from "@/modules/github-repositories/connection";
+import { requireWritableRepositoryOwner } from "@/modules/github-repositories/connection";
+import { savedSelect } from "@/modules/github-repositories/read-context";
+import { createSavedItem, savedCandidate } from "@/modules/github-repositories/items";
 import { createHash } from "node:crypto";
 import {
   ProjectIdParams,
+  githubPullRequestUrl,
   TaskIdParams,
   type CreateConnectedPullRequestLinkInput,
   type CreateRepositoryLinkInput,
@@ -221,13 +221,22 @@ async function insertLink(
   scope: LinkScope,
   fields: { url: string; label: string | null; creationKey: string; creationFingerprint: string },
 ) {
-  const { workspaceId, projectId, taskId } = scope;
+  await requireCapacity(db, scope);
+  return saveLink(db, scope, fields);
+}
+
+async function requireCapacity(db: LinkDb, { workspaceId, projectId, taskId }: LinkScope) {
   const parent = { workspaceId, projectId };
   const count =
     taskId === undefined
       ? await db.projectRepositoryLink.count({ where: { ...parent, removedAt: null } })
       : await db.taskPullRequestLink.count({ where: { ...parent, taskId, removedAt: null } });
   if (count >= MANUAL_LINK_LIMIT) throw conflict("link_limit");
+}
+
+async function saveLink(db: LinkDb, scope: LinkScope, fields: Parameters<typeof insertLink>[2]) {
+  const { workspaceId, projectId, taskId } = scope;
+  const parent = { workspaceId, projectId };
   requireWritableRepositoryOwner(fields.url.slice("https://github.com/".length));
   const data = { ...parent, ...fields };
   const link =
@@ -248,6 +257,14 @@ export async function createConnectedPullRequestLink(
     .update(JSON.stringify(["github_pull_request", number, connectionRevision]))
     .digest("hex");
 
+  async function checkTarget(db: LinkDb, scope: LinkScope, url: string) {
+    const existing = await db.taskPullRequestLink.findFirst({
+      where: { ...scope, url, removedAt: null },
+      select: { id: true },
+    });
+    if (existing) throw conflict("link_duplicate");
+  }
+
   // Both phases use the same project lock as link writes, archive, and connection changes.
   // Read an existing receipt before asking GitHub, including after disconnect or access loss.
   async function checkSelection(
@@ -259,11 +276,17 @@ export async function createConnectedPullRequestLink(
     const replay = await readCreationReceipt(db, scope, creationKey, creationFingerprint);
     if (replay) return { replay };
     const slot = await db.projectGitHubRepository.findUnique({
-      select: slotSelect,
+      select: savedSelect,
       where: {
         workspaceId_projectId: { workspaceId: scope.workspaceId, projectId: scope.projectId },
       },
     });
+    if (slot?.binding === "app") {
+      const url = githubPullRequestUrl(slot.name, number);
+      if (url) await checkTarget(db, scope, url.toLowerCase());
+      await requireCapacity(db, scope);
+      return { saved: savedCandidate(slot, { archivedAt }, connectionRevision) };
+    }
     return {
       pilot: requireGitHubPullRequestConnection(
         scope.workspaceId,
@@ -276,11 +299,35 @@ export async function createConnectedPullRequestLink(
 
   const original = await writeLink(principal, workspaceId, target, checkSelection);
   if (original.replay) return original.replay;
+  if (original.saved) {
+    return createSavedItem(
+      principal,
+      original.saved,
+      { kind: "PR", number },
+      async (db, scope, verified) => {
+        const parent = { ...scope, taskId: target.taskId };
+        await requireTask(db, parent);
+        const replay = await readCreationReceipt(db, parent, creationKey, creationFingerprint);
+        if (replay || !verified) return replay ?? undefined;
+        if (verified.status !== "selected") throw new ApiError("INTERNAL_ERROR");
+        await checkTarget(db, parent, verified.url);
+        await requireCapacity(db, parent);
+      },
+      (db, scope, verified) => {
+        if (verified.status !== "selected") throw new ApiError("INTERNAL_ERROR");
+        return saveLink(
+          db,
+          { ...scope, taskId: target.taskId },
+          { url: verified.url, label: null, creationKey, creationFingerprint },
+        );
+      },
+    );
+  }
   const result = await verifyGitHubPullRequest(original.pilot, number);
   return writeLink(principal, workspaceId, target, async (db, scope, archivedAt) => {
     const current = await checkSelection(db, scope, archivedAt);
     if (current.replay) return current.replay;
-    if (current.pilot.fingerprint !== original.pilot.fingerprint) {
+    if (current.pilot?.fingerprint !== original.pilot.fingerprint) {
       throw conflict("github_binding_unavailable");
     }
     if (result.status === "permission_missing") throw conflict("github_pr_permission");
@@ -288,17 +335,7 @@ export async function createConnectedPullRequestLink(
     if (result.status === "unavailable") throw conflict("github_pr_unavailable");
     if (result.status !== "selected") throw new ApiError("SERVICE_UNAVAILABLE");
     const { url } = result;
-    const existing = await db.taskPullRequestLink.findFirst({
-      where: {
-        workspaceId: scope.workspaceId,
-        projectId: scope.projectId,
-        taskId: target.taskId,
-        url,
-        removedAt: null,
-      },
-      select: { id: true },
-    });
-    if (existing) throw conflict("link_duplicate");
+    await checkTarget(db, scope, url);
     return insertLink(db, scope, { url, label: null, creationKey, creationFingerprint });
   });
 }

@@ -15,8 +15,10 @@ import { getDb } from "@/lib/db";
 import { requirePersonalWorkspaceOwner, type Principal } from "@/modules/workspaces/authorization";
 import { requireWorkspaceOwner } from "@/modules/workspaces/team-owner";
 import { requireGitHubPullRequestConnection } from ".";
-import { requireWritableRepositoryOwner, resolveGitHubConnection, slotSelect } from "./connection";
-import { verifyGitHubPullRequest, verifyGitHubRepository } from "./provider";
+import { requireWritableRepositoryOwner, resolveGitHubConnection } from "./connection";
+import { savedSelect, type Saved } from "./read-context";
+import { canOpenSaved, createSavedItem, openSavedItem, savedCandidate } from "./items";
+import { getGitHubPilot, verifyGitHubPullRequest, verifyGitHubRepository } from "./provider";
 
 type Scope = { workspaceId: string; projectId: string };
 type ProjectState = { archivedAt: Date | null };
@@ -41,6 +43,20 @@ function slotKey(scope: Scope) {
   return { workspaceId_projectId: { workspaceId: scope.workspaceId, projectId: scope.projectId } };
 }
 
+type SessionLink = { repositoryId: string; accountId: string | null; connectionId: string | null };
+
+function canOpenLink(principal: Principal, slot: Saved, link: SessionLink) {
+  // A legacy pilot receipt predates the account column.
+  const pilot =
+    link.accountId === null && link.connectionId === null ? getGitHubPilot(slot.workspaceId) : null;
+  const accountId =
+    link.accountId ??
+    (pilot && String(pilot.binding.repositoryId) === link.repositoryId
+      ? String(pilot.binding.accountId)
+      : null);
+  return canOpenSaved(slot, principal, "PR", { repositoryId: link.repositoryId, accountId });
+}
+
 export function listCompletedTimerSessions(
   principal: Principal,
   workspaceId: string,
@@ -55,7 +71,7 @@ export function listCompletedTimerSessions(
       const scope = { workspaceId: owner.workspaceId, projectId };
       const project = await db.project.findUnique({
         where: { workspaceId_id: { workspaceId: scope.workspaceId, id: projectId } },
-        select: { archivedAt: true, githubRepository: { select: slotSelect } },
+        select: { archivedAt: true, githubRepository: { select: savedSelect } },
       });
       if (!project) throw new ApiError("NOT_FOUND");
 
@@ -95,12 +111,21 @@ export function listCompletedTimerSessions(
           pullRequests: {
             where: { removedAt: null },
             take: 1,
-            select: { id: true, repositoryId: true, repositoryName: true, number: true },
+            select: {
+              id: true,
+              repositoryId: true,
+              repositoryName: true,
+              number: true,
+              connectionId: true,
+              accountId: true,
+            },
           },
         },
       });
       const page = rows.slice(0, pageSize);
-      const links = page.flatMap((row) => row.pullRequests);
+      const links = page
+        .flatMap((row) => row.pullRequests)
+        .filter((link) => link.connectionId === null);
       const merges = links.length
         ? await db.gitHubPullRequestMerge.findMany({
             where: {
@@ -132,7 +157,10 @@ export function listCompletedTimerSessions(
             ...(gitBranch === null ? {} : { branch: gitBranch }),
           }).data ?? null;
         const link = row.pullRequests[0];
-        const merge = link ? mergeFacts.get(`${link.repositoryId}/${link.number}`) : undefined;
+        const merge =
+          link?.connectionId === null
+            ? mergeFacts.get(`${link.repositoryId}/${link.number}`)
+            : undefined;
         let mergeStatus: NonNullable<CompletedTimerSessionItem["pullRequest"]>["mergeStatus"] =
           null;
         if (merge) {
@@ -149,7 +177,10 @@ export function listCompletedTimerSessions(
                 id: link.id,
                 repositoryName: link.repositoryName,
                 number: Number(link.number),
-                canOpen: available && link.repositoryId === slot?.repositoryId,
+                canOpen:
+                  slot?.binding === "app"
+                    ? canOpenLink(principal, slot, link)
+                    : available && link.repositoryId === slot?.repositoryId,
                 mergedAt: merge?.readyAt ? merge.mergedAt.toISOString() : null,
                 mergeStatus,
               }
@@ -210,11 +241,7 @@ export async function createCompletedSessionAssociation(
   sessionId: string,
   { number, connectionRevision, creationKey }: CreateConnectedPullRequestLinkInput,
 ) {
-  async function check(
-    db: Prisma.TransactionClient,
-    scope: Scope & { sessionId: string },
-    project: ProjectState,
-  ) {
+  async function replay(db: Prisma.TransactionClient, scope: Scope & { sessionId: string }) {
     const original = await db.completedTimerSessionPullRequest.findFirst({
       where: { ...scope, creationKey },
     });
@@ -228,27 +255,93 @@ export async function createCompletedSessionAssociation(
       if (original.removedAt) throw conflict("link_create_removed");
       return { replay: receipt(original) } as const;
     }
-
+  }
+  async function capacity(db: Prisma.TransactionClient, scope: Scope & { sessionId: string }) {
+    const active = await db.completedTimerSessionPullRequest.findFirst({
+      where: { ...scope, removedAt: null },
+      select: { id: true },
+    });
+    if (active) throw conflict("session_pr_exists");
+  }
+  function save(
+    db: Prisma.TransactionClient,
+    scope: Scope & { sessionId: string },
+    repositoryName: string,
+    repositoryId: string,
+    accountId: string,
+    connectionId: string | null,
+  ) {
+    requireWritableRepositoryOwner(repositoryName);
+    return db.completedTimerSessionPullRequest
+      .create({
+        data: {
+          ...scope,
+          repositoryId,
+          accountId,
+          connectionId,
+          repositoryName,
+          number: BigInt(number),
+          connectionRevision,
+          creationKey,
+        },
+      })
+      .then(receipt);
+  }
+  async function check(
+    db: Prisma.TransactionClient,
+    scope: Scope & { sessionId: string },
+    project: ProjectState,
+  ) {
+    const previous = await replay(db, scope);
+    if (previous) return previous;
     const slot = await db.projectGitHubRepository.findUnique({
       where: slotKey(scope),
-      select: slotSelect,
+      select: savedSelect,
     });
+    if (slot?.binding === "app") {
+      await capacity(db, scope);
+      return { saved: savedCandidate(slot, project, connectionRevision) };
+    }
     const pilot = requireGitHubPullRequestConnection(
       scope.workspaceId,
       project,
       slot,
       connectionRevision,
     );
-    const active = await db.completedTimerSessionPullRequest.findFirst({
-      where: { ...scope, removedAt: null },
-      select: { id: true },
-    });
-    if (active) throw conflict("session_pr_exists");
+    await capacity(db, scope);
     return { pilot } as const;
   }
 
   const original = await writeAssociation(principal, workspaceId, projectId, sessionId, check);
   if ("replay" in original) return original.replay;
+  if (original.saved) {
+    const { repositoryId, accountId, connectionId } = original.saved;
+    return createSavedItem(
+      principal,
+      original.saved,
+      { kind: "PR", number },
+      async (db, scope) => {
+        const session = await db.completedTimerSession.findUnique({
+          where: { ...scope, id: sessionId },
+          select: { id: true },
+        });
+        if (!session) throw new ApiError("NOT_FOUND");
+        const parent = { ...scope, sessionId };
+        const previous = await replay(db, parent);
+        if (previous) return previous.replay;
+        await capacity(db, parent);
+      },
+      (db, scope, verified) =>
+        save(
+          db,
+          { ...scope, sessionId },
+          verified.repositoryName,
+          repositoryId!,
+          accountId!,
+          connectionId,
+        ),
+    );
+  }
   const result = await verifyGitHubPullRequest(original.pilot, number);
   return writeAssociation(
     principal,
@@ -258,26 +351,21 @@ export async function createCompletedSessionAssociation(
     async (db, scope, project) => {
       const current = await check(db, scope, project);
       if ("replay" in current) return current.replay;
-      if (current.pilot.fingerprint !== original.pilot.fingerprint) {
+      if (current.pilot?.fingerprint !== original.pilot.fingerprint) {
         throw conflict("github_binding_unavailable");
       }
       if (result.status === "permission_missing") throw conflict("github_pr_permission");
       if (result.status === "access_lost") throw conflict("github_pr_access_lost");
       if (result.status === "unavailable") throw conflict("github_pr_unavailable");
       if (result.status !== "selected") throw new ApiError("SERVICE_UNAVAILABLE");
-      const { repositoryName } = result;
-      requireWritableRepositoryOwner(repositoryName);
-      const link = await db.completedTimerSessionPullRequest.create({
-        data: {
-          ...scope,
-          repositoryId: String(current.pilot.binding.repositoryId),
-          repositoryName,
-          number: BigInt(number),
-          connectionRevision,
-          creationKey,
-        },
-      });
-      return receipt(link);
+      return save(
+        db,
+        scope,
+        result.repositoryName,
+        String(current.pilot.binding.repositoryId),
+        String(current.pilot.binding.accountId),
+        null,
+      );
     },
   );
 }
@@ -323,13 +411,17 @@ export async function resolveCompletedSessionPullRequest(
         const scope = await authorize(db, principal, workspaceId, projectId);
         const link = await db.completedTimerSessionPullRequest.findUnique({
           where: { ...scope, sessionId, id: associationId, removedAt: null },
-          select: { repositoryId: true, number: true },
+          select: { repositoryId: true, number: true, accountId: true, connectionId: true },
         });
         if (!link) throw new ApiError("NOT_FOUND");
         const slot = await db.projectGitHubRepository.findUnique({
           where: slotKey(scope),
-          select: slotSelect,
+          select: savedSelect,
         });
+        if (slot?.binding === "app") {
+          if (!canOpenLink(principal, slot, link)) throw conflict("github_connection_changed");
+          return { link, saved: slot };
+        }
         const pilot = resolveGitHubConnection(scope.workspaceId, slot).connection;
         if (
           !slot ||
@@ -345,12 +437,24 @@ export async function resolveCompletedSessionPullRequest(
     );
 
   const previous = await readContext();
+  if (previous.saved) {
+    const number = Number(previous.link.number);
+    const result = await openSavedItem(
+      principal,
+      previous.saved,
+      { link: true, sessionId, id: associationId },
+      { kind: "PR", number },
+    );
+    const url = githubPullRequestUrl(result.repositoryName, number);
+    if (!url) throw new ApiError("SERVICE_UNAVAILABLE");
+    return url;
+  }
   // Resolve only when the owner opens the link. Verify the repository, including for closed PRs.
   const current = await verifyGitHubRepository(previous.pilot);
   const latest = await readContext();
   if (
     latest.revision !== previous.revision ||
-    latest.pilot.fingerprint !== previous.pilot.fingerprint
+    latest.pilot?.fingerprint !== previous.pilot.fingerprint
   ) {
     throw conflict("github_revision");
   }

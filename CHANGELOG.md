@@ -6,7 +6,8 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Added
 
-- Added the [four repository lists](docs/api.md#saved-repository-lists-implemented-g3-part-1) for saved Personal GitHub App connections. The server checks access and applies request limits. Links and attachments still require the pilot.
+- Implemented [task and session links and attachments](docs/api.md#saved-links-and-attachments-implemented-g3-part-2) for saved Personal GitHub App connections. The pilot merge receiver ignores session links from the App.
+- Added the [four repository lists](docs/api.md#saved-repository-lists-implemented-g3-part-1) for saved Personal GitHub App connections. The server checks access and applies request limits.
 - Added the [Personal GitHub App connection API](docs/api.md#personal-github-app-connections-implemented-g2). Owners can choose a repository, check access and disconnect.
 - Implemented [GitHub project connection storage](docs/database.md#github-project-connections-implemented-g1) and a server resolver. The pilot keeps its existing behavior. The production check rejects GitHub connection settings.
 
