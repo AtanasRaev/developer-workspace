@@ -6,6 +6,8 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Added
 
+- Implemented [commit authors and branch details](docs/api.md#github-commit-authors-and-branch-details-implemented-g6b) for Personal and Team projects. The commit list accepts a branch. Saved App connections can also show the last commit of each branch and its distance to the default branch.
+
 - Implemented [pull request details](docs/api.md#github-pull-request-details-implemented-g6a) for Personal and Team projects. The list accepts a state filter. Saved App connections can also show review decisions and counts.
 
 - Implemented [Team GitHub items](docs/api.md#team-github-items-implemented-g5-part-2). Members can read task links and attachments, change items on assigned tasks and use their own completed sessions. Session PRs can show merge markers.
@@ -27,6 +29,7 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Changed
 
+- The [pull request list](docs/api.md#github-pull-request-details-implemented-g6a) reports `limitReached` after page 50. An unusual review author no longer hides the reviews of the page. The name of a secret GitHub team is not shown.
 - Team Members see `owner_changed` only after a change of Team Owner. Automatic checks ignore a workspace timestamp ahead of the database clock.
 
 - Task pull request and completed session lists now read the session without creating preferences. A manual GitHub check uses the latest saved visibility for confirmation.

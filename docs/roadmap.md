@@ -83,6 +83,10 @@ The [Team API](api.md#team-github-items-implemented-g5-part-2) supports task and
 
 The [list API](api.md#github-pull-request-details-implemented-g6a) includes drafts, closed and merged pull requests, authors, labels and review requests. Saved Personal and Team connections also support review results. The pilot uses REST only. The page still requests open pull requests. Live checks and deployment remain open.
 
+### GitHub commit authors and branch details (Implemented in the repository, G6b)
+
+The [list API](api.md#github-commit-authors-and-branch-details-implemented-g6b) shows the linked GitHub account of each commit and can list another branch. The branch list shows the last commit and the distance to the default branch. The pilot has no branch details. The page does not use these fields yet. Live checks and deployment remain open.
+
 ### Next phases (Planned)
 
 After a production release that includes G2, check that every rollback target includes G2 before changing the attachment database constraint. Then enable writes for owner names with underscores in attachments, manual repository links and task and completed session pull request links. Test the G2 readers on the new rows before deployment.
