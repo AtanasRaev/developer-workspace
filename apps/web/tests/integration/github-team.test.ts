@@ -823,3 +823,357 @@ it("logs the merge failure with a fixed message and SQLSTATE only", () => {
   const sql = readFileSync("prisma/webhook/merge.sql", "utf8");
   expect(sql).toContain("RAISE LOG 'github_webhook_merge failed: %', SQLSTATE;");
 });
+
+const pulls = "/repos/" + repo.full_name + "/pulls";
+const graphql = "/graphql";
+const hidden = "synthetic-private-value";
+const privateFields = {
+  email: hidden,
+  name: hidden,
+  avatar_url: hidden,
+  html_url: hidden,
+  body: hidden,
+  comment: hidden,
+};
+const reviewer = { login: "reader", type: "User", ...privateFields };
+const first = {
+  number: 91,
+  title: "Sample detail",
+  state: "open",
+  base: { repo: { id: 44 } },
+  ...privateFields,
+  user: reviewer,
+  requested_reviewers: [reviewer, { ...reviewer, login: "bad\nlogin" }],
+  requested_teams: [{ slug: "review-group", name: hidden }, {}, { name: "Test team" }, null],
+};
+const rows = [
+  first,
+  {
+    ...first,
+    number: 84,
+    state: "closed",
+    requested_reviewers: [],
+    requested_teams: [],
+    user: null,
+  },
+];
+const nodes = [
+  { state: "APPROVED", author: { ...reviewer, login: "Reader" }, ...privateFields },
+  { state: "CHANGES_REQUESTED", author: { login: "check[bot]", type: "Bot" } },
+  { state: "APPROVED", author: null },
+];
+const pr0 = {
+  number: 91,
+  reviewDecision: null,
+  latestOpinionatedReviews: { totalCount: 3, nodes },
+};
+const pr1 = {
+  number: 84,
+  reviewDecision: "REVIEW_REQUIRED",
+  latestOpinionatedReviews: { totalCount: 0, nodes: [] },
+};
+const repository = { databaseId: 44, pr0, pr1 };
+const answer = (extra = {}) => ({ data: { repository: { ...repository, ...extra } } });
+const readPulls = (person = member) =>
+  request(person, "listGitHubPullRequests", undefined, undefined, "?revision=1&state=all");
+async function setupPulls() {
+  await seed();
+  await fresh();
+  server.handlers[pulls] = () => Response.json(rows);
+  server.handlers[graphql] = () => Response.json(answer());
+}
+const fullPageCalls = [...lookup.slice(0, 3), pulls, graphql, "/installation/token"];
+
+it("reads Team reviews once, keeps requests and opinions separate and omits private fields", async () => {
+  await setupPulls();
+  const logs: string[] = [];
+  vi.spyOn(process.stdout, "write").mockImplementation((line) => {
+    logs.push(String(line));
+    return true;
+  });
+  for (const person of [owner, member]) {
+    server.calls.mockClear();
+    const page = await data(await readPulls(person));
+    expect(paths()).toEqual(fullPageCalls);
+    const [, options] = server.calls.mock.calls[4]!;
+    expect(options).toMatchObject({
+      method: "POST",
+      redirect: "error",
+      cache: "no-store",
+      credentials: "omit",
+    });
+    expect(options.signal).toBe(server.calls.mock.calls[3]![1].signal);
+    const { query, variables } = JSON.parse(String(options.body));
+    expect(query).toContain("latestOpinionatedReviews(first:100)");
+    expect(query).toContain("reviewDecision");
+    expect(query).not.toMatch(/owner_org|Example|91|84|email|body|avatar/);
+    expect(variables).toMatchObject({
+      owner: "owner_org",
+      name: "Example",
+      n0: 91,
+      n1: 84,
+      use0: true,
+      use1: true,
+    });
+    expect(Object.values(variables).filter((value) => value === true)).toHaveLength(2);
+    expect(page.reviews).toBe("available");
+    expect(page.items[0].author).toEqual({ login: "reader", type: "user" });
+    expect(page.items[0].reviewers).toEqual([
+      { type: "user", login: "reader", requested: true, result: "APPROVED" },
+      { type: "team", login: "review-group", requested: true, result: null },
+      { type: "team", login: "Test team", requested: true, result: null },
+      { type: "bot", login: "check[bot]", requested: false, result: "CHANGES_REQUESTED" },
+    ]);
+    expect(page.items[0].reviewerCount).toBe(8);
+    expect(page.items[0].review).toEqual({
+      decision: null,
+      approvals: 2,
+      changesRequested: 1,
+      totalCount: 3,
+    });
+    expect(page.items[1].review).toEqual({
+      decision: "REVIEW_REQUIRED",
+      approvals: 0,
+      changesRequested: 0,
+      totalCount: 0,
+    });
+    expect(JSON.stringify(page)).not.toMatch(
+      /synthetic-private-value|connector|githubUser|role|installation|connectedBy/i,
+    );
+  }
+  expect(logs.join("")).not.toContain(hidden);
+  server.calls.mockClear();
+  server.handlers[pulls] = () => Response.json([]);
+  expect(await data(await readPulls())).toEqual({
+    items: [],
+    hasNext: false,
+    reviews: "unavailable",
+  });
+  expect(paths()).toEqual(fullPageCalls.filter((path) => path !== graphql));
+});
+
+it("discards failed or incomplete Team reviews without rechecking or saving loss", async () => {
+  await setupPulls();
+  const previous = await slot();
+  const logs: string[] = [];
+  vi.spyOn(process.stdout, "write").mockImplementation((line) => {
+    logs.push(String(line));
+    return true;
+  });
+  const errors = [{ message: hidden }];
+  const failures = [
+    ...[401, 403, 404, 502].map((status) => () => Response.json(answer(), { status })),
+    () => {
+      throw new DOMException(hidden, "TimeoutError");
+    },
+    () => new Response("<html>" + hidden),
+    () => Response.json({ ...answer(), extra: "x".repeat(512 * 1024) }),
+    () => Response.json({ errors, data: null }),
+    () => Response.json({ ...answer(), errors }),
+    () => Response.json(answer({ databaseId: 45 })),
+    () => Response.json(answer({ pr1: { ...pr1, number: 91 } })),
+    () => Response.json(answer({ pr1: undefined })),
+    () => Response.json(answer({ pr2: pr1 })),
+    () => Response.json(answer({ pr1: undefined, pr2: pr1 })),
+    () => Response.json(answer({ pr1: { ...pr1, number: undefined } })),
+    () => Response.json(answer({ pr1: { ...pr1, reviewDecision: "unknown" } })),
+    () =>
+      Response.json(
+        answer({ pr1: { ...pr1, latestOpinionatedReviews: { totalCount: 101, nodes } } }),
+      ),
+  ];
+  for (const fail of failures) {
+    server.calls.mockClear();
+    server.handlers[graphql] = fail;
+    const page = await data(await readPulls());
+    expect(paths()).toEqual(fullPageCalls);
+    expect(page).toMatchObject({
+      reviews: "unavailable",
+      items: [
+        { number: 91, review: null, reviewerCount: 6 },
+        { number: 84, review: null },
+      ],
+    });
+    expect(page.items[0].reviewers[0]).toEqual({
+      type: "user",
+      login: "reader",
+      requested: true,
+      result: null,
+    });
+    expect(JSON.stringify(page)).not.toContain(hidden);
+  }
+  expect(logs.join("")).not.toContain(hidden);
+  expect(await slot()).toEqual(previous);
+});
+
+it("pauses only Team reviews until the GraphQL reset", async () => {
+  await setupPulls();
+  const reset = Math.floor(Date.now() / 1000) + 120;
+  const headers = {
+    "x-ratelimit-resource": "graphql",
+    "x-ratelimit-remaining": "0",
+    "x-ratelimit-reset": String(reset),
+  };
+  server.handlers[graphql] = () =>
+    Response.json({ errors: [{ message: "API rate limit exceeded" }] }, { headers });
+  expect((await data(await readPulls())).reviews).toBe("unavailable");
+  expect(paths()).toEqual(fullPageCalls);
+  const where = { key: "github|graphql|11|22" };
+  expect(Number((await db.rateLimit.findUniqueOrThrow({ where })).lastRequest)).toBe(reset * 1000);
+  server.calls.mockClear();
+  server.handlers[graphql] = () => Response.json(answer());
+  expect((await data(await readPulls(owner))).reviews).toBe("unavailable");
+  expect(paths()).toEqual(fullPageCalls.filter((path) => path !== graphql));
+  await db.rateLimit.update({ where, data: { lastRequest: 0 } });
+  expect((await data(await readPulls())).reviews).toBe("available");
+});
+
+it.each([
+  [200, { errors: [{ message: "Secondary rate limit" }] }, {}],
+  [403, { message: "abuse detection" }, {}],
+  [429, {}, {}],
+  [200, answer(), { "retry-after": "90" }],
+] as const)(
+  "shares a review pause after %i with the installation",
+  async (status, body, headers) => {
+    await setupPulls();
+    try {
+      server.handlers[graphql] = () => Response.json(body, { status, headers });
+      expect((await data(await readPulls())).reviews).toBe("unavailable");
+      expect(paths()).toEqual(fullPageCalls);
+      server.calls.mockClear();
+      expect((await readPulls(owner)).status).toBe(503);
+      expect(server.calls).not.toHaveBeenCalled();
+    } finally {
+      await db.gitHubPause.deleteMany();
+    }
+  },
+);
+
+it.each([pulls, graphql])("rechecks the caller and connection after %s", async (path) => {
+  const prior = (await db.session.findUniqueOrThrow({ where: { id: member.sessionId } })).expiresAt;
+  const changes = [
+    [404, async () => removeTeamMember(owner, id, await membership(member))],
+    [409, () => transfer()],
+    [409, () => change(owner, "disconnect")],
+    [
+      409,
+      () =>
+        slots.updateMany({
+          where: scope(),
+          data: { revision: 2, permissionsRevision: null, listPermissions: null },
+        }),
+    ],
+    [
+      401,
+      () =>
+        db.session.update({ where: { id: member.sessionId }, data: { expiresAt: new Date(0) } }),
+    ],
+    [
+      409,
+      () =>
+        slots.updateMany({
+          where: scope(),
+          data: { accessLost: true, url: null, lossReason: "role_lost", revision: 2 },
+        }),
+    ],
+    [
+      503,
+      () =>
+        db.gitHubPause.create({
+          data: { key: "11|22", deadline: new Date(Date.now() + 60000), count: 1 },
+        }),
+    ],
+  ] as const;
+  for (const [status, invalidate] of changes) {
+    id = await createTeamWorkspace(db, owner.userId, [{ userId: member.userId, role: "MEMBER" }]);
+    projectId = await project(id);
+    await setupPulls();
+    server.calls.mockClear();
+    server.handlers[path] = async () => {
+      await invalidate();
+      return Response.json(path === pulls ? rows : answer());
+    };
+    try {
+      const response = await readPulls();
+      expect(response.status).toBe(status);
+      expect(await response.text()).not.toMatch(
+        /Sample detail|reader|role|connector|installation|githubUser/i,
+      );
+      expect(paths()).toEqual(
+        path === pulls ? fullPageCalls.filter((p) => p !== graphql) : fullPageCalls,
+      );
+    } finally {
+      await db.session.update({ where: { id: member.sessionId }, data: { expiresAt: prior } });
+      await db.gitHubPause.deleteMany();
+    }
+  }
+});
+
+it.each([pulls, graphql])(
+  "discards expired access after %s before it repeats the page",
+  async (path) => {
+    await setupPulls();
+    let called = 0;
+    server.handlers[path] = async () => {
+      if (!called++)
+        await slots.updateMany({
+          where: scope(),
+          data: { verifiedAt: new Date(Date.now() - 600000) },
+        });
+      return Response.json(path === pulls ? rows : answer());
+    };
+    expect((await data(await readPulls())).reviews).toBe("available");
+    expect(paths()).toEqual([
+      ...(path === pulls ? fullPageCalls.filter((p) => p !== graphql) : fullPageCalls),
+      ...lookup,
+      "/installation/token",
+      ...fullPageCalls,
+    ]);
+  },
+);
+
+it("keeps a short installation pause separate from a longer review reset", async () => {
+  await setupPulls();
+  const reset = Math.floor(Date.now() / 1000) + 600;
+  server.handlers[graphql] = () =>
+    Response.json(
+      { errors: [{ message: "rate limit" }] },
+      {
+        headers: {
+          "retry-after": "90",
+          "x-ratelimit-resource": "graphql",
+          "x-ratelimit-remaining": "0",
+          "x-ratelimit-reset": String(reset),
+        },
+      },
+    );
+  try {
+    expect((await data(await readPulls())).reviews).toBe("unavailable");
+    const shared = await db.gitHubPause.findUniqueOrThrow({ where: { key: "11|22" } });
+    expect(Math.abs(Number(shared.deadline) - Date.now() - 90000)).toBeLessThan(3000);
+    expect(
+      Number(
+        (await db.rateLimit.findUniqueOrThrow({ where: { key: "github|graphql|11|22" } }))
+          .lastRequest,
+      ),
+    ).toBe(reset * 1000);
+  } finally {
+    await db.gitHubPause.deleteMany();
+  }
+});
+
+it("uses the original deadline and skips reviews when the list uses the time budget", async () => {
+  await setupPulls();
+  const controller = new AbortController();
+  const timeout = AbortSignal.timeout;
+  vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) =>
+    ms === 6000 ? controller.signal : timeout(ms),
+  );
+  server.handlers[pulls] = () => {
+    controller.abort();
+    return Response.json(rows);
+  };
+  expect((await data(await readPulls())).reviews).toBe("unavailable");
+  expect(paths()).toEqual(fullPageCalls.filter((p) => p !== graphql));
+});

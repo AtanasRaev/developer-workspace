@@ -174,6 +174,7 @@ const pull = {
 function mockPullRequests(
   response: (url: URL) => Response | Promise<Response>,
   selection?: () => Response | Promise<Response>,
+  state = "open",
 ) {
   const permissions = { metadata: "read", pull_requests: "read" };
   const metadataFetch = mockGitHub({
@@ -190,7 +191,7 @@ function mockPullRequests(
       expect(parsed.origin).toBe("https://api.github.com");
       expect(init?.redirect).toBe("error");
       expect(parsed.searchParams.get("per_page")).toBe("20");
-      expect(parsed.searchParams.get("state")).toBe("open");
+      expect(parsed.searchParams.get("state")).toBe(state);
       return response(parsed);
     }
     if (parsed.pathname === "/repos/TestOwner/TestRepo/pulls/31" && selection) {
@@ -279,6 +280,8 @@ it("rejects unauthorized or stale pull-request listings before GitHub", async ()
     "revision=1&page=0",
     "revision=1&page=51",
     "revision=1&page=1&page=2",
+    "revision=1&state=merged",
+    "revision=1&state=closed&state=closed",
   ]) {
     await listError(await list(target, query), 400, "VALIDATION_ERROR");
   }
@@ -291,6 +294,79 @@ it("rejects unauthorized or stale pull-request listings before GitHub", async ()
   await listError(await list(target), 409, "CONFLICT", "github_archived");
   expect(fetch).not.toHaveBeenCalled();
 });
+
+it.each(["open", "closed", "all"])(
+  "pages the pilot with state %s and no review query",
+  async (state) => {
+    const target = await owner();
+    configureGitHubPilot(target.id);
+    mockGitHub();
+    await connect(target);
+    const closedAt = "2026-01-02T03:04:05Z";
+    const closed = { ...pull, state: "closed", closed_at: closedAt, draft: false, user: null };
+    const merged = { ...closed, number: 29, merged_at: closedAt };
+    const open = {
+      ...pull,
+      number: 30,
+      user: { login: "check[bot]", type: "Bot", name: "hidden" },
+      labels: Array.from({ length: 15 }, (_, i) => ({
+        name: "  a\n\u202e" + i,
+        color: i ? "12345z" : "aB1234",
+      })),
+      requested_reviewers: Array.from({ length: 15 }, (_, i) => ({
+        type: "User",
+        login: "reviewer-" + i,
+      })),
+    };
+    const rows =
+      state === "open" ? [open] : state === "closed" ? [closed, merged] : [closed, open, merged];
+    for (const next of [state, state === "open" ? "closed" : "open", null]) {
+      const fetch = mockPullRequests(
+        (url) => {
+          expect(url.searchParams.get("page")).toBe("2");
+          url.searchParams.set("page", "3");
+          if (next) url.searchParams.set("state", next);
+          else url.searchParams.delete("state");
+          return Response.json(rows, { headers: { link: "<" + url.href + '>; rel="next"' } });
+        },
+        undefined,
+        state,
+      );
+      const page = await data(await list(target, "revision=1&page=2&state=" + state));
+      expect(fetch).toHaveBeenCalledTimes(5);
+      expect(page.reviews).toBe("unavailable");
+      expect(page.hasNext).toBe((next ?? "open") === state);
+      expect(page.items.map((row: typeof pull) => row.number)).toEqual(
+        rows.map((row) => row.number),
+      );
+      if (state !== "open") {
+        expect(page.items[0]).toMatchObject({
+          state: "closed",
+          author: null,
+          closedAt,
+          mergedAt: null,
+        });
+        expect(page.items.at(-1)).toMatchObject({ state: "merged", mergedAt: closedAt, closedAt });
+      }
+      if (state !== "closed") {
+        const item = page.items.find((row: typeof pull) => row.number === 30);
+        expect(item).toMatchObject({
+          state: "open",
+          draft: true,
+          labelCount: 15,
+          reviewerCount: 15,
+        });
+        expect(item.author).toEqual({ login: "check[bot]", type: "bot" });
+        expect(item.labels).toHaveLength(10);
+        expect(item.labels.slice(0, 2)).toEqual([
+          { name: "a��0", color: "aB1234" },
+          { name: "a��1", color: null },
+        ]);
+        expect(item.reviewers).toHaveLength(10);
+      }
+    }
+  },
+);
 
 it("returns bounded pages, preserves the saved connection and manual PR link on errors", async () => {
   const target = await owner();
@@ -327,15 +403,26 @@ it("returns bounded pages, preserves the saved connection and manual PR link on 
     return Response.json([]);
   });
   expect(await data(await list(target))).toEqual({
+    reviews: "unavailable",
     items: pageItems.map(({ number, title, draft, html_url }) => ({
       number,
       title,
       draft,
+      state: "open",
+      author: null,
+      mergedAt: null,
+      closedAt: null,
+      labels: [],
+      labelCount: 0,
+      reviewers: [],
+      reviewerCount: 0,
+      review: null,
       url: html_url,
     })),
     hasNext: true,
   });
   expect(await data(await list(target, "revision=1&page=2"))).toEqual({
+    reviews: "unavailable",
     items: [],
     hasNext: false,
   });

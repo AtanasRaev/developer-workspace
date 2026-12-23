@@ -1,0 +1,179 @@
+import "server-only";
+import {
+  GITHUB_ISSUE_TITLE_LIMIT,
+  GITHUB_PULL_REQUEST_PAGE_SIZE,
+  GitHubPullRequestItem,
+} from "@devws/contracts";
+import { z } from "zod";
+
+export function issueTitle(title: string, fallback = "Untitled issue"): string {
+  const characters = Array.from(
+    title.replace(/[\p{Cc}\p{Cs}\p{Bidi_Control}\u2028\u2029]/gu, "\uFFFD").trim(),
+  );
+  if (characters.length <= GITHUB_ISSUE_TITLE_LIMIT) return characters.join("") || fallback;
+  return characters.slice(0, GITHUB_ISSUE_TITLE_LIMIT - 1).join("") + "…";
+}
+
+const loginPattern = /^[\w-]{1,95}(?:\[bot\])?$/;
+const actor = z.object({ login: z.string(), type: z.string() });
+const team = z.object({ slug: z.string().nullish(), name: z.string().nullish() });
+const pull = z
+  .object({
+    number: z.int().positive(),
+    title: z.string().min(1).max(256),
+    draft: z.boolean().default(false),
+    state: z.enum(["open", "closed"]),
+    base: z.object({ repo: z.object({ id: z.int().positive() }) }),
+    merged_at: z.iso.datetime().nullish(),
+    closed_at: z.iso.datetime().nullish(),
+    user: actor.nullish(),
+    labels: z.array(z.object({ name: z.string(), color: z.unknown() })).default([]),
+    requested_reviewers: z.array(actor.nullable()).default([]),
+    requested_teams: z.array(team.nullable()).default([]),
+  })
+  .refine((row) => row.state === "closed" || !row.merged_at);
+export const pullRequestsSchema = z.array(pull).max(GITHUB_PULL_REQUEST_PAGE_SIZE);
+
+type Person = NonNullable<GitHubPullRequestItem["author"]>;
+type Reviewer = GitHubPullRequestItem["reviewers"][number];
+function person(value?: z.infer<typeof actor> | null): Person | null {
+  if (!value || !loginPattern.test(value.login)) return null;
+  return { login: value.login, type: value.type === "Bot" ? "bot" : "user" };
+}
+
+export function pullRequestItem(
+  row: z.infer<typeof pull>,
+  url: string,
+  result?: z.infer<typeof opinion>,
+): GitHubPullRequestItem {
+  const reviewers = new Map<string, Reviewer>();
+  let omitted = 0;
+  function add(
+    who: Person | { type: "team"; login: string } | null,
+    state: Reviewer["result"] = null,
+  ) {
+    if (!who) {
+      omitted++;
+      return;
+    }
+    // The GraphQL Bot login can omit the REST suffix.
+    const login = who.type === "bot" ? who.login.replace(/\[bot\]$/, "") : who.login;
+    const key = who.type + ":" + login.toLowerCase();
+    const previous = reviewers.get(key);
+    reviewers.set(key, {
+      ...(previous ?? who),
+      requested: previous?.requested ?? state === null,
+      result: state,
+    });
+  }
+  for (const user of row.requested_reviewers) add(person(user));
+  for (const entry of row.requested_teams) {
+    const login = entry?.slug || entry?.name;
+    add(
+      login && login.length <= 100 && !/[\p{Cc}\p{Cs}\p{Bidi_Control}\u2028\u2029]/u.test(login)
+        ? { type: "team", login }
+        : null,
+    );
+  }
+  const opinions = result?.latestOpinionatedReviews;
+  for (const node of opinions?.nodes ?? []) add(person(node.author), node.state);
+  return {
+    number: row.number,
+    title: row.title,
+    draft: row.draft,
+    url,
+    state: row.merged_at ? "merged" : row.state,
+    mergedAt: row.merged_at ?? null,
+    closedAt: row.closed_at ?? null,
+    author: person(row.user),
+    labels: row.labels.slice(0, 10).map(({ name, color }) => ({
+      name: issueTitle(name, "Untitled label"),
+      color: typeof color === "string" && /^[a-f\d]{6}$/i.test(color) ? color : null,
+    })),
+    labelCount: row.labels.length,
+    reviewers: [...reviewers.values()].slice(0, 10),
+    reviewerCount: reviewers.size + omitted,
+    review: result
+      ? {
+          decision: result.reviewDecision,
+          totalCount: result.latestOpinionatedReviews.totalCount,
+          approvals: result.latestOpinionatedReviews.nodes.filter(
+            (node) => node.state === "APPROVED",
+          ).length,
+          changesRequested: result.latestOpinionatedReviews.nodes.filter(
+            (node) => node.state === "CHANGES_REQUESTED",
+          ).length,
+        }
+      : null,
+  };
+}
+
+// Keep the document fixed. Inactive slots do not select a pull request.
+const slots = Array.from({ length: GITHUB_PULL_REQUEST_PAGE_SIZE }, (_, i) => i);
+const query = `query PullReviews($owner:String!, $name:String!,
+  ${slots.map((i) => `$n${i}:Int!, $use${i}:Boolean!`).join(", ")}) {
+  repository(owner:$owner, name:$name) {
+    databaseId
+    ${slots.map((i) => `pr${i}:pullRequest(number:$n${i}) @include(if:$use${i}) { ...Reviews }`).join("\n")}
+  }
+}
+fragment Reviews on PullRequest {
+  number reviewDecision
+  latestOpinionatedReviews(first:100) {
+    totalCount nodes { state author { login type:__typename } }
+  }
+}`;
+const opinion = z.object({
+  number: z.int().positive(),
+  reviewDecision: GitHubPullRequestItem.shape.review.unwrap().shape.decision,
+  latestOpinionatedReviews: z
+    .object({
+      totalCount: z.int().nonnegative(),
+      nodes: z
+        .array(
+          z.object({
+            state: GitHubPullRequestItem.shape.reviewers.element.shape.result.unwrap(),
+            author: actor
+              .extend({
+                login: z.string().regex(loginPattern),
+                type: z.enum(["User", "Bot", "Mannequin"]),
+              })
+              .nullable(),
+          }),
+        )
+        .max(100),
+    })
+    .refine(({ totalCount, nodes }) => totalCount === nodes.length),
+});
+const answer = z.object({
+  errors: z.never().optional(),
+  data: z.object({ repository: z.object({ databaseId: z.int().positive() }).catchall(opinion) }),
+});
+
+export async function readReviews(
+  send: (body: object) => Promise<unknown>,
+  fullName: string,
+  repositoryId: number,
+  numbers: number[],
+) {
+  const [owner, name] = fullName.split("/");
+  const variables: Record<string, unknown> = { owner, name };
+  for (const i of slots) {
+    variables["n" + i] = numbers[i] ?? numbers[0];
+    variables["use" + i] = i < numbers.length;
+  }
+  const repository = answer.safeParse(await send({ query, variables })).data?.data.repository;
+  if (
+    !repository ||
+    repository.databaseId !== repositoryId ||
+    Object.keys(repository).length !== numbers.length + 1
+  )
+    return null;
+  const results = [];
+  for (const [i, number] of numbers.entries()) {
+    const entry = repository["pr" + i];
+    if (entry?.number !== number) return null;
+    results.push(entry);
+  }
+  return results;
+}

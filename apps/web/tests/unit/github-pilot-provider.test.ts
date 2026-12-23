@@ -404,6 +404,17 @@ describe("GitHub pilot provider", () => {
 
 describe("GitHub pilot pull-request reads", () => {
   const permissions = { metadata: "read", pull_requests: "read" };
+  const details = {
+    state: "open",
+    author: null,
+    mergedAt: null,
+    closedAt: null,
+    labels: [],
+    labelCount: 0,
+    reviewers: [],
+    reviewerCount: 0,
+    review: null,
+  };
   const openPullRequest = {
     number: 7,
     title: "<script>unsafeMarkup()</script>",
@@ -533,8 +544,15 @@ describe("GitHub pilot pull-request reads", () => {
     const fetch = mockPullRequests();
     expect(await list()).toEqual({
       status: "listed",
+      reviews: "unavailable",
       items: [
-        { number: 7, title: openPullRequest.title, draft: true, url: `${repositoryUrl}/pull/7` },
+        {
+          ...details,
+          number: 7,
+          title: openPullRequest.title,
+          draft: true,
+          url: `${repositoryUrl}/pull/7`,
+        },
       ],
       hasNext: true,
     });
@@ -569,8 +587,10 @@ describe("GitHub pilot pull-request reads", () => {
     );
     expect(await list()).toEqual({
       status: "listed",
+      reviews: "unavailable",
       items: [
         {
+          ...details,
           number: 7,
           title: openPullRequest.title,
           draft: false,
@@ -617,7 +637,12 @@ describe("GitHub pilot pull-request reads", () => {
 
   it("returns an empty later page without a next page", async () => {
     const fetch = mockPullRequests(() => Response.json([]));
-    expect(await list(2)).toEqual({ status: "listed", items: [], hasNext: false });
+    expect(await list(2)).toEqual({
+      status: "listed",
+      reviews: "unavailable",
+      items: [],
+      hasNext: false,
+    });
     expect(new URL(fetch.mock.calls[3]![0]).searchParams.get("page")).toBe("2");
   });
 

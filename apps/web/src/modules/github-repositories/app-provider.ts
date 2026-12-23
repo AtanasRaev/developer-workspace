@@ -12,7 +12,13 @@ import {
 import { z } from "zod";
 import { ApiError } from "@/lib/api/errors";
 import { getLogger } from "@/lib/logger";
-import { limitedRequest, Paused, ProviderLimit } from "./installation-limit";
+import {
+  limitedRequest,
+  Paused,
+  ProviderLimit,
+  reviewBudgetUsed,
+  reviewRequest,
+} from "./installation-limit";
 import { type App, verifier } from "./app";
 import {
   appToken,
@@ -339,6 +345,7 @@ type Stage = Exclude<Endpoint, "discovery"> | "signing" | "item";
 export class SavedOperation {
   constructor(readonly dataStage: "list" | "item" = "list") {}
   confirmationUsed = false;
+  reviewLimited = false;
   pending?: ReturnType<SavedOperation["diagnostic"]>;
   private stage: Stage = "signing";
   private status?: number;
@@ -469,6 +476,20 @@ async function withRepository<T>(
       {
         name: repo.full_name,
         repositoryId: repo.id,
+        reviews:
+          permission === "pull_requests" && beforeData
+            ? async (body) => {
+                // Keep the local gate outside the optional provider failure path.
+                if (await reviewBudgetUsed(key)) return null;
+                await beforeData();
+                try {
+                  return await reviewRequest(key, token!, signal, body);
+                } catch (error) {
+                  operation.reviewLimited = error instanceof ProviderLimit;
+                  return null;
+                }
+              }
+            : undefined,
         get: (path) =>
           permission
             ? operation.send(operation.dataStage, data, path, token!, signal)

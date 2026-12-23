@@ -94,9 +94,26 @@ describe("GitHub pull request listing", () => {
   });
 
   it("accepts only canonical GitHub links with the expected pull request number", () => {
-    const item = { number: 12, title: "<b>Plain text</b>", draft: true };
+    const item = {
+      state: "open",
+      author: null,
+      mergedAt: null,
+      closedAt: null,
+      labels: [],
+      labelCount: 0,
+      reviewers: [],
+      reviewerCount: 0,
+      review: null,
+      number: 12,
+      title: "<b>Plain text</b>",
+      draft: true,
+    };
     const parse = (url: string) =>
-      GitHubPullRequestPage.safeParse({ items: [{ ...item, url }], hasNext: false });
+      GitHubPullRequestPage.safeParse({
+        reviews: "unavailable",
+        items: [{ ...item, url }],
+        hasNext: false,
+      });
     expect(parse("https://github.com/example/repo/pull/12").success).toBe(true);
     expect(parse("https://github.com/example/repo/pull/13").success).toBe(false);
     expect(parse("https://github.com@example.org/example/repo/pull/12").success).toBe(false);

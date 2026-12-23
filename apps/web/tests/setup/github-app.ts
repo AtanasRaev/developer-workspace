@@ -66,7 +66,7 @@ export function fakeApp() {
     const basic = path === "/applications/SyntheticClientID/token";
     const app = path.startsWith("/app/installations/");
     const method =
-      exchange || path.endsWith("/access_tokens")
+      exchange || path === "/graphql" || path.endsWith("/access_tokens")
         ? "POST"
         : basic || path === "/installation/token"
           ? "DELETE"

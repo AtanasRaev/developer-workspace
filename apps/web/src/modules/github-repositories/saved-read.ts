@@ -85,7 +85,11 @@ export async function readSaved<
       }
       if (result.status === "permission_missing" || result.status === "unavailable")
         operation.failure(result.status);
-      requireFresh(await access.current());
+      const page = result.status === "listed" && permission === "pull_requests";
+      const final = await access.current(page ? "data" : "result");
+      // A limit from this optional query applies to subsequent calls.
+      if (final.paused && !operation.reviewLimited) throw new ApiError("SERVICE_UNAVAILABLE");
+      requireFresh(final);
       return finish(result);
     } catch (error) {
       if (!(error instanceof Expired)) throw error;

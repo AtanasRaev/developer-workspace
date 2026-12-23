@@ -459,9 +459,9 @@ The application log records `data_export.prepared` after the archive is ready. T
 
 ## GitHub attachment access (Implemented in the repository)
 
-The [attachment service](github-attachments.md) requires a session and checks Personal workspace ownership. It checks the current connection and binding for each new record. The service accepts verified server data only. It stores no URL, issue title, body, commit message, author, source code or credential.
+The [attachment service](github-attachments.md) requires a session and checks [access to the parent](api.md#team-github-items-implemented-g5-part-2). It checks the current connection and binding for each new record. The service accepts verified server data only. It stores no URL, issue title, body, commit message, author, source code or credential.
 
-The eight API operations accept only a session cookie. They do not repair missing membership. The server checks ownership again after the GitHub request. The server checks the saved issue node ID on open. It builds each redirect from the verified repository name and target. It sends `Referrer-Policy: no-referrer`. A branch name can refer to a different commit after deletion and reuse.
+The eight API operations accept only a session cookie. They do not repair missing membership. The server checks access to the parent again after the GitHub request. The server checks the saved issue node ID on open. It builds each redirect from the verified repository name and target. It sends `Referrer-Policy: no-referrer`. A branch name can refer to a different commit after deletion and reuse.
 
 The installation token permits Metadata read and either Issues read or Contents read on one repository. The server rejects redirects from the GitHub API. It checks the token permissions and expiry. It keeps credentials in memory and attempts token revocation after use. Creation and opening share a limit of 20 new verifications per user per UTC minute. A provider failure does not clear the binding.
 

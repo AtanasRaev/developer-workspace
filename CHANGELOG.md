@@ -6,6 +6,8 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Added
 
+- Implemented [pull request details](docs/api.md#github-pull-request-details-implemented-g6a) for Personal and Team projects. The list accepts a state filter. Saved App connections can also show review decisions and counts.
+
 - Implemented [Team GitHub items](docs/api.md#team-github-items-implemented-g5-part-2). Members can read task links and attachments, change items on assigned tasks and use their own completed sessions. Session PRs can show merge markers.
 
 - Implemented [Team GitHub connections](docs/api.md#team-github-app-connections-implemented-g5-part-1). The Owner confirms sharing. Current Members can read the state and four lists. Transfer stops access.

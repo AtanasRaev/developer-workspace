@@ -206,7 +206,7 @@ The database checks the project and membership in the same workspace. Only the c
 ### Access checks for lists (Implemented, G3 part 1)
 
 - A list GET can update the verification record, record loss and count requests. These maintenance operations need no Origin check. The request cannot select a different installation, connector or repository. A role change on GitHub can take up to ten minutes to detect.
-- One SQL statement checks the connector, Owner, caller membership, session, project and connection for each read decision. It takes no row locks. The list checks access and age immediately before the data request and after token cleanup. The last statement decides the response. A later sign-out or transfer cannot recall it.
+- One SQL statement checks the connector, Owner, caller membership, session, project and connection for each read decision. It takes no row locks. The list checks access and age immediately before each data request and after token cleanup. The last statement decides the response. A later sign-out or transfer cannot recall it.
 - A successful check uses its database start time. The server reserves ten seconds for the database round trip. It measures the elapsed time with a monotonic clock. If the check or the round trip reaches its limit, the server withholds the data. A list can repeat the check and read once.
 - Concurrent requests can each check GitHub. The server locks the project only for a save. It checks the random connection ID and revision again. A later check takes precedence over an earlier success. An earlier success can use the saved result. An earlier denial or a denial with the same start time requires one more full check. All checks for one request share this single confirmation. A second unresolved race gives 503. An automatic success cannot restore a lost connection.
 - After archive, the server can check a denial and save an automatic check result for a list, create or open. The same session, membership, connector, Owner, App and connection must still be valid. The check can update only the connection row. The project lock still prevents inserts after archive.
@@ -230,6 +230,14 @@ Only the current Owner can connect a repository. GitHub cannot verify company po
 A Member can cause a check with the App token and the connector's saved GitHub user ID. The server permits 20 automatic checks per Team connection per UTC minute. This lets five Members load all four lists in parallel when the ten-minute check expires. The limit also bounds repeated checks during failures. The installation pause still applies. The server does not reveal the connector's GitHub identity, role, installation or confirmation in state or errors. Only a computed change of Team Owner gives a Member `owner_changed`. All saved loss reasons give that Member `access_denied`.
 
 The server checks the connector's Owner membership and the workspace Owner ID together with the caller's membership. Transfer stops reads immediately. Removal or sign-out before the save prevents both success and loss writes. A later change before the final read stops the response. A lost GitHub role can leave lists readable for up to ten minutes. The App does not request the organization Members permission. Revocation cannot recall information that a Member already copied.
+
+### Pull request reviews (Implemented, G6a)
+
+The saved App uses the same single-repository token for the REST list and one optional GraphQL query. The token grants only Metadata and Pull requests read access. The server repeats the local access check before the query and after token cleanup. It sends a fixed document with variables for the verified name and the page numbers. It checks the numeric repository ID and every pull request number. An error in one field invalidates all review results. The server reads up to 512 KiB and 100 opinions per pull request. It discards incomplete counts.
+
+The response includes logins, team slugs or names, labels and review states. It excludes profile data, email addresses, bodies and comments. The server does not log the query response. It saves no review data. The REST list and the review query can reflect different times.
+
+The `GitHubPause` key constraint reserves single IDs for users and pairs for installations. The separate `RateLimit` key `github|graphql|<appId>|<installationId>` uses `lastRequest` for the reset time in epoch milliseconds. Cleanup cannot delete a future reset. The server limits the pause to one hour. A missing or invalid reset gives one minute. Secondary limits and retry delays use the existing shared installation pause.
 
 ### Team items (Implemented, G5 part 2)
 

@@ -79,11 +79,15 @@ The [Team API](api.md#team-github-app-connections-implemented-g5-part-1) records
 
 The [Team API](api.md#team-github-items-implemented-g5-part-2) supports task and session links, attachments and session merge markers. The Owner can use all sessions. Other Members see only their own sessions. Web controls, deployment and live checks remain open.
 
+### GitHub pull request details (Implemented in the repository, G6a)
+
+The [list API](api.md#github-pull-request-details-implemented-g6a) includes drafts, closed and merged pull requests, authors, labels and review requests. Saved Personal and Team connections also support review results. The pilot uses REST only. The page still requests open pull requests. Live checks and deployment remain open.
+
 ### Next phases (Planned)
 
 After a production release that includes G2, check that every rollback target includes G2 before changing the attachment database constraint. Then enable writes for owner names with underscores in attachments, manual repository links and task and completed session pull request links. Test the G2 readers on the new rows before deployment.
 
-G6 expands repository details and CI status. The pilot remains until the owner moves the existing project.
+Further repository details and CI status remain planned. The pilot remains until the owner moves the existing project.
 
 ## AI Agents monitoring (Planned)
 
