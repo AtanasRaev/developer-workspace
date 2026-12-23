@@ -158,7 +158,9 @@ it.each(lists)("checks stale access once and scopes every $path page", async (li
       ...list.expected,
       hasNext: page < 50,
     });
-    expect(server.calls.mock.calls.at(-2)?.[0]).toContain("page=" + page);
+    expect(server.calls.mock.calls.at(list.route === pulls ? -3 : -2)?.[0]).toContain(
+      "page=" + page,
+    );
     expect(paths().at(-1)).toBe("/installation/token");
   }
   expect(paths().filter((p) => p === lookup[3])).toHaveLength(1);

@@ -27,8 +27,7 @@ import { PullRequestLinkUrl } from "@devws/contracts/manual-link-values";
 import { z } from "zod";
 import { getLogger } from "@/lib/logger";
 import { attachmentBranchPath } from "./attachment-branch";
-
-import { issueTitle, pullRequestsSchema, pullRequestItem } from "./pull-requests";
+import { issueTitle, pullRequestsSchema, pullRequestItem, readReviews } from "./pull-requests";
 
 const githubId = z.int().positive();
 const accountType = z.enum(["User", "Organization"]);
@@ -572,6 +571,7 @@ export type VerifiedRepository = {
   repositoryId: number;
   name: string;
   get: (path: string) => Promise<Response>;
+  reviews?: (body: object) => Promise<unknown>;
 };
 type Reader = Pilot | VerifiedRepository;
 
@@ -967,7 +967,7 @@ async function readRepository(
     const pullRequests = pullRequestsSchema.parse(
       await readJson(response, MAX_PULL_REQUEST_RESPONSE_BYTES),
     );
-    const items = [];
+    const links: string[] = [];
     const numbers = new Set<number>();
     for (const pull of pullRequests) {
       const { number, base } = pull;
@@ -982,12 +982,16 @@ async function readRepository(
         return { status: "temporary_failure" };
       }
       numbers.add(number);
-      items.push(pullRequestItem(pull, link));
+      links.push(link);
     }
+    const reviews =
+      source.reviews && numbers.size
+        ? await readReviews(source.reviews, name, repositoryId, [...numbers])
+        : null;
     return {
       status: "listed",
-      items,
-      reviews: "unavailable",
+      items: pullRequests.map((row, i) => pullRequestItem(row, links[i]!, reviews?.[i])),
+      reviews: reviews ? "available" : "unavailable",
       hasNext:
         page < GITHUB_PULL_REQUEST_MAX_PAGE &&
         hasNextPage(

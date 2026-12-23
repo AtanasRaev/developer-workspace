@@ -1,4 +1,5 @@
 import "server-only";
+import { z } from "zod";
 import { getDb } from "@/lib/db";
 import { request, readJson, retryAfterDeadline } from "./provider";
 
@@ -73,4 +74,50 @@ export function limitedRequest(key: string, beforeData?: () => Promise<void>) {
     await pause(key, headers);
     throw new ProviderLimit(status);
   };
+}
+
+// GitHubPause permits only numeric user IDs and App/installation pairs.
+// A separate RateLimit key holds the GraphQL reset in epoch milliseconds.
+export async function reviewBudgetUsed(key: string) {
+  const budget = "github|graphql|" + key;
+  const [paused] = await getDb().$queryRaw<unknown[]>`
+    SELECT 1 FROM "RateLimit" WHERE key=${budget}
+      AND "lastRequest" > extract(epoch FROM statement_timestamp())*1000`;
+  return !!paused;
+}
+
+export async function reviewRequest(key: string, token: string, signal: AbortSignal, body: object) {
+  if (signal.aborted) return null;
+  const response = await request("/graphql", token, signal, "POST", body);
+  const { headers, status } = response;
+  const value = await readJson(response, 512 * 1024).catch(() => null);
+  const primary =
+    headers.get("x-ratelimit-resource") === "graphql" &&
+    headers.get("x-ratelimit-remaining") === "0";
+  const messages = z
+    .object({
+      message: z.string().optional(),
+      errors: z.array(z.object({ message: z.string() })).optional(),
+    })
+    .safeParse(value).data;
+  const secondary = [
+    messages?.message,
+    ...(messages?.errors ?? []).map((error) => error.message),
+  ].some((message) => message && /secondary rate limit|abuse detection/i.test(message));
+  if (headers.has("retry-after") || secondary || (status === 429 && !primary)) {
+    await pause(key, headers);
+    throw new ProviderLimit(status);
+  }
+  if (primary) {
+    const budget = "github|graphql|" + key;
+    const reset = Number(headers.get("x-ratelimit-reset")) * 1000;
+    const now = Date.now();
+    const deadline =
+      Number.isSafeInteger(reset) && reset > now ? Math.min(reset, now + 3600000) : now + 60000;
+    await getDb().$executeRaw`
+      INSERT INTO "RateLimit" (id,key,count,"lastRequest")
+      VALUES (gen_random_uuid(),${budget},1,${deadline})
+      ON CONFLICT (key) DO UPDATE SET "lastRequest"=greatest("RateLimit"."lastRequest",excluded."lastRequest")`;
+  }
+  return status === 200 ? value : null;
 }

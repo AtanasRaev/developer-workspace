@@ -1,8 +1,8 @@
 import "server-only";
 import {
   GITHUB_ISSUE_TITLE_LIMIT,
+  GitHubPullRequestItem,
   GITHUB_PULL_REQUEST_PAGE_SIZE,
-  type GitHubPullRequestItem,
 } from "@devws/contracts";
 import { z } from "zod";
 
@@ -40,18 +40,27 @@ function person(value?: z.infer<typeof actor> | null): Person | null {
   return { login: value.login, type: value.type === "Bot" ? "bot" : "user" };
 }
 
-export function pullRequestItem(row: z.infer<typeof pull>, url: string): GitHubPullRequestItem {
+export function pullRequestItem(
+  row: z.infer<typeof pull>,
+  url: string,
+  result?: z.infer<typeof opinion>,
+): GitHubPullRequestItem {
   const reviewers = new Map<string, Reviewer>();
   let omitted = 0;
-  function add(who: Person | { type: "team"; login: string } | null) {
+  function add(
+    who: Person | { type: "team"; login: string } | null,
+    state: Reviewer["result"] = null,
+  ) {
     if (!who) {
       omitted++;
       return;
     }
-    reviewers.set(who.type + ":" + who.login.toLowerCase(), {
+    const key = who.type + ":" + who.login.toLowerCase();
+    const previous = reviewers.get(key);
+    reviewers.set(key, {
       ...who,
-      requested: true,
-      result: null,
+      requested: previous?.requested ?? state === null,
+      result: state,
     });
   }
   for (const user of row.requested_reviewers) add(person(user));
@@ -63,6 +72,8 @@ export function pullRequestItem(row: z.infer<typeof pull>, url: string): GitHubP
         : null,
     );
   }
+  const opinions = result?.latestOpinionatedReviews;
+  for (const node of opinions?.nodes ?? []) add(person(node.author), node.state);
   return {
     number: row.number,
     title: row.title,
@@ -79,6 +90,80 @@ export function pullRequestItem(row: z.infer<typeof pull>, url: string): GitHubP
     labelCount: row.labels.length,
     reviewers: [...reviewers.values()].slice(0, 10),
     reviewerCount: reviewers.size + omitted,
-    review: null,
+    review:
+      result && opinions
+        ? {
+            decision: result.reviewDecision,
+            totalCount: opinions.totalCount,
+            approvals: opinions.nodes.filter((node) => node.state === "APPROVED").length,
+            changesRequested: opinions.nodes.filter((node) => node.state === "CHANGES_REQUESTED")
+              .length,
+          }
+        : null,
   };
+}
+
+// Keep the document fixed. Inactive slots do not select a pull request.
+const slots = Array.from({ length: GITHUB_PULL_REQUEST_PAGE_SIZE }, (_, i) => i);
+const query = `query PullReviews($owner:String!, $name:String!,
+  ${slots.map((i) => `$n${i}:Int!, $use${i}:Boolean!`).join(", ")}) {
+  repository(owner:$owner, name:$name) {
+    databaseId
+    ${slots.map((i) => `pr${i}:pullRequest(number:$n${i}) @include(if:$use${i}) { ...Reviews }`).join("\n")}
+  }
+}
+fragment Reviews on PullRequest {
+  number reviewDecision
+  latestOpinionatedReviews(first:100) {
+    totalCount nodes { state author { login type:__typename } }
+  }
+}`;
+const opinion = z.object({
+  number: z.int().positive(),
+  reviewDecision: GitHubPullRequestItem.shape.review.unwrap().shape.decision,
+  latestOpinionatedReviews: z
+    .object({
+      totalCount: z.int().nonnegative(),
+      nodes: z
+        .array(
+          z.object({
+            state: GitHubPullRequestItem.shape.reviewers.element.shape.result.unwrap(),
+            author: actor.nullable(),
+          }),
+        )
+        .max(100),
+    })
+    .refine(({ totalCount, nodes }) => totalCount === nodes.length),
+});
+const answer = z.object({
+  errors: z.never().optional(),
+  data: z.object({ repository: z.object({ databaseId: z.int().positive() }).catchall(opinion) }),
+});
+
+export async function readReviews(
+  send: (body: object) => Promise<unknown>,
+  fullName: string,
+  repositoryId: number,
+  numbers: number[],
+) {
+  const [owner, name] = fullName.split("/");
+  const variables: Record<string, unknown> = { owner, name };
+  for (const i of slots) {
+    variables["n" + i] = numbers[i] ?? numbers[0];
+    variables["use" + i] = i < numbers.length;
+  }
+  const repository = answer.safeParse(await send({ query, variables })).data?.data.repository;
+  if (
+    !repository ||
+    repository.databaseId !== repositoryId ||
+    Object.keys(repository).length !== numbers.length + 1
+  )
+    return null;
+  const results = [];
+  for (const [i, number] of numbers.entries()) {
+    const entry = repository["pr" + i];
+    if (entry?.number !== number) return null;
+    results.push(entry);
+  }
+  return results;
 }
