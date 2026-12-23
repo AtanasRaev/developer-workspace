@@ -885,10 +885,12 @@ it.each([false, true])(
     await bindWorkspace(workspaceId);
     expect(await ingest(delivery())).toBe("accepted");
     if (late) await db.outboxEvent.updateMany({ data: { createdAt: new Date(0) } });
+    const loopback = new URL(process.env.TEST_DATABASE_URL!);
+    if (loopback.hostname === "localhost") loopback.hostname = "127.0.0.1";
     const run = () =>
       spawnSync(process.execPath, ["scripts/merge-outbox.ts"], {
         encoding: "utf8",
-        env: { NODE_ENV: "test", TEST_DATABASE_URL: process.env.TEST_DATABASE_URL },
+        env: { NODE_ENV: "test", TEST_DATABASE_URL: loopback.href },
       });
     await db.$transaction(async (tx) => {
       await tx.$executeRaw`LOCK TABLE "GitHubConnectionFlow" IN SHARE MODE`;
