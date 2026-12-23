@@ -200,33 +200,91 @@ it("binds state to the exact session, spends it once and revokes before redirect
   expect(JSON.parse(String(calls.at(-1)![1].body)).access_token === oauth.access_token).toBe(true);
 });
 
-it.each(["sign-out", "account deletion"])(
-  "returns expired on %s between the flow and session reads",
-  async (change) => {
-    await start();
-    // Let PostgreSQL return the flow, then end the session before Prisma reads its expiry.
-    const pool: { query(config: QueryConfig): Promise<QueryResult> } = Pool.prototype;
-    const query = pool.query;
-    const spy = vi.spyOn(pool, "query").mockImplementation(async function (this: Pool, config) {
-      const result = await query.call(this, config);
-      if (config.text.includes('FROM "public"."GitHubConnectionFlow"')) {
-        spy.mockRestore();
-        if (change === "sign-out") {
-          const response = await authRequest("/sign-out", { cookie: a.cookie, origin: BASE_URL });
-          expect(response.status).toBe(200);
-        } else {
-          const next = await db.user.create({ data: { name: "New", email: "next@example.com" } });
-          await db.workspace.update({ where: { id: a.id }, data: { ownerId: next.id } });
-          await db.user.delete({ where: { id: a.userId } });
-        }
+it.each([
+  "sign-out",
+  "account deletion",
+  "ownership transfer",
+  "role change",
+  "session expiry by update",
+  "session expiry by time",
+  "flow expiry",
+  "new start",
+  "project archive",
+  "project deletion",
+  "slot connection",
+  "slot revision change",
+])("withholds choices after %s before the final flow read", async (change) => {
+  const scope = { workspaceId: a.id, projectId: a.projectId };
+  if (change === "slot connection") await slots.create({ data: { ...scope, revision: 1 } });
+  await ready();
+  if (change === "session expiry by time")
+    await db.$executeRaw`UPDATE "Session" SET "expiresAt" = clock_timestamp() + interval '650 milliseconds' WHERE "userId"=${a.userId}::uuid`;
+
+  const pool: { query(config: QueryConfig): Promise<QueryResult> } = Pool.prototype;
+  const query = pool.query;
+  let paused = false;
+  const spy = vi.spyOn(pool, "query").mockImplementation(async function (this: Pool, config) {
+    if (config.text.includes("statement_timestamp()")) {
+      spy.mockRestore();
+      paused = true;
+      if (change === "sign-out") {
+        const response = await authRequest("/sign-out", { cookie: a.cookie, origin: BASE_URL });
+        expect(response.status).toBe(200);
       }
-      return result;
+      if (change === "account deletion" || change === "ownership transfer") {
+        const next = await db.user.create({ data: { name: "New", email: "next@example.com" } });
+        await db.workspace.update({ where: { id: a.id }, data: { ownerId: next.id } });
+        if (change === "account deletion") await db.user.delete({ where: { id: a.userId } });
+      }
+      if (change === "role change")
+        await db.workspaceMember.updateMany({
+          where: { workspaceId: a.id },
+          data: { role: "ADMIN" },
+        });
+      if (change === "session expiry by update")
+        await db.session.updateMany({
+          where: { userId: a.userId },
+          data: { expiresAt: new Date(0) },
+        });
+      if (change === "session expiry by time") await db.$executeRaw`SELECT pg_sleep(0.9)`;
+      if (change === "flow expiry") await flows.updateMany({ data: { expiresAt: new Date(0) } });
+      if (change === "new start") await start();
+      if (change === "project archive")
+        await db.project.update({ where: { id: a.projectId }, data: { archivedAt: new Date() } });
+      if (change === "project deletion") await db.project.delete({ where: { id: a.projectId } });
+      if (change === "slot connection")
+        await slots.updateMany({
+          where: scope,
+          data: {
+            binding: "b".repeat(64),
+            repositoryId: "99",
+            name: "Team/Repo",
+            url: "https://github.com/Team/Repo",
+            verifiedAt: new Date(),
+          },
+        });
+      if (change === "slot revision change")
+        await slots.create({ data: { ...scope, revision: 1 } });
+    }
+    return query.call(this, config);
+  });
+  const response = await call(a);
+  expect(paused).toBe(true);
+  expect(await response.clone().text()).not.toContain('"candidates"');
+  if (change === "project archive") {
+    expect(response.status).toBe(409);
+    expect((await response.json()).error.details[0].code).toBe("github_archived");
+  } else if (change === "project deletion") {
+    expect(response.status).toBe(404);
+    expect((await response.json()).error.code).toBe("NOT_FOUND");
+  } else {
+    expect(await data(response)).toEqual({
+      status: change === "new start" ? "pending" : "expired",
     });
-    expect(await data(await call(a))).toEqual({ status: "expired" });
-    expect(await flows.count()).toBe(0);
-    expect(logs).not.toContain("api.unhandled_error");
-  },
-);
+  }
+  if (change === "sign-out" || change === "account deletion") expect(await flows.count()).toBe(0);
+  expect(logs).not.toContain("api.unhandled_error");
+});
 
 it("expires, replaces and removes the flow on sign-out", async () => {
   const old = await start();

@@ -161,15 +161,20 @@ export async function requireWorkspaceRole(
   return access;
 }
 
+export function personalOwnerFilter(userId: string) {
+  return { role: "OWNER", workspace: { ownerId: userId, type: "PERSONAL" } } as const;
+}
+
 /** Allows only the actual owner of a Personal workspace with an OWNER membership. */
 export async function requirePersonalWorkspaceOwner(
   principal: Principal,
   requestedWorkspaceId: string,
   db: Pick<PrismaClient, "workspaceMember" | "workspace"> = getDb(),
 ): Promise<WorkspaceAccess> {
-  const access = await requireWorkspaceRole(principal, requestedWorkspaceId, ["OWNER"], db);
+  const owner = personalOwnerFilter(principal.userId);
+  const access = await requireWorkspaceRole(principal, requestedWorkspaceId, [owner.role], db);
   const workspace = await db.workspace.findFirst({
-    where: { id: access.workspaceId, ownerId: principal.userId, type: "PERSONAL" },
+    where: { id: access.workspaceId, ...owner.workspace },
     select: { id: true },
   });
   if (!workspace) throw new ApiError("WORKSPACE_NOT_FOUND");

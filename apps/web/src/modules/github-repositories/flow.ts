@@ -18,6 +18,7 @@ import { getAuthEnv } from "@/lib/env/server";
 import { getLogger } from "@/lib/logger";
 import { isUniqueViolation } from "@/lib/prisma-errors";
 import {
+  personalOwnerFilter,
   requirePersonalWorkspaceOwner,
   type Principal,
   type SessionPrincipal,
@@ -188,39 +189,35 @@ export async function readFlow(
   const db = getDb();
   const { workspaceId } = await requirePersonalWorkspaceOwner(principal, workspace);
   const app = requireApp();
-  const project = await db.project.findUnique({
-    where: { workspaceId_id: { workspaceId, id: projectId } },
-    select: {
-      archivedAt: true,
-      githubRepository: { select: { revision: true, binding: true } },
-      githubFlows: {
-        where: {
-          userId: principal.userId,
-          sessionId: principal.sessionId,
-          appId: app.appId,
-          session: { userId: principal.userId },
-        },
-        select: {
-          id: true,
-          revision: true,
-          result: true,
-          expiresAt: true,
-          session: { select: { expiresAt: true } },
-        },
-      },
-    },
-  });
-  if (!project) throw new ApiError("NOT_FOUND");
-  if (project.archivedAt) throw conflict("github_archived");
-  const [flow] = project.githubFlows;
-  const slot = project.githubRepository;
-  // Sign-out can remove the session between Prisma's flow and session queries.
-  if (!flow?.session || slot?.binding || flow.revision !== (slot?.revision ?? 0))
-    return { status: "expired" };
-  const now = await databaseTime(db);
-  if (flow.expiresAt <= now || flow.session.expiresAt <= now) return { status: "expired" };
-  if (!flow.result) return { status: "pending" };
-  return GitHubFlow.parse({ ...Object(flow.result), flowId: flow.id, installUrl: app.installUrl });
+  const owner = personalOwnerFilter(principal.userId);
+  // This snapshot decides the response. Sign-out commits after statement start are later events.
+  const [row] = await db.$queryRaw<
+    { archivedAt: Date | null; id: string | null; result: unknown }[]
+  >`
+    SELECT p."archivedAt", f.id, f.result
+    FROM "Project" p
+    LEFT JOIN "ProjectGitHubRepository" slot
+      ON slot."workspaceId" = p."workspaceId" AND slot."projectId" = p.id
+    LEFT JOIN "GitHubConnectionFlow" f
+      ON f."workspaceId" = p."workspaceId" AND f."projectId" = p.id
+      AND f."userId" = ${principal.userId}::uuid AND f."sessionId" = ${principal.sessionId}::uuid
+      AND f."appId" = ${app.appId} AND f."expiresAt" > statement_timestamp()
+      AND slot.binding IS NULL AND f.revision = COALESCE(slot.revision, 0)
+      AND EXISTS (
+        SELECT FROM "Session" s
+        WHERE s.id = f."sessionId" AND s."userId" = f."userId" AND s."expiresAt" > statement_timestamp()
+      )
+      AND EXISTS (
+        SELECT FROM "Workspace" w JOIN "WorkspaceMember" m ON m."workspaceId" = w.id
+        WHERE w.id = f."workspaceId" AND m."userId" = f."userId" AND m.role = ${owner.role}::"WorkspaceRole"
+          AND w."ownerId" = ${owner.workspace.ownerId}::uuid AND w.type = ${owner.workspace.type}::"WorkspaceType"
+      )
+    WHERE p."workspaceId" = ${workspaceId}::uuid AND p.id = ${projectId}::uuid`;
+  if (!row) throw new ApiError("NOT_FOUND");
+  if (row.archivedAt) throw conflict("github_archived");
+  if (!row.id) return { status: "expired" };
+  if (!row.result) return { status: "pending" };
+  return GitHubFlow.parse({ ...Object(row.result), flowId: row.id, installUrl: app.installUrl });
 }
 
 export async function writeFlow(
