@@ -219,6 +219,7 @@ it.each([
   ["another error for a deleted branch", partial({ path: ["repository", "b1"] }, deleted)],
   ["an error in a last commit", partial({ path: ["repository", "b1", "target"] }, deleted)],
   ["an error for a comparison with data", partial({ path: ["repository", "base", "c2"] }, empty)],
+  ["an error under a branch field", partial({ path: ["repository", "b2", "c1"] }, empty)],
   ["another root", partial({ path: ["other", "base", "c1"] }, empty)],
   ["a resource limit", partial({ type: "RESOURCE_LIMITS_EXCEEDED", path }, empty)],
   ["a refused comparison", partial({ type: "FORBIDDEN", path }, empty)],
