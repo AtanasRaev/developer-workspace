@@ -304,7 +304,7 @@ A changed connection, access loss or missing Pull requests read permission gives
 
 Use the same session, project and `revision` rules as for [pull requests](#github-pull-request-details-implemented-g6a). Append `/commits` or `/branches` to the repository path. The optional `page` is an integer from 1 to 50. Send each parameter only once.
 
-**Commits.** The optional `branch` selects a branch. Without it, the list shows the default branch. Keep the same branch on the next page. An empty, repeated or invalid name gives 400. Git revision syntax, 40 hexadecimal digits and the prefix `refs/` are also invalid, because GitHub does not permit them in branch names. GitHub resolves the name. If a branch does not exist, a tag or a short commit ID with the same name can answer.
+**Commits.** The optional `branch` selects a branch. Without it, the list shows the default branch. Keep the same branch on the next page. An empty, repeated or invalid name gives 400. Git revision syntax, 40 hexadecimal digits and the prefix `refs/` are also invalid, because GitHub does not permit them in branch names. GitHub resolves the name. A tag or a short commit ID with the same name can answer if the branch does not exist. If a branch and a tag have the same name, the list can show the commits of the tag. GitHub does not document which one it uses. A short commit ID can possibly show a commit of a fork in the same repository network.
 
 - Each item has `sha`, `subject`, `committedAt`, `url` and `author`.
 - `author` has the `login` and the `type` (`user` or `bot`) of the GitHub account that GitHub links to the commit. Null means that no GitHub account is linked. The API never returns the name or email from the Git data. The subject is the first line of the commit message. It can contain any text of its author.
@@ -314,10 +314,23 @@ Use the same session, project and `revision` rules as for [pull requests](#githu
 
 - Each entry has `name`, `isDefault`, `lastCommit` and `comparison`.
 - `lastCommit` has the same fields as a commit item. GitHub gives fewer linked accounts here than in the commit list. A commit of a bot can have a null author. A null `lastCommit` with available details means that the branch was deleted after GitHub made the list.
-- `comparison` compares the branch with the default branch. `aheadBy` counts the commits that only the branch has. `behindBy` counts the commits that only the default branch has. Null means that GitHub gave no comparison for this commit, for example because the branches have no common history. Do not show null as zero.
+- `comparison` compares the branch with the default branch. `aheadBy` counts the commits that only the branch has. `behindBy` counts the commits that only the default branch has. Null means that GitHub gave no comparison for this commit, for example because the branches have no common history. Do not show null as zero. If the repository has no default branch, `comparison` is null in all entries.
 - With `details: "unavailable"`, `isDefault`, `lastCommit` and `comparison` are null in all entries. The names stay complete. The pilot always gives this value. A failed, incomplete or invalid query also gives it. An empty page of a saved connection gives `available`.
+- If the page has an existing branch and GitHub makes no comparison at all, the server treats the query as failed. It gives `details: "unavailable"` and writes the diagnostic with the stage `branch_details`. One missing comparison beside a good one stays null. A page is also unavailable if GitHub cannot compare any of its branches, for example because none has a common history with the default branch.
 
 The names come from the REST list. All other fields of an entry come from one GraphQL query for the page, so an entry never mixes two states of a branch. See [saved repository lists](#saved-repository-lists-implemented-g3-part-1) for limits and access checks.
+
+### GitHub issue labels and assignees (Implemented, G6c)
+
+Use the same session, project and `revision` rules as for [pull requests](#github-pull-request-details-implemented-g6a). Append `/issues` to the repository path. The optional `page` is an integer from 1 to 50. Send each parameter only once. There is no filter. The pilot gives the same fields as saved connections.
+
+A 200 response contains `data.items`, `data.filteredPullRequests`, `data.hasNext` and `data.limitReached`. GitHub includes pull requests in this list. The server removes them and gives their count in `filteredPullRequests`.
+
+- Each item has `number`, `title`, `state` (`open` or `closed`) and `url`.
+- `labels` and `labelCount` follow the same rules as for pull requests: up to ten names and colors, and the total. If GitHub gives a label only as text, the color is null. A label without a usable name has the name `Untitled label`.
+- `assignees` gives the `login` and the `type` (`user` or `bot`) of up to ten assignees. `assigneeCount` gives the total. An unavailable identity, for example an unusual login, counts but has no entry. Subtract the list length from the total for the number of other assignees.
+
+An unusual label or assignee does not affect the other fields. If the labels or assignees of an issue are not a list, the request gives 503. GitHub can give null for no assignees. The server ignores these fields of a pull request. The labels and assignees come from the same GitHub request as the issues.
 
 ### Link an open pull request to a task (Implemented, v0.3)
 
@@ -807,7 +820,7 @@ The same rule applies before the data request and before the answer. A create ch
 
 ### Saved repository lists (Implemented, G3 part 1)
 
-Use the Personal connector’s session or a [Team Member session](#team-github-app-connections-implemented-g5-part-1). Append `/pull-requests`, `/branches`, `/commits` or `/issues` to the repository path. Send a GET request with the current `revision` and an optional `page` from 1 to 50. The default is 1. See [pull request details](#github-pull-request-details-implemented-g6a) for the optional state filter and review fields. See [commit authors and branch details](#github-commit-authors-and-branch-details-implemented-g6b) for the optional branch. The [pilot](github-repository-pilot.md) uses the same page limits. The issues list excludes pull requests.
+Use the Personal connector’s session or a [Team Member session](#team-github-app-connections-implemented-g5-part-1). Append `/pull-requests`, `/branches`, `/commits` or `/issues` to the repository path. Send a GET request with the current `revision` and an optional `page` from 1 to 50. The default is 1. See [pull request details](#github-pull-request-details-implemented-g6a) for the optional state filter and review fields. See [commit authors and branch details](#github-commit-authors-and-branch-details-implemented-g6b) for the optional branch. See [issue labels and assignees](#github-issue-labels-and-assignees-implemented-g6c) for the issue fields. The [pilot](github-repository-pilot.md) uses the same page limits. The issues list excludes pull requests.
 
 A new repository list request, a repository choice and a manual check require an active project. Archive does not cancel an automatic check after a denial. The server can also save an automatic check that started before archive. The check can update only the connection. If it confirms loss, the request returns the access loss code. If it confirms access after archive, the list request returns `github_archived`. If the project, session or connection changed during an unavailable check, the server returns the local error instead of 503.
 

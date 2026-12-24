@@ -139,6 +139,14 @@ export function readBranches(
             : null,
       });
     }
+    // Null for every branch looks like a general failure, not like separate branches
+    // without a comparison.
+    if (
+      base &&
+      items.some(({ lastCommit }) => lastCommit) &&
+      names.every((_, i) => base["c" + i] === null)
+    )
+      return null;
     return items;
   });
 }

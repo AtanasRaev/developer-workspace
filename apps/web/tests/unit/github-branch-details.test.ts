@@ -136,6 +136,68 @@ it.each([
   expect(items[2]!.comparison).toEqual({ aheadBy: 0, behindBy: 3 });
 });
 
+const noComparison = ({ base }: ReturnType<typeof repository>) => {
+  for (const i of names.keys()) base!["c" + i] = null;
+};
+it.each([
+  undefined,
+  "NOT_FOUND",
+  "SERVICE_UNAVAILABLE",
+  "INTERNAL",
+  "TIMEOUT",
+  "INSUFFICIENT_SCOPES",
+])("withholds the details if every comparison fails with the error type %s", async (type) => {
+  const value = answer(noComparison);
+  const errors = names.map((_, i) => ({ type, path: ["repository", "base", "c" + i] }));
+  for (const body of [value, { ...value, errors }]) {
+    const { details, items } = await read(body);
+    expect(details).toBe("unavailable");
+    expect(items[0]).toEqual({
+      name: "main",
+      isDefault: null,
+      lastCommit: null,
+      comparison: null,
+    });
+  }
+  // One good comparison shows that GitHub can compare. The default branch can be on another page.
+  const one = answer((repository) => {
+    noComparison(repository);
+    repository.base!.c2 = distance(2, 0, 3);
+  });
+  const { details, items } = await read({ ...one, errors: errors.filter((_, i) => i !== 2) });
+  expect(details).toBe("available");
+  expect(items.map(({ comparison }) => comparison)).toEqual([
+    null,
+    null,
+    { aheadBy: 0, behindBy: 3 },
+    null,
+  ]);
+  expect(items[3]!.lastCommit).toMatchObject({ sha: sha(3) });
+});
+
+it("handles a page with only the default branch or only deleted branches", async () => {
+  const single = (comparison: unknown, branch: unknown = tip("main", 0)) => ({
+    data: { repository: { databaseId: 44, base: { name: "main", c0: comparison }, b0: branch } },
+  });
+  expect(await read(single(distance(0, 0, 0)), ["main"])).toMatchObject({
+    details: "available",
+    items: [{ isDefault: true, comparison: { aheadBy: 0, behindBy: 0 } }],
+  });
+  expect(await read(single(null), ["main"])).toMatchObject({
+    details: "unavailable",
+    items: [{ isDefault: null, lastCommit: null }],
+  });
+  // A comparison of another commit is an answer, for example after a push during the query.
+  expect(await read(single(distance(9, 0, 0)), ["main"])).toMatchObject({
+    details: "available",
+    items: [{ lastCommit: { sha: sha(0) }, comparison: null }],
+  });
+  expect(await read(single(null, null), ["main"])).toMatchObject({
+    details: "available",
+    items: [{ lastCommit: null, comparison: null }],
+  });
+});
+
 it("keeps the other branches when one was deleted after the list", async () => {
   const value = answer((repository) => {
     repository.b1 = null;

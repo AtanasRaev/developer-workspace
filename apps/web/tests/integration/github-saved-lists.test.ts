@@ -32,6 +32,7 @@ import {
   repo,
   role,
 } from "../setup/github-app";
+import { issuePage, issueRows } from "../setup/github-issues";
 import { issueInstallationPermissions as permissions } from "../setup/github-pilot";
 import { resetTestDatabase } from "../setup/reset-db";
 import { createSignedInUser, createTeamWorkspace } from "../setup/users";
@@ -200,6 +201,19 @@ it.each(lists)("checks stale access once and scopes every $path page", async (li
     },
   });
   expect((await api(a, list, 1, 51)).status).toBe(400);
+});
+
+it("reads issue labels and assignees for a Personal project without another request", async () => {
+  await age(1);
+  const previous = await slot();
+  server.handlers[base + "issues"] = () => Response.json(issueRows);
+  const logs = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+  expect(await data(await api(a, lists[3]))).toEqual(issuePage(repo.full_name));
+  expect(paths()).toEqual([...lookup.slice(0, 3), base + "issues", "/installation/token"]);
+  const output = logs.mock.calls.map(([line]) => String(line)).join("");
+  expect(output).toContain("github-repository/issues");
+  expect(output).not.toMatch(/synthetic-private-value|reader|Sample|label-/);
+  expect(await slot()).toEqual(previous);
 });
 
 it("checks local access on each list before GitHub", async () => {

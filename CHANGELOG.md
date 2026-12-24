@@ -6,6 +6,8 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Added
 
+- Implemented [issue labels and assignees](docs/api.md#github-issue-labels-and-assignees-implemented-g6c) in the issue list for Personal, Team and pilot connections.
+
 - Implemented [commit authors and branch details](docs/api.md#github-commit-authors-and-branch-details-implemented-g6b) for Personal and Team projects. The commit list accepts a branch. Saved App connections can also show the last commit of each branch and its distance to the default branch.
 
 - Implemented [pull request details](docs/api.md#github-pull-request-details-implemented-g6a) for Personal and Team projects. The list accepts a state filter. Saved App connections can also show review decisions and counts.

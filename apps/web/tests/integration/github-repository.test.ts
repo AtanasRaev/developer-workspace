@@ -16,6 +16,7 @@ import { readOnboardingSteps } from "@/modules/onboarding";
 import { savedConnection } from "../fixtures/github-connection";
 import { apiRequest } from "../setup/api-request";
 import { BASE_URL } from "../setup/auth-request";
+import { issuePage, issueRows } from "../setup/github-issues";
 import {
   branchInstallationPermissions,
   branchTokenPermissions,
@@ -790,6 +791,8 @@ const issue = {
   body: token,
 };
 
+const noDetails = { labels: [], labelCount: 0, assignees: [], assigneeCount: 0 };
+
 function mockIssues(issues: NonNullable<Parameters<typeof mockGitHub>[0]>["issues"]) {
   return mockGitHub({
     installation: () =>
@@ -850,6 +853,28 @@ it("rejects unauthorized and stale issue requests before contacting GitHub", asy
   expect(fetch).not.toHaveBeenCalled();
 });
 
+it("reads pilot issue labels and assignees without another request", async () => {
+  const target = await owner();
+  configureGitHubPilot(target.id);
+  mockGitHub();
+  await connect(target);
+  const fetch = mockIssues(() => Response.json(issueRows));
+  const logs = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+  const page = await data(await listIssues(target));
+  const output = logs.mock.calls.map(([line]) => String(line)).join("");
+  logs.mockRestore();
+  expect(page).toEqual(issuePage("TestOwner/TestRepo"));
+  expect(fetch.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
+    "/app/installations/22",
+    "/app/installations/22/access_tokens",
+    "/installation/repositories",
+    "/repos/TestOwner/TestRepo/issues",
+    "/installation/token",
+  ]);
+  expect(output).toContain("github-repository/issues");
+  expect(output).not.toMatch(/synthetic-private-value|reader|Sample|label-/);
+});
+
 it("filters pull requests without changing provider page boundaries or reading ahead", async () => {
   const target = await owner();
   configureGitHubPilot(target.id);
@@ -893,8 +918,20 @@ it("filters pull requests without changing provider page boundaries or reading a
   expect(pages).toEqual([1]);
   expect(await data(await listIssues(target, "revision=1&page=2"))).toEqual({
     items: [
-      { number: 42, title: issue.title, state: "open", url: `${repositoryUrl}/issues/42` },
-      { number: 43, title: issue.title, state: "closed", url: `${repositoryUrl}/issues/43` },
+      {
+        number: 42,
+        title: issue.title,
+        state: "open",
+        url: `${repositoryUrl}/issues/42`,
+        ...noDetails,
+      },
+      {
+        number: 43,
+        title: issue.title,
+        state: "closed",
+        url: `${repositoryUrl}/issues/43`,
+        ...noDetails,
+      },
     ],
     filteredPullRequests: 1,
     hasNext: false,

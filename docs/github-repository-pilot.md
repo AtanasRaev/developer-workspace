@@ -69,7 +69,7 @@ There are no saved commits or associations. This slice needs no migration or per
 
 ## Repository issues (Implemented, v0.3)
 
-On an active project with a verified connection, select **Load issues**. The project does not load issues when it opens. The list shows the number, title, and state of open and closed issues. The server derives each GitHub link from the verified repository name and issue number. The app does not save issues. It uses the same owner, project, connection revision, and binding checks as the branch list.
+On an active project with a verified connection, select **Load issues**. The project does not load issues when it opens. The list shows the number, title, and state of open and closed issues. The API also gives [labels and assignees](api.md#github-issue-labels-and-assignees-implemented-g6c). The page does not use them yet. The server derives each GitHub link from the verified repository name and issue number. The app does not save issues. It uses the same owner, project, connection revision, and binding checks as the branch list.
 
 The server requests one GitHub page of up to 20 results, in order from newest to oldest creation time. The GitHub endpoint includes pull requests. The server removes them from the page. A page can show fewer than 20 issues or no issues. If GitHub indicates that another page exists, use **Next** to read it, even if the current page shows no issues. **Previous** and **Next** refer to GitHub pages. The app stops at page 50 and shows a message if more results exist. Changes on GitHub can move results between pages. [GitHub List repository issues API](https://docs.github.com/en/rest/issues/issues#list-repository-issues)
 

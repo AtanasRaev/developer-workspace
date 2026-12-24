@@ -214,6 +214,10 @@ const GitHubIssueItem = z
       .min(1)
       .max(GITHUB_ISSUE_TITLE_LIMIT * 2),
     state: z.enum(["open", "closed"]),
+    labels: label.array().max(10),
+    labelCount: z.int().nonnegative(),
+    assignees: actor.array().max(10),
+    assigneeCount: z.int().nonnegative(),
     url: z.string().max(184),
   })
   .refine(({ number, url }) => {

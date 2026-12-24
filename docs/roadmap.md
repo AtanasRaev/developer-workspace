@@ -87,6 +87,10 @@ The [list API](api.md#github-pull-request-details-implemented-g6a) includes draf
 
 The [list API](api.md#github-commit-authors-and-branch-details-implemented-g6b) shows the linked GitHub account of each commit and can list another branch. The branch list shows the last commit and the distance to the default branch. The pilot has no branch details. The page does not use these fields yet. Live checks and deployment remain open.
 
+### GitHub issue labels and assignees (Implemented in the repository, G6c)
+
+The [list API](api.md#github-issue-labels-and-assignees-implemented-g6c) shows the labels and assignees of each issue for Personal, Team and pilot connections. It needs no additional GitHub request. The page does not use these fields yet. Live checks and deployment remain open.
+
 ### Next phases (Planned)
 
 After a production release that includes G2, check that every rollback target includes G2 before changing the attachment database constraint. Then enable writes for owner names with underscores in attachments, manual repository links and task and completed session pull request links. Test the G2 readers on the new rows before deployment.
