@@ -2,6 +2,7 @@ import "server-only";
 import {
   GITHUB_ISSUE_TITLE_LIMIT,
   GITHUB_PULL_REQUEST_PAGE_SIZE,
+  GitHubCommitSha,
   GitHubPullRequestItem,
 } from "@devws/contracts";
 import { z } from "zod";
@@ -43,6 +44,8 @@ const pull = z
     base: z.object({ repo: z.object({ id: z.int().positive() }) }),
     merged_at: z.iso.datetime().nullish(),
     closed_at: z.iso.datetime().nullish(),
+    // Only the CI status uses the last commit. An unusual value must not hide the page.
+    head: z.object({ sha: GitHubCommitSha }).nullish().catch(null),
     user: actor.nullish(),
     labels: z.array(z.object({ name: z.string(), color: z.unknown() })).default([]),
     requested_reviewers: z.array(actor.nullable()).default([]),
@@ -127,6 +130,7 @@ export function pullRequestItem(
     state: row.merged_at ? "merged" : row.state,
     mergedAt: row.merged_at ?? null,
     closedAt: row.closed_at ?? null,
+    headSha: row.head?.sha ?? null,
     author: person(row.user),
     ...labelFields(row.labels),
     reviewers: [...reviewers.values()].slice(0, 10),
@@ -146,7 +150,7 @@ export function pullRequestItem(
   };
 }
 
-// One slot for each entry of a page. The review and branch queries have the same page size.
+// One slot for each entry of a page. The review, branch and CI queries have the same size.
 export const slots = Array.from({ length: GITHUB_PULL_REQUEST_PAGE_SIZE }, (_, i) => i);
 // GitHub requires a value for each declared variable, also in an inactive slot.
 export function slotVariables(fullName: string, values: (string | number)[]) {

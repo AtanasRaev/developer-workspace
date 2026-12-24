@@ -334,18 +334,25 @@ const collaborator = z.object({
   user: identity,
 });
 
-const permissionBits = { pull_requests: 1, contents: 2, issues: 4 };
-export type Permission = keyof typeof permissionBits;
+const permissionBits = { pull_requests: 1, contents: 2, issues: 4, checks: 8, statuses: 16 };
+type Grant = keyof typeof permissionBits;
+export type Permission = "pull_requests" | "contents" | "issues" | "ci";
+
+// The CI query needs three grants. Each other request needs one.
+function grants(permission: Permission): Grant[] {
+  return permission === "ci" ? ["contents", "checks", "statuses"] : [permission];
+}
 
 export function hasPermission(mask: number, permission: Permission) {
-  return (mask & permissionBits[permission]) !== 0;
+  return grants(permission).every((grant) => (mask & permissionBits[grant]) !== 0);
 }
 
 export class Expired extends Error {}
 class MissingPermission extends Error {}
 class Recheck extends Error {}
 
-type Stage = Exclude<Endpoint, "discovery"> | "signing" | "item" | "reviews" | "branch_details";
+type Stage =
+  Exclude<Endpoint, "discovery"> | "signing" | "item" | "reviews" | "branch_details" | "ci_status";
 export class SavedOperation {
   constructor(readonly dataStage: "list" | "item" = "list") {}
   confirmationUsed = false;
@@ -434,8 +441,12 @@ async function withRepository<T>(
     if (install.suspended_at !== null) throw new Denied("installation_suspended");
     if (install.account.id !== target.accountId || install.account.type !== target.accountType)
       throw new Denied("owner_changed");
-    if (permission && !install.permissions[permission]) throw new MissingPermission();
-    const permissions = { metadata: "read", ...(permission && { [permission]: "read" }) };
+    const required = permission ? grants(permission) : [];
+    if (required.some((grant) => !install.permissions[grant])) throw new MissingPermission();
+    const permissions = {
+      metadata: "read",
+      ...Object.fromEntries(required.map((grant) => [grant, "read"])),
+    };
     const mint = await operation.send("token", send, path + "/access_tokens", jwt, signal, "POST", {
       repository_ids: [target.repositoryId],
       permissions,

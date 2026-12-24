@@ -14,6 +14,8 @@ export const GITHUB_ISSUE_TITLE_LIMIT = 256;
 export const GITHUB_PULL_REQUEST_PAGE_SIZE = 20;
 export const GITHUB_PULL_REQUEST_MAX_PAGE = 50;
 
+export const GITHUB_CI_STATUS_MAX_COMMITS = 20;
+
 export function isGitHubBranchName(name: unknown): name is string {
   if (typeof name !== "string" || name.length < 1 || name.length > 1024) return false;
   for (const character of name) {

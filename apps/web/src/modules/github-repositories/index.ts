@@ -5,6 +5,8 @@ import {
   githubRepositoryUrl,
   type GitHubBranchPage,
   type GitHubBranchQuery,
+  type GitHubCiStatus,
+  type GitHubCiStatusQuery,
   type GitHubCommitPage,
   type GitHubCommitQuery,
   type GitHubIssuePage,
@@ -24,6 +26,7 @@ import { isUniqueViolation } from "@/lib/prisma-errors";
 import { type Principal } from "@/modules/workspaces/authorization";
 import { resolveGitHubConnection, slotSelect, type Connection, type Slot } from "./connection";
 import { type Permission } from "./app-provider";
+import { readCiStatus } from "./ci-status";
 import { appState, checkApp, lockConnectionProject, savedAccess } from "./flow";
 import {
   listGitHubBranches,
@@ -38,7 +41,8 @@ type ListingAccessLost =
   | "github_pr_access_lost"
   | "github_branch_access_lost"
   | "github_commit_access_lost"
-  | "github_issue_access_lost";
+  | "github_issue_access_lost"
+  | "github_ci_access_lost";
 
 type Scope = { workspaceId: string; projectId: string };
 type ProjectState = { archivedAt: Date | null };
@@ -156,7 +160,7 @@ async function list<
   principal: Principal,
   workspace: string,
   projectId: string,
-  { revision, page }: { revision: number; page: number },
+  { revision, page = 1 }: { revision: number; page?: number },
   accessLost: ListingAccessLost,
   permission: Permission,
   read: (reader: Connection | VerifiedRepository, page: number) => Promise<T>,
@@ -181,7 +185,9 @@ async function list<
   }
 
   if (revision !== slot.revision) throw conflict("github_revision");
-  await limitRequestsPerMinute(`github|list|${principal.userId}`, 30);
+  // Separate counters, so CI requests cannot use the requests of the lists.
+  const counter = permission === "ci" ? "ci" : "list";
+  await limitRequestsPerMinute(`github|${counter}|${principal.userId}`, 30);
   const access = savedAccess(context, accessLost);
   return readSaved(
     access,
@@ -318,6 +324,28 @@ export async function readGitHubIssues(
     case "temporary_failure":
       throw new ApiError("SERVICE_UNAVAILABLE");
   }
+}
+
+export async function readGitHubCiStatus(
+  principal: Principal,
+  workspaceId: string,
+  projectId: string,
+  { revision, sha }: GitHubCiStatusQuery,
+): Promise<GitHubCiStatus> {
+  const result = await list(
+    principal,
+    workspaceId,
+    projectId,
+    { revision },
+    "github_ci_access_lost",
+    "ci",
+    (source) => readCiStatus(source, sha),
+  );
+  if (result.status === "permission_missing") throw conflict("github_ci_permission");
+  // The pilot and a failed query give no items. This is never a CI result.
+  return result.ci
+    ? { status: "available", items: result.ci }
+    : { status: "unavailable", items: [] };
 }
 
 function fingerprint(pilot: Connection, projectId: string, revision: number, name: string) {
