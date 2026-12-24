@@ -304,7 +304,7 @@ A changed connection, access loss or missing Pull requests read permission gives
 
 Use the same session, project and `revision` rules as for [pull requests](#github-pull-request-details-implemented-g6a). Append `/commits` or `/branches` to the repository path. The optional `page` is an integer from 1 to 50. Send each parameter only once.
 
-**Commits.** The optional `branch` selects a branch. Without it, the list shows the default branch. Keep the same branch on the next page. An empty, repeated or invalid name gives 400. Git revision syntax, 40 hexadecimal digits and the prefix `refs/` are also invalid, because GitHub does not permit them in branch names. GitHub resolves the name. If a branch does not exist, a tag or a short commit ID with the same name can answer.
+**Commits.** The optional `branch` selects a branch. Without it, the list shows the default branch. Keep the same branch on the next page. An empty, repeated or invalid name gives 400. Git revision syntax, 40 hexadecimal digits and the prefix `refs/` are also invalid, because GitHub does not permit them in branch names. GitHub resolves the name. A tag or a short commit ID with the same name can answer if the branch does not exist. If a branch and a tag have the same name, the list can show the commits of the tag. GitHub does not document which one it uses. A short commit ID can possibly show a commit of a fork in the same repository network.
 
 - Each item has `sha`, `subject`, `committedAt`, `url` and `author`.
 - `author` has the `login` and the `type` (`user` or `bot`) of the GitHub account that GitHub links to the commit. Null means that no GitHub account is linked. The API never returns the name or email from the Git data. The subject is the first line of the commit message. It can contain any text of its author.
@@ -314,8 +314,9 @@ Use the same session, project and `revision` rules as for [pull requests](#githu
 
 - Each entry has `name`, `isDefault`, `lastCommit` and `comparison`.
 - `lastCommit` has the same fields as a commit item. GitHub gives fewer linked accounts here than in the commit list. A commit of a bot can have a null author. A null `lastCommit` with available details means that the branch was deleted after GitHub made the list.
-- `comparison` compares the branch with the default branch. `aheadBy` counts the commits that only the branch has. `behindBy` counts the commits that only the default branch has. Null means that GitHub gave no comparison for this commit, for example because the branches have no common history. Do not show null as zero.
+- `comparison` compares the branch with the default branch. `aheadBy` counts the commits that only the branch has. `behindBy` counts the commits that only the default branch has. Null means that GitHub gave no comparison for this commit, for example because the branches have no common history. Do not show null as zero. If the repository has no default branch, `comparison` is null in all entries.
 - With `details: "unavailable"`, `isDefault`, `lastCommit` and `comparison` are null in all entries. The names stay complete. The pilot always gives this value. A failed, incomplete or invalid query also gives it. An empty page of a saved connection gives `available`.
+- If the page has an existing branch and GitHub makes no comparison at all, the server treats the query as failed. It gives `details: "unavailable"` and writes the diagnostic with the stage `branch_details`. One missing comparison beside a good one stays null. A page is also unavailable if GitHub cannot compare any of its branches, for example because none has a common history with the default branch.
 
 The names come from the REST list. All other fields of an entry come from one GraphQL query for the page, so an entry never mixes two states of a branch. See [saved repository lists](#saved-repository-lists-implemented-g3-part-1) for limits and access checks.
 

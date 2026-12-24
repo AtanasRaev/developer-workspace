@@ -2009,7 +2009,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
               in: "query",
               required: false,
               description:
-                "A branch name from the branch list. The default is the default branch. A name that Git or GitHub does not permit gives 400.",
+                "A branch name from the branch list. The default is the default branch. A name that Git or GitHub does not permit gives 400. GitHub resolves the name. A tag with the same name can answer, also if the branch exists. A short commit ID can answer if no branch has this name. That commit can belong to a fork in the same network.",
               schema: { type: "string", minLength: 1, maxLength: 1024 },
             },
           ],

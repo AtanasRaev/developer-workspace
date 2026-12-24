@@ -1463,6 +1463,12 @@ it("keeps the branch names and the connection when the details fail", async () =
     [changed({ databaseId: 45 }), "invalid_response", 200],
     [changed({ b1: branchTip("other") }), "invalid_response", 200],
     [changed({ b1: undefined }), "invalid_response", 200],
+    [
+      // Each branch exists, but GitHub compares none of them.
+      changed({ base: { name: "main", c0: null, c1: null, c2: null } }),
+      "invalid_response",
+      200,
+    ],
   ];
   for (const [i, [fail, outcome, httpStatus]] of failures.entries()) {
     server.calls.mockClear();
