@@ -314,7 +314,7 @@ Use the same session, project and `revision` rules as for [pull requests](#githu
 
 - Each entry has `name`, `isDefault`, `lastCommit` and `comparison`.
 - `lastCommit` has the same fields as a commit item. GitHub gives fewer linked accounts here than in the commit list. A commit of a bot can have a null author. A null `lastCommit` with available details means that the branch was deleted after GitHub made the list.
-- `comparison` compares the branch with the default branch. `aheadBy` counts the commits that only the branch has. `behindBy` counts the commits that only the default branch has. Null means that GitHub gave no comparison for this commit, for example because the branches have no common history. Do not show null as zero. If the repository has no default branch, `comparison` is null in all entries.
+- `comparison` compares the branch with the default branch. `aheadBy` counts the commits that only the branch has. `behindBy` counts the commits that only the default branch has. Null means that GitHub gave no comparison for this commit, for example because the branches have no common history. Do not show null as zero. If the repository has no default branch, `comparison` is null in all entries. The details stay available.
 - With `details: "unavailable"`, `isDefault`, `lastCommit` and `comparison` are null in all entries. The names stay complete. The pilot always gives this value. A failed, incomplete or invalid query also gives it. An empty page of a saved connection gives `available`.
 - If the page has an existing branch and GitHub makes no comparison at all, the server treats the query as failed. It gives `details: "unavailable"` and writes the diagnostic with the stage `branch_details`. One missing comparison beside a good one stays null. A page is also unavailable if GitHub cannot compare any of its branches, for example because none has a common history with the default branch.
 
@@ -330,7 +330,7 @@ A 200 response contains `data.items`, `data.filteredPullRequests`, `data.hasNext
 - `labels` and `labelCount` follow the same rules as for pull requests: up to ten names and colors, and the total. If GitHub gives a label only as text, the color is null. A label without a usable name has the name `Untitled label`.
 - `assignees` gives the `login` and the `type` (`user` or `bot`) of up to ten assignees. `assigneeCount` gives the total. An unavailable identity, for example an unusual login, counts but has no entry. Subtract the list length from the total for the number of other assignees.
 
-An unusual label or assignee does not affect the other fields. If the labels or assignees of an issue are not a list, the request gives 503. GitHub can give null for no assignees. The server ignores these fields of a pull request. The labels and assignees come from the same GitHub request as the issues.
+An unusual label or assignee does not affect the other fields. If the labels or assignees of an issue are not a list, the request gives 503. A null or missing assignee list gives an empty list with the count 0. The server ignores these fields of a pull request. The labels and assignees come from the same GitHub request as the issues.
 
 ### Link an open pull request to a task (Implemented, v0.3)
 
