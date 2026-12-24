@@ -1186,6 +1186,18 @@ it("writes the stage, outcome and status of a failed review query only", async (
     [
       () =>
         Response.json(
+          { message: hidden },
+          {
+            status: 403,
+            headers: { "x-ratelimit-resource": "graphql", "x-ratelimit-remaining": "0" },
+          },
+        ),
+      "provider_limit",
+      403,
+    ],
+    [
+      () =>
+        Response.json(
           { errors: [{ message: hidden }] },
           { headers: { "x-ratelimit-resource": "graphql", "x-ratelimit-remaining": "0" } },
         ),
@@ -1195,13 +1207,20 @@ it("writes the stage, outcome and status of a failed review query only", async (
   ] as const;
   for (const [i, [fail, outcome, httpStatus]] of failures.entries()) {
     server.handlers[graphql] = fail;
+    await db.rateLimit.deleteMany();
     expect((await data(await readPulls())).reviews).toBe("unavailable");
     expect(events()).toHaveLength(i + 1);
-    const { correlationId, ...event } = events()[i];
-    expect(correlationId).toMatch(/^[a-f\d-]{36}$/);
-    expect(event).toMatchObject({ stage: "reviews", outcome });
-    expect(event.httpStatus).toBe(httpStatus);
-    expect(JSON.stringify(event)).not.toMatch(/synthetic-private-value|owner_org|Example|91|84/);
+    // Compare all fields, so the diagnostic cannot contain anything else.
+    expect(events()[i]).toEqual({
+      level: "warn",
+      time: expect.any(String),
+      event: "github.saved_operation_failed",
+      correlationId: expect.stringMatching(/^[a-f\d-]{36}$/),
+      stage: "reviews",
+      outcome,
+      ...(httpStatus && { httpStatus }),
+      msg: "GitHub saved operation failed",
+    });
   }
   // A page during the GraphQL pause sends no query and has no failure.
   expect((await data(await readPulls())).reviews).toBe("unavailable");
@@ -1250,6 +1269,7 @@ it("blocks a page for the pause of another request after a failed query or clean
         ),
     ],
     [cleanup, () => new Response(null, { status: 500 })],
+    [cleanup, () => Promise.reject(new Error())],
   ] as const;
   for (const [path, answers] of fail) {
     const previous = server.handlers[path];

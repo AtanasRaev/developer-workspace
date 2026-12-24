@@ -670,6 +670,8 @@ describe("GitHub pilot pull-request reads", () => {
     fetch.mockClear();
     expect(await list(51)).toEqual({ status: "temporary_failure" });
     expect(fetch).not.toHaveBeenCalled();
+    mockPullRequests(() => Response.json([openPullRequest]));
+    expect(await list(50)).toMatchObject({ hasNext: false, limitReached: false });
   });
 
   it.each(
