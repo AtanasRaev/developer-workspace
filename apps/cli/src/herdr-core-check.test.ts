@@ -185,7 +185,6 @@ test("the command refuses other options before it reads", async (t) => {
       runHerdrCoreCheck(
         args,
         () => Promise.reject(new Error("Unexpected output")),
-        new AbortController().signal,
         () => {},
       ),
       message,

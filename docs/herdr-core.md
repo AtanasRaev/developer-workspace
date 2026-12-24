@@ -12,7 +12,7 @@ node apps/cli/src/workspace.ts herdr check --provider herdr-core [--endpoint <so
 
 - The default socket is `$XDG_RUNTIME_DIR/herdr-core/default.sock`. The CLI does not look in other places. It does not start herdr-core.
 - Without `--watch`, the command prints one snapshot and ends.
-- With `--watch`, the command prints a snapshot and then the changes. The value is a whole number of seconds, 600 or less. The command ends at this limit, after Ctrl+C or when the output closes.
+- With `--watch`, the command prints a snapshot and then the changes. The value is a whole number of seconds, 600 or less. The command ends at this limit or after Ctrl+C. If the output is closed, it ends at the next change.
 - `--json` prints one JSON object on each line. It has the same fields as the text.
 
 The first line says that nothing is sent. Each reading line has a slot, a session, the agent type, the state and the time of the last state change:

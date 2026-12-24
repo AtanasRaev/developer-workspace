@@ -77,7 +77,6 @@ export class CoreConnection {
     timer: ReturnType<typeof setTimeout>;
   };
   #id = 0;
-  #subscribed = false;
   #failure?: { error: unknown };
   #parts: Buffer[] = [];
   #size = 0;
@@ -181,16 +180,12 @@ export class CoreConnection {
 
   #message(line: Buffer) {
     const pending = this.#pending;
-    if (!pending && this.#subscribed) {
+    if (!pending) {
       this.#handlers.notification(readCoreNotification(line));
       return;
     }
-    // Without a request, the ID of a message cannot match.
-    const result = readCoreReply(line, pending?.id ?? -1);
-    if (pending?.method === "events.subscribe") {
-      this.#subscribed = true;
-      this.#socket.setTimeout(this.#limits.silenceMs);
-    }
+    const result = readCoreReply(line, pending.id);
+    if (pending.method === "events.subscribe") this.#socket.setTimeout(this.#limits.silenceMs);
     this.#settle(result);
   }
 }

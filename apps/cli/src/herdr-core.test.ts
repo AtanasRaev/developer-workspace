@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { chmod, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import type { Socket } from "node:net";
+import { uptime } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { inspect } from "node:util";
@@ -241,9 +242,14 @@ test("the order of the readings does not follow the addresses", () => {
 
 test("the process start time comes from the running process", { skip }, (t) => {
   if (process.platform !== "linux") return t.skip();
-  assert.match(processStart(process.pid)!, /^[1-9][0-9]*$/);
-  assert.equal(processStart(process.pid), processStart(process.pid));
-  assert.notEqual(processStart(process.pid), processStart(1));
+  // Linux gives the time in ticks of 10 ms after the system start.
+  const seconds = () => Number(processStart(process.pid)) / 100;
+  assert.ok(Math.abs(seconds() - (uptime() - process.uptime())) < 5);
+  // The name of a process can look like other fields.
+  const { title } = process;
+  t.after(() => (process.title = title));
+  process.title = "a) 1 (b";
+  assert.ok(Math.abs(seconds() - (uptime() - process.uptime())) < 5);
   assert.equal(processStart(2 ** 30), undefined);
 });
 
@@ -537,8 +543,10 @@ test("several notifications in one chunk and one in two parts are read", { skip 
   };
   const heartbeat = JSON.stringify({ jsonrpc: "2.0", method: "heartbeat", params: { seq: 1 } });
   const status = JSON.stringify({ jsonrpc: "2.0", method: "event", params: { type: "status" } });
-  const watch = run(t, core, 60_000);
+  // The size limit is for one message, not for all of them.
+  const watch = run(t, core, 60_000, { lineBytes: 1_000 });
   await until(() => watch.readings().length === 1);
+  events!.write(`${heartbeat}\n`.repeat(20));
   events!.write(`${heartbeat}\n${status}\n${heartbeat}\n${status.slice(0, 9)}`);
   await until(() => watch.readings().length === 2);
   events!.write(`${status.slice(9)}\n`);

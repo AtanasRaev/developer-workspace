@@ -101,8 +101,8 @@ export async function runHerdrCommand(
     return;
   }
   if (command === "check") {
-    return withProtocolOutput(io, (write, signal) =>
-      runHerdrCoreCheck(commandArgs, write, signal, (message) => io.stderr.write(message + "\n")),
+    return withProtocolOutput(io, (write) =>
+      runHerdrCoreCheck(commandArgs, write, (message) => io.stderr.write(message + "\n")),
     );
   }
   const shareHooks = command === "run" && commandArgs.at(-1) === "--hooks";

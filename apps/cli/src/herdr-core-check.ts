@@ -123,7 +123,6 @@ function text(entry: Entry): string {
 export async function runHerdrCoreCheck(
   args: readonly string[],
   write: (message: string, stop?: AbortSignal) => Promise<void>,
-  outputFailed: AbortSignal,
   notify: (message: string) => void,
 ) {
   requirePrivateDiagnostics();
@@ -144,18 +143,15 @@ export async function runHerdrCoreCheck(
   };
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
-  outputFailed.addEventListener("abort", stop, { once: true });
   try {
     await print({ type: "notice", message: notice }, stopped.signal);
     if (!stopped.signal.aborted) await provider.start();
     await provider.finished();
-    if (outputFailed.aborted) return;
     if (stopped.signal.aborted) notify("The check stopped.");
     else if (watchMs !== undefined) notify("The time limit ended the check.");
   } finally {
     process.off("SIGINT", stop);
     process.off("SIGTERM", stop);
-    outputFailed.removeEventListener("abort", stop);
     await provider.close();
   }
 }
