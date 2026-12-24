@@ -1701,6 +1701,20 @@ it("keeps the commit permission error and an empty repository with a branch", as
   );
 });
 
+it("gives no branch error for a denial before the commit request", async () => {
+  await seed();
+  await fresh();
+  const respond = server.handlers[lookup[0]!]!;
+  server.handlers[lookup[0]!] = () => {
+    server.handlers[lookup[0]!] = respond;
+    return Response.json({ ...installation, suspended_at: "2026-01-02T03:04:05Z" });
+  };
+  expect(await detailCode(await readCommitPage(member, { branch: "main" }), 503)).toBeUndefined();
+  expect(paths()).toContain(lookup[3]);
+  expect(paths()).not.toContain(commits);
+  expect(await slot()).toMatchObject({ accessLost: false });
+});
+
 it("discards a missing branch after the caller or connection changes", async () => {
   const changes = [
     [404, async () => removeTeamMember(owner, id, await membership(member))],
