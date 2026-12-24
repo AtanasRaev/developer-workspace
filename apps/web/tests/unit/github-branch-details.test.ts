@@ -164,7 +164,7 @@ it.each([
     noComparison(repository);
     repository.base!.c2 = distance(2, 0, 3);
   });
-  const { details, items } = await read({ ...one, errors: errors.toSpliced(2, 1) });
+  const { details, items } = await read({ ...one, errors: errors.filter((_, i) => i !== 2) });
   expect(details).toBe("available");
   expect(items.map(({ comparison }) => comparison)).toEqual([
     null,
