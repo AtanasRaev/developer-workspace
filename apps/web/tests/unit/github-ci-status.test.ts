@@ -238,6 +238,13 @@ it.each([
       errors: [{ type: "NOT_FOUND", path: ["repository", "c1"] }, { path: ["repository"] }],
     },
   ],
+  [
+    "one unknown commit and one error for a commit with data",
+    {
+      ...missing,
+      errors: ["c1", "c0"].map((field) => ({ type: "NOT_FOUND", path: ["repository", field] })),
+    },
+  ],
 ])("withholds the complete answer after %s", async (_, value) => {
   expect((await read(value, [ciSha(0), ciSha(1)])).ci).toBeNull();
 });
