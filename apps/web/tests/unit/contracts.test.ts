@@ -4,6 +4,7 @@ import {
   ErrorCode,
   CreateFeedbackInput,
   GitHubCommitQuery,
+  GitHubIssuePage,
   GitHubPullRequestPage,
   GitHubPullRequestQuery,
   ListWorkspacesQuery,
@@ -112,6 +113,39 @@ describe("GitHub commit query", () => {
   ])("refuses the branch %j", (branch) => {
     expect(GitHubCommitQuery.safeParse({ revision: "1", branch }).success).toBe(false);
   });
+});
+
+it("requires bounded labels and assignees with their counts for each GitHub issue", () => {
+  const item = {
+    number: 12,
+    title: "Sample",
+    state: "open",
+    url: "https://github.com/example/repo/issues/12",
+    labels: Array(10).fill({ name: "Sample", color: null }),
+    labelCount: 10,
+    assignees: Array(10).fill({ login: "reader", type: "user" }),
+    assigneeCount: 10,
+  };
+  const valid = (extra: object) =>
+    GitHubIssuePage.safeParse({
+      items: [{ ...item, ...extra }],
+      filteredPullRequests: 0,
+      hasNext: false,
+      limitReached: false,
+    }).success;
+  expect(valid({})).toBe(true);
+  for (const extra of [
+    { labels: undefined },
+    { labels: Array(11).fill(item.labels[0]) },
+    { labelCount: undefined },
+    { labelCount: -1 },
+    { assignees: undefined },
+    { assignees: Array(11).fill(item.assignees[0]) },
+    { assignees: [{ login: "group", type: "team" }] },
+    { assigneeCount: undefined },
+    { assigneeCount: -1 },
+  ])
+    expect(valid(extra), JSON.stringify(extra)).toBe(false);
 });
 
 describe("GitHub pull request listing", () => {

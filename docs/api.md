@@ -324,13 +324,13 @@ The names come from the REST list. All other fields of an entry come from one Gr
 
 Use the same session, project and `revision` rules as for [pull requests](#github-pull-request-details-implemented-g6a). Append `/issues` to the repository path. The optional `page` is an integer from 1 to 50. Send each parameter only once. There is no filter. The pilot gives the same fields as saved connections.
 
-A 200 response contains `data.items`, `data.filteredPullRequests`, `data.hasNext` and `data.limitReached`. GitHub includes pull requests in this list. The server removes them and gives their number in `filteredPullRequests`.
+A 200 response contains `data.items`, `data.filteredPullRequests`, `data.hasNext` and `data.limitReached`. GitHub includes pull requests in this list. The server removes them and gives their count in `filteredPullRequests`.
 
 - Each item has `number`, `title`, `state` (`open` or `closed`) and `url`.
 - `labels` and `labelCount` follow the same rules as for pull requests: up to ten names and colors, and the total. If GitHub gives a label only as text, the color is null. A label without a usable name has the name `Untitled label`.
 - `assignees` gives the `login` and the `type` (`user` or `bot`) of up to ten assignees. `assigneeCount` gives the total. An unavailable identity, for example an unusual login, counts but has no entry. Subtract the list length from the total for the number of other assignees.
 
-An unusual label or assignee does not affect the other fields. If the labels or assignees of an issue are not a list, the request gives 503. The server ignores these fields of a pull request. The labels and assignees come from the same GitHub request as the issues.
+An unusual label or assignee does not affect the other fields. If the labels or assignees of an issue are not a list, the request gives 503. GitHub can give null for no assignees. The server ignores these fields of a pull request. The labels and assignees come from the same GitHub request as the issues.
 
 ### Link an open pull request to a task (Implemented, v0.3)
 
