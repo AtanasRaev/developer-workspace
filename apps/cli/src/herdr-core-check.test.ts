@@ -50,11 +50,11 @@ function start(t: TestContext, runtime: string, args: string[], env: NodeJS.Proc
 test("the default socket gives one text snapshot without private data", { skip }, async (t) => {
   const core = await fakeHerdrCore(t);
   core.terminals = [
-    agent("t7", "working", "claude-code", process.pid),
-    agent("t8", "error", `${PLANTED}_app`, 2 ** 30),
-    agent("rohan/t1"),
-    terminal("t9"),
-    terminal("t10", { reported: true }),
+    agent("t7k", "working", "claude-code", process.pid),
+    agent("t1b", "error", `${PLANTED}_app`, 2 ** 30),
+    agent("rohan/t1c"),
+    terminal("t9z"),
+    terminal("t100", { reported: true }),
   ];
   const run = check(t, core.runtime);
   assert.equal(await run.ended, 0);
@@ -70,7 +70,7 @@ test("the default socket gives one text snapshot without private data", { skip }
     `session 1: claude, working, since ${sinceText}`,
     `session not proven: unknown, unknown, since ${sinceText}`,
   ]);
-  for (const secret of [PLANTED, core.endpoint, "t7", "t8", "rohan", String(process.pid)]) {
+  for (const secret of [PLANTED, core.endpoint, "t7k", "t1b", "rohan", String(process.pid)]) {
     assert.ok(!run.stdout.includes(secret), secret);
   }
   // No file or folder was made.
@@ -82,7 +82,7 @@ test("the default socket gives one text snapshot without private data", { skip }
 
 test("the JSON output has the same fields and no more", { skip }, async (t) => {
   const core = await fakeHerdrCore(t);
-  core.terminals = [agent("t7", "done", "codex", process.pid)];
+  core.terminals = [agent("t7k", "done", "codex", process.pid)];
   const run = check(t, core.runtime, "--json", "--endpoint", core.endpoint);
   assert.equal(await run.ended, 0);
   assert.deepEqual(
@@ -103,20 +103,20 @@ test("the JSON output has the same fields and no more", { skip }, async (t) => {
 
 test("a watch shows changes, a gap and the end of the time limit", { skip }, async (t) => {
   const core = await fakeHerdrCore(t);
-  core.terminals = [agent("t1", "working", "codex", process.pid)];
+  core.terminals = [agent("t1b", "working", "codex", process.pid)];
   const run = check(t, core.runtime, "--watch", "9");
   await run.lines(3);
   // A reading without a change has no output.
   core.event("status");
   while (core.count("terminal.list") < 2) await new Promise((resolve) => setTimeout(resolve, 5));
-  core.terminals = [agent("t1", "idle", "codex", process.pid), terminal("t2")];
+  core.terminals = [agent("t1b", "idle", "codex", process.pid), terminal("t20")];
   core.event("status");
   const changed = await run.lines(5);
   assert.deepEqual(changed.slice(3), [
     `slot 1, session 1: codex, idle, since ${sinceText}`,
     "Terminals left out: 1 never reported a status, 0 without a current status, 0 finished, 0 on other machines.",
   ]);
-  core.terminals = [terminal("t2")];
+  core.terminals = [terminal("t20")];
   core.event("status");
   assert.equal((await run.lines(6))[5], "slot 1: no agent status now");
   core.dropConnections();
@@ -140,11 +140,11 @@ test("Ctrl+C ends a watch", { skip }, async (t) => {
 
 test("a closed output pipe ends a watch", { skip }, async (t) => {
   const core = await fakeHerdrCore(t);
-  core.terminals = [agent("t1", "working")];
+  core.terminals = [agent("t1b", "working")];
   const run = check(t, core.runtime, "--watch", "600");
   await run.lines(3);
   run.child.stdout.destroy();
-  core.terminals = [agent("t1", "idle")];
+  core.terminals = [agent("t1b", "idle")];
   core.event("status");
   assert.equal(await run.ended, 0);
   assert.equal(run.stderr, "The local Herdr output ended.\n");
@@ -152,7 +152,7 @@ test("a closed output pipe ends a watch", { skip }, async (t) => {
 
 test("an error has a fixed message and no private data", { skip }, async (t) => {
   const core = await fakeHerdrCore(t);
-  core.terminals = [agent("t1", `${PLANTED}_state`)];
+  core.terminals = [agent("t1b", `${PLANTED}_state`)];
   for (const args of [[], ["--json"], ["--watch", "5"]]) {
     const run = check(t, core.runtime, ...args);
     assert.equal(await run.ended, 1);

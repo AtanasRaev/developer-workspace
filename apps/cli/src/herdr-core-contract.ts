@@ -28,6 +28,9 @@ const agentTypes = new Map<string, AgentType>([
 ]);
 // These events cannot change a reading.
 const ignoredEvents = new Set(["title", "labels", "size", "doc"]);
+// t1 to t9, t10 to t19, t1b to t1z, t20. The count has no vowels and no "l". The core counts with
+// 32 bits, so seven symbols are the maximum.
+const localAddress = /^t[1-9][0-9b-df-hj-kmnp-tv-z]{0,6}$/;
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
 /** Each message is a fixed text. It never contains data from herdr-core. */
@@ -160,7 +163,7 @@ export function readCoreTerminals(
       leftOut.otherMachine++;
       continue;
     }
-    if (!/^t[0-9]{1,10}$/.test(address) || addresses.has(address)) unusable();
+    if (!localAddress.test(address) || addresses.has(address)) unusable();
     addresses.add(address);
     if (state === "finished") {
       leftOut.finished++;

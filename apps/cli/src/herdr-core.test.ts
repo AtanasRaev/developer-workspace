@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { inspect } from "node:util";
 import {
+  address,
   agent,
   CORE_ID,
   fakeHerdrCore,
@@ -87,12 +88,12 @@ test("a snapshot sends two requests and keeps only the permitted fields", { skip
   core.list.hidden_finished = 2;
   core.terminals = [
     agent("t1", "working", "claude-code", 101),
-    agent("t2", "blocked", "codex", 102),
-    agent("rohan/t1", "strange"),
-    terminal("t3"),
-    terminal("t4", { reported: true, status_ms: 5 }),
-    agent("t5", "idle", `${PLANTED}_app`),
-    { ...agent("t6"), state: "finished" },
+    agent("t1b", "blocked", "codex", 102),
+    agent("rohan/t1b", "strange"),
+    terminal("t1z"),
+    terminal("t20", { reported: true, status_ms: 5 }),
+    agent("t65jk", "idle", `${PLANTED}_app`),
+    { ...agent("t9z"), state: "finished" },
   ];
   core.hello.added = `${PLANTED}_added`;
   core.list.added = `${PLANTED}_added`;
@@ -138,10 +139,12 @@ test("states and apps come from fixed lists", () => {
     done: "done",
     error: "unknown",
   })) {
-    assert.equal(one(agent("t1", word)).status, expected);
+    assert.equal(one(agent("t1b", word)).status, expected);
   }
   for (const word of ["", "clear", "Working", "constructor", `${PLANTED}_state`]) {
-    assert.throws(() => one(agent("t1", word)), { message: /unknown state\. The reading stopped/ });
+    assert.throws(() => one(agent("t1b", word)), {
+      message: /unknown state\. The reading stopped/,
+    });
   }
   for (const [app, expected] of Object.entries({
     claude: "claude",
@@ -153,23 +156,22 @@ test("states and apps come from fixed lists", () => {
     Claude: "unknown",
     constructor: "unknown",
   })) {
-    assert.equal(one(agent("t1", "idle", app)).agentType, expected);
+    assert.equal(one(agent("t1b", "idle", app)).agentType, expected);
   }
   assert.equal(
-    one({ ...agent("t1"), status: { state: "blocked", kind: "auth" } }).agentType,
+    one({ ...agent("t1b"), status: { state: "blocked", kind: "auth" } }).agentType,
     "unknown",
   );
 });
 
 test("the reading stops for each field with an unusable type", () => {
-  const base = agent("t1");
+  const base = agent("t1b");
   const bad: unknown[] = [
     null,
-    "t1",
+    "t1b",
     { ...base, address: undefined },
     { ...base, address: 1 },
     { ...base, address: "name" },
-    { ...base, address: "t1x" },
     { ...base, state: undefined },
     { ...base, state: "paused" },
     { ...base, reported: "yes" },
@@ -204,30 +206,59 @@ test("the reading stops for each field with an unusable type", () => {
   }
 });
 
+const LONGEST = "t6kf3jk5";
+const addresses = ["t1", "t9", "t10", "t19", "t1b", "t1z", "t20", "t100", "t65jk", LONGEST];
+
+test("the addresses are those of herdr-core 0.1.23", { skip }, async (t) => {
+  // The pairs are from the tests of herdr-core.
+  assert.deepEqual([1, 9, 10, 19, 20, 39, 40, 280, 148_377, 2 ** 32 - 1].map(address), addresses);
+  const core = await fakeHerdrCore(t);
+  core.terminals = addresses.map((value) => agent(value));
+  assert.equal((await snapshot(t, core)).readings.length, addresses.length);
+
+  core.terminals = [];
+  const { readings, last } = run(t, core, 60_000);
+  await until(() => readings().length === 1);
+  for (const [index, value] of addresses.entries()) {
+    core.terminals.push(agent(value));
+    core.event("created");
+    await until(() => readings().length === index + 2);
+    assert.equal(last().readings.length, index + 1);
+  }
+
+  for (const value of ["t0", "t01", "t1a", "t1l", "t1B", "t", "", "tb", "T1", `${LONGEST}0`]) {
+    assert.throws(() => one(agent(value)), { message: unusable }, value);
+  }
+  for (const value of [`t1${PLANTED}`, `${PLANTED}`]) {
+    core.terminals = [agent(value)];
+    await fails(t, core, unusable);
+  }
+});
+
 test("a missing process gives no session, and missing optional fields have their default", () => {
-  assert.equal(one({ ...agent("t1"), foreground: null }).session, null);
-  assert.equal(one(agent("t1"), { processStart: () => undefined }).session, null);
-  const { leftOut } = readCoreTerminals(list({ address: "t1", state: "live" }), keys);
+  assert.equal(one({ ...agent("t1b"), foreground: null }).session, null);
+  assert.equal(one(agent("t1b"), { processStart: () => undefined }).session, null);
+  const { leftOut } = readCoreTerminals(list({ address: "t1b", state: "live" }), keys);
   assert.equal(leftOut.neverReported, 1);
 });
 
 test("slots and sessions change only with their proof", () => {
-  const first = one(agent("t1"));
-  assert.deepEqual(one(agent("t1", "idle")).session, first.session);
+  const first = one(agent("t1b"));
+  assert.deepEqual(one(agent("t1b", "idle")).session, first.session);
   // Another app in the same process, a new process, and a reused process ID.
   for (const next of [
-    one(agent("t1", "working", "codex")),
-    one(agent("t1", "working", `${PLANTED}_app`)),
-    one(agent("t1", "working", "claude-code", 102)),
-    one(agent("t1"), { processStart: () => "2" }),
+    one(agent("t1b", "working", "codex")),
+    one(agent("t1b", "working", `${PLANTED}_app`)),
+    one(agent("t1b", "working", "claude-code", 102)),
+    one(agent("t1b"), { processStart: () => "2" }),
   ]) {
     assert.equal(next.slot, first.slot);
     assert.notEqual(next.session, first.session);
   }
   for (const next of [
-    one(agent("t2")),
-    one(agent("t1"), { coreId: "another" }),
-    one(agent("t1"), { key: new Uint8Array(32).fill(1) }),
+    one(agent("t2k")),
+    one(agent("t1b"), { coreId: "another" }),
+    one(agent("t1b"), { key: new Uint8Array(32).fill(1) }),
   ]) {
     assert.notEqual(next.slot, first.slot);
     assert.notEqual(next.session, first.session);
@@ -235,7 +266,7 @@ test("slots and sessions change only with their proof", () => {
 });
 
 test("the order of the readings does not follow the addresses", () => {
-  const addresses = Array.from({ length: 20 }, (_, index) => agent(`t${index}`));
+  const addresses = Array.from({ length: 20 }, (_, index) => agent(address(index + 1)));
   const slots = readCoreTerminals(list(...addresses), keys).readings.map(({ slot }) => slot);
   assert.deepEqual(slots, [...slots].sort());
 });
@@ -254,7 +285,7 @@ test("the process start time comes from the running process", { skip }, (t) => {
 });
 
 test("a list can have 512 terminals, not 513", () => {
-  const many = Array.from({ length: 513 }, (_, index) => agent(`t${index}`));
+  const many = Array.from({ length: 513 }, (_, index) => agent(address(index + 1)));
   assert.equal(readCoreTerminals(list(...many.slice(1)), keys).readings.length, 512);
   assert.throws(() => readCoreTerminals(list(...many), keys), /more than 512 terminals/);
 });
@@ -359,7 +390,7 @@ test("the reading stops for another generation or an unusable identity", { skip 
 
 test("the transport reads split lines and limits their size and time", { skip }, async (t) => {
   const core = await fakeHerdrCore(t);
-  core.terminals = [agent("t1")];
+  core.terminals = [agent("t1b")];
   const send = (write: (socket: Socket, line: string) => void) => {
     core.answer = (request, socket) => {
       if (request.method !== "terminal.list") return false;
@@ -432,7 +463,7 @@ test("the endpoint check accepts mode 0755 only in a private folder", { skip }, 
 
 test("title events do not start a reading and status events do", { skip }, async (t) => {
   const core = await fakeHerdrCore(t);
-  core.terminals = [agent("t1")];
+  core.terminals = [agent("t1b")];
   const { readings } = run(t, core, 60_000);
   await until(() => readings().length === 1);
   for (let index = 0; index < 200; index++) core.event("title", { title: `${PLANTED}_${index}` });
@@ -485,23 +516,23 @@ test("a replacement in a slot gives a new session", { skip }, async (t) => {
     await until(() => readings().length > count);
     sessions.push(last().readings[0]!.session);
   };
-  core.terminals = [agent("t1")];
+  core.terminals = [agent("t1b")];
   await until(() => readings().length === 1);
   sessions.push(last().readings[0]!.session);
-  await next(agent("t1", "idle"));
+  await next(agent("t1b", "idle"));
   assert.equal(sessions[1], sessions[0]);
-  await next(agent("t1", "working", "codex"));
+  await next(agent("t1b", "working", "codex"));
   starts.set(102, "5");
-  await next(agent("t1", "working", "codex", 102));
+  await next(agent("t1b", "working", "codex", 102));
   starts.set(102, "9");
-  await next(agent("t1", "working", "codex", 102));
+  await next(agent("t1b", "working", "codex", 102));
   assert.equal(new Set(sessions).size, 4);
   assert.equal(new Set(readings().map(({ readings }) => readings[0]!.slot)).size, 1);
 });
 
 test("a restart of the core gives one gap, then a new reading", { skip }, async (t) => {
   const core = await fakeHerdrCore(t);
-  core.terminals = [agent("t1")];
+  core.terminals = [agent("t1b")];
   const { events, readings } = run(t, core, 60_000);
   await until(() => readings().length === 1);
   await core.stop();
@@ -556,10 +587,10 @@ test("several notifications in one chunk and one in two parts are read", { skip 
 
 test("missed events and a silent core give a gap", { skip }, async (t) => {
   const core = await fakeHerdrCore(t);
-  core.terminals = [agent("t1")];
+  core.terminals = [agent("t1b")];
   const watch = run(t, core, 60_000);
   await until(() => watch.readings().length === 1);
-  core.notify({ method: "missed", params: { seq: 9, terminals: [agent("t1", "done")] } });
+  core.notify({ method: "missed", params: { seq: 9, terminals: [agent("t1b", "done")] } });
   await until(() => watch.events.length === 3);
   assert.equal(watch.events[1], "gap");
   assert.deepEqual(watch.events[2], watch.events[0]);
@@ -615,7 +646,7 @@ test("a watch stops for an unusable message and does not connect again", { skip 
     [(core) => core.notify({ method: `${PLANTED}_method` }), unusable],
     [
       (core) => {
-        core.terminals = [agent("t1", `${PLANTED}_state`)];
+        core.terminals = [agent("t1b", `${PLANTED}_state`)];
         core.event("status");
       },
       /unknown state/,
@@ -630,7 +661,7 @@ test("a watch stops for an unusable message and does not connect again", { skip 
   ];
   for (const [change, message] of cases) {
     const core = await fakeHerdrCore(t);
-    core.terminals = [agent("t1")];
+    core.terminals = [agent("t1b")];
     const { provider, readings } = run(t, core, 60_000);
     await until(() => readings().length === 1);
     change(core);
@@ -664,7 +695,7 @@ test("a watch ends at its limit and closes both connections", { skip }, async (t
 });
 
 test("the fixtures plant a value in each dropped field", () => {
-  const { foreground: process, status: word, ...rest } = agent("t1");
+  const { foreground: process, status: word, ...rest } = agent("t1b");
   assert.deepEqual(process, foreground(101));
   assert.deepEqual(word, status("working", "claude-code"));
   assert.ok(JSON.stringify(rest).split(PLANTED).length > 14);

@@ -11,6 +11,19 @@ export const sinceText = "2026-01-02T03:04:05.678Z";
 
 type Fields = Record<string, unknown>;
 
+const symbols = "0123456789bcdfghjkmnpqrstvwxyz";
+
+/** The address of terminal number `count`, from 1. The core never uses a number again. */
+export function address(count: number): string {
+  let rest = count - 1;
+  let size = 9;
+  let length = 0;
+  for (; rest >= size; size *= 30, length++) rest -= size;
+  let tail = "";
+  for (; length > 0; length--, rest = Math.floor(rest / 30)) tail = symbols[rest % 30] + tail;
+  return `t${rest + 1}${tail}`;
+}
+
 export function foreground(pid: number) {
   return { pid, name: `${PLANTED}_name`, argv: [`${PLANTED}_arg`], cwd: `/${PLANTED}/cwd` };
 }
@@ -102,7 +115,7 @@ export async function fakeHerdrCore(t: Context) {
       for (const socket of subscribers) socket.write(line);
     },
     event(type: string, data: Fields = {}) {
-      core.notify({ method: "event", params: { seq: 1, type, terminal: "t1", data } });
+      core.notify({ method: "event", params: { seq: 1, type, terminal: "t1b", data } });
     },
     dropConnections() {
       for (const socket of sockets) socket.destroy();
