@@ -66,6 +66,7 @@ import {
 import { ErrorCode, ErrorResponse, IssueDetail } from "./errors";
 import {
   GitHubBranchPage,
+  GitHubCiStatus,
   GitHubCommitPage,
   GitHubIssuePage,
   GitHubPullRequestPage,
@@ -75,6 +76,7 @@ import {
 } from "./github-repositories";
 import {
   GITHUB_BRANCH_MAX_PAGE,
+  GITHUB_CI_STATUS_MAX_COMMITS,
   GITHUB_COMMIT_MAX_PAGE,
   GITHUB_ISSUE_MAX_PAGE,
   GITHUB_PULL_REQUEST_MAX_PAGE,
@@ -270,6 +272,7 @@ const components = {
   GitHubRepositoryStateEnvelope: dataEnvelope(GitHubRepositoryState),
   GitHubRepositoryResultEnvelope: dataEnvelope(GitHubRepositoryResult),
   GitHubBranchPageEnvelope: dataEnvelope(GitHubBranchPage),
+  GitHubCiStatusEnvelope: dataEnvelope(GitHubCiStatus),
   GitHubCommitPageEnvelope: dataEnvelope(GitHubCommitPage),
   GitHubIssuePageEnvelope: dataEnvelope(GitHubIssuePage),
   GitHubPullRequestPageEnvelope: dataEnvelope(GitHubPullRequestPage),
@@ -2066,6 +2069,49 @@ export function buildOpenApiDocument(sessionCookieName: string) {
             ),
             "429": githubLimit,
             "503": errorResponse("GitHub issues are temporarily unavailable."),
+            ...PROJECT_ERRORS,
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/projects/{projectId}/github-repository/ci-status": {
+        get: {
+          operationId: "getGitHubCiStatus",
+          description:
+            "Use a Personal Owner or Team Member session, as for the four lists. This request has its own user limit. The result combines GitHub checks and commit statuses. It contains no names, links or logs.",
+          summary: "Read the CI status of commits in the active project's verified repository.",
+          security: SESSION_SECURITY,
+          parameters: [
+            workspaceIdParameter,
+            projectIdParameter,
+            {
+              name: "revision",
+              in: "query",
+              required: true,
+              description: "The current GitHub repository connection revision.",
+              schema: { type: "integer", minimum: 0, maximum: 2147483647 },
+            },
+            {
+              name: "sha",
+              in: "query",
+              required: true,
+              description:
+                "From 1 to 20 different full commit IDs in lowercase, with commas between.",
+              schema: {
+                type: "string",
+                pattern: `^[a-f0-9]{40}(,[a-f0-9]{40}){0,${GITHUB_CI_STATUS_MAX_COMMITS - 1}}$`,
+              },
+            },
+          ],
+          responses: {
+            "200": successResponse(
+              "One item for each commit in the order of the request. A null ci indicates a commit that GitHub does not know. The state none indicates a commit without checks and statuses. The status unavailable has no items and indicates that the CI status is not known.",
+              "GitHubCiStatusEnvelope",
+            ),
+            "409": errorResponse(
+              "The connection, project, or GitHub permissions do not permit the request.",
+            ),
+            "429": githubLimit,
+            "503": errorResponse("GitHub is temporarily unavailable."),
             ...PROJECT_ERRORS,
           },
         },

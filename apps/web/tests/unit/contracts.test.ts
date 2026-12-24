@@ -3,6 +3,7 @@ import {
   ERROR_STATUS,
   ErrorCode,
   CreateFeedbackInput,
+  GitHubCiStatusQuery,
   GitHubCommitQuery,
   GitHubIssuePage,
   GitHubPullRequestPage,
@@ -115,6 +116,42 @@ describe("GitHub commit query", () => {
   });
 });
 
+describe("GitHub CI status query", () => {
+  const sha = (i: number) => i.toString(16).padStart(40, "a");
+  const list = (length: number) => Array.from({ length }, (_, i) => sha(i));
+
+  it("accepts 1 to 20 different commit IDs and keeps their order", () => {
+    for (const ids of [list(1), list(20), [sha(2), sha(1)]])
+      expect(GitHubCiStatusQuery.parse({ revision: "1", sha: ids.join(",") })).toEqual({
+        revision: 1,
+        sha: ids,
+      });
+  });
+
+  it.each([
+    ["no value", undefined],
+    ["an empty value", ""],
+    ["21 IDs", list(21).join(",")],
+    ["the same ID twice", [sha(1), sha(2), sha(1)].join(",")],
+    ["an upper case ID", sha(1).toUpperCase()],
+    ["a short ID", sha(1).slice(1)],
+    ["a long ID", sha(1) + "a"],
+    ["another character", sha(1).slice(1) + "g"],
+    ["a branch name", "main"],
+    ["an empty entry", sha(1) + ","],
+    ["a space", sha(1) + ", " + sha(2)],
+  ])("refuses %s", (_, value) => {
+    expect(GitHubCiStatusQuery.safeParse({ revision: "1", sha: value }).success).toBe(false);
+  });
+
+  it("requires the revision and refuses other parameters", () => {
+    expect(GitHubCiStatusQuery.safeParse({ sha: sha(1) }).success).toBe(false);
+    expect(GitHubCiStatusQuery.safeParse({ revision: "1", sha: sha(1), page: "1" }).success).toBe(
+      false,
+    );
+  });
+});
+
 it("requires bounded labels and assignees with their counts for each GitHub issue", () => {
   const item = {
     number: 12,
@@ -168,6 +205,7 @@ describe("GitHub pull request listing", () => {
       author: null,
       mergedAt: null,
       closedAt: null,
+      headSha: null,
       labels: [],
       labelCount: 0,
       reviewers: [],

@@ -147,6 +147,7 @@ const pathDenialCodes: Record<string, Record<string, ErrorCode>> = {
   listGitHubBranches: workspaceErrors("projectId"),
   listGitHubCommits: workspaceErrors("projectId"),
   listGitHubIssues: workspaceErrors("projectId"),
+  getGitHubCiStatus: workspaceErrors("projectId"),
   createConnectedPullRequestLink: workspaceErrors("projectId", "taskId"),
   listTaskGitHubAttachments: workspaceErrors("projectId", "taskId"),
   createTaskGitHubAttachment: workspaceErrors("projectId", "taskId"),
@@ -416,6 +417,7 @@ async function prepare(operation: Operation) {
     "listGitHubBranches",
     "listGitHubCommits",
     "listGitHubIssues",
+    "getGitHubCiStatus",
     "createConnectedPullRequestLink",
     "createCompletedSessionAssociation",
     "resolveCompletedSessionPullRequest",
@@ -964,6 +966,10 @@ async function prepare(operation: Operation) {
       query: "?revision=1",
       data: record({ items: includes({ number: 42, title: "Matrix issue" }) }),
     },
+    getGitHubCiStatus: {
+      query: "?revision=1&sha=" + commitSha,
+      data: { status: "unavailable", items: [] },
+    },
     listRepositoryLinks: { data: includes({ id: params.linkId }) },
     createRepositoryLink: {
       body: { url: newUrl, creationKey: uuidv7() },
@@ -1391,11 +1397,11 @@ afterAll(() => db.$disconnect());
 it("keeps the single-field and parent-field denial pairs", () => {
   const pairs = operations.map(pathDenialPairs);
   const parentPairs = pairs.map((items) => items.filter((pair) => pair.foreignFields.length > 1));
-  expect(parentPairs.flat()).toHaveLength(95);
-  expect(parentPairs.filter((items) => items.length > 0)).toHaveLength(57);
+  expect(parentPairs.flat()).toHaveLength(96);
+  expect(parentPairs.filter((items) => items.length > 0)).toHaveLength(58);
   expect(
     pairs.flat().filter((pair) => pair.foreignFields.length === 1 && !pair.relatedBody),
-  ).toHaveLength(182);
+  ).toHaveLength(184);
   expect(pairs.flat().filter((pair) => pair.relatedBody)).toHaveLength(7);
 });
 

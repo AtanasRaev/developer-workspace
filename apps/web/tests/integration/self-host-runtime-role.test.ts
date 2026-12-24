@@ -1026,3 +1026,79 @@ it("limits flow updates after setup and an upgrade with default privileges", asy
     await operator.query(`ROLLBACK; RESET search_path; DROP SCHEMA IF EXISTS ${schema} CASCADE`);
   }
 });
+
+it("extends the permission range for present rows, the previous version and the runtime role", async () => {
+  const schema = identifier(`ci_permissions_${randomBytes(6).toString("hex")}`);
+  const client = new Client(poolConfig(runtimeUrl));
+  const read = (name: string) =>
+    readFile(`prisma/migrations/${name}/migration.sql`, "utf8").then((sql) => operator.query(sql));
+  const table = `${schema}."ProjectGitHubRepository"`;
+  // The physical row version and the function identity show a rewrite or a replacement.
+  const rows = async () =>
+    (await operator.query(`SELECT xmin, ctid, * FROM ${table} ORDER BY "projectId"`)).rows;
+  const guard = async () =>
+    (
+      await operator.query(
+        `SELECT oid, proowner, proacl, prosecdef, proconfig, prosrc FROM pg_proc
+          WHERE oid = '${schema}.guard_github_list_permissions()'::regprocedure`,
+      )
+    ).rows[0];
+  const save = (mask: number | null) =>
+    client.query(`UPDATE ${table} SET "listPermissions"=$1 WHERE revision=1`, [mask]);
+  try {
+    await operator.query(`CREATE SCHEMA ${schema}; SET search_path TO ${schema};
+      GRANT USAGE ON SCHEMA ${schema} TO devws_app_runtime;
+      CREATE TABLE "ProjectGitHubRepository" (LIKE public."ProjectGitHubRepository");
+      ALTER TABLE "ProjectGitHubRepository" DROP COLUMN "listPermissions", DROP COLUMN "permissionsRevision", DROP COLUMN "connectionId";
+      GRANT SELECT, UPDATE ("accessLost") ON "ProjectGitHubRepository" TO devws_app_runtime;`);
+    await read("20261223120000_github_list_permissions");
+    // Revision 1 is the row that the test changes. The others stay as they are.
+    for (const [revision, binding, lost, mask] of [
+      [1, "app", false, 7],
+      [2, "app", false, 0],
+      [3, "app", false, null],
+      [4, "app", true, null],
+      [5, null, false, null],
+    ])
+      await operator.query(
+        `INSERT INTO "ProjectGitHubRepository" ("workspaceId","projectId",revision,binding,"accessLost","listPermissions","permissionsRevision")
+          VALUES (gen_random_uuid(),gen_random_uuid(),$1,$2,$3,$4,$1)`,
+        [revision, binding, lost, mask],
+      );
+    await client.connect();
+    await expect(save(8)).rejects.toMatchObject({ code: "23514" });
+    await operator.query("GRANT EXECUTE ON FUNCTION guard_github_list_permissions() TO pg_monitor");
+    const [before, function_] = [await rows(), await guard()];
+    await read("20261224200000_github_ci_permissions");
+    expect(await rows()).toEqual(before);
+    const { prosrc, ...identity } = await guard();
+    expect({ ...identity, prosrc: prosrc.replace("0 AND 31", "0 AND 7") }).toEqual(function_);
+    expect(prosrc).not.toBe(function_.prosrc);
+    expect(identity).toMatchObject({
+      prosecdef: false,
+      proconfig: ["search_path=pg_catalog, pg_temp"],
+    });
+    // The previous version writes 0 to 7. The new one writes up to 31.
+    for (const mask of [0, 7, 8, 16, 31, null]) {
+      await save(mask);
+      expect((await client.query(`SELECT * FROM ${table} WHERE revision=1`)).rows).toMatchObject([
+        { listPermissions: mask },
+      ]);
+    }
+    await save(31);
+    for (const mask of [-1, 32]) await expect(save(mask)).rejects.toMatchObject({ code: "23514" });
+    await expect(
+      client.query(`UPDATE ${table} SET "permissionsRevision"=0 WHERE revision=1`),
+    ).rejects.toMatchObject({ code: "23514" });
+    await client.query(`UPDATE ${table} SET "accessLost"=true WHERE revision=1`);
+    expect((await client.query(`SELECT * FROM ${table} WHERE revision=1`)).rows).toMatchObject([
+      { listPermissions: null, permissionsRevision: null, connectionId: expect.any(String) },
+    ]);
+    await expect(
+      client.query(`SELECT ${schema}.guard_github_list_permissions()`),
+    ).rejects.toMatchObject({ code: "42501" });
+  } finally {
+    await client.end();
+    await operator.query(`ROLLBACK; RESET search_path; DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+  }
+});

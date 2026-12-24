@@ -587,7 +587,7 @@ export type VerifiedRepository = {
   get: (path: string) => Promise<Response>;
   // One optional GraphQL query. It returns null on a failure or an invalid answer.
   details?: <T>(
-    stage: "reviews" | "branch_details",
+    stage: "reviews" | "branch_details" | "ci_status",
     body: object,
     parse: (value: unknown) => T | null,
   ) => Promise<T | null>;

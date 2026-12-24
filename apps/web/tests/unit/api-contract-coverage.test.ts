@@ -392,6 +392,7 @@ const errorGroups: [number[], string[]][] = [
       "listGitHubBranches",
       "listGitHubCommits",
       "listGitHubIssues",
+      "getGitHubCiStatus",
       "openTaskGitHubAttachment",
       "openCompletedSessionGitHubAttachment",
     ],

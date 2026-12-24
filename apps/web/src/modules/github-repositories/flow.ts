@@ -64,6 +64,11 @@ export function appState(slot: Slot, userId: string, context?: Context): GitHubR
     return hasPermission(slot.listPermissions, permission) ? "available" : "permission_missing";
   }
   const name = GitHubRepositoryName.safeParse(slot.name).data ?? null;
+  // A version without the CI bits saves the same mask as a missing permission. Repeat this
+  // claim only while the check is recent.
+  const saved = context?.slot;
+  const old = saved && !fresh({ slot: saved, started: context.started, sent: context.sent });
+  const ci = availability("ci");
   return {
     revision: slot.revision,
     canVerify: false,
@@ -73,6 +78,7 @@ export function appState(slot: Slot, userId: string, context?: Context): GitHubR
       branches: availability("contents"),
       commits: availability("contents"),
       issues: availability("issues"),
+      ci: old && ci === "permission_missing" ? "unknown" : ci,
     },
     name,
     status: !available && !changed ? "binding_changed" : lost ? "access_lost" : "verified",

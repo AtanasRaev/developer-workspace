@@ -18,7 +18,7 @@ Use a separate public GitHub App. Leave the pilot and production unchanged. Use 
 6. Select **Any account**. Create the App. Generate a client secret and a private key.
 7. In the **Production** environment of the separate **development** Vercel project, set `GITHUB_APP_ID`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY` and `GITHUB_APP_SLUG`. Use the full RSA PEM for the key. Use the last path segment of the public App URL for the slug. Keep secrets in the server settings.
 8. After an approved development deployment, use synthetic values for `code` and `state` on the callback URL. Check for a 303 redirect to `/app?github=failed`. Check that application logs, error reports and application traces exclude both values.
-9. Install the App on one selected test repository. Use the [Personal connection API](api.md#personal-github-app-connections-implemented-g2). Check connection, access loss, recovery and disconnect. Disconnect does not uninstall the App.
+9. Install the App on one selected test repository. If the App is already installed, the installation owner must accept new permissions. Without **Contents**, **Checks** and **Commit statuses**, only the [CI status](api.md#github-ci-status-implemented-g6d) reports a missing permission. The lists need no new permission. Use the [Personal connection API](api.md#personal-github-app-connections-implemented-g2). Check connection, access loss, recovery and disconnect. Disconnect does not uninstall the App.
 
 ## Callback records (Implemented, G2)
 

@@ -6,6 +6,8 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Added
 
+- Implemented the [CI status](docs/api.md#github-ci-status-implemented-g6d) of up to 20 commits for Personal and Team projects with a saved App connection. It combines GitHub checks and commit statuses. Pull request items include the ID of the last commit.
+
 - Implemented [issue labels and assignees](docs/api.md#github-issue-labels-and-assignees-implemented-g6c) in the issue list for Personal, Team and pilot connections.
 
 - Implemented [commit authors and branch details](docs/api.md#github-commit-authors-and-branch-details-implemented-g6b) for Personal and Team projects. The commit list accepts a branch. Saved App connections can also show the last commit of each branch and its distance to the default branch.

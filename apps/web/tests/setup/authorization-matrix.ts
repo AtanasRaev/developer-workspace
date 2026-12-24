@@ -248,6 +248,7 @@ export const apiAuthorizationMatrix: Record<string, AccessRule> = {
   listGitHubBranches: session("member"),
   listGitHubCommits: session("member"),
   listGitHubIssues: session("member"),
+  getGitHubCiStatus: session("member"),
   listRepositoryLinks: session("personalOwner"),
   createRepositoryLink: session("personalOwner"),
   updateRepositoryLink: session("personalOwner"),

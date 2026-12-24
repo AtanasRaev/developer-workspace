@@ -289,8 +289,9 @@ Use `GET /api/v1/workspaces/{id}/projects/{projectId}/github-repository/pull-req
 - `state` accepts `open` (default), `closed` or `all`. GitHub includes merged pull requests in `closed`. It has no filter for merged pull requests alone. An invalid or repeated value gives 400.
 - A 200 response contains `data.items`, `data.hasNext`, `data.limitReached` and `data.reviews`. If GitHub has more items after page 50, `hasNext` is false and `limitReached` is true. Each page has up to 20 items in descending order of creation time. Keep the same state on the next page. The list can change between requests.
 
-Each item has `number`, `title`, `url`, `draft`, `state`, `mergedAt` and `closedAt`. Times can be null. A merge time gives the item state `merged`. Other states are `open` and `closed`. Drafts use the same state filter. A new task or session link still requires an open pull request.
+Each item has `number`, `title`, `url`, `draft`, `state`, `mergedAt`, `closedAt` and `headSha`. Times can be null. A merge time gives the item state `merged`. Other states are `open` and `closed`. Drafts use the same state filter. A new task or session link still requires an open pull request.
 
+- `headSha` is the full ID of the last commit. Use it to read the [CI status](#github-ci-status-implemented-g6d). It is null if GitHub gives no usable ID.
 - `author` has a `login` and a `type` of `user` or `bot`. A deleted author gives null.
 - `labels` gives up to ten names and colors. Each color has six hexadecimal digits or is null. `labelCount` gives the total.
 - `reviewers` gives up to ten entries, with requests first. Each has `login`, `type`, `requested` and `result`. For type `team`, the login is the team slug or name. The list omits unavailable identities, for example an unusual login or a review by an organization. It also omits the name of a secret team. The `reviewerCount` total includes them. Subtract the list length from the total for the number of other entries.
@@ -314,7 +315,7 @@ Use the same session, project and `revision` rules as for [pull requests](#githu
 
 - Each entry has `name`, `isDefault`, `lastCommit` and `comparison`.
 - `lastCommit` has the same fields as a commit item. GitHub gives fewer linked accounts here than in the commit list. A commit of a bot can have a null author. A null `lastCommit` with available details means that the branch was deleted after GitHub made the list.
-- `comparison` compares the branch with the default branch. `aheadBy` counts the commits that only the branch has. `behindBy` counts the commits that only the default branch has. Null means that GitHub gave no comparison for this commit, for example because the branches have no common history. Do not show null as zero. If the repository has no default branch, `comparison` is null in all entries.
+- `comparison` compares the branch with the default branch. `aheadBy` counts the commits that only the branch has. `behindBy` counts the commits that only the default branch has. Null means that GitHub gave no comparison for this commit, for example because the branches have no common history. Do not show null as zero. If the repository has no default branch, `comparison` is null in all entries. The details stay available.
 - With `details: "unavailable"`, `isDefault`, `lastCommit` and `comparison` are null in all entries. The names stay complete. The pilot always gives this value. A failed, incomplete or invalid query also gives it. An empty page of a saved connection gives `available`.
 - If the page has an existing branch and GitHub makes no comparison at all, the server treats the query as failed. It gives `details: "unavailable"` and writes the diagnostic with the stage `branch_details`. One missing comparison beside a good one stays null. A page is also unavailable if GitHub cannot compare any of its branches, for example because none has a common history with the default branch.
 
@@ -330,7 +331,44 @@ A 200 response contains `data.items`, `data.filteredPullRequests`, `data.hasNext
 - `labels` and `labelCount` follow the same rules as for pull requests: up to ten names and colors, and the total. If GitHub gives a label only as text, the color is null. A label without a usable name has the name `Untitled label`.
 - `assignees` gives the `login` and the `type` (`user` or `bot`) of up to ten assignees. `assigneeCount` gives the total. An unavailable identity, for example an unusual login, counts but has no entry. Subtract the list length from the total for the number of other assignees.
 
-An unusual label or assignee does not affect the other fields. If the labels or assignees of an issue are not a list, the request gives 503. GitHub can give null for no assignees. The server ignores these fields of a pull request. The labels and assignees come from the same GitHub request as the issues.
+An unusual label or assignee does not affect the other fields. If the labels or assignees of an issue are not a list, the request gives 503. A null or missing assignee list gives an empty list with the count 0. The server ignores these fields of a pull request. The labels and assignees come from the same GitHub request as the issues.
+
+### GitHub CI status (Implemented, G6d)
+
+Use `GET .../github-repository/ci-status?revision=<n>&sha=<list>` to read if CI passed, failed, is running or does not exist. Use the same session, project and `revision` rules as for [pull requests](#github-pull-request-details-implemented-g6a). The request changes nothing on GitHub. The four lists do not contain the CI status and do not wait for it.
+
+- `sha` takes 1 to 20 different full commit IDs in lowercase, with commas between them. Send the parameter only once. An invalid ID, the same ID twice or more than 20 IDs give 400.
+- Use the IDs that the lists give: `headSha` of a pull request, `lastCommit.sha` of a branch and `sha` of a commit.
+
+A 200 response contains `data.status` and `data.items`. With `status: "available"`, there is one item for each commit in the order of the request. Each item has `sha` and `ci`.
+
+- `ci` is null if GitHub does not know this ID or if it is not the ID of a commit.
+- `ci.state` combines the checks and the commit statuses. GitHub decides it. The server does not calculate a state of its own, so the state can differ from the counts.
+
+| `state`   | Meaning                                                                         |
+| --------- | ------------------------------------------------------------------------------- |
+| `none`    | GitHub has neither a check nor a status for this commit. This is not a success. |
+| `pending` | GitHub waits for a result (`PENDING` or `EXPECTED`).                            |
+| `success` | `SUCCESS`                                                                       |
+| `failure` | `FAILURE`                                                                       |
+| `error`   | `ERROR`                                                                         |
+
+`ci.counts` gives `total`, `passed`, `failed`, `pending` and `skippedOrNeutral`. It counts check runs and commit statuses together. Both use this mapping:
+
+| Count              | GitHub values                                                                               |
+| ------------------ | ------------------------------------------------------------------------------------------- |
+| `passed`           | `SUCCESS`                                                                                   |
+| `failed`           | `FAILURE`, `ERROR`, `ACTION_REQUIRED`, `CANCELLED`, `STALE`, `STARTUP_FAILURE`, `TIMED_OUT` |
+| `pending`          | `EXPECTED`, `IN_PROGRESS`, `PENDING`, `QUEUED`, `WAITING`                                   |
+| `skippedOrNeutral` | `NEUTRAL`, `SKIPPED`, `COMPLETED` (a check that ended without a more specific result)       |
+
+`counts` is null if GitHub gives a value that is not in this table or if the numbers do not agree with the total. The state stays. Do not show null as zero.
+
+With `status: "unavailable"`, `items` is empty and the CI status is not known. The pilot always gives this value without a GitHub request. A failed, incomplete or invalid query, a time limit and a GitHub limit also give it. One unusable commit makes the complete answer unavailable. Show "CI unknown", never `none`. The server uses this value and not 503 because it confirmed the access at this point. Only the CI result is missing. If the server cannot confirm the access, the request gives the same errors as a list. For a 503, also show "CI unknown". Neither answer changes the connection.
+
+The request needs Contents, Checks and Commit statuses read access. If one is missing, it gives `409 CONFLICT` with the detail `github_ci_permission`. Lost access gives `github_ci_access_lost`. The response contains no names, links, descriptions or logs of checks. See [saved repository lists](#saved-repository-lists-implemented-g3-part-1) for access checks and limits.
+
+**Not verified.** GitHub documents the permissions of the REST endpoints for checks and statuses, but not those of this GraphQL field. The live test must confirm that these three permissions are sufficient.
 
 ### Link an open pull request to a task (Implemented, v0.3)
 
@@ -746,7 +784,7 @@ The required GitHub role is admin for private and internal repositories. Public 
 
 Every current Member who can read the project can read the state and the [four lists](#saved-repository-lists-implemented-g3-part-1). A Member other than the Owner gets `canCheck: false`. The only loss reasons for this Member are `owner_changed` and `access_denied`. The state omits the GitHub identity, role, installation and confirmation.
 
-A successful access check is valid for ten minutes. When it expires, each of the four lists can start a check for the connector at the same time. The shared limit of 20 automatic checks per Team connection per UTC minute allows five Members to load all four lists at once. Additional checks give 429. The per-user limits and the installation pause still apply.
+A successful access check is valid for ten minutes. When it expires, each of the four lists can start a check for the connector at the same time. The shared limit of 20 automatic checks per Team connection per UTC minute allows five Members to load all four lists at once. Additional checks give 429. A check for the [CI status](#github-ci-status-implemented-g6d) counts in the same limit. The per-user limits and the installation pause still apply.
 
 An ownership transfer stops the lists immediately. The state gives `access_lost`, `owner_changed` and a null URL. The new Owner can disconnect and connect with their own GitHub account. If the original Owner gets the Team back, the next list requires a new check. If the connector leaves the Team, the database disconnects the repository.
 
@@ -828,19 +866,35 @@ For a choice, a manual check or an automatic check, `verifiedAt` records the dat
 
 The server checks access again at 9 minutes 50 seconds. This gives a margin of 10 seconds before the ten-minute limit. An event during the first repository choice can arrive before the server saves the connection. In this case the ten-minute limit still applies. An event during recovery sets the event time on the lost connection. Only a successful check can restore access. A database round trip of 10 seconds or more also requires a new check. If access expires during a list request, the server can check once more and repeat the read once. A second expiry gives 503. The server discards expired data.
 
-The state request for the pilot or a saved connection uses one SQL statement. A saved list checks access in one statement immediately before each data request and again after token cleanup. Each data request includes the installation pause check. The final check of a pull request or branch page also includes this pause. Each statement checks the session, caller membership, connector ownership, project and connection together. The final statement decides the response. A change that commits after that statement starts is a later event.
+The state request for the pilot or a saved connection uses one SQL statement. A saved list checks access in one statement immediately before each data request and again after token cleanup. Each data request includes the installation pause check. The final check of a pull request page, a branch page or a CI status also includes this pause. Each statement checks the session, caller membership, connector ownership, project and connection together. The final statement decides the response. A change that commits after that statement starts is a later event.
 
 A list can use a successful check of the same connection that finishes during the request. This includes a manual check. If another check saves a visibility loss on the same connection, each list returns its access loss code. A disconnect and a new choice invalidate the old request even for the same repository and revision.
 
 One list request can make at most four full access checks and two attempts to read the page. Each attempt makes one REST list request at most. A nonempty pull request or branch page can also use one GraphQL query within the same six seconds. The server can check at entry, after expiry and after a data denial. If an earlier or simultaneous denial conflicts with a saved success, the server can make one additional check per request. A second unresolved conflict gives 503.
 
+A [CI status](#github-ci-status-implemented-g6d) request uses the same checks. Each attempt sends one GraphQL query and no REST list request.
+
+The number of GitHub requests for one project page includes the installation, token, scope and token cleanup requests:
+
+| Request                                            | GitHub requests | GraphQL queries among them |
+| -------------------------------------------------- | --------------- | -------------------------- |
+| Pull requests or branches                          | 6 each          | 1 each                     |
+| Commits or issues                                  | 5 each          | 0                          |
+| CI status for up to 20 commits                     | 5               | 1                          |
+| One full access check                              | 6               | 0                          |
+| All four lists with recent access                  | 22              | 2                          |
+| The four lists and the CI status of all 60 commits | 37              | 5                          |
+| The same after the access check expired            | 61              | 5                          |
+
+The last row assumes that all four lists start a check at the same time and that the CI requests follow the lists. A CI request that also needs a check adds 6. With all repetitions, one CI request makes at most 34 GitHub requests: four checks and two attempts.
+
 - A stale revision, a lost connection or a missing permission gives `409 CONFLICT`. A temporary failure gives `503 SERVICE_UNAVAILABLE`. The server returns no list in either case.
 - A 401, 403 without a rate limit, 404 or 410 from the list endpoint causes one full access check. If access and permission still apply, the failed request gives 503. For commits of a selected branch it gives `github_branch_unavailable`.
-- The four lists share a limit of 30 requests per user per UTC minute. Excess requests give `429 RATE_LIMITED`. A REST rate limit pauses requests for the installation across servers and gives 503. See [installation limits](database.md#github-list-permissions-implemented-g3-part-1).
+- The four lists share a limit of 30 requests per user per UTC minute. The CI status has a separate limit of 30, so it cannot use the requests of the lists. Excess requests give `429 RATE_LIMITED`. A REST rate limit pauses requests for the installation across servers and gives 503. See [installation limits](database.md#github-list-permissions-implemented-g3-part-1).
 
-A GraphQL refusal or error alone never starts a check or records access loss. The GraphQL hourly limit stops only the review and branch queries until reset. A secondary limit or `Retry-After` on one of these queries permits the current REST page and pauses later installation requests. A separate installation pause before the query or final check blocks the page. A limit on the token cleanup of the same request does not block its finished page.
+A GraphQL refusal or error alone never starts a check or records access loss. The GraphQL hourly limit stops only the review, branch and CI queries until reset. A secondary limit or `Retry-After` on one of these queries permits the current answer and pauses later installation requests, including the lists. A separate installation pause before the query or final check blocks the answer with 503. A limit on the token cleanup of the same request does not block its finished page.
 
-A failed query writes the server diagnostic `github.saved_operation_failed` with the stage `reviews` or `branch_details`, the outcome and the HTTP status only.
+A failed query writes the server diagnostic `github.saved_operation_failed` with the stage `reviews`, `branch_details` or `ci_status`, the outcome and the HTTP status only.
 
 The repository state can include `capabilities` on GET and manual check. The choice receipt keeps its G2 fields. Read the state after a choice. The pilot field `canVerify` stays false for saved connections.
 
@@ -850,8 +904,11 @@ The repository state can include `capabilities` on GET and manual check. The cho
 | `pullRequests`          | Pull requests read permission                                        |
 | `branches`, `commits`   | Contents read permission                                             |
 | `issues`                | Issues read permission                                               |
+| `ci`                    | Contents, Checks and Commit statuses read permissions                |
 
 Each list value is `available` or `permission_missing` from the last successful check. It is `unknown` if the permission record is missing or its revision differs from the current revision. This includes a successful G2 check after rollback. It is also `unknown` after a loss or when the Owner cannot check. A list request always checks the current installation permissions.
+
+For `ci`, the server repeats `permission_missing` only while the last check is valid (at most ten minutes, and no later access event). Then the value is `unknown` until the next check. A previous application version saves the permission record without the two CI permissions. This rule prevents a false claim that they are missing. A CI request always checks the current installation permissions, so it can succeed while the state still gives `permission_missing` or `unknown`.
 
 ### Saved links and attachments (Implemented, G3 part 2)
 

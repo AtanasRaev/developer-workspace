@@ -131,7 +131,7 @@ For the Personal connection API, use the [separate development App](github-app-d
 
 ## Saved repository lists (Implemented, G3 part 1)
 
-The [saved list API](api.md#saved-repository-lists-implemented-g3-part-1) uses the development App. It supports installations with all or selected repositories. Each list uses a token for one repository. A missing Issues permission does not block branches or commits. The pilot keeps its existing permission combinations and limits. Keep the pilot settings unchanged. The project page has no new controls.
+The [saved list API](api.md#saved-repository-lists-implemented-g3-part-1) uses the development App. It supports installations with all or selected repositories. Each list uses a token for one repository. A missing Issues permission does not block branches or commits. The pilot keeps its existing permission combinations and limits. Keep the pilot settings unchanged. The project page has no new controls. The pilot has no [CI status](api.md#github-ci-status-implemented-g6d). The request gives `unavailable` without a GitHub request.
 
 ## Saved links and attachments (Implemented, G3 part 2)
 

@@ -159,3 +159,18 @@ it("requires both GraphQL budget headers and bounds the reset delay", async () =
     vi.restoreAllMocks();
   }
 });
+
+it.each([
+  [{ sha: "a1".repeat(20) }, "a1".repeat(20)],
+  [{ sha: "a1".repeat(20), ref: "synthetic-private-value", repo: null }, "a1".repeat(20)],
+  [undefined, null],
+  [null, null],
+  [{}, null],
+  [{ sha: "A1".repeat(20) }, null],
+  [{ sha: "a1" }, null],
+  ["text", null],
+])("gives only the last commit ID and keeps the page (%#)", async (head, headSha) => {
+  const result = await read({ ...base, head });
+  expect(result).toMatchObject({ status: "listed", items: [{ number: 1, headSha }] });
+  expect(JSON.stringify(result)).not.toContain("synthetic-private-value");
+});

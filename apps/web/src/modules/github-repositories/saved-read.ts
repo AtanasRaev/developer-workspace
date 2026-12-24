@@ -88,8 +88,8 @@ export async function readSaved<
       }
       if (result.status === "permission_missing" || result.status === "unavailable")
         operation.failure(result.status);
-      // A list with an optional second request also checks the pause at the end.
-      const page = "reviews" in result || "details" in result;
+      // An answer that can contain a GraphQL result also checks the pause at the end.
+      const page = "reviews" in result || "details" in result || "ci" in result;
       const final = await access.current(page ? "data" : "result");
       // A limit from the optional query or the token cleanup applies to subsequent calls.
       if (final.paused && !operation.ownPause) throw new ApiError("SERVICE_UNAVAILABLE");

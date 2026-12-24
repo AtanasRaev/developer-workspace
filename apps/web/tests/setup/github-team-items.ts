@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { getDb } from "@/lib/db";
 import { savedConnection, sharingConfirmation } from "../fixtures/github-connection";
 import { fakeApp, githubUser, installation, issued, lookup, role } from "./github-app";
-import { repository, issueInstallationPermissions, repositoryUrl } from "./github-pilot";
+import { ciInstallationPermissions, repository, repositoryUrl } from "./github-pilot";
 
 const db = getDb();
 export const prefix = "/repos/TestOwner/TestRepo/";
@@ -13,7 +13,7 @@ export function teamProvider() {
   handlers[lookup[0]!] = () =>
     Response.json({
       ...installation,
-      permissions: issueInstallationPermissions,
+      permissions: ciInstallationPermissions,
       repository_selection: "all",
     });
   handlers[lookup[1]!] = (_, init) =>

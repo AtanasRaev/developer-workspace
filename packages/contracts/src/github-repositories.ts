@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   GITHUB_BRANCH_MAX_PAGE,
   GITHUB_BRANCH_PAGE_SIZE,
+  GITHUB_CI_STATUS_MAX_COMMITS,
   GITHUB_COMMIT_MAX_PAGE,
   GITHUB_COMMIT_PAGE_SIZE,
   GITHUB_COMMIT_SUBJECT_LIMIT,
@@ -40,6 +41,7 @@ export const GitHubRepositoryState = z.object({
       branches: availability,
       commits: availability,
       issues: availability,
+      ci: availability,
     })
     .optional(),
   lossReason: z
@@ -103,6 +105,8 @@ const label = z.object({
     .nullable(),
 });
 
+export const GitHubCommitSha = z.string().length(40).refine(isGitHubCommitSha);
+
 export const GitHubPullRequestItem = z
   .object({
     number: z.int().positive(),
@@ -111,6 +115,7 @@ export const GitHubPullRequestItem = z
     state: z.enum(["open", "closed", "merged"]),
     mergedAt: z.iso.datetime().nullable(),
     closedAt: z.iso.datetime().nullable(),
+    headSha: GitHubCommitSha.nullable(),
     author: actor.nullable(),
     labels: label.array().max(10),
     labelCount: z.int().nonnegative(),
@@ -158,8 +163,6 @@ export const GitHubCommitQuery = z.strictObject({
   ).optional(),
 });
 export type GitHubCommitQuery = z.infer<typeof GitHubCommitQuery>;
-
-export const GitHubCommitSha = z.string().length(40).refine(isGitHubCommitSha);
 
 const GitHubCommitItem = z
   .object({
@@ -232,3 +235,40 @@ export const GitHubIssuePage = z.object({
   limitReached: z.boolean(),
 });
 export type GitHubIssuePage = z.infer<typeof GitHubIssuePage>;
+
+export const GitHubCiStatusQuery = z.strictObject({
+  revision: queryInteger.pipe(revision),
+  // One comma list, because the API refuses a repeated parameter.
+  sha: z
+    .string()
+    .max(GITHUB_CI_STATUS_MAX_COMMITS * 41 - 1)
+    .transform((list) => list.split(","))
+    .pipe(GitHubCommitSha.array().refine((list) => new Set(list).size === list.length)),
+});
+export type GitHubCiStatusQuery = z.infer<typeof GitHubCiStatusQuery>;
+
+const count = z.int().nonnegative();
+export const GitHubCiStatus = z.object({
+  status: z.enum(["available", "unavailable"]),
+  items: z
+    .object({
+      sha: GitHubCommitSha,
+      ci: z
+        .object({
+          state: z.enum(["none", "pending", "success", "failure", "error"]),
+          counts: z
+            .object({
+              total: count,
+              passed: count,
+              failed: count,
+              pending: count,
+              skippedOrNeutral: count,
+            })
+            .nullable(),
+        })
+        .nullable(),
+    })
+    .array()
+    .max(GITHUB_CI_STATUS_MAX_COMMITS),
+});
+export type GitHubCiStatus = z.infer<typeof GitHubCiStatus>;
