@@ -405,6 +405,7 @@ describe("GitHub pilot provider", () => {
 describe("GitHub pilot pull-request reads", () => {
   const permissions = { metadata: "read", pull_requests: "read" };
   const details = {
+    headSha: "b".repeat(40),
     state: "open",
     author: null,
     mergedAt: null,
@@ -422,6 +423,7 @@ describe("GitHub pilot pull-request reads", () => {
     draft: true,
     base: { repo: { id: 44 } },
     html_url: "https://evil.example/ignored",
+    head: { sha: "b".repeat(40), ref: "synthetic-branch-never-return-this", repo: null },
     body: "synthetic-pr-body-never-return-this",
   };
   const next = '<https://api.github.com/repositories/44/pulls?per_page=20&page=2>; rel="next"';

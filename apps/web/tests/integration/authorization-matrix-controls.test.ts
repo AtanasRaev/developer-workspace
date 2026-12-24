@@ -147,6 +147,7 @@ const pathDenialCodes: Record<string, Record<string, ErrorCode>> = {
   listGitHubBranches: workspaceErrors("projectId"),
   listGitHubCommits: workspaceErrors("projectId"),
   listGitHubIssues: workspaceErrors("projectId"),
+  getGitHubCiStatus: workspaceErrors("projectId"),
   createConnectedPullRequestLink: workspaceErrors("projectId", "taskId"),
   listTaskGitHubAttachments: workspaceErrors("projectId", "taskId"),
   createTaskGitHubAttachment: workspaceErrors("projectId", "taskId"),
@@ -416,6 +417,7 @@ async function prepare(operation: Operation) {
     "listGitHubBranches",
     "listGitHubCommits",
     "listGitHubIssues",
+    "getGitHubCiStatus",
     "createConnectedPullRequestLink",
     "createCompletedSessionAssociation",
     "resolveCompletedSessionPullRequest",
@@ -963,6 +965,10 @@ async function prepare(operation: Operation) {
     listGitHubIssues: {
       query: "?revision=1",
       data: record({ items: includes({ number: 42, title: "Matrix issue" }) }),
+    },
+    getGitHubCiStatus: {
+      query: "?revision=1&sha=" + commitSha,
+      data: { status: "unavailable", items: [] },
     },
     listRepositoryLinks: { data: includes({ id: params.linkId }) },
     createRepositoryLink: {

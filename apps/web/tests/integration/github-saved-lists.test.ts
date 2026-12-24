@@ -328,6 +328,7 @@ it("judges each permission separately for selected repositories", async () => {
       branches: capability("contents"),
       commits: capability("contents"),
       issues: capability("issues"),
+      ci: "permission_missing",
     });
   }
 });

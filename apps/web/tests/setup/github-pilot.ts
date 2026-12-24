@@ -63,6 +63,11 @@ export const branchInstallationPermissions = {
 };
 export const branchTokenPermissions = { metadata: "read", contents: "read" };
 export const issueInstallationPermissions = { ...branchInstallationPermissions, issues: "read" };
+export const ciInstallationPermissions = {
+  ...issueInstallationPermissions,
+  checks: "read",
+  statuses: "read",
+};
 export const issueTokenPermissions = { metadata: "read", issues: "read" };
 
 export function mockGitHub(

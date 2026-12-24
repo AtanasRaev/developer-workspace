@@ -482,11 +482,13 @@ async function prepare(operation: Operation, principal: Principal, allowed: bool
   if (
     op.includes("GitHubAttachment") ||
     op.startsWith("listGitHub") ||
+    op === "getGitHubCiStatus" ||
     op === "getGitHubRepositoryConnection" ||
     op === "resolveCompletedSessionPullRequest"
   )
     configureRepositoryProvider(personalId);
   if (target === "team" && op.startsWith("listGitHub")) configureApp();
+  if (target === "team" && op === "getGitHubCiStatus") teamProvider();
   if (connectedWrites.has(op)) configureRepositoryProvider(target === "personal" ? id : personalId);
   if (
     target === "team" &&
@@ -594,6 +596,7 @@ async function prepare(operation: Operation, principal: Principal, allowed: bool
     listGitHubBranches: { query: "?revision=1" },
     listGitHubCommits: { query: "?revision=1" },
     listGitHubIssues: { query: "?revision=1" },
+    getGitHubCiStatus: { query: "?revision=1&sha=" + commitSha },
     createRepositoryLink: {
       body: { creationKey: uuidv7(), url: "https://github.com/example/session-matrix" },
       status: 201,
@@ -709,9 +712,9 @@ async function validateSuccess(operation: Operation, response: Response, status:
 }
 
 it("has one case per published operation and session principal", () => {
-  expect(operations).toHaveLength(113);
+  expect(operations).toHaveLength(114);
   expect(principals).toHaveLength(10);
-  expect(cases).toHaveLength(1130);
+  expect(cases).toHaveLength(1140);
   expect(
     new Set(cases.map(({ operationId, principal }) => `${operationId}:${principal}`)).size,
   ).toBe(cases.length);
