@@ -99,7 +99,7 @@ The CLI does the check before each connection. Node.js has no function for the u
 
 Title, label, size and document events do not start a reading.
 
-If events are missed, a connection ends or an answer is late during a watch, the command prints a gap. Then it connects again, with a wait of 1 to 8 seconds, and prints a new snapshot. herdr-core can also report missed events when another machine connects again. If the first connection fails, or if there is an unusable answer, the command ends with an error.
+If events are missed, a connection ends or an answer is late during a watch, the command prints a gap. Then it prints a new snapshot. After a lost connection, it connects again with a wait of 1 to 8 seconds. herdr-core can also report missed events when another machine connects again. If the first connection fails, or if there is an unusable answer, the command ends with an error.
 
 ## Tests and live check (Implemented part)
 
