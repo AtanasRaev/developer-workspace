@@ -1,0 +1,108 @@
+# herdr-core adapter (Implemented locally, AI Agents phase A1)
+
+The CLI can read agent states from herdr-core on the same computer. `workspace herdr check` prints the readings that a later version can send. **Nothing is sent to a server in this phase.** The command needs no login, device, credential store or network. It writes no files.
+
+herdr-core is not Herdr 0.9.5. The [Herdr 0.9.5 connector](v0.7-herdr.md) stays the only connector that sends data. Its behavior, requests, socket rule and saved state did not change.
+
+## Check command (Implemented)
+
+```sh
+node apps/cli/src/workspace.ts herdr check --provider herdr-core [--endpoint <socket>] [--watch <seconds>] [--json]
+```
+
+- The default socket is `$XDG_RUNTIME_DIR/herdr-core/default.sock`. The CLI does not look in other places. It does not start herdr-core.
+- Without `--watch`, the command prints one snapshot and ends.
+- With `--watch`, the command prints a snapshot and then the changes. The value is a whole number of seconds, 600 or less. The command ends at this limit, after Ctrl+C or when the output closes.
+- `--json` prints one JSON object on each line. It has the same fields as the text.
+
+The first line says that nothing is sent. Each reading line has a slot, a session, the agent type, the state and the time of the last state change:
+
+```text
+slot 1, session 1: claude, working, since 2026-01-02T03:04:05.678Z
+slot 2, session not proven: unknown, idle, since 2026-01-02T03:04:05.678Z
+Terminals left out: 3 never reported a status, 1 without a current status, 2 finished, 0 on other machines.
+```
+
+The slot and session numbers are labels for one run. A random key sets their order, so they do not show the terminal address.
+
+## Read-only limit (Implemented)
+
+herdr-core has no read-only access. Each program that can use its socket can also run commands and control terminals. **The read-only limit is in the CLI code, not in herdr-core.** One function makes all requests (`encodeCoreRequest` in `apps/cli/src/herdr-core-contract.ts`). It permits only these methods, always without parameters:
+
+| Method             | Use                                                         |
+| ------------------ | ----------------------------------------------------------- |
+| `hello`            | Read the protocol generation and the core ID                |
+| `terminal.list`    | Read the list. herdr-core also asks its connected machines  |
+| `events.subscribe` | Learn that something changed (on its own connection, watch) |
+
+An event never supplies a state. It only starts a new reading of the list.
+
+## Agents, fields and states (Implemented)
+
+A terminal is an agent if it is on this machine, is live and has a current reported status. The other terminals are only counted. The address of a terminal on another machine contains `/`. The number of finished terminals comes from herdr-core and can include other machines.
+
+| Data                                                                                                                                                              | Treatment                                                                |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `status.app`                                                                                                                                                      | Shown as a type from a fixed list                                        |
+| `status.state`                                                                                                                                                    | Shown as a state from a fixed list                                       |
+| `status_ms`                                                                                                                                                       | Shown as a UTC time                                                      |
+| Core ID, address, process ID                                                                                                                                      | Read for the local slot and session keys. Not shown                      |
+| `generation`, terminal `state`, `reported`, `hidden_finished`, event type                                                                                         | Checked or counted                                                       |
+| Titles, messages, arguments, folders, names, labels, identity, records, `status.kind`, progress, turn, host name, core name, process name, machines, all new data | Dropped directly after parsing. Not in the output, errors, logs or files |
+
+The agent types are `claude` (also `claude-code`), `codex`, `opencode` and `pi`. `status.app` is optional in the API. A status without a known app name gives `unknown`. The CLI does not use the process name instead.
+
+| herdr-core state | Meaning in the API                           | Devaxis state |
+| ---------------- | -------------------------------------------- | ------------- |
+| `idle`           | The program reports that it is idle          | `idle`        |
+| `working`        | The program reports that it works            | `working`     |
+| `blocked`        | It waits for a permission, answer or sign-in | `blocked`     |
+| `done`           | The program reports that it is done          | `done`        |
+| `error`          | The program reports an error                 | `unknown`     |
+| No status        | It never reported, or it cleared its status  | Left out      |
+| Another word     | Not in protocol generation 1                 | Reading stops |
+
+Devaxis has no error state yet, and an error is not `idle` or `done`. The CLI does not count finished turns or errors.
+
+The CLI checks the type of each field that it uses. Another protocol generation, an unknown state word or an unusable shape stops the reading with a fixed message. New unknown fields are ignored.
+
+## Slots and sessions (Implemented, local only)
+
+- **Slot**: the place. It is an HMAC of the core ID and the terminal address.
+- **Session**: one run of one agent program. It is an HMAC of the slot, the reported app, the foreground process ID and the start time of this process from `/proc`. Another app, another process or a reused process ID gives a new session.
+- If there is no foreground process or no start time, the session is "not proven". There is no start time on a system without `/proc`.
+- The random key is in memory and ends with the command. A private key file and saved sessions are planned for phase B2.
+
+Limits: `/new` in the same process stays the same session. If an agent opens another program in the foreground, for example an editor, the session label changes until that program ends.
+
+## Socket rule (Implemented)
+
+herdr-core makes a socket with mode 0755 in a private folder. For this provider, the CLI accepts each socket mode if these conditions are true:
+
+- The socket and its folder belong to the current user.
+- The folder is a real directory without access for group and others.
+- Each parent folder belongs to root or the current user, and other users cannot change it. A root-owned folder with the sticky bit, such as `/tmp`, is permitted.
+- No part of the path is a symbolic link.
+
+The CLI does the check before each connection. Node.js has no function for the user of the connected process, so the CLI cannot check it without a native module. The private folder is the protection.
+
+## Limits and gaps (Implemented)
+
+| Limit                               | Value                                  |
+| ----------------------------------- | -------------------------------------- |
+| Time for a connection or an answer  | 5 seconds                              |
+| Time without an event or heartbeat  | 45 seconds (a heartbeat comes each 15) |
+| Size of one message                 | 4 MiB                                  |
+| Terminals in one list               | 512, with other machines               |
+| Readings of the list during a watch | One each second                        |
+| Event queue                         | None. Many events are one new reading  |
+
+Title, label, size and document events do not start a reading.
+
+If events are missed, a connection ends or an answer is late during a watch, the command prints a gap. Then it connects again, with a wait of 1 to 8 seconds, and prints a new snapshot. herdr-core can also report missed events when another machine connects again. If the first connection fails, or if there is an unusable answer, the command ends with an error.
+
+## Tests and live check (Implemented part)
+
+The tests use a synthetic server in a private temporary folder. They never connect to a real herdr-core. Run them with `pnpm --filter @devws/cli exec node --test src/herdr-core.test.ts src/herdr-core-check.test.ts`. The shapes follow the public [API description and event format](https://github.com/herdrdev/herdr-core/tree/v0.1.23/schema) of version 0.1.23.
+
+Planned (owner): compare the output with real terminals. Include the app names that Claude Code and Codex report, a replaced agent, an agent that starts again, `/new`, a permission request, an error and a restart of herdr-core.

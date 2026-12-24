@@ -265,7 +265,7 @@ test("notifications give only a fixed word", () => {
   assert.equal(read({ method: "missed", params: { seq: 1, terminals: [] } }), "missed");
   for (const message of [
     {},
-    { method: `${PLANTED}_method` },
+    { method: `${PLANTED}_method`, params: { type: "status" } },
     { method: "event" },
     { method: "event", params: {} },
     { method: "heartbeat", id: 1 },
@@ -276,16 +276,24 @@ test("notifications give only a fixed word", () => {
 });
 
 test("the reading stops for an unusable answer", { skip }, async (t) => {
-  const answers: [string, (id: number) => string, RegExp][] = [
+  const answers: [string, (id: number, result: object) => string, RegExp][] = [
     ["not JSON", () => `{"${PLANTED}`, unusable],
     ["an empty line", () => "", unusable],
-    ["not JSON-RPC 2.0", (id) => JSON.stringify({ id, result: {} }), unusable],
-    ["another ID", (id) => JSON.stringify({ jsonrpc: "2.0", id: id + 1, result: {} }), unusable],
-    ["a text ID", (id) => JSON.stringify({ jsonrpc: "2.0", id: `${id}`, result: {} }), unusable],
+    ["not JSON-RPC 2.0", (id, result) => JSON.stringify({ id, result }), unusable],
+    [
+      "another ID",
+      (id, result) => JSON.stringify({ jsonrpc: "2.0", id: id + 1, result }),
+      unusable,
+    ],
+    [
+      "a text ID",
+      (id, result) => JSON.stringify({ jsonrpc: "2.0", id: `${id}`, result }),
+      unusable,
+    ],
     ["no result", (id) => JSON.stringify({ jsonrpc: "2.0", id }), unusable],
     [
       "a result and an error",
-      (id) => JSON.stringify({ jsonrpc: "2.0", id, result: {}, error: {} }),
+      (id, result) => JSON.stringify({ jsonrpc: "2.0", id, result, error: {} }),
       unusable,
     ],
     [
@@ -314,7 +322,11 @@ test("the reading stops for an unusable answer", { skip }, async (t) => {
       await t.test(`${method}: ${name}`, async (t) => {
         const core = await fakeHerdrCore(t);
         core.answer = (request, socket) =>
-          request.method === method && socket.write(line(request.id) + "\n");
+          request.method === method &&
+          socket.write(
+            line(request.id, method === "hello" ? core.hello : { ...core.list, terminals: [] }) +
+              "\n",
+          );
         await fails(t, core, message);
       });
     }
@@ -561,6 +573,22 @@ test("a list that is late during a watch gives a gap", { skip }, async (t) => {
   assert.equal(events[1], "gap");
   core.answer = undefined;
   await until(() => events.length === 3);
+});
+
+test("the end of the events during a list request gives a gap", { skip }, async (t) => {
+  const core = await fakeHerdrCore(t);
+  let connection: Socket | undefined;
+  core.answer = (request, socket) => {
+    if (request.method === "events.subscribe") connection = socket;
+    if (request.method !== "terminal.list" || core.count("terminal.list") !== 2) return false;
+    connection!.destroy();
+    return true;
+  };
+  const { events, readings } = run(t, core, 60_000);
+  await until(() => readings().length === 1);
+  core.event("status");
+  await until(() => readings().length === 2);
+  assert.equal(events[1], "gap");
 });
 
 test("two connections must reach the same core", { skip }, async (t) => {

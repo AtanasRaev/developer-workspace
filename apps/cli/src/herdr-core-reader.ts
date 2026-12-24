@@ -99,7 +99,6 @@ export class HerdrCoreProvider implements AgentProvider {
     // Events have no queue: many events before the next reading are one flag.
     let changed = false;
     let missed = false;
-    let failure: { error: unknown } | undefined;
     let wake = () => {};
     const open = () =>
       CoreConnection.open(this.#endpoint, signal, this.#limits, {
@@ -109,15 +108,12 @@ export class HerdrCoreProvider implements AgentProvider {
           missed ||= notification === "missed";
           wake();
         },
+        // The other connection then ends with the same error.
         failed: (error) => {
-          failure ??= { error };
-          segment.abort();
+          segment.abort(error);
           wake();
         },
       });
-    const check = () => {
-      if (failure) throw failure.error;
-    };
 
     // After events.subscribe, a connection carries only events. The list needs another one.
     let eventCoreId: string | undefined;
@@ -139,15 +135,15 @@ export class HerdrCoreProvider implements AgentProvider {
         key: this.#key,
         processStart: this.#limits.processStart,
       });
-      check();
+      signal.throwIfAborted();
       await onReading(inventory, stop);
       this.#hasRead = this.#current = true;
       onRead();
       if (watchMs === undefined) return;
-      while (!changed && !failure) await new Promise<void>((resolve) => (wake = resolve));
-      check();
+      while (!changed && !signal.aborted) await new Promise<void>((resolve) => (wake = resolve));
+      signal.throwIfAborted();
       await wait(next - performance.now(), signal);
-      check();
+      signal.throwIfAborted();
       if (missed) await this.#gap();
     }
   }

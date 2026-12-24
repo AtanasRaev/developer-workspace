@@ -20,11 +20,13 @@ const notice =
   "Nothing is sent to a server. This check shows the readings that a later version can send.";
 
 /** Starts the CLI in an empty folder with only the given runtime folder. */
-function check(t: TestContext, runtime: string, ...args: string[]) {
+const check = (t: TestContext, runtime: string, ...args: string[]) => start(t, runtime, args);
+
+function start(t: TestContext, runtime: string, args: string[], env: NodeJS.ProcessEnv = {}) {
   const child = spawn(
     process.execPath,
     [cli, "herdr", "check", "--provider", "herdr-core", ...args],
-    { cwd: runtime, env: { XDG_RUNTIME_DIR: runtime, HOME: runtime, PATH: "" } },
+    { cwd: runtime, env: { XDG_RUNTIME_DIR: runtime, HOME: runtime, PATH: "", ...env } },
   );
   t.after(() => child.kill("SIGKILL"));
   const result = { child, stdout: "", stderr: "" };
@@ -158,6 +160,11 @@ test("an error has a fixed message and no private data", { skip }, async (t) => 
     assert.equal(run.stdout.trimEnd().split("\n").length, 1);
     assert.ok(!run.stdout.includes(PLANTED));
   }
+  // Node diagnostics can print the data of the socket.
+  const debug = start(t, core.runtime, [], { NODE_DEBUG: "net" });
+  assert.equal(await debug.ended, 1);
+  assert.equal(debug.stdout, "");
+  assert.match(debug.stderr, /Disable Node diagnostics before running workspace/);
   const { runtime } = await temporaryRuntime(t);
   const missing = check(t, runtime);
   assert.equal(await missing.ended, 1);
