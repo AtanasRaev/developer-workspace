@@ -545,6 +545,7 @@ describe("GitHub pilot pull-request reads", () => {
     expect(await list()).toEqual({
       status: "listed",
       reviews: "unavailable",
+      limitReached: false,
       items: [
         {
           ...details,
@@ -588,6 +589,7 @@ describe("GitHub pilot pull-request reads", () => {
     expect(await list()).toEqual({
       status: "listed",
       reviews: "unavailable",
+      limitReached: false,
       items: [
         {
           ...details,
@@ -640,6 +642,7 @@ describe("GitHub pilot pull-request reads", () => {
     expect(await list(2)).toEqual({
       status: "listed",
       reviews: "unavailable",
+      limitReached: false,
       items: [],
       hasNext: false,
     });
@@ -663,10 +666,12 @@ describe("GitHub pilot pull-request reads", () => {
   it("does not offer a page beyond the limit", async () => {
     const link = '<https://api.github.com/repositories/44/pulls?page=51>; rel="next"';
     const fetch = mockPullRequests(() => Response.json([openPullRequest], { headers: { link } }));
-    expect(await list(50)).toMatchObject({ status: "listed", hasNext: false });
+    expect(await list(50)).toMatchObject({ status: "listed", hasNext: false, limitReached: true });
     fetch.mockClear();
     expect(await list(51)).toEqual({ status: "temporary_failure" });
     expect(fetch).not.toHaveBeenCalled();
+    mockPullRequests(() => Response.json([openPullRequest]));
+    expect(await list(50)).toMatchObject({ hasNext: false, limitReached: false });
   });
 
   it.each(
@@ -838,6 +843,8 @@ describe("GitHub pilot branch reads", () => {
     expect(await listGitHubBranches(pilot(), 1)).toEqual({
       status: "listed",
       names,
+      items: names.map((name) => ({ name, isDefault: null, lastCommit: null, comparison: null })),
+      details: "unavailable",
       hasNext: true,
       limitReached: false,
     });
@@ -885,6 +892,8 @@ describe("GitHub pilot branch reads", () => {
     expect(await listGitHubBranches(config, 50)).toEqual({
       status: "listed",
       names: [],
+      items: [],
+      details: "unavailable",
       hasNext: false,
       limitReached:
         link === '<https://api.github.com/repositories/44/branches?page=51>; rel="next"',
@@ -957,7 +966,7 @@ describe("GitHub pilot default branch commit reads", () => {
         expect(url.href).toBe(
           "https://api.github.com/repos/TestOwner/Renamed/commits?per_page=20&page=1",
         );
-        return Response.json([rawCommit], {
+        return Response.json([{ ...rawCommit, author: { login: "check[bot]", type: "Bot" } }], {
           headers: { link: '<https://api.github.com/repositories/44/commits?page=2>; rel="next"' },
         });
       },
@@ -973,6 +982,7 @@ describe("GitHub pilot default branch commit reads", () => {
           sha,
           subject: "<img>��Subject",
           committedAt: date,
+          author: { login: "check[bot]", type: "bot" },
           url: `https://github.com/TestOwner/Renamed/commit/${sha}`,
         },
       ],
@@ -1029,6 +1039,69 @@ describe("GitHub pilot default branch commit reads", () => {
     });
     expect(await listGitHubCommits(config, 51)).toEqual({ status: "temporary_failure" });
     expect(fetch).toHaveBeenCalledTimes(5);
+  });
+
+  it.each([
+    [200, "listed"],
+    [404, "unavailable"],
+    [410, "unavailable"],
+    [401, "temporary_failure"],
+    [403, "temporary_failure"],
+    [409, "temporary_failure"],
+    [422, "temporary_failure"],
+  ])("reads a selected branch and maps %i without an access loss", async (status, expected) => {
+    const branch = "release/ü#&50%+,a";
+    const link = new URL("https://api.github.com/repositories/44/commits?per_page=20&page=2");
+    link.searchParams.set("sha", branch);
+    // GitHub can leave a comma in the address.
+    const next = `<${link.href.replaceAll("%2C", ",")}>; rel="next", <${link.href}>; rel="last"`;
+    const fetch = mockCommits((url) => {
+      expect(url.search).toMatch(/^\?sha=release%2F%C3%BC%23%2650%25%2B%2Ca&per_page=20&page=1$/);
+      expect(url.searchParams.get("sha")).toBe(branch);
+      return status === 200
+        ? Response.json([rawCommit], { headers: { link: next } })
+        : new Response(null, { status });
+    });
+    const result = await listGitHubCommits(pilot(), 1, branch);
+    expect(result.status).toBe(expected);
+    if (status === 200) expect(result).toMatchObject({ hasNext: true, items: [{ author: null }] });
+    // The pilot sends no request in addition to the present ones.
+    expect(fetch).toHaveBeenCalledTimes(5);
+  });
+
+  it.each([
+    "?page=2",
+    "?page=2&sha=release%2Fb",
+    "?page=2&sha=release%2Fa&sha=release%2Fa",
+    "?page=2&sha=release%252Fa",
+    "?page=2&sha=",
+  ])("ignores a next page of another branch (%s)", async (search) => {
+    const link = `<https://api.github.com/repositories/44/commits${search}>; rel="next"`;
+    mockCommits(() => Response.json([rawCommit], { headers: { link } }));
+    expect(await listGitHubCommits(pilot(), 1, "release/a")).toMatchObject({ hasNext: false });
+  });
+
+  it.each([
+    [{ login: "reader", type: "User", email: "private@example.com" }, "reader"],
+    [null, undefined],
+    [undefined, undefined],
+    [{}, undefined],
+    [{ login: "private@example.com", type: "User" }, undefined],
+    [{ login: 5, type: "User" }, undefined],
+  ])("gives only the linked account of a commit (%#)", async (author, login) => {
+    const person = { name: "Private private@example.com", email: "private@example.com", date };
+    mockCommits(() =>
+      Response.json([
+        {
+          ...rawCommit,
+          author,
+          commit: { ...rawCommit.commit, author: person, committer: person },
+        },
+      ]),
+    );
+    const result = await listGitHubCommits(pilot(), 1);
+    expect(result).toMatchObject({ items: [{ author: login ? { login, type: "user" } : null }] });
+    expect(JSON.stringify(result)).not.toMatch(/private/i);
   });
 
   it.each([

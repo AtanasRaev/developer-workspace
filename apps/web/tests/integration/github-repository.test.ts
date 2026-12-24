@@ -420,11 +420,13 @@ it("returns bounded pages, preserves the saved connection and manual PR link on 
       url: html_url,
     })),
     hasNext: true,
+    limitReached: false,
   });
   expect(await data(await list(target, "revision=1&page=2"))).toEqual({
     reviews: "unavailable",
     items: [],
     hasNext: false,
+    limitReached: false,
   });
 
   mockGitHub();
@@ -614,7 +616,8 @@ function mockCommits(
       expect(parsed.origin).toBe("https://api.github.com");
       expect(init?.redirect).toBe("error");
       expect(init?.method).toBe("GET");
-      expect([...parsed.searchParams.keys()].sort()).toEqual(["page", "per_page"]);
+      const branch = parsed.searchParams.has("sha") ? ["sha"] : [];
+      expect([...parsed.searchParams.keys()].sort()).toEqual(["page", "per_page", ...branch]);
       expect(parsed.searchParams.get("per_page")).toBe("20");
       return response(parsed);
     }
@@ -672,6 +675,10 @@ it("rejects unauthorized and stale commit requests before contacting GitHub", as
     "revision=1&page=51",
     "revision=1&page=1&page=2",
     "revision=1&sha=main",
+    "revision=1&branch=",
+    "revision=1&branch=main&branch=main",
+    "revision=1&branch=main~1",
+    "revision=1&branch=" + commitSha,
   ]) {
     await listError(await listCommits(target, query), 400, "VALIDATION_ERROR");
   }
@@ -694,6 +701,7 @@ it("returns only display fields and leaves the saved connection intact on histor
         sha: commitSha,
         subject: "Synthetic commit subject",
         committedAt: expect.stringMatching(/^2026-03-14T01:59:26(?:\.000)?Z$/),
+        author: null,
         url: `https://github.com/${renamed}/commit/${commitSha}`,
       },
     ],
@@ -718,6 +726,14 @@ it("returns only display fields and leaves the saved connection intact on histor
   });
   mockCommits(() => Response.json({ message: token }, { status: 409 }));
   await listError(await listCommits(target), 503, "SERVICE_UNAVAILABLE");
+  mockCommits(() => new Response(null, { status: 404 }));
+  await listError(await listCommits(target), 503, "SERVICE_UNAVAILABLE");
+  await listError(
+    await listCommits(target, "revision=1&branch=release%2Fold"),
+    409,
+    "CONFLICT",
+    "github_branch_unavailable",
+  );
   expect(await db.projectGitHubRepository.findUniqueOrThrow({ where })).toEqual(saved);
 });
 
@@ -753,7 +769,13 @@ it("requires a current owner session and repository revision before reading bran
     where: { projectId: target.projectId },
   });
   const result = await data(await listBranches(target, "revision=1&page=2"));
-  expect(result).toEqual({ names: [], hasNext: false, limitReached: false });
+  expect(result).toEqual({
+    names: [],
+    items: [],
+    details: "unavailable",
+    hasNext: false,
+    limitReached: false,
+  });
   expect(fetch.mock.calls[3]?.[0]).toContain("per_page=20&page=2");
   expect(
     await db.projectGitHubRepository.findFirstOrThrow({ where: { projectId: target.projectId } }),

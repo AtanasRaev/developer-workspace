@@ -3,6 +3,7 @@ import {
   ERROR_STATUS,
   ErrorCode,
   CreateFeedbackInput,
+  GitHubCommitQuery,
   GitHubPullRequestPage,
   GitHubPullRequestQuery,
   ListWorkspacesQuery,
@@ -79,6 +80,40 @@ describe("WorkspaceIdParams", () => {
   });
 });
 
+describe("GitHub commit query", () => {
+  it.each(["main", "release/one", "50%", "a#b&c", "ветка", "-topic", "HEAD", "a@b", "abc1234"])(
+    "accepts the branch %s",
+    (branch) => {
+      expect(GitHubCommitQuery.parse({ revision: "1", branch })).toEqual({
+        revision: 1,
+        page: 1,
+        branch,
+      });
+    },
+  );
+  it.each([
+    "",
+    "a\nb",
+    "\ud800",
+    "a".repeat(1025),
+    "a b",
+    "main~1",
+    "main^",
+    "main:file",
+    "main..topic",
+    "main@{1}",
+    "a?",
+    "a*",
+    "a[b",
+    "a\\b",
+    "refs/heads/main",
+    "a".repeat(40),
+    "A1".repeat(20),
+  ])("refuses the branch %j", (branch) => {
+    expect(GitHubCommitQuery.safeParse({ revision: "1", branch }).success).toBe(false);
+  });
+});
+
 describe("GitHub pull request listing", () => {
   it("uses the first page by default and bounds the query", () => {
     expect(GitHubPullRequestQuery.parse({ revision: "0" })).toEqual({ revision: 0, page: 1 });
@@ -113,6 +148,7 @@ describe("GitHub pull request listing", () => {
         reviews: "unavailable",
         items: [{ ...item, url }],
         hasNext: false,
+        limitReached: false,
       });
     expect(parse("https://github.com/example/repo/pull/12").success).toBe(true);
     expect(parse("https://github.com/example/repo/pull/13").success).toBe(false);

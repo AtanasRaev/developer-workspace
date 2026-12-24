@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { vi } from "vitest";
 import { configureApp, installation as pilotInstallation, repository, token } from "./github-pilot";
 
@@ -53,6 +53,46 @@ export const answers = {
 };
 export const lookup = Object.keys(answers).slice(5, 10);
 export const authorization = Object.keys(answers).slice(0, 4);
+export const branchSha = (name: string) => createHash("sha1").update(name).digest("hex");
+export const branchTip = (name: string) => ({
+  name,
+  prefix: "refs/heads/",
+  target: {
+    oid: branchSha(name),
+    message: "Subject of " + name,
+    committedDate: "2026-01-02T03:04:05Z",
+    author: { user: { login: "reader" } },
+  },
+});
+// Answer the review or branch query from its variables, as GitHub does for a quiet repository.
+export function detailsAnswer(init: RequestInit, defaultBranch = "main") {
+  const { query, variables } = JSON.parse(String(init.body));
+  const values = Array.from({ length: 20 }, (_, i) => variables["n" + i]).filter(
+    (_, i) => variables["use" + i],
+  );
+  if (query.includes("latestOpinionatedReviews")) {
+    const latestOpinionatedReviews = { totalCount: 0, nodes: [] };
+    const pulls = values.map((number, i) => [
+      "pr" + i,
+      { number, reviewDecision: null, latestOpinionatedReviews },
+    ]);
+    return { data: { repository: { databaseId: 44, ...Object.fromEntries(pulls) } } };
+  }
+  const compared = values.map((name, i) => [
+    "c" + i,
+    { aheadBy: i, behindBy: 0, headTarget: { oid: branchSha(name) } },
+  ]);
+  const branches = values.map((name, i) => ["b" + i, branchTip(name)]);
+  return {
+    data: {
+      repository: {
+        databaseId: 44,
+        base: { name: defaultBranch, ...Object.fromEntries(compared) },
+        ...Object.fromEntries(branches),
+      },
+    },
+  };
+}
 export function fakeApp() {
   configureApp();
   const handlers: Record<string, (url: URL, init: RequestInit) => Response | Promise<Response>> =

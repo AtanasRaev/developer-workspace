@@ -236,6 +236,7 @@ Enums: `WorkspaceType` (`PERSONAL`, `TEAM`), `WorkspaceRole` (`OWNER`, `ADMIN`, 
 - Better Auth stores `User.email` in lower case.
 - Prisma makes the ids of the authentication tables with `@default(uuid(7))`. Better Auth does not make the ids (`generateId: "uuid"`).
 - `RateLimit.lastRequest` is a `BIGINT` with the time in epoch milliseconds. Better Auth uses this format. This column is an exception to the `timestamptz(3)` convention.
+- GitHub requests also use `RateLimit`, for example with the keys `github|list|<userId>` and `github|graphql|<appId>|<installationId>`. See [their rules](#github-list-permissions-implemented-g3-part-1).
 - `RateLimit` has no foreign key. When a counter starts a new window, Better Auth deletes the rows that are older than the longest rate-limit window.
 - Refer to [docs/security.md](security.md) for the sessions, the rate limits and the registration rules.
 
@@ -558,7 +559,7 @@ The bits in `listPermissions` record Pull requests (1), Contents (2) and Issues 
 
 A successful G3 check saves the mask and the resulting revision in `permissionsRevision`. An automatic success keeps the revision. A manual success increases it. A G2 check increases the revision without updating the snapshot. A missing mask or a revision mismatch requires a new check. The server uses the start time in `verifiedAt` only for age and check order.
 
-The key `github|list|<userId>` in `RateLimit` counts list requests. Better Auth cleanup cannot delete rows from `GitHubPause`. Each pause key contains only positive GitHub IDs. The pair `<appId>|<installationId>` applies to installation tokens and App JWT calls for that installation. A single `<githubUserId>` applies to discovery after GitHub confirms the user ID. Before that confirmation, discovery uses neither key. Account and workspace exports omit the pause table and all three new connection fields.
+The key `github|list|<userId>` in `RateLimit` counts list requests. The key `github|graphql|<appId>|<installationId>` in the same table holds the reset time of the GitHub GraphQL limit in `lastRequest`. This time can be up to one hour in the future and stops only GraphQL queries for that installation. Better Auth cleanup cannot delete rows from `GitHubPause`. Each pause key contains only positive GitHub IDs. The pair `<appId>|<installationId>` applies to installation tokens and App JWT calls for that installation. A single `<githubUserId>` applies to discovery after GitHub confirms the user ID. Before that confirmation, discovery uses neither key. Account and workspace exports omit the pause table and all three new connection fields.
 
 The server uses a valid `Retry-After` value. It uses `X-RateLimit-Reset` only when `X-RateLimit-Remaining` is zero. The later deadline applies. Concurrent writes also keep the later deadline. The maximum delay is one hour. This covers an hourly reset and limits the effect of an incorrect date. A new response can extend the pause.
 

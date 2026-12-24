@@ -25,12 +25,12 @@ export async function readSaved<
   permission: Permission,
   read: (source: VerifiedRepository) => Promise<T>,
   finish: (value: T | { status: "permission_missing" }) => U | Promise<U>,
-  item?: { unavailable: string; permissionMissing: string; create?: boolean },
+  item?: { unavailable: string; permissionMissing?: string; create?: boolean },
 ): Promise<U> {
   const { operation } = access;
   function requireFresh(value: typeof access.first) {
     if (!fresh(value)) throw new Expired();
-    if (item && !hasPermission(value.slot.listPermissions!, permission)) {
+    if (item?.permissionMissing && !hasPermission(value.slot.listPermissions!, permission)) {
       operation.failure("permission_missing");
       throw conflict(item.permissionMissing);
     }
@@ -47,7 +47,10 @@ export async function readSaved<
   }
 
   let before = access.first;
-  if (!fresh(before) || (item && !hasPermission(before.slot.listPermissions!, permission)))
+  if (
+    !fresh(before) ||
+    (item?.permissionMissing && !hasPermission(before.slot.listPermissions!, permission))
+  )
     before = await refresh(before);
   for (let attempt = 0; ; attempt++) {
     try {
@@ -85,10 +88,11 @@ export async function readSaved<
       }
       if (result.status === "permission_missing" || result.status === "unavailable")
         operation.failure(result.status);
-      const page = result.status === "listed" && permission === "pull_requests";
+      // A list with an optional second request also checks the pause at the end.
+      const page = "reviews" in result || "details" in result;
       const final = await access.current(page ? "data" : "result");
-      // A limit from this optional query applies to subsequent calls.
-      if (final.paused && !operation.reviewLimited) throw new ApiError("SERVICE_UNAVAILABLE");
+      // A limit from the optional query or the token cleanup applies to subsequent calls.
+      if (final.paused && !operation.ownPause) throw new ApiError("SERVICE_UNAVAILABLE");
       requireFresh(final);
       return finish(result);
     } catch (error) {

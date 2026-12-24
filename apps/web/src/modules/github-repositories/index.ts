@@ -149,7 +149,9 @@ export function requireGitHubListingConnection(
 }
 
 async function list<
-  T extends { status: "listed" | "permission_missing" | "access_lost" | "temporary_failure" },
+  T extends {
+    status: "listed" | "permission_missing" | "access_lost" | "temporary_failure" | "unavailable";
+  },
 >(
   principal: Principal,
   workspace: string,
@@ -158,6 +160,7 @@ async function list<
   accessLost: ListingAccessLost,
   permission: Permission,
   read: (reader: Connection | VerifiedRepository, page: number) => Promise<T>,
+  unavailable?: string,
 ) {
   const context = await readContext(principal, workspace, projectId);
   const { workspaceId, project, slot } = context;
@@ -186,6 +189,7 @@ async function list<
     permission,
     (source) => read(source, page),
     (value) => value,
+    unavailable ? { unavailable } : undefined,
   ).finally(() => access.operation.report());
 }
 
@@ -206,7 +210,12 @@ export async function readGitHubPullRequests(
   );
   switch (result.status) {
     case "listed":
-      return { items: result.items, hasNext: result.hasNext, reviews: result.reviews };
+      return {
+        items: result.items,
+        hasNext: result.hasNext,
+        limitReached: result.limitReached,
+        reviews: result.reviews,
+      };
     case "permission_missing":
       throw conflict("github_pr_permission");
     case "access_lost":
@@ -233,7 +242,13 @@ export async function readGitHubBranches(
   );
   switch (result.status) {
     case "listed":
-      return { names: result.names, hasNext: result.hasNext, limitReached: result.limitReached };
+      return {
+        names: result.names,
+        items: result.items,
+        details: result.details,
+        hasNext: result.hasNext,
+        limitReached: result.limitReached,
+      };
     case "permission_missing":
       throw conflict("github_branch_permission");
     case "access_lost":
@@ -256,9 +271,12 @@ export async function readGitHubCommits(
     query,
     "github_commit_access_lost",
     "contents",
-    listGitHubCommits,
+    (source, page) => listGitHubCommits(source, page, query.branch),
+    query.branch === undefined ? undefined : "github_branch_unavailable",
   );
   switch (result.status) {
+    case "unavailable":
+      throw conflict("github_branch_unavailable");
     case "listed":
       return { items: result.items, hasNext: result.hasNext, limitReached: result.limitReached };
     case "permission_missing":

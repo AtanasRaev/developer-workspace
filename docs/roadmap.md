@@ -83,6 +83,10 @@ The [Team API](api.md#team-github-items-implemented-g5-part-2) supports task and
 
 The [list API](api.md#github-pull-request-details-implemented-g6a) includes drafts, closed and merged pull requests, authors, labels and review requests. Saved Personal and Team connections also support review results. The pilot uses REST only. The page still requests open pull requests. Live checks and deployment remain open.
 
+### GitHub commit authors and branch details (Implemented in the repository, G6b)
+
+The [list API](api.md#github-commit-authors-and-branch-details-implemented-g6b) shows the linked GitHub account of each commit and can list another branch. The branch list shows the last commit and the distance to the default branch. The pilot has no branch details. The page does not use these fields yet. Live checks and deployment remain open.
+
 ### Next phases (Planned)
 
 After a production release that includes G2, check that every rollback target includes G2 before changing the attachment database constraint. Then enable writes for owner names with underscores in attachments, manual repository links and task and completed session pull request links. Test the G2 readers on the new rows before deployment.
@@ -95,9 +99,32 @@ Add read-only support for `herdr-core`. Show device names, agent profiles, proje
 
 ## Financial backend improvements (Planned)
 
-List workspace invoices with payment status, due dates and overdue status. Show the total outstanding, uninvoiced time, lifetime budget use, client totals and earnings history. Add CSV exports for reports and invoices. Add currency and time zone settings. Use one date range rule.
+List workspace invoices with payment status, due dates and overdue status. Show the total outstanding, uninvoiced time, used and remaining lifetime budget, client totals and earnings history. Mark time entries that an invoice contains. Add CSV exports for reports and invoices. Add currency and time zone settings. Use one date range rule.
 
 Postpone member breakdowns, expenses, profitability, taxes, currency conversion and online payments.
+
+## Team additions (Planned)
+
+These additions follow the financial backend improvements.
+
+- Show all current Members one member overview with names and roles. Online presence, work status and shared project stay voluntary and off by default.
+- Add an optional last active range with separate consent. It is off by default. The API gives only a range such as "last 24 hours", never a time.
+- List Team tasks by member across active projects.
+- Explain the financial access changes and the GitHub reconnection in the ownership transfer confirmation.
+
+Postpone work durations, a current task from the timer, financial breakdowns per member and Team sharing of AI agents.
+
+## Projects and Settings (Planned)
+
+These improvements follow the Team additions.
+
+- Give Personal and Team project lists the same task counts, search, sorting and connected repository name. Reuse the existing financial and time totals with their present permissions.
+- Restore archived Personal projects. Project statuses stay Active and Archived.
+- Edit the display name. Select a System, Light or Dark appearance.
+- Change the password while signed in. Sign out other sessions.
+- Rename a Team.
+
+Account deletion, additional roles, project templates, tags and advanced authentication are out of scope.
 
 ## v0.3 — GitHub integration (Implemented and owner-accepted)
 

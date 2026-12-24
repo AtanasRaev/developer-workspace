@@ -233,11 +233,21 @@ The server checks the connector's Owner membership and the workspace Owner ID to
 
 ### Pull request reviews (Implemented, G6a)
 
-The saved App uses the same single-repository token for the REST list and one optional GraphQL query. The token grants only Metadata and Pull requests read access. The server repeats the local access check before the query and after token cleanup. It sends a fixed document with variables for the verified name and the page numbers. It checks the numeric repository ID and every pull request number. An error in one field invalidates all review results. The server reads up to 512 KiB and 100 opinions per pull request. It discards incomplete counts.
+The saved App uses the same single-repository token for the REST list and one optional GraphQL query. The token grants only Metadata and Pull requests read access. The server repeats the local access check before the query and after token cleanup. It sends a fixed document with variables for the verified name and the page numbers. It checks the numeric repository ID and every pull request number. An error in one field invalidates all review results. The server reads up to 512 KiB and 100 opinions per pull request. It discards incomplete counts. An unusual author becomes an unavailable identity. The server still counts the opinion.
 
-The response includes logins, team slugs or names, labels and review states. It excludes profile data, email addresses, bodies and comments. The server does not log the query response. It saves no review data. The REST list and the review query can reflect different times.
+The response includes logins, team slugs or names, labels and review states. It excludes profile data, email addresses, bodies and comments. A requested team with `privacy: "secret"` appears only in the reviewer count, because GitHub shows its name only to its members and the organization owners. The server does not log the query response. A failed query logs only the stage, outcome and HTTP status. The server saves no review data. The REST list and the review query can reflect different times.
 
 The `GitHubPause` key constraint reserves single IDs for users and pairs for installations. The separate `RateLimit` key `github|graphql|<appId>|<installationId>` uses `lastRequest` for the reset time in epoch milliseconds. Cleanup cannot delete a future reset. The server limits the pause to one hour. A missing or invalid reset gives one minute. Secondary limits and retry delays use the existing shared installation pause.
+
+### Commit authors and branch details (Implemented, G6b)
+
+Git data contains free text for the name and email of an author. The server never reads, returns, saves or logs these fields. It returns only the login and type of the linked GitHub account, after the same login check as for reviewers. The commit subject stays free text and can contain any data that its author wrote.
+
+GitHub resolves the branch parameter as a revision. The server refuses Git revision syntax, a full commit ID and names with the prefix `refs/`. This prevents a direct request for a commit that no branch contains. The name of a tag, a pull request ref or a short commit ID of the connected repository stays possible, because a branch can have the same name. The token limits each answer to this repository. The server encodes the name and requires the same name in the next page link.
+
+A missing branch and lost access can look the same at GitHub. Only the full access check can record a loss. The answer for a missing branch does not reveal the connector, role or installation.
+
+The branch query uses the token of the REST list with Metadata and Contents read access. The document is fixed. Owner, repository and branch names are variables. The server checks the numeric repository ID, each branch name, the ref prefix and each commit. It uses a comparison only if its head is the last commit of the same answer. An error for one deleted branch or one comparison affects only that branch. Any other error, a refusal or a limit makes all details of the page unavailable. The access checks, size limit, time limit and pauses are the same as for reviews.
 
 ### Team items (Implemented, G5 part 2)
 

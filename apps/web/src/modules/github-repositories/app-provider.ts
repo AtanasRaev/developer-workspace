@@ -16,8 +16,8 @@ import {
   limitedRequest,
   Paused,
   ProviderLimit,
-  reviewBudgetUsed,
-  reviewRequest,
+  graphqlBudgetUsed,
+  graphqlRequest,
 } from "./installation-limit";
 import { type App, verifier } from "./app";
 import {
@@ -101,7 +101,9 @@ async function json(response: Response, endpoint: Endpoint = "discovery") {
   throw new Error("GitHub request failed");
 }
 
+// Report a limit on the cleanup request. The caller has its result at this point.
 async function revoke(token: string, app?: App, send = request) {
+  let limited = false;
   try {
     const signal = AbortSignal.timeout(1000);
     const response = app
@@ -122,9 +124,10 @@ async function revoke(token: string, app?: App, send = request) {
         })
       : await send("/installation/token", token, signal, "DELETE");
     await response.body?.cancel();
-    if (response.status === 204) return;
-  } catch {
+    if (response.status === 204) return false;
+  } catch (error) {
     // Cleanup has a separate deadline even when discovery timed out.
+    limited = error instanceof ProviderLimit;
   }
   try {
     getLogger({ bindRequest: false }).warn(
@@ -134,6 +137,7 @@ async function revoke(token: string, app?: App, send = request) {
   } catch {
     // Cleanup diagnostics cannot change the verification result.
   }
+  return limited;
 }
 
 type Discovery =
@@ -341,11 +345,12 @@ export class Expired extends Error {}
 class MissingPermission extends Error {}
 class Recheck extends Error {}
 
-type Stage = Exclude<Endpoint, "discovery"> | "signing" | "item";
+type Stage = Exclude<Endpoint, "discovery"> | "signing" | "item" | "reviews" | "branch_details";
 export class SavedOperation {
   constructor(readonly dataStage: "list" | "item" = "list") {}
   confirmationUsed = false;
-  reviewLimited = false;
+  // The optional query or a token cleanup of this request set an installation pause.
+  ownPause = false;
   pending?: ReturnType<SavedOperation["diagnostic"]>;
   private stage: Stage = "signing";
   private status?: number;
@@ -476,20 +481,40 @@ async function withRepository<T>(
       {
         name: repo.full_name,
         repositoryId: repo.id,
-        reviews:
-          permission === "pull_requests" && beforeData
-            ? async (body) => {
-                // Keep the local gate outside the optional provider failure path.
-                if (await reviewBudgetUsed(key)) return null;
-                await beforeData();
-                try {
-                  return await reviewRequest(key, token!, signal, body);
-                } catch (error) {
-                  operation.reviewLimited = error instanceof ProviderLimit;
-                  return null;
-                }
-              }
-            : undefined,
+        details:
+          beforeData &&
+          (async (stage, body, parse) => {
+            // Keep the local gate outside the optional provider failure path.
+            if (await graphqlBudgetUsed(key)) return null;
+            await beforeData();
+            // This failure has its own diagnostic. It does not change the list operation.
+            const query = new SavedOperation();
+            let failure: unknown;
+            try {
+              const answer = await graphqlRequest(key, () =>
+                query.send(
+                  stage,
+                  async (...args) => {
+                    signal.throwIfAborted();
+                    return request(...args);
+                  },
+                  "/graphql",
+                  token!,
+                  signal,
+                  "POST",
+                  body,
+                ),
+              );
+              const result = parse(answer);
+              if (result) return result;
+            } catch (error) {
+              failure = error;
+              if (error instanceof ProviderLimit && error.shared) operation.ownPause = true;
+            }
+            query.failure(failure);
+            query.report();
+            return null;
+          }),
         get: (path) =>
           permission
             ? operation.send(operation.dataStage, data, path, token!, signal)
@@ -505,7 +530,7 @@ async function withRepository<T>(
       repo.visibility,
     );
   } finally {
-    if (token) await revoke(token, undefined, send);
+    if (token && (await revoke(token, undefined, send))) operation.ownPause = true;
   }
 }
 
@@ -583,7 +608,7 @@ export async function readWithApp<T extends { status: string }>(
     if (error instanceof Denied || error instanceof Recheck)
       return {
         status: "recheck",
-        itemDenied: error instanceof Recheck && operation.dataStage === "item",
+        itemDenied: error instanceof Recheck,
         diagnostic: operation.diagnostic(error),
       } as const;
     return { status: "temporary_failure", diagnostic: operation.diagnostic(error) } as const;

@@ -5,6 +5,7 @@ import {
   GitHubPullRequestItem,
 } from "@devws/contracts";
 import { z } from "zod";
+import type { VerifiedRepository } from "./provider";
 
 export function issueTitle(title: string, fallback = "Untitled issue"): string {
   const characters = Array.from(
@@ -15,8 +16,12 @@ export function issueTitle(title: string, fallback = "Untitled issue"): string {
 }
 
 const loginPattern = /^[\w-]{1,95}(?:\[bot\])?$/;
-const actor = z.object({ login: z.string(), type: z.string() });
-const team = z.object({ slug: z.string().nullish(), name: z.string().nullish() });
+export const actor = z.object({ login: z.string(), type: z.string() });
+const team = z.object({
+  slug: z.string().nullish(),
+  name: z.string().nullish(),
+  privacy: z.unknown().optional(),
+});
 const pull = z
   .object({
     number: z.int().positive(),
@@ -36,7 +41,7 @@ export const pullRequestsSchema = z.array(pull).max(GITHUB_PULL_REQUEST_PAGE_SIZ
 
 type Person = NonNullable<GitHubPullRequestItem["author"]>;
 type Reviewer = GitHubPullRequestItem["reviewers"][number];
-function person(value?: z.infer<typeof actor> | null): Person | null {
+export function person(value?: z.infer<typeof actor> | null): Person | null {
   if (!value || !loginPattern.test(value.login)) return null;
   return { login: value.login, type: value.type === "Bot" ? "bot" : "user" };
 }
@@ -68,7 +73,8 @@ export function pullRequestItem(
   }
   for (const user of row.requested_reviewers) add(person(user));
   for (const entry of row.requested_teams) {
-    const login = entry?.slug || entry?.name;
+    // GitHub shows a secret team only to its members and the organization owners.
+    const login = entry?.privacy === "secret" ? null : entry?.slug || entry?.name;
     add(
       login && login.length <= 100 && !/[\p{Cc}\p{Cs}\p{Bidi_Control}\u2028\u2029]/u.test(login)
         ? { type: "team", login }
@@ -108,8 +114,20 @@ export function pullRequestItem(
   };
 }
 
+// One slot for each entry of a page. The review and branch queries have the same page size.
+export const slots = Array.from({ length: GITHUB_PULL_REQUEST_PAGE_SIZE }, (_, i) => i);
+// GitHub requires a value for each declared variable, also in an inactive slot.
+export function slotVariables(fullName: string, values: (string | number)[]) {
+  const [owner, name] = fullName.split("/");
+  const variables: Record<string, unknown> = { owner, name };
+  for (const i of slots) {
+    variables["n" + i] = values[i] ?? values[0];
+    variables["use" + i] = i < values.length;
+  }
+  return variables;
+}
+
 // Keep the document fixed. Inactive slots do not select a pull request.
-const slots = Array.from({ length: GITHUB_PULL_REQUEST_PAGE_SIZE }, (_, i) => i);
 const query = `query PullReviews($owner:String!, $name:String!,
   ${slots.map((i) => `$n${i}:Int!, $use${i}:Boolean!`).join(", ")}) {
   repository(owner:$owner, name:$name) {
@@ -133,12 +151,11 @@ const opinion = z.object({
         .array(
           z.object({
             state: GitHubPullRequestItem.shape.reviewers.element.shape.result.unwrap(),
+            // An unusual author is an unavailable identity. The opinion still counts.
             author: actor
-              .extend({
-                login: z.string().regex(loginPattern),
-                type: z.enum(["User", "Bot", "Mannequin"]),
-              })
-              .nullable(),
+              .extend({ type: z.enum(["User", "Bot", "Mannequin"]) })
+              .nullable()
+              .catch(null),
           }),
         )
         .max(100),
@@ -151,29 +168,26 @@ const answer = z.object({
 });
 
 export async function readReviews(
-  send: (body: object) => Promise<unknown>,
+  send: NonNullable<VerifiedRepository["details"]>,
   fullName: string,
   repositoryId: number,
   numbers: number[],
 ) {
-  const [owner, name] = fullName.split("/");
-  const variables: Record<string, unknown> = { owner, name };
-  for (const i of slots) {
-    variables["n" + i] = numbers[i] ?? numbers[0];
-    variables["use" + i] = i < numbers.length;
-  }
-  const repository = answer.safeParse(await send({ query, variables })).data?.data.repository;
-  if (
-    !repository ||
-    repository.databaseId !== repositoryId ||
-    Object.keys(repository).length !== numbers.length + 1
-  )
-    return null;
-  const results = [];
-  for (const [i, number] of numbers.entries()) {
-    const entry = repository["pr" + i];
-    if (entry?.number !== number) return null;
-    results.push(entry);
-  }
-  return results;
+  const variables = slotVariables(fullName, numbers);
+  return send("reviews", { query, variables }, (value) => {
+    const repository = answer.safeParse(value).data?.data.repository;
+    if (
+      !repository ||
+      repository.databaseId !== repositoryId ||
+      Object.keys(repository).length !== numbers.length + 1
+    )
+      return null;
+    const results = [];
+    for (const [i, number] of numbers.entries()) {
+      const entry = repository["pr" + i];
+      if (entry?.number !== number) return null;
+      results.push(entry);
+    }
+    return results;
+  });
 }

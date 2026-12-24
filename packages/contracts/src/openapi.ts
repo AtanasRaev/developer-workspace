@@ -1963,7 +1963,10 @@ export function buildOpenApiDocument(sessionCookieName: string) {
             },
           ],
           responses: {
-            "200": successResponse("One page of branches.", "GitHubBranchPageEnvelope"),
+            "200": successResponse(
+              "One page of branches. Unavailable details leave the names complete. A null comparison is not zero commits.",
+              "GitHubBranchPageEnvelope",
+            ),
             "409": errorResponse(
               "The connection, project, or GitHub permission does not permit listing.",
             ),
@@ -1978,7 +1981,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           operationId: "listGitHubCommits",
           description: githubListAccess,
           summary:
-            "List default branch commits for the active project's verified GitHub repository.",
+            "List commits of the default or a selected branch for the active project's verified GitHub repository.",
           security: SESSION_SECURITY,
           parameters: [
             workspaceIdParameter,
@@ -2001,11 +2004,22 @@ export function buildOpenApiDocument(sessionCookieName: string) {
                 default: 1,
               },
             },
+            {
+              name: "branch",
+              in: "query",
+              required: false,
+              description:
+                "A branch name from the branch list. The default is the default branch. A name that Git or GitHub does not permit gives 400.",
+              schema: { type: "string", minLength: 1, maxLength: 1024 },
+            },
           ],
           responses: {
-            "200": successResponse("One page of commits.", "GitHubCommitPageEnvelope"),
+            "200": successResponse(
+              "One page of commits. A null author indicates no linked GitHub account.",
+              "GitHubCommitPageEnvelope",
+            ),
             "409": errorResponse(
-              "The connection, project, or GitHub permission does not permit listing.",
+              "The connection, project, or GitHub permission does not permit listing, or the selected branch is unavailable.",
             ),
             "429": githubLimit,
             "503": errorResponse("GitHub commits are temporarily unavailable."),

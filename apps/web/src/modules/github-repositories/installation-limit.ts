@@ -5,7 +5,11 @@ import { request, readJson, retryAfterDeadline } from "./provider";
 
 export class Paused extends Error {}
 export class ProviderLimit extends Error {
-  constructor(readonly status: number) {
+  // The GraphQL hourly limit does not pause the installation.
+  constructor(
+    readonly status: number,
+    readonly shared = true,
+  ) {
     super();
   }
 }
@@ -78,7 +82,7 @@ export function limitedRequest(key: string, beforeData?: () => Promise<void>) {
 
 // GitHubPause permits only numeric user IDs and App/installation pairs.
 // A separate RateLimit key holds the GraphQL reset in epoch milliseconds.
-export async function reviewBudgetUsed(key: string) {
+export async function graphqlBudgetUsed(key: string) {
   const budget = "github|graphql|" + key;
   const [paused] = await getDb().$queryRaw<unknown[]>`
     SELECT 1 FROM "RateLimit" WHERE key=${budget}
@@ -86,9 +90,8 @@ export async function reviewBudgetUsed(key: string) {
   return !!paused;
 }
 
-export async function reviewRequest(key: string, token: string, signal: AbortSignal, body: object) {
-  if (signal.aborted) return null;
-  const response = await request("/graphql", token, signal, "POST", body);
+export async function graphqlRequest(key: string, send: () => Promise<Response>) {
+  const response = await send();
   const { headers, status } = response;
   const value = await readJson(response, 512 * 1024).catch(() => null);
   const primary =
@@ -122,5 +125,7 @@ export async function reviewRequest(key: string, token: string, signal: AbortSig
     await pause(key, shared);
     throw new ProviderLimit(status);
   }
-  return status === 200 ? value : null;
+  if (primary && (status !== 200 || messages?.errors)) throw new ProviderLimit(status, false);
+  if (status !== 200) throw new Error("GitHub request failed");
+  return value;
 }
