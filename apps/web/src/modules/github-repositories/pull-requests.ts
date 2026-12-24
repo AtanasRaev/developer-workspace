@@ -22,6 +22,18 @@ const team = z.object({
   name: z.string().nullish(),
   privacy: z.unknown().optional(),
 });
+type Label = { name: string; color?: unknown };
+// GitHub can give an issue label as plain text. An unusual entry must not hide the page.
+const issueLabel = z
+  .union([
+    z.string().transform((name): Label => ({ name })),
+    z.object({ name: z.string().catch(""), color: z.unknown().optional() }),
+  ])
+  .catch({ name: "" });
+const issueDetails = z.object({
+  labels: z.array(issueLabel).default([]),
+  assignees: z.array(actor.nullable().catch(null)).nullish(),
+});
 const pull = z
   .object({
     number: z.int().positive(),
@@ -44,6 +56,30 @@ type Reviewer = GitHubPullRequestItem["reviewers"][number];
 export function person(value?: z.infer<typeof actor> | null): Person | null {
   if (!value || !loginPattern.test(value.login)) return null;
   return { login: value.login, type: value.type === "Bot" ? "bot" : "user" };
+}
+
+function labelFields(labels: Label[]) {
+  return {
+    labels: labels.slice(0, 10).map(({ name, color }) => ({
+      name: issueTitle(name, "Untitled label"),
+      color: typeof color === "string" && /^[a-f\d]{6}$/i.test(color) ? color : null,
+    })),
+    labelCount: labels.length,
+  };
+}
+
+export function issueFields(row: unknown) {
+  const { labels, assignees } = issueDetails.parse(row);
+  const people = assignees ?? [];
+  return {
+    ...labelFields(labels),
+    // An unavailable identity counts, but has no entry.
+    assignees: people
+      .map(person)
+      .filter((entry) => entry !== null)
+      .slice(0, 10),
+    assigneeCount: people.length,
+  };
 }
 
 export function pullRequestItem(
@@ -92,11 +128,7 @@ export function pullRequestItem(
     mergedAt: row.merged_at ?? null,
     closedAt: row.closed_at ?? null,
     author: person(row.user),
-    labels: row.labels.slice(0, 10).map(({ name, color }) => ({
-      name: issueTitle(name, "Untitled label"),
-      color: typeof color === "string" && /^[a-f\d]{6}$/i.test(color) ? color : null,
-    })),
-    labelCount: row.labels.length,
+    ...labelFields(row.labels),
     reviewers: [...reviewers.values()].slice(0, 10),
     reviewerCount: reviewers.size + omitted,
     review: result

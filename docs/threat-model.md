@@ -249,6 +249,12 @@ A missing branch and lost access can look the same at GitHub. Only the full acce
 
 The branch query uses the token of the REST list with Metadata and Contents read access. The document is fixed. Owner, repository and branch names are variables. The server checks the numeric repository ID, each branch name, the ref prefix and each commit. It uses a comparison only if its head is the last commit of the same answer. An error for one deleted branch or one comparison affects only that branch. If the page has an existing branch and no comparison at all, the server treats the query as failed and writes the diagnostic. Any other error, a refusal or a limit makes all details of the page unavailable. The access checks, size limit, time limit and pauses are the same as for reviews.
 
+### Issue labels and assignees (Implemented, G6c)
+
+The issue list uses the same single request and the same Issues read token as before. The response includes label names and colors, and the login and type of each assignee. The login check is the same as for reviewers. An identity that fails the check appears only in the count. The server does not return, save or log personal names, email addresses, avatars, profile URLs, bodies, authors, milestones or comments. A label name is free text. The server replaces control characters and limits its length. A client must show it as text.
+
+One unusual label or assignee cannot hide the page. The server does not read these fields of a pull request in the issue answer.
+
 ### Team items (Implemented, G5 part 2)
 
 A current Member can read task items. Only the Owner or assigned Member can change them. The Owner can use all completed sessions. For other Members the server checks the starter on each session, including cursor lookups. A hidden session gives the same error as a missing session. The server reads merge facts only for links on the visible page.

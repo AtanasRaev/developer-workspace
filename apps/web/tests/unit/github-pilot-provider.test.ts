@@ -1131,6 +1131,9 @@ describe("GitHub pilot issue reads", () => {
     state: "open",
     html_url: "https://wrong.example/issue",
     body: token,
+    labels: [{ name: "Sample", color: "a1B2c3", description: token }],
+    assignee: { login: "single", type: "User" },
+    assignees: [{ login: "reader", type: "User", avatar_url: token }, null],
   };
 
   function pilot() {
@@ -1234,6 +1237,10 @@ describe("GitHub pilot issue reads", () => {
           number: 42,
           title: "<img>�� Issue",
           state: "open",
+          labels: [{ name: "Sample", color: "a1B2c3" }],
+          labelCount: 1,
+          assignees: [{ login: "reader", type: "user" }],
+          assigneeCount: 2,
           url: "https://github.com/TestOwner/Renamed/issues/42",
         },
       ],
@@ -1258,6 +1265,8 @@ describe("GitHub pilot issue reads", () => {
     () => new Response(null, { status: 404 }),
     () => new Response(null, { status: 302, headers: { location: "https://wrong.example" } }),
     () => Response.json([{ ...raw, state: "unknown" }]),
+    () => Response.json([{ ...raw, labels: "Sample" }]),
+    () => Response.json([{ ...raw, assignees: { login: "reader", type: "User" } }]),
     () => Response.json([raw, raw]),
     () => Response.json(Array.from({ length: 21 }, (_, i) => ({ ...raw, number: i + 1 }))),
     () => Response.json([{ ...raw, body: "x".repeat(2 * 1024 * 1024) }]),

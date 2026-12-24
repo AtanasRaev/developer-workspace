@@ -29,6 +29,7 @@ import { attachmentBranchPath } from "./attachment-branch";
 import { commitItem, readBranches } from "./commits";
 import {
   actor,
+  issueFields,
   issueTitle,
   pullRequestsSchema,
   pullRequestItem,
@@ -145,6 +146,9 @@ const issuesSchema = z
       title: z.string().min(1),
       state: z.enum(["open", "closed"]),
       pull_request: z.unknown().optional(),
+      // Read these only for an issue, so a pull request row cannot hide the page.
+      labels: z.unknown().optional(),
+      assignees: z.unknown().optional(),
     }),
   )
   .max(GITHUB_ISSUE_PAGE_SIZE);
@@ -834,11 +838,12 @@ async function readRepository(
         return { status: "temporary_failure" };
       }
       const issues = entries.filter((entry) => !Object.hasOwn(entry, "pull_request"));
-      const items = issues.map(({ number, title, state }) => ({
-        number,
-        title: issueTitle(title),
-        state,
-        url: githubIssueUrl(name, number)!,
+      const items = issues.map((row) => ({
+        number: row.number,
+        title: issueTitle(row.title),
+        state: row.state,
+        url: githubIssueUrl(name, row.number)!,
+        ...issueFields(row),
       }));
       const more = hasNextPage(
         response.headers.get("link"),

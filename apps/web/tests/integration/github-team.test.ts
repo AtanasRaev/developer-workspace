@@ -27,6 +27,7 @@ import {
   issued,
   lookup,
 } from "../setup/github-app";
+import { issueHidden, issuePage, issueRows } from "../setup/github-issues";
 import { configureGitHubPilot, issueInstallationPermissions } from "../setup/github-pilot";
 import { resetTestDatabase } from "../setup/reset-db";
 import { createSignedInUser, createTeamWorkspace } from "../setup/users";
@@ -1409,6 +1410,33 @@ it("reads Team branch details with the same token and one query", async () => {
     expect((await readBranchPage(person)).status).toBe(person === outsider ? 404 : 401);
     expect(server.calls).not.toHaveBeenCalled();
   }
+});
+
+it("reads issue labels and assignees for the Team Owner and a Member without another request", async () => {
+  await seed();
+  await fresh();
+  const previous = await slot();
+  const path = "/repos/" + repo.full_name + "/issues";
+  const calls = [...lookup.slice(0, 3), path, "/installation/token"];
+  server.handlers[path] = () => Response.json(issueRows);
+  const readIssues = (person: Actor) =>
+    request(person, "listGitHubIssues", undefined, undefined, "?revision=1");
+  const logs = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+  for (const person of [owner, member]) {
+    server.calls.mockClear();
+    expect(await data(await readIssues(person))).toEqual(issuePage(repo.full_name));
+    expect(paths()).toEqual(calls);
+  }
+  server.handlers[path] = () => Response.json([{ ...issueRows[0], labels: issueHidden }]);
+  server.calls.mockClear();
+  const broken = await readIssues(member);
+  expect(broken.status).toBe(503);
+  expect(await broken.text()).not.toContain(issueHidden);
+  expect(paths()).toEqual(calls);
+  const output = logs.mock.calls.map(([line]) => String(line)).join("");
+  expect(output).toContain('"outcome":"invalid_response"');
+  expect(output).not.toMatch(/synthetic-private-value|reader|Sample|label-/);
+  expect(await slot()).toEqual(previous);
 });
 
 it("sends one branch query for one or twenty branches and none for an empty page", async () => {

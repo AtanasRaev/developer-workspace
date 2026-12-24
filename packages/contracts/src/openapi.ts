@@ -2058,7 +2058,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           ],
           responses: {
             "200": successResponse(
-              "One GitHub page with pull requests excluded.",
+              "One GitHub page with pull requests excluded. Each issue has up to ten labels and assignees with their total counts. An unavailable assignee appears only in the count.",
               "GitHubIssuePageEnvelope",
             ),
             "409": errorResponse(
