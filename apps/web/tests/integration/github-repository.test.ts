@@ -413,6 +413,7 @@ it("returns bounded pages, preserves the saved connection and manual PR link on 
       author: null,
       mergedAt: null,
       closedAt: null,
+      headSha: null,
       labels: [],
       labelCount: 0,
       reviewers: [],

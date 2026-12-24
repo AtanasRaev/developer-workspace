@@ -718,7 +718,7 @@ it("checks future dates, validates permission storage and clears the snapshot on
   await age(-10);
   expect((await load()).status).toBe(200);
   expect(paths()).toContain(lookup[3]);
-  await expect(slots.updateMany({ data: { listPermissions: 8 } })).rejects.toThrow();
+  await expect(slots.updateMany({ data: { listPermissions: 32 } })).rejects.toThrow();
   await slots.updateMany({
     data: {
       binding: null,

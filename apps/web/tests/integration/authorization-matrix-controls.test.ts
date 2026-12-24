@@ -1397,11 +1397,11 @@ afterAll(() => db.$disconnect());
 it("keeps the single-field and parent-field denial pairs", () => {
   const pairs = operations.map(pathDenialPairs);
   const parentPairs = pairs.map((items) => items.filter((pair) => pair.foreignFields.length > 1));
-  expect(parentPairs.flat()).toHaveLength(95);
-  expect(parentPairs.filter((items) => items.length > 0)).toHaveLength(57);
+  expect(parentPairs.flat()).toHaveLength(96);
+  expect(parentPairs.filter((items) => items.length > 0)).toHaveLength(58);
   expect(
     pairs.flat().filter((pair) => pair.foreignFields.length === 1 && !pair.relatedBody),
-  ).toHaveLength(182);
+  ).toHaveLength(184);
   expect(pairs.flat().filter((pair) => pair.relatedBody)).toHaveLength(7);
 });
 
