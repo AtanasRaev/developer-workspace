@@ -255,6 +255,16 @@ The issue list uses the same single request and the same Issues read token as be
 
 One unusual label or assignee cannot hide the page. The server does not read these fields of a pull request in the issue answer.
 
+### CI status (Implemented, G6d)
+
+The CI status uses its own token for one repository with Metadata, Contents, Checks and Commit statuses read access. The server refuses a token with any other permission set. It sends one fixed GraphQL document. The verified repository name and the commit IDs are variables. The server checks the numeric repository ID, the number of answers and each commit ID. One error makes the complete answer unavailable. The only exception is a `NOT_FOUND` error for one unknown commit. A failure never becomes "no checks" and never starts an access check or records a loss.
+
+The query reads the state and the counts only. The server does not read, return, save or log names, links, descriptions, authors or logs of checks. The access checks, size limit, time limit and pauses are the same as for reviews. A pause that a CI query causes also stops the lists of the installation. The request has a separate user limit. It shares the limit of 20 automatic checks for each Team connection with the lists.
+
+A caller can send any commit ID, not only one from a list. [GitHub can know commits of a fork in the same network](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/working-with-forks/about-permissions-and-visibility-of-forks). The answer can thus show that such an ID exists, and its state and counts. The caller must already know the full ID.
+
+GitHub does not document the permissions of the GraphQL field. If GitHub gives null without an error for a missing permission, the server would show `none`. The server requires all three permissions before the query to prevent this. The live test must confirm this result.
+
 ### Team items (Implemented, G5 part 2)
 
 A current Member can read task items. Only the Owner or assigned Member can change them. The Owner can use all completed sessions. For other Members the server checks the starter on each session, including cursor lookups. A hidden session gives the same error as a missing session. The server reads merge facts only for links on the visible page.

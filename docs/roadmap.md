@@ -91,11 +91,17 @@ The [list API](api.md#github-commit-authors-and-branch-details-implemented-g6b) 
 
 The [list API](api.md#github-issue-labels-and-assignees-implemented-g6c) shows the labels and assignees of each issue for Personal, Team and pilot connections. It needs no additional GitHub request. The page does not use these fields yet. Live checks and deployment remain open.
 
+### GitHub CI status (Implemented in the repository, G6d)
+
+The [CI status API](api.md#github-ci-status-implemented-g6d) tells if CI passed, failed, is running or does not exist for up to 20 commits. It combines GitHub checks and commit statuses. The lists do not wait for it. The pilot has no CI status. The page does not use it yet.
+
+The read-only GitHub details (G6a to G6d) are now complete in the repository. The live checks, the pages and the deployment remain open. The live check must confirm the permissions of the CI query.
+
 ### Next phases (Planned)
 
 After a production release that includes G2, check that every rollback target includes G2 before changing the attachment database constraint. Then enable writes for owner names with underscores in attachments, manual repository links and task and completed session pull request links. Test the G2 readers on the new rows before deployment.
 
-Further repository details and CI status remain planned. The pilot remains until the owner moves the existing project.
+The pages for the repository details and the CI status remain planned. The pilot remains until the owner moves the existing project.
 
 ## AI Agents monitoring (Planned)
 
