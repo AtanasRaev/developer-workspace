@@ -98,6 +98,7 @@ it.each([
 
 it.each([
   ["a new check state", rollup("FAILURE", { SUCCESS: 1, SYNTHETIC: 1 })],
+  ["a new check state without checks", rollup("FAILURE", { SUCCESS: 1, SYNTHETIC: 0 })],
   ["a new status state", rollup("FAILURE", { SUCCESS: 1 }, { SYNTHETIC: 1 })],
   ["an object key as a state", rollup("FAILURE", { constructor: 1 })],
   ["fewer checks than their total", rollup("FAILURE", { SUCCESS: 1 }, {}, { checkRunCount: 2 })],

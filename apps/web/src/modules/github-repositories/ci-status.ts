@@ -76,8 +76,13 @@ const object = z.discriminatedUnion("type", [
   }),
   z.object({ type: z.enum(["Blob", "Tag", "Tree"]), oid: GitHubCommitSha }),
 ]);
+// GitHub can report an unknown commit as an error. Any other error withholds the answer.
+const unknownCommit = z.object({
+  type: z.literal("NOT_FOUND"),
+  path: z.tuple([z.literal("repository"), z.string()]),
+});
 const answer = z.object({
-  errors: z.array(z.object({ type: z.string().optional(), path: z.array(z.string()) })).default([]),
+  errors: z.array(unknownCommit).default([]),
   data: z.object({
     repository: z.object({ databaseId: z.int().positive() }).catchall(object.nullable()),
   }),
@@ -129,17 +134,8 @@ export async function readCiStatus(source: Connection | VerifiedRepository, shas
     const parsed = answer.safeParse(value).data;
     if (!parsed) return null;
     const { repository } = parsed.data;
-    // Accept an error only for an unknown commit, where the answer has null.
-    const accepted = parsed.errors.every(
-      ({ type, path: [root, field, ...rest] }) =>
-        root === "repository" &&
-        field !== undefined &&
-        !rest.length &&
-        type === "NOT_FOUND" &&
-        repository[field] === null,
-    );
     if (
-      !accepted ||
+      !parsed.errors.every(({ path: [, field] }) => repository[field] === null) ||
       repository.databaseId !== repositoryId ||
       Object.keys(repository).length !== shas.length + 1
     )
