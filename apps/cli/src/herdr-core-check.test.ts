@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { closeSync, constants, openSync, readSync, writeSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+  address,
   agent,
   fakeHerdrCore,
   PLANTED,
@@ -13,6 +15,7 @@ import {
   terminal,
 } from "./fixtures/herdr-core-server.ts";
 import { runHerdrCoreCheck } from "./herdr-core-check.ts";
+import { runWorkspace } from "./workspace.ts";
 
 const skip = process.platform === "win32" || process.geteuid?.() === 0;
 const cli = fileURLToPath(new URL("./workspace.ts", import.meta.url));
@@ -22,16 +25,26 @@ const notice =
 /** Starts the CLI in an empty folder with only the given runtime folder. */
 const check = (t: TestContext, runtime: string, ...args: string[]) => start(t, runtime, args);
 
-function start(t: TestContext, runtime: string, args: string[], env: NodeJS.ProcessEnv = {}) {
+function start(
+  t: TestContext,
+  runtime: string,
+  args: string[],
+  env: NodeJS.ProcessEnv = {},
+  stdout?: number,
+) {
   const child = spawn(
     process.execPath,
     [cli, "herdr", "check", "--provider", "herdr-core", ...args],
-    { cwd: runtime, env: { XDG_RUNTIME_DIR: runtime, HOME: runtime, PATH: "", ...env } },
+    {
+      cwd: runtime,
+      env: { XDG_RUNTIME_DIR: runtime, HOME: runtime, PATH: "", ...env },
+      stdio: ["ignore", stdout ?? "pipe", "pipe"],
+    },
   );
   t.after(() => child.kill("SIGKILL"));
   const result = { child, stdout: "", stderr: "" };
-  child.stdout.setEncoding("utf8").on("data", (chunk: string) => (result.stdout += chunk));
-  child.stderr.setEncoding("utf8").on("data", (chunk: string) => (result.stderr += chunk));
+  child.stdout?.setEncoding("utf8").on("data", (chunk: string) => (result.stdout += chunk));
+  child.stderr!.setEncoding("utf8").on("data", (chunk: string) => (result.stderr += chunk));
   const ended = new Promise<number | null>((resolve) => child.once("close", resolve));
   return Object.assign(result, {
     ended,
@@ -143,11 +156,61 @@ test("a closed output pipe ends a watch", { skip }, async (t) => {
   core.terminals = [agent("t1b", "working")];
   const run = check(t, core.runtime, "--watch", "600");
   await run.lines(3);
-  run.child.stdout.destroy();
+  run.child.stdout!.destroy();
   core.terminals = [agent("t1b", "idle")];
   core.event("status");
   assert.equal(await run.ended, 0);
   assert.equal(run.stderr, "The local Herdr output ended.\n");
+});
+
+test("Ctrl+C and the time limit end a blocked output", { skip, timeout: 30_000 }, async (t) => {
+  for (const [seconds, notice] of [
+    ["600", "The check stopped.\n"],
+    ["1", "The time limit ended the check.\n"],
+  ] as const) {
+    const core = await fakeHerdrCore(t);
+    core.terminals = Array.from({ length: 300 }, (_, index) => agent(address(index + 1)));
+    // Nobody reads this pipe. It has space only for the first line.
+    const path = join(core.runtime, "pipe");
+    execFileSync("mkfifo", [path]);
+    // The CLI process changes the flags of its own handle.
+    const [pipe, stdout] = [0, 1].map(() => {
+      const handle = openSync(path, constants.O_RDWR | constants.O_NONBLOCK);
+      t.after(() => closeSync(handle));
+      return handle;
+    }) as [number, number];
+    assert.throws(() => {
+      for (;;) writeSync(pipe, Buffer.alloc(4_096));
+    });
+    readSync(pipe, Buffer.alloc(4_096));
+    const run = start(t, core.runtime, ["--watch", seconds], {}, stdout);
+    while (!core.count("terminal.list")) await new Promise((resolve) => setTimeout(resolve, 5));
+    if (seconds === "600") {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      assert.equal(run.child.exitCode, null);
+      run.child.kill("SIGINT");
+    }
+    assert.equal(await run.ended, 0);
+    assert.equal(run.stderr, notice);
+    // The output is not complete, so it was blocked. A read of the empty pipe fails.
+    let output = "";
+    assert.throws(() => {
+      for (const part = Buffer.alloc(4_096); ;) {
+        output += part.toString("utf8", 0, readSync(pipe, part));
+      }
+    });
+    assert.ok(output.includes("Nothing is sent"));
+    assert.ok(!output.includes("Terminals left out"));
+  }
+});
+
+test("the help text has the check command", async () => {
+  const output: string[] = [];
+  await runWorkspace(["herdr", "--help"], { output: (message) => output.push(message) });
+  assert.match(
+    output.join("\n"),
+    /workspace herdr check --provider herdr-core \[--endpoint <socket>\] \[--watch <seconds>\] \[--json\]/,
+  );
 });
 
 test("an error has a fixed message and no private data", { skip }, async (t) => {

@@ -5,6 +5,8 @@ import { uptime } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { inspect } from "node:util";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import {
   address,
   agent,
@@ -24,8 +26,8 @@ import {
   readCoreTerminals,
   type CoreInventory,
 } from "./herdr-core-contract.ts";
-import { checkCoreEndpoint, isOwnSocket, processStart } from "./herdr-core-ipc.ts";
-import { HerdrCoreProvider } from "./herdr-core-reader.ts";
+import { checkCoreEndpoint, CoreLines, isOwnSocket, processStart } from "./herdr-core-ipc.ts";
+import { defaults, HerdrCoreProvider } from "./herdr-core-reader.ts";
 
 const skip = process.platform === "win32" || process.geteuid?.() === 0;
 const unusable = /unusable shape/;
@@ -416,6 +418,85 @@ test("the transport reads split lines and limits their size and time", { skip },
   // The second answer in the chunk has no request.
   send((socket, line) => socket.write(`${line}\n${line}\n`));
   await fails(t, core, unusable);
+});
+
+test("a line in many small parts needs no more memory than its size", () => {
+  setFlagsFromString("--expose-gc");
+  const collect = runInNewContext("gc") as () => void;
+  const used = () => {
+    collect();
+    const { heapUsed, external } = process.memoryUsage();
+    return heapUsed + external;
+  };
+  const lines = new CoreLines(1_000_000);
+  const part = Buffer.from("x");
+  const before = used();
+  for (let index = 0; index < 200_000; index++) {
+    assert.deepEqual([...lines.read(part)], []);
+  }
+  // One object for each part needs more than 15 MB.
+  assert.ok(used() - before < 4_000_000);
+  const [line, ...others] = [...lines.read(Buffer.from("y\nz"))];
+  assert.equal(line!.toString(), "x".repeat(200_000) + "y");
+  assert.deepEqual(others, []);
+});
+
+test("a line can have exactly the maximum size", () => {
+  for (const parts of [["abcde\n"], ["ab", "cde", "\n"], ["\nabcde\n"]]) {
+    const lines = new CoreLines(5);
+    const read = parts.flatMap((part) => [...lines.read(Buffer.from(part))].map(String));
+    assert.equal(read.at(-1), "abcde");
+  }
+  for (const parts of [["abcdef\n"], ["abc", "def"]]) {
+    const lines = new CoreLines(5);
+    assert.throws(() => parts.map((part) => [...lines.read(Buffer.from(part))]), /too large/);
+  }
+});
+
+test("the limits have the documented values", () => {
+  const { processStart: start, wait, ...limits } = defaults;
+  assert.equal(start, processStart);
+  assert.equal(typeof wait, "function");
+  assert.deepEqual(limits, {
+    answerMs: 5_000,
+    silenceMs: 45_000,
+    lineBytes: 4 * 1024 * 1024,
+    intervalMs: 1_000,
+    maxRetryMs: 8_000,
+  });
+});
+
+test("the wait between connections grows and starts again after a reading", { skip }, async (t) => {
+  const core = await fakeHerdrCore(t);
+  let refuse = 0;
+  core.answer = (request, socket) => {
+    if (request.method !== "hello" || refuse === 0) return false;
+    refuse--;
+    socket.destroy();
+    return true;
+  };
+  const waits: number[] = [];
+  const { events, readings } = run(t, core, 60_000, {
+    intervalMs: defaults.intervalMs,
+    wait: async (ms) => void waits.push(ms),
+  });
+  await until(() => readings().length === 1);
+  refuse = 4;
+  core.dropConnections();
+  await until(() => readings().length === 2);
+  core.dropConnections();
+  await until(() => readings().length === 3);
+  assert.deepEqual(waits, [1_000, 2_000, 4_000, 8_000, 8_000, 1_000]);
+  assert.equal(events.length, 5);
+});
+
+test("two runs have no slot or session key in common", { skip }, async (t) => {
+  const core = await fakeHerdrCore(t);
+  core.terminals = [agent("t1b"), agent("t1c"), agent("t1d")];
+  const keysOf = ({ readings }: CoreInventory) =>
+    readings.flatMap(({ slot, session }) => [slot, session]);
+  const found = [...keysOf(await snapshot(t, core)), ...keysOf(await snapshot(t, core))];
+  assert.equal(new Set(found).size, 12);
 });
 
 test("the endpoint check accepts mode 0755 only in a private folder", { skip }, async (t) => {

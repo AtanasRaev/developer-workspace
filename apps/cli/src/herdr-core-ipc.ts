@@ -60,6 +60,42 @@ export function processStart(pid: number): string | undefined {
   }
 }
 
+/** Joins the parts of a line in one buffer, so many small parts do not need more memory. */
+export class CoreLines {
+  readonly #maxBytes: number;
+  #buffer = Buffer.alloc(0);
+  #size = 0;
+
+  constructor(maxBytes: number) {
+    this.#maxBytes = maxBytes;
+  }
+
+  *read(chunk: Buffer): Generator<Buffer> {
+    for (let start = 0; start < chunk.length;) {
+      const newline = chunk.indexOf(10, start);
+      const part = chunk.subarray(start, newline < 0 ? chunk.length : newline);
+      const size = this.#size + part.length;
+      if (size > this.#maxBytes) {
+        throw new CoreReadError("A herdr-core message is too large. The reading stopped.");
+      }
+      if (size > this.#buffer.length) {
+        const larger = Buffer.alloc(Math.min(size * 2, this.#maxBytes));
+        this.#buffer.copy(larger, 0, 0, this.#size);
+        this.#buffer = larger;
+      }
+      part.copy(this.#buffer, this.#size);
+      this.#size = size;
+      if (newline < 0) return;
+      const line = this.#buffer.subarray(0, size);
+      // Do not keep the data of a complete line.
+      this.#buffer = Buffer.alloc(0);
+      this.#size = 0;
+      start = newline + 1;
+      yield line;
+    }
+  }
+}
+
 type Handlers = {
   notification: (notification: CoreNotification) => void;
   failed: (error: unknown) => void;
@@ -78,8 +114,6 @@ export class CoreConnection {
   };
   #id = 0;
   #failure?: { error: unknown };
-  #parts: Buffer[] = [];
-  #size = 0;
 
   private constructor(socket: Socket, limits: CoreLimits, handlers: Handlers) {
     this.#socket = socket;
@@ -90,9 +124,10 @@ export class CoreConnection {
     socket.on("error", lost);
     socket.on("close", lost);
     socket.on("timeout", lost);
+    const lines = new CoreLines(limits.lineBytes);
     socket.on("data", (chunk: Buffer) => {
       try {
-        this.#read(chunk);
+        for (const line of lines.read(chunk)) this.#message(line);
       } catch (error) {
         this.#fail(error);
       }
@@ -158,24 +193,6 @@ export class CoreConnection {
     clearTimeout(pending?.timer);
     pending?.reject(error);
     this.#handlers.failed(error);
-  }
-
-  #read(chunk: Buffer) {
-    for (let start = 0; start < chunk.length && !this.#failure;) {
-      const newline = chunk.indexOf(10, start);
-      const part = chunk.subarray(start, newline < 0 ? chunk.length : newline);
-      this.#size += part.length;
-      if (this.#size > this.#limits.lineBytes) {
-        throw new CoreReadError("A herdr-core message is too large. The reading stopped.");
-      }
-      this.#parts.push(part);
-      if (newline < 0) return;
-      const line = Buffer.concat(this.#parts);
-      this.#parts = [];
-      this.#size = 0;
-      start = newline + 1;
-      this.#message(line);
-    }
   }
 
   #message(line: Buffer) {

@@ -29,13 +29,13 @@ The slot and session numbers are labels for one run. A random key sets their ord
 
 herdr-core has no read-only access. Each program that can use its socket can also run commands and control terminals. **The read-only limit is in the CLI code, not in herdr-core.** One function makes all requests (`encodeCoreRequest` in `apps/cli/src/herdr-core-contract.ts`). It permits only these methods, always without parameters:
 
-| Method             | Use                                                         |
-| ------------------ | ----------------------------------------------------------- |
-| `hello`            | Read the protocol generation and the core ID                |
-| `terminal.list`    | Read the list. herdr-core also asks its connected machines  |
-| `events.subscribe` | Learn that something changed (on its own connection, watch) |
+| Method             | Use                                                                                                                                                           |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `hello`            | Read the protocol generation and the core ID                                                                                                                  |
+| `terminal.list`    | Read the list. herdr-core also asks its connected machines. It can do its own clean-up at this time: it removes finished terminals after their retention time |
+| `events.subscribe` | Learn that something changed (on its own connection, watch)                                                                                                   |
 
-An event never supplies a state. It only starts a new reading of the list.
+The CLI itself changes no terminal. An event never supplies a state. It only starts a new reading of the list.
 
 ## Agents, fields and states (Implemented)
 
@@ -68,12 +68,18 @@ The CLI checks the type of each field that it uses. Another protocol generation,
 
 ## Slots and sessions (Implemented, local only)
 
-- **Slot**: the place. It is an HMAC of the core ID and the terminal address.
+- **Slot**: the place. It is an HMAC of the core ID and the terminal address, for example `t7` or `t1b`.
 - **Session**: one run of one agent program. It is an HMAC of the slot, the reported app, the foreground process ID and the start time of this process from `/proc`. Another app, another process or a reused process ID gives a new session.
 - If there is no foreground process or no start time, the session is "not proven". There is no start time on a system without `/proc`.
 - The random key is in memory and ends with the command. A private key file and saved sessions are planned for phase B2.
 
-Limits: `/new` in the same process stays the same session. If an agent opens another program in the foreground, for example an editor, the session label changes until that program ends.
+Limits:
+
+- `/new` in the same process stays the same session.
+- If an agent opens another program in the foreground, for example an editor, the session label changes until that program ends.
+- The process is the leader of the foreground process group. This is not always the agent. If a script, `docker exec`, `ssh` or a terminal multiplexer starts the agent again, its process stays the same. With the same app, the new agent keeps the old session label.
+
+**Open for phase B2 (Planned):** The last case must have a solution before the CLI saves sessions. A new agent must not get the identity of an old agent.
 
 ## Socket rule (Implemented)
 
