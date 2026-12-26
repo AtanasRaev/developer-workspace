@@ -4,6 +4,16 @@ The CLI can read agent states from herdr-core on the same computer. `workspace h
 
 herdr-core is not Herdr 0.9.5. The [Herdr 0.9.5 connector](v0.7-herdr.md) stays the only connector that sends data. Its behavior, requests, socket rule and saved state did not change.
 
+## Server intake (Implemented, A2 part 1)
+
+The server accepts version 1 readings from `herdr` and `herdr-core` for enrolled Personal devices. The [intake contract](v0.7-herdr.md#outbound-fields-implemented-part-v07) uses a random agent session ID. It excludes the local slot, terminal address, core ID, process ID and state change time. The observation time is the time of the reading.
+
+The monitor returns the provider with each current reading and each observation in recent history. Both providers use the same coverage, attention, activity and link rules. The Personal export includes device records. The workspace export includes links. Neither export includes the readings.
+
+## Connector uploads (Planned, A2 part 2)
+
+Deploy the server before enabling uploads from herdr-core. The connector must get a new agreement first. An earlier agreement covers Herdr only.
+
 ## Check command (Implemented)
 
 ```sh
@@ -50,7 +60,7 @@ A terminal is an agent if it is on this machine, is live and has a current repor
 | `generation`, terminal `state`, `reported`, `hidden_finished`, event type                                                                                         | Checked or counted                                                       |
 | Titles, messages, arguments, folders, names, labels, identity, records, `status.kind`, progress, turn, host name, core name, process name, machines, all new data | Dropped directly after parsing. Not in the output, errors, logs or files |
 
-A [local address](https://github.com/herdrdev/herdr-core/blob/v0.1.23/crates/herdr-core/src/terminals.rs#L165-L201) starts with `t` and a digit from 1 to 9. Each subsequent symbol is a digit or a lowercase consonant other than `l`. For example, `t1b` follows `t19`, and `t20` follows `t1z`. The maximum value of the 32-bit counter gives `t6kf3jk5`.
+A [local address](https://github.com/herdrdev/herdr-core/blob/v0.1.23/crates/herdr-core/src/terminals.rs#L170-L209) starts with `t` and a digit from 1 to 9. Each subsequent symbol is a digit or a lowercase consonant other than `l`. For example, `t1b` follows `t19`, and `t20` follows `t1z`. The maximum value of the 32-bit counter gives `t6kf3jk5`.
 
 The agent types are `claude` (also `claude-code`), `codex`, `opencode` and `pi`. `status.app` is optional in the API. A status without a known app name gives `unknown`. The CLI does not use the process name instead.
 
@@ -115,4 +125,4 @@ If events are missed, a connection ends or an answer is late during a watch, the
 
 The tests use a synthetic server in a private temporary folder. They never connect to a real herdr-core. Run them with `pnpm --filter @devws/cli exec node --test src/herdr-core.test.ts src/herdr-core-check.test.ts`. The shapes follow the public [API description and event format](https://github.com/herdrdev/herdr-core/tree/v0.1.23/schema) of version 0.1.23.
 
-Planned (owner): compare the output with real terminals. Include the app names that Claude Code and Codex report, a replaced agent, an agent that starts again, `/new`, a permission request, an error and a restart of herdr-core.
+Gate 1 passed on 2026-12-26 with herdr-core 0.1.23. The readings matched the agents and their state changes, restarts produced gaps, and no test title or message appeared in the output. The check used a stand-in program for the error state and did not cover a second machine.

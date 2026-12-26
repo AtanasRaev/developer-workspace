@@ -354,6 +354,7 @@ async function openLinkPicker(
   page: Page,
   request: APIRequest,
   user: { email: string; name: string },
+  provider: "herdr" | "herdr-core" = "herdr",
 ) {
   await signUp(page, user);
   const path = (await page.getByRole("link", { name: "Herdr monitoring" }).getAttribute("href"))!;
@@ -373,6 +374,7 @@ async function openLinkPicker(
   });
   try {
     const baseline = herdrBaseline([randomUUID()]);
+    baseline.observations[0]!.provider = provider;
     for (const data of [baseline, herdrSignal(baseline, 1)]) {
       expect((await connector.post("/api/v1/herdr/intake", { data })).status()).toBe(204);
     }
@@ -396,6 +398,17 @@ async function openLinkPicker(
     },
   };
 }
+
+test("the monitor shows a herdr-core agent after refresh", async ({ page, playwright }) => {
+  await openLinkPicker(page, playwright.request, E2E_USERS.herdrCore, "herdr-core");
+  await page.getByRole("button", { name: "Refresh observations" }).click();
+  await expect(page.getByText(/Last observed Working/)).toBeVisible();
+  await expect(
+    page
+      .getByRole("combobox", { name: "Agent session", exact: true })
+      .getByRole("option", { name: /codex/ }),
+  ).toHaveCount(1);
+});
 
 test("refresh clears a renamed or archived target and keeps a target with the same ID and label", async ({
   page,

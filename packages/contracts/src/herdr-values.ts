@@ -5,6 +5,7 @@ export const HERDR_BASELINE_BOUND_HEADER = "herdr-baseline-bound";
 export const HERDR_MINIMUM_BASELINE_HEADER = "herdr-minimum-baseline-at";
 export const HERDR_MAX_BODY_BYTES = 96 * 1024;
 export const HERDR_MAX_BATCH = 256;
+export const HerdrProvider = z.enum(["herdr", "herdr-core"]);
 export const herdrAgentTypes = ["claude", "codex", "opencode", "pi", "unknown"] as const;
 export const herdrAgentStatuses = ["idle", "working", "blocked", "done", "unknown"] as const;
 
@@ -25,7 +26,7 @@ const timestamp = z.iso.datetime({ precision: 3 }).refine((value) => {
   return Number.isFinite(ms) && new Date(ms).toISOString() === value;
 });
 const observation = z.strictObject({
-  provider: z.literal("herdr"),
+  provider: HerdrProvider,
   agentSessionId: HerdrId,
   observationId: HerdrId,
   agentType: z.enum(herdrAgentTypes),
@@ -63,6 +64,7 @@ export const HerdrSubmissionInput = z
     for (const record of input.observations) {
       const age = Date.parse(input.sentAt) - Date.parse(record.observedAt);
       if (
+        record.provider !== input.observations[0]!.provider ||
         ids.has(record.observationId) ||
         record.order <= order ||
         age < 0 ||

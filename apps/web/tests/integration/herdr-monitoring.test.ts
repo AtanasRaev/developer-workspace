@@ -12,11 +12,14 @@ import {
   herdrDeviceListLimit,
 } from "@devws/contracts/herdr-monitoring";
 import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
+import { GET as accountExport } from "@/app/api/v1/account/export.zip/route";
 import { POST as intake } from "@/app/api/v1/herdr/intake/route";
+import { GET as workspaceExport } from "@/app/api/v1/workspaces/[id]/export.zip/route";
 import {
   GET as listDevices,
   POST as enroll,
 } from "@/app/api/v1/workspaces/[id]/herdr-devices/route";
+import { DELETE as revoke } from "@/app/api/v1/workspaces/[id]/herdr-devices/[deviceId]/route";
 import { DELETE as unlink } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/associations/[associationId]/route";
 import { POST as link } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/associations/route";
 import { GET as monitor } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/route";
@@ -32,6 +35,7 @@ import {
   herdrSignal,
 } from "../fixtures/herdr-monitoring";
 import { authRequest, BASE_URL, PASSWORD } from "../setup/auth-request";
+import { exportFiles } from "../setup/export-zip";
 import { resetTestDatabase } from "../setup/reset-db";
 import { cookieHeaders, createSignedInUser, createTeamWorkspace } from "../setup/users";
 
@@ -1328,4 +1332,101 @@ it("bounds device monitoring and checks current Personal workspace access for fi
     (await monitor(browser("GET", undefined, cookie, "?deviceLimit=1"), context())).status,
   ).toBe(404);
   expect(await former.text()).not.toContain(target.projectId);
+});
+
+it("keeps herdr-core readings, links and exports private across devices and streams", async () => {
+  const core = await device();
+  const legacy = await device();
+  const agentSessionId = randomUUID();
+  const base = herdrBaseline([agentSessionId]);
+  const source = base.observations[0]!;
+  source.provider = "herdr-core";
+  // Identical IDs on another device must not affect this stream.
+  await submit(legacy.credential, { ...base, observations: [{ ...source, provider: "herdr" }] });
+  await submit(core.credential, base);
+  await submit(core.credential, herdrSignal(base, 1));
+  const blocked = herdrObservationBatch(base, [source], 2, "blocked");
+  await submit(core.credential, blocked);
+  const agent = { deviceId: core.id, streamId: base.streamId, agentSessionId };
+  const { id: projectId } = await project();
+  const { id: taskId } = await db.task.create({
+    data: {
+      workspaceId,
+      projectId,
+      title: "Synthetic task",
+      type: "FEATURE",
+      creationKey: randomUUID(),
+    },
+  });
+  const requestKey = randomUUID();
+  await db.projectTimerRequest.create({
+    data: { workspaceId, projectId, requestKey, inputRevision: 0, action: "start" },
+  });
+  const { id: workSessionId } = await db.completedTimerSession.create({
+    data: { workspaceId, projectId, startRequestKey: requestKey, stoppedAt: new Date() },
+  });
+  const write = (target: HerdrLinkInput["target"]) =>
+    link(browser("POST", { agent, target }), context());
+  expect((await write({ type: "project", projectId })).status).toBe(201);
+  expect((await write({ type: "task", projectId, taskId })).status).toBe(201);
+  expect((await write({ type: "workSession", projectId, workSessionId })).status).toBe(201);
+  const live = (await snapshot()).data;
+  expect(live.devices.find((d) => d.id === legacy.id)?.readings).toMatchObject([
+    { provider: "herdr", status: "working" },
+  ]);
+  expect(live.devices.find((d) => d.id === core.id)).toMatchObject({
+    coverage: "current",
+    readings: [{ provider: "herdr-core", agentSessionId, status: "blocked" }],
+    attention: [{ agentSessionId }],
+    activity: {
+      byProject: [{ projectId, byAgentType: [{ observations: 2, attentionEvents: 1 }] }],
+    },
+  });
+  expect(live.associations.map((item) => item.agent)).toEqual([agent, agent, agent]);
+
+  const outsider = await createSignedInUser(db, "other-core@example.com");
+  const foreign = await db.workspace.findFirstOrThrow({ where: { ownerId: outsider.userId } });
+  expect((await monitor(browser("GET", undefined, outsider.cookie), context())).status).toBe(404);
+  expect((await write({ type: "project", projectId: (await project(foreign.id)).id })).status).toBe(
+    404,
+  );
+  const team = await createTeamWorkspace(db, userId);
+  expect((await monitor(browser("GET"), context(team))).status).toBe(404);
+
+  await submit(core.credential, herdrSignal(base, 3, "gap"));
+  const current = async () => (await snapshot()).data.devices.find((d) => d.id === core.id)!;
+  expect(await current()).toMatchObject({ coverage: "stale", attention: [] });
+  const replacement = herdrBaseline([agentSessionId], new Date().toISOString());
+  await submit(core.credential, replacement);
+  await submit(core.credential, herdrSignal(replacement, 1));
+  const renewed = await current();
+  expect(renewed.readings).toMatchObject([{ provider: "herdr", agentSessionId }]);
+  expect(
+    renewed.history.filter((row) => row.kind === "observation").map((row) => row.provider),
+  ).toEqual(["herdr", "herdr-core", "herdr-core"]);
+  expect(renewed.activity.byAgentType).toMatchObject([{ sessions: 2, observations: 3 }]);
+  expect(renewed.activity.byProject[0]?.byAgentType).toMatchObject([
+    { sessions: 1, observations: 2 },
+  ]);
+
+  const personal = await exportFiles(await accountExport(browser("GET")));
+  const workspace = await exportFiles(await workspaceExport(browser("GET"), context()));
+  expect(JSON.parse(personal["herdrDevices.json"]!)).toContainEqual(
+    expect.objectContaining({ id: core.id }),
+  );
+  expect(JSON.parse(workspace["herdrAssociations.json"]!)).toMatchObject(
+    Array.from({ length: 3 }, () => ({ ...agent, projectId, agentType: "codex" })),
+  );
+  for (const files of [personal, workspace]) {
+    expect(Object.values(files).join("")).not.toContain(source.observationId);
+  }
+  expect(
+    (
+      await revoke(browser("DELETE", {}), {
+        params: Promise.resolve({ id: workspaceId, deviceId: core.id }),
+      })
+    ).status,
+  ).toBe(200);
+  await submit(core.credential, base, 401);
+  expect(await current()).toMatchObject({ freshness: "revoked" });
 });
