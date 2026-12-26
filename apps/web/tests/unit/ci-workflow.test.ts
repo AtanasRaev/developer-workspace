@@ -211,6 +211,17 @@ describe("ci.yml", () => {
     expect(step?.slice(0, step.indexOf("run: |"))).not.toMatch(/^\s*if:/m);
   });
 
+  it.each(["Check the migrations", "Check the OpenAPI contract"])(
+    "%s uses the previous release tip for a push and the PR base for a pull request",
+    (name) => {
+      const step = ci.split("\n      - name: ").find((text) => text.startsWith(name));
+      expect(step).toContain(`if [ "\${EVENT_NAME}" = "pull_request" ]; then
+            base="\${PR_BASE_SHA}"
+          elif [ "\${REF}" = "refs/heads/main" ] || [ "\${REF}" = "refs/heads/release/v1.0" ]; then
+            base="\${BEFORE_SHA}"`);
+    },
+  );
+
   it("gives each commit on main its own concurrency group", () => {
     const groups = values(ci, "group");
     expect(groups).toHaveLength(1);
@@ -436,15 +447,107 @@ describe("production workflows", () => {
   const deploy = readFileSync(join(WORKFLOWS, "deploy-production.yml"), "utf8");
   const backup = readFileSync(join(WORKFLOWS, "backup-production.yml"), "utf8");
 
-  it("guards the production migration and deploy with the main CI and tip checks", () => {
-    expect(deploy).toMatch(/^on:\n {2}workflow_dispatch:\n\npermissions:/m);
+  const workflow = parseDocument(deploy).toJS();
+  const { validate, deploy: job } = workflow.jobs;
+  const [first] = validate.steps;
+  const release = "refs/heads/release/v1.0";
+  const sha = "a".repeat(40);
+  function dispatch(REF: string, REF_TYPE: string, REQUESTED_SHA: string, GITHUB_SHA = sha) {
+    return spawnSync("bash", ["-ec", first.run], {
+      encoding: "utf8",
+      env: { NODE_ENV: "test", REF, REF_TYPE, REQUESTED_SHA, GITHUB_SHA },
+    });
+  }
+
+  it("checks a required SHA before checkout, secrets and environment approval", () => {
+    expect(workflow.on).toEqual({
+      workflow_dispatch: {
+        inputs: {
+          commit_sha: {
+            type: "string",
+            required: true,
+            description: expect.any(String),
+          },
+        },
+      },
+    });
+    expect(workflow.concurrency.group).toBe("deploy-production");
+    expect(validate.permissions).toEqual({});
+    expect(validate.environment).toBeUndefined();
+    expect(validate.steps).toHaveLength(1);
+    expect(JSON.stringify([workflow.env, validate])).not.toContain("secrets.");
+    expect(first.env).toEqual({
+      REF: "${{ github.ref }}",
+      REF_TYPE: "${{ github.ref_type }}",
+      REQUESTED_SHA: "${{ inputs.commit_sha }}",
+    });
+    expect(first.run).not.toContain("${{");
+    expect(job.needs).toBe("validate");
+    expect(job.environment).toBe("production");
+    expect(job.permissions).toEqual({
+      contents: "read",
+      actions: "read",
+      "pull-requests": "read",
+      statuses: "read",
+    });
+    expect(job.env.DEPLOY_SHA).toBe("${{ github.sha }}");
+    expect(job.steps[0].uses).toMatch(/^actions\/checkout@/);
+    expect(job.steps[0].with).toEqual({ ref: "${{ github.sha }}", "persist-credentials": false });
+    expect(dispatch(release, "branch", sha).status).toBe(0);
+  });
+
+  it("blocks main with the owner message", () => {
+    const result = dispatch("refs/heads/main", "branch", sha);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain(
+      "Production deployments of main are blocked until the owner approves the release.",
+    );
+  });
+  it.each([
+    ["refs/heads/topic", "branch"],
+    ["refs/tags/release/v1.0", "tag"],
+    [release, "tag"],
+    ["refs/heads/release/v1.0.1", "branch"],
+    ["refs/heads/release/v1.00", "branch"],
+  ])("rejects dispatch on %s (%s)", (ref, type) => {
+    expect(dispatch(ref!, type!, sha).status).toBe(1);
+  });
+  it.each([
+    "",
+    sha.slice(1),
+    sha + "0",
+    sha.toUpperCase(),
+    "x".repeat(40),
+    sha + "\n",
+    "$(echo injected)",
+  ])("rejects malformed SHA %# even if both values match", (input) => {
+    expect(dispatch(release, "branch", input, input).status).toBe(1);
+    expect(dispatch(release, "branch", input).status).toBe(1);
+  });
+  it("rejects a different valid SHA", () => {
+    expect(dispatch(release, "branch", "b".repeat(40)).status).toBe(1);
+  });
+
+  it("guards the production migration and deployment with release CI, review and tip checks", () => {
+    const commands = job.steps.map((step: { run?: string }) => step.run ?? "") as string[];
+    const guard = "node apps/web/scripts/deploy-guard.ts ";
+    expect(commands.filter((command) => command.includes("deploy-guard.ts"))).toEqual([
+      guard + "production-all",
+      guard + "production-tip",
+      guard + "production-tip",
+    ]);
+    for (const step of ["db:deploy", "release-production.mts"]) {
+      expect(commands[commands.findIndex((command) => command.includes(step)) - 1]).toBe(
+        guard + "production-tip",
+      );
+    }
     expect(values(deploy, "environment")).toEqual(["production"]);
     expect(values(deploy, "VERCEL_CLI")).toEqual(
       values(readFileSync(join(WORKFLOWS, "deploy-dev.yml"), "utf8"), "VERCEL_CLI"),
     );
     expect(values(deploy, "cancel-in-progress")).toEqual(["false"]);
     expect(deploy).toMatch(
-      /deploy-guard\.ts all[\s\S]*check-production-config\.mts[\s\S]*db:check-migrations --database[\s\S]*deploy-guard\.ts tip[\s\S]*db:deploy[\s\S]*deploy-guard\.ts tip[\s\S]*release-production\.mts/,
+      /deploy-guard\.ts production-all[\s\S]*check-production-config\.mts[\s\S]*db:check-migrations --database[\s\S]*deploy-guard\.ts production-tip[\s\S]*db:deploy[\s\S]*deploy-guard\.ts production-tip[\s\S]*release-production\.mts/,
     );
   });
 

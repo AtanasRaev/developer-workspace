@@ -31,6 +31,8 @@ const goodRun: WorkflowRun = {
 const verifyOk: WorkflowJob = { name: "Verify", status: "completed", conclusion: "success" };
 
 type FakeApi = {
+  evidence?: Record<string, unknown>;
+  next?: string;
   tip?: string;
   runs?: WorkflowRun[];
   jobs?: Record<number, WorkflowJob[]>;
@@ -51,7 +53,12 @@ function fakeFetch(api: FakeApi) {
     const { pathname: path, searchParams } = new URL(url);
     let body: unknown = {};
     let link: string | null = null;
-    if (path.endsWith("/branches/main")) body = { commit: { sha: api.tip } };
+    const resource = path.replace("/repos/owner/developer-workspace", "");
+    if (api.evidence && Object.hasOwn(api.evidence, resource)) {
+      body = api.evidence[resource];
+      if (resource === api.next) link = '<https://api.example.test/page2>; rel="next"';
+    } else if (path.endsWith("/branches/main") || path.endsWith("/branches/release%2Fv1.0"))
+      body = { commit: { sha: api.tip } };
     else if (path.endsWith("/actions/workflows/ci.yml/runs")) {
       // GitHub pages: `page` starts at 1, `per_page` defaults to 30.
       const size = Number(searchParams.get("per_page") ?? 30);
@@ -581,5 +588,159 @@ describe("main", () => {
       linkHeader: (page, next) => (page === 1 ? header(next) : null),
     });
     expect(code).toBe(0);
+  });
+});
+
+describe("production deployments", () => {
+  const branch = "release/v1.0";
+  const env = { ...ENV, GITHUB_REF: `refs/heads/${branch}` };
+  const push = { ...goodRun, head_branch: branch };
+  const pr = {
+    base: { ref: branch },
+    head: { sha: OTHER },
+    merge_commit_sha: SHA,
+    merged_at: "2026-12-26T14:00:00Z",
+  };
+  const success = {
+    context: "independent-review",
+    state: "success",
+    created_at: "2026-12-26T13:59:00Z",
+  };
+  const tree = { sha: "c".repeat(40) };
+  const pulls = `/commits/${SHA}/pulls`;
+  const statuses = `/commits/${OTHER}/statuses`;
+  const deployed = `/git/commits/${SHA}`;
+  const reviewed = `/git/commits/${OTHER}`;
+  const evidence = {
+    [pulls]: [pr],
+    [statuses]: [{ ...success, context: "other", state: "failure" }, success],
+    [deployed]: { sha: SHA, tree },
+    [reviewed]: { sha: OTHER, tree },
+  };
+  const valid = { tip: SHA, runs: [push], jobs: { 11: [verifyOk] }, evidence };
+  const check = (api: Partial<FakeApi> = {}) => run("production-all", env, { ...valid, ...api });
+
+  it("uses the release branch for the tip and CI and checks the exact PR head", async () => {
+    const { code, requests } = await check();
+    expect(code).toBe(0);
+    const urls = requests.map(({ url }) => new URL(url));
+    expect(urls.map((url) => url.pathname.replace("/repos/owner/developer-workspace", ""))).toEqual(
+      [
+        "/branches/release%2Fv1.0",
+        "/actions/workflows/ci.yml/runs",
+        "/actions/runs/11/jobs",
+        pulls,
+        statuses,
+        deployed,
+        reviewed,
+      ],
+    );
+    expect(Object.fromEntries(urls[1]!.searchParams)).toMatchObject({
+      branch,
+      event: "push",
+      head_sha: SHA,
+    });
+  });
+
+  it.each([
+    ["refs/heads/main", "branch"],
+    ["refs/heads/topic", "branch"],
+    ["refs/tags/release/v1.0", "tag"],
+    ["refs/heads/release/v1.0.1", "branch"],
+    ["refs/heads/release/v1.00", "branch"],
+    [env.GITHUB_REF, "tag"],
+  ])("rejects %s (%s) before any request", async (GITHUB_REF, GITHUB_REF_TYPE) => {
+    for (const mode of ["production-all", "production-tip"]) {
+      expect(await run(mode, { ...env, GITHUB_REF, GITHUB_REF_TYPE }, valid)).toMatchObject({
+        code: 1,
+        requests: [],
+      });
+    }
+  });
+
+  it.each(["", SHA.toUpperCase(), SHA.slice(1)])(
+    "rejects an invalid run SHA %s even at the tip",
+    async (DEPLOY_SHA) => {
+      expect((await run("production-tip", { ...env, DEPLOY_SHA }, { tip: DEPLOY_SHA })).code).toBe(
+        1,
+      );
+    },
+  );
+
+  it("rejects a stale initial tip and detects a change before either critical step", async () => {
+    expect((await check({ tip: OTHER })).code).toBe(1);
+    expect((await check()).code).toBe(0);
+    for (const tip of [SHA, OTHER]) {
+      const result = await run("production-tip", env, { tip });
+      expect(result.requests).toHaveLength(1);
+      expect(result.code).toBe(tip === SHA ? 0 : 1);
+    }
+  });
+
+  it.each([
+    { runs: [] },
+    { runs: [goodRun] },
+    { runs: [{ ...push, event: "pull_request" }] },
+    { runs: [{ ...push, head_sha: OTHER }] },
+    { runs: [{ ...push, conclusion: "failure" }] },
+    { jobs: { 11: [] } },
+    { jobs: { 11: [{ ...verifyOk, conclusion: "failure" }] } },
+  ])("requires successful push CI and Verify on the release commit %#", async (fixture) => {
+    expect((await check(fixture)).code).toBe(1);
+  });
+
+  it.each([
+    ["no PR", pulls, []],
+    ["invalid PR list", pulls, { 0: pr, length: 1 }],
+    ["two PRs", pulls, [pr, pr]],
+    ["wrong base", pulls, [{ ...pr, base: { ref: "main" } }]],
+    ["unmerged", pulls, [{ ...pr, merged_at: null }]],
+    ["wrong merge", pulls, [{ ...pr, merge_commit_sha: OTHER }]],
+
+    ["no review", statuses, []],
+    ["other status", statuses, [{ ...success, context: "other" }]],
+    ["failure", statuses, [{ ...success, state: "failure" }]],
+    ["pending", statuses, [{ ...success, state: "pending" }]],
+    [
+      "overwritten",
+      statuses,
+      [{ ...success, state: "error", created_at: "2026-12-26T13:59:59Z" }, success],
+    ],
+    ["late", statuses, [{ ...success, created_at: "2026-12-26T14:00:01Z" }]],
+    ["same second", statuses, [{ ...success, created_at: pr.merged_at }]],
+    ["invalid time", statuses, [{ ...success, created_at: "2026-02-31T12:00:00Z" }]],
+    ["impossible time", statuses, [{ ...success, created_at: "2026-99-31T12:00:00Z" }]],
+    ["non-string time", statuses, [{ ...success, created_at: { toString: "invalid" } }]],
+    ["unsupported precision", statuses, [{ ...success, created_at: "2026-12-26T13:59:00.123Z" }]],
+    ["imprecise time", statuses, [{ ...success, created_at: "2026-12-01" }]],
+    ["missing time", statuses, [{ ...success, created_at: undefined }]],
+    ["invalid list", statuses, {}],
+    ["unknown context", statuses, [{}, success]],
+    ["different tree", reviewed, { sha: OTHER, tree: { sha: SHA } }],
+    ["wrong commit", deployed, { sha: OTHER, tree }],
+    ["missing tree", reviewed, { sha: OTHER }],
+    ["invalid tree", deployed, { sha: SHA, tree: { sha: [tree.sha] } }],
+  ] as const)("rejects %s", async (_, path, body) => {
+    expect((await check({ evidence: { ...evidence, [path]: body } })).code).toBe(1);
+  });
+
+  it.each([{ sha: "main" }, { sha: [OTHER] }])(
+    "rejects an invalid head before the status lookup %#",
+    async ({ sha }) => {
+      const result = await check({
+        evidence: { ...evidence, [pulls]: [{ ...pr, head: { sha } }] },
+      });
+      expect(result.code).toBe(1);
+      expect(result.requests.at(-1)?.url).toContain(pulls);
+    },
+  );
+
+  it.each([pulls, statuses])("refuses additional pages of %s", async (next) => {
+    expect((await check({ next })).code).toBe(1);
+  });
+  it.each([pulls, statuses, deployed, reviewed])("stops on an API failure at %s", async (path) => {
+    expect(
+      (await check({ fail: (url) => (url.pathname.endsWith(path) ? 503 : undefined) })).code,
+    ).toBe(2);
   });
 });
