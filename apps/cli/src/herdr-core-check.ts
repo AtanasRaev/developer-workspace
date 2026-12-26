@@ -8,7 +8,7 @@ import { requirePrivateDiagnostics } from "./private-diagnostics.ts";
 const MAX_WATCH_SECONDS = 600;
 const usage = `Use workspace herdr check --provider herdr-core [--endpoint <socket>] [--watch <seconds>] [--json]. The --watch value is a whole number from 1 to ${MAX_WATCH_SECONDS}.`;
 const notice =
-  "Nothing is sent to a server. This check shows the readings that a later version can send.";
+  "Nothing is sent to a server. Of these columns, run sends agent type and state. Slot, session label, state change time (since) and counts stay local.";
 const gapNotice =
   "Gap: events or the connection to herdr-core were lost. No state is known until the next reading.";
 
@@ -19,6 +19,18 @@ type Entry =
   | { type: "snapshot"; readings: Row[]; leftOut: LeftOut }
   | { type: "changes"; readings: Row[]; removed: number[]; leftOut?: LeftOut }
   | { type: "gap" };
+
+export function coreEndpoint(path?: string) {
+  const runtime = process.env.XDG_RUNTIME_DIR;
+  const endpoint = path ?? (runtime && join(runtime, "herdr-core", "default.sock"));
+  if (!endpoint) throw new CliError("Set XDG_RUNTIME_DIR or specify --endpoint.");
+  if (!isHerdrEndpoint(endpoint)) {
+    throw new CliError(
+      "Specify the absolute herdr-core socket path. It can have a maximum of 103 bytes.",
+    );
+  }
+  return endpoint;
+}
 
 function parse(args: readonly string[]) {
   const options = new Map<string, string>();
@@ -38,17 +50,8 @@ function parse(args: readonly string[]) {
   ) {
     throw new CliError(usage);
   }
-  const runtime = process.env.XDG_RUNTIME_DIR;
-  const endpoint =
-    options.get("--endpoint") ?? (runtime && join(runtime, "herdr-core", "default.sock"));
-  if (!endpoint) throw new CliError("Set XDG_RUNTIME_DIR or specify --endpoint.");
-  if (!isHerdrEndpoint(endpoint)) {
-    throw new CliError(
-      "Specify the absolute herdr-core socket path. It can have a maximum of 103 bytes.",
-    );
-  }
   return {
-    endpoint,
+    endpoint: coreEndpoint(options.get("--endpoint")),
     json: options.has("--json"),
     watchMs: watch === undefined ? undefined : Number(watch) * 1_000,
   };

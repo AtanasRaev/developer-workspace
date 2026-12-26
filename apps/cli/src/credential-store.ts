@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import type { Provider } from "./agent-observation.ts";
 import { CliError } from "./error.ts";
 import type { Target } from "./state.ts";
 
@@ -11,7 +12,7 @@ export type CredentialStore = {
   remove(target: Target, purpose: CredentialPurpose): Promise<void>;
 };
 
-type DeviceTarget = { server: string; deviceId: string };
+type DeviceTarget = { provider?: Provider; server: string; deviceId: string };
 
 type StoreOptions = {
   env?: NodeJS.ProcessEnv;
@@ -139,9 +140,11 @@ export function createSecretToolStore(options: StoreOptions = {}): CredentialSto
 export function createHerdrCredentialStore(options: StoreOptions = {}) {
   const store = createLocalSecretStore(options);
   return {
-    save: ({ server, deviceId }: DeviceTarget, token: string) =>
-      store.save(["herdr", server, deviceId], token),
-    read: ({ server, deviceId }: DeviceTarget) => store.read(["herdr", server, deviceId]),
-    remove: ({ server, deviceId }: DeviceTarget) => store.remove(["herdr", server, deviceId]),
+    save: ({ provider = "herdr", server, deviceId }: DeviceTarget, token: string) =>
+      store.save([provider, server, deviceId], token),
+    read: ({ provider = "herdr", server, deviceId }: DeviceTarget) =>
+      store.read([provider, server, deviceId]),
+    remove: ({ provider = "herdr", server, deviceId }: DeviceTarget) =>
+      store.remove([provider, server, deviceId]),
   };
 }

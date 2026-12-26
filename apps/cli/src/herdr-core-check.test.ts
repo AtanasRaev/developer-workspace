@@ -21,7 +21,7 @@ import { runWorkspace } from "./workspace.ts";
 const skip = process.platform === "win32" || process.geteuid?.() === 0;
 const cli = fileURLToPath(new URL("./workspace.ts", import.meta.url));
 const notice =
-  "Nothing is sent to a server. This check shows the readings that a later version can send.";
+  "Nothing is sent to a server. Of these columns, run sends agent type and state. Slot, session label, state change time (since) and counts stay local.";
 
 /** Starts the CLI in an empty folder with only the given runtime folder. */
 const check = (t: TestContext, runtime: string, ...args: string[]) => start(t, runtime, args);

@@ -1,6 +1,15 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { compareAgents, normalizeAgent, type AgentObservation } from "./agent-observation.ts";
+import { HERDR_MAX_BATCH } from "@devws/contracts/herdr-values";
+import {
+  compareAgents,
+  normalizeAgent,
+  type AgentObservation,
+  type Provider,
+} from "./agent-observation.ts";
 import type { AgentProvider } from "./agent-provider.ts";
+import { CliError } from "./error.ts";
+import { checkCoreEndpoint } from "./herdr-core-ipc.ts";
+import { HerdrCoreProvider, type defaults } from "./herdr-core-reader.ts";
 import { parseAgentList, parsePong, type InventoryAgent } from "./herdr-discovery-contract.ts";
 import { HerdrDelivery, type HerdrDestination } from "./herdr-delivery.ts";
 import { lockHerdrEndpoint } from "./herdr-endpoint-lock.ts";
@@ -9,6 +18,7 @@ import { parseLocalObservation, type HookResult, type LocalObservation } from ".
 import { endpointIdentity, exchangeHerdr } from "./herdr-ipc.ts";
 import { HerdrLocalState, type HerdrSelection } from "./herdr-local-state.ts";
 
+type Sample = Omit<AgentObservation, "order" | "observedAt" | "observationId">;
 type Approval = NonNullable<ReturnType<HerdrLocalState["approval"]>>;
 export type Clock = {
   now: () => number;
@@ -48,11 +58,15 @@ const refreshMs = 30_000;
 const hookTimeoutMs = 5_000;
 
 export class HerdrConnector implements AgentProvider {
+  readonly #provider: Provider;
+  readonly #coreLimits?: Partial<typeof defaults>;
+  readonly #notice?: (message: string) => void;
+  #failure?: CliError;
   #state: HerdrLocalState;
   #directory: string;
   #clock: Clock;
   #health: Health = "off";
-  #confirmation?: { id: string; identity: string };
+  #confirmation?: { id: string; identity?: string };
   #controller?: AbortController;
   #task?: Promise<void>;
   #closed = false;
@@ -64,6 +78,9 @@ export class HerdrConnector implements AgentProvider {
   constructor(
     directory: string,
     options: {
+      provider?: Provider;
+      coreLimits?: Partial<typeof defaults>;
+      notice?: (message: string) => void;
       clock?: Clock;
       limits?: ConstructorParameters<typeof HerdrLocalState>[2];
       destination?: HerdrDestination;
@@ -72,12 +89,16 @@ export class HerdrConnector implements AgentProvider {
     } = {},
   ) {
     if (activeDirectories.has(directory)) throw new Error("HERDR_CONNECTOR_ACTIVE");
+    this.#provider = options.provider ?? "herdr";
+    this.#coreLimits = options.coreLimits;
+    this.#notice = options.notice;
     this.#directory = directory;
     this.#clock = options.clock ?? clock;
     this.#state = new HerdrLocalState(
       directory,
       () => Math.max(this.#clock.now(), this.#delivery?.minimumObservationTime ?? 0),
       options.limits,
+      this.#provider,
     );
     this.#shareHooks = options.shareHooks === true;
     if (options.destination) {
@@ -117,7 +138,11 @@ export class HerdrConnector implements AgentProvider {
   // Call only after explicit local confirmation of this endpoint and scope.
   approve(selection: HerdrSelection): void {
     this.#requireOpen();
-    const identity = endpointIdentity(selection.endpoint);
+    let identity: string | undefined;
+    if (this.#provider === "herdr-core") {
+      if (selection.scope !== "session") throw new CliError("herdr-core reads this machine only.");
+      checkCoreEndpoint(selection.endpoint);
+    } else identity = endpointIdentity(selection.endpoint);
     this.#cancel();
     try {
       const current = this.#state.approval();
@@ -155,9 +180,13 @@ export class HerdrConnector implements AgentProvider {
       this.#controller = controller;
       this.#confirmation = undefined;
       this.#health = "stale";
+      this.#failure = undefined;
       this.#task = this.#run(approval, confirmation?.identity, controller.signal)
-        .catch(() => {
-          if (!controller.signal.aborted) this.#health = "error";
+        .catch((error: unknown) => {
+          if (!controller.signal.aborted) {
+            this.#health = "error";
+            if (error instanceof CliError) this.#failure = error;
+          }
         })
         .finally(() => {
           controller.abort();
@@ -171,6 +200,7 @@ export class HerdrConnector implements AgentProvider {
 
   async finished(): Promise<void> {
     await this.#task;
+    if (this.#failure) throw this.#failure;
   }
 
   pending() {
@@ -236,6 +266,9 @@ export class HerdrConnector implements AgentProvider {
       clockGap = false;
     };
     this.#state.begin(approval, true);
+    if (this.#provider === "herdr-core") {
+      return this.#observeCore(approval, signal, permitted, clockChanged, reconcileClockChange);
+    }
     while (permitted()) {
       if (clockChanged()) reconcileClockChange();
       const baseline = () => {
@@ -293,6 +326,94 @@ export class HerdrConnector implements AgentProvider {
       delay = Math.min(delay * 2, 8_000);
     }
     if (!signal.aborted) this.#health = "off";
+  }
+
+  async #observeCore(
+    approval: Approval,
+    signal: AbortSignal,
+    permitted: () => boolean,
+    clockChanged: () => boolean,
+    reconcileClockChange: () => void,
+  ) {
+    // Proof survives source gaps, but never a new connector run.
+    const sessions = new Map<string, string>();
+    let previous = new Map<string, AgentObservation["status"]>();
+    let retries = new Map<string, number>();
+    let refresh = refreshMs;
+    const reader = new HerdrCoreProvider(approval.endpoint, {
+      limits: this.#coreLimits,
+      refreshIn: () => refresh,
+      beforeList: () => {
+        if (clockChanged()) reconcileClockChange();
+      },
+      onGap: async () => {
+        this.#health = "stale";
+        this.#delivery?.interrupt(true);
+        this.#state.queue(approval, [{ kind: "gap" }]);
+        this.#notice?.("herdr-core connection gap. Waiting for a new reading.");
+      },
+      onReading: async ({ readings }, segment): Promise<void> => {
+        if (!permitted()) return reader.stop();
+        if (clockChanged()) {
+          // A reading across a clock change has no reliable observation time.
+          reconcileClockChange();
+          refresh = 0;
+          return;
+        }
+        const current = new Map<string, AgentObservation["status"]>();
+        const pending = new Map<string, number>();
+        const inventory: Sample[] = [];
+        const changes: Sample[] = [];
+        for (const { slot, session, agentType, status } of readings) {
+          if (session === null) {
+            // Retry twice without an event. Never use a slot as a session.
+            pending.set(slot, (retries.get(slot) ?? 0) + 1);
+            continue;
+          }
+          const agentSessionId = sessions.get(session) ?? crypto.randomUUID();
+          sessions.set(session, agentSessionId);
+          current.set(agentSessionId, status);
+          const sample = { provider: "herdr-core", agentSessionId, agentType, status } as const;
+          inventory.push(sample);
+          if (previous.get(agentSessionId) !== status) changes.push(sample);
+        }
+        if (inventory.length > HERDR_MAX_BATCH) {
+          throw new CliError(
+            `More than ${HERDR_MAX_BATCH} agents have process proof. Collection stopped.`,
+          );
+        }
+        // As for Herdr panes, a changed set requires a complete replacement baseline.
+        if (
+          current.size !== previous.size ||
+          inventory.some(({ agentSessionId }) => !previous.has(agentSessionId))
+        ) {
+          this.#delivery?.interrupt();
+        }
+        previous = current;
+        retries = pending;
+        const records = this.#state.queue(approval, changes);
+        if (this.#health !== "current") this.#notice?.("Reading herdr-core on this machine.");
+        this.#health = "current";
+        await this.#delivery?.deliver(
+          approval,
+          records,
+          inventory,
+          segment,
+          () => permitted() && !clockChanged(),
+        );
+        refresh = Math.min(refreshMs, this.#delivery?.baselineRetryDelay ?? refreshMs);
+        if (clockChanged() || [...pending.values()].some((count) => count <= 2)) refresh = 0;
+      },
+    });
+    const stop = () => reader.stop();
+    signal.addEventListener("abort", stop, { once: true });
+    try {
+      await reader.start();
+      await reader.finished();
+    } finally {
+      signal.removeEventListener("abort", stop);
+      await reader.close();
+    }
   }
 
   async #observe(
@@ -570,7 +691,6 @@ export class HerdrConnector implements AgentProvider {
     normalized.sort(
       (a, b) => compareAgents(a, b) || a.agent.pane_id.localeCompare(b.agent.pane_id),
     );
-    type Sample = Omit<AgentObservation, "order" | "observedAt" | "observationId">;
     const additions: Sample[] = [];
     const inventory: Sample[] = [];
     for (const { agent, agentType, status } of normalized) {

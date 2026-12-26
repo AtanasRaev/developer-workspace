@@ -24,11 +24,13 @@
 | App and workers to Neon    | Configure separate database identities for runtime, migrations, receiver and outbox work. The receiver can call its ingest function. Restrict its database access and verify TLS before hosted use.                              |
 | Client to Compose          | The published web port binds to loopback by default. A network deployment requires a trusted reverse proxy and HTTPS. The runtime login has fewer permissions than the migration login.                                          |
 
-## Herdr providers (Implemented, A2 part 1)
+## Herdr providers (Implemented, A2)
 
 The device credential identifies a Personal enrollment. The provider field is a claim by the connector. It gives no access rights and does not prove which program supplied a reading. The server rejects mixed providers and changes within a stream. A new stream can use the other provider. It cannot inherit links or bypass the device limits and observation ID checks.
 
-The [herdr-core check](herdr-core.md) discards titles, folders and names in memory. It sends nothing. The [intake schema](v0.7-herdr.md#outbound-fields-implemented-part-v07) excludes these fields and all local identifiers. The connector must get separate consent before a future upload.
+The [herdr-core check](herdr-core.md) discards titles, folders and names in memory. It sends nothing. The [intake schema](v0.7-herdr.md#outbound-fields-implemented-part-v07) excludes these fields and all local identifiers. The connector requires a separate login for each provider. It uses separate keyring keys and checks the provider in the local approval and queue. A local stop keeps the provider in the approval file.
+
+The herdr-core socket permits control commands. The connector permits only three fixed read methods without parameters. The private directory restricts socket access. A process of the same user can still impersonate the provider or report false states. Process proof and the keyed hashes stay in memory. A script that starts a replacement under the same foreground group leader can hide the replacement. See [session limits](herdr-core.md#session-limits-implemented).
 
 ## Team work status (Implemented in the repository)
 

@@ -5,6 +5,7 @@ import {
   fstatSync,
   fsyncSync,
   lstatSync,
+  linkSync,
   mkdirSync,
   openSync,
   readSync,
@@ -13,7 +14,13 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { agentStatuses, agentTypes, type AgentObservation } from "./agent-observation.ts";
+import {
+  agentStatuses,
+  agentTypes,
+  type AgentObservation,
+  type Provider,
+} from "./agent-observation.ts";
+import { CliError } from "./error.ts";
 import { isObject } from "./herdr-discovery-contract.ts";
 import { checkPrivateDirectory, isHerdrEndpoint } from "./herdr-ipc.ts";
 
@@ -63,7 +70,7 @@ function isSelection(value: unknown): value is HerdrSelection {
   );
 }
 
-function isRecord(value: unknown): value is HerdrRecord {
+function isRecord(value: unknown, provider: Provider): value is HerdrRecord {
   if (!isObject(value)) return false;
   const { observationId, observedAt, order } = value;
   if (!isId(observationId) || !isOrder(order) || typeof observedAt !== "string") return false;
@@ -72,14 +79,14 @@ function isRecord(value: unknown): value is HerdrRecord {
   if (value.kind === "gap") return Object.keys(value).length === 4;
   return (
     Object.keys(value).length === 7 &&
-    value.provider === "herdr" &&
+    value.provider === provider &&
     isId(value.agentSessionId) &&
     agentTypes.some((type) => type === value.agentType) &&
     agentStatuses.some((status) => status === value.status)
   );
 }
 
-function isQueue(value: unknown): value is Queue {
+function isQueue(value: unknown, provider: Provider): value is Queue {
   if (
     !isObject(value) ||
     Object.keys(value).length !== 3 ||
@@ -87,7 +94,7 @@ function isQueue(value: unknown): value is Queue {
     !isOrder(value.nextOrder) ||
     !Array.isArray(value.records) ||
     value.records.length > defaultLimits.count ||
-    !value.records.every(isRecord)
+    !value.records.every((record: unknown) => isRecord(record, provider))
   )
     return false;
   let previous = 0;
@@ -99,11 +106,18 @@ function isQueue(value: unknown): value is Queue {
 }
 
 export class HerdrLocalState {
+  readonly #provider: Provider;
   #directory: string;
   #limits: Limits;
   #now: () => number;
 
-  constructor(directory: string, now: () => number, limits: Partial<Limits> = {}) {
+  constructor(
+    directory: string,
+    now: () => number,
+    limits: Partial<Limits> = {},
+    provider: Provider = "herdr",
+  ) {
+    this.#provider = provider;
     this.#directory = directory;
     this.#now = now;
     this.#limits = { ...defaultLimits, ...limits };
@@ -172,7 +186,7 @@ export class HerdrLocalState {
     }
   }
 
-  #write(name: string, serialized: string, permitted: () => boolean = () => true) {
+  #write(name: string, serialized: string, permitted: () => boolean = () => true, create = false) {
     const temporary = join(this.#directory, `temp-${crypto.randomUUID()}`);
     try {
       checkPrivateDirectory(this.#directory);
@@ -184,7 +198,12 @@ export class HerdrLocalState {
         closeSync(fd);
       }
       if (!permitted()) throw new Error();
-      renameSync(temporary, join(this.#directory, name));
+      const path = join(this.#directory, name);
+      if (create) {
+        // Only one process can claim a new directory, even with different endpoints.
+        linkSync(temporary, path);
+        unlinkSync(temporary);
+      } else renameSync(temporary, path);
       this.#syncDirectory();
     } catch {
       try {
@@ -208,8 +227,27 @@ export class HerdrLocalState {
     }
   }
 
-  approval(): Approval | undefined {
+  #consent() {
     const value = this.#read("consent.json", 512 * 1024);
+    if (!isObject(value)) return value;
+    // The original Herdr format has no provider, including after a local stop.
+    const { provider = "herdr", ...consent } = value;
+    if (provider !== this.#provider) {
+      throw new CliError(
+        "This state directory belongs to another provider. Specify a separate --state directory.",
+      );
+    }
+    return consent;
+  }
+
+  #serializeConsent(value: object) {
+    return JSON.stringify(
+      this.#provider === "herdr" ? value : { provider: this.#provider, ...value },
+    );
+  }
+
+  approval(): Approval | undefined {
+    const value = this.#consent();
     if (value === undefined) return undefined;
     if (
       isObject(value) &&
@@ -240,7 +278,7 @@ export class HerdrLocalState {
 
   approve(selection: HerdrSelection) {
     if (!isSelection(selection)) throw new Error("HERDR_INVALID_SELECTION");
-    const previous = this.#read("consent.json", 512 * 1024);
+    const previous = this.#consent();
     // An empty queue also marks a previous observation period.
     const interrupted =
       isObject(previous) &&
@@ -252,27 +290,30 @@ export class HerdrLocalState {
       scope: selection.scope === "session" ? "session" : [...selection.scope].sort(),
       ...(interrupted ? { interrupted: true } : {}),
     };
-    this.#clearConsent(interrupted);
-    this.#write("consent.json", JSON.stringify(approval));
+    this.#clearConsent(interrupted, previous === undefined);
+    this.#write("consent.json", this.#serializeConsent(approval));
     return approval;
   }
 
   stop() {
     let interrupted = existsSync(join(this.#directory, "queue.json"));
     try {
-      const previous = this.#read("consent.json", 512 * 1024);
+      const previous = this.#consent();
       interrupted ||= isObject(previous) && previous.interrupted === true;
-    } catch {
+    } catch (error) {
+      if (error instanceof CliError) throw error;
       // Stop also clears unreadable consent.
     }
     this.#clearConsent(interrupted);
   }
 
-  #clearConsent(interrupted: boolean) {
+  #clearConsent(interrupted: boolean, create = false) {
     // Invalidate consent first. A crash between these two operations keeps collection off.
     this.#write(
       "consent.json",
-      JSON.stringify(interrupted ? { stopped: true, interrupted } : { stopped: true }),
+      this.#serializeConsent(interrupted ? { stopped: true, interrupted } : { stopped: true }),
+      undefined,
+      create,
     );
     try {
       unlinkSync(join(this.#directory, "queue.json"));
@@ -312,7 +353,9 @@ export class HerdrLocalState {
     const { id, endpoint, scope } = approval;
     const boundApproval = { id, endpoint, scope };
     if (approval.interrupted) {
-      this.#write("consent.json", JSON.stringify(boundApproval), () => this.permits(approval));
+      this.#write("consent.json", this.#serializeConsent(boundApproval), () =>
+        this.permits(approval),
+      );
     }
     this.#writeDelivery(boundApproval, { binding, confirmedMinimum: 0, pendingMinimum: 0 });
     return boundApproval;
@@ -404,7 +447,8 @@ export class HerdrLocalState {
   ): HerdrRecord[] {
     if (!this.permits(approval)) return [];
     const stored = this.#read("queue.json", defaultLimits.bytes);
-    if (stored !== undefined && !isQueue(stored)) throw new Error("HERDR_LOCAL_STATE_UNAVAILABLE");
+    if (stored !== undefined && !isQueue(stored, this.#provider))
+      throw new Error("HERDR_LOCAL_STATE_UNAVAILABLE");
     const queue: Queue =
       stored?.approvalId === approval.id
         ? stored
@@ -436,12 +480,12 @@ export class HerdrLocalState {
           ? { ...fields, kind: "gap" as const }
           : {
               ...fields,
-              provider: "herdr" as const,
+              provider: record.provider,
               agentSessionId: record.agentSessionId,
               agentType: record.agentType,
               status: record.status,
             };
-      if (!isRecord(entry)) throw new Error("HERDR_LOCAL_STATE_UNAVAILABLE");
+      if (!isRecord(entry, this.#provider)) throw new Error("HERDR_LOCAL_STATE_UNAVAILABLE");
       queue.records.push(entry);
     }
 
