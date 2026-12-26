@@ -1,11 +1,11 @@
 import { isAbsolute } from "node:path";
 import { addAbortSignal, type Readable, type Writable } from "node:stream";
 import { herdrConsent } from "@devws/contracts/herdr-consent";
-import { HerdrId } from "@devws/contracts/herdr-values";
+import { HerdrId, HerdrProvider } from "@devws/contracts/herdr-values";
 import { createHerdrCredentialStore } from "./credential-store.ts";
 import { CliError, ProtocolOutputAbandonedError } from "./error.ts";
 import { HerdrConnector } from "./herdr-connector.ts";
-import { runHerdrCoreCheck } from "./herdr-core-check.ts";
+import { coreEndpoint, runHerdrCoreCheck } from "./herdr-core-check.ts";
 import { checkHerdrCredential } from "./herdr-delivery.ts";
 import { readHerdrHooks } from "./herdr-hooks.ts";
 import { runHerdrMcp } from "./herdr-mcp.ts";
@@ -13,8 +13,13 @@ import { requirePrivateDiagnostics } from "./private-diagnostics.ts";
 import { promptToken } from "./prompt.ts";
 import { parseOrigin } from "./state.ts";
 
-const usage =
-  "Use workspace herdr login|logout --server <https-origin> --device <id>, workspace herdr run --server <https-origin> --device <id> --state <directory> --endpoint <socket> --scope <session|workspace-ids> [--hooks], workspace herdr mcp --server <loopback-origin> --workspace <id>, or workspace herdr check --provider herdr-core [--endpoint <socket>] [--watch <seconds>] [--json].";
+const usage = `Use workspace herdr with one of these commands.
+  workspace herdr login|logout [--provider herdr-core] --server <https-origin> --device <id>
+  workspace herdr run --server <https-origin> --device <id> --state <directory> --endpoint <socket> --scope <session|workspace-ids> [--hooks]
+  workspace herdr run --provider herdr-core --server <https-origin> --device <id> --state <directory> [--endpoint <socket>]
+  workspace herdr mcp --server <loopback-origin> --workspace <id>
+  workspace herdr check --provider herdr-core [--endpoint <socket>] [--watch <seconds>] [--json]
+Use a separate state directory for each run. The default herdr-core socket is $XDG_RUNTIME_DIR/herdr-core/default.sock.`;
 
 type ProtocolIO = { input: Readable; stdout: Writable; stderr: Writable };
 
@@ -121,14 +126,25 @@ export async function runHerdrCommand(
   for (let index = 0; index < rest.length; index += 2) {
     const key = rest[index]!;
     const value = rest[index + 1];
-    if (!allowed.includes(key) || options.has(key) || !value) throw new CliError(usage);
+    if ((key !== "--provider" && !allowed.includes(key)) || options.has(key) || !value)
+      throw new CliError(usage);
     options.set(key, value);
   }
-  if (options.size !== allowed.length) throw new CliError(usage);
+  const selected = HerdrProvider.safeParse(options.get("--provider") ?? "herdr");
+  if (!selected.success) throw new CliError(usage);
+  const provider = selected.data;
+  const core = provider === "herdr-core";
+  if (core && (shareHooks || options.has("--scope"))) {
+    throw new CliError("herdr-core reads this machine only. Omit --scope and --hooks.");
+  }
+  const required = core && command === "run" ? ["--server", "--device", "--state"] : allowed;
+  if (required.some((key) => !options.has(key))) throw new CliError(usage);
   const server = parseOrigin(options.get("--server"), false);
   const id = HerdrId.safeParse(options.get("--device"));
   if (!id.success) throw new CliError("Specify the enrolled device ID.");
-  const target = { server, deviceId: id.data };
+  const target = { provider, server, deviceId: id.data };
+  const socket = options.get("--endpoint");
+  const endpoint = command === "run" && core ? coreEndpoint(socket) : socket;
   const store = createHerdrCredentialStore();
   if (command === "logout") {
     await store.remove(target);
@@ -137,7 +153,7 @@ export async function runHerdrCommand(
   }
   if (command === "login") {
     io.stderr.write(
-      `Server ${server}\nDevice ${target.deviceId}\n\n${herdrConsent}\nEnter the device credential to agree.\n`,
+      `${core ? "Provider herdr-core on this machine\n" : ""}Server ${server}\nDevice ${target.deviceId}\n\n${herdrConsent}\nEnter the device credential to agree.\n`,
     );
     const credential = await promptToken("Herdr device credential");
     checkHerdrCredential(target.deviceId, credential);
@@ -147,9 +163,8 @@ export async function runHerdrCommand(
   }
 
   const directory = options.get("--state")!;
-  const endpoint = options.get("--endpoint")!;
-  const scope = options.get("--scope")!;
-  if (!isAbsolute(directory) || !isAbsolute(endpoint)) throw new CliError(usage);
+  const scope = core ? "session" : options.get("--scope")!;
+  if (!isAbsolute(directory) || !endpoint || !isAbsolute(endpoint)) throw new CliError(usage);
 
   const credential = await store.read(target);
   const collect = async (
@@ -158,10 +173,14 @@ export async function runHerdrCommand(
   ) => {
     const notice = shareHooks ? (message: string) => io.stderr.write(message + "\n") : output;
     const connector = new HerdrConnector(directory, {
+      provider,
+      notice,
       destination: { ...target, credential },
       shareHooks,
       onDeliveryBlocked: () =>
-        notice("Herdr uploads stopped for this run. Check the device enrollment and credential."),
+        notice(
+          `${core ? "herdr-core" : "Herdr"} uploads stopped for this run. Check the device enrollment and credential.`,
+        ),
     });
     const hookInput = new AbortController();
     let hookTask: Promise<void> | undefined;
@@ -193,7 +212,8 @@ export async function runHerdrCommand(
         });
       }
       await connector.finished();
-      if (stopped && !outputFailed?.aborted) notice("Herdr collection stopped.");
+      if (stopped && !outputFailed?.aborted)
+        notice(core ? "herdr-core collection stopped." : "Herdr collection stopped.");
       else if (connector.health === "confirmation-required") {
         notice(
           "Herdr continuity ended. Confirm the local endpoint and scope before you run again.",
@@ -202,6 +222,9 @@ export async function runHerdrCommand(
         throw new CliError("Herdr collection ended with an error.");
       }
     } catch (error) {
+      if (core && error instanceof Error && error.message === "HERDR_CONNECTOR_ACTIVE") {
+        throw new CliError("A connector already uses this endpoint.");
+      }
       if (error instanceof Error && error.message === "HERDR_UNSAFE_ENDPOINT") {
         throw new CliError(
           "Check the Herdr socket path, ownership, and permissions. Make sure only your user account can access the socket directory (for example, chmod 700).",
@@ -217,6 +240,5 @@ export async function runHerdrCommand(
       await connector.close();
     }
   };
-  if (shareHooks) return withProtocolOutput(io, collect);
-  else await collect();
+  return withProtocolOutput(io, (write, failed) => collect(shareHooks ? write : undefined, failed));
 }

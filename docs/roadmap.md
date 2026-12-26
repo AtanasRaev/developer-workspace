@@ -105,11 +105,11 @@ The pages for the repository details and the CI status remain planned. The pilot
 
 ## AI Agents monitoring (Implemented part)
 
-The CLI can read agent states from herdr-core on the same computer. `workspace herdr check` shows the readings and sends nothing. Gate 1 passed on 2026-12-26. The server accepts version 1 readings from both providers for Personal devices. The monitoring API includes the provider. See the [herdr-core adapter](herdr-core.md).
+The CLI can read agent states from herdr-core on the same computer. `workspace herdr check` shows the readings and sends nothing. Gate 1 passed on 2026-12-26. The server accepts version 1 readings from both providers for Personal devices. The monitoring API includes the provider. The [herdr-core connector](herdr-core.md) sends readings after a separate login. Session IDs last for one run.
 
 ### AI Agents connector (Planned)
 
-After server deployment, add herdr-core uploads with a new agreement. Check the readings on the development server for one day before the next phase. Show device names, agent profiles, project associations, history and indicators for finished turns and errors. Add in-app notifications.
+Complete [Gate 2](herdr-core.md#gate-2-planned-owner) on the development server before work on the background service. Show device names, agent profiles, project associations, history and indicators for finished turns and errors. Add in-app notifications.
 
 ## Financial backend improvements (Planned)
 

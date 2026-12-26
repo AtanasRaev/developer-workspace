@@ -34,13 +34,7 @@ export function lockHerdrEndpoint(endpoint: string): () => void {
     ) {
       throw new Error();
     }
-    // The child locks the inherited open file description. This process keeps it open.
-    const lock = spawnSync("/usr/bin/flock", ["-n", "-E", "75", "3"], {
-      stdio: ["ignore", "ignore", "ignore", handle],
-      env: {},
-    });
-    if (lock.status === 75) throw new Error("HERDR_CONNECTOR_ACTIVE");
-    if (lock.status !== 0) throw new Error();
+    lockHerdrHandle(handle);
     // Keep the file in place. The kernel releases the lock on close or process exit.
     return () => closeSync(handle);
   } catch (error) {
@@ -48,4 +42,14 @@ export function lockHerdrEndpoint(endpoint: string): () => void {
     if (error instanceof Error && error.message === "HERDR_CONNECTOR_ACTIVE") throw error;
     throw new Error("HERDR_ENDPOINT_LOCK_UNAVAILABLE");
   }
+}
+
+export function lockHerdrHandle(handle: number) {
+  // The child locks the inherited open file description. This process keeps it open.
+  const lock = spawnSync("/usr/bin/flock", ["-n", "-E", "75", "3"], {
+    stdio: ["ignore", "ignore", "ignore", handle],
+    env: {},
+  });
+  if (lock.status === 75) throw new Error("HERDR_CONNECTOR_ACTIVE");
+  if (lock.status !== 0) throw new Error();
 }

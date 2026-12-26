@@ -11,6 +11,9 @@ import {
   HerdrMonitoringQuery,
   herdrDeviceListLimit,
 } from "@devws/contracts/herdr-monitoring";
+import { agent, fakeHerdrCore, PLANTED } from "../../../cli/src/fixtures/herdr-core-server";
+import { startCoreCli } from "../../../cli/src/fixtures/herdr-core-run";
+import { syntheticHttps } from "../../../cli/src/fixtures/herdr-https";
 import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { GET as accountExport } from "@/app/api/v1/account/export.zip/route";
 import { POST as intake } from "@/app/api/v1/herdr/intake/route";
@@ -1430,3 +1433,76 @@ it("keeps herdr-core readings, links and exports private across devices and stre
   await submit(core.credential, base, 401);
   expect(await current()).toMatchObject({ freshness: "revoked" });
 });
+
+it(
+  "takes herdr-core readings from the enrolled CLI through intake to monitoring",
+  { timeout: 30_000 },
+  async () => {
+    const enrolled = await device();
+    const t = { after: onTestFinished };
+    const core = await fakeHerdrCore(t);
+    core.terminals = [agent("t1b", "working", "codex", process.pid)];
+    const replies: number[] = [];
+    const server = await syntheticHttps(t, core.runtime, async (req, res) => {
+      expect(req.url).toBe("/api/v1/herdr/intake");
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      const response = await intake(
+        new Request(BASE_URL + req.url, {
+          method: req.method,
+          headers: {
+            authorization: req.headers.authorization ?? "",
+            "content-type": "application/json",
+            "herdr-baseline-bound": req.headers["herdr-baseline-bound"] as string,
+          },
+          body,
+        }),
+      );
+      replies.push(response.status);
+      res.writeHead(response.status).end();
+    });
+    const run = startCoreCli(t, core.runtime, server, enrolled);
+    const waitFor = async (count: number) => {
+      await vi.waitFor(() => expect(replies).toHaveLength(count), { timeout: 6000 });
+      expect(replies.every((code) => code === 204)).toBe(true);
+      const { raw, data } = await snapshot();
+      expect(raw).not.toContain(PLANTED);
+      expect(data.devices[0]).toMatchObject({
+        id: enrolled.id,
+        coverage: "current",
+        freshness: "online",
+      });
+      return data.devices[0]!.readings;
+    };
+    const working = await waitFor(2);
+    expect(working).toMatchObject([
+      { provider: "herdr-core", agentType: "codex", status: "working" },
+    ]);
+    core.terminals = [agent("t1b", "blocked", "codex", process.pid)];
+    core.event("status");
+    expect(await waitFor(3)).toMatchObject([
+      { agentSessionId: working[0]!.agentSessionId, status: "blocked" },
+    ]);
+    // A kill in a second shell leaves the root status in the list.
+    const report = agent("t1b", "blocked", "codex", process.pid);
+    const pid = run.child.pid!;
+    core.terminals = [{ ...report, foreground: { pid, name: "bash", argv: ["bash"] } }];
+    core.event("foreground");
+    expect(await waitFor(5)).toEqual([]);
+    // An editor takes the foreground. Force a new baseline of the unchanged report.
+    core.terminals = [agent("t1b", "blocked", "codex", pid)];
+    core.notify({ method: "missed" });
+    expect(await waitFor(7)).toEqual([]);
+    core.terminals = [{ ...agent("t1b", "working", "codex", pid), status_ms: Date.now() }];
+    core.event("status");
+    const replacement = await waitFor(9);
+    expect(replacement).toMatchObject([{ agentType: "codex", status: "working" }]);
+    expect(replacement[0]!.agentSessionId).not.toBe(working[0]!.agentSessionId);
+    core.terminals = [];
+    core.event("exit");
+    expect(await waitFor(11)).toEqual([]);
+    run.child.kill("SIGINT");
+    expect(await run.ended).toBe(0);
+    expect(run.stderr).toBe("");
+  },
+);
