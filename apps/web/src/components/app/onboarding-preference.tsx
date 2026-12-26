@@ -57,7 +57,8 @@ export function GetStartedLink({ children }: { children: React.ReactNode }) {
           }
         }}
       >
-        {children}Help / Get started
+        {children}
+        <span className="sidebar-label">Help / Get started</span>
       </a>
       {error && <p role="alert">Could not show Get started. Try again.</p>}
     </div>

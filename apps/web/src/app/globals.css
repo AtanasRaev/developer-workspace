@@ -105,3 +105,37 @@
 html:has(.side-panel:modal, #server-menu:popover-open) {
   overflow: hidden;
 }
+
+@media (width >= 64rem) {
+  aside[data-collapsed="true"] {
+    width: 4.375rem;
+    --switch-left: 4.375rem;
+  }
+
+  aside[data-collapsed="true"] .sidebar-content {
+    padding-inline: 0.75rem;
+  }
+
+  aside[data-collapsed="true"] :is(.sidebar-top, .sidebar-profile) {
+    flex-direction: column;
+    padding-inline: 0;
+    padding-top: 1rem;
+  }
+
+  aside[data-collapsed="true"] .sidebar-detail {
+    display: none;
+  }
+
+  aside[data-collapsed="true"] .sidebar-label {
+    @apply sr-only;
+  }
+
+  aside[data-collapsed="true"] :is(a, summary):is(:hover, :focus-visible) .sidebar-label,
+  aside[data-collapsed="true"] .sidebar-top button + span {
+    @apply not-sr-only fixed right-auto left-18 z-10 max-w-64 truncate rounded-md bg-foreground px-2 py-1 text-xs font-medium tracking-normal text-background;
+  }
+
+  aside[data-collapsed="true"] .sidebar-top button + span {
+    top: 4rem;
+  }
+}

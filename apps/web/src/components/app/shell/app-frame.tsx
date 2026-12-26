@@ -1,4 +1,6 @@
 import type { ReactNode } from "react";
+import { cookies } from "next/headers";
+import { getAuthEnv } from "@/lib/env/server";
 import { notFound } from "next/navigation";
 import { Icon, type IconName } from "@/components/ui/icon";
 import { Avatar, Badge } from "@/components/ui/surfaces";
@@ -40,6 +42,7 @@ export async function AppFrame({
         : null,
     ]),
   );
+  const preference = (await cookies()).get("devaxis-sidebar")?.value;
   const workspace = requested ?? personal;
   const team = workspace?.type === "TEAM";
   const owner = workspace?.role === "OWNER" && workspace.ownerId === principal.userId;
@@ -72,12 +75,14 @@ export async function AppFrame({
   const brand = (
     <OverviewLink className="flex items-center gap-2 text-[1.375rem] font-semibold tracking-[-0.04em]">
       <Icon name="logo" className="size-8 text-primary" />
-      DevAxis
+      <span className="sidebar-label">DevAxis</span>
     </OverviewLink>
   );
   return (
     <div className="flex min-h-dvh tracking-[-0.01em] print:block">
       <Sidebar
+        defaultCollapsed={preference === "collapsed"}
+        secure={getAuthEnv().BETTER_AUTH_URL.startsWith("https://")}
         brand={brand}
         open={<Icon name="menu" />}
         close={<Icon name="close" />}
@@ -85,33 +90,35 @@ export async function AppFrame({
       >
         <WorkspaceSwitch name={workspace?.name} hasPersonal={!!personal}>
           <Icon name={team ? "team" : "person"} />
-          <span className="min-w-0 flex-1 truncate">{workspace?.name ?? "Workspaces"}</span>
-          <Icon name="switch" className="text-muted-foreground" />
+          <span className="sidebar-label min-w-0 flex-1 truncate">
+            {workspace?.name ?? "Workspaces"}
+          </span>
+          <Icon name="switch" className="sidebar-detail text-muted-foreground" />
         </WorkspaceSwitch>
         <nav aria-label="Workspace navigation" className="grid gap-1">
           <NavigationLink href="/app">
             <Icon name="grid-2x2" />
-            Overview
+            <span className="sidebar-label">Overview</span>
           </NavigationLink>
           {workspace &&
             destinations.map(([path, label, icon]) => (
               <NavigationLink key={path} href={"/app/workspaces/" + workspace.id + "/" + path}>
                 <Icon name={icon} />
-                {label}
+                <span className="sidebar-label">{label}</span>
               </NavigationLink>
             ))}
         </nav>
         <div className="mt-auto grid gap-1 pt-6">
           <NavigationLink href="/app/settings">
             <Icon name="settings" />
-            Account settings
+            <span className="sidebar-label">Account settings</span>
           </NavigationLink>
           <GetStartedLink>
             <Icon name="help" />
           </GetStartedLink>
-          <div className="mt-2 flex min-w-0 items-center gap-2 border-t px-1 py-3">
+          <div className="sidebar-profile mt-2 flex min-w-0 items-center gap-2 border-t px-1 py-3">
             <Avatar name={name} />
-            <div className="min-w-0 flex-1 text-sm">
+            <div className="sidebar-detail min-w-0 flex-1 text-sm">
               <p className="truncate font-medium" title={name}>
                 {name}
               </p>
@@ -128,7 +135,7 @@ export async function AppFrame({
         </div>
       </Sidebar>
       <div className="min-w-0 flex-1">
-        <header className="flex min-h-bar flex-wrap items-center gap-x-3 gap-y-2 border-b px-gutter py-3 pl-14 max-lg:pl-12 lg:in-[div:has(>aside)]:pl-gutter print:hidden">
+        <header className="flex min-h-bar flex-wrap items-center gap-x-3 gap-y-2 border-b px-gutter py-3 max-lg:pl-12 print:hidden">
           <div className="flex min-w-0 flex-1 flex-col items-start gap-x-4 wrap-anywhere sm:flex-row sm:items-center">
             <HeaderTitle />
             {workspace && (

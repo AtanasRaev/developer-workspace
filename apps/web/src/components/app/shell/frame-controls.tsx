@@ -1,13 +1,6 @@
 "use client";
 import { usePathname } from "next/navigation";
-import {
-  type ReactNode,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { type ReactNode, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { SidePanel } from "@/components/ui/surfaces";
 import { Tooltip } from "@/components/ui/tooltip";
 
@@ -81,12 +74,16 @@ function subscribe(notify: () => void) {
 export function Sidebar({
   children,
   brand,
+  defaultCollapsed,
+  secure,
   toggle,
   open,
   close,
 }: {
   children: ReactNode;
   brand: ReactNode;
+  defaultCollapsed: boolean;
+  secure: boolean;
   toggle: ReactNode;
   open: ReactNode;
   close: ReactNode;
@@ -102,21 +99,16 @@ export function Sidebar({
     if (mobile && wasOpen.current) panel.current?.showModal();
     wasOpen.current = false;
   }, [mobile]);
-  const [collapsed, setCollapsed] = useState(false);
-  const expand = useRef<HTMLButtonElement>(null);
-  const collapse = useRef<HTMLButtonElement>(null);
-  const moved = useRef(false);
-  useEffect(() => {
-    if (moved.current) (collapsed ? expand : collapse).current?.focus();
-    moved.current = false;
-  }, [collapsed]);
+  const [collapsed, setCollapsed] = useState(defaultCollapsed);
+  const toggleLabel = collapsed ? "Expand sidebar" : "Collapse sidebar";
   function change() {
-    moved.current = true;
+    const value = collapsed ? "expanded" : "collapsed";
+    document.cookie = `devaxis-sidebar=${value}; Path=/; SameSite=Lax${secure ? "; Secure" : ""}`;
     setCollapsed(!collapsed);
   }
   const content = (
-    <div className="flex min-h-full flex-col px-3.5 pb-2">
-      <div className="flex min-h-bar items-center justify-between gap-2 pl-2">
+    <div className="sidebar-content flex min-h-full flex-col px-3.5 pb-2">
+      <div className="sidebar-top flex min-h-bar items-center justify-between gap-2 pl-2">
         {brand}
         <button
           type="button"
@@ -129,12 +121,11 @@ export function Sidebar({
           {close}
         </button>
         <div className="hidden lg:flex">
-          <Tooltip text="Collapse sidebar">
+          <Tooltip text={toggleLabel}>
             <button
               type="button"
               className="rounded-md p-2 text-muted-foreground hover:bg-muted"
-              ref={collapse}
-              aria-label="Collapse sidebar"
+              aria-label={toggleLabel}
               onClick={change}
             >
               {toggle}
@@ -191,24 +182,12 @@ export function Sidebar({
         </SidePanel>
       </>
     );
-  if (collapsed)
-    return (
-      <button
-        type="button"
-        id="open-menu"
-        ref={expand}
-        className="absolute top-4 left-2 rounded-md p-2 hover:bg-muted print:hidden"
-        aria-label="Expand sidebar"
-        onClick={change}
-      >
-        {toggle}
-      </button>
-    );
   return (
     <>
       {mobile === null && trigger}
       <aside
         id="server-menu"
+        data-collapsed={collapsed}
         popover={mobile === null ? "auto" : undefined}
         ref={(element) => {
           if (element)

@@ -37,7 +37,25 @@ test("keyboard navigation, long names and a second page of Teams", async ({ page
   await collapse.press("Enter");
   const expand = page.getByRole("button", { name: "Expand sidebar" });
   await expect(expand).toBeFocused();
-  await expect(navigation(page)).toBeHidden();
+  await expect(navigation(page)).toBeVisible();
+  await expect(page.locator("aside")).toHaveCSS("width", "70px");
+  const current = navigation(page).getByRole("link", { name: "Overview", exact: true });
+  await expect(current).toHaveAttribute("aria-current", "page");
+  await current.hover();
+  await expect(current.locator(".sidebar-label")).toHaveCSS("position", "fixed");
+  await workspaceSwitch(page).click();
+  await expect(
+    page.locator("details[open]").getByRole("link", { name: "Personal" }),
+  ).toBeInViewport();
+  await page.keyboard.press("Escape");
+  await navigation(page).getByRole("link", { name: "Projects" }).click();
+  await expect(page).toHaveURL(/\/projects$/);
+  await expect(page.locator("aside")).toHaveCSS("width", "70px");
+  const cookie = (await page.context().cookies()).find(({ name }) => name === "devaxis-sidebar");
+  expect(cookie).toMatchObject({ value: "collapsed", sameSite: "Lax", secure: false, path: "/" });
+  await page.goto("/app");
+  await expect(expand).toBeVisible();
+  await expand.focus();
   await page.keyboard.press("Enter");
   await expect(collapse).toBeFocused();
   await page.keyboard.press("Tab");
