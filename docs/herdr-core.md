@@ -1,4 +1,4 @@
-# herdr-core connector (Implemented, AI Agents phase A2)
+# herdr-core connector (Implemented, AI Agents phase A3)
 
 Use the CLI to monitor agents that report a state to herdr-core on this computer. The local check sends nothing. The upload command needs a separate login. The [Herdr 0.9.5 connector](v0.7-herdr.md) remains the default.
 
@@ -33,15 +33,82 @@ Use Linux with Node 24, pnpm, Linux Secret Service, `secret-tool`, `flock` and a
 
 The check and the run use the same default socket. To select a different socket, add `--endpoint <absolute-socket-path>` to both commands. The connector refuses `--scope` and `--hooks` for herdr-core. Only one connector can use an endpoint at a time. Use a separate private state directory and device enrollment for each active run. If another run replaces the approval in this directory, the first run reports the loss and exits with code 1. The CLI creates the state directory if necessary. Keep the directory outside the worktree. The first approval requires a file system that supports directory locks.
 
+## User service (Implemented, A3)
+
+Use this option on Linux with a systemd user manager. Only herdr-core supports the service. Use the same user account for the manager, keyring and socket. Run the commands from the repository root. Do not use root or `sudo`.
+
+### Install (Implemented)
+
+1. Use a separate checkout or worktree at a fixed, reviewed commit. The service runs the code in that directory at each start.
+2. Complete steps 1 to 4 of [Setup](#setup-implemented). Keep herdr-core open. Stop any terminal run on the same socket.
+3. Choose a private state directory outside the checkout. Use this directory only for this service.
+4. Run this command in a terminal. Add `--endpoint <absolute-socket-path>` to select another socket.
+
+   ```sh
+   node apps/cli/src/workspace.ts herdr service install --provider herdr-core --server <https-origin> --device <id> --state "$HOME/.devaxis-core-service"
+   ```
+
+5. Check the server and device. Read the consent statement. Type `yes` to install or replace the service. Each installation requires consent. No option skips this step.
+6. Check the status. A successful start only confirms that systemd started Node. Check **Herdr monitoring** for accepted readings.
+
+The CLI writes `devws-herdr-core.service` in `$XDG_CONFIG_HOME/systemd/user`. The default directory is `~/.config/systemd/user`. The manager must use the same directory. The CLI loads, enables and starts one service for one device. The unit refers to the current Node and CLI by absolute path. Spaces are permitted. For these two paths, avoid quotes, backslashes, dollar signs, percent signs and semicolons. Do not use line breaks in paths.
+
+The service starts at each login that starts your user manager. The CLI does not enable lingering. Other sessions, a logout delay or existing linger settings can keep the manager and the service running after logout. Use `stop` to stop collection immediately.
+
+### Status, stop, start and remove (Implemented)
+
+```sh
+node apps/cli/src/workspace.ts herdr service status
+node apps/cli/src/workspace.ts herdr service stop
+node apps/cli/src/workspace.ts herdr service start
+node apps/cli/src/workspace.ts herdr service remove
+```
+
+- `status` gives exit code 0 for a successful check, including a stopped or absent service. It gives 1 if it cannot complete the check. It shows the installation, enablement, process state or last exit reason, server and device. It shows no agent data.
+- `stop` sends SIGTERM through the user manager. The connector cancels the upload and clears its local queue as for Ctrl+C. A request can still reach the server. An enabled service starts again at the next login that starts the manager.
+- `start` starts the installed service now. The keyring must have the saved login.
+- `remove` stops and disables the service. It deletes only the recognized unit file. The state directory, saved login and enrollment remain. Use [Stop and revoke](#stop-and-revoke-implemented) to remove the login and revoke the device.
+
+### Recovery and limits (Implemented)
+
+The [systemd restart rule](https://man7.org/linux/man-pages/man5/systemd.service.5.html) permits an automatic restart only for codes 75, 76 and 77. The wait is one minute. Other failures need a check by the owner. After you correct a permanent error, use `start` or install again.
+
+| Service exit | Reason and action                                                                                                                            |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0            | Collection stopped. No restart is necessary.                                                                                                 |
+| 75           | The keyring can still be locked at login. The service retries the lookup. A missing login looks the same. Use `herdr login` if necessary.    |
+| 76           | The socket does not exist yet. The service retries because herdr-core can start later.                                                       |
+| 77           | Another connector has the endpoint lock. The service retries because that run can end. A terminal run reports the conflict and exits with 1. |
+| 64           | The settings or local state failed a check. Check the state directory and permissions.                                                       |
+| 65           | The socket, protocol generation or data failed a check. Check the socket and the herdr-core version.                                         |
+| 66           | The server refused the credential with HTTP 401 or 403. The service stops collection even during a run. Check enrollment and login.          |
+| 67           | The run lost its approval. Check for another run in the same state directory.                                                                |
+| 68           | The saved credential is invalid. Log in again.                                                                                               |
+| 1 or 203     | Node or the CLI could not start correctly. Check the files. Install again from the new location.                                             |
+
+A network failure does not end the service. The connector retries delivery with the existing delay and queue limits. A lost socket during collection uses the [connection retry limits](#limits-and-gaps-implemented). Neither failure needs a new login.
+
+A new process starts with a fresh baseline after login or a computer restart. After suspend, a difference of more than one second between wall time and elapsed time interrupts delivery. The next complete list supplies a new baseline. A very short suspend can be indistinguishable from normal operation. A previous queue does not supply current states. The server cannot detect a local stop immediately. On refresh, **Online** and **Current stream** can remain for 90 seconds after the last accepted heartbeat. After expiry the monitor shows **Offline**, **Stale observations** and **Last observed**. A new baseline replaces the states. A new heartbeat confirms freshness.
+
+If a manager command fails, check `status`. An installation can leave a complete unit disabled or stopped. Repeat `install` or use `remove`. If the last reload fails after removal, run `systemctl --user daemon-reload`. Check the status again. The CLI refuses an unrecognized file, a link, a different manager unit or a unit with overrides. Check these files before you continue.
+
+### Update (Implemented)
+
+1. Stop the service.
+2. Select the reviewed commit in the service checkout with `git switch --detach <commit>`.
+3. Run `pnpm install --frozen-lockfile`.
+4. Start herdr-core. Run the install command again with the same device and state directory. Do this also if Node or the checkout moved.
+5. Check the service status and the first new baseline.
+
 ## Stop and revoke (Implemented)
 
-Press Ctrl+C to stop the connector and clear the local queue. A normal stop gives exit code 0, even if the CLI cannot read the approval. If the output pipe closes, the next write stops collection and clears the queue. A request in progress can still reach the server. Select **Revoke device** and **Confirm revoke device** on **Herdr devices** to prevent new uploads. Remove the saved login with this command.
+For a terminal run, press Ctrl+C to stop the connector and clear the local queue. A normal stop gives exit code 0, even if the CLI cannot read the approval. If the output pipe closes, the next write stops collection and clears the queue. A request in progress can still reach the server. Select **Revoke device** and **Confirm revoke device** on **Herdr devices** to prevent new uploads. Remove the saved login with this command.
 
 ```sh
 node apps/cli/src/workspace.ts herdr logout --provider herdr-core --server <https-origin> --device <id>
 ```
 
-Logout removes only the keyring entry for this provider, origin and device. It does not stop a running connector. Revocation keeps the saved history. After HTTP 401 or 403, uploads stop for the run. Local collection can continue. Check the enrollment and credential before the next run.
+Logout removes only the keyring entry for this provider, origin and device. It does not stop a running connector. Revocation keeps the saved history. For a terminal run, HTTP 401 or 403 stops uploads. Local collection can continue. Check the enrollment and credential before the next run.
 
 ## Server intake (Implemented, A2 part 1)
 
@@ -182,7 +249,7 @@ Both providers use the [same queue and delivery rules](v0.7-herdr.md#personal-de
 
 ## Tests and live check (Implemented part)
 
-The tests use a synthetic server in a private temporary folder. They never connect to a real herdr-core. Run them with `pnpm --filter @devws/cli exec node --test src/herdr-core.test.ts src/herdr-core-check.test.ts src/herdr-core-connector.test.ts`. The shapes follow the public [API description and event format](https://github.com/herdrdev/herdr-core/tree/v0.1.23/schema) of version 0.1.23.
+The tests use a synthetic server in a private temporary folder. They never connect to a real herdr-core. Run them with `pnpm --filter @devws/cli exec node --test src/herdr-core.test.ts src/herdr-core-check.test.ts src/herdr-core-connector.test.ts src/herdr-service.test.ts src/herdr-service-guards.test.ts`. Service tests use a fake user manager, keyring, socket and intake. They use private home, configuration and runtime directories. The shapes follow the public [API description and event format](https://github.com/herdrdev/herdr-core/tree/v0.1.23/schema) of version 0.1.23.
 
 Gate 1 passed on 2026-12-26 with herdr-core 0.1.23. The readings matched the agents and their state changes, restarts produced gaps, and no test title or message appeared in the output. The check used a stand-in program for the error state and did not cover a second machine.
 

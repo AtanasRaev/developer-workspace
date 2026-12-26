@@ -32,6 +32,14 @@ The [herdr-core check](herdr-core.md) discards titles, folders and names in memo
 
 The herdr-core socket permits control commands. The connector permits only three fixed read methods without parameters. The private directory restricts socket access. A process of the same user can still impersonate the provider or report false states. Process proof and the keyed hashes stay in memory. The CLI uses the foreground name and arguments only to exclude interactive shells. A foreground group leader that stays in place can hide an exit or a restart. A new run can also accept an old status after an exit. See [session limits](herdr-core.md#session-limits-implemented).
 
+### Background collection (Implemented, A3)
+
+The [user service](herdr-core.md#user-service-implemented-a3) requires a saved herdr-core login and explicit terminal consent for each installation. It runs with the owner's rights. It reads the keyring at each start. The private unit contains the server, device, state and socket settings in an encoded value. Encoding prevents command expansion. It gives no secrecy. The user manager can expose these settings. The unit contains no credential.
+
+The CLI locks the user unit directory during changes. It publishes the file with mode 0600 in one operation. It checks the complete unit before replacement or removal. It rejects links and manager overrides. The lock coordinates CLI processes. It cannot protect against a malicious process of the same user. That user can change the unit, Node, CLI or dependencies. Use a separate checkout at a reviewed commit.
+
+The service sends only fixed connector notices to the journal. Standard error goes to the null device. The manager can record process and exit information. The unit sets `NoNewPrivileges=yes`, `UMask=0077` and `LimitCORE=0`. Check that the host [core dump handler](https://man7.org/linux/man-pages/man5/core.5.html) honors this limit. A pipe to a separate handler can bypass the kernel limit. The service shares the endpoint lock directory with terminal runs. It needs the session bus, the socket, network access and process start times in `/proc`. It does not isolate these resources.
+
 ## Team work status (Implemented in the repository)
 
 Current Team members can already read the ID and name of each Team project. The link between a member and the project on their unfinished timer needs separate consent. Only that member can change either preference. Turning off status sharing clears project sharing. Removal or departure deletes both preferences.

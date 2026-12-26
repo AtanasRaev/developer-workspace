@@ -8,6 +8,7 @@ import { HerdrConnector } from "./herdr-connector.ts";
 import { coreEndpoint, runHerdrCoreCheck } from "./herdr-core-check.ts";
 import { checkHerdrCredential } from "./herdr-delivery.ts";
 import { readHerdrHooks } from "./herdr-hooks.ts";
+import { installService, manageService, runService } from "./herdr-service.ts";
 import { runHerdrMcp } from "./herdr-mcp.ts";
 import { requirePrivateDiagnostics } from "./private-diagnostics.ts";
 import { promptToken } from "./prompt.ts";
@@ -17,6 +18,8 @@ const usage = `Use workspace herdr with one of these commands.
   workspace herdr login|logout [--provider herdr-core] --server <https-origin> --device <id>
   workspace herdr run --server <https-origin> --device <id> --state <directory> --endpoint <socket> --scope <session|workspace-ids> [--hooks]
   workspace herdr run --provider herdr-core --server <https-origin> --device <id> --state <directory> [--endpoint <socket>]
+  workspace herdr service install --provider herdr-core --server <https-origin> --device <id> --state <directory> [--endpoint <socket>]
+  workspace herdr service start|stop|status|remove
   workspace herdr mcp --server <loopback-origin> --workspace <id>
   workspace herdr check --provider herdr-core [--endpoint <socket>] [--watch <seconds>] [--json]
 Use a separate state directory for each run. The default herdr-core socket is $XDG_RUNTIME_DIR/herdr-core/default.sock.`;
@@ -98,7 +101,18 @@ export async function runHerdrCommand(
   output: (message: string) => void,
   io: ProtocolIO = { input: process.stdin, stdout: process.stdout, stderr: process.stderr },
 ) {
-  const [command, ...commandArgs] = args;
+  const [verb, ...values] = args;
+  const installing = verb === "service" && values[0] === "install";
+  if (verb === "service" && !installing) {
+    if (!values.length && process.env.DEVWS_HERDR_SERVICE) {
+      process.exitCode = await runService(process.env.DEVWS_HERDR_SERVICE, output);
+      return;
+    }
+    if (values.length !== 1) throw new CliError(usage);
+    return manageService(values[0]!, output);
+  }
+  const command = installing ? "run" : verb;
+  const commandArgs = installing ? values.slice(1) : values;
   if (command === "mcp") {
     await withProtocolOutput(io, (write, signal) =>
       runHerdrMcp(commandArgs, write, addAbortSignal(signal, io.input)),
@@ -134,6 +148,7 @@ export async function runHerdrCommand(
   if (!selected.success) throw new CliError(usage);
   const provider = selected.data;
   const core = provider === "herdr-core";
+  if (installing && !core) throw new CliError(usage);
   if (core && (shareHooks || options.has("--scope"))) {
     throw new CliError("herdr-core reads this machine only. Omit --scope and --hooks.");
   }
@@ -145,6 +160,13 @@ export async function runHerdrCommand(
   const target = { provider, server, deviceId: id.data };
   const socket = options.get("--endpoint");
   const endpoint = command === "run" && core ? coreEndpoint(socket) : socket;
+  if (installing) {
+    return installService(
+      { server, deviceId: id.data, directory: options.get("--state")!, endpoint: endpoint! },
+      output,
+      io,
+    );
+  }
   const store = createHerdrCredentialStore();
   if (command === "logout") {
     await store.remove(target);

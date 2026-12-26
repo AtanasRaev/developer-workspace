@@ -6,6 +6,8 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Added
 
+- Added an optional [systemd user service](docs/herdr-core.md#user-service-implemented-a3) for herdr-core. The owner can install, start, stop, check and remove it with `workspace herdr service`. The connector also checks fish startup flags and the end of options.
+
 - Added [herdr-core uploads](docs/herdr-core.md#setup-implemented) for enrolled Personal devices. Use `--provider herdr-core` with `login`, `run` and `logout`. Herdr 0.9.5 remains the default.
 
 - Implemented [herdr-core intake](docs/herdr-core.md#server-intake-implemented-a2-part-1) for Personal devices. Version 1 accepts one provider per stream. The monitoring API returns the provider with each reading. Restart local MCP with the current CLI.
