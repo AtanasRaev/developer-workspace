@@ -16,6 +16,7 @@ export const BASE_URL = `http://localhost:${E2E_PORT}`;
 
 /** The E2E users. Only these emails are in the allowlist of the E2E server. */
 export const E2E_USERS = {
+  shellFailures: { name: "Alex Morgan", email: "e2e-shell-failures@example.test" },
   shellOwner: { name: "Alex Morgan", email: "e2e-shell-owner@example.test" },
   shellMember: { name: "Sam Lee", email: "e2e-shell-member@example.test" },
   shellPages: { name: "N".repeat(200), email: "e2e-shell-pages@example.test" },

@@ -124,7 +124,8 @@ test("app and admin pages enforce the session boundary", async ({ browser, page 
   const outsider = await browser.newContext({ baseURL: BASE_URL });
   try {
     await signUp(page, E2E_USERS.matrixOwner);
-    await signUp(await outsider.newPage(), E2E_USERS.matrixOutsider);
+    const memberPage = await outsider.newPage();
+    await signUp(memberPage, E2E_USERS.matrixOutsider);
     const headers = { origin: BASE_URL };
     const workspaces = await page.request.get("/api/v1/workspaces");
     expect(workspaces.status()).toBe(200);
@@ -160,7 +161,7 @@ test("app and admin pages enforce the session boundary", async ({ browser, page 
 
     const paths = Object.entries(pageAuthorizationMatrix).map(([route, rule]) => ({
       rule,
-      path: `/${route.replace(/^\(app\)\//, "")}`
+      path: `/${route.replace(/^\(app\)\//, "").replace("/(overview)", "")}`
         .replace(
           "[workspaceId]",
           rule === "teamMember" || rule === "teamOwner" ? teamId : workspaceId,
@@ -300,6 +301,12 @@ test("app and admin pages enforce the session boundary", async ({ browser, page 
       }
       await setMatrixTeamMemberRole(teamId, "ADMIN");
       await expectVisible(outsider.request, `/app/workspaces/${teamId}/settings`);
+      await memberPage.goto(`/app/workspaces/${teamId}/projects`);
+      const settings = memberPage
+        .getByRole("navigation", { name: "Workspace navigation" })
+        .getByRole("link", { name: "Workspace settings" });
+      await expect(settings).toBeVisible();
+      await expect(settings).toHaveAttribute("href", `/app/workspaces/${teamId}/settings`);
       await setMatrixTeamMemberRole(teamId, "MEMBER");
       const membersPath = `/api/v1/workspaces/${teamId}/members`;
       const roster = await page.request.get(membersPath);

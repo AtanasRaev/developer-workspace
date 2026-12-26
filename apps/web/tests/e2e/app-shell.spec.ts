@@ -6,11 +6,12 @@ import {
   expect,
   expectNoHorizontalScroll,
   expectPageCsp,
+  signIn,
   signUp,
   test,
 } from "./support/fixtures";
 import { scanAccessibility } from "./support/scan-accessibility";
-import { seedWorkspacePageTeams } from "./support/test-db";
+import { seedWorkspacePageTeams, withFailedShellRead } from "./support/test-db";
 
 const navigation = (page: Page) => page.getByRole("navigation", { name: "Workspace navigation" });
 const workspaceSwitch = (page: Page) => page.locator("summary[aria-label^='Switch workspace']");
@@ -151,6 +152,14 @@ test("the frame follows current membership and preserves the page policy", async
       navigation(page).getByRole("link", { name: /time|finance|cost|clients|members|settings/i }),
     ).toHaveCount(0);
     await expect(page.getByRole("link", { name: "Atlas website" })).toBeVisible();
+    await page.goto(teamPath + "/clients");
+    await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
+    await expect(navigation(page).getByRole("link")).toHaveText([
+      "Overview",
+      "Projects",
+      "Work status",
+      "Online presence",
+    ]);
     const personal = await page.request.get("/api/v1/workspaces");
     const home =
       "/app/workspaces/" +
@@ -225,4 +234,44 @@ test("the frame follows current membership and preserves the page policy", async
   } finally {
     await owner.close();
   }
+});
+
+test("page failures keep navigation and frame failures keep recovery controls", async ({
+  page,
+}) => {
+  await signUp(page, E2E_USERS.shellFailures);
+  const projects = navigation(page).getByRole("link", { name: "Projects" });
+  const path = (await projects.getAttribute("href"))!;
+  await page.goto(path + "/" + randomUUID());
+  await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
+  await expect(projects).toBeVisible();
+  const failure = page.getByRole("heading", { name: "Something went wrong" });
+  const signOut = page.getByRole("button", { name: "Sign out" });
+  await withFailedShellRead("Project", async () => {
+    await page.goto(path);
+    await expect(failure).toBeVisible();
+    await expect(workspaceSwitch(page)).toBeVisible();
+    await page.getByRole("button", { name: "Send feedback" }).click();
+    await expect(page.getByRole("dialog", { name: "Send feedback" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.getByRole("link", { name: "Account settings" }).click();
+    await expect(page.getByRole("heading", { name: "Account settings" })).toBeVisible();
+    await page.goto("/app");
+    await expect(failure).toBeVisible();
+    await expect(projects).toBeVisible();
+    await signOut.click();
+    await expect(page).toHaveURL("/sign-in");
+  });
+  await signIn(page, E2E_USERS.shellFailures.email);
+  await expect(page).toHaveURL("/app");
+  await withFailedShellRead("Workspace", async () => {
+    await page.goto(path);
+    await expect(failure).toBeVisible();
+    await expect(page.getByRole("main").getByRole("link", { name: "Overview" })).toHaveAttribute(
+      "href",
+      "/app",
+    );
+    await signOut.click();
+    await expect(page).toHaveURL("/sign-in");
+  });
 });

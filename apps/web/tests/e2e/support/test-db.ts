@@ -529,3 +529,16 @@ export function seedInvoiceEntries(projectId: string): Promise<string[]> {
     return rows.map(({ id }) => id);
   });
 }
+
+/** Fail reads of one column in the isolated, single-worker browser database. */
+export function withFailedShellRead(table: "Project" | "Workspace", check: () => Promise<void>) {
+  return withTestDatabase(async (client) => {
+    const column = table === "Project" ? "archivedAt" : "name";
+    await client.query(`ALTER TABLE "${table}" RENAME COLUMN "${column}" TO unavailable_column`);
+    try {
+      await check();
+    } finally {
+      await client.query(`ALTER TABLE "${table}" RENAME COLUMN unavailable_column TO "${column}"`);
+    }
+  });
+}
