@@ -162,15 +162,96 @@ it("requires both GraphQL budget headers and bounds the reset delay", async () =
 
 it.each([
   [{ sha: "a1".repeat(20) }, "a1".repeat(20)],
-  [{ sha: "a1".repeat(20), ref: "synthetic-private-value", repo: null }, "a1".repeat(20)],
+  [
+    { sha: "a1".repeat(20), ref: "feature/safe", repo: null, label: "synthetic-private-value" },
+    "a1".repeat(20),
+  ],
   [undefined, null],
   [null, null],
   [{}, null],
   [{ sha: "A1".repeat(20) }, null],
   [{ sha: "a1" }, null],
   ["text", null],
-])("gives only the last commit ID and keeps the page (%#)", async (head, headSha) => {
+])("reads the last commit ID independently and keeps the page (%#)", async (head, headSha) => {
   const result = await read({ ...base, head });
   expect(result).toMatchObject({ status: "listed", items: [{ number: 1, headSha }] });
   expect(JSON.stringify(result)).not.toContain("synthetic-private-value");
+});
+
+const createdAt = "2026-02-01T10:00:00Z";
+const updatedAt = "2026-03-02T10:01:02.345Z";
+it.each([
+  [44, false],
+  [45, true],
+  [null, null],
+  [0, null],
+  [-1, null],
+  [1.25, null],
+  ["45", null],
+  [Number.MAX_SAFE_INTEGER + 1, null],
+  [{ name: "private" }, null],
+] as const)("uses the head repository ID for the fork flag (%#)", async (id, isFork) => {
+  const result = await read({
+    ...base,
+    created_at: createdAt,
+    updated_at: updatedAt,
+    head: { ref: "topic/測試", sha: "bad", repo: { id, fork: false, name: "private" } },
+    base: { ...base.base, ref: "main" },
+  });
+  expect(result).toMatchObject({
+    items: [
+      { createdAt, updatedAt, headBranch: "topic/測試", baseBranch: "main", isFork, headSha: null },
+    ],
+  });
+  expect(JSON.stringify(result)).not.toContain("private");
+});
+
+it.each([
+  null,
+  false,
+  42,
+  {},
+  ["main"],
+  "a\u0000b",
+  "a\u202eb",
+  "a..b",
+  "bad.lock",
+  "x".repeat(1025),
+  "\ud800",
+])("isolates malformed dates and refs (%#)", async (bad) => {
+  const sha = "a".repeat(40);
+  expect(
+    await read({
+      ...base,
+      created_at: bad,
+      updated_at: bad,
+      base: { ...base.base, ref: bad },
+      head: { ref: bad, repo: { id: 45 }, sha },
+    }),
+  ).toMatchObject({
+    items: [
+      {
+        createdAt: null,
+        updatedAt: null,
+        headBranch: null,
+        baseBranch: null,
+        isFork: true,
+        headSha: sha,
+      },
+    ],
+  });
+});
+it("preserves each valid field when the head repository has been deleted", async () => {
+  const ref = "x".repeat(1024);
+  expect(await read({ ...base, updated_at: updatedAt, head: { ref, repo: null } })).toMatchObject({
+    items: [
+      {
+        headBranch: ref,
+        baseBranch: null,
+        isFork: null,
+        createdAt: null,
+        updatedAt,
+      },
+    ],
+  });
 });

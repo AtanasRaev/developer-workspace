@@ -41,6 +41,7 @@ import {
   type OpenItem,
   type ItemRequest,
 } from "./read-context";
+import type { WorkPage } from "./linked-work";
 import { slotSelect, type Slot } from "./connection";
 
 const conflict = (code = "github_connection_changed") =>
@@ -581,8 +582,9 @@ export function savedAccess(
   const first = { ...initial, ...validate(initial.slot, initial.project, item?.original) };
   const target = { ...identity(first.slot), team: initial.team };
   const projectId = first.slot.projectId;
-  async function current(phase: Phase = "result") {
+  async function current(phase: Phase = "result", page?: WorkPage) {
     const context = await readContext(principal, workspaceId, projectId, {
+      page,
       checkPause: phase === "data",
       item: item?.open,
       request: initial.request,
