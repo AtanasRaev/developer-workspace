@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { ErrorResponse } from "@devws/contracts";
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import { GET as getBranches } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/github-repository/branches/route";
@@ -29,6 +29,7 @@ import {
   repositoryUrl,
   token,
 } from "../setup/github-pilot";
+import { completed } from "../setup/github-team-items";
 import { resetTestDatabase } from "../setup/reset-db";
 import { createSignedInUser } from "../setup/users";
 
@@ -430,6 +431,7 @@ it("returns bounded pages, preserves the saved connection and manual PR link on 
                   status: task.status,
                   archived: false,
                   linkId: manual.id,
+                  revision: manual.revision,
                   canRemove: true,
                 },
               ]
@@ -885,6 +887,46 @@ it("rejects unauthorized and stale issue requests before contacting GitHub", asy
   expect(fetch).not.toHaveBeenCalled();
 });
 
+it("matches the pilot owner account for session PR links and issue attachments", async () => {
+  const target = await owner();
+  configureGitHubPilot(target.id);
+  mockGitHub();
+  await connect(target);
+  const sessionId = await completed(target.id, target.projectId, null);
+  const parent = {
+    workspaceId: target.id,
+    projectId: target.projectId,
+    sessionId,
+    repositoryId: "44",
+    repositoryName: "TestOwner/TestRepo",
+    accountId: "33",
+    connectionRevision: 1,
+  };
+  const link = await db.completedTimerSessionPullRequest.create({
+    data: { ...parent, number: BigInt(pull.number), creationKey: randomUUID() },
+  });
+  const attachment = await db.gitHubAttachment.create({
+    data: {
+      ...parent,
+      kind: "ISSUE",
+      issueNumber: BigInt(issue.number),
+      issueNodeId: "pilot-issue",
+      targetKey: createHash("sha256").update(String(issue.number)).digest("hex"),
+      createdBy: target.userId,
+      creationKey: randomUUID(),
+      creationFingerprint: "a".repeat(64),
+    },
+  });
+  mockPullRequests(() => Response.json([pull]));
+  expect((await data(await list(target))).items[0].linkedWork.sessions).toMatchObject([
+    { id: sessionId, linkId: link.id },
+  ]);
+  mockIssues(() => Response.json([issue]));
+  expect((await data(await listIssues(target))).items[0].linkedWork.sessions).toMatchObject([
+    { id: sessionId, linkId: attachment.id },
+  ]);
+});
+
 it("reads pilot issue labels and assignees without another request", async () => {
   const target = await owner();
   configureGitHubPilot(target.id);
@@ -1215,6 +1257,31 @@ function mockSelection(selection: () => Response | Promise<Response> = () => Res
 function selection() {
   return { number: pull.number, connectionRevision: 1, creationKey: randomUUID() };
 }
+
+it("removes an edited task link with the revision from the pilot PR list", async () => {
+  const target = await taskTarget(await owner());
+  configureGitHubPilot(target.id);
+  mockGitHub();
+  await connect(target);
+  mockSelection();
+  const saved = await data(await saveSelection(target, selection()), 201);
+  await db.taskPullRequestLink.update({
+    where: { id: saved.id },
+    data: { label: "Edited", revision: { increment: 1 } },
+  });
+  mockPullRequests(() => Response.json([pull]));
+  const [task] = (await data(await list(target))).items[0].linkedWork.tasks;
+  expect(task).toMatchObject({ linkId: saved.id, revision: 1, canRemove: true });
+  const removed = await apiRequest(removePullRequestLink, `${linkPath(target)}/${task.linkId}`, {
+    method: "DELETE",
+    headers,
+    cookie: target.cookie,
+    params: { ...target, linkId: task.linkId },
+    body: JSON.stringify({ revision: task.revision }),
+  });
+  expect(removed.status).toBe(200);
+  expect((await data(await list(target))).items[0].linkedWork.tasks).toEqual([]);
+});
 
 it("saves the verified canonical URL and resolves exact receipts offline, including tombstones", async () => {
   const target = await taskTarget(await owner());

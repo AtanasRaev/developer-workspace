@@ -36,10 +36,7 @@ const timestamps = { created_at: timestamp, updated_at: timestamp };
 const branch = GitHubPullRequestItem.shape.headBranch.catch(null);
 const issueDetails = z.object({
   ...timestamps,
-  user: actor
-    .extend({ type: z.enum(["User", "Bot"]) })
-    .nullable()
-    .catch(null),
+  user: actor.nullable().catch(null),
   labels: z.array(issueLabel).default([]),
   assignees: z.array(actor.nullable().catch(null)).nullish(),
 });

@@ -283,13 +283,13 @@ Refer to [GitHub repository pilot](github-repository-pilot.md) for configuration
 
 ### GitHub list items and linked work (Implemented, G7)
 
-For pilot and saved App connections, pull requests and issues include `createdAt` and `updatedAt`. Times use UTC. Issues also include `author` with the GitHub `login` and `type` (`user` or `bot`). A deleted account gives null.
+For pilot and saved App connections, pull requests and issues include `createdAt` and `updatedAt`. Times use UTC. Issues also include `author` with the GitHub `login` and `type` (`user` or `bot`). For issues and pull requests, GitHub type `Bot` gives `bot`. All other account types give `user`. A missing author or an invalid login gives null.
 
 Pull requests include `headBranch`, `baseBranch` and `isFork`. The branch names use the [attachment branch rules](github-attachments.md#slice-1--storage-and-export-implemented-in-the-repository). Different head and base repository IDs give `isFork: true`. Equal IDs give false. A missing or invalid value gives null for that field only. For example, a deleted head repository can leave a valid branch name. These fields use the existing GitHub REST responses.
 
 Each pull request, issue, branch and commit in `data.items` includes `linkedWork`. The server reads it in the final access check after GitHub responds. This check uses one SQL statement for the page. A database failure gives HTTP 500. The server requires an active project and the same access as for the list. See [Team GitHub items](#team-github-items-implemented-g5-part-2).
 
-- `tasks` contains up to five tasks. Each entry has `id`, `title`, `status`, `archived`, `linkId` and `canRemove`. All current Members can see task links. The Owner and the assigned Member can remove a link, including a link on an archived task.
+- `tasks` contains up to five tasks. Each entry has `id`, `title`, `status`, `archived`, `linkId` and `canRemove`. Only a task on a pull request includes the link's `revision`. Send this value in the DELETE request to remove the link. All current Members can see task links. The Owner and the assigned Member can remove a link, including a link on an archived task.
 - `sessions` contains up to five completed timer sessions. Each entry has `id`, `stoppedAt`, `gitContext`, `linkId` and `canRemove`. The Git context is the snapshot at timer start or null. Only the Owner and the Member who started the timer can see and remove the link.
 - Both arrays use descending link ID order. `hasMoreTasks` and `hasMoreSessions` are true only if more visible links exist. A hidden session has no effect on the response. A removed link has no entry.
 

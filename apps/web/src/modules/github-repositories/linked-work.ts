@@ -4,6 +4,7 @@ import {
   GITHUB_LINKED_WORK_LIMIT as limit,
   GitContext,
   type GitHubLinkedWork,
+  type GitHubPullRequestItem,
 } from "@devws/contracts";
 import { Prisma } from "@/generated/prisma/client";
 
@@ -54,6 +55,7 @@ export function linkedWorkSql(page: WorkPage) {
   const sessionTable = pr
     ? Prisma.sql`"CompletedTimerSessionPullRequest"`
     : Prisma.sql`"GitHubAttachment"`;
+  const taskRevision = pr ? Prisma.sql`'revision', l.revision,` : Prisma.empty;
   const taskMatch = pr ? Prisma.sql`l.url = item.key` : attachment;
   const sessionMatch = pr
     ? Prisma.sql`${repository} AND l.number = item.value::bigint`
@@ -62,7 +64,7 @@ export function linkedWorkSql(page: WorkPage) {
     SELECT json_agg(json_build_object(
       'tasks', ARRAY(
         SELECT json_build_object('id', t.id, 'title', t.title, 'status', t.status,
-          'archived', t."archivedAt" IS NOT NULL, 'linkId', l.id,
+          'archived', t."archivedAt" IS NOT NULL, 'linkId', l.id, ${taskRevision}
           'canRemove', ${owner} OR (m.role = 'MEMBER' AND a."userId" IS NOT NULL))
         FROM ${taskTable} l
         JOIN "Task" t ON t.id = l."taskId"
@@ -85,6 +87,14 @@ export function linkedWorkSql(page: WorkPage) {
   )`;
 }
 
+export function withLinkedWork(
+  items: Omit<GitHubPullRequestItem, "linkedWork">[],
+  rows: WorkRow[] | null,
+): GitHubPullRequestItem[];
+export function withLinkedWork<T>(
+  items: T[],
+  rows: WorkRow[] | null,
+): (T & { linkedWork: GitHubLinkedWork })[];
 export function withLinkedWork<T>(items: T[], rows: WorkRow[] | null) {
   return items.map((item, index) => {
     const { tasks, sessions } = rows![index]!;
