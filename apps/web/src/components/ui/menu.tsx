@@ -59,7 +59,7 @@ export function Menu({
       >
         {summary}
       </summary>
-      <div className="absolute top-full right-0 left-12 z-20 mt-1 grid max-h-[min(50dvh,100dvh-9rem)] gap-1 overflow-y-auto overscroll-contain rounded-lg border bg-popover p-2 shadow-lg lg:fixed lg:top-16 lg:right-auto lg:left-[var(--switch-left,var(--spacing-sidebar))] lg:max-h-[calc(100dvh-5rem)] lg:w-72">
+      <div className="absolute top-full right-0 left-10 z-20 mt-1 grid max-h-[min(50dvh,100dvh-9rem)] gap-1 overflow-y-auto overscroll-contain rounded-lg border bg-popover p-2 shadow-lg lg:fixed lg:top-16 lg:right-auto lg:left-[var(--switch-left,var(--spacing-sidebar))] lg:max-h-[calc(100dvh-5rem)] lg:w-72">
         {children}
       </div>
     </details>

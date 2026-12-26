@@ -1,3 +1,6 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { SidePanel, Table } from "@/components/ui/surfaces";
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { defaultProjectMark, projectColors, projectIcons } from "@/lib/project-mark";
@@ -62,3 +65,23 @@ for (const scheme of ["light", "dark"] as const) {
       expect(ratio(token("primary-foreground"), token(button))).toBeGreaterThanOrEqual(4.5);
   });
 }
+
+it("keeps the SidePanel classes with a custom class on either side", () => {
+  for (const side of ["left", "right"] as const) {
+    const html = renderToStaticMarkup(createElement(SidePanel, { side, className: "custom" }));
+    const classes = html.match(/class="([^"]+)"/)?.[1]?.split(" ");
+    expect(classes).toEqual(
+      expect.arrayContaining(["custom", "h-dvh", "m-0", "w-80", "bg-sidebar"]),
+    );
+    expect(classes?.includes("ml-auto")).toBe(side === "right");
+  }
+});
+
+it("keeps table cells intact in a keyboard-scrollable region", () => {
+  const html = renderToStaticMarkup(Table({ caption: "Invoices", children: null }));
+  expect(html).toContain('role="region"');
+  expect(html).toMatch(/tabindex="0"/i);
+  expect(html).toContain("overflow-x-auto");
+  expect(html).toContain("wrap-normal");
+  expect(html).toContain("whitespace-nowrap");
+});

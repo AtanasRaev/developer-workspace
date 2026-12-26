@@ -53,7 +53,8 @@ test("keyboard navigation, long names and a second page of Teams", async ({ page
   await expect(page.locator("aside")).toHaveCSS("width", "70px");
   const cookie = (await page.context().cookies()).find(({ name }) => name === "devaxis-sidebar");
   expect(cookie).toMatchObject({ value: "collapsed", sameSite: "Lax", secure: false, path: "/" });
-  await page.goto("/app");
+  const response = await page.goto("/app");
+  expect(await response!.text()).toContain('data-collapsed="true"');
   await expect(expand).toBeVisible();
   await expand.focus();
   await page.keyboard.press("Enter");
@@ -149,6 +150,16 @@ test("the frame follows current membership and preserves the page policy", async
     expect(team.status()).toBe(201);
     const teamId = (await team.json()).data.id;
     const teamPath = "/app/workspaces/" + teamId;
+    const expectUnavailable = async (id: string) => {
+      const response = await page.goto("/app/workspaces/" + id + "/projects");
+      expect(response?.status()).toBe(200);
+      await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
+      await expect(page.getByRole("link", { name: "Go to the start page" })).toBeVisible();
+      await expect(page.locator("aside")).toHaveCount(0);
+      await expect(page.locator("body")).not.toContainText("Atlas Studio");
+    };
+    for (const id of ["invalid", randomUUID(), teamId]) await expectUnavailable(id);
+    await page.goto("/app");
     const invitation = await owner.request.post("/api/v1/workspaces/" + teamId + "/invitations", {
       headers,
       data: { email },
@@ -239,8 +250,7 @@ test("the frame follows current membership and preserves the page policy", async
     await page.getByRole("button", { name: "Leave Team" }).press("Enter");
     await page.getByRole("button", { name: "Confirm leave" }).press("Enter");
     await expect(page.getByRole("main")).not.toContainText("Atlas Studio");
-    await page.goto(teamPath + "/projects");
-    await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
+    await expectUnavailable(teamId);
     const session = page.waitForResponse("/api/v1/me");
     await page.goto("/app");
     expect((await session).ok()).toBe(true);
@@ -261,17 +271,20 @@ test("the frame follows current membership and preserves the page policy", async
 test("page failures keep navigation and frame failures keep recovery controls", async ({
   page,
 }) => {
+  test.setTimeout(120_000);
   await signUp(page, E2E_USERS.shellFailures);
   const projects = navigation(page).getByRole("link", { name: "Projects" });
   const path = (await projects.getAttribute("href"))!;
   await page.goto(path + "/" + randomUUID());
   await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
   await expect(projects).toBeVisible();
+  await scanFrame(page, "not-found");
   const failure = page.getByRole("heading", { name: "Something went wrong" });
   const signOut = page.getByRole("button", { name: "Sign out" });
   await withFailedShellRead("Project", async () => {
     await page.goto(path);
     await expect(failure).toBeVisible();
+    await scanFrame(page, "error");
     await expect(workspaceSwitch(page)).toBeVisible();
     await page.getByRole("button", { name: "Send feedback" }).click();
     await expect(page.getByRole("dialog", { name: "Send feedback" })).toBeVisible();
@@ -289,6 +302,7 @@ test("page failures keep navigation and frame failures keep recovery controls", 
   await withFailedShellRead("Workspace", async () => {
     await page.goto(path);
     await expect(failure).toBeVisible();
+    await scanFrame(page, "frame-error");
     await expect(page.getByRole("main").getByRole("link", { name: "Overview" })).toHaveAttribute(
       "href",
       "/app",
@@ -383,6 +397,7 @@ test("Create Team finds the streamed form and an expired switch goes to sign-in"
       await expect(choices).toHaveCount(0);
       await expect(page.locator("#team-workspaces")).toBeFocused();
       await expect(page.getByLabel("Team workspace name")).toBeInViewport();
+      if (width === 1280 && visit === 0) await scanFrame(page, "create-team");
       await page.evaluate(() => window.scrollTo(0, 0));
     }
   }
@@ -427,6 +442,7 @@ test("long names wrap and invoice figures stay intact in a scrolling table", asy
   ]) {
     await page.goto("/app" + path);
     await expect(page.getByRole("main")).toBeVisible();
+    if (path.endsWith(invoice)) await scanFrame(page, "invoice");
     for (const width of [320, 360, 390]) {
       await page.setViewportSize({ width, height: 800 });
       await expectNoHorizontalScroll(page);
@@ -462,6 +478,8 @@ test.describe("narrow navigation", () => {
     page,
   }) => {
     await signUp(page, E2E_USERS.shellMobile);
+    await page.goto("/app");
+    await expect(page.locator("#get-started")).toBeVisible();
     const storageState = await page.context().storageState();
     const open = page.getByRole("button", { name: "Open menu" });
     const panel = page.getByRole("dialog", { name: "Navigation" });
@@ -477,9 +495,10 @@ test.describe("narrow navigation", () => {
     await expect(page.getByRole("dialog")).toHaveCount(0);
     expect(await page.evaluate(() => window.scrollY)).toBe(0);
     await open.tap();
-    await panel.getByRole("link", { name: "Help / Get started" }).tap();
+    await panel.getByRole("link", { name: "Help / Get started" }).press("Enter");
     await expect(panel).toBeHidden();
     await expect(page.locator("#get-started")).toBeFocused();
+    await expect(page).toHaveURL("/app");
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -522,4 +541,52 @@ test.describe("narrow navigation", () => {
       await fallback.close();
     }
   });
+});
+
+async function scanFrame(page: Page, state: string) {
+  const original = page.viewportSize()!;
+  for (const width of [1280, 390, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      await page.evaluate(async () => {
+        const transitions = document
+          .getAnimations()
+          .filter((animation) => animation instanceof CSSTransition);
+        await Promise.allSettled(transitions.map((animation) => animation.finished));
+      });
+      await expectNoHorizontalScroll(page);
+      expect(await scanAccessibility(page), `${state} at ${width} in ${colorScheme}`).toEqual([]);
+    }
+  }
+  await page.setViewportSize(original);
+  await page.emulateMedia({ colorScheme: "light" });
+}
+
+test("navigation and the open switch pass accessibility checks in both themes", async ({
+  page,
+}) => {
+  await signUp(page, E2E_USERS.shellAxe);
+  await seedWorkspacePageTeams("shellAxe", "Studio", 20);
+  for (const width of [1280, 390, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    const wide = width === 1280;
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      await page.goto("/app");
+      await expect(page.getByRole("main")).toBeVisible();
+      if (wide) await page.getByRole("button", { name: "Collapse sidebar" }).click();
+      else await page.getByRole("button", { name: "Open menu" }).click();
+      await expect(navigation(page)).toBeVisible();
+      await page.mouse.move(width - 2, 1);
+      expect(await scanAccessibility(page)).toEqual([]);
+      if (wide) await page.getByRole("button", { name: "Expand sidebar" }).click();
+      await workspaceSwitch(page).click();
+      await expect(
+        page.locator("details[open]").getByRole("link", { name: /Team · Owner/ }),
+      ).toHaveCount(20);
+      await expectNoHorizontalScroll(page);
+      expect(await scanAccessibility(page)).toEqual([]);
+    }
+  }
 });

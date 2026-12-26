@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 import { cookies } from "next/headers";
 import { getAuthEnv } from "@/lib/env/server";
 import { notFound } from "next/navigation";
@@ -16,7 +16,12 @@ import { SendFeedback } from "../send-feedback";
 import { SignOutButton } from "../sign-out-button";
 import { WORKSPACE_ROLE_LABELS } from "../workspace-role-labels";
 import { HeaderTitle, NavigationLink, Sidebar } from "./frame-controls";
+import Loading from "./loading";
 import { WorkspaceSwitch } from "./workspace-switch";
+
+function MissingWorkspace(): never {
+  notFound();
+}
 
 export async function AppFrame({
   children,
@@ -28,25 +33,36 @@ export async function AppFrame({
   actions?: ReactNode;
 }) {
   const principal = await requirePageSession({ readOnly: true });
-  const [name, personal, requested] = await withPageErrors(() =>
-    Promise.all([
-      getUserName(principal),
-      personalWorkspaceForMenu(principal),
-      workspaceId
-        ? requireWorkspaceMember(principal, workspaceId)
-            .then((access) => getWorkspaceSummary(access))
-            .catch((error: unknown) => {
-              if (error instanceof ApiError && error.code === "WORKSPACE_NOT_FOUND") notFound();
-              throw error;
-            })
-        : null,
-    ]),
+  const requested = workspaceId
+    ? await withPageErrors(() =>
+        requireWorkspaceMember(principal, workspaceId)
+          .then((access) => getWorkspaceSummary(access))
+          .catch((error: unknown) => {
+            if (error instanceof ApiError && error.code === "WORKSPACE_NOT_FOUND") return null;
+            throw error;
+          }),
+      )
+    : null;
+  if (
+    workspaceId &&
+    (!requested ||
+      (requested.type === "PERSONAL" &&
+        (requested.role !== "OWNER" || requested.ownerId !== principal.userId)))
+  ) {
+    // Keep the streamed root 404 for every inaccessible workspace. Do not load a frame.
+    return (
+      <Suspense fallback={<Loading />}>
+        <MissingWorkspace />
+      </Suspense>
+    );
+  }
+  const [name, personal] = await withPageErrors(() =>
+    Promise.all([getUserName(principal), personalWorkspaceForMenu(principal)]),
   );
   const preference = (await cookies()).get("devaxis-sidebar")?.value;
   const workspace = requested ?? personal;
   const team = workspace?.type === "TEAM";
   const owner = workspace?.role === "OWNER" && workspace.ownerId === principal.userId;
-  if (requested && !team && !owner) notFound();
   const destinations: [string, string, IconName][] = [];
   if (workspace) {
     destinations.push(["projects", "Projects", "folders"]);
