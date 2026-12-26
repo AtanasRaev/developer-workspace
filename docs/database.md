@@ -428,8 +428,12 @@ Authentication runs the bootstrap after each session creation. The first verifie
 
 - The additive migration `20261215180000_herdr_device_intake` adds `HerdrDevice` and `HerdrSubmission`. PostgreSQL generates both record IDs. The device points to the enrolling membership. The enrollment guard requires the current Personal owner. A submission points to its device in the same workspace. Removing the membership removes its enrollments and receipts.
 - The intake transaction locks the device row and checks the credential digest, current membership, and revocation. Revocation takes the same lock. A submission trigger checks the scope and active state again. It checks the stream identity, sequence, and time bounds before it advances the device state. It records freshness only for a new valid heartbeat. The unique keys stop submission ID reuse and repeated stream positions.
-- The migration removes grants to PUBLIC and other default grantees on the two new tables and the guard functions. The runtime can select and insert specified columns. It can update only `HerdrDevice.revokedAt`. The submission trigger updates stream state with the function owner's authority. The migration changes no grant on `Workspace`, `WorkspaceMember`, or `RateLimit`. The role setup script includes the same grants for the new tables.
+- The migration removes grants to PUBLIC and other default grantees on the two new tables and the guard functions. The runtime can select and insert specified columns. The initial migration allows updates only to `HerdrDevice.revokedAt`. The submission trigger updates stream state with the function owner's authority. The migration changes no grant on `Workspace`, `WorkspaceMember`, or `RateLimit`. The role setup script includes the same grants for the new tables.
 - To roll back, restore the previous application build. Keep the migration and its rows.
+
+## Herdr device names (Implemented, B1)
+
+Migration `20261226190000_herdr_device_names` adds a nullable text column without a default. Existing rows have a null name. The `NOT VALID` check applies to each insert and update without a scan of old rows. The migration sets a two-second lock timeout. It grants the runtime role `SELECT`, `INSERT` and `UPDATE` on the new column only. The previous application can still enroll and revoke devices. Keep the column if you roll back the application.
 
 ## Herdr stream provider (Implemented, A2 part 1)
 

@@ -1035,6 +1035,7 @@ model RateLimit {
 }
 
 model HerdrDevice {
+  name             String?
   id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   workspaceId      String    @db.Uuid
   userId           String    @db.Uuid
