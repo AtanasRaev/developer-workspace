@@ -70,6 +70,23 @@ function isSelection(value: unknown): value is HerdrSelection {
   );
 }
 
+function isApproval(value: unknown): value is Approval {
+  return (
+    isObject(value) &&
+    Object.keys(value).length === (value.interrupted === true ? 4 : 3) &&
+    isId(value.id) &&
+    isSelection(value)
+  );
+}
+
+function sameApproval(current: Approval, approval: Approval) {
+  return (
+    current.id === approval.id &&
+    current.endpoint === approval.endpoint &&
+    JSON.stringify(current.scope) === JSON.stringify(approval.scope)
+  );
+}
+
 function isRecord(value: unknown, provider: Provider): value is HerdrRecord {
   if (!isObject(value)) return false;
   const { observationId, observedAt, order } = value;
@@ -258,25 +275,13 @@ export class HerdrLocalState {
       Object.keys(value).length === (value.interrupted === true ? 2 : 1)
     )
       return undefined;
-    if (
-      isObject(value) &&
-      Object.keys(value).length === (value.interrupted === true ? 4 : 3) &&
-      isId(value.id) &&
-      isSelection(value)
-    ) {
-      return value as Approval;
-    }
+    if (isApproval(value)) return value;
     throw new Error("HERDR_LOCAL_STATE_UNAVAILABLE");
   }
 
   permits(approval: Approval): boolean {
     const current = this.approval();
-    return (
-      current !== undefined &&
-      current.id === approval.id &&
-      current.endpoint === approval.endpoint &&
-      JSON.stringify(current.scope) === JSON.stringify(approval.scope)
-    );
+    return current !== undefined && sameApproval(current, approval);
   }
 
   approve(selection: HerdrSelection) {
@@ -298,16 +303,18 @@ export class HerdrLocalState {
     return approval;
   }
 
-  stop() {
+  stop(running?: Approval) {
     let interrupted = existsSync(join(this.#directory, "queue.json"));
     try {
       const previous = this.#consent();
+      if (running && isApproval(previous) && !sameApproval(previous, running)) return false;
       interrupted ||= isObject(previous) && previous.interrupted === true;
     } catch (error) {
       if (error instanceof CliError) throw error;
       // Stop also clears unreadable consent.
     }
     this.#clearConsent(interrupted);
+    return true;
   }
 
   #clearConsent(interrupted: boolean, create = false) {

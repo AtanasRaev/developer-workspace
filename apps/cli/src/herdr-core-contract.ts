@@ -134,6 +134,7 @@ export type CoreInventory = Readonly<{
 export type CoreKeys = {
   coreId: string;
   key: Uint8Array;
+  now?: () => number;
   owners: Map<string, { time: number; session: string }>;
   processStart: (pid: number) => string | undefined;
 };
@@ -153,23 +154,35 @@ function interactiveShell({ name, argv }: Record<string, unknown>) {
   )
     unusable();
   const program = name || argv[0] || "";
-  return (
-    shells.has(program.slice(program.lastIndexOf("/") + 1)) &&
-    !argv
-      .slice(1)
-      .some(
-        (arg: string) =>
-          !/^[-+]/.test(arg) ||
-          /^--commands?(?:=|$)/.test(arg) ||
-          (arg.startsWith("-") && !arg.startsWith("--") && arg.includes("c")),
-      )
-  );
+  const shell = program.slice(program.lastIndexOf("/") + 1);
+  if (!shells.has(shell)) return false;
+  for (let i = 1; i < argv.length; i++) {
+    const arg = argv[i]!;
+    // Unlike herdr-core, skip startup option values before looking for a script.
+    if (shell === "bash" && (arg === "--rcfile" || arg === "--init-file")) {
+      i++;
+      continue;
+    }
+    if (shell === "fish") {
+      // -C can follow other flags and take its value in the same argument.
+      const init = /^-[^-cC]*C(.*)$/s.exec(arg);
+      if (arg === "--init-command" || init?.[1] === "") i++;
+      if (init) continue;
+    }
+    if (
+      !/^[-+]/.test(arg) ||
+      /^--commands?(?:=|$)/.test(arg) ||
+      (arg.startsWith("-") && !arg.startsWith("--") && arg.includes("c"))
+    )
+      return false;
+  }
+  return true;
 }
 
 /** Keeps only the fields of CoreInventory. All other data ends here. */
 export function readCoreTerminals(
   { terminals, hidden_finished }: Record<string, unknown>,
-  { coreId, key, owners, processStart }: CoreKeys,
+  { coreId, key, owners, processStart, now = Date.now }: CoreKeys,
 ): CoreInventory {
   if (!Array.isArray(terminals) || !isCount(hidden_finished)) unusable();
   if (terminals.length > MAX_TERMINALS) {
@@ -224,10 +237,15 @@ export function readCoreTerminals(
         // A foreground change alone cannot transfer the last report to another process.
         const source = hash("source", slot, app);
         const owner = owners.get(source);
-        if (!owner || status_ms > owner.time) {
+        if (
+          !owner ||
+          owner.session === proof ||
+          status_ms > owner.time ||
+          (owner.time > now() && status_ms !== owner.time)
+        ) {
           owners.set(source, { time: status_ms, session: proof });
           session = proof;
-        } else if (status_ms === owner.time && owner.session === proof) session = proof;
+        }
       }
     }
     readings.push({

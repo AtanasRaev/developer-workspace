@@ -27,6 +27,8 @@ import { manualClock } from "./fixtures/herdr-manual-clock.ts";
 import { fakeHerdr, reply } from "./fixtures/herdr-server.ts";
 import { runHerdrCommand } from "./herdr-command.ts";
 import { HerdrConnector } from "./herdr-connector.ts";
+import { CoreConnection } from "./herdr-core-ipc.ts";
+import { lockHerdrEndpoint } from "./herdr-endpoint-lock.ts";
 import { HerdrLocalState } from "./herdr-local-state.ts";
 
 const options = {
@@ -48,6 +50,23 @@ async function waitFor(done: () => boolean) {
     await sleep(5);
   }
 }
+// Release a pending reply only after the reader has processed the event.
+function nextChange(t: TestContext) {
+  return new Promise<void>((resolve) => {
+    const open = CoreConnection.open;
+    t.mock.method(CoreConnection, "open", (...args: Parameters<typeof open>) => {
+      const [endpoint, signal, limits, handlers] = args;
+      return open(endpoint, signal, limits, {
+        ...handlers,
+        notification(event) {
+          handlers.notification(event);
+          if (event === "change") resolve();
+        },
+      });
+    });
+  });
+}
+
 async function setup(t: TestContext, intervalMs = 10) {
   const core = await fakeHerdrCore(t);
   core.terminals = [row()];
@@ -71,7 +90,11 @@ async function setup(t: TestContext, intervalMs = 10) {
       assert.doesNotMatch(JSON.stringify(req.headers) + body, /PLANTED_SECRET|t7k|2026-01-02/);
       bodies.push(body);
       requests.push(HerdrSubmissionInput.parse(JSON.parse(body)));
-      if (intake.minimum) res.setHeader("herdr-minimum-baseline-at", intake.minimum);
+      if (intake.minimum && requests.length === 1) {
+        res.setHeader("herdr-minimum-baseline-at", intake.minimum);
+        res.writeHead(409).end();
+        return;
+      }
       if (intake.status === -1) intake.held.push(res);
       else if (!intake.status) res.destroy();
       else res.writeHead(intake.status).end(intake.status === 204 ? undefined : PLANTED);
@@ -103,10 +126,25 @@ async function setup(t: TestContext, intervalMs = 10) {
     core.terminals = rows;
     core.event("status", { message: PLANTED });
   };
-  const expectCount = async (count: number) => {
-    await waitFor(() => requests.length >= count);
-    assert.equal(requests.length, count);
-    return requests[count - 1]!;
+  const expected: HerdrSubmissionInput["kind"][] = [];
+  t.after(() => {
+    if (expected.length) assert.equal(requests.length, expected.length);
+  });
+  const expectUploads = async (...kinds: HerdrSubmissionInput["kind"][]) => {
+    expected.push(...kinds);
+    await waitFor(() => requests.length >= expected.length);
+    assert.deepEqual(
+      requests.map((request) => request.kind),
+      expected,
+    );
+    return requests.at(-1)!;
+  };
+  const expectBaseline = async () => {
+    const heartbeat = await expectUploads("baseline", "heartbeat");
+    const baseline = requests.at(-2)!;
+    assert.equal(baseline.kind, "baseline");
+    assert.equal(heartbeat.streamId, baseline.streamId);
+    return baseline;
   };
   return {
     core,
@@ -120,7 +158,8 @@ async function setup(t: TestContext, intervalMs = 10) {
     bodies,
     baselines,
     change,
-    expectCount,
+    expectUploads,
+    expectBaseline,
     messages,
     server,
   };
@@ -136,8 +175,18 @@ test(
   "late proof, permission, error, interrupt, shell, suspension and replacement",
   options,
   async (t) => {
-    const { core, open, expectCount, change, baselines, bodies, messages, state, clock } =
-      await setup(t, 80);
+    const {
+      core,
+      open,
+      expectUploads,
+      expectBaseline,
+      change,
+      baselines,
+      bodies,
+      messages,
+      state,
+      clock,
+    } = await setup(t, 80);
     const local = {
       ...row(),
       status: { state: "working", app: "codex", kind: PLANTED, progress: PLANTED, turn: PLANTED },
@@ -149,7 +198,7 @@ test(
       return false;
     };
     const connector = await open();
-    await expectCount(4);
+    await expectUploads("baseline", "heartbeat", "baseline", "heartbeat");
     const [empty, first] = baselines();
     assert.deepEqual(empty!.observations, []);
     const { agentSessionId, observationId } = first!.observations[0]!;
@@ -177,10 +226,9 @@ test(
         ],
       }),
     );
-    let count = 4;
     for (const status of ["blocked", "error", "idle", "working", "done", "working"]) {
       change(row(status));
-      const batch = await expectCount(++count);
+      const batch = await expectUploads("observations");
       assert.equal(batch.kind, "observations");
       assert.equal(batch.streamId, first!.streamId);
       assert.equal(batch.observations[0]!.agentSessionId, agentSessionId);
@@ -188,8 +236,7 @@ test(
     }
     async function replace(...rows: unknown[]) {
       change(...rows);
-      await expectCount((count += 2));
-      const base = baselines().at(-1)!;
+      const base = await expectBaseline();
       assert.equal(base.gapBeforeBaseline, true);
       return base.observations[0]?.agentSessionId;
     }
@@ -221,27 +268,28 @@ test(
   "no proof has a bounded retry and a reused PID needs the same start time",
   options,
   async (t) => {
-    const { core, open, limits, change, expectCount, baselines } = await setup(t, 30);
+    const { core, open, limits, change, expectBaseline, baselines } = await setup(t, 30);
+    const timers = t.mock.method(globalThis, "setTimeout");
     let start: string | undefined;
     limits.processStart = () => start;
     await open();
-    await waitFor(() => core.count("terminal.list") >= 3);
-    await sleep(150);
+    await expectBaseline();
+    await waitFor(() => timers.mock.calls.some(({ arguments: args }) => args[1] === 30_000));
     assert.equal(core.count("terminal.list"), 3);
     assert.deepEqual(baselines()[0]!.observations, []);
     start = "100";
     change(row());
-    await expectCount(4);
+    await expectBaseline();
     start = "101";
     change(later(101));
-    await expectCount(6);
+    await expectBaseline();
     assert.notEqual(
       baselines()[1]!.observations[0]!.agentSessionId,
       baselines()[2]!.observations[0]!.agentSessionId,
     );
     start = undefined;
     change(row());
-    await expectCount(8);
+    await expectBaseline();
     assert.deepEqual(baselines()[3]!.observations, []);
   },
 );
@@ -250,32 +298,39 @@ test(
   "missed events, restart, full stop, slow answers and clock changes give fresh baselines",
   options,
   async (t) => {
-    const { core, open, clock, change, requests, expectCount, baselines, messages } = await setup(
-      t,
-      40,
-    );
+    const {
+      core,
+      open,
+      clock,
+      change,
+      requests,
+      expectUploads,
+      expectBaseline,
+      baselines,
+      messages,
+    } = await setup(t, 40);
     const connector = await open();
-    await expectCount(2);
+    await expectBaseline();
     core.notify({ method: "missed" });
-    await expectCount(4);
+    await expectBaseline();
     core.dropConnections();
-    await expectCount(6);
+    await expectBaseline();
+    const reconnect = t.mock.method(CoreConnection, "open");
     await core.stop();
-    await waitFor(() => connector.health === "stale");
-    await sleep(100);
+    await waitFor(() => connector.health === "stale" && reconnect.mock.callCount() > 0);
     await core.listen();
-    await expectCount(8);
+    await expectBaseline();
     core.answer = ({ method }) => method === "terminal.list";
     change(row());
     await waitFor(() => connector.health === "stale");
     core.answer = undefined;
-    await expectCount(10);
+    await expectBaseline();
     assert.equal(messages.filter((m) => m.includes("gap")).length, 4);
     assert.equal(messages.filter((m) => m.startsWith("Reading")).length, 5);
     const lists = core.count("terminal.list");
     clock.jump(2000);
     change(row("blocked"));
-    await expectCount(12);
+    await expectBaseline();
     assert.equal(core.count("terminal.list"), lists + 1);
     assert.equal(baselines().length, 6);
     assert.equal(new Set(baselines().map((b) => b.streamId)).size, 6);
@@ -287,7 +342,7 @@ test(
     assert.equal(baselines().at(-1)!.observations[0]!.status, "blocked");
     clock.advance(30_000);
     change(row("blocked"));
-    assert.equal((await expectCount(13)).kind, "heartbeat");
+    await expectUploads("heartbeat");
     assert.equal(requests.at(-1)!.sequence, 2);
     assert.equal(messages.filter((m) => m.startsWith("Reading")).length, 5);
   },
@@ -297,14 +352,15 @@ test(
   "a burst coalesces, unchanged lists do not upload, and the endpoint stays exclusive",
   options,
   async (t) => {
-    const { core, state, open, selection, expectCount, change, requests } = await setup(t, 1000);
+    const { core, state, open, selection, expectBaseline, expectUploads, change, requests } =
+      await setup(t, 1000);
     const starts: number[] = [];
     core.answer = ({ method }) => {
       if (method === "terminal.list") starts.push(performance.now());
       return false;
     };
     await open();
-    await expectCount(2);
+    await expectBaseline();
     const other = new HerdrConnector(state + "-other", { provider: "herdr-core" });
     t.after(() => other.close());
     assert.throws(() => other.approve({ ...selection, scope: ["excluded"] }), /this machine only/);
@@ -315,16 +371,19 @@ test(
     t.after(() => simultaneous.close());
     simultaneous.approve({ endpoint: legacy.endpoint, scope: "session" });
     await simultaneous.start();
-    await waitFor(() => legacy.calls.length === 1);
+    await waitFor(() => legacy.calls.length > 0);
+    assert.equal(legacy.calls.length, 1);
     change(row("blocked"));
     for (let n = 0; n < 1000; n++) core.event("status");
-    assert.equal((await expectCount(3)).kind, "observations");
+    assert.equal(observations(await expectUploads("observations"))[0]!.status, "blocked");
     change(row("blocked"));
     await waitFor(() => starts.length >= 3);
-    await sleep(100);
     assert.equal(starts.length, 3);
     assert.ok(starts[2]! - starts[1]! >= 970);
     assert.equal(requests.length, 3);
+    change(row("done"));
+    assert.equal(observations(await expectUploads("observations"))[0]!.status, "done");
+    assert.equal(starts.length, 4);
   },
 );
 
@@ -332,13 +391,15 @@ test(
   "a held upload cannot outlive missed events, and a list across a clock jump is discarded",
   options,
   async (t) => {
-    const { core, open, intake, change, expectCount, baselines, clock } = await setup(t);
+    const { core, open, intake, change, expectUploads, expectBaseline, baselines, clock } =
+      await setup(t);
     intake.status = -1;
     await open();
-    await waitFor(() => intake.held.length === 1);
+    await expectUploads("baseline");
+    assert.equal(intake.held.length, 1);
     intake.status = 204;
     core.notify({ method: "missed" });
-    await expectCount(3);
+    await expectBaseline();
     await waitFor(() => intake.held[0]!.destroyed);
     assert.equal(baselines()[1]!.gapBeforeBaseline, true);
     const queue = t.mock.method(HerdrLocalState.prototype, "queue");
@@ -351,7 +412,7 @@ test(
       return false;
     };
     change(row("idle"));
-    await expectCount(5);
+    await expectBaseline();
     assert.equal(core.count("terminal.list"), 4);
     // Only the fresh list can reach the queue.
     assert.equal(queue.mock.callCount(), 1);
@@ -360,17 +421,17 @@ test(
 );
 
 test("a saved queue reopens with a new session and no old readings", options, async (t) => {
-  const { open, expectCount, intake, baselines, state, clock } = await setup(t);
+  const { open, expectUploads, expectBaseline, intake, baselines, state, clock } = await setup(t);
   intake.status = -1;
   const first = await open();
-  await expectCount(1);
+  await expectUploads("baseline");
   await first.close();
   assert.doesNotMatch((await files(state)).join(""), /PLANTED_SECRET|t7k|2026-01-02/);
   assert.match(await readFile(join(state, "queue.json"), "utf8"), /herdr-core/);
   clock.advance(1000);
   intake.status = 204;
   const second = await open();
-  await expectCount(3);
+  await expectBaseline();
   assert.notEqual(
     baselines()[0]!.observations[0]!.agentSessionId,
     baselines()[1]!.observations[0]!.agentSessionId,
@@ -381,18 +442,28 @@ test("a saved queue reopens with a new session and no old readings", options, as
 
 for (const status of [0, 401, 409, 429, 503]) {
   test(`intake failure ${status} follows the shared retry and queue rules`, options, async (t) => {
-    const { open, intake, bodies, clock, expectCount, messages, change, requests, baselines } =
-      await setup(t);
+    const {
+      open,
+      intake,
+      bodies,
+      clock,
+      expectUploads,
+      expectBaseline,
+      messages,
+      change,
+      requests,
+      baselines,
+    } = await setup(t);
     intake.status = status;
     const connector = await open(2);
-    await expectCount(1);
+    await expectUploads("baseline");
     const retry = status === 0 || status === 429 || status === 503;
     if (retry) {
       for (const delay of [250, 500]) {
         await waitFor(() => clock.waits().includes(delay));
         clock.advance(delay);
       }
-      await expectCount(3);
+      await expectUploads("baseline", "baseline");
       assert.equal(new Set(bodies).size, 1);
     }
     if (status === 401) await waitFor(() => messages.includes("blocked"));
@@ -408,7 +479,7 @@ for (const status of [0, 401, 409, 429, 503]) {
       await waitFor(() => connector.pending().some((r) => "status" in r && r.status === "blocked"));
       assert.equal(requests.length, 1);
     } else {
-      await expectCount(retry ? 5 : 3);
+      await expectBaseline();
       assert.equal(baselines().at(-1)!.gapBeforeBaseline, true);
       assert.equal(baselines().at(-1)!.observations[0]!.status, "blocked");
     }
@@ -416,13 +487,10 @@ for (const status of [0, 401, 409, 429, 503]) {
 }
 
 test("a server bound prompts a new list even without an event", options, async (t) => {
-  const { open, intake, clock, expectCount, baselines } = await setup(t, 200);
-  intake.status = 409;
+  const { open, intake, clock, expectUploads, baselines } = await setup(t, 200);
   intake.minimum = new Date(clock.now() + 500).toISOString();
   await open();
-  await expectCount(1);
-  intake.status = 204;
-  await expectCount(3);
+  await expectUploads("baseline", "baseline", "heartbeat");
   assert.equal(baselines()[1]!.sentAt, intake.minimum);
 });
 
@@ -603,8 +671,17 @@ test(
   },
 );
 
+async function sendHerdrInventory(legacy: Awaited<ReturnType<typeof fakeHerdr>>) {
+  const inventory = { type: "agent_list", agents: fixture.inventory.result.agents.slice(0, 1) };
+  const ack = { type: "subscription_started" };
+  for (const [i, result] of [fixture.ping.result, ack, inventory, ack, inventory].entries()) {
+    await waitFor(() => legacy.calls.length > i);
+    reply(legacy.calls[i]!, result, result === ack);
+  }
+}
+
 test("Herdr 0.9.5 retains the consent, queue, delivery and request bytes", options, async (t) => {
-  const { server, state, clock, intake, expectCount, bodies } = await setup(t);
+  const { server, state, clock, intake, expectUploads, bodies } = await setup(t);
   const legacy = await fakeHerdr(t);
   const connector = new HerdrConnector(state, {
     clock,
@@ -614,13 +691,8 @@ test("Herdr 0.9.5 retains the consent, queue, delivery and request bytes", optio
   connector.approve({ endpoint: legacy.endpoint, scope: "session" });
   intake.status = -1;
   await connector.start();
-  const inventory = { type: "agent_list", agents: fixture.inventory.result.agents.slice(0, 1) };
-  const ack = { type: "subscription_started" };
-  for (const [i, result] of [fixture.ping.result, ack, inventory, ack, inventory].entries()) {
-    await waitFor(() => legacy.calls.length > i);
-    reply(legacy.calls[i]!, result, result === ack);
-  }
-  const base = await expectCount(1);
+  await sendHerdrInventory(legacy);
+  const base = await expectUploads("baseline");
   assert.equal(base.kind, "baseline");
   const sentAt = new Date(clock.now()).toISOString();
   const { agentSessionId, observationId } = base.observations[0]!;
@@ -705,7 +777,7 @@ for (const phase of [
   "reconnect",
 ]) {
   test(`Ctrl+C clears the queue during ${phase}`, options, async (t) => {
-    const { core, state, server, intake, requests } = await setup(t);
+    const { core, state, server, intake, requests, expectBaseline } = await setup(t);
     core.terminals = [agent("t7k", "working", PLANTED, process.pid)];
     core.answer = ({ method }) => method === phase;
     if (phase === "upload") intake.status = -1;
@@ -713,7 +785,7 @@ for (const phase of [
     const run = startCoreCli(t, core.runtime, server, { id, credential });
     if (phase === "upload" || phase === "retry") await waitFor(() => requests.length >= 1);
     else if (phase === "idle" || phase === "reconnect") {
-      await waitFor(() => requests.length === 2);
+      await expectBaseline();
       if (phase === "reconnect") {
         await core.stop();
         await waitFor(() => run.stdout.includes("gap"));
@@ -737,10 +809,10 @@ test(
   "a slow first list records a gap and retries before the first baseline",
   options,
   async (t) => {
-    const { core, open, expectCount, baselines, messages } = await setup(t);
+    const { core, open, expectBaseline, baselines, messages } = await setup(t);
     core.answer = ({ method }) => method === "terminal.list" && core.count(method) === 1;
     await open();
-    await expectCount(2);
+    await expectBaseline();
     assert.match(messages[0]!, /herdr-core does not answer/);
     assert.equal(messages.filter((m) => m.includes("gap")).length, 1);
     assert.equal(baselines()[0]!.gapBeforeBaseline, true);
@@ -771,15 +843,15 @@ test(
   "a clock jump during an upload discards the old queue and prompts a new baseline",
   options,
   async (t) => {
-    const { open, intake, clock, expectCount, baselines, core } = await setup(t);
+    const { open, intake, clock, expectUploads, expectBaseline, baselines, core } = await setup(t);
     intake.status = -1;
     await open();
-    await expectCount(1);
+    await expectUploads("baseline");
     clock.jump(2000);
     core.terminals = [row("blocked")];
     intake.status = 204;
     intake.held[0]!.writeHead(204).end();
-    assert.equal((await expectCount(3)).kind, "heartbeat");
+    await expectBaseline();
     assert.equal(baselines()[1]!.gapBeforeBaseline, true);
     assert.equal(baselines()[1]!.observations[0]!.status, "blocked");
   },
@@ -841,15 +913,16 @@ test("two providers cannot claim the same new state directory", options, async (
 });
 
 test("a change during an upload prompts the next list", options, async (t) => {
-  const { open, intake, core, expectCount, change } = await setup(t);
+  const { open, intake, core, expectUploads, change } = await setup(t);
+  const changed = nextChange(t);
   intake.status = -1;
   await open();
-  await expectCount(1);
+  await expectUploads("baseline");
   change(row("blocked"));
-  await sleep(100);
+  await changed;
   intake.status = 204;
   intake.held[0]!.writeHead(204).end();
-  assert.equal((await expectCount(3)).kind, "observations");
+  await expectUploads("heartbeat", "observations");
   assert.equal(core.count("terminal.list"), 2);
 });
 
@@ -859,7 +932,7 @@ function observations(batch: HerdrSubmissionInput) {
 }
 
 test("only command and script wrappers can supply shell proof", options, async (t) => {
-  const { core, open, expectCount } = await setup(t);
+  const { core, open, expectBaseline } = await setup(t);
   const rows = [];
   let wrappers = 0;
   for (const shell of ["sh", "bash", "zsh", "fish", "nu", "dash", "ksh", "tcsh"]) {
@@ -888,25 +961,20 @@ test("only command and script wrappers can supply shell proof", options, async (
   }
   core.terminals = rows;
   await open();
-  assert.equal(observations(await expectCount(1)).length, wrappers);
+  assert.equal((await expectBaseline()).observations.length, wrappers);
 });
 
 test("a second shell, suspension and editors cannot take a report", options, async (t) => {
-  const { core, open, expectCount, change, baselines } = await setup(t, 30);
+  const { core, open, expectBaseline, change, baselines } = await setup(t, 30);
   const shell = { ...row(), foreground: { pid: 102, name: "bash", argv: ["bash", "-i"] } };
   const editor = { ...row(), foreground: { pid: 103, name: "editor", argv: [PLANTED] } };
   // The first status precedes the foreground update.
   core.terminals = [shell];
   await open();
-  assert.deepEqual(observations(await expectCount(1)), []);
-  await expectCount(2);
-  let count = 2;
+  assert.deepEqual((await expectBaseline()).observations, []);
   const replace = async (value: unknown) => {
     change(value);
-    await expectCount((count += 2));
-    return baselines()
-      .at(-1)!
-      .observations.map((sample) => sample.agentSessionId);
+    return (await expectBaseline()).observations.map((sample) => sample.agentSessionId);
   };
   const first = await replace(row());
   assert.equal(first.length, 1);
@@ -917,7 +985,7 @@ test("a second shell, suspension and editors cannot take a report", options, asy
   assert.deepEqual(await replace(shell), []); // Kill without a clear.
   core.terminals = [editor];
   core.dropConnections();
-  await expectCount((count += 2));
+  await expectBaseline();
   assert.deepEqual(baselines().at(-1)!.observations, []);
   const second = await replace(later(104));
   assert.equal(second.length, 1);
@@ -928,43 +996,51 @@ test("a second shell, suspension and editors cannot take a report", options, asy
 });
 
 test("replacement baselines and changes use random session order", options, async (t) => {
-  const { core, open, expectCount, change } = await setup(t);
+  const { core, open, expectUploads, expectBaseline, change } = await setup(t);
   const rows = Array.from({ length: 16 }, (_, i) => agent(address(i + 1)));
   core.terminals = rows;
   await open();
   const ordered = (batch: HerdrSubmissionInput) => {
-    const ids = observations(batch).map((sample) => sample.agentSessionId);
+    const samples = observations(batch);
+    assert.ok(samples.every((r) => r.status === (batch.kind === "baseline" ? "working" : "done")));
+    const ids = samples.map((sample) => sample.agentSessionId);
     assert.equal(ids.length, rows.length);
     assert.deepEqual(ids, [...ids].sort());
     return ids;
   };
-  const first = ordered(await expectCount(1));
-  await expectCount(2);
+  const first = ordered(await expectBaseline());
   rows[0] = agent("t1", "working", "pi", 102);
   change(...rows);
-  const next = ordered(await expectCount(3));
+  const next = ordered(await expectBaseline());
   assert.equal(next.filter((id) => !first.includes(id)).length, 1);
-  await expectCount(4);
   change(
     ...rows.map((entry) => ({ ...entry, status: { ...(entry.status as object), state: "done" } })),
   );
-  assert.deepEqual(ordered(await expectCount(5)), next);
+  assert.deepEqual(ordered(await expectUploads("observations")), next);
 });
 
 test("a change during a list prompts another list", options, async (t) => {
-  const { core, open, expectCount } = await setup(t);
+  const { core, open, expectUploads, requests } = await setup(t);
+  const changed = nextChange(t);
   core.answer = ({ method, id }, socket) => {
     if (method !== "terminal.list") return false;
     core.answer = undefined;
     const result = { ...core.list, terminals: core.terminals };
     core.terminals = [row("done")];
     core.event("status");
-    setTimeout(() => socket.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\n"), 50);
+    void changed.then(() => socket.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\n"));
     return true;
   };
   await open();
-  assert.equal(observations(await expectCount(1))[0]!.status, "working");
-  assert.equal(observations(await expectCount(3))[0]!.status, "done");
+  const last = await expectUploads("baseline", "heartbeat", "observations");
+  assert.deepEqual(
+    observations(requests[0]!).map((r) => r.status),
+    ["working"],
+  );
+  assert.deepEqual(
+    observations(last).map((r) => r.status),
+    ["done"],
+  );
   assert.equal(core.count("terminal.list"), 2);
 });
 
@@ -991,9 +1067,9 @@ test("approval rejects a missing socket before the run", options, async (t) => {
 });
 
 test("a closed output stops collection and clears the queue", options, async (t) => {
-  const { core, server, state, expectCount } = await setup(t);
+  const { core, server, state, expectBaseline } = await setup(t);
   const run = startCoreCli(t, core.runtime, server, { id, credential });
-  await expectCount(2);
+  await expectBaseline();
   run.child.stdout.destroy();
   core.dropConnections();
   assert.equal(await run.ended, 0);
@@ -1004,10 +1080,10 @@ test("a closed output stops collection and clears the queue", options, async (t)
 
 for (const trigger of ["event", "Ctrl+C"]) {
   test(`another run replaces approval before ${trigger}`, options, async (t) => {
-    const { core, server, expectCount } = await setup(t);
+    const { core, server, expectBaseline } = await setup(t);
     const other = await fakeHerdrCore(t);
     const first = startCoreCli(t, core.runtime, server, { id, credential });
-    await expectCount(2);
+    await expectBaseline();
     const second = startCoreCli(
       t,
       core.runtime,
@@ -1016,7 +1092,7 @@ for (const trigger of ["event", "Ctrl+C"]) {
       "--endpoint",
       other.endpoint,
     );
-    await expectCount(4);
+    await expectBaseline();
     if (trigger === "event") core.event("status");
     else first.child.kill("SIGINT");
     assert.equal(await first.ended, 1);
@@ -1124,7 +1200,8 @@ test(
 
     connector.approve(selection);
     await connector.start();
-    await waitFor(() => legacy.calls.length === 2);
+    await waitFor(() => legacy.calls.length >= 2);
+    assert.equal(legacy.calls.length, 2);
     // A close cancels the pending ping without starting recovery or reading another approval.
     const permits = t.mock.method(HerdrLocalState.prototype, "permits", () => false);
     await connector.close();
@@ -1133,12 +1210,145 @@ test(
 );
 
 test("a run detects lost approval while the socket is down", options, async (t) => {
-  const { open, core, state, expectCount, messages } = await setup(t, 50);
+  const { open, core, state, expectBaseline, messages } = await setup(t, 50);
   const connector = await open();
-  await expectCount(2);
+  await expectBaseline();
   await core.stop();
   await waitFor(() => messages.some((message) => message.includes("gap")));
   assert.ok(messages.every((message) => !message.includes("does not answer")));
   new HerdrLocalState(state, Date.now, {}, "herdr-core").stop();
   await assert.rejects(connector.finished(), /lost its approval/);
+});
+
+test("report ownership follows a clock correction", options, async (t) => {
+  const { core, open, clock, change, expectBaseline, expectUploads } = await setup(t);
+  const original = clock.now();
+  const report = (pid: number, time: number, status = "blocked") => ({
+    ...row(status, pid),
+    status_ms: time,
+  });
+  core.terminals = [report(101, original, "working")];
+  await open();
+  const first = (await expectBaseline()).observations[0]!;
+  clock.jump(-500);
+  const corrected = clock.now();
+  change(report(101, corrected));
+  const batch = await expectUploads("observations");
+  assert.deepEqual(
+    observations(batch).map((r) => [r.agentSessionId, r.status]),
+    [[first.agentSessionId, "blocked"]],
+  );
+  // After the kill, the editor cannot take the corrected report.
+  change(report(102, corrected));
+  assert.deepEqual((await expectBaseline()).observations, []);
+  change(report(103, corrected + 1, "idle"));
+  const next = (await expectBaseline()).observations[0]!;
+  assert.notEqual(next.agentSessionId, first.agentSessionId);
+  assert.equal(next.status, "idle");
+
+  // A second correction happens between agents. The saved time is now in the future.
+  clock.jump(-300);
+  change(report(104, corrected + 1, "idle"));
+  assert.deepEqual((await expectBaseline()).observations, []);
+  change(report(105, clock.now(), "working"));
+  const last = (await expectBaseline()).observations[0]!;
+  assert.notEqual(last.agentSessionId, next.agentSessionId);
+  assert.equal(last.status, "working");
+});
+
+for (const provider of ["herdr", "herdr-core"] as const) {
+  test(`Ctrl+C clears unreadable approval and the queue for ${provider}`, options, async (t) => {
+    const { core, server, state, intake, expectUploads } = await setup(t);
+    const legacy = provider === "herdr" ? await fakeHerdr(t) : undefined;
+    core.terminals = [row("working", process.pid)];
+    intake.status = -1;
+    const run = startCoreCli(
+      t,
+      core.runtime,
+      server,
+      { id, credential, provider },
+      ...(legacy ? ["--endpoint", legacy.endpoint, "--scope", "session"] : []),
+    );
+    if (legacy) await sendHerdrInventory(legacy);
+    await expectUploads("baseline");
+    assert.ok(JSON.parse(await readFile(join(state, "queue.json"), "utf8")).records.length);
+    const path = join(state, "consent.json");
+    await writeFile(path, "{");
+    run.child.kill("SIGINT");
+    assert.equal(await run.ended, 0);
+    assert.equal(run.stderr, "");
+    assert.match(run.stdout, /collection stopped/);
+    assert.ok(!(await readdir(state)).includes("queue.json"));
+    assert.deepEqual(JSON.parse(await readFile(path, "utf8")), {
+      ...(legacy ? {} : { provider }),
+      stopped: true,
+      interrupted: true,
+    });
+  });
+}
+
+test("stop and approve both forget the previous run", options, async (t) => {
+  const { open, expectBaseline, state } = await setup(t);
+  const other = await fakeHerdrCore(t);
+  const connector = await open();
+  await expectBaseline();
+  const stops = t.mock.method(HerdrLocalState.prototype, "stop");
+  connector.stop();
+  connector.stop();
+  await connector.finished();
+  assert.ok(stops.mock.calls[0]!.arguments[0]);
+  assert.equal(stops.mock.calls[1]!.arguments[0], undefined);
+
+  const local = new HerdrLocalState(state, Date.now, {}, "herdr-core");
+  connector.approve({ endpoint: other.endpoint, scope: "session" });
+  await connector.start();
+  await expectBaseline();
+  const third = await fakeHerdrCore(t);
+  connector.approve({ endpoint: third.endpoint, scope: "session" });
+  connector.stop();
+  await connector.finished();
+  assert.equal(local.approval(), undefined);
+});
+
+test("a flock error refuses a new state directory and the endpoint", options, async (t) => {
+  const { state, selection } = await setup(t);
+  const local = new HerdrLocalState(state, Date.now);
+  const flock = t.mock.method(childProcess, "spawnSync", (file: string) => {
+    assert.equal(file, "/usr/bin/flock");
+    return { status: 71 };
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => local.approve(selection), /HERDR_LOCAL_STATE_UNAVAILABLE/);
+    assert.deepEqual(await files(state), []);
+    assert.throws(() => lockHerdrEndpoint(selection.endpoint), /HERDR_ENDPOINT_LOCK_UNAVAILABLE/);
+    assert.equal(flock.mock.callCount(), 2);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+});
+
+test("only a readable replacement prevents a stop", options, async (t) => {
+  const { state, selection } = await setup(t);
+  const local = new HerdrLocalState(state, Date.now);
+  const running = local.approve(selection);
+  const path = join(state, "consent.json");
+  for (const change of [{ id: randomUUID() }, { endpoint: state }, { scope: ["other"] }]) {
+    const replacement = { ...running, ...change };
+    await writeFile(path, JSON.stringify(replacement));
+    assert.equal(local.stop(running), false);
+    assert.deepEqual(local.approval(), replacement);
+  }
+  for (const value of [
+    null,
+    { ...running, id: "invalid" },
+    { ...running, scope: [] },
+    { ...running, id: randomUUID(), extra: true },
+    { stopped: true },
+  ]) {
+    await writeFile(path, JSON.stringify(value));
+    assert.equal(local.stop(running), true);
+    assert.equal(local.approval(), undefined);
+  }
 });

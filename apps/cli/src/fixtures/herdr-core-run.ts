@@ -8,7 +8,11 @@ export function startCoreCli(
   t: { after: (cleanup: () => void | Promise<void>) => void },
   runtime: string,
   { origin, cert }: { origin: string; cert: string },
-  { id, credential }: { id: string; credential: string },
+  {
+    id,
+    credential,
+    provider = "herdr-core",
+  }: { id: string; credential: string; provider?: "herdr" | "herdr-core" },
   ...extra: string[]
 ) {
   const child = spawn(
@@ -20,7 +24,7 @@ export function startCoreCli(
       "herdr",
       "run",
       "--provider",
-      "herdr-core",
+      provider,
       "--server",
       origin,
       "--device",
@@ -36,7 +40,7 @@ export function startCoreCli(
         XDG_RUNTIME_DIR: runtime,
         DBUS_SESSION_BUS_ADDRESS: "unix:path=/synthetic",
         TEST_KEY: createHash("sha256")
-          .update(JSON.stringify(["herdr-core", origin, id]))
+          .update(JSON.stringify([provider, origin, id]))
           .digest("hex"),
         TEST_VALUE: credential,
       },

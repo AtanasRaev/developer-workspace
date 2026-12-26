@@ -31,11 +31,11 @@ Use Linux with Node 24, pnpm, Linux Secret Service, `secret-tool`, `flock` and a
    node apps/cli/src/workspace.ts herdr run --provider herdr-core --server <https-origin> --device <id> --state "$HOME/.devaxis-core"
    ```
 
-The check and the run use the same default socket. To select a different socket, add `--endpoint <absolute-socket-path>` to both commands. The connector refuses `--scope` and `--hooks` for herdr-core. Only one connector can use an endpoint at a time. Use a separate private state directory and device enrollment for each active run. If another run replaces the approval in this directory, the first run reports the loss and exits with code 1. The CLI creates the state directory if necessary. Keep it outside the worktree.
+The check and the run use the same default socket. To select a different socket, add `--endpoint <absolute-socket-path>` to both commands. The connector refuses `--scope` and `--hooks` for herdr-core. Only one connector can use an endpoint at a time. Use a separate private state directory and device enrollment for each active run. If another run replaces the approval in this directory, the first run reports the loss and exits with code 1. The CLI creates the state directory if necessary. Keep the directory outside the worktree. The first approval requires a file system that supports directory locks.
 
 ## Stop and revoke (Implemented)
 
-Press Ctrl+C to stop the connector and clear the local queue. A normal stop gives exit code 0. If the output pipe closes, the next write stops collection and clears the queue. A request in progress can still reach the server. Select **Revoke device** and **Confirm revoke device** on **Herdr devices** to prevent new uploads. Remove the saved login with this command.
+Press Ctrl+C to stop the connector and clear the local queue. A normal stop gives exit code 0, even if the CLI cannot read the approval. If the output pipe closes, the next write stops collection and clears the queue. A request in progress can still reach the server. Select **Revoke device** and **Confirm revoke device** on **Herdr devices** to prevent new uploads. Remove the saved login with this command.
 
 ```sh
 node apps/cli/src/workspace.ts herdr logout --provider herdr-core --server <https-origin> --device <id>
@@ -127,9 +127,11 @@ The CLI checks the type of each field that it uses. Another protocol generation,
 - If there is no foreground process or no start time, the session is "not proven". There is no start time on a system without `/proc`.
 - The random key and the table that maps each proof to a random session ID stay in memory. A gap or a herdr-core restart keeps the ID if the proof stays the same. A new connector run assigns new IDs.
 
-Both commands exclude interactive shells from process proof. They use the [shell rule of herdr-core 0.1.23](https://github.com/herdrdev/herdr-core/blob/v0.1.23/crates/herdr-core/src/foreground.rs#L147-L195) for every shell, including a second shell. A known shell with no command or script argument cannot prove an agent. This also applies when the first status arrives before the foreground update.
+Both commands exclude interactive shells from process proof, including a second shell. A known shell without a command or script cannot prove an agent. This also applies when the first status arrives before the foreground update.
 
-The first proven process owns the report for that slot, reported app and `status_ms`. A different process for the same slot and app needs a later time. [herdr-core sets this time when the root state changes](https://github.com/herdrdev/herdr-core/blob/v0.1.23/crates/herdr-core/src/status.rs#L82-L127). A repeated state, a change to the message or app alone, or a child report does not advance it. If the old status remains, a new agent with the same app and state can stay absent until the state changes or the program clears the status and reports again.
+The CLI excludes more interactive shells than [herdr-core 0.1.23](https://github.com/herdrdev/herdr-core/blob/v0.1.23/crates/herdr-core/src/foreground.rs#L147-L195). It skips the values of [Bash](https://man7.org/linux/man-pages/man1/bash.1.html) `--rcfile` and `--init-file` and [fish](https://fishshell.com/docs/current/cmds/fish.html) `-C` and `--init-command`, including `--init-command=value`. In Bash and [Zsh](https://zsh.sourceforge.io/Doc/Release/Options.html), `-C` takes no value. A script or a `-c` command still supplies proof.
+
+The first proven process owns the report for that slot and app. The owner always updates the saved `status_ms`. Another process needs a later time. If the clock moves back before the saved time, any different time is sufficient for another process. [herdr-core sets this time when the root state changes](https://github.com/herdrdev/herdr-core/blob/v0.1.23/crates/herdr-core/src/status.rs#L82-L127). A repeated state, a change to the message or app alone, or a child report does not advance it. If the old status remains, a new agent with the same app and state can stay absent until the state changes or the program clears the status and reports again.
 
 The check shows `session not proven` without proof. The connector omits an agent without proof. It tries two more lists at the normal one-second interval, even without events. If proof is still absent, it waits for an event or the regular refresh. It sends only a current reading with proof. It never gives a temporary ID to a slot. A short run can end before proof arrives.
 
@@ -139,6 +141,8 @@ A change to the set of proven agents starts a new stream with a complete baselin
 
 - `/new` in the same process stays the same session.
 - If an editor takes the foreground without a new report, the connector omits the agent. The original process keeps its ID when it returns.
+- If another process group is in the foreground when the agent reports, that group can get the report. The agent can stay absent until its next state change.
+- If the CLI first reads the last report after the agent ends, the next editor or server can get that report. This can occur during a run.
 - The process ID identifies the leader of the foreground process group. A script, `docker exec`, `ssh` or a terminal multiplexer can keep this role after an agent ends or restarts. A killed agent can remain `working` while the leader and status stay the same. A replacement can keep the old ID.
 - A new run has no record of previous processes. If an agent ended before the first proof, an editor or server can already be in the foreground with the old status. The CLI cannot detect that exit. This limit also applies to a new check.
 

@@ -25,6 +25,7 @@ async function wait(ms: number, signal: AbortSignal) {
 type Options = {
   /** A timed check or continuous collection. Without either, read one list. */
   watchMs?: number;
+  now?: () => number;
   refreshIn?: () => number;
   beforeConnect?: () => void;
   beforeList?: () => void;
@@ -157,6 +158,7 @@ export class HerdrCoreProvider implements AgentProvider {
         coreId,
         key: this.#key,
         owners: this.#owners,
+        now: this.#options.now,
         processStart: this.#limits.processStart,
       });
       signal.throwIfAborted();

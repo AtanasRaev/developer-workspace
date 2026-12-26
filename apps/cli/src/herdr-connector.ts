@@ -225,11 +225,10 @@ export class HerdrConnector implements AgentProvider {
     this.#cancel();
     try {
       // A signal can arrive after another run has replaced this approval.
-      if (this.#running && !this.#state.permits(this.#running)) {
+      if (!this.#state.stop(this.#running)) {
         this.#failure = new CliError(lostApproval);
         return;
       }
-      this.#state.stop();
       this.#running = undefined;
     } catch (error) {
       this.#health = "error";
@@ -360,6 +359,7 @@ export class HerdrConnector implements AgentProvider {
     let first = true;
     const reader = new HerdrCoreProvider(approval.endpoint, {
       limits: this.#coreLimits,
+      now: () => this.#clock.now(),
       refreshIn: () => refresh,
       beforeConnect: permitted,
       beforeList: () => {
