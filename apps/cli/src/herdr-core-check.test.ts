@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
-import { closeSync, constants, openSync, readSync, writeSync } from "node:fs";
+import { spawn } from "node:child_process";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { PassThrough, Writable } from "node:stream";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
-  address,
   agent,
   fakeHerdrCore,
   PLANTED,
@@ -14,6 +13,7 @@ import {
   temporaryRuntime,
   terminal,
 } from "./fixtures/herdr-core-server.ts";
+import { runHerdrCommand } from "./herdr-command.ts";
 import { runHerdrCoreCheck } from "./herdr-core-check.ts";
 import { runWorkspace } from "./workspace.ts";
 
@@ -25,20 +25,14 @@ const notice =
 /** Starts the CLI in an empty folder with only the given runtime folder. */
 const check = (t: TestContext, runtime: string, ...args: string[]) => start(t, runtime, args);
 
-function start(
-  t: TestContext,
-  runtime: string,
-  args: string[],
-  env: NodeJS.ProcessEnv = {},
-  stdout?: number,
-) {
+function start(t: TestContext, runtime: string, args: string[], env: NodeJS.ProcessEnv = {}) {
   const child = spawn(
     process.execPath,
     [cli, "herdr", "check", "--provider", "herdr-core", ...args],
     {
       cwd: runtime,
       env: { XDG_RUNTIME_DIR: runtime, HOME: runtime, PATH: "", ...env },
-      stdio: ["ignore", stdout ?? "pipe", "pipe"],
+      stdio: ["ignore", "pipe", "pipe"],
     },
   );
   t.after(() => child.kill("SIGKILL"));
@@ -163,46 +157,42 @@ test("a closed output pipe ends a watch", { skip }, async (t) => {
   assert.equal(run.stderr, "The local Herdr output ended.\n");
 });
 
-test("Ctrl+C and the time limit end a blocked output", { skip, timeout: 30_000 }, async (t) => {
-  for (const [seconds, notice] of [
-    ["600", "The check stopped.\n"],
-    ["1", "The time limit ended the check.\n"],
-  ] as const) {
+for (const [cause, expected] of [
+  ["Ctrl+C", "The check stopped.\n"],
+  ["the time limit", "The time limit ended the check.\n"],
+] as const) {
+  test(`${cause} ends a blocked output`, { skip, timeout: 15_000 }, async (t) => {
     const core = await fakeHerdrCore(t);
-    core.terminals = Array.from({ length: 300 }, (_, index) => agent(address(index + 1)));
-    // Nobody reads this pipe. It has space only for the first line.
-    const path = join(core.runtime, "pipe");
-    execFileSync("mkfifo", [path]);
-    // The CLI process changes the flags of its own handle.
-    const [pipe, stdout] = [0, 1].map(() => {
-      const handle = openSync(path, constants.O_RDWR | constants.O_NONBLOCK);
-      t.after(() => closeSync(handle));
-      return handle;
-    }) as [number, number];
-    assert.throws(() => {
-      for (;;) writeSync(pipe, Buffer.alloc(4_096));
+    const stderr = new PassThrough();
+    const writes: string[] = [];
+    const stdout = new Writable({
+      highWaterMark: 1,
+      write(chunk, _encoding, done) {
+        writes.push(chunk.toString());
+        if (writes.length === 1) return done();
+        // Keep the snapshot pending. Send Ctrl+C only after the write has started.
+        if (cause === "Ctrl+C") setImmediate(() => process.emit("SIGINT", "SIGINT"));
+      },
     });
-    readSync(pipe, Buffer.alloc(4_096));
-    const run = start(t, core.runtime, ["--watch", seconds], {}, stdout);
-    while (!core.count("terminal.list")) await new Promise((resolve) => setTimeout(resolve, 5));
-    if (seconds === "600") {
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      assert.equal(run.child.exitCode, null);
-      run.child.kill("SIGINT");
-    }
-    assert.equal(await run.ended, 0);
-    assert.equal(run.stderr, notice);
-    // The output is not complete, so it was blocked. A read of the empty pipe fails.
-    let output = "";
-    assert.throws(() => {
-      for (const part = Buffer.alloc(4_096); ;) {
-        output += part.toString("utf8", 0, readSync(pipe, part));
-      }
-    });
-    assert.ok(output.includes("Nothing is sent"));
-    assert.ok(!output.includes("Terminals left out"));
-  }
-});
+    await runHerdrCommand(
+      [
+        "check",
+        "--provider",
+        "herdr-core",
+        "--endpoint",
+        core.endpoint,
+        "--watch",
+        cause === "Ctrl+C" ? "5" : "2",
+      ],
+      assert.fail,
+      { input: new PassThrough(), stdout, stderr },
+    );
+    assert.equal(writes[0], notice + "\n");
+    assert.match(writes[1]!, /Terminals left out/);
+    assert.ok(stdout.destroyed);
+    assert.equal(stderr.read().toString(), expected);
+  });
+}
 
 test("the help text has the check command", async () => {
   const output: string[] = [];

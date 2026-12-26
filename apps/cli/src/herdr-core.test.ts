@@ -4,9 +4,8 @@ import type { Socket } from "node:net";
 import { uptime } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
+import timers from "node:timers/promises";
 import { inspect } from "node:util";
-import { setFlagsFromString } from "node:v8";
-import { runInNewContext } from "node:vm";
 import {
   address,
   agent,
@@ -26,7 +25,13 @@ import {
   readCoreTerminals,
   type CoreInventory,
 } from "./herdr-core-contract.ts";
-import { checkCoreEndpoint, CoreLines, isOwnSocket, processStart } from "./herdr-core-ipc.ts";
+import {
+  checkCoreEndpoint,
+  CoreConnection,
+  CoreLines,
+  isOwnSocket,
+  processStart,
+} from "./herdr-core-ipc.ts";
 import { defaults, HerdrCoreProvider } from "./herdr-core-reader.ts";
 
 const skip = process.platform === "win32" || process.geteuid?.() === 0;
@@ -208,12 +213,15 @@ test("the reading stops for each field with an unusable type", () => {
   }
 });
 
-const LONGEST = "t6kf3jk5";
-const addresses = ["t1", "t9", "t10", "t19", "t1b", "t1z", "t20", "t100", "t65jk", LONGEST];
+const MAX_ADDRESS = "t6kf3jk5";
+const addresses = ["t1", "t9", "t10", "t19", "t1b", "t1z", "t20", "t100", "t65jk", MAX_ADDRESS];
 
 test("the addresses are those of herdr-core 0.1.23", { skip }, async (t) => {
-  // The pairs are from the tests of herdr-core.
+  // The last pair checks the u32 limit of address() in terminals.rs.
   assert.deepEqual([1, 9, 10, 19, 20, 39, 40, 280, 148_377, 2 ** 32 - 1].map(address), addresses);
+  for (const symbol of "0123456789bcdfghjkmnpqrstvwxyz") {
+    assert.ok(one(agent(`t9${symbol}`)));
+  }
   const core = await fakeHerdrCore(t);
   core.terminals = addresses.map((value) => agent(value));
   assert.equal((await snapshot(t, core)).readings.length, addresses.length);
@@ -228,7 +236,22 @@ test("the addresses are those of herdr-core 0.1.23", { skip }, async (t) => {
     assert.equal(last().readings.length, index + 1);
   }
 
-  for (const value of ["t0", "t01", "t1a", "t1l", "t1B", "t", "", "tb", "T1", `${LONGEST}0`]) {
+  for (const value of [
+    "t0",
+    "t01",
+    "t1a",
+    "t1l",
+    "t1B",
+    "t",
+    "",
+    "tb",
+    "T1",
+    "xt1",
+    "t1!",
+    "t1\n",
+    "t6kf3jk6",
+    "t10000000",
+  ]) {
     assert.throws(() => one(agent(value)), { message: unusable }, value);
   }
   for (const value of [`t1${PLANTED}`, `${PLANTED}`]) {
@@ -420,25 +443,40 @@ test("the transport reads split lines and limits their size and time", { skip },
   await fails(t, core, unusable);
 });
 
-test("a line in many small parts needs no more memory than its size", () => {
-  setFlagsFromString("--expose-gc");
-  const collect = runInNewContext("gc") as () => void;
-  const used = () => {
-    collect();
-    const { heapUsed, external } = process.memoryUsage();
-    return heapUsed + external;
-  };
-  const lines = new CoreLines(1_000_000);
-  const part = Buffer.from("x");
-  const before = used();
-  for (let index = 0; index < 200_000; index++) {
-    assert.deepEqual([...lines.read(part)], []);
+test("a fragmented line does not keep a view of each input buffer", () => {
+  const size = 4_096;
+  const lines = new CoreLines(size);
+  // Reuse the same byte. If the reader keeps the parts, each part becomes the last byte.
+  const part = Buffer.alloc(1);
+  for (let index = 0; index < size; index++) {
+    part[0] = index % 2;
+    assert.ok(lines.read(part).next().done);
   }
-  // One object for each part needs more than 15 MB.
-  assert.ok(used() - before < 4_000_000);
-  const [line, ...others] = [...lines.read(Buffer.from("y\nz"))];
-  assert.equal(line!.toString(), "x".repeat(200_000) + "y");
-  assert.deepEqual(others, []);
+  const [line] = lines.read(Buffer.from("\n"));
+  assert.equal(line!.buffer.byteLength, size);
+  assert.equal(line!.toString("hex"), "0001".repeat(size / 2));
+});
+
+test("a failure during a notification stops the rest of the chunk", { skip }, async (t) => {
+  const core = await fakeHerdrCore(t);
+  core.answer = ({ id }, socket) => {
+    const reply = JSON.stringify({ jsonrpc: "2.0", id, result: {} });
+    const beat = JSON.stringify({ jsonrpc: "2.0", method: "heartbeat" });
+    socket.write([reply, beat, beat, beat, ""].join("\n"));
+    return true;
+  };
+  const stop = new AbortController();
+  const events: string[] = [];
+  const connection = await CoreConnection.open(core.endpoint, stop.signal, defaults, {
+    notification: (value) => {
+      events.push(value);
+      stop.abort();
+    },
+    failed: () => void events.push("failed"),
+  });
+  await connection.call("events.subscribe");
+  await until(() => stop.signal.aborted);
+  assert.deepEqual(events, ["none", "failed"]);
 });
 
 test("a line can have exactly the maximum size", () => {
@@ -454,9 +492,8 @@ test("a line can have exactly the maximum size", () => {
 });
 
 test("the limits have the documented values", () => {
-  const { processStart: start, wait, ...limits } = defaults;
+  const { processStart: start, ...limits } = defaults;
   assert.equal(start, processStart);
-  assert.equal(typeof wait, "function");
   assert.deepEqual(limits, {
     answerMs: 5_000,
     silenceMs: 45_000,
@@ -476,9 +513,9 @@ test("the wait between connections grows and starts again after a reading", { sk
     return true;
   };
   const waits: number[] = [];
+  t.mock.method(timers, "setTimeout", async (ms: number) => void waits.push(ms));
   const { events, readings } = run(t, core, 60_000, {
     intervalMs: defaults.intervalMs,
-    wait: async (ms) => void waits.push(ms),
   });
   await until(() => readings().length === 1);
   refuse = 4;

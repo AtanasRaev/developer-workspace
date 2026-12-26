@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { setTimeout as sleep } from "node:timers/promises";
+import timers from "node:timers/promises";
 import type { AgentProvider } from "./agent-provider.ts";
 import {
   CoreReadError,
@@ -15,10 +15,11 @@ export const defaults = {
   intervalMs: 1_000,
   maxRetryMs: 8_000,
   processStart,
-  wait: async (ms: number, signal: AbortSignal) => {
-    await sleep(Math.max(ms, 0), undefined, { signal }).catch(() => {});
-  },
 };
+
+async function wait(ms: number, signal: AbortSignal) {
+  await timers.setTimeout(Math.max(ms, 0), undefined, { signal }).catch(() => {});
+}
 
 type Options = {
   /** Without this value, the provider reads one list and ends. */
@@ -29,11 +30,7 @@ type Options = {
   limits?: Partial<typeof defaults>;
 };
 
-/**
- * Reads agent states from herdr-core 0.1.x. It saves nothing. It changes no terminal, but each list
- * request lets herdr-core do its own clean-up: it removes finished terminals after their retention
- * time.
- */
+/** Each list request lets herdr-core remove finished terminals after their retention time. */
 export class HerdrCoreProvider implements AgentProvider {
   readonly #endpoint: string;
   readonly #options: Options;
@@ -88,7 +85,7 @@ export class HerdrCoreProvider implements AgentProvider {
           segment.abort();
         }
         await this.#gap();
-        await this.#limits.wait(retryMs, signal);
+        await wait(retryMs, signal);
         retryMs = Math.min(retryMs * 2, this.#limits.maxRetryMs);
       }
     } catch (error) {
@@ -155,7 +152,7 @@ export class HerdrCoreProvider implements AgentProvider {
       if (watchMs === undefined) return;
       while (!changed && !signal.aborted) await new Promise<void>((resolve) => (wake = resolve));
       signal.throwIfAborted();
-      await this.#limits.wait(next - performance.now(), signal);
+      await wait(next - performance.now(), signal);
       signal.throwIfAborted();
       if (missed) await this.#gap();
     }

@@ -73,8 +73,8 @@ export class CoreLines {
   *read(chunk: Buffer): Generator<Buffer> {
     for (let start = 0; start < chunk.length;) {
       const newline = chunk.indexOf(10, start);
-      const part = chunk.subarray(start, newline < 0 ? chunk.length : newline);
-      const size = this.#size + part.length;
+      const end = newline < 0 ? chunk.length : newline;
+      const size = this.#size + (end - start);
       if (size > this.#maxBytes) {
         throw new CoreReadError("A herdr-core message is too large. The reading stopped.");
       }
@@ -83,7 +83,7 @@ export class CoreLines {
         this.#buffer.copy(larger, 0, 0, this.#size);
         this.#buffer = larger;
       }
-      part.copy(this.#buffer, this.#size);
+      chunk.copy(this.#buffer, this.#size, start, end);
       this.#size = size;
       if (newline < 0) return;
       const line = this.#buffer.subarray(0, size);
@@ -127,7 +127,10 @@ export class CoreConnection {
     const lines = new CoreLines(limits.lineBytes);
     socket.on("data", (chunk: Buffer) => {
       try {
-        for (const line of lines.read(chunk)) this.#message(line);
+        for (const line of lines.read(chunk)) {
+          this.#message(line);
+          if (this.#failure) return;
+        }
       } catch (error) {
         this.#fail(error);
       }

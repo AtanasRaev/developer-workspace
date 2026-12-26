@@ -29,11 +29,11 @@ The slot and session numbers are labels for one run. A random key sets their ord
 
 herdr-core has no read-only access. Each program that can use its socket can also run commands and control terminals. **The read-only limit is in the CLI code, not in herdr-core.** One function makes all requests (`encodeCoreRequest` in `apps/cli/src/herdr-core-contract.ts`). It permits only these methods, always without parameters:
 
-| Method             | Use                                                                                                                                                           |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `hello`            | Read the protocol generation and the core ID                                                                                                                  |
-| `terminal.list`    | Read the list. herdr-core also asks its connected machines. It can do its own clean-up at this time: it removes finished terminals after their retention time |
-| `events.subscribe` | Learn that something changed (on its own connection, watch)                                                                                                   |
+| Method             | Use                                                                                                                  |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| `hello`            | Read the protocol generation and the core ID                                                                         |
+| `terminal.list`    | Read the list. herdr-core also asks connected machines and can remove finished terminals after their retention time. |
+| `events.subscribe` | Learn that something changed (on its own connection, watch)                                                          |
 
 The CLI itself changes no terminal. An event never supplies a state. It only starts a new reading of the list.
 
@@ -49,6 +49,8 @@ A terminal is an agent if it is on this machine, is live and has a current repor
 | Core ID, address, process ID                                                                                                                                      | Read for the local slot and session keys. Not shown                      |
 | `generation`, terminal `state`, `reported`, `hidden_finished`, event type                                                                                         | Checked or counted                                                       |
 | Titles, messages, arguments, folders, names, labels, identity, records, `status.kind`, progress, turn, host name, core name, process name, machines, all new data | Dropped directly after parsing. Not in the output, errors, logs or files |
+
+A [local address](https://github.com/herdrdev/herdr-core/blob/v0.1.23/crates/herdr-core/src/terminals.rs#L165-L201) starts with `t` and a digit from 1 to 9. Each subsequent symbol is a digit or a lowercase consonant other than `l`. For example, `t1b` follows `t19`, and `t20` follows `t1z`. The maximum value of the 32-bit counter gives `t6kf3jk5`.
 
 The agent types are `claude` (also `claude-code`), `codex`, `opencode` and `pi`. `status.app` is optional in the API. A status without a known app name gives `unknown`. The CLI does not use the process name instead.
 
@@ -73,13 +75,15 @@ The CLI checks the type of each field that it uses. Another protocol generation,
 - If there is no foreground process or no start time, the session is "not proven". There is no start time on a system without `/proc`.
 - The random key is in memory and ends with the command. A private key file and saved sessions are planned for phase B2.
 
-Limits:
+### Session limits (Implemented)
 
 - `/new` in the same process stays the same session.
 - If an agent opens another program in the foreground, for example an editor, the session label changes until that program ends.
-- The process is the leader of the foreground process group. This is not always the agent. If a script, `docker exec`, `ssh` or a terminal multiplexer starts the agent again, its process stays the same. With the same app, the new agent keeps the old session label.
+- The process ID identifies the leader of the foreground process group. A script, `docker exec`, `ssh` or a terminal multiplexer can stay in this role when the agent restarts. If the leader and app stay the same, the new agent keeps the old session label.
 
-**Open for phase B2 (Planned):** The last case must have a solution before the CLI saves sessions. A new agent must not get the identity of an old agent.
+### Saved sessions (Planned for B2)
+
+Before the CLI saves sessions, it must detect a new agent when the group leader and app stay the same. This problem is open.
 
 ## Socket rule (Implemented)
 
@@ -98,14 +102,14 @@ The CLI does the check before each connection. Node.js has no function for the u
 | ----------------------------------- | -------------------------------------- |
 | Time for a connection or an answer  | 5 seconds                              |
 | Time without an event or heartbeat  | 45 seconds (a heartbeat comes each 15) |
-| Size of one message                 | 4 MiB                                  |
+| Size of one message                 | 4 MiB without the newline              |
 | Terminals in one list               | 512, with other machines               |
 | Readings of the list during a watch | One each second                        |
 | Event queue                         | None. Many events are one new reading  |
 
-Title, label, size and document events do not start a reading.
+The CLI collects the parts of each line in one buffer. The buffer grows to a maximum of 4 MiB. Title, label, size and document events do not start a reading.
 
-If events are missed, a connection ends or an answer is late during a watch, the command prints a gap. Then it prints a new snapshot. After a lost connection, it connects again with a wait of 1 to 8 seconds. herdr-core can also report missed events when another machine connects again. If the first connection fails, or if there is an unusable answer, the command ends with an error.
+If events are missed, a connection ends or an answer is late during a watch, the command prints a gap. Then it prints a new snapshot. After a lost connection, the CLI waits 1 second before it tries again. The wait doubles after each failure to a maximum of 8 seconds. A successful reading resets the wait to 1 second. herdr-core can also report missed events when another machine connects again. If the first connection fails, or if there is an unusable answer, the command ends with an error.
 
 ## Tests and live check (Implemented part)
 
