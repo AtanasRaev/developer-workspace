@@ -164,8 +164,9 @@ function interactiveShell({ name, argv }: Record<string, unknown>) {
       continue;
     }
     if (shell === "fish") {
+      if (arg === "--") return i === argv.length - 1;
       // -C can follow other flags and take its value in the same argument.
-      const init = /^-[^-cC]*C(.*)$/s.exec(arg);
+      const init = /^-[hPilNnv]*C(.*)$/s.exec(arg);
       if (arg === "--init-command" || init?.[1] === "") i++;
       if (init) continue;
     }

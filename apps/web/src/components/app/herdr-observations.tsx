@@ -182,7 +182,11 @@ export function HerdrObservations({
               <h4 className="font-semibold">Activity by agent type</h4>
               <p>Last hour. Gaps and incomplete intervals can reduce coverage.</p>
               {device.activity.limited && (
-                <p>Observation and attention counts use the latest 256 submissions.</p>
+                <p>
+                  Observation and attention counts use up to the latest 256 submissions in the last
+                  hour. Some activity data is missing. Durations can be shorter than the actual
+                  time.
+                </p>
               )}
               {device.activity.byAgentType.length ? (
                 <ActivityTotalsList totals={device.activity.byAgentType} heading="h5" />

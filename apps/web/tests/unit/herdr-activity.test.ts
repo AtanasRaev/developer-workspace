@@ -352,9 +352,7 @@ it("counts only readings in the window and clips a future reading at revocation"
     change,
     row("observations", 6, "idle", 11),
   ];
-  expect([
-    ...summarizeHerdrActivity(rows, at(0), at(10), undefined, at(8)).sessions.values(),
-  ]).toMatchObject([
+  expect([...summarizeHerdrActivity(rows, at(0), at(10), at(8)).sessions.values()]).toMatchObject([
     {
       observations: 1,
       attentionEvents: 1,
@@ -414,5 +412,54 @@ it("counts overlapping device times only once if a stream starts mid-history", (
   expect([...summarizeHerdrActivity(rows, at(0), at(20)).sessions.values()]).toMatchObject([
     { observedMilliseconds: { working: 15000, idle: 0 } },
     { observedMilliseconds: { done: 5000 } },
+  ]);
+});
+
+it("breaks an interval when the same state arrives with an earlier time", () => {
+  const rows = [
+    row("baseline", 0),
+    row("heartbeat", 1),
+    row("observations", 5, "working"),
+    row("observations", 6, "working", 4),
+    row("observations", 10, "done"),
+  ];
+  expect([...summarizeHerdrActivity(rows, at(0), at(12)).sessions.values()]).toMatchObject([
+    { observedMilliseconds: { working: 0, done: 2000 } },
+  ]);
+});
+
+it("closes a covered interval at a fast reading received before the hour", () => {
+  const rows = [
+    row("baseline", -40, "working"),
+    row("heartbeat", -30),
+    row("observations", -1, "idle", 4),
+  ];
+  expect([...summarizeHerdrActivity(rows, at(0), at(10)).sessions.values()]).toMatchObject([
+    { observations: 0, observedMilliseconds: { working: 4000, idle: 6000 } },
+  ]);
+});
+
+it("keeps the allowance for missing receipts separate from the period start", () => {
+  const next = randomUUID();
+  const rows = [
+    { ...row("heartbeat", 10), sequence: 12 },
+    row("baseline", 11, undefined, 11, next),
+    row("heartbeat", 12, undefined, 12, next),
+    row("observations", 16, "working", 16, next),
+    row("observations", 17, "working", 14, next),
+  ];
+  expect([...summarizeHerdrActivity(rows, at(0), at(102)).sessions.values()]).toMatchObject([
+    { observations: 2, observedMilliseconds: { working: 0 } },
+  ]);
+});
+
+it("allows for renewal at the first heartbeat after missing receipts", () => {
+  const rows = [
+    { ...row("observations", 0, "unknown"), sequence: 14 },
+    row("heartbeat", 60),
+    row("observations", 61, "working", 50),
+  ];
+  expect([...summarizeHerdrActivity(rows, at(0), at(150)).sessions.values()]).toMatchObject([
+    { observations: 2, observedMilliseconds: { working: 0 } },
   ]);
 });

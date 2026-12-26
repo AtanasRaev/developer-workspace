@@ -24,6 +24,8 @@ export function isOwnSocket(stat: { isSocket(): boolean; uid: number }, uid: num
   return stat.isSocket() && stat.uid === uid;
 }
 
+export class CoreSocketError extends CoreReadError {}
+
 /**
  * herdr-core makes a socket with mode 0755. Unlike the Herdr 0.9.5 rule, this rule accepts each
  * socket mode: the private folder keeps other users out.
@@ -35,12 +37,12 @@ export function checkCoreEndpoint(endpoint: string) {
     if (!isOwnSocket(lstatSync(endpoint), process.geteuid?.())) throw new Error();
   } catch (error) {
     if (isObject(error) && error.code === "ENOENT") {
-      throw new CoreReadError(
+      throw new CoreSocketError(
         "There is no herdr-core socket at this path. Start herdr-core or specify --endpoint.",
         true,
       );
     }
-    throw new CoreReadError(
+    throw new CoreSocketError(
       "Check the herdr-core socket path and ownership. Only your user account can have access to its folder (for example, chmod 700). The path cannot contain symbolic links.",
     );
   }

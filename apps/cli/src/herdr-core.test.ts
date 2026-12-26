@@ -659,6 +659,8 @@ test("shell startup options do not supply a script or command", () => {
     ["fish", "--init-command", PLANTED],
     ["fish", "--init-command=" + PLANTED],
     ["fish", "-Cecho"],
+    ["fish", "-Chere\ncommand"],
+    ["fish", "-hPilNnvC", PLANTED],
     ["fish", "-iC", PLANTED],
   ] as const) {
     assert.equal(proof(shell, ...options, "-i"), null);
@@ -670,6 +672,13 @@ test("shell startup options do not supply a script or command", () => {
   for (const shell of ["bash", "zsh", "sh", "dash", "ksh", "nu", "tcsh"]) {
     assert.ok(proof(shell, "-C", "script"));
     assert.ok(proof(shell, "--init-command", "script"));
+  }
+  assert.equal(proof("fish", "--"), null);
+  for (const script of ["-C", "--init-command", "-", "+C"]) {
+    assert.ok(proof("fish", "--", script));
+  }
+  for (const option of ["-dC", "-o/tmp/C", "-pC", "-fC"]) {
+    assert.ok(proof("fish", option, "script"));
   }
   assert.ok(proof("fish", "-cC"));
   assert.ok(proof("fish", "--rcfile", "script"));
