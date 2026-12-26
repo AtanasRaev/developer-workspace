@@ -413,17 +413,32 @@ export async function readRecentHerdrRows(
       ), omitted AS (
         SELECT * FROM recent WHERE n > ${receiptLimit} AND ("receivedAt" >= ${windowStart} OR n > ${receiptLimit + 1})
         ORDER BY n LIMIT 1
+      ), retained AS (
+        SELECT r.*, c."startedAt", c."heartbeatReceivedAt" AS "coveredThrough",
+          max(r.n) FILTER (WHERE r.kind = 'heartbeat' AND c."heartbeatReceivedAt" IS NOT NULL)
+            OVER () AS first_heartbeat,
+          coalesce(o."receivedAt" >= ${windowStart}, false) AS limited,
+          coalesce(o."receivedAt" = r."receivedAt" AND (
+            o."streamId" <> r."streamId" OR o."receivedAt" = (SELECT "receivedAt" FROM recent WHERE n = ${receiptLimit + 2})
+          ), false) AS "countsOnly"
+        FROM recent r LEFT JOIN omitted o ON true
+        LEFT JOIN "HerdrCoverage" c ON c."workspaceId" = ${workspaceId}::uuid
+          AND c."deviceId" = device.id AND c."streamId" = r."streamId" AND c."periodSequence" = 0
+          -- A fast reading can close an interval beyond the previous
+          -- heartbeat's expiry. Keep receipt order for that check.
+          AND NOT EXISTS (
+            SELECT FROM recent WHERE kind = 'observations' AND "sentAt" > "receivedAt"
+          )
+        WHERE o.n IS NULL OR r.n < o.n
       )
-      SELECT r.*, b."sentAt" AS "baselineAt", b."receivedAt" AS "baselineReceipt",
-        coalesce(o."receivedAt" >= ${windowStart}, false) AS limited,
-        coalesce(o."receivedAt" = r."receivedAt" AND (
-          o."streamId" <> r."streamId" OR o."receivedAt" = (SELECT "receivedAt" FROM recent WHERE n = ${receiptLimit + 2})
-        ), false) AS "countsOnly"
-      FROM recent r LEFT JOIN omitted o ON true
+      -- Only the current, uninterrupted period can prove all later heartbeats.
+      -- Apply this reduction after the receipt limit so counts stay unchanged.
+      SELECT r.*, b."sentAt" AS "baselineAt", b."receivedAt" AS "baselineReceipt"
+      FROM retained r
       LEFT JOIN "HerdrSubmission" b ON b."workspaceId" = ${workspaceId}::uuid
           AND b."deviceId" = device.id AND b."streamId" = r."streamId"
           AND b.sequence = 0 AND b.kind = 'baseline'
-      WHERE o.n IS NULL OR r.n < o.n
+      WHERE r.kind <> 'heartbeat' OR r."coveredThrough" IS NULL OR r.n = r.first_heartbeat
     ) activity
     WHERE device."workspaceId" = ${workspaceId}::uuid
         AND device.id = ANY(string_to_array(${deviceIds}, ',')::uuid[])
@@ -443,7 +458,7 @@ export async function readRecentHerdrRows(
       }
       return [];
     }
-    return [first];
+    return first.sequence || !first.startedAt ? [first] : [];
   });
   if (!starts.length) return groups;
 
@@ -453,20 +468,20 @@ export async function readRecentHerdrRows(
   const cutoffs = starts.map(
     (row) => Prisma.sql`(
     ${row.deviceId}::uuid, ${row.streamId}::uuid, ${row.sequence}::int,
-    ${row.baselineAt}::timestamptz, ${row.baselineReceipt}::timestamptz
+    ${row.baselineAt}::timestamptz, ${row.baselineReceipt}::timestamptz,
+    ${row.startedAt}::timestamptz, ${row.coveredThrough}::timestamptz
   )`,
   );
   const earlier = await db.$queryRaw<RecentRow[]>`
     SELECT f."deviceId", f."streamId", p.*, true AS evidence,
-      CASE WHEN p.sequence = 0 THEN coalesce(c."startedAt", prior.high) END AS "startedAt",
+      CASE WHEN p.sequence = 0 THEN coalesce(f.start_time, prior.high) END AS "startedAt",
       prior.truncated AS limited,
-      CASE WHEN p.sequence = 1 AND h.id IS NOT NULL THEN c."heartbeatReceivedAt" END AS "coveredThrough"
+      CASE WHEN p.sequence = 1 AND h.id IS NOT NULL THEN f.last_heartbeat END AS "coveredThrough"
     FROM (VALUES ${Prisma.join(cutoffs)})
-      AS f("deviceId", "streamId", cutoff, sent, received)
-    LEFT JOIN "HerdrCoverage" c ON c."workspaceId" = ${workspaceId}::uuid
-      AND c."deviceId" = f."deviceId" AND c."streamId" = f."streamId" AND c."periodSequence" = 0
-    LEFT JOIN "HerdrSubmission" h ON h."workspaceId" = c."workspaceId" AND h."deviceId" = c."deviceId"
-      AND h."streamId" = c."streamId" AND h.sequence = 1 AND h.kind = 'heartbeat'
+      AS f("deviceId", "streamId", cutoff, sent, received, start_time, last_heartbeat)
+    LEFT JOIN "HerdrSubmission" h ON f.last_heartbeat IS NOT NULL
+      AND h."workspaceId" = ${workspaceId}::uuid AND h."deviceId" = f."deviceId"
+      AND h."streamId" = f."streamId" AND h.sequence = 1 AND h.kind = 'heartbeat'
     -- An earlier stream can raise the baseline time. Read only receipts
     -- whose send time could exceed it (intake allows five seconds ahead).
     LEFT JOIN LATERAL (
@@ -476,7 +491,7 @@ export async function readRecentHerdrRows(
         SELECT "streamId", "sentAt" FROM "HerdrSubmission"
         WHERE "workspaceId" = ${workspaceId}::uuid AND "deviceId" = f."deviceId"
           AND "receivedAt" > f.sent - interval '5 seconds' AND "receivedAt" <= f.received
-          AND c."startedAt" IS NULL
+          AND f.start_time IS NULL
         ORDER BY "receivedAt" DESC, "streamId", sequence DESC LIMIT ${receiptLimit + 1}
       ) prev
       JOIN "HerdrSubmission" b ON b."workspaceId" = ${workspaceId}::uuid

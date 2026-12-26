@@ -106,7 +106,6 @@ async function listDevices(
     db.$queryRaw<
       {
         deviceId: string;
-        sequence: number;
         kind: string;
         streamId: string;
         receivedAt: Date;

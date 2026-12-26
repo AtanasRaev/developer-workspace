@@ -532,3 +532,22 @@ it("does not extend an old state past a baseline tied at the receipt limit", asy
   for (let i = 1; i <= 255; i++) await submit({ ...herdrSignal(empty, i), sentAt: time(-270 + i) });
   expect((await monitor()).activity).toMatchObject({ limited: true, byAgentType: [] });
 });
+
+it("does not apply a later heartbeat to an interval that a fast reading closed", async () => {
+  const { time, submit, monitor } = await device();
+  const base = herdrBaseline([randomUUID()], time(-100));
+  await submit(base);
+  await submit({ ...herdrSignal(base, 1), sentAt: time(-99) });
+  await submit(
+    {
+      ...herdrObservation(base, base.observations[0]!, 2, "idle", time(-6)),
+      sentAt: time(-6),
+    },
+    time(-10),
+  );
+  await submit({ ...herdrSignal(base, 3), sentAt: time(-6) }, time(-10));
+  expect((await monitor()).activity).toMatchObject({
+    limited: false,
+    byAgentType: [{ observations: 2, observedMilliseconds: { working: 90000 } }],
+  });
+});
