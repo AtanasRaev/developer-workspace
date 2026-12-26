@@ -11,7 +11,7 @@ import {
   test,
 } from "./support/fixtures";
 import { scanAccessibility } from "./support/scan-accessibility";
-import { seedWorkspacePageTeams, withFailedShellRead } from "./support/test-db";
+import { seedInvoiceProject, seedWorkspacePageTeams, withFailedShellRead } from "./support/test-db";
 
 const navigation = (page: Page) => page.getByRole("navigation", { name: "Workspace navigation" });
 const workspaceSwitch = (page: Page) => page.locator("summary[aria-label^='Switch workspace']");
@@ -368,4 +368,67 @@ test("Create Team finds the streamed form and an expired switch goes to sign-in"
   await page.getByRole("button", { name: "Open menu" }).click();
   await workspaceSwitch(page).click();
   await expect(page).toHaveURL("/sign-in");
+});
+
+test("long names wrap and invoice figures stay intact in a scrolling table", async ({ page }) => {
+  await signUp(page, E2E_USERS.shellInvoice);
+  const headers = { origin: BASE_URL };
+  async function create(path: string, data: object) {
+    const response = await page.request.post("/api/v1" + path, { headers, data });
+    expect(response.status(), path).toBe(201);
+    return (await response.json()).data.id as string;
+  }
+  const team =
+    "/workspaces/" +
+    (await create("/workspaces", { name: "T".repeat(200), creationKey: randomUUID() }));
+  const clientId = await create(team + "/clients", { name: "C".repeat(200) });
+  const id = await create(team + "/projects", { name: "P".repeat(200), creationKey: randomUUID() });
+  const project = team + "/projects/" + id;
+  expect(
+    (
+      await page.request.patch("/api/v1" + project, { headers, data: { revision: 0, clientId } })
+    ).status(),
+  ).toBe(200);
+  await seedInvoiceProject(id, "2026-01-02", "shellInvoice");
+  const entry = await create(project + "/time-entries", {
+    creationKey: randomUUID(),
+    billable: true,
+    startsAt: "2026-01-02T01:00:00Z",
+    endsAt: "2026-01-02T13:30:00Z",
+  });
+  const invoice = await create(project + "/invoices", { clientId, entryIds: [entry] });
+  for (const path of [
+    team + "/projects",
+    team + "/clients",
+    project,
+    project + "/invoices/" + invoice,
+  ]) {
+    await page.goto("/app" + path);
+    await expect(page.getByRole("main")).toBeVisible();
+    for (const width of [320, 360, 390]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expectNoHorizontalScroll(page);
+      if (!path.endsWith(invoice)) continue;
+      const table = page.getByRole("table", { name: "Invoice lines" });
+      await expect(table.locator("tfoot td")).toHaveText("12500.00 EUR");
+      await expect(table.locator("tbody td").last()).toHaveText("12500.00");
+      const lines = await table
+        .locator("tbody td:not(:first-child), tfoot td")
+        .evaluateAll((cells) =>
+          cells.map((cell) => {
+            const range = document.createRange();
+            range.selectNodeContents(cell);
+            return new Set(Array.from(range.getClientRects(), (rect) => rect.top)).size;
+          }),
+        );
+      expect(lines).toEqual([1, 1, 1, 1]);
+      expect(
+        await table.evaluate((el) => {
+          const box = el.parentElement!;
+          box.scrollLeft = box.scrollWidth;
+          return box.scrollLeft > 0;
+        }),
+      ).toBe(true);
+    }
+  }
 });

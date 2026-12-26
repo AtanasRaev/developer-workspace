@@ -22,6 +22,7 @@ export const E2E_USERS = {
   shelltouch1280: { name: "Alex Morgan", email: "e2e-shelltouch1280@example.test" },
   shelltouch390: { name: "Alex Morgan", email: "e2e-shelltouch390@example.test" },
   shellCreate: { name: "Alex Morgan", email: "e2e-shellcreate@example.test" },
+  shellInvoice: { name: "Alex Morgan", email: "e2e-shell-invoice@example.test" },
   shellOwner: { name: "Alex Morgan", email: "e2e-shell-owner@example.test" },
   shellMember: { name: "Sam Lee", email: "e2e-shell-member@example.test" },
   shellPages: { name: "N".repeat(200), email: "e2e-shell-pages@example.test" },

@@ -137,7 +137,14 @@ test("the owner prepares billing from saved time and reconciles the report", asy
     });
     await page.getByRole("button", { name: "Print invoice" }).click();
     await expect(page.locator("body")).toHaveAttribute("data-printed", "true");
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect(page.locator("header")).toBeVisible();
+    await expect(page.locator("aside")).toBeVisible();
     await page.emulateMedia({ media: "print" });
+    await expect(page.locator("header")).toBeHidden();
+    await expect(page.locator("aside")).toBeHidden();
+    await page.setViewportSize({ width: 320, height: 640 });
+    await expect(page.locator("#open-menu")).toBeHidden();
     await expect(page.getByRole("button", { name: "Print invoice" })).toBeHidden();
     await expect(page.getByRole("heading", { name: "Draft invoice" })).toBeVisible();
     await expect(page.getByRole("row", { name: "Total 0.02 EUR" })).toBeVisible();

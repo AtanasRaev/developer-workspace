@@ -59,7 +59,7 @@ export function Table({ caption, children }: { caption: string; children: ReactN
       tabIndex={0}
       className="min-w-0 overflow-x-auto rounded-xl border bg-card"
     >
-      <table className="w-full border-collapse text-left text-sm [&_td]:px-4 [&_td]:py-3 [&_th]:bg-muted [&_th]:px-4 [&_th]:py-2 [&_th]:text-xs [&_th]:font-medium [&_th]:text-muted-foreground [&_tr+tr]:border-t">
+      <table className="w-full border-collapse text-left text-sm wrap-normal whitespace-nowrap [&_td]:px-4 [&_td]:py-3 [&_th]:bg-muted [&_th]:px-4 [&_th]:py-2 [&_th]:text-xs [&_th]:font-medium [&_th]:text-muted-foreground [&_tr+tr]:border-t">
         <caption className="sr-only">{caption}</caption>
         {children}
       </table>

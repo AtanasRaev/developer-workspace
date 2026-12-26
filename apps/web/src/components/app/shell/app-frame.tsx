@@ -146,7 +146,7 @@ export async function AppFrame({
           </a>
           <SendFeedback icon={<Icon name="feedback" />} />
         </header>
-        <div className="mx-auto w-full max-w-5xl px-gutter py-7 wrap-anywhere print:max-w-none print:p-0">
+        <div className="mx-auto w-full max-w-5xl px-gutter py-7 print:max-w-none print:p-0">
           {children}
         </div>
       </div>

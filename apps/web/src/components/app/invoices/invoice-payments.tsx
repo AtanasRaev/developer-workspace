@@ -87,20 +87,20 @@ export function InvoicePayments({
       <h2 className="text-xl font-semibold" id="invoice-payments">
         Payments
       </h2>
-      <dl className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-3">
+      <dl className="flex flex-wrap gap-2 text-sm [&>div]:grow">
         <div>
           <dt>Payment status</dt>
           <dd className="font-medium">{statusLabels[summary.status]}</dd>
         </div>
         <div>
           <dt>Net amount paid</dt>
-          <dd className="font-medium wrap-anywhere">
+          <dd className="font-medium whitespace-nowrap">
             {summary.netPaid} {currency}
           </dd>
         </div>
         <div>
           <dt>Outstanding balance</dt>
-          <dd className="font-medium wrap-anywhere">
+          <dd className="font-medium whitespace-nowrap">
             {summary.outstanding} {currency}
           </dd>
         </div>
@@ -153,11 +153,13 @@ export function InvoicePayments({
       ) : (
         <ol className="grid gap-2 text-sm">
           {summary.history.map((row) => (
-            <li key={row.id} className="grid gap-1 rounded-lg border p-3 wrap-anywhere">
+            <li key={row.id} className="grid gap-1 rounded-lg border p-3">
               <p className="font-medium">
                 {row.kind === "payment" ? "Payment" : "Reversal"}{" "}
-                {row.kind === "reversal" ? "−" : ""}
-                {row.amount} {currency}
+                <span className="whitespace-nowrap">
+                  {row.kind === "reversal" ? "−" : ""}
+                  {row.amount} {currency}
+                </span>
               </p>
               {row.kind === "payment" ? (
                 <p>
@@ -188,7 +190,11 @@ export function InvoicePayments({
                   aria-busy={pending}
                 >
                   <p>
-                    Reverse the full payment of {target.amount} {currency}?
+                    Reverse the full payment of{" "}
+                    <span className="whitespace-nowrap">
+                      {target.amount} {currency}
+                    </span>
+                    ?
                   </p>
                   <div className="flex flex-wrap gap-2">
                     <Button type="submit" disabled={pending || blocked}>

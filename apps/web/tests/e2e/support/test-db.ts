@@ -476,7 +476,7 @@ export function seedReceivedReports(
 export function seedInvoiceProject(
   projectId: string,
   workDate: string,
-  owner: "invoiceOwner" | "accessibility" | "matrixOwner" = "invoiceOwner",
+  owner: "invoiceOwner" | "accessibility" | "matrixOwner" | "shellInvoice" = "invoiceOwner",
 ): Promise<void> {
   return withTestDatabase(async (client) => {
     const { rows } = await client.query<{ workspaceId: string }>(
@@ -486,11 +486,16 @@ export function seedInvoiceProject(
        JOIN "User" owner ON owner.id = workspace."ownerId"
        CROSS JOIN (VALUES
          (1, 9.0001, $3::timestamptz),
-         (2, 18.1234, $3::timestamptz + interval '2 seconds')
+         (2, $4::numeric, $3::timestamptz + interval '2 seconds')
        ) AS rate(revision, amount, "effectiveAt")
        WHERE project.id = $1 AND owner.email = $2
        RETURNING "workspaceId"`,
-      [projectId, E2E_USERS[owner].email, `${workDate}T00:00:00Z`],
+      [
+        projectId,
+        E2E_USERS[owner].email,
+        `${workDate}T00:00:00Z`,
+        owner === "shellInvoice" ? "1000" : "18.1234",
+      ],
     );
     if (!rows[0]) throw new Error("Missing synthetic invoice project.");
     if (owner !== "invoiceOwner") return;

@@ -47,8 +47,11 @@ export default async function InvoicesPage({
                 <span className="font-medium">
                   {invoice.number ? `Invoice #${invoice.number}` : "Draft invoice"}
                 </span>
-                <span className="text-sm wrap-anywhere">
-                  {invoice.clientName} · {invoice.total} {invoice.currency}
+                <span className="text-sm">
+                  <span className="wrap-anywhere">{invoice.clientName}</span> ·{" "}
+                  <span className="whitespace-nowrap">
+                    {invoice.total} {invoice.currency}
+                  </span>
                 </span>
                 <time dateTime={invoice.createdAt} className="text-sm text-muted-foreground">
                   {invoice.createdAt}
