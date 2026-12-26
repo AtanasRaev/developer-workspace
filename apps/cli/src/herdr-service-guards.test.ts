@@ -58,10 +58,11 @@ test(
     const lstat = fs.lstatSync;
     let metadata: Partial<fs.Stats> = {};
     let parent: Partial<fs.Stats> = {};
+    let inspected = config;
     t.mock.method(fs, "fstatSync", (fd: number) => Object.assign(fstat(fd), metadata));
     t.mock.method(fs, "lstatSync", (path: string, options: fs.StatSyncOptions) => {
       const stat = lstat(path, options);
-      return path === process.env.XDG_CONFIG_HOME && stat ? Object.assign(stat, parent) : stat;
+      return path === inspected && stat ? Object.assign(stat, parent) : stat;
     });
     syncBuiltinESMExports();
     const call = (...command: string[]) => {
@@ -137,8 +138,18 @@ test(
     const linked = join(runtime, "linked");
     fs.symlinkSync(config, linked);
     process.env.XDG_CONFIG_HOME = linked;
+    inspected = linked;
+    parent = { uid: 0 };
+    await call("service", "start");
     parent = { uid: uid + 1 };
     await rejected();
+    const chain = join(runtime, "chain");
+    fs.symlinkSync("linked", chain);
+    process.env.XDG_CONFIG_HOME = chain;
+    await rejected();
+    parent = {};
+    await call("service", "start");
+    inspected = config;
     process.env.XDG_CONFIG_HOME = config;
     parent = { uid: 0, mode: fs.constants.S_IFDIR | 0o1777 };
     await call("service", "start");

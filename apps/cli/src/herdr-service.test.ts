@@ -112,7 +112,7 @@ async function setup(t: TestContext, fallback = false) {
             if (args[1] === "show")
               assert.match(
                 args[2]!,
-                /^--property=FragmentPath,DropInPaths,ActiveState,UnitFileState,ExecMainStatus,Result$/,
+                /^--property=FragmentPath,DropInPaths,ActiveState,UnitFileState,ExecMainCode,ExecMainStatus,Result$/,
               );
             return args[1];
           })
@@ -137,7 +137,8 @@ async function setup(t: TestContext, fallback = false) {
     const end = async (expected = 0) => {
       assert.equal(await done, expected, text);
       assert.ok(!messages.includes("unsafe"));
-      assert.doesNotMatch(text, /PLANTED_SECRET|herdr1\.|t7k|devws-core-/);
+      assert.doesNotMatch(text, /PLANTED_SECRET|herdr1\.|t7k/);
+      if (command[0] !== "service" || !command[1]) assert.doesNotMatch(text, /devws-core-/);
       return text;
     };
     return { child, end, messages, text: () => text };
@@ -249,11 +250,12 @@ test(
       await command("remove").end(),
       /login and enrollment remain[\s\S]*logout --provider herdr-core[\s\S]*Revoke device/,
     );
-    assert.deepEqual(calls().slice(-6), [
+    assert.deepEqual(calls().slice(-7), [
       "stop",
       "show",
       "start",
       "stop",
+      "show",
       "disable",
       "daemon-reload",
     ]);
@@ -337,12 +339,17 @@ test("foreign files, links, manager overrides and concurrent installs", options,
     { TEST_FRAGMENT: "" },
     { TEST_INFO: "DropInPaths=/one/service.d/bad" },
     { TEST_INFO: "DropInPaths=/one/unit.service.d/custom.conf" },
+    { TEST_INFO: "DropInPaths=/one/service.d/a.conf /one/unit.service.d/custom.conf" },
   ]) {
     const before = calls().length;
     await command("start", extra).end(1);
     assert.match(
       await start(install, extra).end(1),
-      extra.TEST_FRAGMENT === "" ? /did not load/ : /unsafe/,
+      extra.TEST_FRAGMENT === ""
+        ? /did not load/
+        : extra.TEST_FRAGMENT
+          ? /another unit file/
+          : /unsafe/,
     );
     assert.ok(!calls().slice(before).includes("stop"));
     assert.equal(contents(), owned);
@@ -451,8 +458,20 @@ test(
     );
     assert.match(
       await command("status", { TEST_INFO: "ActiveState=deactivating\nExecMainStatus=75" }).end(),
-      /Stopped.\nServer/,
+      /Stopping.\nServer/,
     );
+    for (const [type, status] of [
+      [2, 1],
+      [3, 1],
+      [2, 15],
+      [2, 13],
+    ]) {
+      const text = await command("status", {
+        TEST_INFO: `ActiveState=activating\nExecMainCode=${type}\nExecMainStatus=${status}\nResult=success`,
+      }).end();
+      assert.match(text, /Waiting, next attempt within one minute.*signal/);
+      assert.doesNotMatch(text, /Node|Service failed/);
+    }
     const original = contents();
     const encoded = settings();
     for (const index of [0, 1]) {
@@ -646,6 +665,26 @@ test(
     const { home, config, path, install, start, contents, settings, command } = await setup(t);
     assert.match(await start(install, { XDG_CONFIG_HOME: "relative" }).end(1), /unsafe/);
     mkdirSync(config, { mode: 0o700 });
+    for (const [name, target, reason] of [
+      ["loop", "loop", /link loop/],
+      ["broken", "missing", /target is missing/],
+    ] as const) {
+      const link = join(home, name);
+      symlinkSync(target, link);
+      const message = await start(install, { XDG_CONFIG_HOME: link }).end(1);
+      assert.match(message, reason);
+      assert.ok(message.includes(link));
+      for (const action of ["remove", "stop"])
+        assert.match(
+          await command(action, {
+            XDG_CONFIG_HOME: link,
+            TEST_FAIL: "stop",
+            TEST_FRAGMENT: "",
+            TEST_INFO: "ActiveState=inactive",
+          }).end(1),
+          reason,
+        );
+    }
     chmodSync(config, 0o777);
     await start(install).end(1);
     chmodSync(config, 0o700);
@@ -717,10 +756,10 @@ test(
         await command("remove").end(1),
         /stopped and disabled.*devws-herdr-core.service.*systemctl --user disable --now devws-herdr-core.service/,
       );
-      assert.deepEqual(calls().slice(-5), ["show", "stop", "show", "stop", "disable"]);
+      assert.deepEqual(calls().slice(-6), ["show", "stop", "show", "stop", "show", "disable"]);
     }
     await command("remove", { TEST_FAIL: "stop" }).end(1);
-    assert.deepEqual(calls().slice(-2), ["stop", "disable"]);
+    assert.deepEqual(calls().slice(-3), ["stop", "show", "disable"]);
     await command("stop", { TEST_NO_MANAGER: "yes" }).end(1);
     await command("stop", {
       TEST_NO_MANAGER: "yes",
@@ -765,33 +804,140 @@ test("older units, edited units, global policy and a failed replacement", option
   assert.match(await command("start").end(1), /not installed/);
 });
 
+test("unattended lookup accepts unlocked matches and a silent unlock", options, async (t) => {
+  const { install, start, worker } = await setup(t);
+  await start(install).end();
+  for (const [TEST_PROBE, TEST_UNLOCK, TEST_PATHS] of [
+    ['aoao 1 "/' + "a".repeat(100) + '" 0'],
+    ['aoao 1 "/one" 1 "/locked"'],
+    ['aoao 2 "/one" "/two" 0'],
+    ['aoao 0 1 "/locked"', 'aoo 1 "/locked" "/"'],
+    ['aoao 0 2 "/locked" "/key_1/item2"', 'aoo 1 "/key_1/item2" "/"', "2 /locked /key_1/item2"],
+  ]) {
+    const service = worker({ TEST_PROBE, TEST_UNLOCK, TEST_PATHS, TEST_VALUE: PLANTED });
+    await service.end(68);
+    assert.ok(service.messages.includes("probe"));
+    assert.equal(service.messages.includes("unlock"), !!TEST_UNLOCK);
+    assert.ok(service.messages.includes("lookup"));
+  }
+});
+
 test(
-  "a locked, missing or ambiguous keyring never starts lookup and recovers at login",
+  "missing, locked and unreadable keyring answers do not open a prompt or start lookup",
   options,
   async (t) => {
-    const { install, start, worker, baseline } = await setup(t);
+    const { install, start, worker } = await setup(t);
     await start(install).end();
-    for (const value of [
+    for (const TEST_PROBE of [
       "aoao 0 0",
-      'aoao 0 1 "/locked"',
-      'aoao 1 "/one" 1 "/locked"',
+      "unavailable",
+      'bad 1 "/one" 0',
       PLANTED,
       "",
+      'aoao 1 "/one" 0 extra',
+      'aoao 1 "/one" 1',
+      'aoao 0 1 "/a//b"',
+      'aoao 0 1 "/a/"',
+      'aoao 0 1 "/a-b"',
+      'aoao 0 1 "relative"',
+      'aoao 0 1 "/"',
+      'aoao 0 1 "--help"',
+      "aoao 0 9" + ' "/locked"'.repeat(9),
+      'aoao 1 "/one" 1 "/bad-path"',
+      'aoao 0 1 "/locked" extra',
+      'aoao 2 "/one" 0',
     ]) {
-      const service = worker({ TEST_PROBE: value, TEST_VALUE: undefined });
+      const service = worker({ TEST_PROBE });
       await service.end(75);
-      assert.ok(service.messages.includes("probe"));
-      assert.ok(!service.messages.includes("lookup"));
+      assert.deepEqual(service.messages, ["probe"]);
+    }
+    for (const TEST_UNLOCK of [
+      'aoo 0 "/prompt"',
+      'aoo 0 "/"',
+      'aoo 1 "/other" "/"',
+      'aoo 1 "/locked" "/prompt"',
+      'aoo 1 "/locked" "/" extra',
+      'bad 1 "/locked" "/"',
+      PLANTED,
+      "unavailable",
+    ]) {
+      const service = worker({ TEST_PROBE: 'aoao 0 1 "/locked"', TEST_UNLOCK });
+      await service.end(75);
+      assert.deepEqual(service.messages, ["probe", "unlock"]);
     }
     await worker({ DBUS_SESSION_BUS_ADDRESS: undefined }).end(75);
-    const unavailable = worker({ TEST_PROBE: "unavailable" });
-    await unavailable.end(75);
-    assert.ok(!unavailable.messages.includes("lookup"));
-    const service = worker({ TEST_PROBE: 'aoao 1 "/' + "a".repeat(100) + '" 0' });
-    await baseline();
-    assert.ok(service.messages.includes("probe") && service.messages.includes("lookup"));
-    service.child.kill("SIGTERM");
-    await service.end();
+  },
+);
+
+test(
+  "a stop after helper exit or directly before start never begins collection",
+  options,
+  async (t) => {
+    const { install, start, worker, directory, core, queue, args } = await setup(t);
+    await start(install).end();
+    const local = new HerdrLocalState(directory, Date.now, {}, "herdr-core");
+    for (const terminal of [false, true]) {
+      for (const extra of [{ TEST_WAIT: "exited" }, { TEST_BEFORE_START: "yes" }]) {
+        const approval = local.approve({ endpoint: core.endpoint, scope: "session" });
+        local.queue(approval, [{ kind: "gap" }]);
+        const run = terminal ? start(["run", ...args], extra) : worker(extra);
+        if (extra.TEST_WAIT) {
+          await until(() => run.messages.includes("exited"));
+          run.child.kill(terminal ? "SIGINT" : "SIGTERM");
+        }
+        await run.end();
+        assert.equal(local.approval(), undefined);
+        assert.ok(!existsSync(queue));
+        assert.deepEqual(core.lines, []);
+      }
+    }
+  },
+);
+
+test("a stop during lookup preserves a terminal run and a changed approval", options, async (t) => {
+  const { install, start, worker, directory, core, queue, args, baseline } = await setup(t);
+  await start(install).end();
+  const local = new HerdrLocalState(directory, Date.now, {}, "herdr-core");
+  const owner = start(["run", ...args]);
+  await baseline();
+  await until(() => owner.messages.includes("idle"));
+  const approval = local.approval();
+  const before = readFileSync(queue);
+  for (const terminal of [false, true]) {
+    const extra = { TEST_WAIT: "lookup" };
+    const run = terminal ? start(["run", ...args], extra) : worker(extra);
+    await until(() => run.messages.includes("lookup"));
+    run.child.kill(terminal ? "SIGINT" : "SIGTERM");
+    await run.end();
+    assert.deepEqual(local.approval(), approval);
+    assert.deepEqual(readFileSync(queue), before);
+  }
+  owner.child.kill("SIGINT");
+  await owner.end();
+  const saved = local.approve({ endpoint: core.endpoint, scope: "session" });
+  local.queue(saved, [{ kind: "gap" }]);
+  const changed = worker({ TEST_WAIT: "lookup", TEST_LOST: "yes" });
+  await until(() => changed.messages.includes("lookup"));
+  changed.child.kill("SIGTERM");
+  await changed.end();
+  assert.ok(changed.messages.includes("changed"));
+  assert.deepEqual(local.approval(), saved);
+  assert.ok(existsSync(queue));
+});
+
+test(
+  "a failed journal write or an uncaught error ends privately with a retry",
+  options,
+  async (t) => {
+    const { install, start, worker } = await setup(t);
+    await start(install).end();
+    const closed = worker();
+    closed.child.stdout!.destroy();
+    await closed.end(78);
+    const failure = worker({ TEST_UNCAUGHT: "yes" });
+    await until(() => failure.messages.includes("idle"));
+    failure.child.send("throw");
+    await failure.end(78);
   },
 );
 
@@ -802,14 +948,17 @@ test(
     const { install, start, worker, directory, core, queue, args } = await setup(t);
     await start(install).end();
     const local = new HerdrLocalState(directory, Date.now, {}, "herdr-core");
-    for (const phase of ["probe", "lookup", "terminal"]) {
+    for (const phase of ["probe", "unlock", "lookup", "terminal"]) {
       const approval = local.approve({ endpoint: core.endpoint, scope: "session" });
       local.queue(approval, [{ kind: "gap" }]);
       assert.ok(existsSync(queue));
       const service =
         phase === "terminal"
           ? start(["run", ...args], { TEST_WAIT: "lookup" })
-          : worker({ TEST_WAIT: phase });
+          : worker({
+              TEST_WAIT: phase,
+              TEST_PROBE: phase === "unlock" ? 'aoao 0 1 "/locked"' : undefined,
+            });
       await until(() => service.messages.includes(phase === "terminal" ? "lookup" : phase));
       service.child.kill("SIGTERM");
       await service.end();
@@ -822,16 +971,26 @@ test(
     await until(() => failed.messages.includes("probe"));
     failed.child.kill("SIGTERM");
     await failed.end(78);
+    unlinkSync(join(directory, "consent.json"));
     const empty = worker({ TEST_WAIT: "probe" });
     await until(() => empty.messages.includes("probe"));
     empty.child.kill("SIGTERM");
     await empty.end();
+    assert.ok(existsSync(join(directory, "consent.json")));
     const other = local.approve({ endpoint: join(directory, "other"), scope: "session" });
     const stopped = worker({ TEST_WAIT: "lookup" });
     await until(() => stopped.messages.includes("lookup"));
     stopped.child.kill("SIGINT");
-    await stopped.end(67);
+    await stopped.end();
     assert.deepEqual(local.approval(), other);
+    unlinkSync(join(directory, "consent.json"));
+    const legacy = new HerdrLocalState(directory, Date.now, {});
+    const saved = legacy.approve({ endpoint: core.endpoint, scope: "session" });
+    const terminal = start(["run", ...args], { TEST_WAIT: "lookup" });
+    await until(() => terminal.messages.includes("lookup"));
+    terminal.child.kill("SIGINT");
+    await terminal.end();
+    assert.deepEqual(legacy.approval(), saved);
   },
 );
 
@@ -862,3 +1021,62 @@ test(
     assert.deepEqual(local.approval(), other);
   },
 );
+
+test("an inactive unit can be repaired or removed after stop fails", options, async (t) => {
+  const { install, path, command, start, contents, calls, home } = await setup(t);
+  const missing = { TEST_FAIL: "stop", TEST_FRAGMENT: "", TEST_INFO: "ActiveState=inactive" };
+  assert.match(
+    await command("remove", { ...missing, TEST_FAIL: "stop disable" }).end(1),
+    /not installed.*stop failed.*disable failed/,
+  );
+  for (const action of ["stop", "remove"]) {
+    assert.match(await command(action, missing).end(), /not installed/);
+  }
+  await start(install).end();
+  const original = contents();
+  const damaged = original.replace(/^ExecStart=.*$/m, "");
+  writeFileSync(path, damaged);
+  await start(install, { ...missing, TEST_RELOAD: path }).end();
+  assert.equal(contents(), original);
+  writeFileSync(path, damaged);
+  await start(install, { TEST_FAIL: "stop", TEST_INFO: "ActiveState=failed" }).end();
+  assert.equal(contents(), original);
+  for (const state of ["active", "deactivating", "activating", "unknown"]) {
+    const extra = { TEST_FAIL: "stop", TEST_INFO: "ActiveState=" + state };
+    const refusal = await command("remove", extra).end(1);
+    assert.ok(refusal.includes(path));
+    assert.match(refusal, /stop failed.*systemctl --user status/);
+    assert.equal(contents(), original);
+  }
+  await start(install, { TEST_FAIL: "stop" }).end(1);
+  assert.equal(contents(), original);
+  await command("start", missing).end(1);
+  assert.match(await start(install, missing).end(1), /did not load/);
+  const both = await command("remove", { TEST_FAIL: "stop disable" }).end(1);
+  assert.match(both, /stop failed.*disable failed/);
+  assert.equal(contents(), original);
+  for (const failure of ["show", "stop show"]) {
+    const error = await command("remove", { TEST_FAIL: failure }).end(1);
+    assert.ok(error.includes(path));
+    assert.equal(calls().at(-1), "disable");
+    assert.equal(contents(), original);
+  }
+  const elsewhere = join(home, "elsewhere", unit);
+  const status = await command("status", { TEST_FRAGMENT: elsewhere }).end();
+  assert.ok(status.includes(path) && status.includes(elsewhere));
+  assert.match(status, /Running.*XDG_CONFIG_HOME/);
+  const mismatch = await command("remove", { TEST_FRAGMENT: elsewhere }).end(1);
+  assert.ok(mismatch.includes(path) && mismatch.includes(elsewhere));
+  assert.match(mismatch, /loaded another unit file.*XDG_CONFIG_HOME/);
+  assert.doesNotMatch(mismatch, /Removed/);
+  assert.equal(contents(), original);
+  assert.equal(calls().at(-1), "disable");
+  writeFileSync(path, "foreign");
+  const refused = await command("remove", missing).end(1);
+  assert.ok(refused.includes(path));
+  assert.match(refused, /unrecognized.*delete it manually/);
+  assert.equal(contents(), "foreign");
+  writeFileSync(path, damaged);
+  assert.match(await command("remove", missing).end(), /Removed/);
+  assert.ok(!existsSync(path));
+});

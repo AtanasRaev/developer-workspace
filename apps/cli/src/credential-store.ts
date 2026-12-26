@@ -32,6 +32,33 @@ function attributes(identity: readonly string[]) {
   return ["service", service, "target", key];
 }
 
+// busctl prints each array as a count followed by quoted object paths.
+function paths(fields: string[]) {
+  const count = fields.shift() ?? "";
+  if (!/^[0-8]$/.test(count)) throw new Error();
+  return Array.from({ length: Number(count) }, () => {
+    const path = fields.shift() ?? "";
+    if (!/^"(?:\/[a-zA-Z0-9_]+)+"$/.test(path)) throw new Error();
+    return path.slice(1, -1);
+  });
+}
+
+async function ensureUnlocked(key: string[], call: (args: string[]) => Promise<string>) {
+  const items = (await call(["SearchItems", "a{ss}", "2", ...key])).trim().split(" ");
+  if (items.shift() !== "aoao") throw new Error();
+  const unlocked = paths(items);
+  const locked = paths(items);
+  if (items.length) throw new Error();
+  if (unlocked.length) return;
+  if (!locked.length) throw new Error();
+
+  // A passwordless collection can unlock immediately. Never invoke a returned prompt.
+  const reply = (await call(["Unlock", "ao", String(locked.length), ...locked])).trim().split(" ");
+  if (reply.shift() !== "aoo") throw new Error();
+  const opened = paths(reply);
+  if (reply.join(" ") !== '"/"' || !opened.some((path) => locked.includes(path))) throw new Error();
+}
+
 function createLocalSecretStore(options: StoreOptions) {
   const {
     env = process.env,
@@ -48,6 +75,7 @@ function createLocalSecretStore(options: StoreOptions) {
 
   function run(args: string[], input?: string, signal?: AbortSignal, command = executable) {
     return new Promise<string>((resolve, reject) => {
+      signal?.throwIfAborted();
       const output = Buffer.alloc(command === executable ? maxOutputBytes : 4096);
       let length = 0;
       let settled = false;
@@ -69,9 +97,11 @@ function createLocalSecretStore(options: StoreOptions) {
         settled = true;
         output.fill(0);
         child.kill("SIGKILL");
+        child.stdout?.destroy();
         reject();
       }
 
+      signal?.addEventListener("abort", fail, { once: true });
       child.stdout?.on("data", (chunk: Buffer) => {
         if (!settled && chunk.length <= output.length - length) {
           chunk.copy(output, length);
@@ -85,6 +115,7 @@ function createLocalSecretStore(options: StoreOptions) {
       child.stdin?.once("error", fail);
       child.once("error", fail);
       child.once("close", (code) => {
+        signal?.removeEventListener("abort", fail);
         if (settled) return;
         if (code !== 0) {
           fail();
@@ -112,27 +143,24 @@ function createLocalSecretStore(options: StoreOptions) {
     async read(identity: string[], signal?: AbortSignal, unattended = false) {
       const key = attributes(identity);
       if (unattended) {
-        // SearchItems returns unlocked and locked object paths. Do not start a keyring at boot.
-        const result = await run(
-          [
-            "--user",
-            "--auto-start=no",
-            "--allow-interactive-authorization=no",
-            "call",
-            "org.freedesktop.secrets",
-            "/org/freedesktop/secrets",
-            "org.freedesktop.Secret.Service",
-            "SearchItems",
-            "a{ss}",
-            "2",
-            ...key,
-          ],
-          undefined,
-          signal,
-          "/usr/bin/busctl",
+        const deadline = AbortSignal.timeout(timeoutMs);
+        signal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+        await ensureUnlocked(key, (args) =>
+          run(
+            [
+              "--user",
+              "--allow-interactive-authorization=no",
+              "call",
+              "org.freedesktop.secrets",
+              "/org/freedesktop/secrets",
+              "org.freedesktop.Secret.Service",
+              ...args,
+            ],
+            undefined,
+            signal,
+            "/usr/bin/busctl",
+          ),
         );
-        if (!/^aoao 1 "[/a-zA-Z0-9_]+" 0$/.test(result.trim()))
-          throw new CliError("No unique unlocked login.");
       }
       return run(["lookup", ...key], undefined, signal).catch(() => {
         throw new CliError(

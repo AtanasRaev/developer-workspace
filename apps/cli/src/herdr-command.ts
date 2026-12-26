@@ -8,7 +8,13 @@ import { HerdrConnector } from "./herdr-connector.ts";
 import { coreEndpoint, runHerdrCoreCheck } from "./herdr-core-check.ts";
 import { checkHerdrCredential } from "./herdr-delivery.ts";
 import { readHerdrHooks } from "./herdr-hooks.ts";
-import { installService, manageService, readCoreLogin, runService } from "./herdr-service.ts";
+import {
+  installService,
+  manageService,
+  readCoreLogin,
+  runService,
+  withRunSignals,
+} from "./herdr-service.ts";
 import { runHerdrMcp } from "./herdr-mcp.ts";
 import { requirePrivateDiagnostics } from "./private-diagnostics.ts";
 import { promptToken } from "./prompt.ts";
@@ -105,7 +111,11 @@ export async function runHerdrCommand(
   const installing = verb === "service" && values[0] === "install";
   if (verb === "service" && !installing) {
     if (!values.length && process.env.DEVWS_HERDR_SERVICE) {
-      process.exitCode = await runService(process.env.DEVWS_HERDR_SERVICE, output);
+      // Keep these handlers through the last asynchronous journal write.
+      const fail = () => process.exit(78);
+      process.once("uncaughtException", fail);
+      io.stdout.once("error", fail);
+      process.exitCode = await runService(process.env.DEVWS_HERDR_SERVICE, output).catch(fail);
       return;
     }
     if (values.length !== 1) throw new CliError(usage);
@@ -188,11 +198,9 @@ export async function runHerdrCommand(
   const scope = core ? "session" : options.get("--scope")!;
   if (!isAbsolute(directory) || !endpoint || !isAbsolute(endpoint)) throw new CliError(usage);
 
-  const credential = core
-    ? await readCoreLogin({ ...target, directory, endpoint }, false)
-    : await store.read(target);
-  if (credential === undefined) return output("herdr-core collection stopped.");
   const collect = async (
+    credential: string,
+    signal: AbortSignal,
     write?: (message: string, stop?: AbortSignal) => Promise<void>,
     outputFailed?: AbortSignal,
   ) => {
@@ -220,8 +228,7 @@ export async function runHerdrCommand(
       }
     }
 
-    process.on("SIGINT", stop);
-    process.on("SIGTERM", stop);
+    signal.addEventListener("abort", stop, { once: true });
     outputFailed?.addEventListener("abort", stop, { once: true });
     try {
       connector.approve({ endpoint, scope: scope === "session" ? scope : scope.split(",") });
@@ -259,11 +266,17 @@ export async function runHerdrCommand(
     } finally {
       hookInput.abort();
       await hookTask;
-      process.off("SIGINT", stop);
-      process.off("SIGTERM", stop);
       outputFailed?.removeEventListener("abort", stop);
       await connector.close();
     }
   };
-  return withProtocolOutput(io, (write, failed) => collect(shareHooks ? write : undefined, failed));
+  const legacy = core ? undefined : await store.read(target);
+  return withRunSignals(async (signal) => {
+    const credential =
+      legacy ?? (await readCoreLogin({ ...target, directory, endpoint }, false, signal));
+    if (credential === undefined) return output("herdr-core collection stopped.");
+    return withProtocolOutput(io, (write, failed) =>
+      collect(credential, signal, shareHooks ? write : undefined, failed),
+    );
+  });
 }

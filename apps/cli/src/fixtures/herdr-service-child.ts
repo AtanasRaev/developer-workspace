@@ -19,6 +19,7 @@ mock.method(childProcess, "execFileSync", () => {
   process.send!("unsafe");
   throw new Error();
 });
+let fragment = TEST_FRAGMENT;
 if (process.env.TEST_NO_MANAGER !== "yes")
   mock.method(userManager, "run", (args: string[]) => {
     if (!TEST_CONTROL) throw new Error("Unexpected command");
@@ -34,8 +35,9 @@ if (process.env.TEST_NO_MANAGER !== "yes")
     if (process.env.TEST_REMOVE === args[1]) {
       unlinkSync(TEST_FRAGMENT!);
     }
-    if (args[1] === TEST_FAIL) throw new Error("PLANTED_SECRET");
-    return `FragmentPath=${TEST_FRAGMENT}\n${TEST_INFO}\n`;
+    if (TEST_FAIL?.split(" ").includes(args[1]!)) throw new Error("PLANTED_SECRET");
+    if (args[1] === "daemon-reload" && process.env.TEST_RELOAD) fragment = process.env.TEST_RELOAD;
+    return `FragmentPath=${fragment}\n${TEST_INFO}\n`;
   });
 if (process.env.TEST_DISK)
   mock.method(fs, "fsyncSync", () => {
@@ -61,3 +63,29 @@ mock.method(
     return timeout(fn, ms, ...args);
   },
 );
+
+if (process.env.TEST_LOST) {
+  const { HerdrLocalState } = await import("../herdr-local-state.ts");
+  mock.method(HerdrLocalState.prototype, "stop", () => {
+    process.send!("changed");
+    return false;
+  });
+}
+if (process.env.TEST_BEFORE_START) {
+  const { HerdrConnector } = await import("../herdr-connector.ts");
+  const approve = HerdrConnector.prototype.approve;
+  mock.method(
+    HerdrConnector.prototype,
+    "approve",
+    function (this: InstanceType<typeof HerdrConnector>, selection: Parameters<typeof approve>[0]) {
+      approve.call(this, selection);
+      process.emit("SIGTERM", "SIGTERM");
+    },
+  );
+  mock.method(HerdrConnector.prototype, "start", () => process.send!("unsafe"));
+}
+if (process.env.TEST_UNCAUGHT) {
+  process.once("message", () => {
+    throw new Error("PLANTED_SECRET");
+  });
+}

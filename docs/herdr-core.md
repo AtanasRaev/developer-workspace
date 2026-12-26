@@ -51,7 +51,7 @@ Use this option on Linux with a systemd user manager and `busctl`. Only herdr-co
 5. Check the server and device. Read the consent statement. Type `yes` to install or replace the service. Replacement discards all edits to the managed file. Each installation requires consent. No option skips this step.
 6. Check the status. A successful start only confirms that systemd started Node. Check **Herdr monitoring** for accepted readings.
 
-The CLI writes `devws-herdr-core.service` in `$XDG_CONFIG_HOME/systemd/user`. The default directory is `~/.config/systemd/user`. The manager must use the same directory. You can use a link to a safe configuration directory if you own the link. The unit file itself must be a regular file with one link and mode 0600. The CLI loads, enables and starts one service for one device. The unit refers to the current Node and CLI by absolute path. Spaces are permitted. For these two paths, avoid quotes, backslashes, dollar signs, percent signs and semicolons. Do not use line breaks in paths.
+The CLI writes `devws-herdr-core.service` in `$XDG_CONFIG_HOME/systemd/user`. The default directory is `~/.config/systemd/user`. The manager must use the same directory. Each link in the configuration path must belong to you or to root. Each link must point to an existing directory. The CLI checks all links and directories in the path. The unit file itself must be a regular file with one link and mode 0600. The CLI loads, enables and starts one service for one device. The unit refers to the current Node and CLI by absolute path. Spaces are permitted. For these two paths, avoid quotes, backslashes, dollar signs, percent signs and semicolons. Do not use line breaks in paths.
 
 The CLI accepts global drop-ins in `service.d`. These files set policy for all services. Check this policy on your computer. The CLI refuses to install or start a service with drop-ins for its name or a prefix of its name. These files can change this connector alone.
 
@@ -66,10 +66,10 @@ node apps/cli/src/workspace.ts herdr service start
 node apps/cli/src/workspace.ts herdr service remove
 ```
 
-- `status` gives exit code 0 for a successful check, including a stopped or absent service. It gives 1 if it cannot complete the check. It shows the unit state even if the CLI cannot read the file. A recognized file also supplies the server and device. **Stopped** takes precedence over an old exit code. **Waiting** gives the reason and the time to the next attempt. **Ended** gives the reason for the failure.
-- `stop` asks the manager to stop the fixed unit name, even if the file changed or is missing. SIGTERM cancels a keyring read or an upload. The connector clears its approval and queue as for Ctrl+C. A request can still reach the server. An enabled service starts again at the next login that starts the manager.
+- `status` gives exit code 0 for a successful check, including a stopped or absent service. It gives 1 if it cannot complete the check. It shows the unit state even if the CLI cannot read the file. A recognized file also supplies the server and device. **Stopping** means that the process can still run. **Stopped** takes precedence over an old exit code. **Waiting** gives the reason and the time to the next attempt. **Ended** gives the reason for the failure.
+- `stop` asks the manager to stop the fixed unit name, even if the file changed or is missing. During a run, SIGTERM cancels a keyring read or an upload. The connector clears its approval and queue as for Ctrl+C. It leaves the files of another run alone. A request can still reach the server. After a kill, the approval and queue can remain until the next start. During the wait for a restart, `stop` cancels the restart. No process runs to clear the files. An enabled service starts again at the next login that starts the manager.
 - `start` starts the installed service now. The keyring must have the saved login.
-- `remove` asks the manager to stop and disable the service before it checks the file. It deletes only a recognized managed file. The state directory, saved login and enrollment remain. Use [Stop and revoke](#stop-and-revoke-implemented) to remove the login and revoke the device.
+- `remove` asks the manager to stop and disable the service before it checks the file. If the stop fails, the CLI checks the unit state. It can remove or replace a recognized file when the unit is inactive or failed. If the manager loaded a different file, the CLI shows both paths and keeps both files. Use the same `XDG_CONFIG_HOME` as the manager. The state directory, saved login and enrollment remain. Use [Stop and revoke](#stop-and-revoke-implemented) to remove the login and revoke the device.
 
 If the CLI is unavailable, stop and disable the unit directly.
 
@@ -87,22 +87,24 @@ journalctl --user -u devws-herdr-core -n 30
 
 The [systemd restart rule](https://man7.org/linux/man-pages/man5/systemd.service.5.html) sets a one-minute wait after failures. The unit disables the [start limit](https://man7.org/linux/man-pages/man5/systemd.unit.5.html). A stop command or exit code 0 ends collection without a restart. Correct a permanent problem before you use `start` or install again.
 
-| Service exit                 | Automatic retry | Reason and action                                                                                               |
-| ---------------------------- | --------------- | --------------------------------------------------------------------------------------------------------------- |
-| 75                           | Yes             | Check the session bus, `busctl`, keyring and saved login. Unlock the keyring or use `herdr login` if necessary. |
-| 76                           | Yes             | The socket is missing. Start herdr-core.                                                                        |
-| 77                           | Yes             | Another connector has the endpoint lock. A terminal run reports the conflict and exits with 1.                  |
-| 78                           | Yes             | Check free space, local files, permissions and locks.                                                           |
-| 79                           | Yes             | The server or a protection before it refused the request (HTTP 403). Check server access if this continues.     |
-| Crash, kill or other failure | Yes             | Check the journal if the problem continues.                                                                     |
-| 64                           | No              | Check the service settings.                                                                                     |
-| 65                           | No              | Check the protocol generation, data and limit of 256 proven agents.                                             |
-| 66                           | No              | The server refused the credential (HTTP 401). Check enrollment and login.                                       |
-| 67                           | No              | The run lost its approval. Check for another run in the same state directory.                                   |
-| 68                           | No              | The saved credential is invalid. Log in again.                                                                  |
-| 1 or 203                     | No              | Node or the CLI could not start correctly. Check the files. Install again from the new location.                |
+| Service exit                 | Automatic retry | Reason and action                                                                                                |
+| ---------------------------- | --------------- | ---------------------------------------------------------------------------------------------------------------- |
+| 75                           | Yes             | Check the session bus, `busctl`, keyring and saved login. Unlock the keyring or use `herdr login` if necessary.  |
+| 76                           | Yes             | The socket is missing. Start herdr-core.                                                                         |
+| 77                           | Yes             | Another connector has the endpoint lock. A terminal run reports the conflict and exits with 1.                   |
+| 78                           | Yes             | Check free space, local files, permissions, locks and the journal connection. An unexpected error also gives 78. |
+| 79                           | Yes             | The server or a protection before it refused the request (HTTP 403). Check server access if this continues.      |
+| Crash, kill or other failure | Yes             | Check the journal if the problem continues.                                                                      |
+| 64                           | No              | Check the service settings.                                                                                      |
+| 65                           | No              | Check the protocol generation, data and limit of 256 proven agents.                                              |
+| 66                           | No              | The server refused the credential (HTTP 401). Check enrollment and login.                                        |
+| 67                           | No              | The run lost its approval. Check for another run in the same state directory.                                    |
+| 68                           | No              | The saved credential is invalid. Log in again.                                                                   |
+| 1 or 203                     | No              | Node or the CLI could not start correctly. Check the files. Install again from the new location.                 |
 
-Before each unattended lookup, [`busctl`](https://man7.org/linux/man-pages/man1/busctl.1.html) checks the saved login with [`SearchItems`](https://specifications.freedesktop.org/secret-service/latest/org.freedesktop.Secret.Service.html). This check does not start Secret Service or request an unlock. The service uses `secret-tool` only for one unlocked match with no locked matches. At boot, the user manager can start before the graphical session. The service retries until the bus, keyring and login are available. A lock between the check and the lookup can still cause a prompt. The manager can record each restart in the journal.
+Before each unattended lookup, [`busctl`](https://man7.org/linux/man-pages/man1/busctl.1.html) checks the saved login with [`SearchItems`](https://specifications.freedesktop.org/secret-service/latest/org.freedesktop.Secret.Service.html). The bus can start Secret Service. If one or more matches are unlocked, the service uses `secret-tool lookup`. Other matches can stay locked. If all matches are locked, the service sends their object paths to `Unlock`. A keyring without a password can unlock at once. The service reads the login only if the reply confirms an unlocked match without a prompt. It never calls `Prompt`.
+
+The search, unlock and lookup share one ten-second limit. Each list can contain up to eight paths. If a prompt is necessary, the login is missing or the reply is invalid, the service ends with code 75. At boot, the user manager can start before the graphical session. The service retries until the bus, keyring and login are available. A lock between the check and the lookup can still cause a prompt. The manager can record each restart in the journal.
 
 A network failure does not end the service. The connector retries delivery with the existing delay and queue limits. A lost socket during collection uses the [connection retry limits](#limits-and-gaps-implemented). Neither failure needs a new login.
 
@@ -269,7 +271,7 @@ Both providers use the [same queue and delivery rules](v0.7-herdr.md#personal-de
 
 ## Tests and live check (Implemented part)
 
-The tests use a synthetic server in a private temporary folder. They never connect to a real herdr-core. Run them with `pnpm --filter @devws/cli exec node --test src/herdr-core.test.ts src/herdr-core-check.test.ts src/herdr-core-connector.test.ts src/herdr-service.test.ts src/herdr-service-guards.test.ts`. Service tests use a fake user manager, keyring, socket and intake. They use private home, configuration and runtime directories. The shapes follow the public [API description and event format](https://github.com/herdrdev/herdr-core/tree/v0.1.23/schema) of version 0.1.23.
+The tests use a synthetic server in a private temporary folder. They never connect to a real herdr-core. Run them with `pnpm --filter @devws/cli exec node --test src/herdr-core.test.ts src/herdr-core-check.test.ts src/herdr-core-connector.test.ts src/credential-store.test.ts src/herdr-service.test.ts src/herdr-service-guards.test.ts`. Service tests use a fake user manager, session bus, keyring, socket and intake. They check a stop after helper exit while its output pipe is still open. They use private home, configuration and runtime directories. The shapes follow the public [API description and event format](https://github.com/herdrdev/herdr-core/tree/v0.1.23/schema) of version 0.1.23.
 
 Gate 1 passed on 2026-12-26 with herdr-core 0.1.23. The readings matched the agents and their state changes, restarts produced gaps, and no test title or message appeared in the output. The check used a stand-in program for the error state and did not cover a second machine.
 

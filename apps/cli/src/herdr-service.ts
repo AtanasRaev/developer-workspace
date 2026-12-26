@@ -10,6 +10,7 @@ import {
   openSync,
   readFileSync,
   realpathSync,
+  readlinkSync,
   renameSync,
   unlinkSync,
   writeFileSync,
@@ -167,7 +168,7 @@ function control(action: string) {
     const args = ["--user", action];
     if (action === "show")
       args.push(
-        "--property=FragmentPath,DropInPaths,ActiveState,UnitFileState,ExecMainStatus,Result",
+        "--property=FragmentPath,DropInPaths,ActiveState,UnitFileState,ExecMainCode,ExecMainStatus,Result",
       );
     if (action !== "daemon-reload") args.push(unit);
     return userManager.run(args);
@@ -175,7 +176,7 @@ function control(action: string) {
     const recovery =
       action === "daemon-reload"
         ? "Run systemctl --user daemon-reload. Check service status. Repeat install if necessary."
-        : "Check the user manager. Repeat the command or run workspace herdr service remove.";
+        : "Check the user manager with systemctl --user status devws-herdr-core.service. Repeat the command.";
     throw new CliError(`systemctl --user ${action} failed. ${recovery} ${direct}`);
   }
 }
@@ -192,20 +193,42 @@ function inspect() {
   );
 }
 
+function stopped(info: Map<string, string>) {
+  const active = info.get("ActiveState");
+  return active === "inactive" || active === "failed";
+}
+
+function checkFragment(path: string, fragment: string) {
+  if (!fragment || fragment === path) return;
+  try {
+    if (realpathSync(fragment) === realpathSync(path)) return;
+  } catch {
+    // A loaded file can already be missing from disk.
+  }
+  throw new CliError(
+    `The manager loaded another unit file at ${fragment}. Use the same XDG_CONFIG_HOME as the user manager.`,
+  );
+}
+
 // Global service policy applies to all units. Refuse overrides for this name or its prefixes.
-function checkManager(path: string) {
+function checkManager(path: string, replacing = false) {
   const props = inspect();
-  const fragment = props.get("FragmentPath");
+  const fragment = props.get("FragmentPath") || "";
   const overrides = props.get("DropInPaths") || "";
-  if (!fragment) throw new CliError("The user manager did not load the unit file.");
+  if (!fragment && !(replacing && stopped(props)))
+    throw new CliError(
+      "The user manager did not load the unit file. Check XDG_CONFIG_HOME and run systemctl --user daemon-reload.",
+    );
+  checkFragment(path, fragment);
   if (
-    realpathSync(fragment) !== realpathSync(path) ||
-    (overrides &&
-      !overrides
-        .split(" ")
-        .every((file) => file.endsWith(".conf") && dirname(file).endsWith("/service.d")))
+    overrides &&
+    !overrides
+      .split(" ")
+      .every((file) => file.endsWith(".conf") && dirname(file).endsWith("/service.d"))
   )
-    throw new CliError(unsafe);
+    throw new CliError(
+      "Refused an unsafe drop-in. Check the unit overrides with systemctl --user cat " + unit + ".",
+    );
 }
 
 function binariesAvailable(settings: Installation) {
@@ -221,10 +244,16 @@ function binariesAvailable(settings: Installation) {
 function state(info: Map<string, string>) {
   const active = info.get("ActiveState");
   if (active === "active" || active === "reloading") return "Running.";
-  if (active === "inactive" || active === "deactivating") return "Stopped.";
+  if (active === "deactivating") return "Stopping.";
+  if (active === "inactive") return "Stopped.";
+  const code = info.get("ExecMainCode");
   const result = info.get("Result");
   const reason =
-    result === "signal" || result === "core-dump" || result === "oom-kill"
+    code === "2" ||
+    code === "3" ||
+    result === "signal" ||
+    result === "core-dump" ||
+    result === "oom-kill"
       ? "A signal stopped collection."
       : (reasons.get(Number(info.get("ExecMainStatus"))) ??
         "Service failed. Check the user manager.");
@@ -238,14 +267,16 @@ function status(path: string, output: Output) {
   const enabled = info.get("UnitFileState") === "enabled" ? "enabled" : "disabled";
   const current = state(info);
   try {
+    checkFragment(path, info.get("FragmentPath") || "");
     const file = readUnit(path);
     if (!file) return output(`Not installed here. Unit ${enabled}. ${current} ${direct}`);
     const { settings } = file;
     output(
       `Installed, ${enabled}. ${current}${binariesAvailable(settings) ? "" : " " + reinstall}\nServer ${settings.server}\nDevice ${settings.deviceId}`,
     );
-  } catch {
-    output(`${current} Unit ${enabled}. ${unsafe} ${direct}`);
+  } catch (error) {
+    const reason = error instanceof CliError ? error.message : unsafe;
+    output(`${current} Unit ${enabled}. Unit file ${path}. ${reason} ${direct}`);
   }
 }
 
@@ -254,21 +285,28 @@ function unitPath() {
   return join(config, "systemd", "user", unit);
 }
 
-function checkParents(dir: string) {
-  for (let parent = dir; parent !== dirname(parent); parent = dirname(parent)) {
-    const stat = lstatSync(parent, { throwIfNoEntry: false });
-    if (!stat) continue;
-    if (stat.isSymbolicLink() && stat.uid === process.geteuid!()) {
-      checkParents(realpathSync(parent));
+function checkParents(dir: string, depth = 0): string {
+  if (depth > 40) throw new CliError("Configuration link loop. Correct the link.");
+  let parent = "/";
+  for (const part of dir.split("/")) {
+    const path = join(parent, part);
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    if (!stat) {
+      if (depth) throw new CliError("Configuration link target is missing. Correct the link.");
+      break;
+    }
+    if (stat.uid !== 0 && stat.uid !== process.geteuid!()) throw new CliError(unsafe);
+    if (stat.isSymbolicLink()) {
+      // Inspect each link before following it, including links inside a relative target.
+      const target = readlinkSync(path);
+      parent = checkParents(target.startsWith("/") ? target : parent + "/" + target, depth + 1);
       continue;
     }
-    if (
-      !stat.isDirectory() ||
-      (stat.uid !== 0 && stat.uid !== process.geteuid!()) ||
-      (stat.mode & 0o022 && !(stat.uid === 0 && stat.mode & 0o1000))
-    )
+    if (!stat.isDirectory() || (stat.mode & 0o022 && !(stat.uid === 0 && stat.mode & 0o1000)))
       throw new CliError(unsafe);
+    parent = path;
   }
+  return parent;
 }
 
 function withUnit(path: string, create: boolean, action: () => void) {
@@ -278,7 +316,7 @@ function withUnit(path: string, create: boolean, action: () => void) {
   checkParents(dir);
   if (create) mkdirSync(dir, { recursive: true, mode: 0o700 });
   if (!lstatSync(dir, { throwIfNoEntry: false }))
-    throw new CliError("The user unit directory is missing.");
+    throw new CliError("The user unit directory is missing. Run workspace herdr service install.");
   const fd = openSync(realpathSync(dir), constants.O_DIRECTORY | constants.O_NOFOLLOW);
   try {
     try {
@@ -294,7 +332,7 @@ function withUnit(path: string, create: boolean, action: () => void) {
 
 function install(path: string, settings: Installation) {
   const previous = readUnit(path);
-  if (previous) checkManager(path);
+  if (previous) checkManager(path, true);
   const tmp = join(dirname(path), ".devws-" + crypto.randomUUID());
   const fd = openSync(tmp, "wx", 0o600);
   try {
@@ -304,7 +342,7 @@ function install(path: string, settings: Installation) {
     } finally {
       closeSync(fd);
     }
-    if (previous) control("stop");
+    if (previous) stopUnit(path);
     // Check again under the directory lock, including on the first install.
     if (readUnit(path)?.contents !== previous?.contents) throw new CliError(unsafe);
     renameSync(tmp, path);
@@ -317,13 +355,57 @@ function install(path: string, settings: Installation) {
   control("start");
 }
 
-function remove(path: string, output: Output) {
-  // Try both operations even if the manager cannot stop a missing unit.
+const notInstalled = "The herdr-core user service is not installed.";
+
+// A damaged or absent unit can make stop fail even when no process remains.
+function stopUnit(path: string, disable = false) {
+  let failure: CliError | undefined;
   try {
     control("stop");
-  } finally {
-    control("disable");
+  } catch (error) {
+    failure = error as CliError;
   }
+  if (!failure && !disable) return;
+  let info;
+  try {
+    info = inspect();
+  } catch (error) {
+    failure ??= error as CliError;
+  }
+  let disableError;
+  if (disable) {
+    try {
+      control("disable");
+    } catch (error) {
+      disableError = error as CliError;
+    }
+  }
+  const fragment = info?.get("FragmentPath") || "";
+  const inactive = info && stopped(info);
+  const errors =
+    disableError || (failure && !inactive)
+      ? [failure?.message, disableError?.message].join(" ").trim()
+      : "";
+  let missing = false;
+  try {
+    if (inactive && !fragment) {
+      checkParents(dirname(path));
+      missing = !lstatSync(path, { throwIfNoEntry: false });
+    }
+    if (disable) checkFragment(path, fragment);
+  } catch (error) {
+    const reason = error instanceof CliError ? error.message : "Check directory permissions.";
+    const result =
+      errors || (disable ? "Collection is stopped and disabled." : "Collection is stopped.");
+    throw new CliError(`${result} ${reason}`);
+  }
+  if (errors) throw new CliError(missing ? `${notInstalled} ${errors}` : errors);
+  if (missing) return notInstalled;
+}
+
+function remove(path: string, output: Output) {
+  const message = stopUnit(path, true);
+  if (message) return output(message);
   try {
     withUnit(path, false, () => {
       const file = readUnit(path);
@@ -335,69 +417,87 @@ function remove(path: string, output: Output) {
       );
     });
   } catch (error) {
-    const reason =
-      error instanceof CliError
-        ? error.message
-        : "Check for a missing directory or incorrect permissions.";
+    const reason = error instanceof CliError ? error.message : "Check directory permissions.";
     throw new CliError(
-      `Collection is stopped and disabled. Did not delete ${unit}. ${reason} ${direct}`,
+      `Collection is stopped and disabled. Did not delete ${unit}. ${reason} Inspect the file before you delete it manually. ${direct}`,
     );
   }
   control("daemon-reload");
 }
 
 export function manageService(action: string, output: Output) {
-  if (action === "stop") {
-    control("stop");
-    return output("Stopped collection. If enabled, the service starts again at your next login.");
-  }
   const path = unitPath();
-  if (action === "status") return status(path, output);
-  if (action === "remove") return remove(path, output);
-  if (action !== "start")
-    throw new CliError("Use workspace herdr service install, start, stop, status or remove.");
-  withUnit(path, false, () => {
-    const file = readUnit(path);
-    if (!file) throw new CliError("The herdr-core user service is not installed.");
-    if (!binariesAvailable(file.settings)) throw new CliError(reinstall);
-    checkManager(path);
-    control("start");
-    output("Started the herdr-core user service.");
-  });
+  try {
+    if (action === "stop") {
+      return output(
+        stopUnit(path) ??
+          "Stopped collection. If enabled, the service starts again at your next login.",
+      );
+    }
+    if (action === "status") return status(path, output);
+    if (action === "remove") return remove(path, output);
+    if (action !== "start")
+      throw new CliError("Use workspace herdr service install, start, stop, status or remove.");
+    withUnit(path, false, () => {
+      const file = readUnit(path);
+      if (!file)
+        throw new CliError(
+          "The herdr-core user service is not installed. Run workspace herdr service install.",
+        );
+      if (!binariesAvailable(file.settings)) throw new CliError(reinstall);
+      checkManager(path);
+      control("start");
+      output("Started the herdr-core user service.");
+    });
+  } catch (error) {
+    const reason = error instanceof CliError ? error.message : "Check unit directory permissions.";
+    throw new CliError(`Unit file ${path}. ${reason}`);
+  }
 }
 
-// A stop during login must also discard a queue left by an earlier crash.
-export async function readCoreLogin(settings: Settings, unattended: boolean) {
-  const { directory, endpoint, server, deviceId } = settings;
+export async function withRunSignals<T>(run: (signal: AbortSignal) => Promise<T>) {
   const controller = new AbortController();
   const stop = () => controller.abort();
   process.on("SIGTERM", stop);
   process.on("SIGINT", stop);
   try {
-    return await createHerdrCredentialStore().read(
-      { provider: "herdr-core", server, deviceId },
-      controller.signal,
-      unattended,
-    );
-  } catch (error) {
-    if (!controller.signal.aborted) {
-      if (unattended) throw new LoginUnavailable(login);
-      throw error;
-    }
-    // Do not stop a foreground run that already owns this endpoint.
-    const release = lockHerdrEndpoint(endpoint);
-    try {
-      const state = new HerdrLocalState(directory, Date.now, {}, "herdr-core");
-      const approval = state.approval();
-      if (approval && approval.endpoint !== endpoint) throw new LostApprovalError(reasons.get(67)!);
-      if (!state.stop(approval)) throw new LostApprovalError(reasons.get(67)!);
-    } finally {
-      release();
-    }
-    return undefined;
+    return await run(controller.signal);
   } finally {
     process.off("SIGTERM", stop);
     process.off("SIGINT", stop);
+  }
+}
+
+// A stop during login must also discard a queue left by an earlier crash.
+export async function readCoreLogin(settings: Settings, unattended: boolean, signal: AbortSignal) {
+  const { directory, endpoint, server, deviceId } = settings;
+  try {
+    const credential = await createHerdrCredentialStore().read(
+      { provider: "herdr-core", server, deviceId },
+      signal,
+      unattended,
+    );
+    if (!signal.aborted) return credential;
+  } catch (error) {
+    if (!signal.aborted) {
+      if (unattended) throw new LoginUnavailable(login);
+      throw error;
+    }
+  }
+
+  // Another connector can own the endpoint or change the approval during the read.
+  let release;
+  try {
+    release = lockHerdrEndpoint(endpoint);
+    const state = new HerdrLocalState(directory, Date.now, {}, "herdr-core");
+    const approval = state.approval();
+    if (!approval || approval.endpoint === endpoint) state.stop(approval);
+  } catch (error) {
+    // A provider mismatch also means the directory belongs to another run.
+    if (error instanceof CliError) return;
+    if (!(error instanceof Error && error.message === "HERDR_CONNECTOR_ACTIVE")) throw error;
+  } finally {
+    release?.();
   }
 }
 
@@ -454,7 +554,7 @@ export async function installService(
         ? error.message
         : "Check free space and unit directory permissions.";
     throw new CliError(
-      `Installation failed. ${current} ${reason} Repeat install or run workspace herdr service remove.`,
+      `Installation failed. ${current} Unit file ${path}. ${reason} Repeat install after you correct the problem.`,
     );
   }
   output("Installed, enabled and started the herdr-core user service.");
@@ -469,6 +569,10 @@ export async function runService(value: string, output: Output) {
   } catch {
     return 64;
   }
+  return withRunSignals((signal) => collectService(settings, output, signal));
+}
+
+async function collectService(settings: Installation, output: Output, signal: AbortSignal) {
   const { directory, endpoint, server, deviceId } = settings;
   let connector: HerdrConnector | undefined;
   let blocked = 0;
@@ -480,7 +584,7 @@ export async function runService(value: string, output: Output) {
     }
   };
   try {
-    const credential = await readCoreLogin(settings, true);
+    const credential = await readCoreLogin(settings, true, signal);
     if (credential === undefined) return 0;
     try {
       checkHerdrCredential(deviceId, credential);
@@ -497,10 +601,9 @@ export async function runService(value: string, output: Output) {
         stop();
       },
     });
-    process.on("SIGTERM", stop);
-    process.on("SIGINT", stop);
+    signal.addEventListener("abort", stop, { once: true });
     connector.approve({ endpoint, scope: "session" });
-    await connector.start();
+    if (!signal.aborted) await connector.start();
     await connector.finished();
     if (blocked) return blocked;
     if (connector.health === "error") return 78;
@@ -524,8 +627,6 @@ export async function runService(value: string, output: Output) {
     output(local);
     return 78;
   } finally {
-    process.off("SIGTERM", stop);
-    process.off("SIGINT", stop);
     await connector?.close();
   }
 }
