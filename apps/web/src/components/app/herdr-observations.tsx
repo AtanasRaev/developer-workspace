@@ -118,9 +118,11 @@ function DeviceAlerts({
 
 export function HerdrObservations({
   data,
+  names,
   deviceFilter,
 }: {
   data: MonitoringData;
+  names: ReadonlyMap<string, string | null>;
   deviceFilter: DeviceFilter;
 }) {
   return (
@@ -140,7 +142,15 @@ export function HerdrObservations({
       )}
       {data.devices.map((device) => (
         <article key={device.id} className="grid min-w-0 gap-2 rounded-lg border p-3 wrap-anywhere">
-          <h3 className="font-semibold">Device {device.id}</h3>
+          <h3 className="font-semibold">
+            Device {device.id}
+            {names.get(device.id) && (
+              <>
+                {" "}
+                · <bdi>{names.get(device.id)}</bdi>
+              </>
+            )}
+          </h3>
           <p>
             Device freshness <strong>{freshnessLabels[device.freshness]}</strong>
           </p>

@@ -5,11 +5,17 @@ import { getDb } from "@/lib/db";
 import { lockCredentialIssuer } from "@/modules/identity/account-lock";
 import { requirePersonalWorkspaceOwner, type Principal } from "@/modules/workspaces/authorization";
 
-const summary = { id: true, createdAt: true, revokedAt: true } as const;
+const summary = { id: true, name: true, createdAt: true, revokedAt: true } as const;
 
-function serialize(device: { id: string; createdAt: Date; revokedAt: Date | null }) {
+function serialize(device: {
+  id: string;
+  name: string | null;
+  createdAt: Date;
+  revokedAt: Date | null;
+}) {
   return {
     id: device.id,
+    name: device.name,
     createdAt: device.createdAt.toISOString(),
     revokedAt: device.revokedAt?.toISOString() ?? null,
   };
@@ -28,7 +34,11 @@ export async function listHerdrDevices(principal: Principal, requestedWorkspace:
   return devices.map(serialize);
 }
 
-export async function enrollHerdrDevice(principal: Principal, requestedWorkspace: string) {
+export async function enrollHerdrDevice(
+  principal: Principal,
+  requestedWorkspace: string,
+  name: string | null = null,
+) {
   const db = getDb();
   return db.$transaction(async (tx) => {
     await lockCredentialIssuer(tx, principal);
@@ -42,11 +52,34 @@ export async function enrollHerdrDevice(principal: Principal, requestedWorkspace
       data: {
         workspaceId,
         userId,
+        name,
         credentialDigest: createHash("sha256").update(secret).digest(),
       },
       select: summary,
     });
     return { ...serialize(device), credential: `herdr1.${device.id}.${secret}` };
+  });
+}
+
+export async function renameHerdrDevice(
+  principal: Principal,
+  requestedWorkspace: string,
+  deviceId: string,
+  name: string | null,
+) {
+  return getDb().$transaction(async (tx) => {
+    const { workspaceId, userId } = await requirePersonalWorkspaceOwner(
+      principal,
+      requestedWorkspace,
+      tx,
+    );
+    const [device] = await tx.herdrDevice.updateManyAndReturn({
+      where: { id: deviceId, workspaceId, userId },
+      data: { name },
+      select: summary,
+    });
+    if (!device) throw new ApiError("NOT_FOUND");
+    return serialize(device);
   });
 }
 

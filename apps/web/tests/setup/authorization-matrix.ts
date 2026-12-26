@@ -289,6 +289,7 @@ export const apiAuthorizationMatrix: Record<string, AccessRule> = {
   receiveHerdrSubmission: machineOnly("herdr"),
   listHerdrDevices: session("personalOwner"),
   enrollHerdrDevice: session("personalOwner"),
+  renameHerdrDevice: session("personalOwner"),
   revokeHerdrDevice: session("personalOwner"),
   getHerdrMonitoring: session("personalOwner"),
   listHerdrTargets: session("personalOwner"),

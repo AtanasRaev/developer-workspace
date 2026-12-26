@@ -5,6 +5,12 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
+import {
+  HerdrMonitoringDetailReader,
+  HerdrMonitoringDetailResponse,
+  HerdrMonitoringSummaryReader,
+  HerdrMonitoringSummaryResponse,
+} from "@devws/contracts/herdr-monitoring";
 import cliPackage from "../package.json" with { type: "json" };
 import { requestJson, requestLocalMonitoring } from "./api.ts";
 
@@ -69,6 +75,16 @@ async function run(
   };
 }
 
+function withExtraFields(value: unknown): unknown {
+  return JSON.parse(
+    JSON.stringify(value, (_, item) =>
+      item && typeof item === "object" && !Array.isArray(item)
+        ? { ...item, name: "SENSITIVE_future_field" }
+        : item,
+    ),
+  );
+}
+
 async function fakeApi(
   t: TestContext,
   response: {
@@ -76,6 +92,7 @@ async function fakeApi(
     content?: string | Buffer;
     body?: unknown;
     detail?: unknown;
+    extraFields?: boolean;
   },
 ) {
   const requests: string[] = [];
@@ -90,7 +107,10 @@ async function fakeApi(
       "Set-Cookie": "SENSITIVE_response_cookie",
     });
     const data = request.url?.includes("?deviceId=") ? response.detail : response.body;
-    outgoing.end(response.content ?? JSON.stringify({ data }));
+    outgoing.end(
+      response.content ??
+        JSON.stringify(response.extraFields ? withExtraFields({ data }) : { data }),
+    );
   });
   const listening = once(server, "listening");
   server.listen(0, "127.0.0.1");
@@ -172,7 +192,10 @@ test(
       ...summary,
       readings: Array(61).fill(reading),
       readingsTruncated: false,
-      history: Array(50).fill({ kind: "observation", streamId, ...reading }),
+      history: [
+        { kind: "gap", streamId, receivedAt: checkedAt },
+        ...Array(49).fill({ kind: "observation", streamId, ...reading }),
+      ],
       historyTruncated: true,
       activity: {
         windowStart: checkedAt,
@@ -180,12 +203,15 @@ test(
         byAgentType: [activity],
         byProject: [{ projectId, label: "SENSITIVE_project", byAgentType: [activity] }],
       },
-      attention: [],
+      attention: [
+        { receiptId: randomUUID(), agentSessionId, agentType: "codex", observedAt: checkedAt },
+      ],
       attentionTruncated: false,
       olderAlertCursor: null,
       newerAlertCursor: null,
     };
-    const { origin, requests } = await fakeApi(t, {
+    const response = {
+      extraFields: false,
       body: {
         checkedAt,
         devicesTruncated: true,
@@ -200,20 +226,23 @@ test(
         checkedAt,
         devices: [device],
         associationsTruncated: true,
-        associations: Array.from({ length: 50 }, () => ({
+        associations: Array.from({ length: 50 }, (_, index) => ({
           id: randomUUID(),
           agent: { deviceId, streamId, agentSessionId },
-          target: { type: "project", projectId },
+          target:
+            index === 0
+              ? { type: "task", projectId, taskId: randomUUID() }
+              : index === 1
+                ? { type: "workSession", projectId, workSessionId: randomUUID() }
+                : { type: "project", projectId },
           label: "SENSITIVE_label",
           archived: false,
         })),
       },
-    });
-    const { code, stderr, frames } = await run(origin, [
-      ...start,
-      call(2, "monitor_devices"),
-      call(3, "monitor_device", { deviceId }),
-    ]);
+    };
+    const { origin, requests } = await fakeApi(t, response);
+    const calls = [...start, call(2, "monitor_devices"), call(3, "monitor_device", { deviceId })];
+    const { code, stderr, frames } = await run(origin, calls);
     assert.equal(code, 0);
     assert.equal(stderr, "");
     assert.deepEqual(requests, [
@@ -249,6 +278,63 @@ test(
       JSON.parse(frames[2].result.content[0].text),
       frames[2].result.structuredContent,
     );
+
+    // Include the envelope, every nested object and the duration record.
+    for (const [server, reader, data] of [
+      [HerdrMonitoringSummaryResponse, HerdrMonitoringSummaryReader, response.body],
+      [HerdrMonitoringDetailResponse, HerdrMonitoringDetailReader, response.detail],
+    ] as const) {
+      const extended = withExtraFields({ data });
+      assert.equal(server.safeParse(extended).success, false);
+      assert.equal(server.safeParse({ data: withExtraFields(data) }).success, false);
+      assert.deepEqual(reader.parse(extended), server.parse({ data }));
+    }
+    response.extraFields = true;
+    assert.deepEqual(await run(origin, calls), { code, stderr, frames });
+
+    const detailReply = (changes: object) => ({
+      data: { ...response.detail, devices: [{ ...device, ...changes }] },
+    });
+    const association = response.detail.associations[0]!;
+    const wrongTarget = {
+      data: {
+        ...response.detail,
+        associations: [
+          { ...association, target: { ...association.target, type: "SENSITIVE_unknown" } },
+        ],
+      },
+    };
+    const wrongKind = detailReply({
+      history: [{ ...device.history[0], kind: "SENSITIVE_unknown" }],
+    });
+    for (const invalid of [
+      wrongTarget,
+      wrongKind,
+      detailReply({ readings: [{ ...reading, provider: "SENSITIVE_unknown" }] }),
+      detailReply({ readings: [{ ...reading, status: "SENSITIVE_unknown" }] }),
+      detailReply({ attention: Array(21).fill(device.attention[0]) }),
+      detailReply({ history: Array(51).fill(device.history[0]) }),
+      detailReply({
+        activity: {
+          ...device.activity,
+          byAgentType: [
+            { ...activity, observedMilliseconds: { ...activity.observedMilliseconds, idle: -1 } },
+          ],
+        },
+      }),
+      detailReply({
+        activity: { ...device.activity, byProject: Array(51).fill(device.activity.byProject[0]) },
+      }),
+      { data: { ...response.detail, associations: Array(51).fill(association) } },
+      { error: {}, data: response.detail },
+    ]) {
+      assert.equal(HerdrMonitoringDetailReader.safeParse(withExtraFields(invalid)).success, false);
+    }
+    for (const reply of [wrongTarget, wrongKind]) {
+      const api = await fakeApi(t, { detail: reply.data, extraFields: true });
+      const result = await run(api.origin, [...start, call(2, "monitor_device", { deviceId })]);
+      assert.deepEqual(result.frames[1].result.structuredContent, { status: "unavailable" });
+    }
   },
 );
 
@@ -335,8 +421,13 @@ test(
     };
     for (const reply of [
       JSON.stringify({ data: empty, error: {} }),
-      JSON.stringify({ data: { ...empty, unknown: "SENSITIVE" } }),
-      JSON.stringify({ data: { ...empty, devices: [{ ...summary, unknown: true }] } }),
+      JSON.stringify(withExtraFields({ data: { ...empty, devicesTruncated: "false" } })),
+      JSON.stringify(
+        withExtraFields({
+          data: { ...empty, devices: [{ ...summary, freshness: "SENSITIVE_unknown" }] },
+        }),
+      ),
+      JSON.stringify(withExtraFields({ data: { ...empty, devices: Array(21).fill(summary) } })),
       Buffer.concat([
         Buffer.from(JSON.stringify({ data: empty }).slice(0, -1) + ',"unknown":"'),
         Buffer.from([255]),

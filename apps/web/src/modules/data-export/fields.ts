@@ -161,6 +161,7 @@ export const exportSelect = {
   },
   HerdrDevice: {
     id: true,
+    name: true,
     workspaceId: true,
     userId: true,
     createdAt: true,

@@ -31,7 +31,15 @@ const issueLabel = z
     z.object({ name: z.string().catch(""), color: z.unknown().optional() }),
   ])
   .catch({ name: "" });
+const timestamp = z.iso.datetime().nullable().catch(null);
+const timestamps = { created_at: timestamp, updated_at: timestamp };
+const branch = GitHubPullRequestItem.shape.headBranch.catch(null);
 const issueDetails = z.object({
+  ...timestamps,
+  user: actor
+    .extend({ type: z.enum(["User", "Bot"]) })
+    .nullable()
+    .catch(null),
   labels: z.array(issueLabel).default([]),
   assignees: z.array(actor.nullable().catch(null)).nullish(),
 });
@@ -41,11 +49,19 @@ const pull = z
     title: z.string().min(1).max(256),
     draft: z.boolean().default(false),
     state: z.enum(["open", "closed"]),
-    base: z.object({ repo: z.object({ id: z.int().positive() }) }),
+    ...timestamps,
+    base: z.object({ ref: branch, repo: z.object({ id: z.int().positive() }) }),
     merged_at: z.iso.datetime().nullish(),
     closed_at: z.iso.datetime().nullish(),
-    // Only the CI status uses the last commit. An unusual value must not hide the page.
-    head: z.object({ sha: GitHubCommitSha }).nullish().catch(null),
+    // A missing repository or an invalid ref must not discard the other fields.
+    head: z
+      .object({
+        ref: branch,
+        sha: GitHubCommitSha.nullable().catch(null),
+        repo: z.object({ id: z.int().positive() }).nullable().catch(null),
+      })
+      .nullable()
+      .catch(null),
     user: actor.nullish(),
     labels: z.array(z.object({ name: z.string(), color: z.unknown() })).default([]),
     requested_reviewers: z.array(actor.nullable()).default([]),
@@ -72,9 +88,12 @@ function labelFields(labels: Label[]) {
 }
 
 export function issueFields(row: unknown) {
-  const { labels, assignees } = issueDetails.parse(row);
+  const { labels, assignees, user, created_at, updated_at } = issueDetails.parse(row);
   const people = assignees ?? [];
   return {
+    createdAt: created_at,
+    updatedAt: updated_at,
+    author: person(user),
     ...labelFields(labels),
     // An unavailable identity counts, but has no entry.
     assignees: people
@@ -89,7 +108,7 @@ export function pullRequestItem(
   row: z.infer<typeof pull>,
   url: string,
   result?: z.infer<typeof opinion>,
-): GitHubPullRequestItem {
+): Omit<GitHubPullRequestItem, "linkedWork"> {
   const reviewers = new Map<string, Reviewer>();
   let omitted = 0;
   function add(
@@ -130,6 +149,11 @@ export function pullRequestItem(
     state: row.merged_at ? "merged" : row.state,
     mergedAt: row.merged_at ?? null,
     closedAt: row.closed_at ?? null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    headBranch: row.head?.ref ?? null,
+    baseBranch: row.base.ref,
+    isFork: row.head?.repo ? row.head.repo.id !== row.base.repo.id : null,
     headSha: row.head?.sha ?? null,
     author: person(row.user),
     ...labelFields(row.labels),

@@ -653,16 +653,32 @@ During the redesign, only `release/v1.0` can deploy to production. Check these G
 | Required checks                              | `Verify`, `Compose smoke` and the commit status `independent-review`.                              |
 
 1. Create a hotfix branch from the latest `release/v1.0`. Open a PR into `release/v1.0`. Never merge `main` into `release/v1.0`.
-2. An independent reviewer approves the exact PR head. The owner then sets `independent-review` to `success` on that SHA by hand. Repeat the review after any change.
-3. The owner checks all three results and squash merges the PR. Wait for successful push CI with `Verify` on the new release tip.
-4. The owner selects **Deploy production → Run workflow** on `release/v1.0`. Enter the full lowercase squash commit SHA in `commit_sha`. Check the run SHA before you approve the `production` job.
-5. Apply the fix to `main` in a separate normal PR. Get a new review and CI results.
+2. Get approval from an independent reviewer for the exact PR head. Compare the full reviewed SHA with the current PR head SHA. After each change, get a new review. Before the merge, the owner sets the status on the approved head. Replace the placeholders with the repository owner, repository name and full reviewed head SHA.
 
-The guard requires one associated PR into the release branch. Its merge SHA must match the run. The latest `independent-review` on the PR head must show success before the merge. Both Git trees must match. The guard refuses incomplete results or more than one page of PRs or statuses. Before promotion, Vercel must report the run SHA for the candidate.
+   ```sh
+   gh api --method POST 'repos/<owner>/<repo>/statuses/<reviewed-head-sha>' -f context=independent-review -f state=success
+   ```
+
+3. Check all three results. Squash merge the PR. Never write the status again after the merge. Wait for successful push CI with `Verify` on the new release tip.
+4. The owner selects **Deploy production → Run workflow** on `release/v1.0`. Enter the full lowercase squash commit SHA in `commit_sha`. Check the run SHA before you approve the `production` job.
+5. Apply the fix to `main` in a separate PR. Copy each migration directory with the same name and the same bytes. Get a new review and CI results.
+
+The guard requires one associated PR into the release branch. Its merge SHA must match the run. The latest `independent-review` on the PR head must show success before the merge. Both Git trees must match. The guard refuses incomplete results or more than one page of PRs or statuses. Before promotion, Vercel must report the run SHA for the candidate. The CLI itself sends the SHA that Vercel reports, so this check detects a wrong checkout but cannot prove the origin of the built files.
+
+If the guard refuses the deployment, correct the cause before you start a new deployment.
+
+- If GitHub lists the merged PR and one open PR, close the open PR.
+- If push CI failed, run that CI run again. Wait for `Verify` to succeed.
+- If the status is late or missing, or the Git trees differ, open a new small hotfix PR. Get a new independent review. Repeat the procedure from step 2.
 
 The deployed baseline `91848d1` has no qualifying PR. The guard refuses it. Use Vercel **Instant Rollback** for recovery.
 
-These checks prevent mistakes. An administrator can change them. To release `main` again, the owner must explicitly approve the release. First review and merge changes to this procedure, `deploy-production.yml` and `deploy-guard.ts`. Then change the branch rule for the `production` environment.
+#### Release of `main` (Planned)
+
+1. Get explicit release approval from the owner.
+2. Update `deploy-production.yml`, `deploy-guard.ts`, their tests, this procedure, `docs/security.md` and `docs/roadmap.md`. Review and merge the changes.
+3. Apply the release branch rules in the table above to `main`. Require `Verify`, `Compose smoke` and `independent-review` in the ruleset for that branch.
+4. Change the branch rule for the `production` environment to `main`. Keep owner approval and disable administrator bypass.
 
 ### 4. Deploy and invite the first user (Implemented procedure)
 

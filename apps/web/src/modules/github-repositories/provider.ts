@@ -145,6 +145,9 @@ const issuesSchema = z
       number: githubId,
       title: z.string().min(1),
       state: z.enum(["open", "closed"]),
+      created_at: z.unknown().optional(),
+      updated_at: z.unknown().optional(),
+      user: z.unknown().optional(),
       pull_request: z.unknown().optional(),
       // Read these only for an issue, so a pull request row cannot hide the page.
       labels: z.unknown().optional(),
@@ -166,8 +169,12 @@ const MAX_ISSUE_RESPONSE_BYTES = 2 * 1024 * 1024;
 type ProviderFailure = { status: "access_lost" } | { status: "temporary_failure" };
 type Verification = { status: "verified"; name: string; url: string } | ProviderFailure;
 type PullPage = { page: number; state: NonNullable<GitHubPullRequestQuery["state"]> };
+// The final local access check supplies linked work after token cleanup.
+type RemotePage<P extends { items: unknown[] }> = Omit<P, "items"> & {
+  items: Omit<P["items"][number], "linkedWork">[];
+};
 type PullRequestListing =
-  | ({ status: "listed" } & GitHubPullRequestPage)
+  | ({ status: "listed" } & RemotePage<GitHubPullRequestPage>)
   | { status: "permission_missing" }
   | ProviderFailure;
 
@@ -176,13 +183,17 @@ type PullRequestSelection =
   | { status: "permission_missing" | "unavailable" }
   | ProviderFailure;
 type BranchListing =
-  ({ status: "listed" } & GitHubBranchPage) | { status: "permission_missing" } | ProviderFailure;
+  | ({ status: "listed" } & RemotePage<GitHubBranchPage>)
+  | { status: "permission_missing" }
+  | ProviderFailure;
 type CommitListing =
-  | ({ status: "listed" } & GitHubCommitPage)
+  | ({ status: "listed" } & RemotePage<GitHubCommitPage>)
   | { status: "permission_missing" | "unavailable" }
   | ProviderFailure;
 type IssueListing =
-  ({ status: "listed" } & GitHubIssuePage) | { status: "permission_missing" } | ProviderFailure;
+  | ({ status: "listed" } & RemotePage<GitHubIssuePage>)
+  | { status: "permission_missing" }
+  | ProviderFailure;
 type IssueOperation = { issuePage: number };
 type BranchOperation = { branchPage: number };
 type CommitOperation = { commitPage: number; branch?: string };

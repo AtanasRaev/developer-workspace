@@ -1919,6 +1919,7 @@ it(
       });
       const secret = randomBytes(32).toString("base64url");
       const device = await ownerDb.herdrDevice.create({
+        select: { id: true },
         data: {
           workspaceId: workspace.id,
           userId: owner.id,
@@ -2039,7 +2040,10 @@ it(
         expect(rows).toEqual([{ wait_event: "PgSleep" }]);
       });
       const snapshot = async () => ({
-        device: await ownerDb.herdrDevice.findUniqueOrThrow({ where: { id: device.id } }),
+        device: await ownerDb.herdrDevice.findUniqueOrThrow({
+          where: { id: device.id },
+          omit: { name: true },
+        }),
         coverage: await ownerDb.herdrCoverage.findFirstOrThrow({ where: { deviceId: device.id } }),
         state: await ownerDb.herdrAgentState.findMany({ where: { deviceId: device.id } }),
         identities: await ownerDb.herdrAgentIdentity.findMany({ where: { deviceId: device.id } }),
@@ -2337,7 +2341,12 @@ it(
       expect((await append(0, "baseline", submission)).rowCount).toBe(1);
       expect((await append(1, "heartbeat", submission)).rowCount).toBe(0);
       expect(
-        (await ownerDb.herdrDevice.findUniqueOrThrow({ where: { id: device.id } })).freshAt,
+        (
+          await ownerDb.herdrDevice.findUniqueOrThrow({
+            where: { id: device.id },
+            select: { freshAt: true },
+          })
+        ).freshAt,
       ).toBeNull();
       expect((await append(1, "heartbeat", randomUUID())).rowCount).toBe(1);
       await expect(
@@ -2466,14 +2475,18 @@ it(
       }
       await appendBackfill(backfillDevice.id);
       const preservedGrants = (await effectiveExisting()).rows;
-      const preservedDevice = await ownerDb.herdrDevice.findUnique({ where: { id: device.id } });
+      const preservedDevice = await ownerDb.herdrDevice.findUniqueOrThrow({
+        where: { id: device.id },
+        omit: { name: true },
+      });
       const receiptQuery = { orderBy: { id: "asc" }, omit: { attentionPositions: true } } as const;
       const preservedReceipts = await ownerDb.herdrSubmission.findMany(receiptQuery);
       await deployMigrations(schema);
       expect(await appliedMigrations(schema)).toEqual(MIGRATIONS);
-      expect(await ownerDb.herdrDevice.findUnique({ where: { id: device.id } })).toEqual(
-        preservedDevice,
-      );
+      expect(await ownerDb.herdrDevice.findUnique({ where: { id: device.id } })).toEqual({
+        ...preservedDevice,
+        name: null,
+      });
       expect(await ownerDb.herdrSubmission.findMany(receiptQuery)).toEqual(preservedReceipts);
       expect(
         await ownerDb.herdrSubmission.count({ where: { attentionPositions: { isEmpty: false } } }),
@@ -2748,6 +2761,7 @@ it(
           "credentialDigest",
           "freshAt",
           "id",
+          "name",
           "needsBaseline",
           "revokedAt",
           "sequence",
@@ -2756,7 +2770,9 @@ it(
           "workspaceId",
         ].flatMap((attname) => [
           { relname: "HerdrDevice", attname, op: "SELECT" },
-          ...(attname === "revokedAt" ? [{ relname: "HerdrDevice", attname, op: "UPDATE" }] : []),
+          ...(attname === "revokedAt" || attname === "name"
+            ? [{ relname: "HerdrDevice", attname, op: "UPDATE" }]
+            : []),
         ]),
         ...[
           "attentionPositions",
@@ -2776,9 +2792,30 @@ it(
       ]);
 
       const live = await limited.herdrDevice.create({
-        data: { workspaceId: workspace.id, userId: owner.id, credentialDigest: Buffer.alloc(32) },
-        select: { id: true },
+        data: {
+          workspaceId: workspace.id,
+          userId: owner.id,
+          credentialDigest: Buffer.alloc(32),
+          name: "Desk",
+        },
+        select: { id: true, name: true },
       });
+      expect(live.name).toBe("Desk");
+      expect(
+        await limited.herdrDevice.update({
+          where: { id: device.id },
+          data: { name: "Archive" },
+          select: { name: true, revokedAt: true },
+        }),
+      ).toEqual({ name: "Archive", revokedAt: preservedDevice.revokedAt });
+      const extraGrants = await connection.query(
+        `
+        SELECT has_column_privilege($1, '"HerdrDevice"', 'name', 'SELECT,INSERT,UPDATE,REFERENCES') AS reader,
+               has_column_privilege('devws_app_runtime', '"HerdrDevice"', 'name', 'REFERENCES') AS reference
+      `,
+        [reader],
+      );
+      expect(extraGrants.rows).toEqual([{ reader: false, reference: false }]);
       const baseline = herdrBaseline();
       await connection.query("SET ROLE devws_app_runtime");
       const save = (

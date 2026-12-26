@@ -23,15 +23,18 @@ export const HerdrReading = z.object({
   observedAt: z.iso.datetime({ precision: 3 }),
 });
 
-export const HerdrTarget = z.discriminatedUnion("type", [
-  z.strictObject({ type: z.literal("project"), projectId: z.uuid() }),
-  z.strictObject({ type: z.literal("task"), projectId: z.uuid(), taskId: z.uuid() }),
-  z.strictObject({
-    type: z.literal("workSession"),
-    projectId: z.uuid(),
-    workSessionId: z.uuid(),
-  }),
-]);
+function targetSchema(object: typeof z.strictObject | typeof z.object) {
+  return z.discriminatedUnion("type", [
+    object({ type: z.literal("project"), projectId: z.uuid() }),
+    object({ type: z.literal("task"), projectId: z.uuid(), taskId: z.uuid() }),
+    object({
+      type: z.literal("workSession"),
+      projectId: z.uuid(),
+      workSessionId: z.uuid(),
+    }),
+  ]);
+}
+export const HerdrTarget = targetSchema(z.strictObject);
 
 export const HerdrLinkInput = z.strictObject({
   agent: HerdrAgentIdentity,
@@ -53,31 +56,6 @@ export const HerdrTargetOptions = z.object({
   hasMore: z.boolean(),
 });
 export type HerdrTargetOptions = z.infer<typeof HerdrTargetOptions>;
-
-const HerdrAssociation = z.strictObject({
-  id: HerdrId,
-  agent: HerdrAgentIdentity,
-  target: HerdrTarget,
-  label: TargetLabel,
-  archived: z.boolean(),
-});
-
-const marker = z.strictObject({
-  kind: z.enum(["gap", "baseline"]),
-  streamId: HerdrId,
-  receivedAt: z.iso.datetime({ precision: 3 }),
-});
-
-const observedActivity = z.strictObject({
-  agentType: z.enum(herdrAgentTypes),
-  sessions: z.int().nonnegative(),
-  observations: z.int().nonnegative(),
-  attentionEvents: z.int().nonnegative(),
-  observedMilliseconds: z.record(
-    z.enum(["idle", "working", "blocked", "done"]),
-    z.int().nonnegative(),
-  ),
-});
 
 export const herdrDeviceListLimit = 20;
 export const herdrMonitoringLinkLimit = 50;
@@ -126,76 +104,129 @@ function boundedArray<T extends z.ZodType>(item: T, limit: number) {
 }
 
 const checkedAt = z.iso.datetime({ precision: 3 });
-const DeviceSummary = z.strictObject({
-  id: HerdrId,
-  freshness: z.enum(["online", "offline", "revoked"]),
-  coverage: z.enum(["current", "stale", "awaitingBaseline"]),
-  lastHeartbeatAt: checkedAt.nullable(),
-  streamId: HerdrId.nullable(),
-});
-const Activity = z.strictObject({
-  windowStart: checkedAt,
-  limited: z.boolean(),
-  byAgentType: boundedArray(observedActivity, herdrAgentTypes.length),
-});
-const ProjectActivity = z.strictObject({
-  projectId: z.uuid(),
-  label: TargetLabel,
-  byAgentType: boundedArray(observedActivity, herdrAgentTypes.length),
-});
-const Device = DeviceSummary.extend({
-  readings: boundedArray(HerdrReading.strict(), HERDR_MAX_BATCH),
-  readingsTruncated: z.boolean(),
-  activity: Activity.extend({ byProject: ProjectActivity.array() }),
-  attention: boundedArray(
-    z.strictObject({
-      receiptId: HerdrId,
-      agentSessionId: HerdrId,
-      agentType: z.enum(herdrAgentTypes),
-      observedAt: checkedAt,
-    }),
-    herdrMonitoringAttentionLimit,
-  ),
-  attentionTruncated: z.boolean(),
-  olderAlertCursor: z.string().max(160).nullable(),
-  newerAlertCursor: z.string().max(160).nullable(),
-  history: boundedArray(
-    z.union([
-      marker,
-      HerdrReading.strict().extend({ kind: z.literal("observation"), streamId: HerdrId }),
-    ]),
-    herdrMonitoringHistoryLimit,
-  ),
-  historyTruncated: z.boolean(),
-});
+const milliseconds = z.record(
+  z.enum(["idle", "working", "blocked", "done"]),
+  z.int().nonnegative(),
+);
 
-export const HerdrMonitoring = z.strictObject({
-  checkedAt,
-  devicesTruncated: z.boolean().optional(),
-  devices: Device.array(),
-  associations: HerdrAssociation.array(),
-  associationsTruncated: z.boolean(),
-});
-export type HerdrMonitoring = z.infer<typeof HerdrMonitoring>;
+// The server rejects extra fields. Clients discard them before they build MCP results.
+function monitoringSchemas(strict: boolean) {
+  const object = strict ? z.strictObject : z.object;
+  const reading = strict ? HerdrReading.strict() : HerdrReading;
+  const HerdrAssociation = object({
+    id: HerdrId,
+    agent: strict ? HerdrAgentIdentity : HerdrAgentIdentity.strip(),
+    target: strict ? HerdrTarget : targetSchema(z.object),
+    label: TargetLabel,
+    archived: z.boolean(),
+  });
 
-export const HerdrMonitoringSummary = z.strictObject({
-  checkedAt,
-  devicesTruncated: z.boolean(),
-  devices: boundedArray(DeviceSummary, herdrDeviceListLimit),
-});
-export type HerdrMonitoringSummary = z.infer<typeof HerdrMonitoringSummary>;
+  const marker = object({
+    kind: z.enum(["gap", "baseline"]),
+    streamId: HerdrId,
+    receivedAt: z.iso.datetime({ precision: 3 }),
+  });
 
-export const HerdrMonitoringDetail = HerdrMonitoring.omit({ devicesTruncated: true }).extend({
-  devices: boundedArray(
-    Device.extend({
-      activity: Activity.extend({
-        byProject: boundedArray(ProjectActivity, herdrMonitoringLinkLimit),
+  const observedActivity = object({
+    agentType: z.enum(herdrAgentTypes),
+    sessions: z.int().nonnegative(),
+    observations: z.int().nonnegative(),
+    attentionEvents: z.int().nonnegative(),
+    observedMilliseconds: strict
+      ? milliseconds
+      : z
+          .object(
+            Object.fromEntries(
+              milliseconds.keyType.options.map((key) => [key, milliseconds.valueType]),
+            ),
+          )
+          .pipe(milliseconds),
+  });
+
+  const DeviceSummary = object({
+    id: HerdrId,
+    freshness: z.enum(["online", "offline", "revoked"]),
+    coverage: z.enum(["current", "stale", "awaitingBaseline"]),
+    lastHeartbeatAt: checkedAt.nullable(),
+    streamId: HerdrId.nullable(),
+  });
+  const Activity = object({
+    windowStart: checkedAt,
+    limited: z.boolean(),
+    byAgentType: boundedArray(observedActivity, herdrAgentTypes.length),
+  });
+  const ProjectActivity = object({
+    projectId: z.uuid(),
+    label: TargetLabel,
+    byAgentType: boundedArray(observedActivity, herdrAgentTypes.length),
+  });
+  const Device = DeviceSummary.extend({
+    readings: boundedArray(reading, HERDR_MAX_BATCH),
+    readingsTruncated: z.boolean(),
+    activity: Activity.extend({ byProject: ProjectActivity.array() }),
+    attention: boundedArray(
+      object({
+        receiptId: HerdrId,
+        agentSessionId: HerdrId,
+        agentType: z.enum(herdrAgentTypes),
+        observedAt: checkedAt,
       }),
-    }),
-    1,
-  ),
-  associations: boundedArray(HerdrAssociation, herdrMonitoringLinkLimit),
-});
+      herdrMonitoringAttentionLimit,
+    ),
+    attentionTruncated: z.boolean(),
+    olderAlertCursor: z.string().max(160).nullable(),
+    newerAlertCursor: z.string().max(160).nullable(),
+    history: boundedArray(
+      z.union([marker, reading.extend({ kind: z.literal("observation"), streamId: HerdrId })]),
+      herdrMonitoringHistoryLimit,
+    ),
+    historyTruncated: z.boolean(),
+  });
+
+  const HerdrMonitoring = object({
+    checkedAt,
+    devicesTruncated: z.boolean().optional(),
+    devices: Device.array(),
+    associations: HerdrAssociation.array(),
+    associationsTruncated: z.boolean(),
+  });
+
+  const HerdrMonitoringSummary = object({
+    checkedAt,
+    devicesTruncated: z.boolean(),
+    devices: boundedArray(DeviceSummary, herdrDeviceListLimit),
+  });
+
+  const HerdrMonitoringDetail = HerdrMonitoring.omit({ devicesTruncated: true }).extend({
+    devices: boundedArray(
+      Device.extend({
+        activity: Activity.extend({
+          byProject: boundedArray(ProjectActivity, herdrMonitoringLinkLimit),
+        }),
+      }),
+      1,
+    ),
+    associations: boundedArray(HerdrAssociation, herdrMonitoringLinkLimit),
+  });
+
+  return { HerdrMonitoring, HerdrMonitoringSummary, HerdrMonitoringDetail };
+}
+
+export const { HerdrMonitoring, HerdrMonitoringSummary, HerdrMonitoringDetail } =
+  monitoringSchemas(true);
+export type HerdrMonitoring = z.infer<typeof HerdrMonitoring>;
+export type HerdrMonitoringSummary = z.infer<typeof HerdrMonitoringSummary>;
 
 export const HerdrMonitoringSummaryResponse = z.strictObject({ data: HerdrMonitoringSummary });
 export const HerdrMonitoringDetailResponse = z.strictObject({ data: HerdrMonitoringDetail });
+
+const client = monitoringSchemas(false);
+// An error envelope cannot also be a successful result.
+export const HerdrMonitoringSummaryReader = z.object({
+  data: client.HerdrMonitoringSummary,
+  error: z.never().optional(),
+});
+export const HerdrMonitoringDetailReader = z.object({
+  data: client.HerdrMonitoringDetail,
+  error: z.never().optional(),
+});

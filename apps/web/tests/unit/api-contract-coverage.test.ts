@@ -253,6 +253,7 @@ const requestExamples: Record<string, Record<string, unknown>> = {
     observations: [],
   },
   HerdrEnrollmentInput: { enroll: true },
+  RenameHerdrDeviceInput: { name: "Desk" },
   EmptyObject: {},
   HerdrLinkInput: {
     agent: { deviceId: id, streamId: id, agentSessionId: id },
@@ -373,6 +374,7 @@ const errorGroups: [number[], string[]][] = [
       "finalizeInvoice",
       "revokeProjectTerminalToken",
       "enrollHerdrDevice",
+      "renameHerdrDevice",
       "revokeHerdrDevice",
     ],
   ],
