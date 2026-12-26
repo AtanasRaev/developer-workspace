@@ -6,7 +6,7 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Added
 
-- Implemented [herdr-core intake](docs/herdr-core.md#server-intake-implemented-a2-part-1) for Personal devices. Version 1 accepts one provider per stream. The monitoring API returns the provider with each reading. The CLI does not upload herdr-core readings.
+- Implemented [herdr-core intake](docs/herdr-core.md#server-intake-implemented-a2-part-1) for Personal devices. Version 1 accepts one provider per stream. The monitoring API returns the provider with each reading. Restart local MCP with the current CLI. The CLI does not upload herdr-core readings.
 
 <!-- api-breaking-change-approved: sha256:cb4e0cfc40e0540224dd46d4ea004fb02f47001b23140a5151e3c463eac789ec The intake union accepts a second provider. Monitoring adds the provider to readings. Existing Herdr submissions stay valid. Update strict monitoring readers to accept the new field. -->
 
