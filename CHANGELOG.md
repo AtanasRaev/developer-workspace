@@ -6,6 +6,8 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Added
 
+- The [DevAxis application frame](docs/frontend.md#application-frame-implemented-u1) gives signed-in users a workspace switch, a sidebar and a menu for narrow screens. The sidebar can show only icons. Navigation stays available while a page loads or shows an error.
+
 - The four GitHub lists now include [linked tasks and visible completed sessions](docs/api.md#github-list-items-and-linked-work-implemented-g7). Pull requests and issues include creation and update times. Pull requests also include branch names and a fork flag. Issues include the GitHub author.
 
 - Personal owners can name Herdr devices at enrollment. They can change or clear a name with `PATCH /api/v1/workspaces/{id}/herdr-devices/{deviceId}`.

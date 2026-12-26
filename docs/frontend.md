@@ -4,16 +4,16 @@ This document describes the web user interface of `apps/web`. The security rules
 
 ## Pages (Implemented, v0.0.5)
 
-| Path       | File                         | Access          | Content                                                                                    |
-| ---------- | ---------------------------- | --------------- | ------------------------------------------------------------------------------------------ |
-| `/`        | `src/app/page.tsx`           | All             | Product name and links to sign-in and sign-up. With a valid session: a link to `/app`.     |
-| `/sign-up` | `src/app/sign-up/page.tsx`   | All             | Registration form for your name and email address. With a valid session: a link to `/app`. |
-| `/sign-in` | `src/app/sign-in/page.tsx`   | All             | Sign-in form (email, password). With a valid session: a link to `/app`.                    |
-| `/app`     | `src/app/(app)/app/page.tsx` | Signed-in users | User name, workspaces and roles, and the Personal workspace dashboard                      |
-| Unknown    | `src/app/not-found.tsx`      | All             | "Page not found" (`404`) and a link to `/`                                                 |
+| Path       | File                                    | Access          | Content                                                                                    |
+| ---------- | --------------------------------------- | --------------- | ------------------------------------------------------------------------------------------ |
+| `/`        | `src/app/page.tsx`                      | All             | Product name and links to sign-in and sign-up. With a valid session: a link to `/app`.     |
+| `/sign-up` | `src/app/sign-up/page.tsx`              | All             | Registration form for your name and email address. With a valid session: a link to `/app`. |
+| `/sign-in` | `src/app/sign-in/page.tsx`              | All             | Sign-in form (email, password). With a valid session: a link to `/app`.                    |
+| `/app`     | `src/app/(app)/app/(overview)/page.tsx` | Signed-in users | User name, workspaces and roles, and the Personal workspace dashboard                      |
+| Unknown    | `src/app/not-found.tsx`                 | All             | "Page not found" (`404`) and a link to `/`                                                 |
 
-- The `(app)` layout (`src/app/(app)/layout.tsx`) checks the session on the server. Without a valid session, it redirects to `/sign-in`. The layout shows the product name, the name of the user and a sign-out button.
-- `src/app/(app)/loading.tsx` shows a loading state. `src/app/(app)/error.tsx` and `src/app/error.tsx` show a generic message and a retry button. They never show the error message. The heading of the error page is its `h1`. The root `error.tsx` is necessary because the `error.tsx` of a segment does not catch errors from the layout of the same segment.
+- The layout for `/app` (`src/app/(app)/app/layout.tsx`) checks the session on the server. Without a valid session, it redirects to `/sign-in`. The admin layout checks platform access.
+- The overview, workspace, settings, invitations and admin layouts show the application frame. Each segment has a loading message, a page error and a page for missing records. The frame stays available in each state. A frame error shows **Try again**, **Overview** and **Sign out**. Error pages do not show internal error details.
 - The first page of the overview lists the 20 newest workspaces. Select **Next workspace page** to see more workspaces. On a later page, select **First workspace page** to return to the start. Your Personal workspace appears first on each page.
 
 ## Team workspace creation (Implemented, v0.4)
@@ -157,11 +157,13 @@ The platform admin user page shows the source of each grant and labels the reser
 
 ## Application frame (Implemented, U1)
 
-Select **DevAxis** or **Overview** to open the overview. On a narrow screen, select **Open menu** first. On a wide screen, select **Collapse sidebar** to hide the sidebar. Select **Expand sidebar** to show it again.
+Select **DevAxis** or **Overview** to open the overview. On a narrow screen, select **Open menu** first. On a wide screen, select **Collapse sidebar** to show only the icons. Move the pointer to an icon or use Tab to see its label. Select **Expand sidebar** to show all labels. The [sidebar cookie](security.md#sidebar-preference-implemented-u1) keeps this setting on page loads.
 
-Open the workspace switch below the logo. **Personal** opens the overview. Each Team link shows your role and opens the Team project list. Select **More Teams** to load the next page. **Team invitations** opens the inbox. **Create Team** goes to the form on the overview.
+On a narrow screen, you can open the menu, follow a link and sign out before JavaScript starts. Select the area outside the menu to close it. **Send feedback** appears when the form is ready.
 
-The server checks membership before it builds the workspace links. A Team Member sees **Projects**, **Work status**, and **Online presence**. The project page still has the timer, tasks, and received reports. The owner also has links to time, clients, the cost report, members, and workspace settings. Each page and API operation checks access separately.
+Open the workspace switch below the logo. **Personal** opens the overview. Each Team link shows your role and opens the Team project list. Select **More Teams** to load the next page. **Team invitations** opens the inbox. **Create Team** moves focus to **Team workspaces** above the form on the overview.
+
+The server checks membership before it builds the workspace links. A Team Member sees **Projects**, **Work status**, and **Online presence**. The project page still has the timer, tasks, and received reports. The owner also has links to **Time overview**, clients, the cost report, members and workspace settings. A Team administrator has a link to workspace settings. Each page and API operation checks access separately.
 
 The header shows the page title, workspace name, **Beta**, and **Send feedback**. The bottom of the sidebar has **Account settings**, **Help / Get started**, your profile, and **Sign out**.
 
