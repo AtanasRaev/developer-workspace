@@ -17,6 +17,7 @@ const endpoint = "ep-production.region.aws.neon.tech";
 const stable = "https://stable.example.com";
 const candidate = "https://candidate.vercel.app";
 const env = {
+  DEPLOY_SHA: "a".repeat(40),
   PRODUCTION_DB_ENDPOINT: endpoint,
   PRODUCTION_ORIGIN: stable,
   DIRECT_URL: `postgresql://devws_prod_migrate:synthetic@${endpoint}/devws_prod?sslmode=verify-full`,
@@ -327,6 +328,7 @@ function releaseFixture(initial: string | null = "dpl_Previous") {
   let job: AliasRequest | undefined;
   const calls: string[] = [];
   const controls = {
+    candidateInfo: { meta: { githubCommitSha: env.DEPLOY_SHA } } as Record<string, unknown>,
     stage() {},
     promote: () => {
       controls.finishPromotion();
@@ -389,6 +391,7 @@ function releaseFixture(initial: string | null = "dpl_Previous") {
         ? Response.json({
             id,
             projectId: env.VERCEL_PROJECT_ID,
+            ...(url.pathname.endsWith("candidate.vercel.app") ? controls.candidateInfo : {}),
             readyState: "READY",
             target: "production",
           })
@@ -462,6 +465,38 @@ const pendingPromotion = {
   requestedAt: 1,
   jobStatus: "pending",
 };
+
+it.each([
+  {},
+  { meta: {} },
+  { meta: { githubCommitSha: "b".repeat(40) } },
+  { meta: { githubCommitSha: env.DEPLOY_SHA }, gitSource: { sha: "b".repeat(40) } },
+  { meta: { githubCommitSha: env.DEPLOY_SHA, gitCommitSha: "b".repeat(40) } },
+])("stops before promotion without a matching candidate commit %#", async (info) => {
+  const release = releaseFixture();
+  release.controls.candidateInfo = info;
+  await expect(release.run()).rejects.toThrow("candidate verification failed");
+  expect(release.calls).toEqual(["stage"]);
+  expect(release.assignment()).toBe("dpl_Previous");
+});
+
+it.each([{ gitSource: { sha: env.DEPLOY_SHA } }, { meta: { gitCommitSha: env.DEPLOY_SHA } }])(
+  "accepts a matching Vercel commit field %#",
+  async (info) => {
+    const release = releaseFixture();
+    release.controls.candidateInfo = info;
+    await release.run();
+    expect(release.calls).toContain("promote");
+  },
+);
+
+it("requires the run SHA before staging", async () => {
+  const stage = vi.fn();
+  await expect(releaseProduction({ ...env, DEPLOY_SHA: "" }, { stage }, vi.fn())).rejects.toThrow(
+    "Invalid production release configuration",
+  );
+  expect(stage).not.toHaveBeenCalled();
+});
 
 it("checks the protected candidate before promotion and the public deployment afterward", async () => {
   const release = releaseFixture();

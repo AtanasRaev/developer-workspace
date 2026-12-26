@@ -27,6 +27,7 @@ export async function releaseProduction(
   const { VERCEL_TOKEN, VERCEL_ORG_ID, VERCEL_PROJECT_ID, VERCEL_AUTOMATION_BYPASS_SECRET } = env;
   if (
     !stable ||
+    !/^[0-9a-f]{40}$/.test(env.DEPLOY_SHA ?? "") ||
     !VERCEL_TOKEN ||
     !VERCEL_AUTOMATION_BYPASS_SECRET ||
     !/^team_[A-Za-z0-9]+$/.test(VERCEL_ORG_ID ?? "") ||
@@ -78,6 +79,17 @@ export async function releaseProduction(
       data.target !== "production"
     ) {
       throw new Error("Unexpected production deployment assignment.");
+    }
+    if (hostname !== stableHost) {
+      // GET /v13/deployments reports the GitHub commit in deployment metadata.
+      const commits = [
+        data.meta?.githubCommitSha,
+        data.meta?.gitCommitSha,
+        data.gitSource?.sha,
+      ].filter((sha) => sha !== undefined);
+      if (!commits.length || commits.some((sha) => sha !== env.DEPLOY_SHA)) {
+        throw new Error("The candidate commit does not match the run.");
+      }
     }
     return data.id as string;
   }

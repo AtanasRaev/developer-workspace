@@ -1,28 +1,13 @@
 /**
- * Deploy guard for `.github/workflows/deploy-dev.yml` (docs/deployment.md, "Deploy guard").
- *
- * The deploy workflow checks these rules before deployment.
- *
- *   (a) The run was dispatched on the branch `refs/heads/main` (not another branch, not a tag).
- *   (b) The commit to deploy is the current tip of `main` (checked again before the migration
- *       and before the deployment).
- *   (c) A successful CI run (`.github/workflows/ci.yml`, job `Verify`) exists for this exact
- *       commit, for a `push` event on `main`. The guard reads the CI runs page by page and stops
- *       at the first qualifying run.
- *
- * These checks protect against mistakes. They do not protect against a person with write access,
- * because that person can change this file or the workflow on a branch.
- *
- * Usage (Node.js type stripping, no imports outside `node:`):
- *   node apps/web/scripts/deploy-guard.ts all   checks (a), (b) and (c)
- *   node apps/web/scripts/deploy-guard.ts tip   checks (a) and (b)
- *
- * Environment: GITHUB_TOKEN (permissions `contents: read`, `actions: read`), GITHUB_REPOSITORY,
- * GITHUB_API_URL (optional), GITHUB_REF, GITHUB_REF_TYPE, DEPLOY_SHA.
- * The output contains commit SHAs and fixed messages only.
+ * Development uses main (all, tip). Production uses release/v1.0 (production-all,
+ * production-tip). Both check the ref and current tip before each critical step.
+ * The full check requires successful push CI with Verify for the exact commit.
+ * Production also requires the reviewed PR tree. See docs/deployment.md.
+ * Node.js runs this file before dependency installation. Print only fixed messages and SHAs.
  */
 
-export const MAIN_REF = "refs/heads/main";
+const RELEASE = "release/v1.0";
+type Branch = "main" | typeof RELEASE;
 export const CI_WORKFLOW_PATH = ".github/workflows/ci.yml";
 export const CI_JOB_NAME = "Verify";
 /** Runs per page of the CI run list (the GitHub maximum). */
@@ -74,35 +59,43 @@ export function statusMessage(status: number): string {
   return STATUS_MESSAGES[status] ?? "GitHub API request failed (other status).";
 }
 
-/** (a) The run must be on the branch main. A tag or another branch is refused. */
-export function checkRef(ref: string | undefined, refType: string | undefined): void {
-  if (refType !== "branch" || ref !== MAIN_REF) {
+/** (a) The run must be on the target branch. A tag or another branch is refused. */
+export function checkRef(
+  ref: string | undefined,
+  refType: string | undefined,
+  branch: Branch = "main",
+): void {
+  if (refType !== "branch" || ref !== `refs/heads/${branch}`) {
     // Fixed text only: the ref name comes from the dispatcher and is not printed.
     throw new GuardError(
-      "The deploy workflow runs only on the branch main. This run is on another branch or a tag.",
+      `The deploy workflow runs only on the branch ${branch}. This run is on another branch or a tag.`,
     );
   }
 }
 
-/** (b) The commit must be the current tip of main. */
-export function checkTip(sha: string, tip: string | undefined): void {
+/** (b) The commit must be the current tip of the target branch. */
+export function checkTip(sha: string, tip: string | undefined, branch: Branch = "main"): void {
   if (!SHA.test(sha)) throw new GuardError("The commit SHA to deploy is not valid.");
   if (tip !== sha) {
     // Only a validated SHA is printed.
     const shown = tip !== undefined && SHA.test(tip) ? tip : "unknown";
     throw new GuardError(
-      `${sha} is not the tip of main (the tip is ${shown}). Run the workflow again on main.`,
+      `${sha} is not the tip of ${branch} (the tip is ${shown}). Run the workflow again on ${branch}.`,
     );
   }
 }
 
-/** True when the run is a completed, successful CI run of a push to main for this commit. */
-export function isSuccessfulCiPush(run: WorkflowRun, sha: string): boolean {
+/** True when the run is a completed, successful CI run of a push to the target branch for this commit. */
+export function isSuccessfulCiPush(
+  run: WorkflowRun,
+  sha: string,
+  branch: Branch = "main",
+): boolean {
   const path = run.path ?? "";
   return (
     (path === CI_WORKFLOW_PATH || path.startsWith(`${CI_WORKFLOW_PATH}@`)) &&
     run.event === "push" &&
-    run.head_branch === "main" &&
+    run.head_branch === branch &&
     run.head_sha === sha &&
     run.status === "completed" &&
     run.conclusion === "success"
@@ -125,13 +118,14 @@ export async function findSuccessfulCiRun(
   sha: string,
   runs: Iterable<WorkflowRun> | AsyncIterable<WorkflowRun>,
   jobsOf: (runId: number) => Promise<readonly WorkflowJob[]>,
+  branch: Branch = "main",
 ): Promise<number> {
   for await (const run of runs) {
-    if (!isSuccessfulCiPush(run, sha)) continue;
+    if (!isSuccessfulCiPush(run, sha, branch)) continue;
     if (hasSuccessfulVerifyJob(await jobsOf(run.id))) return run.id;
   }
   throw new GuardError(
-    `No successful CI run (job ${CI_JOB_NAME}) exists for ${sha} on a push to main. Wait for CI, or push again.`,
+    `No successful CI run (job ${CI_JOB_NAME}) exists for ${sha} on a push to ${branch}. Wait for CI, or push again.`,
   );
 }
 
@@ -283,8 +277,31 @@ export function hasNextPage(link: string | null): boolean {
   }
 }
 
+function validSha(value: unknown): value is string {
+  return typeof value === "string" && SHA.test(value);
+}
+
+function timestamp(value: unknown): number {
+  if (typeof value !== "string") {
+    throw new GuardError("Missing or invalid review or merge time.");
+  }
+  const time = Date.parse(value);
+  if (
+    !Number.isFinite(time) ||
+    new Date(time).toISOString().replace(".000Z", "Z") !== value ||
+    value.length !== 20
+  ) {
+    throw new GuardError("Invalid review or merge time.");
+  }
+  return time;
+}
+
 /** A small GitHub REST API client. It never prints the token or a response body. */
-export function githubApi(env: Readonly<Record<string, string | undefined>>, fetchFn: Fetch) {
+export function githubApi(
+  env: Readonly<Record<string, string | undefined>>,
+  fetchFn: Fetch,
+  branch: Branch = "main",
+) {
   const token = env.GITHUB_TOKEN;
   const repository = env.GITHUB_REPOSITORY;
   if (!token) throw new StopError("GITHUB_TOKEN is not set.");
@@ -292,7 +309,10 @@ export function githubApi(env: Readonly<Record<string, string | undefined>>, fet
     throw new StopError("GITHUB_REPOSITORY is not valid.");
   }
   const base = `${env.GITHUB_API_URL ?? "https://api.github.com"}/repos/${repository}`;
-  const request = async (path: string): Promise<{ body: unknown; next: boolean }> => {
+  const request = async (
+    path: string,
+    singlePage = false,
+  ): Promise<{ body: unknown; next: boolean }> => {
     let response: Awaited<ReturnType<Fetch>>;
     try {
       response = await fetchFn(`${base}${path}`, {
@@ -315,16 +335,57 @@ export function githubApi(env: Readonly<Record<string, string | undefined>>, fet
     if (typeof body !== "object" || body === null) {
       throw new StopError("The GitHub API response is not a JSON object.");
     }
-    return { body, next: hasNextPage(response.headers.get("link")) };
+    const link = response.headers.get("link");
+    // Review evidence must fit on one page. Never treat a malformed link as proof of completeness.
+    if (singlePage && link !== null) throw new GuardError("Incomplete review evidence.");
+    return { body, next: hasNextPage(link) };
   };
   const get = async (path: string): Promise<unknown> => (await request(path)).body;
+  async function tree(sha: string) {
+    const commit = (await get(`/git/commits/${sha}`)) as { sha?: string; tree?: { sha?: string } };
+    if (commit.sha !== sha || !validSha(commit.tree?.sha)) {
+      throw new GuardError("Cannot verify the commit tree.");
+    }
+    return commit.tree.sha;
+  }
+
   return {
-    async tipOfMain(): Promise<string | undefined> {
-      const branch = (await get("/branches/main")) as { commit?: { sha?: string } };
-      return branch.commit?.sha;
+    /** (d) A squash changes the SHA. Compare the complete trees of the two commits. */
+    async checkReview(sha: string) {
+      const { body: pulls } = await request(`/commits/${sha}/pulls?per_page=100`, true);
+      if (!Array.isArray(pulls) || pulls.length !== 1) {
+        throw new GuardError("Expected one associated pull request.");
+      }
+      const [pr] = pulls;
+      const head = pr?.head?.sha;
+      if (pr?.base?.ref !== RELEASE || pr.merge_commit_sha !== sha || !validSha(head)) {
+        throw new GuardError("Expected the merge commit of a release/v1.0 pull request.");
+      }
+      const merged = timestamp(pr.merged_at);
+      const { body: statuses } = await request(`/commits/${head}/statuses?per_page=100`, true);
+      if (
+        !Array.isArray(statuses) ||
+        statuses.some((status) => typeof status?.context !== "string")
+      ) {
+        throw new GuardError("Invalid commit status list.");
+      }
+      // GitHub returns statuses newest first. An older success cannot override a newer failure.
+      const review = statuses.find((status) => status.context === "independent-review");
+      if (review?.state !== "success" || timestamp(review.created_at) >= merged) {
+        throw new GuardError("The PR head needs a successful independent-review before merge.");
+      }
+      if ((await tree(sha)) !== (await tree(head))) {
+        throw new GuardError("The release tree differs from the reviewed tree.");
+      }
+    },
+    async tip(): Promise<string | undefined> {
+      const result = (await get(`/branches/${encodeURIComponent(branch)}`)) as {
+        commit?: { sha?: string };
+      };
+      return result.commit?.sha;
     },
     /**
-     * The CI runs of pushes to main for the commit, newest first, one page at a time. The guard
+     * The CI runs of pushes to the target branch for the commit, newest first, one page at a time. The guard
      * requests the next page only when the response has a `Link` header with `rel="next"`.
      * After `MAX_RUN_PAGES` pages the guard stops (fails closed), because GitHub returns no runs
      * past that point.
@@ -333,7 +394,7 @@ export function githubApi(env: Readonly<Record<string, string | undefined>>, fet
       for (let page = 1; page <= MAX_RUN_PAGES; page += 1) {
         // GitHub can omit completed runs when the request filters by status.
         const query = new URLSearchParams({
-          branch: "main",
+          branch,
           event: "push",
           head_sha: sha,
           per_page: String(RUN_PAGE_SIZE),
@@ -344,7 +405,7 @@ export function githubApi(env: Readonly<Record<string, string | undefined>>, fet
         if (!next) return;
       }
       throw new GuardError(
-        `No successful CI run (job ${CI_JOB_NAME}) for ${sha} in the first ${MAX_RUN_PAGES * RUN_PAGE_SIZE} CI runs of pushes to main. Push again to start a new CI run.`,
+        `No successful CI run (job ${CI_JOB_NAME}) for ${sha} in the first ${MAX_RUN_PAGES * RUN_PAGE_SIZE} CI runs of pushes to ${branch}. Push again to start a new CI run.`,
       );
     },
     async jobs(runId: number): Promise<WorkflowJob[]> {
@@ -364,17 +425,21 @@ export async function main(
   log: (line: string) => void = console.log,
 ): Promise<number> {
   try {
-    if (mode !== "all" && mode !== "tip") throw new StopError("Usage: deploy-guard.ts all | tip");
+    const production = mode === "production-all" || mode === "production-tip";
+    const branch = production ? RELEASE : "main";
+    if (!production && mode !== "all" && mode !== "tip")
+      throw new StopError("Usage: deploy-guard.ts all | tip");
     const sha = env.DEPLOY_SHA ?? "";
-    checkRef(env.GITHUB_REF, env.GITHUB_REF_TYPE);
-    const api = githubApi(env, fetchFn);
-    checkTip(sha, await api.tipOfMain());
-    if (mode === "all") {
-      await findSuccessfulCiRun(sha, api.ciRuns(sha), (id) => api.jobs(id));
+    checkRef(env.GITHUB_REF, env.GITHUB_REF_TYPE, branch);
+    const api = githubApi(env, fetchFn, branch);
+    checkTip(sha, await api.tip(), branch);
+    if (mode === "all" || mode === "production-all") {
+      await findSuccessfulCiRun(sha, api.ciRuns(sha), (id) => api.jobs(id), branch);
+      if (production) await api.checkReview(sha);
       // The run ID is not printed: the output contains commit SHAs and fixed messages only.
-      log(`A successful CI run (job ${CI_JOB_NAME}) exists for ${sha} on a push to main.`);
+      log(`A successful CI run (job ${CI_JOB_NAME}) exists for ${sha} on a push to ${branch}.`);
     }
-    log(`${sha} is the tip of main.`);
+    log(`${sha} is the tip of ${branch}.`);
     return 0;
   } catch (error) {
     if (error instanceof GuardError) {

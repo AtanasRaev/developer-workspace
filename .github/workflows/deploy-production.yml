@@ -1,8 +1,13 @@
-# Manual deploy of main to the separate production project. See docs/deployment.md.
+# Manual hotfix deployment to the separate production project. See docs/deployment.md.
 name: Deploy production
 
 on:
   workflow_dispatch:
+    inputs:
+      commit_sha:
+        description: Full lowercase SHA of the squash commit on release/v1.0
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -21,32 +26,47 @@ env:
   NEXT_TELEMETRY_DISABLED: "1"
 
 jobs:
+  # GitHub checks environment protection before any step of a protected job.
+  validate:
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: Check the release branch and requested commit
+        env:
+          REF: ${{ github.ref }}
+          REF_TYPE: ${{ github.ref_type }}
+          REQUESTED_SHA: ${{ inputs.commit_sha }}
+        run: |
+          if [ "$REF" = refs/heads/main ]; then
+            echo "::error::Production deployments of main are blocked until the owner approves the release."
+            exit 1
+          fi
+          if [ "$REF_TYPE" != branch ] || [ "$REF" != refs/heads/release/v1.0 ]; then
+            echo "::error::Production requires the branch release/v1.0."
+            exit 1
+          fi
+          if [[ ! "$REQUESTED_SHA" =~ ^[0-9a-f]{40}$ || "$REQUESTED_SHA" != "$GITHUB_SHA" ]]; then
+            echo "::error::Enter the full lowercase SHA of the run commit."
+            exit 1
+          fi
+
   deploy:
+    needs: validate
     name: Deploy production
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: production
-    # contents: read for the checkout and the tip of main. actions: read for the CI runs.
+    # Read the release tip, trees, CI jobs, associated PR and review status.
     permissions:
       contents: read
       actions: read
+      pull-requests: read
+      statuses: read
     env:
       PRODUCTION_ORIGIN: ${{ vars.PRODUCTION_ORIGIN }}
       PRODUCTION_DB_ENDPOINT: ${{ secrets.PRODUCTION_DB_ENDPOINT }}
       DEPLOY_SHA: ${{ github.sha }}
     steps:
-      - name: Refuse a run that is not on the branch main
-        # Before the checkout and before any secret: the run must be on refs/heads/main.
-        env:
-          REF: ${{ github.ref }}
-          REF_TYPE: ${{ github.ref_type }}
-        run: |
-          if [ "${REF}" != "refs/heads/main" ] || [ "${REF_TYPE}" != "branch" ]; then
-            echo "::error::The deploy workflow runs only on the branch main. This run is on ${REF_TYPE} ${REF}."
-            exit 1
-          fi
-          echo "The run is on the branch main."
-
       - name: Check out the commit of the run
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,10 +79,10 @@ jobs:
           node-version-file: .nvmrc
           package-manager-cache: false
 
-      - name: Deploy guard (tip of main, successful CI Verify for this commit)
+      - name: Deploy guard (tip of release/v1.0, CI Verify and independent review)
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node apps/web/scripts/deploy-guard.ts all
+        run: node apps/web/scripts/deploy-guard.ts production-all
 
       - name: Check the production environment and mask derived values
         env:
@@ -103,10 +123,10 @@ jobs:
             exit 1
           fi
 
-      - name: Check again that the commit is the tip of main (before the migration)
+      - name: Check again that the commit is the tip of release/v1.0 (before the migration)
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node apps/web/scripts/deploy-guard.ts tip
+        run: node apps/web/scripts/deploy-guard.ts production-tip
 
       - name: Apply migrations and database grants on Neon production
         env:
@@ -128,10 +148,10 @@ jobs:
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PRODUCTION_PROJECT_ID }}
         run: .github/scripts/vercel-cli.sh "vercel build" build --prod
 
-      - name: Check again that the commit is the tip of main (before the deployment)
+      - name: Check again that the commit is the tip of release/v1.0 (before the deployment)
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node apps/web/scripts/deploy-guard.ts tip
+        run: node apps/web/scripts/deploy-guard.ts production-tip
 
       - name: Verify the protected candidate and promote it
         env:
