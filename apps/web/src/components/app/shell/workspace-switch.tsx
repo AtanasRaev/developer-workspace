@@ -38,6 +38,11 @@ export function WorkspaceSwitch({
         cache: "no-store",
         signal: controller.signal,
       });
+      if (controller.signal.aborted) return;
+      if (response.status === 401) {
+        window.location.replace("/sign-in");
+        return;
+      }
       if (!response.ok) throw new Error();
       const { data, pagination }: { data: Choice[]; pagination: Pagination } =
         await response.json();

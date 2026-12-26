@@ -65,9 +65,10 @@ export function countFeedbackSubmissions(email: string): Promise<number> {
 export function seedWorkspacePageTeams(
   owner: keyof typeof E2E_USERS,
   prefix: string,
+  count = 21,
 ): Promise<void> {
   const start = Date.UTC(2025, 0, 2);
-  const ids = Array.from({ length: 21 }, (_, index) => uuidv7(start + index));
+  const ids = Array.from({ length: count }, (_, index) => uuidv7(start + index));
   return withTestDatabase(async (client) => {
     const { rowCount } = await client.query(
       `WITH teams AS (
@@ -82,7 +83,7 @@ export function seedWorkspacePageTeams(
        SELECT id, "ownerId", 'OWNER', now() FROM teams`,
       [ids, E2E_USERS[owner].email, new Date(start), prefix],
     );
-    if (rowCount !== 21) throw new Error("Missing synthetic Team workspaces.");
+    if (rowCount !== count) throw new Error("Missing synthetic Team workspaces.");
   });
 }
 

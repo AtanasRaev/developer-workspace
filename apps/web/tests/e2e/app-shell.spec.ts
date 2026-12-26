@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { BASE_URL, E2E_USERS } from "./support/env";
 import {
   capturedMail,
@@ -274,4 +274,98 @@ test("page failures keep navigation and frame failures keep recovery controls", 
     await signOut.click();
     await expect(page).toHaveURL("/sign-in");
   });
+});
+
+for (const hasTouch of [false, true]) {
+  for (const width of [1280, 390] as const) {
+    const device = hasTouch ? "touch" : "mouse";
+    const user = `shell${device}${width}` as const;
+    test.describe(`${device} at ${width}px`, () => {
+      test.use({ hasTouch, viewport: { width, height: 900 } });
+      test("one press selects each destination with the switch open", async ({ page }) => {
+        test.setTimeout(120_000);
+        await signUp(page, E2E_USERS[user]);
+        const narrow = width < 1024;
+        const press = async (target: Locator, position?: { x: number; y: number }) =>
+          hasTouch ? target.tap({ position }) : target.click({ position });
+        const open = async () => {
+          if (narrow) await press(page.getByRole("button", { name: "Open menu" }));
+        };
+        const choices = page.locator("details[open]");
+        const links = navigation(page)
+          .getByRole("link")
+          .or(
+            page
+              .locator("aside,dialog")
+              .getByRole("link", { name: "Account settings", exact: true }),
+          );
+        for (const count of [0, 20]) {
+          if (count) await seedWorkspacePageTeams(user, "Studio", count);
+          await page.goto("/app");
+          await open();
+          if (count) {
+            await press(workspaceSwitch(page));
+            await press(choices.getByRole("link", { name: "Studio 1 Team · Owner", exact: true }));
+            await expect(page).toHaveURL(/\/projects$/);
+            await open();
+          }
+          const start = page.url();
+          const destinations = await links.evaluateAll((items) =>
+            items.map((item) => item.getAttribute("href")!),
+          );
+          expect(destinations).toHaveLength(count ? 10 : 9);
+          for (const href of destinations) {
+            if (page.url() !== start) {
+              await page.goto(start);
+              await open();
+            }
+            const target = links.and(page.locator(`[href="${href}"]`));
+            const before = await target.boundingBox();
+            const loaded = page.waitForResponse(/\/api\/v1\/workspaces\?/);
+            await press(workspaceSwitch(page));
+            expect((await loaded).ok()).toBe(true);
+            await expect(choices.getByRole("link", { name: /Team · Owner/ })).toHaveCount(count);
+            expect(await target.boundingBox()).toEqual(before);
+            // The narrow list leaves the navigation icons exposed.
+            const navigationDone = page.waitForEvent(
+              "framenavigated",
+              (frame) => frame === page.mainFrame(),
+            );
+            await press(target, narrow ? { x: 20, y: 20 } : undefined);
+            await navigationDone;
+            await expect(page).toHaveURL(href);
+            await expect(page.getByRole("main")).toBeVisible();
+            if (page.url() === start) await open();
+          }
+        }
+      });
+    });
+  }
+}
+
+test("Create Team finds the streamed form and an expired switch goes to sign-in", async ({
+  page,
+}) => {
+  await signUp(page, E2E_USERS.shellCreate);
+  await seedWorkspacePageTeams("shellCreate", "Studio", 20);
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({ width, height: width === 320 ? 256 : 800 });
+    await page.goto("/app/settings");
+    for (let visit = 0; visit < 2; visit++) {
+      if (width === 320) await page.getByRole("button", { name: "Open menu" }).click();
+      await workspaceSwitch(page).click();
+      const choices = page.locator("details[open]");
+      await expect(choices.getByRole("link", { name: /Team · Owner/ })).toHaveCount(20);
+      await choices.getByRole("link", { name: "Create Team" }).click();
+      await expect(page).toHaveURL("/app#team-workspaces");
+      await expect(choices).toHaveCount(0);
+      await expect(page.locator("#team-workspaces")).toBeFocused();
+      await expect(page.getByLabel("Team workspace name")).toBeInViewport();
+      await page.evaluate(() => window.scrollTo(0, 0));
+    }
+  }
+  await page.context().clearCookies();
+  await page.getByRole("button", { name: "Open menu" }).click();
+  await workspaceSwitch(page).click();
+  await expect(page).toHaveURL("/sign-in");
 });
