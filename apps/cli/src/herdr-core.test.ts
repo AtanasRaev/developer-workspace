@@ -513,8 +513,17 @@ test("the wait between connections grows and starts again after a reading", { sk
     return true;
   };
   const waits: number[] = [];
-  t.mock.method(timers, "setTimeout", async (ms: number) => void waits.push(ms));
-  const { events, readings } = run(t, core, 60_000, {
+  const signals: (AbortSignal | undefined)[] = [];
+  t.mock.method(
+    timers,
+    "setTimeout",
+    async (ms: number, _value: unknown, options?: { signal: AbortSignal }) => {
+      waits.push(ms);
+      signals.push(options?.signal);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    },
+  );
+  const { provider, events, readings } = run(t, core, 60_000, {
     intervalMs: defaults.intervalMs,
   });
   await until(() => readings().length === 1);
@@ -525,6 +534,9 @@ test("the wait between connections grows and starts again after a reading", { sk
   await until(() => readings().length === 3);
   assert.deepEqual(waits, [1_000, 2_000, 4_000, 8_000, 8_000, 1_000]);
   assert.equal(events.length, 5);
+  assert.ok(signals.every((signal) => signal?.aborted === false));
+  provider.stop();
+  assert.ok(signals.every((signal) => signal?.aborted));
 });
 
 test("two runs have no slot or session key in common", { skip }, async (t) => {

@@ -6,6 +6,7 @@ import { PassThrough, Writable } from "node:stream";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+  address,
   agent,
   fakeHerdrCore,
   PLANTED,
@@ -155,6 +156,24 @@ test("a closed output pipe ends a watch", { skip }, async (t) => {
   core.event("status");
   assert.equal(await run.ended, 0);
   assert.equal(run.stderr, "The local Herdr output ended.\n");
+});
+
+test("the check CLI exits with a stalled stdout pipe", { skip, timeout: 30_000 }, async (t) => {
+  const core = await fakeHerdrCore(t);
+  // Change every reading on each request until the unread pipe fills.
+  core.answer = ({ method }) => {
+    if (method === "terminal.list") {
+      const state = core.count(method) % 2 ? "working" : "idle";
+      core.terminals = Array.from({ length: 512 }, (_, index) => agent(address(index + 1), state));
+      core.event("status");
+    }
+    return false;
+  };
+  const run = check(t, core.runtime, "--json", "--watch", "10");
+  run.child.stdout!.pause();
+  assert.equal(await run.ended, 0);
+  assert.equal(run.stderr, "The time limit ended the check.\n");
+  assert.ok(core.count("terminal.list") < 10, "stdout did not stall");
 });
 
 for (const [cause, expected] of [
