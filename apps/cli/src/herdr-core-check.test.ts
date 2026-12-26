@@ -21,7 +21,7 @@ import { runWorkspace } from "./workspace.ts";
 const skip = process.platform === "win32" || process.geteuid?.() === 0;
 const cli = fileURLToPath(new URL("./workspace.ts", import.meta.url));
 const notice =
-  "Nothing is sent to a server. This check shows the readings that a later version can send.";
+  "Nothing is sent to a server. Of these columns, run sends agent type and state. Slot, session label, state change time (since) and counts stay local.";
 
 /** Starts the CLI in an empty folder with only the given runtime folder. */
 const check = (t: TestContext, runtime: string, ...args: string[]) => start(t, runtime, args);
@@ -282,4 +282,26 @@ test("the command refuses other options before it reads", async (t) => {
   await refused([...provider, "--endpoint", join("/", "x".repeat(103))], path);
   delete process.env.XDG_RUNTIME_DIR;
   await refused(provider, /Set XDG_RUNTIME_DIR or specify --endpoint/);
+});
+
+test("watch withholds proof from a shell and an editor", { skip, timeout: 20_000 }, async (t) => {
+  const core = await fakeHerdrCore(t);
+  const report = agent("t1", "working", "codex", process.pid);
+  core.terminals = [{ ...report, foreground: { pid: process.pid, name: "sh", argv: ["sh"] } }];
+  const run = check(t, core.runtime, "--watch", "60");
+  assert.match((await run.lines(3))[1]!, /session not proven/);
+  const change = async (value: unknown, count: number) => {
+    core.terminals = [value];
+    core.event("foreground");
+    return (await run.lines(count)).at(-1)!;
+  };
+  assert.match(await change(report, 4), /session 1:/);
+  assert.match(
+    await change(agent("t1", "working", "codex", run.child.pid!), 5),
+    /session not proven/,
+  );
+  assert.match(await change(report, 6), /session 1:/);
+  run.child.kill("SIGINT");
+  assert.equal(await run.ended, 0);
+  assert.ok(!run.stdout.includes(PLANTED));
 });

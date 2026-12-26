@@ -133,10 +133,15 @@ test("a snapshot sends two requests and keeps only the permitted fields", { skip
   assert.ok(!output.includes(PLANTED));
 });
 
-const keys = { coreId: CORE_ID, key: new Uint8Array(32), processStart: () => "1" };
+const keys = {
+  owners: new Map(),
+  coreId: CORE_ID,
+  key: new Uint8Array(32),
+  processStart: () => "1",
+};
 const list = (...terminals: unknown[]) => ({ terminals, hidden_finished: 0 });
 const one = (value: unknown, options = {}) =>
-  readCoreTerminals(list(value), { ...keys, ...options }).readings[0]!;
+  readCoreTerminals(list(value), { ...keys, owners: new Map(), ...options }).readings[0]!;
 
 test("states and apps come from fixed lists", () => {
   for (const [word, expected] of Object.entries({
@@ -196,8 +201,11 @@ test("the reading stops for each field with an unusable type", () => {
     { ...base, status_ms: Number.MAX_SAFE_INTEGER },
     { ...base, foreground: "claude" },
     { ...base, foreground: {} },
-    { ...base, foreground: { pid: 0 } },
-    { ...base, foreground: { pid: "101" } },
+    { ...base, foreground: foreground(0) },
+    { ...base, foreground: { ...foreground(101), name: 1 } },
+    { ...base, foreground: { ...foreground(101), argv: "x" } },
+    { ...base, foreground: { ...foreground(101), argv: ["sh", 1] } },
+    { ...base, foreground: { ...foreground(101), pid: "101" } },
   ];
   for (const value of bad) {
     assert.throws(() => one(value), { message: unusable }, JSON.stringify(value));
@@ -262,6 +270,13 @@ test("the addresses are those of herdr-core 0.1.23", { skip }, async (t) => {
 
 test("a missing process gives no session, and missing optional fields have their default", () => {
   assert.equal(one({ ...agent("t1b"), foreground: null }).session, null);
+  const empty = { ...foreground(101), name: "", argv: [] };
+  assert.equal(one({ ...agent("t1b"), foreground: empty }).session, one(agent("t1b")).session);
+  assert.equal(one({ ...agent("t1b"), foreground: { ...empty, name: "sh" } }).session, null);
+  assert.equal(
+    one({ ...agent("t1b"), foreground: { ...empty, name: "editor", argv: ["sh"] } }).session,
+    one(agent("t1b")).session,
+  );
   assert.equal(one(agent("t1b"), { processStart: () => undefined }).session, null);
   const { leftOut } = readCoreTerminals(list({ address: "t1b", state: "live" }), keys);
   assert.equal(leftOut.neverReported, 1);
@@ -634,6 +649,45 @@ test("a watch subscribes on its own connection before the first list", { skip },
   );
 });
 
+test("shell startup options do not supply a script or command", () => {
+  const proof = (name: string, ...args: string[]) =>
+    one({ ...agent("t1"), foreground: { pid: 101, name, argv: [name, ...args] } }).session;
+  for (const [shell, ...options] of [
+    ["bash", "--rcfile", PLANTED],
+    ["bash", "--init-file", PLANTED],
+    ["fish", "-C", PLANTED],
+    ["fish", "--init-command", PLANTED],
+    ["fish", "--init-command=" + PLANTED],
+    ["fish", "-Cecho"],
+    ["fish", "-iC", PLANTED],
+  ] as const) {
+    assert.equal(proof(shell, ...options, "-i"), null);
+    assert.ok(proof(shell, ...options, "script"));
+    assert.ok(proof(shell, ...options, "-c", "-x"));
+  }
+  assert.equal(proof("bash", "--rcfile", "-c", "--init-file", PLANTED), null);
+  assert.equal(proof("fish", "-C", "-c", "--init-command", PLANTED), null);
+  for (const shell of ["bash", "zsh", "sh", "dash", "ksh", "nu", "tcsh"]) {
+    assert.ok(proof(shell, "-C", "script"));
+    assert.ok(proof(shell, "--init-command", "script"));
+  }
+  assert.ok(proof("fish", "-cC"));
+  assert.ok(proof("fish", "--rcfile", "script"));
+  assert.ok(proof("zsh", "--init-file", "script"));
+});
+
+test("only a future state time permits an older report from a different process", () => {
+  const owners = new Map();
+  const time = Date.parse(sinceText);
+  const proof = (pid: number, status_ms: number, now: number) =>
+    one({ ...agent("t1", "working", "codex", pid), status_ms }, { owners, now: () => now }).session;
+  const first = proof(101, time, time);
+  assert.ok(first);
+  assert.equal(proof(102, time - 1, time), null);
+  assert.equal(proof(101, time - 10, time), first);
+  assert.ok(proof(102, time - 9, time));
+});
+
 test("a replacement in a slot gives a new session", { skip }, async (t) => {
   const core = await fakeHerdrCore(t);
   const starts = new Map([[101, "1"]]);
@@ -653,10 +707,12 @@ test("a replacement in a slot gives a new session", { skip }, async (t) => {
   assert.equal(sessions[1], sessions[0]);
   await next(agent("t1b", "working", "codex"));
   starts.set(102, "5");
-  await next(agent("t1b", "working", "codex", 102));
+  await next({ ...agent("t1b", "working", "codex", 102), status_ms: Date.parse(sinceText) + 1 });
   starts.set(102, "9");
-  await next(agent("t1b", "working", "codex", 102));
+  await next({ ...agent("t1b", "working", "codex", 102), status_ms: Date.parse(sinceText) + 2 });
   assert.equal(new Set(sessions).size, 4);
+  await next(agent("t1b", "working", "codex", 102));
+  assert.equal(sessions.at(-1), sessions[4]);
   assert.equal(new Set(readings().map(({ readings }) => readings[0]!.slot)).size, 1);
 });
 
@@ -665,10 +721,9 @@ test("a restart of the core gives one gap, then a new reading", { skip }, async 
   core.terminals = [agent("t1b")];
   const { events, readings } = run(t, core, 60_000);
   await until(() => readings().length === 1);
+  const reconnect = t.mock.method(CoreConnection, "open");
   await core.stop();
-  await until(() => events.length === 2);
-  // Some attempts fail while the socket does not exist.
-  await new Promise((resolve) => setTimeout(resolve, 80));
+  await until(() => reconnect.mock.callCount() >= 2);
   assert.equal(events.length, 2);
   await core.listen();
   await until(() => events.length === 3);
