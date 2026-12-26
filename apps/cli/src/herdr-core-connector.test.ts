@@ -7,7 +7,7 @@ import { readFile, readdir, writeFile } from "node:fs/promises";
 import type { ServerResponse } from "node:http";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { test, type TestContext } from "node:test";
+import { afterEach, test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { getCACertificates, setDefaultCACertificates } from "node:tls";
 import { HerdrSubmissionInput } from "@devws/contracts/herdr-values";
@@ -66,6 +66,10 @@ function nextChange(t: TestContext) {
     });
   });
 }
+
+// Register the count check last. Node skips later after hooks if a hook throws.
+const registerCheck = new WeakMap<object, () => void>();
+afterEach((t) => registerCheck.get(t)?.());
 
 async function setup(t: TestContext, intervalMs = 10) {
   const core = await fakeHerdrCore(t);
@@ -127,9 +131,11 @@ async function setup(t: TestContext, intervalMs = 10) {
     core.event("status", { message: PLANTED });
   };
   const expected: HerdrSubmissionInput["kind"][] = [];
-  t.after(() => {
-    if (expected.length) assert.equal(requests.length, expected.length);
-  });
+  registerCheck.set(t, () =>
+    t.after(() => {
+      if (expected.length) assert.equal(requests.length, expected.length);
+    }),
+  );
   const expectUploads = async (...kinds: HerdrSubmissionInput["kind"][]) => {
     expected.push(...kinds);
     await waitFor(() => requests.length >= expected.length);
@@ -1351,4 +1357,38 @@ test("only a readable replacement prevents a stop", options, async (t) => {
     assert.equal(local.stop(running), true);
     assert.equal(local.approval(), undefined);
   }
+});
+
+test("two stops preserve a replacement approval and its queue", options, async (t) => {
+  const { open, state, selection, expectBaseline } = await setup(t);
+  const connector = await open();
+  await expectBaseline();
+  const local = new HerdrLocalState(state, Date.now, {}, "herdr-core");
+  const replacement = local.approve(selection);
+  local.begin(replacement, true);
+  const before = await files(state);
+  connector.stop();
+  connector.stop();
+  await assert.rejects(connector.finished(), /lost its approval/);
+  assert.deepEqual(await files(state), before);
+});
+
+test("one initial list and one list per isolated event", options, async (t) => {
+  const { open, core, expectBaseline, change, expectUploads } = await setup(t);
+  // Wait for the reader to go idle after each upload, including the last one.
+  const timers = t.mock.method(globalThis, "setTimeout");
+  const idle = async (count: number) => {
+    await waitFor(() => timers.mock.calls.some(({ arguments: args }) => args[1] === 30_000));
+    timers.mock.resetCalls();
+    assert.equal(core.count("terminal.list"), count);
+  };
+  await open();
+  await expectBaseline();
+  await idle(1);
+  change(row("blocked"));
+  await expectUploads("observations");
+  await idle(2);
+  change(row("done"));
+  await expectUploads("observations");
+  await idle(3);
 });
