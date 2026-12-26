@@ -1,3 +1,4 @@
+import { AppFrame } from "@/components/app/shell/app-frame";
 import type { ReactNode } from "react";
 import { TeamPresenceActivity } from "@/components/app/team-presence-activity";
 import { ApiError } from "@/lib/api/errors";
@@ -22,7 +23,7 @@ export default async function WorkspaceLayout({
   );
 
   return (
-    <>
+    <AppFrame workspaceId={workspaceId}>
       {preference?.shareOnlinePresence ? (
         <TeamPresenceActivity
           workspaceId={preference.workspaceId}
@@ -30,6 +31,6 @@ export default async function WorkspaceLayout({
         />
       ) : null}
       {children}
-    </>
+    </AppFrame>
   );
 }

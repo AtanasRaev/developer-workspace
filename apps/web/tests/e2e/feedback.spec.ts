@@ -533,7 +533,7 @@ test("a user sees saved feedback and two admin tabs preserve its latest status",
     await admin.goto("/admin");
     await admin.getByRole("link", { name: "Feedback", exact: true }).click();
     await admin.getByLabel("Status").selectOption("NEW");
-    await admin.getByLabel("Category").selectOption("IDEA");
+    await admin.getByRole("main").getByLabel("Category").selectOption("IDEA");
     await admin.getByRole("button", { name: "Apply filters" }).click();
     await expect(admin.getByRole("listitem")).toHaveCount(1);
     expect(await scanAccessibility(admin)).toEqual([]);

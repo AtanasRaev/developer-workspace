@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { postAuth } from "@/modules/identity/auth-client";
 
 /** Signs out with `POST /api/auth/sign-out`, then goes to `/sign-in`. */
-export function SignOutButton() {
+export function SignOutButton({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -27,8 +27,15 @@ export function SignOutButton() {
 
   return (
     <div className="flex flex-col items-end gap-1">
-      <Button variant="outline" onClick={signOut} disabled={pending}>
-        {pending ? "Signing out…" : "Sign out"}
+      <Button
+        className="px-2"
+        title="Sign out"
+        variant="outline"
+        onClick={signOut}
+        disabled={pending}
+      >
+        {children}
+        <span className="sr-only">{pending ? "Signing out…" : "Sign out"}</span>
       </Button>
       {error ? (
         <p role="alert" className="text-xs text-destructive">

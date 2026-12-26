@@ -1,0 +1,64 @@
+import { readFileSync } from "node:fs";
+import { expect, it } from "vitest";
+import { defaultProjectMark, projectColors, projectIcons } from "@/lib/project-mark";
+
+it("keeps the original project mark when other projects change", () => {
+  const id = "018fa007-34ab-7802-9788-0ef212149bd1";
+  const expected = { color: "Mint", icon: "bug" };
+  expect(defaultProjectMark(id)).toEqual(expected);
+  const marks = Array.from({ length: 1024 }, (_, i) =>
+    defaultProjectMark(id.slice(0, -3) + i.toString(16).padStart(3, "0")),
+  );
+  expect(new Set(marks.map((mark) => mark.icon))).toEqual(new Set(projectIcons));
+  expect(new Set(marks.map((mark) => mark.color))).toEqual(new Set(Object.keys(projectColors)));
+  expect(defaultProjectMark(id)).toEqual(expected);
+});
+
+function luminance(hex: string) {
+  const [r, g, b] = [0, 2, 4].map((index) => {
+    const channel = parseInt(hex.slice(index, index + 2), 16) / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+}
+
+function ratio(first: string, second: string) {
+  const a = luminance(first);
+  const b = luminance(second);
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
+const css = readFileSync(new URL("../../src/app/globals.css", import.meta.url), "utf8");
+for (const scheme of ["light", "dark"] as const) {
+  it("meets text and control contrast in " + scheme + " mode", () => {
+    const index = scheme === "light" ? 1 : 2;
+    function value(pair: string) {
+      const match = /light-dark\(#(\w{6}),\s*#(\w{6})\)/.exec(pair);
+      if (!match) throw new Error("Missing theme pair: " + pair);
+      return match[index]!;
+    }
+    function token(key: string) {
+      return value(css.split("--color-" + key + ":")[1]?.split(";")[0] ?? key);
+    }
+    for (const surface of ["background", "sidebar", "card", "popover", "muted", "accent"]) {
+      const bg = token(surface);
+      for (const text of [
+        "foreground",
+        "muted-foreground",
+        "primary",
+        "accent-foreground",
+        "destructive",
+        "success",
+        "info",
+        "warning",
+      ]) {
+        expect(ratio(token(text), bg), text + " on " + surface).toBeGreaterThanOrEqual(4.5);
+      }
+      expect(ratio(token("input"), bg)).toBeGreaterThanOrEqual(3);
+      for (const mark of Object.values(projectColors))
+        expect(ratio(value(mark), bg)).toBeGreaterThanOrEqual(3);
+    }
+    for (const button of ["primary", "primary-hover"])
+      expect(ratio(token("primary-foreground"), token(button))).toBeGreaterThanOrEqual(4.5);
+  });
+}

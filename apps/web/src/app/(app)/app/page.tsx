@@ -1,3 +1,4 @@
+import { AppFrame } from "@/components/app/shell/app-frame";
 import type { WorkspaceListItem } from "@devws/contracts";
 import type { Metadata } from "next";
 import { CreateTeamWorkspaceForm } from "@/components/app/create-team-workspace-form";
@@ -47,7 +48,7 @@ export default async function OverviewPage({
     { id: dashboard.workspaceId, name: dashboard.workspaceName, role: "OWNER", type: "PERSONAL" },
     ...workspaces.items.filter(({ id }) => id !== dashboard.workspaceId),
   ];
-  return (
+  const overview = (
     <main id="main-content" tabIndex={-1} className="grid grid-cols-[minmax(0,1fr)] gap-6">
       <div className="grid gap-1">
         <h1 className="text-2xl font-semibold tracking-tight wrap-anywhere">
@@ -191,4 +192,5 @@ export default async function OverviewPage({
       </section>
     </main>
   );
+  return <AppFrame>{overview}</AppFrame>;
 }

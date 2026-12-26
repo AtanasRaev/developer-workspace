@@ -1,0 +1,155 @@
+import type { ReactNode } from "react";
+import { notFound } from "next/navigation";
+import { Icon, type IconName } from "@/components/ui/icon";
+import { Avatar, Badge } from "@/components/ui/surfaces";
+import { ApiError } from "@/lib/api/errors";
+import { withPageErrors } from "@/lib/page-errors";
+import { requirePageSession } from "@/lib/page-session";
+import { getUserName } from "@/modules/identity/me";
+import { requireWorkspaceMember } from "@/modules/workspaces/authorization";
+import { getWorkspaceDetail, personalWorkspaceForMenu } from "@/modules/workspaces/queries";
+import { GetStartedLink } from "../onboarding-preference";
+import { OverviewLink } from "../overview-link";
+import { SendFeedback } from "../send-feedback";
+import { SignOutButton } from "../sign-out-button";
+import { WORKSPACE_ROLE_LABELS } from "../workspace-role-labels";
+import { HeaderTitle, NavigationLink, Sidebar } from "./frame-controls";
+import { WorkspaceSwitch } from "./workspace-switch";
+
+export async function AppFrame({
+  children,
+  workspaceId,
+  actions,
+}: {
+  children: ReactNode;
+  workspaceId?: string;
+  actions?: ReactNode;
+}) {
+  const principal = await requirePageSession({ readOnly: true });
+  const [name, personal, requested] = await withPageErrors(() =>
+    Promise.all([
+      getUserName(principal),
+      personalWorkspaceForMenu(principal),
+      workspaceId
+        ? requireWorkspaceMember(principal, workspaceId)
+            .then((access) => getWorkspaceDetail(access))
+            .catch((error: unknown) => {
+              if (error instanceof ApiError && error.code === "WORKSPACE_NOT_FOUND") notFound();
+              throw error;
+            })
+        : null,
+    ]),
+  );
+  const workspace = requested ?? personal;
+  const team = workspace?.type === "TEAM";
+  const owner = workspace?.role === "OWNER" && workspace.ownerId === principal.userId;
+  if (requested && !team && !owner) notFound();
+  const destinations: [string, string, IconName][] = [];
+  if (workspace) {
+    destinations.push(["projects", "Projects", "folders"]);
+    if (owner) {
+      destinations.push(
+        ["time", team ? "Time summary" : "Time overview", "time"],
+        ["clients", "Clients", "clients"],
+        ["development-cost-report", "Development cost report", "report"],
+      );
+    }
+    if (team) {
+      if (owner) destinations.push(["members", "Team members", "team"]);
+      destinations.push(
+        ["work-status", "Work status", "activity"],
+        ["presence", "Online presence", "orbit"],
+      );
+    } else {
+      destinations.push(
+        ["herdr-monitoring", "Herdr monitoring", "activity"],
+        ["herdr-devices", "Herdr devices", "device"],
+      );
+    }
+    if (owner || workspace.role === "ADMIN")
+      destinations.push(["settings", "Workspace settings", "settings"]);
+  }
+  const brand = (
+    <OverviewLink className="flex items-center gap-2 text-[1.375rem] font-semibold tracking-[-0.04em]">
+      <Icon name="logo" className="size-8 text-primary" />
+      DevAxis
+    </OverviewLink>
+  );
+  return (
+    <div className="flex min-h-dvh tracking-[-0.01em] print:block">
+      <Sidebar
+        brand={brand}
+        open={<Icon name="menu" />}
+        close={<Icon name="close" />}
+        toggle={<Icon name="panel" />}
+      >
+        <WorkspaceSwitch name={workspace?.name} hasPersonal={!!personal}>
+          <Icon name={team ? "team" : "person"} />
+          <span className="min-w-0 flex-1 truncate">{workspace?.name ?? "Workspaces"}</span>
+          <Icon name="switch" className="text-muted-foreground" />
+        </WorkspaceSwitch>
+        <nav aria-label="Workspace navigation" className="grid gap-1">
+          <NavigationLink href="/app">
+            <Icon name="grid-2x2" />
+            Overview
+          </NavigationLink>
+          {workspace &&
+            destinations.map(([path, label, icon]) => (
+              <NavigationLink key={path} href={"/app/workspaces/" + workspace.id + "/" + path}>
+                <Icon name={icon} />
+                {label}
+              </NavigationLink>
+            ))}
+        </nav>
+        <div className="mt-auto grid gap-1 pt-6">
+          <NavigationLink href="/app/settings">
+            <Icon name="settings" />
+            Account settings
+          </NavigationLink>
+          <GetStartedLink>
+            <Icon name="help" />
+          </GetStartedLink>
+          <div className="mt-2 flex min-w-0 items-center gap-2 border-t px-1 py-3">
+            <Avatar name={name} />
+            <div className="min-w-0 flex-1 text-sm">
+              <p className="truncate font-medium" title={name}>
+                {name}
+              </p>
+              {workspace && (
+                <span className="text-xs text-muted-foreground">
+                  {WORKSPACE_ROLE_LABELS[workspace.role]}
+                </span>
+              )}
+            </div>
+            <SignOutButton>
+              <Icon name="exit" />
+            </SignOutButton>
+          </div>
+        </div>
+      </Sidebar>
+      <div className="min-w-0 flex-1">
+        <header className="flex min-h-bar flex-wrap items-center gap-x-3 gap-y-2 border-b px-gutter py-3 pl-14 max-lg:pl-12 lg:in-[div:has(>aside)]:pl-gutter print:hidden">
+          <div className="flex min-w-0 flex-1 flex-col items-start gap-x-4 wrap-anywhere sm:flex-row sm:items-center">
+            <HeaderTitle />
+            {workspace && (
+              <span className="flex max-w-full min-w-0 items-center gap-2 text-sm text-muted-foreground sm:border-l sm:pl-4">
+                <Icon name={team ? "team" : "person"} className="size-4" />
+                <span className="truncate" title={workspace.name}>
+                  {workspace.name}
+                </span>
+              </span>
+            )}
+          </div>
+          {actions}
+          <a href="/beta" className="rounded-md hover:underline">
+            <Badge>Beta</Badge>
+          </a>
+          <SendFeedback icon={<Icon name="feedback" />} />
+        </header>
+        <div className="mx-auto w-full max-w-5xl px-gutter py-7 wrap-anywhere print:max-w-none print:p-0">
+          {children}
+        </div>
+      </div>
+    </div>
+  );
+}

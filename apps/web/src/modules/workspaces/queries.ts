@@ -3,7 +3,11 @@ import type { Pagination, WorkspaceDetail, WorkspaceListItem } from "@devws/cont
 import type { PrismaClient } from "@/generated/prisma/client";
 import { encodeCursor } from "@/lib/api/cursor";
 import { getDb } from "@/lib/db";
-import type { Principal, WorkspaceAccess } from "@/modules/workspaces/authorization";
+import {
+  personalOwnerFilter,
+  type Principal,
+  type WorkspaceAccess,
+} from "@/modules/workspaces/authorization";
 
 export interface WorkspacePage {
   items: WorkspaceListItem[];
@@ -80,4 +84,16 @@ export async function getWorkspaceDetail(
     ownerId: workspace.ownerId,
     createdAt: workspace.createdAt.toISOString(),
   };
+}
+
+/** Find the signed-in owner's Personal workspace independently of Team pagination. */
+export async function personalWorkspaceForMenu(principal: Principal) {
+  const membership = await getDb().workspaceMember.findFirst({
+    where: { userId: principal.userId, ...personalOwnerFilter(principal.userId) },
+    select: {
+      workspace: { select: { id: true, name: true, type: true, ownerId: true } },
+      role: true,
+    },
+  });
+  return membership ? { ...membership.workspace, role: membership.role } : null;
 }

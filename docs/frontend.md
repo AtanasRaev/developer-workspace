@@ -155,20 +155,22 @@ The platform admin user page shows the source of each grant and labels the reser
 - After registration, the browser opens **Check your email**. The verification link opens **Set password**. After sign-in, the browser goes to `/app`. After sign-out, it goes to `/sign-in`.
 - (From v0.0.6) Each form has `method="post"` and the path of its page as `action`. Without JavaScript, a submission thus fails safely: the page shows again with empty fields, and the credentials are not in the URL. The form shows a `<noscript>` notice that JavaScript is necessary. Refer to "Forms without JavaScript" in [docs/security.md](security.md).
 
-## Components (Implemented, v0.0.5)
+## Application frame (Implemented, U1)
 
-- `src/components/ui/`: `button` (variants `default` and `outline`), `input`, `label`, `card` (without a footer) and `alert` (variant `destructive`). They use the shadcn style (`base-nova` in `components.json`, theme tokens in `src/app/globals.css`) on native HTML elements. They contain only the parts that the pages use.
-- `src/components/auth/`: the sign-in and sign-up forms.
-- `src/components/app/`: `SessionKeepAlive` and `SignOutButton`.
-- The only new dependency is `class-variance-authority` 0.7.1 (button and alert variants).
+Select **DevAxis** or **Overview** to open the overview. On a narrow screen, select **Open menu** first. On a wide screen, select **Collapse sidebar** to hide the sidebar. Select **Expand sidebar** to show it again.
 
-## Accessibility and layout (Implemented, v0.0.5)
+Open the workspace switch below the logo. **Personal** opens the overview. Each Team link shows your role and opens the Team project list. Select **More Teams** to load the next page. **Team invitations** opens the inbox. **Create Team** goes to the form on the overview.
 
-- Each page has one `h1`, also the 404 page and the error page. `<html lang="en">` is set.
-- Focus rings are visible. They use the solid `--ring` colour (light: `oklch(0.556 0 0)`, dark: `oklch(0.708 0 0)`). The contrast to the background is 4.73:1 in light mode and 6.91:1 in dark mode (minimum 3:1). Sign-in works with the keyboard only (Tab and Enter).
-- The pages have no horizontal scroll at a width of 320 px.
-- On `/app`, the user name in the heading and the workspace names can break at any character (`wrap-anywhere`). The grid columns use `minmax(0,1fr)`. Thus a long name without spaces does not make the page wider. The header shows the user name on one line and cuts it with an ellipsis (`truncate`).
-- The v0.0.5 browser check (Playwright, production build, test database) covered these points. From v0.0.6, `apps/web/tests/e2e/layout.spec.ts` checks the 320 px width with a name of 200 characters. Refer to [docs/testing.md](testing.md).
+The server checks membership before it builds the workspace links. A Team Member sees **Projects**, **Work status**, and **Online presence**. The project page still has the timer, tasks, and received reports. The owner also has links to time, clients, the cost report, members, and workspace settings. Each page and API operation checks access separately.
+
+The header shows the page title, workspace name, **Beta**, and **Send feedback**. The bottom of the sidebar has **Account settings**, **Help / Get started**, your profile, and **Sign out**.
+
+## Components and accessibility (Implemented, U1)
+
+- The Tailwind tokens in `src/app/globals.css` use the system color scheme. The root element can set `data-theme` to `light` or `dark`. The app does not save a choice. Print uses light colors.
+- The controls in `src/components/ui` use native HTML. Give each field a label. Use a link with `aria-current="page"` for the active page tab. Give a dialog an accessible name. Open it with `showModal()` so the browser restores focus when it closes.
+- `src/lib/project-mark.ts` defines the eight colors, ten icons, and the default for a project ID. Keep the order and calculation stable. Show the project name with the mark.
+- The skip link moves focus to the main content. Escape closes the workspace switch first. Press Escape again to close the narrow menu. The sidebar shortens long names on one line. The overview shows the full names.
 
 ## Logs (Implemented, v0.0.5)
 

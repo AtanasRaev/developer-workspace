@@ -8,10 +8,12 @@ import {
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/surfaces";
+import { Select } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
 const categories = { BUG: "Bug", IDEA: "Idea", OTHER: "Other" };
-const selectStyle = "min-h-9 rounded-md border border-input bg-background px-2";
+
 const myFeedbackPath = "/app/settings/feedback";
 const requestTimeoutMs = 15_000;
 type FeedbackResult =
@@ -37,7 +39,7 @@ const unknownResultWarning = (
   <>Check {myFeedbackNewTab} before you send again. The server may have saved your message.</>
 );
 
-export function SendFeedback() {
+export function SendFeedback({ icon }: { icon: React.ReactNode }) {
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
   const notice = useRef<HTMLParagraphElement>(null);
@@ -177,19 +179,20 @@ export function SendFeedback() {
           if (closedWithUnknownResult) notice.current?.focus();
           setClosedWithUnknownResult(false);
         }}
-        className="shrink-0 cursor-pointer text-sm underline underline-offset-4"
+        className="flex min-h-9 shrink-0 items-center gap-2 rounded-lg px-2 text-sm hover:bg-muted"
       >
-        Send feedback
+        {icon}
+        <span className="max-sm:sr-only">Send feedback</span>
       </button>
       {closedWithUnknownResult && (
         <p role="alert" className="w-full text-sm text-destructive">
           {unknownResultWarning}
         </p>
       )}
-      <dialog
+      <Dialog
         ref={dialog}
         aria-labelledby="feedback-dialog-heading"
-        className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-auto rounded-lg border bg-background p-5 text-foreground backdrop:bg-black/50"
+
         onCancel={(event) => {
           event.preventDefault();
           close();
@@ -214,10 +217,10 @@ export function SendFeedback() {
           <form method="post" action="/api/v1/feedback" onSubmit={submit} className="grid gap-3">
             <div className="grid gap-2">
               <Label htmlFor="feedback-category">Category</Label>
-              <select
+              <Select
                 id="feedback-category"
                 name="category"
-                className={selectStyle}
+
                 defaultValue="BUG"
                 disabled={pending}
               >
@@ -226,7 +229,7 @@ export function SendFeedback() {
                     {categories[value]}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
             <div className="grid gap-2">
               <Label htmlFor="feedback-message">Message</Label>
@@ -301,7 +304,7 @@ export function SendFeedback() {
             </div>
           </form>
         )}
-      </dialog>
+      </Dialog>
     </>
   );
 }

@@ -1,0 +1,228 @@
+import { randomUUID } from "node:crypto";
+import type { Page } from "@playwright/test";
+import { BASE_URL, E2E_USERS } from "./support/env";
+import {
+  capturedMail,
+  expect,
+  expectNoHorizontalScroll,
+  expectPageCsp,
+  signUp,
+  test,
+} from "./support/fixtures";
+import { scanAccessibility } from "./support/scan-accessibility";
+import { seedWorkspacePageTeams } from "./support/test-db";
+
+const navigation = (page: Page) => page.getByRole("navigation", { name: "Workspace navigation" });
+const workspaceSwitch = (page: Page) => page.locator("summary[aria-label^='Switch workspace']");
+
+test("keyboard navigation, long names and a second page of Teams", async ({ page }) => {
+  await signUp(page, E2E_USERS.shellPages);
+  const prefix = "X".repeat(190);
+  await seedWorkspacePageTeams("shellPages", prefix);
+  const session = page.waitForResponse("/api/v1/me");
+  await expectPageCsp(page, await page.goto("/app"));
+  expect((await session).ok()).toBe(true);
+  await expect(navigation(page).getByRole("link")).toHaveText([
+    "Overview",
+    "Projects",
+    "Time overview",
+    "Clients",
+    "Development cost report",
+    "Herdr monitoring",
+    "Herdr devices",
+    "Workspace settings",
+  ]);
+  const collapse = page.getByRole("button", { name: "Collapse sidebar" });
+  await collapse.press("Enter");
+  const expand = page.getByRole("button", { name: "Expand sidebar" });
+  await expect(expand).toBeFocused();
+  await expect(navigation(page)).toBeHidden();
+  await page.keyboard.press("Enter");
+  await expect(collapse).toBeFocused();
+  await page.keyboard.press("Tab");
+  const picker = workspaceSwitch(page);
+  await expect(picker).toBeFocused();
+  await page.keyboard.press("Enter");
+  const choices = page.locator("details[open]");
+  await expect(choices.getByRole("link").first()).toHaveText("Personal");
+  await expect(choices.getByRole("link", { name: /Team · Owner/ })).toHaveCount(20);
+  await expect(choices.getByRole("link", { name: "Team invitations" })).toHaveAttribute(
+    "href",
+    "/app/invitations",
+  );
+  await expect(choices.getByRole("link", { name: "Create Team" })).toHaveAttribute(
+    "href",
+    "/app#team-workspaces",
+  );
+  await choices.getByRole("button", { name: "More Teams" }).press("Enter");
+  const last = choices.getByRole("link", { name: prefix + " 21 Team · Owner" });
+  await expect(last).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(navigation(page).getByRole("link")).toHaveText([
+    "Overview",
+    "Projects",
+    "Time summary",
+    "Clients",
+    "Development cost report",
+    "Team members",
+    "Work status",
+    "Online presence",
+    "Workspace settings",
+  ]);
+  await expect(page.getByRole("banner")).toContainText(prefix + " 21");
+  await page.setViewportSize({ width: 320, height: 640 });
+  await expectNoHorizontalScroll(page);
+  const open = page.getByRole("button", { name: "Open menu" });
+  await open.press("Enter");
+  const panel = page.getByRole("dialog", { name: "Navigation" });
+  await expect(panel.getByRole("link", { name: "DevAxis" })).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(panel.getByRole("button", { name: "Sign out" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(panel.getByRole("link", { name: "DevAxis" })).toBeFocused();
+  await picker.press("Enter");
+  await expect(choices.getByRole("link", { name: /Team · Owner/ })).toHaveCount(20);
+  await expectNoHorizontalScroll(page);
+  expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(choices).toHaveCount(0);
+  await expect(picker).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(open).toBeFocused();
+});
+
+const headers = { origin: BASE_URL };
+async function createProject(page: Page, workspace: string, name: string) {
+  const response = await page.request.post(workspace.replace("/app/", "/api/v1/") + "/projects", {
+    headers,
+    data: { name, creationKey: randomUUID() },
+  });
+  expect(response.status()).toBe(201);
+  return workspace + "/projects/" + (await response.json()).data.id;
+}
+
+test("the frame follows current membership and preserves the page policy", async ({
+  browser,
+  page,
+}) => {
+  test.setTimeout(120000);
+  const owner = await browser.newPage({ baseURL: BASE_URL });
+  try {
+    await signUp(owner, E2E_USERS.shellOwner);
+    await signUp(page, E2E_USERS.shellMember);
+    const email = E2E_USERS.shellMember.email;
+    const verify = "/api/v1/account/email-verification";
+    expect((await page.request.post(verify, { headers, data: { action: "request" } })).ok()).toBe(
+      true,
+    );
+    const code = await capturedMail("invitation", email);
+    expect(
+      (await page.request.post(verify, { headers, data: { action: "confirm", code } })).ok(),
+    ).toBe(true);
+    const team = await owner.request.post("/api/v1/workspaces", {
+      headers,
+      data: { name: "Atlas Studio", creationKey: randomUUID() },
+    });
+    expect(team.status()).toBe(201);
+    const teamId = (await team.json()).data.id;
+    const teamPath = "/app/workspaces/" + teamId;
+    const invitation = await owner.request.post("/api/v1/workspaces/" + teamId + "/invitations", {
+      headers,
+      data: { email },
+    });
+    expect(invitation.status()).toBe(201);
+    const invitationId = (await invitation.json()).data.id;
+    expect(
+      (
+        await page.request.post("/api/v1/team-invitations", { headers, data: { invitationId } })
+      ).ok(),
+    ).toBe(true);
+    await createProject(owner, teamPath, "Atlas website");
+    await workspaceSwitch(page).press("Enter");
+    await page.getByRole("link", { name: "Atlas Studio Team · Member" }).press("Enter");
+    await expect(page).toHaveURL(teamPath + "/projects");
+    await expect(navigation(page).getByRole("link")).toHaveText([
+      "Overview",
+      "Projects",
+      "Work status",
+      "Online presence",
+    ]);
+    await expect(
+      navigation(page).getByRole("link", { name: /time|finance|cost|clients|members|settings/i }),
+    ).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Atlas website" })).toBeVisible();
+    const personal = await page.request.get("/api/v1/workspaces");
+    const home =
+      "/app/workspaces/" +
+      (await personal.json()).data.find((item: { type: string }) => item.type === "PERSONAL").id;
+    const project = await createProject(page, home, "Orchard");
+    await createProject(page, home, "Design library");
+    await createProject(page, home, "Field notes");
+    const routes = [
+      ["overview", "/app"],
+      ["projects", home + "/projects"],
+      ["project", project],
+      ["settings", "/app/settings"],
+      ["team-member", teamPath + "/projects"],
+    ] as const;
+    for (const colorScheme of ["dark", "light"] as const) {
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      for (const [label, path] of routes) {
+        await page.setViewportSize({ width: 1440, height: 960 });
+        await expectPageCsp(page, await page.goto(path));
+        await expect(page.getByRole("main")).toBeVisible();
+        await expect(page).toHaveTitle(/ · DevAxis$/);
+        await expect(page.locator("body")).toHaveCSS(
+          "background-color",
+          colorScheme === "dark" ? "rgb(14, 14, 20)" : "rgb(248, 248, 252)",
+        );
+        expect(
+          await page
+            .getByRole("button", { name: "Sign out" })
+            .evaluate((button) => Number.parseFloat(getComputedStyle(button).transitionDuration)),
+        ).toBeLessThan(0.001);
+        if (label === "team-member") expect(await scanAccessibility(page)).toEqual([]);
+        await expectNoHorizontalScroll(page);
+        await page.setViewportSize({ width: 320, height: 640 });
+        await expectNoHorizontalScroll(page);
+      }
+    }
+    // A 1280 by 960 window at 200% zoom has a 640 by 480 CSS viewport.
+    const zoom = await browser.newPage({
+      baseURL: BASE_URL,
+      storageState: await page.context().storageState(),
+      viewport: { width: 640, height: 480 },
+      deviceScaleFactor: 2,
+    });
+    try {
+      for (const [, path] of routes) {
+        await zoom.goto(path);
+        await expect(zoom.getByRole("main")).toBeVisible();
+        await expectNoHorizontalScroll(zoom);
+      }
+    } finally {
+      await zoom.close();
+    }
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto("/app");
+    await page.getByRole("button", { name: "Leave Team" }).press("Enter");
+    await page.getByRole("button", { name: "Confirm leave" }).press("Enter");
+    await expect(page.getByRole("main")).not.toContainText("Atlas Studio");
+    await page.goto(teamPath + "/projects");
+    await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
+    const session = page.waitForResponse("/api/v1/me");
+    await page.goto("/app");
+    expect((await session).ok()).toBe(true);
+    await expect(workspaceSwitch(page)).toBeVisible();
+    const loaded = page.waitForResponse((response) =>
+      response.url().includes("/api/v1/workspaces?"),
+    );
+    await workspaceSwitch(page).press("Enter");
+    await expect(page.locator("details[open]")).toBeVisible();
+    expect((await loaded).ok()).toBe(true);
+    await expect(page.getByRole("button", { name: "Loading…" })).toHaveCount(0);
+    await expect(page.locator("details[open]")).not.toContainText("Atlas Studio");
+  } finally {
+    await owner.close();
+  }
+});

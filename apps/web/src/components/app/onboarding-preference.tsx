@@ -14,7 +14,7 @@ async function setHidden(hidden: boolean) {
   if (!response.ok || result.data?.hidden !== hidden) throw new Error();
 }
 
-export function GetStartedLink() {
+export function GetStartedLink({ children }: { children: React.ReactNode }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(false);
   const href = "/app?help=get-started#get-started";
@@ -25,13 +25,14 @@ export function GetStartedLink() {
         id="menu-get-started"
         href={href}
         aria-disabled={pending || undefined}
-        className="underline underline-offset-4"
+        className="flex min-h-10 items-center gap-3 rounded-lg px-3 text-nav hover:bg-muted"
         onClick={async (event) => {
           if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
           event.preventDefault();
           if (pending) return;
           const heading = document.getElementById("get-started");
           if (heading) {
+            event.currentTarget.closest("dialog")?.close();
             heading.focus();
             return;
           }
@@ -56,7 +57,7 @@ export function GetStartedLink() {
           }
         }}
       >
-        Help / Get started
+        {children}Help / Get started
       </a>
       {error && <p role="alert">Could not show Get started. Try again.</p>}
     </div>
@@ -100,7 +101,9 @@ export function DismissOnboarding() {
       url.searchParams.delete("help");
       url.hash = "";
       window.history.replaceState(null, "", url);
-      document.getElementById("menu-get-started")?.focus();
+      (
+        document.getElementById("open-menu") ?? document.getElementById("menu-get-started")
+      )?.focus();
       router.refresh();
     } catch {
       setError(true);
