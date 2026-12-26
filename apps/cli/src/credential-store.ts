@@ -111,7 +111,9 @@ function createLocalSecretStore(options: StoreOptions) {
     async read(identity: string[]) {
       return run(["lookup", ...attributes(identity)]).catch(() => {
         throw new CliError(
-          "No saved credential is accessible. Unlock the keyring or use the hidden prompt.",
+          identity[0] === "herdr-core"
+            ? "No saved credential is accessible. Unlock the keyring or run workspace herdr login --provider herdr-core."
+            : "No saved credential is accessible. Unlock the keyring or use the hidden prompt.",
         );
       });
     },

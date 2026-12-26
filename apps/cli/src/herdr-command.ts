@@ -19,7 +19,7 @@ const usage = `Use workspace herdr with one of these commands.
   workspace herdr run --provider herdr-core --server <https-origin> --device <id> --state <directory> [--endpoint <socket>]
   workspace herdr mcp --server <loopback-origin> --workspace <id>
   workspace herdr check --provider herdr-core [--endpoint <socket>] [--watch <seconds>] [--json]
-Use a separate state directory for each provider. The default herdr-core socket is $XDG_RUNTIME_DIR/herdr-core/default.sock.`;
+Use a separate state directory for each run. The default herdr-core socket is $XDG_RUNTIME_DIR/herdr-core/default.sock.`;
 
 type ProtocolIO = { input: Readable; stdout: Writable; stderr: Writable };
 
@@ -240,6 +240,5 @@ export async function runHerdrCommand(
       await connector.close();
     }
   };
-  if (shareHooks) return withProtocolOutput(io, collect);
-  else await collect();
+  return withProtocolOutput(io, (write, failed) => collect(shareHooks ? write : undefined, failed));
 }

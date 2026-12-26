@@ -55,6 +55,7 @@ const clock: Clock = {
 const clockChangeMs = 1_000;
 const activeDirectories = new Set<string>();
 const refreshMs = 30_000;
+const lostApproval = "This run lost its approval. Use a separate --state directory for each run.";
 const hookTimeoutMs = 5_000;
 
 export class HerdrConnector implements AgentProvider {
@@ -67,6 +68,7 @@ export class HerdrConnector implements AgentProvider {
   #clock: Clock;
   #health: Health = "off";
   #confirmation?: { id: string; identity?: string };
+  #running?: Approval;
   #controller?: AbortController;
   #task?: Promise<void>;
   #closed = false;
@@ -152,6 +154,7 @@ export class HerdrConnector implements AgentProvider {
         JSON.stringify(scope) === JSON.stringify(current.scope)
           ? current
           : this.#state.approve(selection);
+      this.#running = undefined;
       this.#confirmation = { id: approval.id, identity };
       this.#health = "stale";
     } catch (error) {
@@ -168,8 +171,9 @@ export class HerdrConnector implements AgentProvider {
     if (this.#controller && !this.#controller.signal.aborted) return;
     try {
       const approval = this.#state.approval();
+      const confirmation = this.#confirmation;
+      if (confirmation && confirmation.id !== approval?.id) throw new CliError(lostApproval);
       if (!approval) return;
-      const confirmation = this.#confirmation?.id === approval.id ? this.#confirmation : undefined;
       if (!confirmation && approval.scope !== "session") {
         this.#state.begin(approval, false);
         this.#health = "confirmation-required";
@@ -178,6 +182,7 @@ export class HerdrConnector implements AgentProvider {
       const controller = new AbortController();
       const release = lockHerdrEndpoint(approval.endpoint);
       this.#controller = controller;
+      this.#running = approval;
       this.#confirmation = undefined;
       this.#health = "stale";
       this.#failure = undefined;
@@ -219,7 +224,13 @@ export class HerdrConnector implements AgentProvider {
     this.#requireOpen();
     this.#cancel();
     try {
+      // A signal can arrive after another run has replaced this approval.
+      if (this.#running && !this.#state.permits(this.#running)) {
+        this.#failure = new CliError(lostApproval);
+        return;
+      }
       this.#state.stop();
+      this.#running = undefined;
     } catch (error) {
       this.#health = "error";
       throw error;
@@ -247,7 +258,13 @@ export class HerdrConnector implements AgentProvider {
 
   async #run(confirmed: Approval, confirmedIdentity: string | undefined, signal: AbortSignal) {
     const approval = this.#delivery?.begin(confirmed) ?? confirmed;
-    const permitted = () => !signal.aborted && this.#state.permits(approval);
+    const permitted = () => {
+      if (signal.aborted) return false;
+      if (!this.#state.permits(approval)) {
+        throw new CliError(lostApproval);
+      }
+      return true;
+    };
     let delay = 250;
     let wall = this.#clock.now();
     let monotonic = this.#clock.monotonicNow();
@@ -340,9 +357,11 @@ export class HerdrConnector implements AgentProvider {
     let previous = new Map<string, AgentObservation["status"]>();
     let retries = new Map<string, number>();
     let refresh = refreshMs;
+    let first = true;
     const reader = new HerdrCoreProvider(approval.endpoint, {
       limits: this.#coreLimits,
       refreshIn: () => refresh,
+      beforeConnect: permitted,
       beforeList: () => {
         if (clockChanged()) reconcileClockChange();
       },
@@ -350,10 +369,15 @@ export class HerdrConnector implements AgentProvider {
         this.#health = "stale";
         this.#delivery?.interrupt(true);
         this.#state.queue(approval, [{ kind: "gap" }]);
-        this.#notice?.("herdr-core connection gap. Waiting for a new reading.");
+        this.#notice?.(
+          first
+            ? "herdr-core does not answer. Check that it is running. Retrying after a connection gap."
+            : "herdr-core connection gap. Waiting for a new reading.",
+        );
       },
       onReading: async ({ readings }, segment): Promise<void> => {
-        if (!permitted()) return reader.stop();
+        permitted();
+        first = false;
         if (clockChanged()) {
           // A reading across a clock change has no reliable observation time.
           reconcileClockChange();
@@ -363,7 +387,6 @@ export class HerdrConnector implements AgentProvider {
         const current = new Map<string, AgentObservation["status"]>();
         const pending = new Map<string, number>();
         const inventory: Sample[] = [];
-        const changes: Sample[] = [];
         for (const { slot, session, agentType, status } of readings) {
           if (session === null) {
             // Retry twice without an event. Never use a slot as a session.
@@ -375,7 +398,6 @@ export class HerdrConnector implements AgentProvider {
           current.set(agentSessionId, status);
           const sample = { provider: "herdr-core", agentSessionId, agentType, status } as const;
           inventory.push(sample);
-          if (previous.get(agentSessionId) !== status) changes.push(sample);
         }
         if (inventory.length > HERDR_MAX_BATCH) {
           throw new CliError(
@@ -389,6 +411,11 @@ export class HerdrConnector implements AgentProvider {
         ) {
           this.#delivery?.interrupt();
         }
+        // A slot must not determine a replacement session's position in a submission.
+        inventory.sort((a, b) => a.agentSessionId.localeCompare(b.agentSessionId));
+        const changes = inventory.filter(
+          ({ agentSessionId, status }) => previous.get(agentSessionId) !== status,
+        );
         previous = current;
         retries = pending;
         const records = this.#state.queue(approval, changes);

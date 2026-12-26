@@ -134,6 +134,7 @@ export type CoreInventory = Readonly<{
 export type CoreKeys = {
   coreId: string;
   key: Uint8Array;
+  owners: Map<string, { time: number; session: string }>;
   processStart: (pid: number) => string | undefined;
 };
 
@@ -141,10 +142,34 @@ function isCount(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) >= 0;
 }
 
+// herdr-core 0.1.23 foreground.rs, shell_root. Also exclude nested interactive shells.
+const shells = new Set(["sh", "bash", "zsh", "fish", "nu", "dash", "ksh", "tcsh"]);
+
+function interactiveShell({ name, argv }: Record<string, unknown>) {
+  if (
+    typeof name !== "string" ||
+    !Array.isArray(argv) ||
+    !argv.every((arg: unknown) => typeof arg === "string")
+  )
+    unusable();
+  const program = name || argv[0] || "";
+  return (
+    shells.has(program.slice(program.lastIndexOf("/") + 1)) &&
+    !argv
+      .slice(1)
+      .some(
+        (arg: string) =>
+          !/^[-+]/.test(arg) ||
+          /^--commands?(?:=|$)/.test(arg) ||
+          (arg.startsWith("-") && !arg.startsWith("--") && arg.includes("c")),
+      )
+  );
+}
+
 /** Keeps only the fields of CoreInventory. All other data ends here. */
 export function readCoreTerminals(
   { terminals, hidden_finished }: Record<string, unknown>,
-  { coreId, key, processStart }: CoreKeys,
+  { coreId, key, owners, processStart }: CoreKeys,
 ): CoreInventory {
   if (!Array.isArray(terminals) || !isCount(hidden_finished)) unusable();
   if (terminals.length > MAX_TERMINALS) {
@@ -193,8 +218,17 @@ export function readCoreTerminals(
     let session: string | null = null;
     if (foreground !== undefined && foreground !== null) {
       if (!isObject(foreground) || !isCount(foreground.pid) || !foreground.pid) unusable();
-      const start = processStart(foreground.pid);
-      if (start) session = hash("session", slot, app, String(foreground.pid), start);
+      const start = interactiveShell(foreground) ? undefined : processStart(foreground.pid);
+      if (start) {
+        const proof = hash("session", slot, app, String(foreground.pid), start);
+        // A foreground change alone cannot transfer the last report to another process.
+        const source = hash("source", slot, app);
+        const owner = owners.get(source);
+        if (!owner || status_ms > owner.time) {
+          owners.set(source, { time: status_ms, session: proof });
+          session = proof;
+        } else if (status_ms === owner.time && owner.session === proof) session = proof;
+      }
     }
     readings.push({
       slot,

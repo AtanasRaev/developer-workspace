@@ -283,3 +283,25 @@ test("the command refuses other options before it reads", async (t) => {
   delete process.env.XDG_RUNTIME_DIR;
   await refused(provider, /Set XDG_RUNTIME_DIR or specify --endpoint/);
 });
+
+test("watch withholds proof from a shell and an editor", { skip, timeout: 20_000 }, async (t) => {
+  const core = await fakeHerdrCore(t);
+  const report = agent("t1", "working", "codex", process.pid);
+  core.terminals = [{ ...report, foreground: { pid: process.pid, name: "sh", argv: ["sh"] } }];
+  const run = check(t, core.runtime, "--watch", "60");
+  assert.match((await run.lines(3))[1]!, /session not proven/);
+  const change = async (value: unknown, count: number) => {
+    core.terminals = [value];
+    core.event("foreground");
+    return (await run.lines(count)).at(-1)!;
+  };
+  assert.match(await change(report, 4), /session 1:/);
+  assert.match(
+    await change(agent("t1", "working", "codex", run.child.pid!), 5),
+    /session not proven/,
+  );
+  assert.match(await change(report, 6), /session 1:/);
+  run.child.kill("SIGINT");
+  assert.equal(await run.ended, 0);
+  assert.ok(!run.stdout.includes(PLANTED));
+});

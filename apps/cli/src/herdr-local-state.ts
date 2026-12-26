@@ -5,7 +5,6 @@ import {
   fstatSync,
   fsyncSync,
   lstatSync,
-  linkSync,
   mkdirSync,
   openSync,
   readSync,
@@ -22,6 +21,7 @@ import {
 } from "./agent-observation.ts";
 import { CliError } from "./error.ts";
 import { isObject } from "./herdr-discovery-contract.ts";
+import { lockHerdrHandle } from "./herdr-endpoint-lock.ts";
 import { checkPrivateDirectory, isHerdrEndpoint } from "./herdr-ipc.ts";
 
 export type HerdrSelection = Readonly<{
@@ -199,12 +199,14 @@ export class HerdrLocalState {
       }
       if (!permitted()) throw new Error();
       const path = join(this.#directory, name);
-      if (create) {
-        // Only one process can claim a new directory, even with different endpoints.
-        linkSync(temporary, path);
-        unlinkSync(temporary);
-      } else renameSync(temporary, path);
-      this.#syncDirectory();
+      this.#syncDirectory((directory) => {
+        if (create) {
+          // Serialize the first rename. A crash releases the lock and leaves at most a temp file.
+          lockHerdrHandle(directory);
+          if (existsSync(path)) throw new Error();
+        }
+        renameSync(temporary, path);
+      });
     } catch {
       try {
         unlinkSync(temporary);
@@ -215,12 +217,13 @@ export class HerdrLocalState {
     }
   }
 
-  #syncDirectory() {
+  #syncDirectory(publish?: (directory: number) => void) {
     const fd = openSync(
       this.#directory,
       constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
     );
     try {
+      publish?.(fd);
       fsyncSync(fd);
     } finally {
       closeSync(fd);

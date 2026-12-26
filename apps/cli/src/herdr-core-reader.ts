@@ -6,6 +6,7 @@ import {
   readCoreId,
   readCoreTerminals,
   type CoreInventory,
+  type CoreKeys,
 } from "./herdr-core-contract.ts";
 import { CoreConnection, coreLimits, processStart } from "./herdr-core-ipc.ts";
 
@@ -25,6 +26,7 @@ type Options = {
   /** A timed check or continuous collection. Without either, read one list. */
   watchMs?: number;
   refreshIn?: () => number;
+  beforeConnect?: () => void;
   beforeList?: () => void;
   onReading: (inventory: CoreInventory, signal: AbortSignal) => Promise<void>;
   /** Events were lost. No state is known until the next reading. */
@@ -40,6 +42,7 @@ export class HerdrCoreProvider implements AgentProvider {
   readonly #controller = new AbortController();
   // A random key for this run. Slots and sessions of two runs cannot be compared.
   readonly #key = randomBytes(32);
+  readonly #owners: CoreKeys["owners"] = new Map();
   #task?: Promise<void>;
   #canRetry: boolean;
   #current: boolean;
@@ -80,6 +83,7 @@ export class HerdrCoreProvider implements AgentProvider {
       while (!signal.aborted) {
         const segment = new AbortController();
         try {
+          this.#options.beforeConnect?.();
           await this.#segment(segment, () => (retryMs = this.#limits.intervalMs));
           return;
         } catch (error) {
@@ -152,6 +156,7 @@ export class HerdrCoreProvider implements AgentProvider {
       const inventory = readCoreTerminals(await requests.call("terminal.list"), {
         coreId,
         key: this.#key,
+        owners: this.#owners,
         processStart: this.#limits.processStart,
       });
       signal.throwIfAborted();

@@ -133,10 +133,15 @@ test("a snapshot sends two requests and keeps only the permitted fields", { skip
   assert.ok(!output.includes(PLANTED));
 });
 
-const keys = { coreId: CORE_ID, key: new Uint8Array(32), processStart: () => "1" };
+const keys = {
+  owners: new Map(),
+  coreId: CORE_ID,
+  key: new Uint8Array(32),
+  processStart: () => "1",
+};
 const list = (...terminals: unknown[]) => ({ terminals, hidden_finished: 0 });
 const one = (value: unknown, options = {}) =>
-  readCoreTerminals(list(value), { ...keys, ...options }).readings[0]!;
+  readCoreTerminals(list(value), { ...keys, owners: new Map(), ...options }).readings[0]!;
 
 test("states and apps come from fixed lists", () => {
   for (const [word, expected] of Object.entries({
@@ -196,8 +201,11 @@ test("the reading stops for each field with an unusable type", () => {
     { ...base, status_ms: Number.MAX_SAFE_INTEGER },
     { ...base, foreground: "claude" },
     { ...base, foreground: {} },
-    { ...base, foreground: { pid: 0 } },
-    { ...base, foreground: { pid: "101" } },
+    { ...base, foreground: foreground(0) },
+    { ...base, foreground: { ...foreground(101), name: 1 } },
+    { ...base, foreground: { ...foreground(101), argv: "x" } },
+    { ...base, foreground: { ...foreground(101), argv: ["sh", 1] } },
+    { ...base, foreground: { ...foreground(101), pid: "101" } },
   ];
   for (const value of bad) {
     assert.throws(() => one(value), { message: unusable }, JSON.stringify(value));
@@ -262,6 +270,13 @@ test("the addresses are those of herdr-core 0.1.23", { skip }, async (t) => {
 
 test("a missing process gives no session, and missing optional fields have their default", () => {
   assert.equal(one({ ...agent("t1b"), foreground: null }).session, null);
+  const empty = { ...foreground(101), name: "", argv: [] };
+  assert.equal(one({ ...agent("t1b"), foreground: empty }).session, one(agent("t1b")).session);
+  assert.equal(one({ ...agent("t1b"), foreground: { ...empty, name: "sh" } }).session, null);
+  assert.equal(
+    one({ ...agent("t1b"), foreground: { ...empty, name: "editor", argv: ["sh"] } }).session,
+    one(agent("t1b")).session,
+  );
   assert.equal(one(agent("t1b"), { processStart: () => undefined }).session, null);
   const { leftOut } = readCoreTerminals(list({ address: "t1b", state: "live" }), keys);
   assert.equal(leftOut.neverReported, 1);
@@ -653,10 +668,12 @@ test("a replacement in a slot gives a new session", { skip }, async (t) => {
   assert.equal(sessions[1], sessions[0]);
   await next(agent("t1b", "working", "codex"));
   starts.set(102, "5");
-  await next(agent("t1b", "working", "codex", 102));
+  await next({ ...agent("t1b", "working", "codex", 102), status_ms: Date.parse(sinceText) + 1 });
   starts.set(102, "9");
-  await next(agent("t1b", "working", "codex", 102));
+  await next({ ...agent("t1b", "working", "codex", 102), status_ms: Date.parse(sinceText) + 2 });
   assert.equal(new Set(sessions).size, 4);
+  await next(agent("t1b", "working", "codex", 102));
+  assert.equal(sessions.at(-1), null);
   assert.equal(new Set(readings().map(({ readings }) => readings[0]!.slot)).size, 1);
 });
 

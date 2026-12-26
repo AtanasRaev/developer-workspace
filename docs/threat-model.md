@@ -30,7 +30,7 @@ The device credential identifies a Personal enrollment. The provider field is a 
 
 The [herdr-core check](herdr-core.md) discards titles, folders and names in memory. It sends nothing. The [intake schema](v0.7-herdr.md#outbound-fields-implemented-part-v07) excludes these fields and all local identifiers. The connector requires a separate login for each provider. It uses separate keyring keys and checks the provider in the local approval and queue. A local stop keeps the provider in the approval file.
 
-The herdr-core socket permits control commands. The connector permits only three fixed read methods without parameters. The private directory restricts socket access. A process of the same user can still impersonate the provider or report false states. Process proof and the keyed hashes stay in memory. A script that starts a replacement under the same foreground group leader can hide the replacement. See [session limits](herdr-core.md#session-limits-implemented).
+The herdr-core socket permits control commands. The connector permits only three fixed read methods without parameters. The private directory restricts socket access. A process of the same user can still impersonate the provider or report false states. Process proof and the keyed hashes stay in memory. The CLI uses the foreground name and arguments only to exclude interactive shells. A foreground group leader that stays in place can hide an exit or a restart. A new run can also accept an old status after an exit. See [session limits](herdr-core.md#session-limits-implemented).
 
 ## Team work status (Implemented in the repository)
 
