@@ -8,7 +8,7 @@ import { HerdrConnector } from "./herdr-connector.ts";
 import { coreEndpoint, runHerdrCoreCheck } from "./herdr-core-check.ts";
 import { checkHerdrCredential } from "./herdr-delivery.ts";
 import { readHerdrHooks } from "./herdr-hooks.ts";
-import { installService, manageService, runService } from "./herdr-service.ts";
+import { installService, manageService, readCoreLogin, runService } from "./herdr-service.ts";
 import { runHerdrMcp } from "./herdr-mcp.ts";
 import { requirePrivateDiagnostics } from "./private-diagnostics.ts";
 import { promptToken } from "./prompt.ts";
@@ -188,7 +188,10 @@ export async function runHerdrCommand(
   const scope = core ? "session" : options.get("--scope")!;
   if (!isAbsolute(directory) || !endpoint || !isAbsolute(endpoint)) throw new CliError(usage);
 
-  const credential = await store.read(target);
+  const credential = core
+    ? await readCoreLogin({ ...target, directory, endpoint }, false)
+    : await store.read(target);
+  if (credential === undefined) return output("herdr-core collection stopped.");
   const collect = async (
     write?: (message: string, stop?: AbortSignal) => Promise<void>,
     outputFailed?: AbortSignal,

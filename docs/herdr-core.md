@@ -35,7 +35,7 @@ The check and the run use the same default socket. To select a different socket,
 
 ## User service (Implemented, A3)
 
-Use this option on Linux with a systemd user manager. Only herdr-core supports the service. Use the same user account for the manager, keyring and socket. Run the commands from the repository root. Do not use root or `sudo`.
+Use this option on Linux with a systemd user manager and `busctl`. Only herdr-core supports the service. Use the same user account for the manager, keyring and socket. Run the commands from the repository root. Do not use root or `sudo`.
 
 ### Install (Implemented)
 
@@ -48,10 +48,12 @@ Use this option on Linux with a systemd user manager. Only herdr-core supports t
    node apps/cli/src/workspace.ts herdr service install --provider herdr-core --server <https-origin> --device <id> --state "$HOME/.devaxis-core-service"
    ```
 
-5. Check the server and device. Read the consent statement. Type `yes` to install or replace the service. Each installation requires consent. No option skips this step.
+5. Check the server and device. Read the consent statement. Type `yes` to install or replace the service. Replacement discards all edits to the managed file. Each installation requires consent. No option skips this step.
 6. Check the status. A successful start only confirms that systemd started Node. Check **Herdr monitoring** for accepted readings.
 
-The CLI writes `devws-herdr-core.service` in `$XDG_CONFIG_HOME/systemd/user`. The default directory is `~/.config/systemd/user`. The manager must use the same directory. The CLI loads, enables and starts one service for one device. The unit refers to the current Node and CLI by absolute path. Spaces are permitted. For these two paths, avoid quotes, backslashes, dollar signs, percent signs and semicolons. Do not use line breaks in paths.
+The CLI writes `devws-herdr-core.service` in `$XDG_CONFIG_HOME/systemd/user`. The default directory is `~/.config/systemd/user`. The manager must use the same directory. You can use a link to a safe configuration directory if you own the link. The unit file itself must be a regular file with one link and mode 0600. The CLI loads, enables and starts one service for one device. The unit refers to the current Node and CLI by absolute path. Spaces are permitted. For these two paths, avoid quotes, backslashes, dollar signs, percent signs and semicolons. Do not use line breaks in paths.
+
+The CLI accepts global drop-ins in `service.d`. These files set policy for all services. Check this policy on your computer. The CLI refuses to install or start a service with drop-ins for its name or a prefix of its name. These files can change this connector alone.
 
 The service starts at each login that starts your user manager. The CLI does not enable lingering. Other sessions, a logout delay or existing linger settings can keep the manager and the service running after logout. Use `stop` to stop collection immediately.
 
@@ -64,41 +66,59 @@ node apps/cli/src/workspace.ts herdr service start
 node apps/cli/src/workspace.ts herdr service remove
 ```
 
-- `status` gives exit code 0 for a successful check, including a stopped or absent service. It gives 1 if it cannot complete the check. It shows the installation, enablement, process state or last exit reason, server and device. It shows no agent data.
-- `stop` sends SIGTERM through the user manager. The connector cancels the upload and clears its local queue as for Ctrl+C. A request can still reach the server. An enabled service starts again at the next login that starts the manager.
+- `status` gives exit code 0 for a successful check, including a stopped or absent service. It gives 1 if it cannot complete the check. It shows the unit state even if the CLI cannot read the file. A recognized file also supplies the server and device. **Stopped** takes precedence over an old exit code. **Waiting** gives the reason and the time to the next attempt. **Ended** gives the reason for the failure.
+- `stop` asks the manager to stop the fixed unit name, even if the file changed or is missing. SIGTERM cancels a keyring read or an upload. The connector clears its approval and queue as for Ctrl+C. A request can still reach the server. An enabled service starts again at the next login that starts the manager.
 - `start` starts the installed service now. The keyring must have the saved login.
-- `remove` stops and disables the service. It deletes only the recognized unit file. The state directory, saved login and enrollment remain. Use [Stop and revoke](#stop-and-revoke-implemented) to remove the login and revoke the device.
+- `remove` asks the manager to stop and disable the service before it checks the file. It deletes only a recognized managed file. The state directory, saved login and enrollment remain. Use [Stop and revoke](#stop-and-revoke-implemented) to remove the login and revoke the device.
+
+If the CLI is unavailable, stop and disable the unit directly.
+
+```sh
+systemctl --user disable --now devws-herdr-core.service
+```
+
+To see the last 30 journal entries, run this command.
+
+```sh
+journalctl --user -u devws-herdr-core -n 30
+```
 
 ### Recovery and limits (Implemented)
 
-The [systemd restart rule](https://man7.org/linux/man-pages/man5/systemd.service.5.html) permits an automatic restart only for codes 75, 76 and 77. The wait is one minute. Other failures need a check by the owner. After you correct a permanent error, use `start` or install again.
+The [systemd restart rule](https://man7.org/linux/man-pages/man5/systemd.service.5.html) sets a one-minute wait after failures. The unit disables the [start limit](https://man7.org/linux/man-pages/man5/systemd.unit.5.html). A stop command or exit code 0 ends collection without a restart. Correct a permanent problem before you use `start` or install again.
 
-| Service exit | Reason and action                                                                                                                            |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0            | Collection stopped. No restart is necessary.                                                                                                 |
-| 75           | The keyring can still be locked at login. The service retries the lookup. A missing login looks the same. Use `herdr login` if necessary.    |
-| 76           | The socket does not exist yet. The service retries because herdr-core can start later.                                                       |
-| 77           | Another connector has the endpoint lock. The service retries because that run can end. A terminal run reports the conflict and exits with 1. |
-| 64           | The settings or local state failed a check. Check the state directory and permissions.                                                       |
-| 65           | The socket, protocol generation or data failed a check. Check the socket and the herdr-core version.                                         |
-| 66           | The server refused the credential with HTTP 401 or 403. The service stops collection even during a run. Check enrollment and login.          |
-| 67           | The run lost its approval. Check for another run in the same state directory.                                                                |
-| 68           | The saved credential is invalid. Log in again.                                                                                               |
-| 1 or 203     | Node or the CLI could not start correctly. Check the files. Install again from the new location.                                             |
+| Service exit                 | Automatic retry | Reason and action                                                                                               |
+| ---------------------------- | --------------- | --------------------------------------------------------------------------------------------------------------- |
+| 75                           | Yes             | Check the session bus, `busctl`, keyring and saved login. Unlock the keyring or use `herdr login` if necessary. |
+| 76                           | Yes             | The socket is missing. Start herdr-core.                                                                        |
+| 77                           | Yes             | Another connector has the endpoint lock. A terminal run reports the conflict and exits with 1.                  |
+| 78                           | Yes             | Check free space, local files, permissions and locks.                                                           |
+| 79                           | Yes             | The server or a protection before it refused the request (HTTP 403). Check server access if this continues.     |
+| Crash, kill or other failure | Yes             | Check the journal if the problem continues.                                                                     |
+| 64                           | No              | Check the service settings.                                                                                     |
+| 65                           | No              | Check the protocol generation, data and limit of 256 proven agents.                                             |
+| 66                           | No              | The server refused the credential (HTTP 401). Check enrollment and login.                                       |
+| 67                           | No              | The run lost its approval. Check for another run in the same state directory.                                   |
+| 68                           | No              | The saved credential is invalid. Log in again.                                                                  |
+| 1 or 203                     | No              | Node or the CLI could not start correctly. Check the files. Install again from the new location.                |
+
+Before each unattended lookup, [`busctl`](https://man7.org/linux/man-pages/man1/busctl.1.html) checks the saved login with [`SearchItems`](https://specifications.freedesktop.org/secret-service/latest/org.freedesktop.Secret.Service.html). This check does not start Secret Service or request an unlock. The service uses `secret-tool` only for one unlocked match with no locked matches. At boot, the user manager can start before the graphical session. The service retries until the bus, keyring and login are available. A lock between the check and the lookup can still cause a prompt. The manager can record each restart in the journal.
 
 A network failure does not end the service. The connector retries delivery with the existing delay and queue limits. A lost socket during collection uses the [connection retry limits](#limits-and-gaps-implemented). Neither failure needs a new login.
 
 A new process starts with a fresh baseline after login or a computer restart. After suspend, a difference of more than one second between wall time and elapsed time interrupts delivery. The next complete list supplies a new baseline. A very short suspend can be indistinguishable from normal operation. A previous queue does not supply current states. The server cannot detect a local stop immediately. On refresh, **Online** and **Current stream** can remain for 90 seconds after the last accepted heartbeat. After expiry the monitor shows **Offline**, **Stale observations** and **Last observed**. A new baseline replaces the states. A new heartbeat confirms freshness.
 
-If a manager command fails, check `status`. An installation can leave a complete unit disabled or stopped. Repeat `install` or use `remove`. If the last reload fails after removal, run `systemctl --user daemon-reload`. Check the status again. The CLI refuses an unrecognized file, a link, a different manager unit or a unit with overrides. Check these files before you continue.
+The CLI writes and synchronizes a temporary file before it stops the previous service. If installation fails, check `status`. A write failure leaves the previous service unchanged. A later failure can leave a complete file with collection stopped. Repeat `install` or use `remove`. If the last reload fails after removal, run `systemctl --user daemon-reload`. Check the status again. If the CLI refuses deletion, inspect the file and its directory before you delete the file yourself.
 
 ### Update (Implemented)
 
 1. Stop the service.
-2. Select the reviewed commit in the service checkout with `git switch --detach <commit>`.
-3. Run `pnpm install --frozen-lockfile`.
-4. Start herdr-core. Run the install command again with the same device and state directory. Do this also if Node or the checkout moved.
-5. Check the service status and the first new baseline.
+2. Run `git fetch` in the service checkout.
+3. Select the reviewed commit with `git switch --detach <commit>`.
+4. Run `pnpm install --frozen-lockfile`.
+5. Start herdr-core.
+6. Run the install command again with the same device and state directory. Do this also if Node or the checkout moved. The CLI accepts the original unit format and format 1.
+7. Check the service status and the first new baseline.
 
 ## Stop and revoke (Implemented)
 

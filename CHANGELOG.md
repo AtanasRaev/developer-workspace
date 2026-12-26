@@ -6,7 +6,7 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Added
 
-- Added an optional [systemd user service](docs/herdr-core.md#user-service-implemented-a3) for herdr-core. The owner can install, start, stop, check and remove it with `workspace herdr service`. The connector also checks fish startup flags and the end of options.
+- Added an optional [systemd user service](docs/herdr-core.md#user-service-implemented-a3) for herdr-core. The owner can install, start, stop, check and remove it with `workspace herdr service`. The service retries temporary failures after one minute. The owner can stop collection even if the unit file changed. The connector also checks fish startup flags and the end of options.
 
 - Added [herdr-core uploads](docs/herdr-core.md#setup-implemented) for enrolled Personal devices. Use `--provider herdr-core` with `login`, `run` and `logout`. Herdr 0.9.5 remains the default.
 

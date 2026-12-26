@@ -89,7 +89,7 @@ export class HerdrConnector implements AgentProvider {
       limits?: ConstructorParameters<typeof HerdrLocalState>[2];
       destination?: HerdrDestination;
       shareHooks?: boolean;
-      onDeliveryBlocked?: () => void;
+      onDeliveryBlocked?: (status: 401 | 403) => void;
     } = {},
   ) {
     if (activeDirectories.has(directory)) throw new Error("HERDR_CONNECTOR_ACTIVE");

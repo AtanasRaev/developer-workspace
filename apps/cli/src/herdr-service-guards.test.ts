@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { fakeHerdrCore } from "./fixtures/herdr-core-server.ts";
+import { userManager } from "./herdr-service.ts";
 import { runHerdrCommand } from "./herdr-command.ts";
 
 const skip = process.platform !== "linux" || process.geteuid?.() === 0;
@@ -20,24 +21,26 @@ test(
     const id = randomUUID();
     const server = "https://127.0.0.1";
     const args = ["--server", server, "--device", id, "--state", join(runtime, "state")];
-    const env = process.env;
+    const env = { ...process.env };
     const platform = process.platform;
     const uid = process.geteuid!();
     const exit = process.exitCode;
-    process.env = {
+    Object.assign(process.env, {
+      NODE_ENV: "test",
       HOME: runtime,
       XDG_CONFIG_HOME: config,
       XDG_RUNTIME_DIR: runtime,
       DBUS_SESSION_BUS_ADDRESS: "unix:path=/synthetic",
-    };
+    });
     t.after(() => {
-      process.env = env;
+      for (const key of Object.keys(process.env)) if (!(key in env)) delete process.env[key];
+      Object.assign(process.env, env);
       process.exitCode = exit;
       Object.defineProperty(process, "platform", { value: platform });
       t.mock.restoreAll();
       syncBuiltinESMExports();
     });
-    const control = t.mock.method(childProcess, "execFileSync", () => `FragmentPath=${unit}\n`);
+    const control = t.mock.method(userManager, "run", () => `FragmentPath=${unit}\n`);
     const spawn = childProcess.spawn;
     const keyring = t.mock.method(childProcess, "spawn", () =>
       spawn(process.execPath, ["-e", "process.stdout.write(process.env.TEST_VALUE)"], {
@@ -45,6 +48,12 @@ test(
         stdio: ["ignore", "pipe", "ignore"],
       }),
     );
+    const open = fs.openSync;
+    const opened = t.mock.method(fs, "openSync", (path: string, flags: number, mode: number) =>
+      open(path, flags, mode),
+    );
+    const sync = t.mock.method(fs, "fsyncSync");
+    const rename = t.mock.method(fs, "renameSync");
     const fstat = fs.fstatSync;
     const lstat = fs.lstatSync;
     let metadata: Partial<fs.Stats> = {};
@@ -52,7 +61,7 @@ test(
     t.mock.method(fs, "fstatSync", (fd: number) => Object.assign(fstat(fd), metadata));
     t.mock.method(fs, "lstatSync", (path: string, options: fs.StatSyncOptions) => {
       const stat = lstat(path, options);
-      return path === config && stat ? Object.assign(stat, parent) : stat;
+      return path === process.env.XDG_CONFIG_HOME && stat ? Object.assign(stat, parent) : stat;
     });
     syncBuiltinESMExports();
     const call = (...command: string[]) => {
@@ -89,9 +98,19 @@ test(
     await assert.rejects(call("service", "remove", "extra"), /Use workspace/);
     delete process.env.DEVWS_HERDR_SERVICE;
     assert.equal(fs.readFileSync(unit, "utf8"), original);
-    const rejected = () => assert.rejects(call("service", "status"), /unsafe/);
+    assert.ok(rename.mock.calls.some(({ arguments: [, target] }) => target === unit));
+    assert.ok(sync.mock.calls.length);
+    await call("service", "status");
+    const flags = opened.mock.calls.find(({ arguments: [path] }) => path === unit)!
+      .arguments[1] as number;
+    assert.ok(flags & fs.constants.O_NOFOLLOW);
+    assert.ok(flags & fs.constants.O_NONBLOCK);
+    control.mock.resetCalls();
+    const rejected = () => assert.rejects(call("service", "start"), /unsafe/);
     const encoded = /^Environment=DEVWS_HERDR_SERVICE=(.+)$/m.exec(original)![1]!;
     for (const [index, value] of [
+      [0, "relative"],
+      [1, "/bad%name"],
       [2, server + "/"],
       [3, "invalid"],
       [4, "relative"],
@@ -111,11 +130,21 @@ test(
     for (parent of [
       { isDirectory: () => false },
       { uid: uid + 1 },
-      { uid: 0, mode: 0o777 },
-      { uid, mode: 0o1777 },
+      { uid: 0, mode: fs.constants.S_IFDIR | 0o777 },
+      { uid, mode: fs.constants.S_IFDIR | 0o1777 },
     ])
       await rejected();
+    const linked = join(runtime, "linked");
+    fs.symlinkSync(config, linked);
+    process.env.XDG_CONFIG_HOME = linked;
+    parent = { uid: uid + 1 };
+    await rejected();
+    process.env.XDG_CONFIG_HOME = config;
+    parent = { uid: 0, mode: fs.constants.S_IFDIR | 0o1777 };
+    await call("service", "start");
+    control.mock.resetCalls();
     parent = {};
+    fs.unlinkSync(unit);
     const refusedAccount = async () => {
       await assert.rejects(
         call("service", "install", "--provider", "herdr-core", ...args),
@@ -129,6 +158,6 @@ test(
     Object.defineProperty(process, "platform", { value: "darwin" });
     await refusedAccount();
     assert.equal(control.mock.callCount(), 0);
-    assert.deepEqual(fs.readdirSync(dirname(unit)), ["devws-herdr-core.service"]);
+    assert.deepEqual(fs.readdirSync(dirname(unit)), []);
   },
 );

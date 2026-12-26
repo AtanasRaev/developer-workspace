@@ -46,12 +46,13 @@ function createLocalSecretStore(options: StoreOptions) {
     throw new CliError("A local Secret Service session is required. Use the hidden prompt.");
   }
 
-  function run(args: string[], input?: string) {
+  function run(args: string[], input?: string, signal?: AbortSignal, command = executable) {
     return new Promise<string>((resolve, reject) => {
-      const output = Buffer.alloc(maxOutputBytes);
+      const output = Buffer.alloc(command === executable ? maxOutputBytes : 4096);
       let length = 0;
       let settled = false;
-      const child = spawnProcess(executable, args, {
+      const child = spawnProcess(command, args, {
+        signal,
         cwd: "/",
         env: {
           DBUS_SESSION_BUS_ADDRESS: address,
@@ -72,7 +73,7 @@ function createLocalSecretStore(options: StoreOptions) {
       }
 
       child.stdout?.on("data", (chunk: Buffer) => {
-        if (!settled && chunk.length <= maxOutputBytes - length) {
+        if (!settled && chunk.length <= output.length - length) {
           chunk.copy(output, length);
           length += chunk.length;
         } else {
@@ -108,8 +109,32 @@ function createLocalSecretStore(options: StoreOptions) {
         },
       );
     },
-    async read(identity: string[]) {
-      return run(["lookup", ...attributes(identity)]).catch(() => {
+    async read(identity: string[], signal?: AbortSignal, unattended = false) {
+      const key = attributes(identity);
+      if (unattended) {
+        // SearchItems returns unlocked and locked object paths. Do not start a keyring at boot.
+        const result = await run(
+          [
+            "--user",
+            "--auto-start=no",
+            "--allow-interactive-authorization=no",
+            "call",
+            "org.freedesktop.secrets",
+            "/org/freedesktop/secrets",
+            "org.freedesktop.Secret.Service",
+            "SearchItems",
+            "a{ss}",
+            "2",
+            ...key,
+          ],
+          undefined,
+          signal,
+          "/usr/bin/busctl",
+        );
+        if (!/^aoao 1 "[/a-zA-Z0-9_]+" 0$/.test(result.trim()))
+          throw new CliError("No unique unlocked login.");
+      }
+      return run(["lookup", ...key], undefined, signal).catch(() => {
         throw new CliError(
           identity[0] === "herdr-core"
             ? "No saved credential is accessible. Unlock the keyring or run workspace herdr login --provider herdr-core."
@@ -144,8 +169,11 @@ export function createHerdrCredentialStore(options: StoreOptions = {}) {
   return {
     save: ({ provider = "herdr", server, deviceId }: DeviceTarget, token: string) =>
       store.save([provider, server, deviceId], token),
-    read: ({ provider = "herdr", server, deviceId }: DeviceTarget) =>
-      store.read([provider, server, deviceId]),
+    read: (
+      { provider = "herdr", server, deviceId }: DeviceTarget,
+      signal?: AbortSignal,
+      unattended?: boolean,
+    ) => store.read([provider, server, deviceId], signal, unattended),
     remove: ({ provider = "herdr", server, deviceId }: DeviceTarget) =>
       store.remove([provider, server, deviceId]),
   };
