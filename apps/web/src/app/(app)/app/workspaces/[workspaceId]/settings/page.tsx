@@ -5,7 +5,7 @@ import { ApiError } from "@/lib/api/errors";
 import { withPageErrors } from "@/lib/page-errors";
 import { requirePageSession } from "@/lib/page-session";
 import { requireWorkspaceExportAccess } from "@/modules/data-export";
-import { getWorkspaceDetail } from "@/modules/workspaces/queries";
+import { getWorkspaceSummary } from "@/modules/workspaces/queries";
 
 export const metadata: Metadata = { title: "Workspace settings · DevAxis" };
 
@@ -18,7 +18,7 @@ export default async function WorkspaceSettingsPage({
   const { workspaceId: requestedId } = await params;
   const { id: workspaceId, name } = await withPageErrors(() =>
     requireWorkspaceExportAccess(principal, requestedId)
-      .then((access) => getWorkspaceDetail(access))
+      .then((access) => getWorkspaceSummary(access))
       .catch((error: unknown) => {
         if (
           error instanceof ApiError &&

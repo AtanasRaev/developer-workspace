@@ -1,7 +1,9 @@
 import "server-only";
+import { cache } from "react";
 import type { Pagination, WorkspaceDetail, WorkspaceListItem } from "@devws/contracts";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { encodeCursor } from "@/lib/api/cursor";
+import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
 import {
   personalOwnerFilter,
@@ -96,4 +98,21 @@ export async function personalWorkspaceForMenu(principal: Principal) {
     },
   });
   return membership ? { ...membership.workspace, role: membership.role } : null;
+}
+
+// Use the same projection for the frame, settings and project pages.
+const readWorkspace = cache(async (db: Pick<PrismaClient, "workspace">, workspaceId: string) =>
+  db.workspace.findUnique({
+    where: { id: workspaceId },
+    select: { name: true, ownerId: true, type: true },
+  }),
+);
+
+export async function getWorkspaceSummary(
+  access: WorkspaceAccess,
+  db: Pick<PrismaClient, "workspace"> = getDb(),
+) {
+  const workspace = await readWorkspace(db, access.workspaceId);
+  if (!workspace) throw new ApiError("WORKSPACE_NOT_FOUND");
+  return { ...workspace, id: access.workspaceId, role: access.role };
 }

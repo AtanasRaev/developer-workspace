@@ -308,6 +308,11 @@ test("app and admin pages enforce the session boundary", async ({ browser, page 
       await expect(settings).toBeVisible();
       await expect(settings).toHaveAttribute("href", `/app/workspaces/${teamId}/settings`);
       await setMatrixTeamMemberRole(teamId, "MEMBER");
+      await memberPage.reload();
+      await expect(
+        memberPage.getByRole("navigation", { name: "Workspace navigation" }),
+      ).toBeVisible();
+      await expect(settings).toHaveCount(0);
       const membersPath = `/api/v1/workspaces/${teamId}/members`;
       const roster = await page.request.get(membersPath);
       expect(roster.status()).toBe(200);

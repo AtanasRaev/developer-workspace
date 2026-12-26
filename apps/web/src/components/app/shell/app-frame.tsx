@@ -9,7 +9,7 @@ import { withPageErrors } from "@/lib/page-errors";
 import { requirePageSession } from "@/lib/page-session";
 import { getUserName } from "@/modules/identity/me";
 import { requireWorkspaceMember } from "@/modules/workspaces/authorization";
-import { getWorkspaceDetail, personalWorkspaceForMenu } from "@/modules/workspaces/queries";
+import { getWorkspaceSummary, personalWorkspaceForMenu } from "@/modules/workspaces/queries";
 import { GetStartedLink } from "../onboarding-preference";
 import { OverviewLink } from "../overview-link";
 import { SendFeedback } from "../send-feedback";
@@ -34,7 +34,7 @@ export async function AppFrame({
       personalWorkspaceForMenu(principal),
       workspaceId
         ? requireWorkspaceMember(principal, workspaceId)
-            .then((access) => getWorkspaceDetail(access))
+            .then((access) => getWorkspaceSummary(access))
             .catch((error: unknown) => {
               if (error instanceof ApiError && error.code === "WORKSPACE_NOT_FOUND") notFound();
               throw error;
