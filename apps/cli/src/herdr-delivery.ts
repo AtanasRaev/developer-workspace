@@ -52,13 +52,13 @@ export class HerdrDelivery {
   #nextHintAt = 0;
   #gap = false;
   #blocked = false;
-  readonly #onBlocked?: () => void;
+  readonly #onBlocked?: (status: 401 | 403) => void;
 
   constructor(
     destination: HerdrDestination,
     state: HerdrLocalState,
     clock: Clock,
-    onBlocked?: () => void,
+    onBlocked?: (status: 401 | 403) => void,
   ) {
     requirePrivateDiagnostics();
     const origin = parseOrigin(destination.server, false);
@@ -290,7 +290,7 @@ export class HerdrDelivery {
       ).catch((): { status: number; minimumBaselineAt?: number } => ({ status: 0 }));
       if (status === 401 || status === 403) {
         this.#blocked = true;
-        this.#onBlocked?.();
+        this.#onBlocked?.(status);
         break;
       }
       if (signal.aborted || !permitted()) break;
