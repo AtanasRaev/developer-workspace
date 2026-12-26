@@ -1,6 +1,13 @@
 "use client";
 import { usePathname } from "next/navigation";
-import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { SidePanel } from "@/components/ui/surfaces";
 import { Tooltip } from "@/components/ui/tooltip";
 
@@ -87,9 +94,14 @@ export function Sidebar({
   const mobile = useSyncExternalStore(
     subscribe,
     () => matchMedia(narrow).matches,
-    () => false,
+    () => null,
   );
   const panel = useRef<HTMLDialogElement>(null);
+  const wasOpen = useRef(false);
+  useLayoutEffect(() => {
+    if (mobile && wasOpen.current) panel.current?.showModal();
+    wasOpen.current = false;
+  }, [mobile]);
   const [collapsed, setCollapsed] = useState(false);
   const expand = useRef<HTMLButtonElement>(null);
   const collapse = useRef<HTMLButtonElement>(null);
@@ -106,16 +118,17 @@ export function Sidebar({
     <div className="flex min-h-full flex-col px-3.5 pb-2">
       <div className="flex min-h-bar items-center justify-between gap-2 pl-2">
         {brand}
-        {mobile ? (
-          <button
-            type="button"
-            className="rounded-md p-2 hover:bg-muted"
-            aria-label="Close menu"
-            onClick={() => panel.current?.close()}
-          >
-            {close}
-          </button>
-        ) : (
+        <button
+          type="button"
+          popoverTarget={mobile === null ? "server-menu" : undefined}
+          popoverTargetAction="hide"
+          className="rounded-md p-2 hover:bg-muted lg:hidden"
+          aria-label="Close menu"
+          onClick={() => panel.current?.close()}
+        >
+          {close}
+        </button>
+        <div className="hidden lg:flex">
           <Tooltip text="Collapse sidebar">
             <button
               type="button"
@@ -127,27 +140,32 @@ export function Sidebar({
               {toggle}
             </button>
           </Tooltip>
-        )}
+        </div>
       </div>
       {children}
     </div>
   );
+  const trigger = (
+    <button
+      type="button"
+      id="open-menu"
+      aria-label="Open menu"
+      aria-haspopup="dialog"
+      popoverTarget={mobile === null ? "server-menu" : undefined}
+      className="absolute top-4 left-2 rounded-md p-2 hover:bg-muted lg:hidden print:hidden"
+      onClick={() => panel.current?.showModal()}
+    >
+      {open}
+    </button>
+  );
   if (mobile)
     return (
       <>
-        <button
-          type="button"
-          id="open-menu"
-          aria-label="Open menu"
-          aria-haspopup="dialog"
-          className="absolute top-4 left-2 rounded-md p-2 hover:bg-muted print:hidden"
-          onClick={() => panel.current?.showModal()}
-        >
-          {open}
-        </button>
+        {trigger}
         <SidePanel
           aria-label="Navigation"
           ref={panel}
+          closedby="any"
           onClick={(event) => {
             if (
               event.target instanceof Element &&
@@ -187,8 +205,21 @@ export function Sidebar({
       </button>
     );
   return (
-    <aside className="sticky top-0 hidden h-dvh w-sidebar shrink-0 overflow-auto border-r bg-sidebar lg:block print:hidden">
-      {content}
-    </aside>
+    <>
+      {mobile === null && trigger}
+      <aside
+        id="server-menu"
+        popover={mobile === null ? "auto" : undefined}
+        ref={(element) => {
+          if (element)
+            return () => {
+              wasOpen.current = element.matches(":popover-open");
+            };
+        }}
+        className="fixed inset-0 m-0 h-dvh w-80 max-w-[90vw] shrink-0 overflow-auto border-r bg-sidebar text-foreground backdrop:bg-black/60 lg:sticky lg:block lg:w-sidebar print:hidden"
+      >
+        {content}
+      </aside>
+    </>
   );
 }

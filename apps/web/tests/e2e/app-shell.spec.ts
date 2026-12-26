@@ -432,3 +432,72 @@ test("long names wrap and invoice figures stay intact in a scrolling table", asy
     }
   }
 });
+
+test.describe("narrow navigation", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 640 } });
+  test("the server menu works before hydration and the panel blocks the page", async ({
+    browser,
+    page,
+  }) => {
+    await signUp(page, E2E_USERS.shellMobile);
+    const storageState = await page.context().storageState();
+    const open = page.getByRole("button", { name: "Open menu" });
+    const panel = page.getByRole("dialog", { name: "Navigation" });
+    const feedback = page.getByRole("button", { name: "Send feedback" });
+    const position = await open.boundingBox();
+    await open.tap();
+    await expect(panel).toBeVisible();
+    await page.mouse.move(380, 200);
+    await page.mouse.wheel(0, 500);
+    await expect(page.locator("html")).toHaveCSS("overflow", "hidden");
+    await page.touchscreen.tap(355, 34);
+    await expect(panel).toBeHidden();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+    await open.tap();
+    await panel.getByRole("link", { name: "Help / Get started" }).tap();
+    await expect(panel).toBeHidden();
+    await expect(page.locator("#get-started")).toBeFocused();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route("**/*.js*", async (route) => {
+      await gate;
+      await route.continue();
+    });
+    await page.goto("/app", { waitUntil: "commit" });
+    try {
+      await expect(open).toBeVisible();
+      await expect(feedback).toBeHidden();
+      await open.tap();
+      await expect(navigation(page)).toBeVisible();
+      await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+    } finally {
+      release();
+    }
+    await expect(panel).toBeVisible();
+    await panel.getByRole("button", { name: "Close menu" }).tap();
+    await expect(feedback).toBeVisible();
+    expect(await open.boundingBox()).toEqual(position);
+    const fallback = await browser.newPage({
+      baseURL: BASE_URL,
+      storageState,
+      javaScriptEnabled: false,
+      viewport: { width: 320, height: 256 },
+    });
+    try {
+      await fallback.goto("/app");
+      const show = fallback.getByRole("button", { name: "Open menu" });
+      await show.click();
+      await navigation(fallback).getByRole("link", { name: "Projects" }).click();
+      await expect(fallback).toHaveURL(/\/projects$/);
+      await show.click();
+      await fallback.getByRole("button", { name: "Sign out" }).click();
+      await expect(fallback).toHaveURL("/sign-in");
+      expect((await fallback.request.get("/api/v1/me")).status()).toBe(401);
+    } finally {
+      await fallback.close();
+    }
+  });
+});

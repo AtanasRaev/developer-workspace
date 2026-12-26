@@ -101,3 +101,7 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+html:has(.side-panel:modal, #server-menu:popover-open) {
+  overflow: hidden;
+}

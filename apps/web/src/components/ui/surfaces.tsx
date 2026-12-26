@@ -36,11 +36,19 @@ export function Dialog({ className, ...props }: ComponentProps<"dialog">) {
   );
 }
 
-export function SidePanel(props: ComponentProps<"dialog">) {
+export function SidePanel({
+  side = "left",
+  className,
+  ...props
+}: ComponentProps<"dialog"> & { side?: "left" | "right" }) {
   return (
     <Dialog
       {...props}
-      className="m-0 h-dvh max-h-dvh w-80 max-w-[90vw] rounded-none border-0 bg-sidebar p-0"
+      className={cn(
+        "side-panel m-0 h-dvh max-h-dvh w-80 max-w-[90vw] overscroll-contain rounded-none border-0 bg-sidebar p-0",
+        side === "right" && "ml-auto",
+        className,
+      )}
     />
   );
 }

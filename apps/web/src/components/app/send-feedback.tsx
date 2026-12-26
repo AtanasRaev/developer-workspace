@@ -6,7 +6,7 @@ import {
   FEEDBACK_CATEGORIES,
 } from "@devws/contracts/feedback-values";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/surfaces";
 import { Select } from "@/components/ui/input";
@@ -39,8 +39,15 @@ const unknownResultWarning = (
   <>Check {myFeedbackNewTab} before you send again. The server may have saved your message.</>
 );
 
+const subscribeToHydration = () => () => {};
+
 export function SendFeedback({ icon }: { icon: React.ReactNode }) {
   const router = useRouter();
+  const ready = useSyncExternalStore(
+    subscribeToHydration,
+    () => true,
+    () => false,
+  );
   const dialog = useRef<HTMLDialogElement>(null);
   const notice = useRef<HTMLParagraphElement>(null);
   // Each controller identifies one request. A retry can use the same submission ID.
@@ -174,12 +181,13 @@ export function SendFeedback({ icon }: { icon: React.ReactNode }) {
     <>
       <button
         type="button"
+        disabled={!ready}
         onClick={() => {
           dialog.current?.showModal();
           if (closedWithUnknownResult) notice.current?.focus();
           setClosedWithUnknownResult(false);
         }}
-        className="flex min-h-9 shrink-0 items-center gap-2 rounded-lg px-2 text-sm hover:bg-muted"
+        className="flex min-h-9 shrink-0 items-center gap-2 rounded-lg px-2 text-sm enabled:hover:bg-muted disabled:invisible"
       >
         {icon}
         <span className="max-sm:sr-only">Send feedback</span>
