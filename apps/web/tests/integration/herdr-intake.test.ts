@@ -859,3 +859,48 @@ it("bounds bytes, batches, body read time, encoding, and request rates", async (
   expect((await intake(request("invalid", baseline()))).status).toBe(429);
   expect(await db.herdrSubmission.count()).toBe(0);
 });
+
+it("binds an empty stream on its first reading and rejects mixed providers and replays", async () => {
+  const { credential, id } = await device();
+  const base = baseline(-3_000);
+  const old = base.observations[0]!;
+  const core = { ...old, provider: "herdr-core", observationId: randomUUID(), order: 2 };
+  const send = async (input: unknown, status: number) => {
+    expect((await intake(request(credential, input))).status).toBe(status);
+  };
+  await send({ ...base, observations: [old, core] }, 400);
+  await send({ ...base, observations: [{ ...core, provider: "other" }] }, 400);
+  for (const key of ["slot", "address", "coreId", "pid", "status_ms", "title", "folder", "name"]) {
+    await send({ ...base, observations: [{ ...core, [key]: "SYNTHETIC_PRIVATE" }] }, 400);
+  }
+  await send({ ...base, observations: [] }, 204);
+  await send(signal(base, 1), 204);
+  const batch = { ...signal(base, 2), kind: "observations", observations: [core] };
+  await send({ ...batch, observations: [old, core] }, 400);
+  await send(batch, 204);
+  await send(batch, 204);
+  await send({ ...batch, observations: [{ ...core, provider: "herdr" }] }, 409);
+  await send(signal(base, 3), 204);
+  const next = { ...signal(base, 4), kind: "observations" };
+  await send({ ...next, observations: [{ ...old, agentSessionId: randomUUID() }] }, 409);
+  expect(await db.herdrSubmission.count({ where: { deviceId: id } })).toBe(4);
+  await send({ ...next, observations: [{ ...old, provider: "herdr-core" }] }, 204);
+
+  const replacement = baseline();
+  await send(
+    {
+      ...replacement,
+      observations: [{ ...replacement.observations[0], observationId: core.observationId }],
+    },
+    409,
+  );
+  await send(replacement, 204);
+  await send(
+    {
+      ...signal(replacement, 1),
+      kind: "observations",
+      observations: [{ ...core, observationId: randomUUID() }],
+    },
+    409,
+  );
+});

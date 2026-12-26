@@ -431,6 +431,12 @@ Authentication runs the bootstrap after each session creation. The first verifie
 - The migration removes grants to PUBLIC and other default grantees on the two new tables and the guard functions. The runtime can select and insert specified columns. It can update only `HerdrDevice.revokedAt`. The submission trigger updates stream state with the function owner's authority. The migration changes no grant on `Workspace`, `WorkspaceMember`, or `RateLimit`. The role setup script includes the same grants for the new tables.
 - To roll back, restore the previous application build. Keep the migration and its rows.
 
+## Herdr stream provider (Implemented, A2 part 1)
+
+Migration `20261226120000_herdr_core_intake` replaces two functions. Under the device lock, `guard_herdr_observation_ids` checks the last receipt other than a heartbeat in the same workspace, device and stream. The history index supports this lookup. An empty baseline leaves the choice of provider to the first reading. The guard rejects unknown, mixed or changed providers before it changes the stream state. The function `record_herdr_agent_identities` records both providers with the existing identity key.
+
+The migration keeps the triggers, function owners and grants. It sets the same search path and a two-second lock timeout. It changes no saved row. For an application rollback, keep the migration. Earlier builds can still accept Herdr submissions. They cannot accept new herdr-core readings.
+
 ## Herdr observation IDs (Implemented)
 
 The migration `20261219120000_herdr_observation_ids` adds the `HerdrObservationId` table. Its primary key supplies a unique index on `workspaceId`, `deviceId`, and `observationId`. The device record identifies the developer. The index applies across all streams. Removing a device removes its observation IDs.

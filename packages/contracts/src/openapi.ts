@@ -2578,6 +2578,8 @@ export function buildOpenApiDocument(sessionCookieName: string) {
         post: {
           operationId: "receiveHerdrSubmission",
           summary: "Accept a submission from an enrolled Herdr device.",
+          description:
+            "All readings in a submission and stream must have the same provider. The first reading sets the provider. A mixed submission gives 400. A provider change in a stream gives 409.",
           security: herdrSecurity,
           parameters: [
             {
@@ -2657,7 +2659,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           operationId: "getHerdrMonitoring",
           summary: "Read Herdr monitoring as the Personal workspace owner.",
           description:
-            "Reads without Personal setup repair or session refresh. A missing workspace or membership gives 404. A member without the Owner role gets 403.",
+            "Current readings and observation history include the provider. Reads without Personal setup repair or session refresh. A missing workspace or membership gives 404. A member without the Owner role gets 403.",
           security: SESSION_SECURITY,
           parameters: [workspaceIdParameter, ...queryParameters(HerdrMonitoringQuery.shape)],
           responses: {

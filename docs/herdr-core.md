@@ -4,6 +4,16 @@ The CLI can read agent states from herdr-core on the same computer. `workspace h
 
 herdr-core is not Herdr 0.9.5. The [Herdr 0.9.5 connector](v0.7-herdr.md) stays the only connector that sends data. Its behavior, requests, socket rule and saved state did not change.
 
+## Server intake (Implemented, A2 part 1)
+
+The server accepts version 1 readings from `herdr` and `herdr-core` for enrolled Personal devices. The [intake contract](v0.7-herdr.md#outbound-fields-implemented-part-v07) uses a random agent session ID. It excludes the local slot, terminal address, core ID, process ID and state change time. The observation time is the time of the reading.
+
+The monitor returns the provider with each current reading and each observation in recent history. Both providers use the same coverage, attention, activity and link rules. The Personal export includes device records. The workspace export includes links. Neither export includes the readings.
+
+## Connector uploads (Planned, A2 part 2)
+
+Deploy the server before enabling uploads from herdr-core. The connector must get a new agreement first. An earlier agreement covers Herdr only.
+
 ## Check command (Implemented)
 
 ```sh

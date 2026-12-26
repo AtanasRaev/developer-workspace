@@ -1,6 +1,12 @@
 import { z } from "zod";
 import { herdrTargetLabelMaxLength, herdrTargetSearchMaxLength } from "./herdr-target-values.ts";
-import { HERDR_MAX_BATCH, HerdrId, herdrAgentStatuses, herdrAgentTypes } from "./herdr-values.ts";
+import {
+  HERDR_MAX_BATCH,
+  HerdrId,
+  HerdrProvider,
+  herdrAgentStatuses,
+  herdrAgentTypes,
+} from "./herdr-values.ts";
 
 export const HerdrAgentIdentity = z.strictObject({
   deviceId: HerdrId,
@@ -9,6 +15,8 @@ export const HerdrAgentIdentity = z.strictObject({
 });
 
 export const HerdrReading = z.object({
+  // Earlier monitoring responses only contain Herdr readings and omit the provider.
+  provider: HerdrProvider.default("herdr"),
   agentSessionId: HerdrId,
   agentType: z.enum(herdrAgentTypes),
   status: z.enum(herdrAgentStatuses),

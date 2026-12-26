@@ -24,6 +24,12 @@
 | App and workers to Neon    | Configure separate database identities for runtime, migrations, receiver and outbox work. The receiver can call its ingest function. Restrict its database access and verify TLS before hosted use.                              |
 | Client to Compose          | The published web port binds to loopback by default. A network deployment requires a trusted reverse proxy and HTTPS. The runtime login has fewer permissions than the migration login.                                          |
 
+## Herdr providers (Implemented, A2 part 1)
+
+The device credential identifies a Personal enrollment. The provider field is a claim by the connector. It gives no access rights and does not prove which program supplied a reading. The server rejects mixed providers and changes within a stream. A new stream can use the other provider. It cannot inherit links or bypass the device limits and observation ID checks.
+
+The [herdr-core check](herdr-core.md) discards titles, folders and names in memory. It sends nothing. The [intake schema](v0.7-herdr.md#outbound-fields-implemented-part-v07) excludes these fields and all local identifiers. The connector must get separate consent before a future upload.
+
 ## Team work status (Implemented in the repository)
 
 Current Team members can already read the ID and name of each Team project. The link between a member and the project on their unfinished timer needs separate consent. Only that member can change either preference. Turning off status sharing clears project sharing. Removal or departure deletes both preferences.
