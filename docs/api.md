@@ -281,6 +281,22 @@ Use `/api/v1/workspaces/{id}/projects/{projectId}/github-repository` with a brow
 
 Refer to [GitHub repository pilot](github-repository-pilot.md) for configuration and recovery.
 
+### GitHub list items and linked work (Implemented, G7)
+
+For pilot and saved App connections, pull requests and issues include `createdAt` and `updatedAt`. Times use UTC. Issues also include `author` with the GitHub `login` and `type` (`user` or `bot`). A deleted account gives null.
+
+Pull requests include `headBranch`, `baseBranch` and `isFork`. The branch names use the [attachment branch rules](github-attachments.md#slice-1--storage-and-export-implemented-in-the-repository). Different head and base repository IDs give `isFork: true`. Equal IDs give false. A missing or invalid value gives null for that field only. For example, a deleted head repository can leave a valid branch name. These fields use the existing GitHub REST responses.
+
+Each pull request, issue, branch and commit in `data.items` includes `linkedWork`. The server reads it in the final access check after GitHub responds. This check uses one SQL statement for the page. A database failure gives HTTP 500. The server requires an active project and the same access as for the list. See [Team GitHub items](#team-github-items-implemented-g5-part-2).
+
+- `tasks` contains up to five tasks. Each entry has `id`, `title`, `status`, `archived`, `linkId` and `canRemove`. All current Members can see task links. The Owner and the assigned Member can remove a link, including a link on an archived task.
+- `sessions` contains up to five completed timer sessions. Each entry has `id`, `stoppedAt`, `gitContext`, `linkId` and `canRemove`. The Git context is the snapshot at timer start or null. Only the Owner and the Member who started the timer can see and remove the link.
+- Both arrays use descending link ID order. `hasMoreTasks` and `hasMoreSessions` are true only if more visible links exist. A hidden session has no effect on the response. A removed link has no entry.
+
+The server matches active links in the same workspace and project. A task PR link stores only the canonical URL. It must match the URL for the current verified repository name and PR number after conversion to lowercase. A rename or transfer that changes this URL stops the match. The old URL stays on the task. If another repository uses the old name, the URL alone cannot distinguish the two repositories.
+
+A session PR link must match the repository ID, owner account ID and PR number. An older pilot link without an owner account ID has no match. Attachments must match both IDs, the kind and the exact issue number, branch name or commit SHA. A rename preserves these matches. A transfer to another account stops them. A Team ownership transfer stops list access until the new Owner reconnects. A connection to the same repository and account can show the links again.
+
 ### GitHub pull request details (Implemented, G6a)
 
 Use `GET /api/v1/workspaces/{id}/projects/{projectId}/github-repository/pull-requests`. Use a browser session for the Personal Owner or a [current Team Member](#team-github-app-connections-implemented-g5-part-1). The project must be active. Send the verified connection's `revision`. Send each parameter only once.
@@ -289,7 +305,7 @@ Use `GET /api/v1/workspaces/{id}/projects/{projectId}/github-repository/pull-req
 - `state` accepts `open` (default), `closed` or `all`. GitHub includes merged pull requests in `closed`. It has no filter for merged pull requests alone. An invalid or repeated value gives 400.
 - A 200 response contains `data.items`, `data.hasNext`, `data.limitReached` and `data.reviews`. If GitHub has more items after page 50, `hasNext` is false and `limitReached` is true. Each page has up to 20 items in descending order of creation time. Keep the same state on the next page. The list can change between requests.
 
-Each item has `number`, `title`, `url`, `draft`, `state`, `mergedAt`, `closedAt` and `headSha`. Times can be null. A merge time gives the item state `merged`. Other states are `open` and `closed`. Drafts use the same state filter. A new task or session link still requires an open pull request.
+In addition to the [G7 fields](#github-list-items-and-linked-work-implemented-g7), each item has `number`, `title`, `url`, `draft`, `state`, `mergedAt`, `closedAt` and `headSha`. Times can be null. A merge time gives the item state `merged`. Other states are `open` and `closed`. Drafts use the same state filter. A new task or session link still requires an open pull request.
 
 - `headSha` is the full ID of the last commit. Use it to read the [CI status](#github-ci-status-implemented-g6d). It is null if GitHub gives no usable ID.
 - `author` has a `login` and a `type` of `user` or `bot`. A deleted author gives null.
@@ -314,12 +330,12 @@ Use the same session, project and `revision` rules as for [pull requests](#githu
 **Branches.** The response keeps `names`. It adds `details` and one entry in `items` for each name, in the same order.
 
 - Each entry has `name`, `isDefault`, `lastCommit` and `comparison`.
-- `lastCommit` has the same fields as a commit item. GitHub gives fewer linked accounts here than in the commit list. A commit of a bot can have a null author. A null `lastCommit` with available details means that the branch was deleted after GitHub made the list.
+- `lastCommit` has the same fields as a commit item except for `linkedWork`. GitHub gives fewer linked accounts here than in the commit list. A commit of a bot can have a null author. A null `lastCommit` with available details means that the branch was deleted after GitHub made the list.
 - `comparison` compares the branch with the default branch. `aheadBy` counts the commits that only the branch has. `behindBy` counts the commits that only the default branch has. Null means that GitHub gave no comparison for this commit, for example because the branches have no common history. Do not show null as zero. If the repository has no default branch, `comparison` is null in all entries. The details stay available.
 - With `details: "unavailable"`, `isDefault`, `lastCommit` and `comparison` are null in all entries. The names stay complete. The pilot always gives this value. A failed, incomplete or invalid query also gives it. An empty page of a saved connection gives `available`.
 - If the page has an existing branch and GitHub makes no comparison at all, the server treats the query as failed. It gives `details: "unavailable"` and writes the diagnostic with the stage `branch_details`. One missing comparison beside a good one stays null. A page is also unavailable if GitHub cannot compare any of its branches, for example because none has a common history with the default branch.
 
-The names come from the REST list. All other fields of an entry come from one GraphQL query for the page, so an entry never mixes two states of a branch. See [saved repository lists](#saved-repository-lists-implemented-g3-part-1) for limits and access checks.
+The names come from the REST list. The default branch flag, last commit and comparison come from one GraphQL query for the page, so an entry never mixes two states of a branch. See [saved repository lists](#saved-repository-lists-implemented-g3-part-1) for limits and access checks.
 
 ### GitHub issue labels and assignees (Implemented, G6c)
 
@@ -861,7 +877,7 @@ The same rule applies before the data request and before the answer. A create ch
 
 ### Saved repository lists (Implemented, G3 part 1)
 
-Use the Personal connector’s session or a [Team Member session](#team-github-app-connections-implemented-g5-part-1). Append `/pull-requests`, `/branches`, `/commits` or `/issues` to the repository path. Send a GET request with the current `revision` and an optional `page` from 1 to 50. The default is 1. See [pull request details](#github-pull-request-details-implemented-g6a) for the optional state filter and review fields. See [commit authors and branch details](#github-commit-authors-and-branch-details-implemented-g6b) for the optional branch. See [issue labels and assignees](#github-issue-labels-and-assignees-implemented-g6c) for the issue fields. The [pilot](github-repository-pilot.md) uses the same page limits. The issues list excludes pull requests.
+Use the Personal connector’s session or a [Team Member session](#team-github-app-connections-implemented-g5-part-1). Append `/pull-requests`, `/branches`, `/commits` or `/issues` to the repository path. Send a GET request with the current `revision` and an optional `page` from 1 to 50. The default is 1. See [pull request details](#github-pull-request-details-implemented-g6a) for the optional state filter and review fields. See [commit authors and branch details](#github-commit-authors-and-branch-details-implemented-g6b) for the optional branch. See [issue labels and assignees](#github-issue-labels-and-assignees-implemented-g6c) for the issue fields. The [pilot](github-repository-pilot.md) uses the same page limits. The issues list excludes pull requests. See [linked work](#github-list-items-and-linked-work-implemented-g7) for the local data in all four lists.
 
 A new repository list request, a repository choice and a manual check require an active project. Archive does not cancel an automatic check after a denial. The server can also save an automatic check that started before archive. The check can update only the connection. If it confirms loss, the request returns the access loss code. If it confirms access after archive, the list request returns `github_archived`. If the project, session or connection changed during an unavailable check, the server returns the local error instead of 503.
 

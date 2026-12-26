@@ -1,3 +1,4 @@
+import { emptyWork } from "../setup/github-issues";
 import {
   ERROR_MESSAGES,
   ERROR_STATUS,
@@ -156,6 +157,10 @@ it("requires bounded labels and assignees with their counts for each GitHub issu
   const item = {
     number: 12,
     title: "Sample",
+    author: null,
+    createdAt: null,
+    updatedAt: null,
+    linkedWork: emptyWork,
     state: "open",
     url: "https://github.com/example/repo/issues/12",
     labels: Array(10).fill({ name: "Sample", color: null }),
@@ -206,6 +211,12 @@ describe("GitHub pull request listing", () => {
       mergedAt: null,
       closedAt: null,
       headSha: null,
+      createdAt: null,
+      updatedAt: null,
+      headBranch: null,
+      baseBranch: null,
+      isFork: null,
+      linkedWork: emptyWork,
       labels: [],
       labelCount: 0,
       reviewers: [],
@@ -583,4 +594,29 @@ describe("buildOpenApiDocument", () => {
   it("can be serialized to JSON", () => {
     expect(() => JSON.parse(JSON.stringify(doc))).not.toThrow();
   });
+});
+
+it("requires both visibility flags and bounds the linked work arrays", () => {
+  const id = "00000000-0000-4000-8000-000000000001";
+  const link = { id, linkId: id, canRemove: true };
+  const task = { ...link, title: "Task", archived: false, status: "TODO" };
+  const session = { ...link, stoppedAt: "2026-03-04T00:00:00Z", gitContext: null };
+  const schema = GitHubPullRequestPage.shape.items.element.shape.linkedWork;
+  const valid = (count: number) =>
+    schema.safeParse({
+      ...emptyWork,
+      tasks: Array(count).fill(task),
+      sessions: Array(count).fill(session),
+    }).success;
+  expect(valid(5)).toBe(true);
+  for (const extra of [
+    { tasks: Array(6).fill(task) },
+    { sessions: Array(6).fill(session) },
+    { hasMoreTasks: undefined },
+    { hasMoreSessions: undefined },
+    { tasks: [{ ...task, canRemove: null }] },
+    { sessions: [{ ...session, gitContext: { state: "named" } }] },
+  ]) {
+    expect(schema.safeParse({ ...emptyWork, ...extra }).success).toBe(false);
+  }
 });

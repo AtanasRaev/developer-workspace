@@ -17,6 +17,7 @@ import {
   type GitHubRepositoryState,
   type GitHubRepositoryWrite,
 } from "@devws/contracts";
+import { workPage, withLinkedWork, type ListItem } from "./linked-work";
 import { readContext } from "./read-context";
 import { readSaved } from "./saved-read";
 import { ApiError } from "@/lib/api/errors";
@@ -154,6 +155,7 @@ export function requireGitHubListingConnection(
 
 async function list<
   T extends {
+    items?: ListItem[];
     status: "listed" | "permission_missing" | "access_lost" | "temporary_failure" | "unavailable";
   },
 >(
@@ -172,7 +174,9 @@ async function list<
     if (context.team) throw conflict("github_connection_changed");
     const pilot = requireGitHubListingConnection(workspaceId, project, slot, revision, accessLost);
     const result = await read(pilot, page);
-    const after = await readContext(principal, workspaceId, projectId);
+    const after = await readContext(principal, workspaceId, projectId, {
+      page: workPage(result.items, pilot.binding.accountId),
+    });
     const current = requireGitHubListingConnection(
       workspaceId,
       after.project,
@@ -181,7 +185,7 @@ async function list<
       accessLost,
     );
     if (current.fingerprint !== pilot.fingerprint) throw conflict("github_binding_unavailable");
-    return result;
+    return { result, work: after.work };
   }
 
   if (revision !== slot.revision) throw conflict("github_revision");
@@ -194,7 +198,7 @@ async function list<
     accessLost,
     permission,
     (source) => read(source, page),
-    (value) => value,
+    (result, work) => ({ result, work }),
     unavailable ? { unavailable } : undefined,
   ).finally(() => access.operation.report());
 }
@@ -205,7 +209,7 @@ export async function readGitHubPullRequests(
   projectId: string,
   query: GitHubPullRequestQuery,
 ): Promise<GitHubPullRequestPage> {
-  const result = await list(
+  const { result, work } = await list(
     principal,
     workspaceId,
     projectId,
@@ -217,7 +221,7 @@ export async function readGitHubPullRequests(
   switch (result.status) {
     case "listed":
       return {
-        items: result.items,
+        items: withLinkedWork(result.items, work),
         hasNext: result.hasNext,
         limitReached: result.limitReached,
         reviews: result.reviews,
@@ -237,7 +241,7 @@ export async function readGitHubBranches(
   projectId: string,
   query: GitHubBranchQuery,
 ): Promise<GitHubBranchPage> {
-  const result = await list(
+  const { result, work } = await list(
     principal,
     workspaceId,
     projectId,
@@ -250,7 +254,7 @@ export async function readGitHubBranches(
     case "listed":
       return {
         names: result.names,
-        items: result.items,
+        items: withLinkedWork(result.items, work),
         details: result.details,
         hasNext: result.hasNext,
         limitReached: result.limitReached,
@@ -270,7 +274,7 @@ export async function readGitHubCommits(
   projectId: string,
   query: GitHubCommitQuery,
 ): Promise<GitHubCommitPage> {
-  const result = await list(
+  const { result, work } = await list(
     principal,
     workspaceId,
     projectId,
@@ -284,7 +288,11 @@ export async function readGitHubCommits(
     case "unavailable":
       throw conflict("github_branch_unavailable");
     case "listed":
-      return { items: result.items, hasNext: result.hasNext, limitReached: result.limitReached };
+      return {
+        items: withLinkedWork(result.items, work),
+        hasNext: result.hasNext,
+        limitReached: result.limitReached,
+      };
     case "permission_missing":
       throw conflict("github_commit_permission");
     case "access_lost":
@@ -300,7 +308,7 @@ export async function readGitHubIssues(
   projectId: string,
   query: GitHubIssueQuery,
 ): Promise<GitHubIssuePage> {
-  const result = await list(
+  const { result, work } = await list(
     principal,
     workspaceId,
     projectId,
@@ -312,7 +320,7 @@ export async function readGitHubIssues(
   switch (result.status) {
     case "listed":
       return {
-        items: result.items,
+        items: withLinkedWork(result.items, work),
         filteredPullRequests: result.filteredPullRequests,
         hasNext: result.hasNext,
         limitReached: result.limitReached,
@@ -332,7 +340,7 @@ export async function readGitHubCiStatus(
   projectId: string,
   { revision, sha }: GitHubCiStatusQuery,
 ): Promise<GitHubCiStatus> {
-  const result = await list(
+  const { result } = await list(
     principal,
     workspaceId,
     projectId,

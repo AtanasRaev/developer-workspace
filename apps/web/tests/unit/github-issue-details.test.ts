@@ -1,3 +1,4 @@
+import { emptyWork } from "../setup/github-issues";
 import { GitHubIssuePage } from "@devws/contracts";
 import { expect, it } from "vitest";
 import {
@@ -29,8 +30,15 @@ const source = (rows: unknown): VerifiedRepository => ({
 });
 
 async function read(...rows: object[]) {
-  const { status, ...page } = await listGitHubIssues(source(rows), 1);
+  const { status, ...remote } = await listGitHubIssues(source(rows), 1);
   expect(status).toBe("listed");
+  const page = {
+    ...remote,
+    items: ("items" in remote ? remote.items : []).map((item) => ({
+      ...item,
+      linkedWork: emptyWork,
+    })),
+  };
   expect(JSON.stringify(page)).not.toContain(hidden);
   // The route sends the page through this schema.
   expect(GitHubIssuePage.parse(page)).toEqual(page);
@@ -94,6 +102,10 @@ it("accepts a label as text and keeps the page after an unusual label", async ()
   });
   expect(page.items[1]).toEqual({
     number: 8,
+    author: null,
+    createdAt: null,
+    updatedAt: null,
+    linkedWork: emptyWork,
     title: "Issue 8",
     state: "open",
     url: "https://github.com/Sample/Project/issues/8",
@@ -180,4 +192,38 @@ it.each([
   { assignees: user("reader") },
 ])("rejects the page if a list has the wrong type (%#)", async (extra) => {
   await expect(listGitHubIssues(source([row(7), row(8, extra)]), 1)).rejects.toThrow();
+});
+
+it("reads only the issue login, account type and dates from the REST page", async () => {
+  const createdAt = "2026-02-01T10:00:00Z",
+    updatedAt = "2026-03-02T10:01:02.345Z";
+  const page = await read(
+    row(1, { user: user("user"), created_at: createdAt, updated_at: updatedAt }),
+    row(2, {
+      user: user("checks[bot]", "Bot"),
+      created_at: "2026-02-30T12:00:00Z",
+      updated_at: updatedAt,
+    }),
+  );
+  expect(page.items).toMatchObject([
+    { author: { login: "user", type: "user" }, createdAt, updatedAt },
+    { author: { login: "checks[bot]", type: "bot" }, createdAt: null, updatedAt },
+  ]);
+});
+
+it.each([
+  null,
+  42,
+  "not a time",
+  [],
+  {},
+  user("bad\n"),
+  user("a@b"),
+  user("name", "Organization"),
+  user("a\u202eb"),
+  user("x".repeat(101)),
+])("keeps issues with deleted or malformed authors and dates (%#)", async (bad) => {
+  expect(
+    (await read(row(1, { user: bad, created_at: bad, updated_at: bad }))).items[0],
+  ).toMatchObject({ author: null, createdAt: null, updatedAt: null });
 });

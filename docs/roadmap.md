@@ -97,6 +97,10 @@ The [CI status API](api.md#github-ci-status-implemented-g6d) tells if CI passed,
 
 The read-only GitHub details (G6a to G6d) are now complete in the repository. The live checks, the pages and the deployment remain open. The live check must confirm the permissions of the CI query.
 
+### GitHub list items (Implemented in the repository, G7)
+
+The [four lists](api.md#github-list-items-and-linked-work-implemented-g7) show linked tasks and visible completed sessions. Pull requests and issues include dates. Pull requests include branch names and a fork flag. Issues include the author. The page and live checks remain open.
+
 ### Next phases (Planned)
 
 After a production release that includes G2, check that every rollback target includes G2 before changing the attachment database constraint. Then enable writes for owner names with underscores in attachments, manual repository links and task and completed session pull request links. Test the G2 readers on the new rows before deployment.

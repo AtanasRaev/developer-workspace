@@ -6,6 +6,8 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Added
 
+- The four GitHub lists now include [linked tasks and visible completed sessions](docs/api.md#github-list-items-and-linked-work-implemented-g7). Pull requests and issues include creation and update times. Pull requests also include branch names and a fork flag. Issues include the GitHub author.
+
 - Personal owners can name Herdr devices at enrollment. They can change or clear a name with `PATCH /api/v1/workspaces/{id}/herdr-devices/{deviceId}`.
 
 - The CLI's MCP reader ignores unknown response fields in Herdr monitoring data. Restart each local MCP process with the new CLI.

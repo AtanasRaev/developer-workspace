@@ -5,6 +5,7 @@ import { Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
 import { getDb } from "@/lib/db";
 import { type Principal } from "@/modules/workspaces/authorization";
+import { linkedWorkSql, type WorkPage, type WorkRow } from "./linked-work";
 import { slotSelect } from "./connection";
 
 export const savedSelect = {
@@ -20,6 +21,7 @@ export const savedSelect = {
 export type Saved = Prisma.ProjectGitHubRepositoryGetPayload<{ select: typeof savedSelect }>;
 
 type Row = Saved & {
+  work: WorkRow[] | null;
   workspace: string;
   role: string;
   team: boolean;
@@ -104,12 +106,14 @@ export async function readContext(
   projectId: string,
   {
     checkPause = false,
+    page,
     item,
     request,
     ownerOnly = false,
     db = getDb(),
   }: {
     checkPause?: boolean;
+    page?: WorkPage;
     item?: OpenItem;
     request?: ItemRequest;
     ownerOnly?: boolean;
@@ -128,6 +132,7 @@ export async function readContext(
   const sent = performance.now();
   const [row] = await db.$queryRaw<Row[]>`
     SELECT ${request ? Prisma.sql`parent.id IS NOT NULL` : Prisma.sql`true`} AS "parentExists", ${actor} AS "parentUser",
+      ${linkedWorkSql(page)} AS work,
       statement_timestamp() AS started, ${activeItem(item)} AS active, m."workspaceId" AS workspace, m.role,
       w.type='TEAM' AS team, w."ownerId"=m."userId" AS owned, m."membershipVersion",
       connector."userId" IS NOT NULL AS "connectorOwner", connector."membershipVersion" AS "connectorVersion", p.id AS project, p."archivedAt",
@@ -165,6 +170,7 @@ export async function readContext(
   if (request?.change && !canChange) throw new ApiError("FORBIDDEN");
   return {
     request,
+    work: row.work,
     sessionUser,
     canChange,
     principal,

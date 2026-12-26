@@ -640,3 +640,13 @@ No migration or new grant is necessary. `CompletedTimerSession.startRequestKey` 
 Item writes lock the workspace, caller and connector memberships in user ID order, caller session and project. The server reads the parent again after the wait. The workspace lock prevents assignment changes during the save. An exact creation retry requires current write permission on the parent. The key applies to the parent across callers.
 
 The personal ZIP includes the caller's completed sessions and their own connection details. It omits PR links, attachments and merge facts. The workspace ZIP includes task and session PR records, including removal records. Only the Personal Owner's workspace ZIP includes active attachments. Neither workspace type exports merge facts.
+
+## GitHub list lookups (Implemented, G7)
+
+Each migration builds one index with `CREATE INDEX CONCURRENTLY` outside a transaction. Reads and writes can continue during the build.
+
+- `20261226210000_task_pr_lookup` indexes the workspace, project, canonical task PR URL and link ID.
+- `20261226211000_attachment_lookup` indexes the workspace, project, repository, owner account, attachment kind, target digest and link ID. The query also checks the original target.
+- Session PRs use the existing active index on the workspace, project, repository and PR number. The query checks the owner account ID.
+
+If a build fails, check the migration ledger and index validity before a retry. Keep both indexes on application rollback.

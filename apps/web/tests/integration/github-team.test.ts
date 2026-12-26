@@ -27,7 +27,7 @@ import {
   issued,
   lookup,
 } from "../setup/github-app";
-import { issueHidden, issuePage, issueRows } from "../setup/github-issues";
+import { issueHidden, emptyWork, issuePage, issueRows } from "../setup/github-issues";
 import { configureGitHubPilot, issueInstallationPermissions } from "../setup/github-pilot";
 import { resetTestDatabase } from "../setup/reset-db";
 import { createSignedInUser, createTeamWorkspace } from "../setup/users";
@@ -1388,6 +1388,7 @@ it("reads Team branch details with the same token and one query", async () => {
       names: branchNames,
       items: branchNames.map((name, i) => ({
         name,
+        linkedWork: emptyWork,
         isDefault: i === 0,
         lastCommit: {
           sha: branchSha(name),
@@ -1505,7 +1506,13 @@ it("keeps the branch names and the connection when the details fail", async () =
     expect(paths()).toEqual(branchCalls);
     expect(page).toMatchObject({ names: branchNames, details: "unavailable" });
     expect(page.items).toEqual(
-      branchNames.map((name) => ({ name, isDefault: null, lastCommit: null, comparison: null })),
+      branchNames.map((name) => ({
+        name,
+        linkedWork: emptyWork,
+        isDefault: null,
+        lastCommit: null,
+        comparison: null,
+      })),
     );
     expect(events()).toHaveLength(i + 1);
     expect(events()[i]).toMatchObject({ stage: "branch_details", outcome });
