@@ -15,6 +15,7 @@ import {
   type WorkspaceAccess,
 } from "@/modules/workspaces/authorization";
 import {
+  type CurrentAgent,
   groupDeviceRows,
   readInitialHerdrAlerts,
   readRecentHerdrRows,
@@ -90,22 +91,36 @@ async function listDevices(
     .map(({ id }) => id)
     .join(",");
   const [currentRows, historyRows, recentRows, alerts] = await Promise.all([
-    db.$queryRaw<{ deviceId: string; value: unknown }[]>`
-      SELECT d.id AS "deviceId", a."latestReading" AS value
+    db.$queryRaw<CurrentAgent[]>`
+      SELECT d.id AS "deviceId", a."latestReading" AS value, a.sequence, a."periodSequence",
+        c."streamId", c."startedAt", c."periodSequence" AS period,
+        h."receivedAt" AS "firstHeartbeat", c."heartbeatReceivedAt" AS "lastHeartbeat",
+        d."revokedAt",
+        -- A rollback can change the displayed reading. Keep the ordered
+        -- time as a lower bound, but discard the uncertain state.
+        CASE WHEN a."latestReading" = s.observations->(a.position - 1) THEN a."latestReading"
+          ELSE (s.observations->(a.position - 1)) || '{"status":"unknown"}'::jsonb END AS seed
       FROM "HerdrDevice" d
       CROSS JOIN LATERAL (
-        SELECT "latestReading", "agentSessionId"
+        SELECT "latestReading", "agentSessionId", sequence, position, "periodSequence"
         FROM "HerdrAgentState"
         WHERE "workspaceId" = d."workspaceId" AND "deviceId" = d.id
         ORDER BY "agentSessionId"
         LIMIT ${agentLimit + 1}
       ) a
+      JOIN "HerdrCoverage" c ON c."workspaceId" = d."workspaceId" AND c."deviceId" = d.id
+      LEFT JOIN "HerdrSubmission" h ON h."workspaceId" = d."workspaceId" AND h."deviceId" = d.id
+        AND h."streamId" = c."streamId" AND h.sequence = greatest(1, c."periodSequence")
+        AND h.kind = 'heartbeat'
+      LEFT JOIN "HerdrSubmission" s ON s."workspaceId" = d."workspaceId" AND s."deviceId" = d.id
+        AND s."streamId" = c."streamId" AND s.sequence = a.sequence
       WHERE d."workspaceId" = ${workspaceId}::uuid AND d.id = ANY(string_to_array(${deviceIds}, ',')::uuid[])
       ORDER BY d.id, a."agentSessionId"
     `,
     db.$queryRaw<
       {
         deviceId: string;
+        sequence: number;
         kind: string;
         streamId: string;
         receivedAt: Date;
@@ -178,6 +193,8 @@ async function listDevices(
         associations,
         recentRows.get(device.id) ?? [],
         alerts.get(device.id) ?? [],
+        current.slice(0, agentLimit),
+        historyByDevice.get(device.id) ?? [],
         cursor && cursor[0] === device.id && cursor[1] === device.streamId
           ? { cursor, newer: newerAlerts !== undefined }
           : undefined,

@@ -181,7 +181,9 @@ export function HerdrObservations({
             <div className="mt-2 grid gap-2">
               <h4 className="font-semibold">Activity by agent type</h4>
               <p>Last hour. Gaps and incomplete intervals can reduce coverage.</p>
-              {device.activity.limited && <p>Shows activity from the latest 256 submissions.</p>}
+              {device.activity.limited && (
+                <p>Observation and attention counts use the latest 256 submissions.</p>
+              )}
               {device.activity.byAgentType.length ? (
                 <ActivityTotalsList totals={device.activity.byAgentType} heading="h5" />
               ) : (
