@@ -6,6 +6,8 @@ import { getAdminFeedback } from "@/modules/feedback/queries";
 import { requireAdminPage } from "../../require-admin-page";
 import { TriageForm } from "./triage-form";
 
+export const metadata = { title: "Feedback details · DevAxis" };
+
 export default async function FeedbackDetailPage({
   params,
 }: {

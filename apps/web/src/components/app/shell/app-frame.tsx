@@ -52,7 +52,7 @@ export async function AppFrame({
     destinations.push(["projects", "Projects", "folders"]);
     if (owner) {
       destinations.push(
-        ["time", team ? "Time summary" : "Time overview", "time"],
+        ["time", "Time overview", "time"],
         ["clients", "Clients", "clients"],
         ["development-cost-report", "Development cost report", "report"],
       );

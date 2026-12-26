@@ -44,7 +44,7 @@ function pageTitle(path: string) {
 
 export function HeaderTitle() {
   return (
-    <span className="text-lg font-semibold tracking-tight sm:text-title">
+    <span aria-hidden="true" className="text-lg font-semibold tracking-tight sm:text-title">
       {pageTitle(usePathname())}
     </span>
   );

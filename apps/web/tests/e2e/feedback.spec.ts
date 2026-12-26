@@ -532,6 +532,7 @@ test("a user sees saved feedback and two admin tabs preserve its latest status",
     await setE2ePlatformRole("ADMIN", E2E_USERS.feedbackAdmin.email);
     await admin.goto("/admin");
     await admin.getByRole("link", { name: "Feedback", exact: true }).click();
+    await expect(admin).toHaveTitle("Feedback · DevAxis");
     await admin.getByLabel("Status").selectOption("NEW");
     await admin.getByRole("main").getByLabel("Category").selectOption("IDEA");
     await admin.getByRole("button", { name: "Apply filters" }).click();
@@ -542,6 +543,7 @@ test("a user sees saved feedback and two admin tabs preserve its latest status",
     const detailPath = (await link.getAttribute("href"))!;
     const detailResponse = await admin.goto(detailPath);
     await expectPageCsp(admin, detailResponse);
+    await expect(admin).toHaveTitle("Feedback details · DevAxis");
     await expect(admin.getByText(message, { exact: true })).toBeVisible();
     await expect(admin.getByText(E2E_USERS.feedbackUser.email, { exact: false })).toBeVisible();
     await expect(admin.getByText("/app/settings/feedback", { exact: true })).toBeVisible();

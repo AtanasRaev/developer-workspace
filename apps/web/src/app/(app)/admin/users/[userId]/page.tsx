@@ -8,6 +8,8 @@ import { STRIPE_SYSTEM_ACTOR_ID } from "@/modules/plans/stripe-grants";
 import { PlanForm } from "../../plan-form";
 import { requireAdminPage } from "../../require-admin-page";
 
+export const metadata = { title: "User details · DevAxis" };
+
 function DateTime({ value }: { value: string }) {
   return <time dateTime={value}>{value.slice(0, 16).replace("T", " ")} UTC</time>;
 }

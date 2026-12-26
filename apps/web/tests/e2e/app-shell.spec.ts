@@ -80,7 +80,7 @@ test("keyboard navigation, long names and a second page of Teams", async ({ page
   await expect(navigation(page).getByRole("link")).toHaveText([
     "Overview",
     "Projects",
-    "Time summary",
+    "Time overview",
     "Clients",
     "Development cost report",
     "Team members",
@@ -89,6 +89,10 @@ test("keyboard navigation, long names and a second page of Teams", async ({ page
     "Workspace settings",
   ]);
   await expect(page.getByRole("banner")).toContainText(prefix + " 21");
+  await expect(page.getByRole("banner").getByText("Projects", { exact: true })).toHaveAttribute(
+    "aria-hidden",
+    "true",
+  );
   await page.setViewportSize({ width: 320, height: 640 });
   await expectNoHorizontalScroll(page);
   const open = page.getByRole("button", { name: "Open menu" });
