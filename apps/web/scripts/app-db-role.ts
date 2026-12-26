@@ -133,6 +133,7 @@ export const runtimeGrants: Grant[] = [
     table: "HerdrDevice",
     privilege: "SELECT",
     columns: [
+      "name",
       "id",
       "workspaceId",
       "userId",
@@ -148,9 +149,9 @@ export const runtimeGrants: Grant[] = [
   {
     table: "HerdrDevice",
     privilege: "INSERT",
-    columns: ["workspaceId", "userId", "credentialDigest"],
+    columns: ["workspaceId", "userId", "credentialDigest", "name"],
   },
-  { table: "HerdrDevice", privilege: "UPDATE", columns: ["revokedAt"] },
+  { table: "HerdrDevice", privilege: "UPDATE", columns: ["revokedAt", "name"] },
   {
     table: "HerdrSubmission",
     privilege: "SELECT",

@@ -243,6 +243,7 @@ const extendedWrites = new Set([
   "createCompletedSessionAssociation",
   "removeCompletedSessionAssociation",
   "revokeProjectTerminalToken",
+  "renameHerdrDevice",
   "revokeHerdrDevice",
   "createHerdrAssociation",
   "removeHerdrAssociation",
@@ -658,6 +659,7 @@ async function prepare(operation: Operation, principal: Principal, allowed: bool
       },
     },
     enrollHerdrDevice: { body: { enroll: true }, status: 201 },
+    renameHerdrDevice: { body: { name: "Desk" } },
     revokeHerdrDevice: { body: {} },
     listHerdrTargets: { query: "?type=project" },
     createHerdrAssociation: {
@@ -712,9 +714,9 @@ async function validateSuccess(operation: Operation, response: Response, status:
 }
 
 it("has one case per published operation and session principal", () => {
-  expect(operations).toHaveLength(114);
+  expect(operations).toHaveLength(115);
   expect(principals).toHaveLength(10);
-  expect(cases).toHaveLength(1140);
+  expect(cases).toHaveLength(1150);
   expect(
     new Set(cases.map(({ operationId, principal }) => `${operationId}:${principal}`)).size,
   ).toBe(cases.length);

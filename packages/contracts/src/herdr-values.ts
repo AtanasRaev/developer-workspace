@@ -79,7 +79,23 @@ export const HerdrSubmissionInput = z
   });
 export type HerdrSubmissionInput = z.infer<typeof HerdrSubmissionInput>;
 
+// Reject controls before trimming. PostgreSQL char_length also counts Unicode code points.
+const HerdrDeviceName = z
+  .string()
+  .regex(/^[^\p{Cc}\p{Cs}\p{Zl}\p{Zp}\p{Bidi_Control}]+$/u)
+  .trim()
+  .min(1)
+  .refine((value) => Array.from(value).length <= 60)
+  .meta({ maxLength: 60 });
+
+export const HerdrEnrollmentInput = z.strictObject({
+  enroll: z.literal(true),
+  name: HerdrDeviceName.optional(),
+});
+export const RenameHerdrDeviceInput = z.strictObject({ name: HerdrDeviceName.nullable() });
+
 export const HerdrDeviceItem = z.object({
+  name: HerdrDeviceName.nullable().optional(),
   id: HerdrId,
   createdAt: timestamp,
   revokedAt: timestamp.nullable(),

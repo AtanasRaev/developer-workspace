@@ -18,6 +18,8 @@ import {
   HERDR_MAX_BODY_BYTES,
   HerdrCredential,
   HerdrDeviceItem,
+  HerdrEnrollmentInput,
+  RenameHerdrDeviceInput,
   HerdrId,
   HerdrSubmissionInput,
 } from "./herdr-values";
@@ -293,7 +295,8 @@ const components = {
   TerminalStartEnvelope: dataEnvelope(TerminalStartResult),
   TerminalControlEnvelope: dataEnvelope(TerminalControlResult),
   HerdrDeviceListEnvelope: dataEnvelope(HerdrDeviceItem.array()),
-  HerdrDeviceEnvelope: dataEnvelope(HerdrDeviceItem),
+  HerdrDeviceEnvelope: dataEnvelope(HerdrDeviceItem.omit({ name: true })),
+  RenamedHerdrDeviceEnvelope: dataEnvelope(HerdrDeviceItem),
   HerdrEnrollmentEnvelope: dataEnvelope(HerdrDeviceItem.extend({ credential: HerdrCredential })),
   HerdrMonitoringEnvelope: dataEnvelope(z.union([HerdrMonitoringSummary, HerdrMonitoring])),
   HerdrTargetsEnvelope: dataEnvelope(HerdrTargetOptions),
@@ -313,7 +316,8 @@ const writeSchemas = {
   ReportStatusInput,
   HerdrSubmissionInput,
   HerdrLinkInput,
-  HerdrEnrollmentInput: z.strictObject({ enroll: z.literal(true) }),
+  HerdrEnrollmentInput,
+  RenameHerdrDeviceInput,
   EmptyObject: z.strictObject({}),
   CreateFeedbackInput,
   UpdateFeedbackInput,
@@ -2638,6 +2642,21 @@ export function buildOpenApiDocument(sessionCookieName: string) {
         },
       },
       "/api/v1/workspaces/{id}/herdr-devices/{deviceId}": {
+        patch: {
+          operationId: "renameHerdrDevice",
+          summary: "Set or clear the name of an active or revoked Personal device.",
+          security: SESSION_SECURITY,
+          parameters: [
+            workspaceIdParameter,
+            { name: "deviceId", in: "path", required: true, schema: parameterSchema(HerdrId) },
+            originParameter,
+          ],
+          requestBody: writeBody("RenameHerdrDeviceInput"),
+          responses: {
+            "200": successResponse("Renamed device.", "RenamedHerdrDeviceEnvelope"),
+            ...HERDR_WRITE_ERRORS,
+          },
+        },
         delete: {
           operationId: "revokeHerdrDevice",
           summary: "Revoke a device as the Personal workspace owner.",

@@ -315,7 +315,12 @@ it("limits browser actions to the Personal owner and exposes the credential only
   expect(response.headers.get("cache-control")).toBe("no-store");
   const raw = await response.text();
   expect(raw.includes(first.credential) || raw.includes(digest)).toBe(false);
-  expect(Object.keys(JSON.parse(raw).data[0]).sort()).toEqual(["createdAt", "id", "revokedAt"]);
+  expect(Object.keys(JSON.parse(raw).data[0]).sort()).toEqual([
+    "createdAt",
+    "id",
+    "name",
+    "revokedAt",
+  ]);
   expect((await list(browser("GET", outsider.cookie), context())).status).toBe(404);
   expect(
     (await revoke(browser("DELETE", outsider.cookie), context(workspace, first.id))).status,

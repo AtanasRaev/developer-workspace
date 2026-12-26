@@ -1,8 +1,8 @@
 import type { Readable } from "node:stream";
 import {
   type HerdrMonitoring,
-  HerdrMonitoringDetailResponse,
-  HerdrMonitoringSummaryResponse,
+  HerdrMonitoringDetailReader,
+  HerdrMonitoringSummaryReader,
   herdrDeviceListLimit,
 } from "@devws/contracts/herdr-monitoring";
 import { HerdrId } from "@devws/contracts/herdr-values";
@@ -39,7 +39,13 @@ const tools = [
 
 type Device = HerdrMonitoring["devices"][number];
 
-function deviceStatus({ id, freshness, coverage, lastHeartbeatAt, streamId }: Device) {
+function deviceStatus({
+  id,
+  freshness,
+  coverage,
+  lastHeartbeatAt,
+  streamId,
+}: Pick<Device, "id" | "freshness" | "coverage" | "lastHeartbeatAt" | "streamId">) {
   return { id, freshness, coverage, lastHeartbeatAt, streamId };
 }
 
@@ -144,13 +150,17 @@ async function readMonitoring(url: URL, cookie: string | undefined, deviceId?: s
   if (result?.status !== 200) return unavailable();
 
   if (!deviceId) {
-    const parsed = HerdrMonitoringSummaryResponse.safeParse(result.body);
+    const parsed = HerdrMonitoringSummaryReader.safeParse(result.body);
     if (!parsed.success) return unavailable();
     const { checkedAt, devices, devicesTruncated } = parsed.data.data;
-    return toolResult({ checkedAt, devices, truncated: devicesTruncated });
+    return toolResult({
+      checkedAt,
+      devices: devices.map(deviceStatus),
+      truncated: devicesTruncated,
+    });
   }
 
-  const parsed = HerdrMonitoringDetailResponse.safeParse(result.body);
+  const parsed = HerdrMonitoringDetailReader.safeParse(result.body);
   if (!parsed.success) return unavailable();
   const { checkedAt, devices, associations, associationsTruncated } = parsed.data.data;
   const device = devices[0];

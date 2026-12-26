@@ -1,4 +1,8 @@
-import { HerdrCredential, HerdrDeviceItem } from "@devws/contracts/herdr-values";
+import {
+  HerdrCredential,
+  HerdrDeviceItem,
+  HerdrEnrollmentInput,
+} from "@devws/contracts/herdr-values";
 import { z } from "zod";
 import { getRouteFallbackHandlers } from "@/lib/api/fallback";
 import { apiHandler } from "@/lib/api/handler";
@@ -24,11 +28,11 @@ export const POST = apiHandler({
   params,
   auth: true,
   logRequest: false,
-  body: z.strictObject({ enroll: z.literal(true) }),
+  body: HerdrEnrollmentInput,
   response: HerdrDeviceItem.extend({ credential: HerdrCredential }),
   successStatus: 201,
-  async handle({ principal, params }) {
-    return { data: await enrollHerdrDevice(principal, params.id) };
+  async handle({ principal, params, body }) {
+    return { data: await enrollHerdrDevice(principal, params.id, body.name) };
   },
 });
 

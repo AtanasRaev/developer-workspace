@@ -47,7 +47,15 @@ function DeviceRow({
       <dl className="grid gap-2 sm:grid-cols-3">
         <div className="min-w-0">
           <dt className="font-medium">Device ID</dt>
-          <dd className="wrap-anywhere">{device.id}</dd>
+          <dd className="wrap-anywhere">
+            {device.id}
+            {device.name && (
+              <>
+                {" "}
+                · <bdi>{device.name}</bdi>
+              </>
+            )}
+          </dd>
         </div>
         <div>
           <dt className="font-medium">Enrolled</dt>
