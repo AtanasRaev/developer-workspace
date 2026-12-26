@@ -1,3 +1,4 @@
+export const emptyWork = { tasks: [], sessions: [], hasMoreTasks: false, hasMoreSessions: false };
 export const issueHidden = "synthetic-private-value";
 const privateFields = {
   name: issueHidden,
@@ -12,7 +13,7 @@ const row = (number: number, extra: object) => ({
   state: "open",
   html_url: issueHidden,
   body: issueHidden,
-  user: person(issueHidden),
+  user: person("issue-author"),
   milestone: { title: issueHidden },
   comments: 3,
   ...extra,
@@ -27,6 +28,7 @@ export const issueRows = [
   }),
   row(8, { pull_request: {}, labels: issueHidden, assignees: [person(issueHidden)] }),
   row(7, {
+    user: null,
     state: "closed",
     labels: Array.from({ length: 15 }, (_, i) => ({ name: "label-" + i, color: null })),
     assignees: [],
@@ -36,6 +38,10 @@ export const issuePage = (repository: string) => ({
   items: [
     {
       number: 9,
+      author: { login: "issue-author", type: "user" },
+      createdAt: null,
+      updatedAt: null,
+      linkedWork: emptyWork,
       title: "Synthetic issue 9",
       state: "open",
       labels: [
@@ -52,6 +58,10 @@ export const issuePage = (repository: string) => ({
     },
     {
       number: 7,
+      author: null,
+      createdAt: null,
+      updatedAt: null,
+      linkedWork: emptyWork,
       title: "Synthetic issue 7",
       state: "closed",
       labels: Array.from({ length: 10 }, (_, i) => ({ name: "label-" + i, color: null })),

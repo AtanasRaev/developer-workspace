@@ -28,7 +28,7 @@ export function commitItem(
   message: string,
   committedAt: string,
   author: Parameters<typeof person>[0],
-): GitHubCommitPage["items"][number] {
+): Omit<GitHubCommitPage["items"][number], "linkedWork"> {
   return {
     sha,
     subject: commitSubject(message),
@@ -81,7 +81,7 @@ const answer = z.object({
   }),
 });
 
-type Branch = GitHubBranchPage["items"][number];
+type Branch = Omit<GitHubBranchPage["items"][number], "linkedWork">;
 export function readBranches(
   send: NonNullable<VerifiedRepository["details"]>,
   fullName: string,
