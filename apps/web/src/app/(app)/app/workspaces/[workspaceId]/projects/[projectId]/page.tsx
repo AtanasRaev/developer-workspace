@@ -19,7 +19,7 @@ import { getProjectTimer } from "@/modules/time-tracking/timer";
 import { listProjectTerminalTokens } from "@/modules/terminal-tokens";
 import { loadProjectPage } from "../page-data";
 
-export const metadata: Metadata = { title: "Project · Developer Workspace" };
+export const metadata: Metadata = { title: "Project · DevAxis" };
 
 const RATE_TIME = new Intl.DateTimeFormat("en", {
   dateStyle: "medium",

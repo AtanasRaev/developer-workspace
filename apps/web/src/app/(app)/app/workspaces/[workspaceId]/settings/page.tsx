@@ -7,7 +7,7 @@ import { requirePageSession } from "@/lib/page-session";
 import { requireWorkspaceExportAccess } from "@/modules/data-export";
 import { getWorkspaceDetail } from "@/modules/workspaces/queries";
 
-export const metadata: Metadata = { title: "Workspace settings · Developer Workspace" };
+export const metadata: Metadata = { title: "Workspace settings · DevAxis" };
 
 export default async function WorkspaceSettingsPage({
   params,

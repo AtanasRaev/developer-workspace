@@ -62,7 +62,7 @@ test("refreshes the monthly dashboard after edits and timer actions, including B
   await create.getByRole("button", { name: "Create time entry" }).press("Enter");
   await expect(page.getByRole("heading", { name: "Time entry", exact: true })).toBeVisible();
   const entryPath = new URL(page.url()).pathname;
-  const overview = page.getByRole("link", { name: "Developer Workspace", exact: true });
+  const overview = page.getByRole("link", { name: "DevAxis", exact: true });
   await overview.press("Enter");
   await expect(figure(month, "Recorded time")).toHaveText("2 s");
   await expect(figure(month, "Billable time")).toHaveText("0 s");

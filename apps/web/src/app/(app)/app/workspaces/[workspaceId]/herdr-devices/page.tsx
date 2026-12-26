@@ -4,7 +4,7 @@ import { requirePageSession } from "@/lib/page-session";
 import { listHerdrDevices } from "@/modules/herdr/devices";
 import { loadProjectPage } from "../projects/page-data";
 
-export const metadata = { title: "Herdr devices · Developer Workspace" };
+export const metadata = { title: "Herdr devices · DevAxis" };
 
 export default async function HerdrDevicesPage({
   params,

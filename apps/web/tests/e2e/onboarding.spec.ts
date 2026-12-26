@@ -34,7 +34,7 @@ test("the signed-in app shows the JavaScript notice with scripts off", async ({
       await app.goto(path);
       await expect(app).toHaveURL(path);
       await expect(
-        app.getByText("Enable JavaScript to use Developer Workspace.", { exact: true }),
+        app.getByText("Enable JavaScript to use DevAxis.", { exact: true }),
       ).toBeVisible();
     }
   } finally {
@@ -49,7 +49,7 @@ test("a new verified user completes the core checklist and can hide and show it"
   const heading = page.getByRole("heading", { name: "Get started", exact: true });
   const checklist = page.getByRole("list", { name: "Get started steps" });
   const done = checklist.getByText("Done", { exact: true });
-  const overview = page.getByRole("link", { name: "Developer Workspace", exact: true });
+  const overview = page.getByRole("link", { name: "DevAxis", exact: true });
   const help = page.getByRole("link", { name: "Help / Get started" });
   await expect(done).toHaveCount(1);
 

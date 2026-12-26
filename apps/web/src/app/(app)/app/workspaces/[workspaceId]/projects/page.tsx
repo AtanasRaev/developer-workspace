@@ -11,7 +11,7 @@ import { requirePageSession } from "@/lib/page-session";
 import { listProjects } from "@/modules/projects";
 import { loadProjectPage } from "./page-data";
 
-export const metadata: Metadata = { title: "Projects · Developer Workspace" };
+export const metadata: Metadata = { title: "Projects · DevAxis" };
 
 interface ProjectListPageProps {
   params: Promise<{ workspaceId: string }>;

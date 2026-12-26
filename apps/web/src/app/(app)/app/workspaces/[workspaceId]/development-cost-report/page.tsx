@@ -10,7 +10,7 @@ import { getDevelopmentCostReport } from "@/modules/finance/development-cost-rep
 import { MAX_SAVED_ENTRY_RANGE_DAYS } from "@/modules/time-tracking/saved-entry-range";
 import { loadProjectPage } from "../projects/page-data";
 
-export const metadata: Metadata = { title: "Development cost report · Developer Workspace" };
+export const metadata: Metadata = { title: "Development cost report · DevAxis" };
 
 function duration(seconds: number) {
   return formatDuration(seconds) || "0 s";

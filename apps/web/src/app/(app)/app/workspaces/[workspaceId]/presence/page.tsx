@@ -7,7 +7,7 @@ import { withPageErrors } from "@/lib/page-errors";
 import { requirePageSession } from "@/lib/page-session";
 import { getTeamPresencePreference } from "@/modules/workspaces/presence";
 
-export const metadata: Metadata = { title: "Online presence · Developer Workspace" };
+export const metadata: Metadata = { title: "Online presence · DevAxis" };
 
 export default async function TeamPresencePage({
   params,

@@ -7,7 +7,7 @@ import { requirePageSession } from "@/lib/page-session";
 import { listInvoices } from "@/modules/invoices";
 import { loadProjectPage } from "../../page-data";
 
-export const metadata: Metadata = { title: "Invoices · Developer Workspace" };
+export const metadata: Metadata = { title: "Invoices · DevAxis" };
 
 export default async function InvoicesPage({
   params,

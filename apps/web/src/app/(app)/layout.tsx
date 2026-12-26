@@ -20,7 +20,7 @@ export default async function AppLayout({ children }: Readonly<{ children: React
       <header className="border-b border-border print:hidden">
         <div className="mx-auto flex w-full max-w-3xl flex-wrap items-center justify-between gap-3 px-4 py-3">
           <div className="flex flex-wrap items-center gap-2">
-            <OverviewLink className="font-semibold">Developer Workspace</OverviewLink>
+            <OverviewLink className="font-semibold">DevAxis</OverviewLink>
             <a
               href="/beta"
               className="rounded border px-1.5 py-0.5 text-xs underline underline-offset-2"
@@ -36,7 +36,7 @@ export default async function AppLayout({ children }: Readonly<{ children: React
             <GetStartedLink />
             <SendFeedback />
             <noscript>
-              <p className="text-sm">Enable JavaScript to use Developer Workspace.</p>
+              <p className="text-sm">Enable JavaScript to use DevAxis.</p>
             </noscript>
             <SignOutButton />
           </div>

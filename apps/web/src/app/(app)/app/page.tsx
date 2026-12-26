@@ -15,7 +15,7 @@ import { readOnboardingPreference, readOnboardingSteps } from "@/modules/onboard
 import { getMonthlyDashboard } from "@/modules/time-tracking/monthly-dashboard";
 import { listWorkspacesForUser } from "@/modules/workspaces/queries";
 
-export const metadata: Metadata = { title: "Overview · Developer Workspace" };
+export const metadata: Metadata = { title: "Overview · DevAxis" };
 
 const TYPE_LABELS = { PERSONAL: "Personal", TEAM: "Team" } as const;
 
