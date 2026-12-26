@@ -103,9 +103,11 @@ After a production release that includes G2, check that every rollback target in
 
 The pages for the repository details and the CI status remain planned. The pilot remains until the owner moves the existing project.
 
-## AI Agents monitoring (Planned)
+## AI Agents monitoring (Implemented part)
 
-Add read-only support for `herdr-core`. Show device names, agent profiles, project associations, history and indicators for finished turns and errors. Add in-app notifications.
+The CLI can read agent states from herdr-core on the same computer. `workspace herdr check` shows the readings and sends nothing. The comparison with real terminals is pending. See the [herdr-core adapter](herdr-core.md).
+
+The other parts are planned. Accept readings from `herdr-core` on the server. Show device names, agent profiles, project associations, history and indicators for finished turns and errors. Add in-app notifications.
 
 ## Financial backend improvements (Planned)
 

@@ -6,6 +6,8 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Added
 
+- Implemented a local read-only [herdr-core adapter](docs/herdr-core.md) and `workspace herdr check --provider herdr-core`. The command shows agent types, states and state change times. It sends nothing and saves nothing.
+
 - Implemented the [CI status](docs/api.md#github-ci-status-implemented-g6d) of up to 20 commits for Personal and Team projects with a saved App connection. It combines GitHub checks and commit statuses. Pull request items include the ID of the last commit.
 
 - Implemented [issue labels and assignees](docs/api.md#github-issue-labels-and-assignees-implemented-g6c) in the issue list for Personal, Team and pilot connections.

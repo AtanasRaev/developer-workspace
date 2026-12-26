@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { compareAgents, normalizeAgent, type AgentObservation } from "./agent-observation.ts";
+import type { AgentProvider } from "./agent-provider.ts";
 import { parseAgentList, parsePong, type InventoryAgent } from "./herdr-discovery-contract.ts";
 import { HerdrDelivery, type HerdrDestination } from "./herdr-delivery.ts";
 import { lockHerdrEndpoint } from "./herdr-endpoint-lock.ts";
@@ -46,7 +47,7 @@ const activeDirectories = new Set<string>();
 const refreshMs = 30_000;
 const hookTimeoutMs = 5_000;
 
-export class HerdrConnector {
+export class HerdrConnector implements AgentProvider {
   #state: HerdrLocalState;
   #directory: string;
   #clock: Clock;

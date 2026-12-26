@@ -348,9 +348,13 @@ it.each([
   expect((await slot()).accessLost).toBe(false);
 });
 
-it.each(["contents", "checks", "statuses"] as const)(
+it.each([
+  ["contents", 29],
+  ["checks", 23],
+  ["statuses", 15],
+] as const)(
   "reports a missing %s permission and never a loss",
-  async (missing) => {
+  async (missing, listPermissions) => {
     const permissions = Object.fromEntries(
       Object.entries(ciInstallationPermissions).filter(([key]) => key !== missing),
     );
@@ -366,7 +370,8 @@ it.each(["contents", "checks", "statuses"] as const)(
     // The next full check records it. The other lists keep their permissions.
     await update({ verifiedAt: old() });
     expect(await code(await read())).toBe("github_ci_permission");
-    expect(await slot()).toMatchObject({ accessLost: false, revision: 1 });
+    // docs/database.md gives the meaning of each saved bit.
+    expect(await slot()).toMatchObject({ accessLost: false, revision: 1, listPermissions });
     expect(await capabilities()).toMatchObject({
       ci: "permission_missing",
       branches: missing === "contents" ? "permission_missing" : "available",

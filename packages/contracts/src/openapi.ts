@@ -2104,7 +2104,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           ],
           responses: {
             "200": successResponse(
-              "One item for each commit in the order of the request. A null ci indicates a commit that GitHub does not know. The state none indicates a commit without checks and statuses. The status unavailable has no items and indicates that the CI status is not known.",
+              "One item for each commit in the order of the request. A null ci indicates an ID that GitHub does not know or that is not the ID of a commit. The state none indicates a commit without checks and statuses. The status unavailable has no items and indicates that the CI status is not known.",
               "GitHubCiStatusEnvelope",
             ),
             "409": errorResponse(

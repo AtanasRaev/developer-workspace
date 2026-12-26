@@ -5,6 +5,7 @@ import { HerdrId } from "@devws/contracts/herdr-values";
 import { createHerdrCredentialStore } from "./credential-store.ts";
 import { CliError, ProtocolOutputAbandonedError } from "./error.ts";
 import { HerdrConnector } from "./herdr-connector.ts";
+import { runHerdrCoreCheck } from "./herdr-core-check.ts";
 import { checkHerdrCredential } from "./herdr-delivery.ts";
 import { readHerdrHooks } from "./herdr-hooks.ts";
 import { runHerdrMcp } from "./herdr-mcp.ts";
@@ -13,7 +14,7 @@ import { promptToken } from "./prompt.ts";
 import { parseOrigin } from "./state.ts";
 
 const usage =
-  "Use workspace herdr login|logout --server <https-origin> --device <id>, workspace herdr run --server <https-origin> --device <id> --state <directory> --endpoint <socket> --scope <session|workspace-ids> [--hooks], or workspace herdr mcp --server <loopback-origin> --workspace <id>.";
+  "Use workspace herdr login|logout --server <https-origin> --device <id>, workspace herdr run --server <https-origin> --device <id> --state <directory> --endpoint <socket> --scope <session|workspace-ids> [--hooks], workspace herdr mcp --server <loopback-origin> --workspace <id>, or workspace herdr check --provider herdr-core [--endpoint <socket>] [--watch <seconds>] [--json].";
 
 type ProtocolIO = { input: Readable; stdout: Writable; stderr: Writable };
 
@@ -98,6 +99,11 @@ export async function runHerdrCommand(
       runHerdrMcp(commandArgs, write, addAbortSignal(signal, io.input)),
     );
     return;
+  }
+  if (command === "check") {
+    return withProtocolOutput(io, (write) =>
+      runHerdrCoreCheck(commandArgs, write, (message) => io.stderr.write(message + "\n")),
+    );
   }
   const shareHooks = command === "run" && commandArgs.at(-1) === "--hooks";
   const rest = shareHooks ? commandArgs.slice(0, -1) : commandArgs;
