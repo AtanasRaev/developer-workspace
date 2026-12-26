@@ -8,6 +8,7 @@ import {
 } from "./agent-observation.ts";
 import type { AgentProvider } from "./agent-provider.ts";
 import { CliError } from "./error.ts";
+import { CoreReadError } from "./herdr-core-contract.ts";
 import { checkCoreEndpoint } from "./herdr-core-ipc.ts";
 import { HerdrCoreProvider, type defaults } from "./herdr-core-reader.ts";
 import { parseAgentList, parsePong, type InventoryAgent } from "./herdr-discovery-contract.ts";
@@ -55,6 +56,7 @@ const clock: Clock = {
 const clockChangeMs = 1_000;
 const activeDirectories = new Set<string>();
 const refreshMs = 30_000;
+export class LostApprovalError extends CliError {}
 const lostApproval = "This run lost its approval. Use a separate --state directory for each run.";
 const hookTimeoutMs = 5_000;
 
@@ -87,7 +89,7 @@ export class HerdrConnector implements AgentProvider {
       limits?: ConstructorParameters<typeof HerdrLocalState>[2];
       destination?: HerdrDestination;
       shareHooks?: boolean;
-      onDeliveryBlocked?: () => void;
+      onDeliveryBlocked?: (status: 401 | 403) => void;
     } = {},
   ) {
     if (activeDirectories.has(directory)) throw new Error("HERDR_CONNECTOR_ACTIVE");
@@ -172,7 +174,8 @@ export class HerdrConnector implements AgentProvider {
     try {
       const approval = this.#state.approval();
       const confirmation = this.#confirmation;
-      if (confirmation && confirmation.id !== approval?.id) throw new CliError(lostApproval);
+      if (confirmation && confirmation.id !== approval?.id)
+        throw new LostApprovalError(lostApproval);
       if (!approval) return;
       if (!confirmation && approval.scope !== "session") {
         this.#state.begin(approval, false);
@@ -226,7 +229,7 @@ export class HerdrConnector implements AgentProvider {
     try {
       // A signal can arrive after another run has replaced this approval.
       if (!this.#state.stop(this.#running)) {
-        this.#failure = new CliError(lostApproval);
+        this.#failure = new LostApprovalError(lostApproval);
         return;
       }
       this.#running = undefined;
@@ -260,7 +263,7 @@ export class HerdrConnector implements AgentProvider {
     const permitted = () => {
       if (signal.aborted) return false;
       if (!this.#state.permits(approval)) {
-        throw new CliError(lostApproval);
+        throw new LostApprovalError(lostApproval);
       }
       return true;
     };
@@ -400,7 +403,7 @@ export class HerdrConnector implements AgentProvider {
           inventory.push(sample);
         }
         if (inventory.length > HERDR_MAX_BATCH) {
-          throw new CliError(
+          throw new CoreReadError(
             `More than ${HERDR_MAX_BATCH} agents have process proof. Collection stopped.`,
           );
         }

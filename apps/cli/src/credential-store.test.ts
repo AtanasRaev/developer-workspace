@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import type { SpawnOptions } from "node:child_process";
 import { test } from "node:test";
-import { createSecretToolStore } from "./credential-store.ts";
+import { createHerdrCredentialStore, createSecretToolStore } from "./credential-store.ts";
 import { CliError } from "./error.ts";
 import type { Target } from "./state.ts";
 
@@ -193,3 +193,38 @@ test(
     await assert.rejects(slow.store.remove(target, "timer"), safeError(/confirm/i));
   },
 );
+
+test("search, silent unlock and lookup share one deadline", async (t) => {
+  const device = {
+    provider: "herdr-core",
+    server: target.server,
+    deviceId: target.workspace,
+  } as const;
+  const env = { DBUS_SESSION_BUS_ADDRESS: sessionAddress };
+  const deadline = new AbortController();
+  t.mock.method(AbortSignal, "timeout", (ms: number) => {
+    assert.equal(ms, 10_000);
+    return deadline.signal;
+  });
+  const calls: SpawnOptions[] = [];
+  const spawnProcess = ((_file: string, args: string[], options: SpawnOptions) => {
+    calls.push(options);
+    const value = args.includes("SearchItems") ? 'aoao 0 1 "/item"' : 'aoo 1 "/item" "/"';
+    const child = spawn(process.execPath, ["-e", "process.stdout.write(process.env.VALUE)"], {
+      ...options,
+      env: { VALUE: value },
+    });
+    if (args[0] === "lookup") queueMicrotask(() => deadline.abort());
+    return child;
+  }) as typeof spawn;
+  const store = createHerdrCredentialStore({ env, spawnProcess, platform: "linux" });
+  await assert.rejects(
+    store.read(device, new AbortController().signal, true),
+    safeError(/keyring/),
+  );
+  assert.ok(calls.every(({ signal }) => signal === calls[0]!.signal && signal?.aborted));
+  assert.ok(deadline.signal.aborted);
+  calls.length = 0;
+  await assert.rejects(store.read(device, undefined, true));
+  assert.deepEqual(calls, []);
+});
