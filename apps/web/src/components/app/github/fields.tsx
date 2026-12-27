@@ -182,13 +182,11 @@ export function Fields({
   view,
   open,
   repository,
-  busy,
 }: {
   row: Row;
   ci?: CI;
   view: View;
   repository: string | null;
-  busy?: boolean;
   open?: (link: boolean, trigger: HTMLElement) => void;
 }) {
   const detail = !open;
@@ -203,7 +201,7 @@ export function Fields({
         {open ? (
           <button
             className="min-w-0 text-left hover:underline"
-            aria-disabled={busy}
+
             onClick={(event) => open(false, event.currentTarget)}
           >
             <bdi id={heading}>{visible(title(row))}</bdi>
@@ -268,7 +266,7 @@ export function Fields({
       <button
         className="grid gap-1 text-left text-accent-foreground hover:underline"
         aria-describedby={heading}
-        aria-disabled={busy}
+
         onClick={(event) => open(true, event.currentTarget)}
       >
         {tasks.slice(0, 1).map((t) => (

@@ -18,7 +18,7 @@ import {
 } from "@/components/app/github/model";
 import { loss, reason } from "@/components/app/github/status";
 import { visible } from "@/components/app/github/display";
-import { refreshAfterChange } from "@/components/app/github/changes";
+import { refreshAfterChange } from "@/components/app/github/request";
 import { invalidatesConnection, Failure, message } from "@/components/app/github/request";
 
 describe("GitHub navigation", () => {

@@ -16,6 +16,8 @@ import { EmptyState } from "@/components/ui/surfaces";
 import { invalidatesConnection, Failure, message, request } from "./request";
 import { status, loss, reason } from "./status";
 
+import type { Selection } from "./dialogs";
+const Dialogs = lazy(() => import("./dialogs"));
 const Browser = lazy(() => import("./browser"));
 
 type Sharing = typeof GITHUB_TEAM_SHARING;
@@ -146,7 +148,7 @@ export function Connection({ api, archived, owner, userId, sharing, callback }: 
   const [asking, ask] = useState<"change" | "disconnect">();
   const [error, setError] = useState("");
   const [disabled, setDisabled] = useState(false);
-  const [changing, setChanging] = useState(false);
+  const [dialog, open] = useState<Selection>();
   const [pending, setPending] = useState(true);
   const [generation, reload] = useState(0);
   const [returned, setReturned] = useState(callback);
@@ -163,7 +165,7 @@ export function Connection({ api, archived, owner, userId, sharing, callback }: 
     function restore(event: PageTransitionEvent) {
       if (event.persisted) {
         cancel();
-        setPending(false);
+        refresh();
       }
     }
     function leave(event: MouseEvent) {
@@ -175,11 +177,18 @@ export function Connection({ api, archived, owner, userId, sharing, callback }: 
         setPending(false);
       }
     }
+    function dismiss() {
+      open(undefined);
+    }
+    window.addEventListener("popstate", dismiss);
+    window.addEventListener("pagehide", dismiss);
     document.addEventListener("click", leave, true);
     window.addEventListener("pagehide", cancel);
     window.addEventListener("pageshow", restore);
     return () => {
       cancel();
+      window.removeEventListener("popstate", dismiss);
+      window.removeEventListener("pagehide", dismiss);
       document.removeEventListener("click", leave, true);
       window.removeEventListener("pagehide", cancel);
       window.removeEventListener("pageshow", restore);
@@ -230,7 +239,7 @@ export function Connection({ api, archived, owner, userId, sharing, callback }: 
     reload((n) => n + 1);
   }
   async function save(input: GitHubFlowWrite | GitHubRepositoryWrite) {
-    if (!owner || action.current || pending || changing) return;
+    if (!owner || action.current || pending || !!dialog) return;
     const controller = new AbortController();
     action.current = controller;
     authorization.current = input.action === "start";
@@ -363,7 +372,7 @@ export function Connection({ api, archived, owner, userId, sharing, callback }: 
                   <>
                     {!archived && (state.canVerify || state.capabilities?.canCheck) && (
                       <Button
-                        disabled={pending || changing}
+                        disabled={pending || !!dialog}
                         variant="outline"
                         onClick={() => void save({ action: "check", revision: state.revision })}
                       >
@@ -373,7 +382,7 @@ export function Connection({ api, archived, owner, userId, sharing, callback }: 
                     {!archived && (
                       <Button
                         variant="outline"
-                        disabled={pending || changing}
+                        disabled={pending || !!dialog}
                         id="gh-change"
                         onClick={() => {
                           trigger.current = "change";
@@ -384,7 +393,7 @@ export function Connection({ api, archived, owner, userId, sharing, callback }: 
                       </Button>
                     )}
                     <Button
-                      disabled={pending || changing}
+                      disabled={pending || !!dialog}
                       variant="outline"
                       id="gh-disconnect"
                       onClick={() => {
@@ -417,7 +426,7 @@ export function Connection({ api, archived, owner, userId, sharing, callback }: 
             </p>
             <div className="flex flex-wrap gap-2">
               <Button
-                disabled={changing}
+                disabled={!!dialog}
                 ref={(node) => {
                   node?.focus();
                 }}
@@ -496,7 +505,7 @@ export function Connection({ api, archived, owner, userId, sharing, callback }: 
       {state && url && !archived && !pending && !error && (
         <Suspense fallback={<p role="status">Loading GitHub items…</p>}>
           <Browser
-            setChanging={setChanging}
+            open={open}
             failedList={failedList}
             recheck={(failure) => {
               router.refresh();
@@ -508,6 +517,11 @@ export function Connection({ api, archived, owner, userId, sharing, callback }: 
             owner={owner}
             userId={userId}
           />
+        </Suspense>
+      )}
+      {dialog && (
+        <Suspense fallback={<p role="status">Opening…</p>}>
+          <Dialogs {...dialog} />
         </Suspense>
       )}
     </>

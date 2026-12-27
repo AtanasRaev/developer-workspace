@@ -91,3 +91,7 @@ export function message(error: unknown, fallback: string) {
     return "GitHub did not confirm access to this repository.";
   return fallback;
 }
+
+export function refreshAfterChange(error: unknown) {
+  return error instanceof Failure && [401, 403, 404, 409].includes(error.status);
+}

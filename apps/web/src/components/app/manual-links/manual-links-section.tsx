@@ -11,11 +11,15 @@ import {
   PullRequestLinkUrl,
   RepositoryLinkUrl,
 } from "@devws/contracts/manual-link-values";
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { MutationFeedback, SAVE_NO_SCRIPT, useResourceMutation } from "../resource-mutation";
+
+import type { Change } from "../github/change-dialog";
+
+const ChangeDialog = lazy(() => import("../github/change-dialog"));
 
 const COPY = {
   repository: {
@@ -56,6 +60,7 @@ export function ManualLinksSection({
   const [selection, setSelection] = useState<Selection | null>(null);
   const [invalidField, setInvalidField] = useState<"url" | "label">();
   const [retryAdd, setRetryAdd] = useState(false);
+  const [change, setChange] = useState<Change>();
   const [notice, setNotice] = useState("");
   const { issue, setIssue, pending, blocked, refresh, submit } = useResourceMutation(
     ManualLinkId,
@@ -64,7 +69,8 @@ export function ManualLinksSection({
   const copy = COPY[kind];
   const edit = selection?.mode === "edit" ? selection.link : undefined;
   const remove = selection?.mode === "remove" ? selection.link : undefined;
-  const cannotSubmit = pending || blocked || (selection !== null && issue?.kind === "unknown");
+  const cannotSubmit =
+    !!change || pending || blocked || (selection !== null && issue?.kind === "unknown");
   const cannotSelect = cannotSubmit || selection !== null || retryAdd;
   const alertId = `${sectionId}-alert`;
   const hintId = `${sectionId}-hint`;
@@ -137,6 +143,19 @@ export function ManualLinksSection({
     setNotice("");
     setInvalidField(undefined);
 
+    if (remove && kind === "pullRequest") {
+      setChange({
+        path: apiPath + "/" + remove.id,
+        method: "DELETE",
+        body: { revision: remove.revision },
+        description: remove.url,
+        validate(data) {
+          ManualLinkId.parse(data.id);
+          ManualLinkRevision.parse(data.revision);
+        },
+      });
+      return;
+    }
     if (remove) {
       const outcome = await submit(
         "DELETE",
@@ -364,6 +383,17 @@ export function ManualLinksSection({
             </p>
           )}
         </>
+      )}
+      {change && (
+        <Suspense fallback={<p role="status">Opening…</p>}>
+          <ChangeDialog
+            change={change}
+            close={() => {
+              setChange(undefined);
+              reload();
+            }}
+          />
+        </Suspense>
       )}
     </section>
   );

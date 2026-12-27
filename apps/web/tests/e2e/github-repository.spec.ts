@@ -321,8 +321,8 @@ test("links a PR from a populated second page with the keyboard at 320 px", asyn
   const pickerAlert = page.getByRole("main").getByRole("alert");
   await expect(pickerAlert).toContainText("did not confirm");
   await expect(pickerAlert).toBeFocused();
-  await page.getByRole("button", { name: "Retry linking pull request" }).press("Enter");
-  await expect(page.getByRole("dialog")).toContainText("Already linked");
+  await page.getByRole("button", { name: "Retry", exact: true }).press("Enter");
+  await expect(page.getByRole("dialog").getByRole("status")).toHaveText("Saved.");
   expect(pages.slice(0, 4)).toEqual(["1", "2", "1", "2"]);
   await page.keyboard.press("Escape");
   const manage = picker.getByRole("button", { name: /Manage links/ });
@@ -347,6 +347,9 @@ test("links a PR from a populated second page with the keyboard at 320 px", asyn
   await expect(links.getByRole("link")).toContainText("Reviewed");
   await links.getByRole("button", { name: "Remove link" }).press("Enter");
   await links.getByRole("button", { name: "Confirm remove" }).press("Enter");
+  await expect(page.getByRole("dialog").getByRole("status")).toHaveText("Link removed.");
+  await expect(links.getByRole("link").first()).toBeVisible();
+  await page.keyboard.press("Escape");
   await expect(links.getByRole("link")).toHaveCount(0);
   await page.goto(projectPath);
   await page.getByRole("button", { name: "Archive project" }).press("Enter");
@@ -451,7 +454,7 @@ test("links and removes a completed timer session PR with the keyboard at 320 px
   await dialog.getByRole("button", { name: "Completed sessions" }).press("Enter");
   await dialog.getByRole("button", { name: "Link session" }).press("Enter");
   await expect(dialog.getByRole("alert")).toBeFocused();
-  await dialog.getByRole("button", { name: "Retry linking pull request" }).press("Enter");
+  await dialog.getByRole("button", { name: "Retry", exact: true }).press("Enter");
   await expect(dialog).toContainText("Saved.");
   expect(pages.slice(0, 2)).toEqual(["1", "2"]);
   await page.keyboard.press("Escape");
@@ -493,6 +496,9 @@ test("links and removes a completed timer session PR with the keyboard at 320 px
   expect(pages).toEqual(["1", "2", "2"]);
   await sessions.getByRole("button", { name: "Remove pull request" }).press("Enter");
   await sessions.getByRole("button", { name: "Confirm remove" }).press("Enter");
+  await expect(page.getByRole("dialog").getByRole("status")).toHaveText("Link removed.");
+  await expect(sessions.getByRole("link").first()).toBeVisible();
+  await page.keyboard.press("Escape");
   await expect(saved).toHaveCount(0);
   await expect(merged).toHaveCount(0);
   await expect(load).toBeVisible();

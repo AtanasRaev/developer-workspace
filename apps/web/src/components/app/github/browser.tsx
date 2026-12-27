@@ -1,20 +1,12 @@
 import type { GitHubRepositoryState, GitHubCiStatus } from "@devws/contracts";
 import { useSearchParams } from "next/navigation";
-import {
-  lazy,
-  Suspense,
-  useEffect,
-  useEffectEvent,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Search } from "@/components/ui/search";
 import { Select } from "@/components/ui/select";
 import { Tabs } from "@/components/ui/surfaces";
-import { invalidatesConnection, message, request } from "./request";
+import { refreshAfterChange, invalidatesConnection, message, request } from "./request";
 import {
   type List,
   type View,
@@ -30,12 +22,11 @@ import {
   byTitle,
   updated,
 } from "./model";
-import { useChanges } from "./changes";
+import type { Selection } from "./dialogs";
 import { visible } from "./display";
 import { Fields, columns, Glyph } from "./fields";
 import styles from "./rows.module.css";
 
-const Dialogs = lazy(() => import("./dialogs"));
 type Data = { key: string; list?: List; ci?: GitHubCiStatus; error?: string };
 type Props = { state: GitHubRepositoryState; api: string; owner: boolean; userId: string };
 function go(to: Parameters<typeof query>[0]) {
@@ -101,35 +92,14 @@ export default function Browser({
   state,
   failedList,
   recheck,
-  setChanging,
+  open,
   ...props
-}: Props & Recovery & { setChanging: (active: boolean) => void }) {
+}: Props & Recovery & { open: (selection?: Selection) => void }) {
   const loadButton = useRef<HTMLButtonElement>(null);
   const current = readView(new URLSearchParams(useSearchParams()));
   const { view, page, branch, state: filter } = current;
   const path = props.api + "/github-repository/" + view + "?" + query(current, state.revision);
   const { list, error, ci, reload } = useList(path, view, state, { failedList, recheck });
-  const changes = useChanges(() => {
-    if (
-      loadButton.current?.closest("section")?.contains(document.activeElement) &&
-      document.activeElement?.closest("ul > li")
-    )
-      loadButton.current.focus();
-    reload();
-  }, recheck);
-  const busy = !!changes.pending || !!changes.outcome?.retry;
-  useLayoutEffect(() => {
-    if (!busy) return;
-    setChanging(true);
-    return () => setChanging(false);
-  }, [busy, setChanging]);
-  const [dialog, open] = useState<{
-    row: Row;
-    link: boolean;
-    trigger: HTMLElement;
-    path: string;
-  }>();
-  if (dialog && dialog.path !== path) open(undefined);
   function status(row: Row) {
     const id = sha(row);
     return !id || state.canVerify
@@ -237,27 +207,6 @@ export default function Browser({
             {error}
           </p>
         )}
-        {!dialog && changes.pending && (
-          <p role="status">{changes.pending.method === "POST" ? "Saving link…" : "Removing…"}</p>
-        )}
-        {!dialog && changes.outcome && (
-          <div className="p-4">
-            <p role={changes.outcome.error ? "alert" : "status"}>{changes.outcome.text}</p>
-            {changes.outcome.retry && (
-              <>
-                <p className="wrap-anywhere">{changes.outcome.retry.description}</p>
-                <Button
-                  onClick={() => {
-                    loadButton.current?.focus();
-                    void changes.send(changes.outcome!.retry!);
-                  }}
-                >
-                  {changes.outcome.retry.retryLabel}
-                </Button>
-              </>
-            )}
-          </div>
-        )}
         {list && (
           <Results
             key={path}
@@ -266,32 +215,29 @@ export default function Browser({
             view={view}
             repository={state.name}
             open={(row, link, trigger) => {
-              if (busy) return;
-              changes.clear();
-              open({ row, link, trigger, path });
+              open({
+                ...props,
+                row,
+                link,
+                view,
+                ci: status(row),
+                revision: state.revision,
+                repository: state.name,
+                commits: (branch) => go({ view: "commits", branch }),
+                close(changed, failure) {
+                  open();
+                  if (
+                    changed &&
+                    (!failure || refreshAfterChange(failure) || invalidatesConnection(failure))
+                  ) {
+                    loadButton.current?.focus();
+                    if (invalidatesConnection(failure)) recheck();
+                    else reload();
+                  } else trigger.focus();
+                },
+              });
             }}
-            busy={busy}
           />
-        )}
-        {dialog && (
-          <Suspense fallback={<p role="status">Opening…</p>}>
-            <Dialogs
-              {...props}
-              row={dialog.row}
-              link={dialog.link}
-              changes={changes}
-              revision={state.revision}
-              repository={state.name}
-              view={view}
-              ci={status(dialog.row)}
-              close={() => {
-                open(undefined);
-                if (!changes.outcome?.retry) changes.clear();
-                (dialog.trigger.isConnected ? dialog.trigger : loadButton.current)?.focus();
-              }}
-              commits={(branch) => go({ view: "commits", branch })}
-            />
-          </Suspense>
         )}
         <nav
           aria-label={name + " pages"}
@@ -357,14 +303,12 @@ function Results({
   view,
   repository,
   open,
-  busy,
 }: {
   view: View;
   list: List;
   status: (row: Row) => import("./model").CI | undefined;
   repository: string | null;
   open: (row: Row, link: boolean, trigger: HTMLElement) => void;
-  busy: boolean;
 }) {
   const [search, find] = useState("");
   const [sort, order] = useState("");
@@ -447,7 +391,6 @@ function Results({
                 <Fields
                   row={row}
                   repository={repository}
-                  busy={busy}
                   view={view}
                   ci={status(row)}
                   open={(link, trigger) => open(row, link, trigger)}

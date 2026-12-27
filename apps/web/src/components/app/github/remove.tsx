@@ -1,72 +1,39 @@
 "use client";
 import { useRouter } from "next/navigation";
-import { useRef, useState, useTransition } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { refreshAfterChange, type Changes } from "./changes";
-import { message, request } from "./request";
+import type { Change } from "./change-dialog";
+
+const ChangeDialog = lazy(() => import("./change-dialog"));
 
 export function Remove({
   path,
   body,
   confirm,
   label = "Remove attachment",
-  onRemoved,
   description,
-  changes,
+  onRemove,
 }: {
   path: string;
   body?: { associationId: string } | { revision: number };
   confirm: boolean;
   label?: string;
   description: string;
-  changes?: Changes;
-  onRemoved?: () => void;
+  onRemove?: (change: Change) => void;
 }) {
   const router = useRouter();
   const [asking, ask] = useState(false);
-  const [pending, start] = useTransition();
-  const [error, setError] = useState("");
-  const lock = useRef(false);
+  const [change, setChange] = useState<Change>();
   const trigger = useRef<HTMLButtonElement>(null);
-  function remove() {
-    if (lock.current || changes?.pending) return;
-    if (confirm && !asking) {
-      ask(true);
-      return;
-    }
-    lock.current = true;
-    setError("");
-    start(async () => {
-      try {
-        if (changes) {
-          const outcome = await changes.send({
-            path,
-            body,
-            method: "DELETE",
-            description,
-            retryLabel: "Retry removal",
-          });
-          if (!outcome || outcome.error) {
-            setError(outcome?.text ?? "");
-            return;
-          }
-        } else await request(path, { method: "DELETE", body });
-        const button = trigger.current;
-        const group = button?.closest("[data-links]");
-        if (button && group) {
-          const actions = Array.from(group.querySelectorAll<HTMLButtonElement>("[data-remove]"));
-          const next = actions[actions.indexOf(button) + 1];
-          (next ?? group.querySelector<HTMLElement>("h2,h3,[data-heading]"))?.focus();
-        }
-        if (onRemoved) onRemoved();
-        else router.refresh();
-      } catch (e) {
-        if (refreshAfterChange(e)) router.refresh();
-        setError(message(e, "The server did not confirm removal. Try again."));
-      } finally {
-        lock.current = false;
-      }
-    });
+  function close() {
+    setChange(undefined);
+    ask(false);
+    const button = trigger.current!;
+    const group = button.closest("[data-links]")!;
+    const actions = Array.from(group.querySelectorAll<HTMLButtonElement>("[data-remove]"));
+    const next = actions[actions.indexOf(button) + 1];
+    (next ?? group.querySelector<HTMLElement>("h2,h3,[data-heading]"))?.focus();
+    router.refresh();
   }
   return (
     <div className="grid gap-2">
@@ -77,15 +44,18 @@ export function Remove({
           aria-description={description}
           ref={trigger}
           variant="outline"
-          disabled={pending || (!!changes?.outcome?.retry && changes.outcome.retry.path !== path)}
-          onClick={remove}
+          disabled={!!change}
+          onClick={() => {
+            if (confirm && !asking) ask(true);
+            else (onRemove ?? setChange)({ path, body, method: "DELETE", description });
+          }}
         >
-          {pending ? "Removing…" : asking ? "Confirm remove" : label}
+          {asking ? "Confirm remove" : label}
         </Button>
         {asking && (
           <Button
             variant="outline"
-            disabled={pending}
+            disabled={!!change}
             onClick={() => {
               ask(false);
               trigger.current?.focus();
@@ -95,16 +65,10 @@ export function Remove({
           </Button>
         )}
       </div>
-      {error && (
-        <p
-          role="alert"
-          tabIndex={-1}
-          ref={(node) => {
-            node?.focus();
-          }}
-        >
-          {error}
-        </p>
+      {change && (
+        <Suspense fallback={<p role="status">Opening…</p>}>
+          <ChangeDialog change={change} close={close} />
+        </Suspense>
       )}
     </div>
   );

@@ -216,6 +216,9 @@ async function capture(page: Page, name: string) {
         "details",
         "link-work",
         "confirmation",
+        "saving",
+        "not-confirmed",
+        "conflict",
       ].includes(name)
     ) {
       for (const width of [1280, 390, 320]) {
@@ -237,7 +240,14 @@ async function capture(page: Page, name: string) {
         await page.screenshot({
           path: join(process.env.U2_SHOTS, name + "-" + colorScheme + "-" + width + ".png"),
           animations: "disabled",
-          fullPage: !["details", "link-work", "confirmation"].includes(name),
+          fullPage: ![
+            "details",
+            "link-work",
+            "confirmation",
+            "saving",
+            "not-confirmed",
+            "conflict",
+          ].includes(name),
         });
     }
   }
@@ -611,7 +621,8 @@ async function checkPicker(page: Page, path: string) {
   await dialog.getByRole("button", { name: "Confirm remove" }).press("Enter");
   await expect(dialog.getByRole("button", { name: /Confirm remove|Removing/ })).toHaveCount(0);
   expect(removals).toEqual([{ revision: task.revision }]);
-  await expect(dialog.getByRole("heading", { name: "Linked work" })).toBeFocused();
+  await expect(dialog.getByRole("status")).toHaveText("Link removed.");
+  await expect(dialog.getByRole("status")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(main.getByRole("button", { name: "Load pull requests" })).toBeFocused();
   const items = ["First", "Second", "Third", "Fourth"].map((title) => ({
@@ -642,12 +653,21 @@ async function checkPicker(page: Page, path: string) {
   await dialog.getByRole("button", { name: "Next" }).press("Enter");
   await expect(dialog).toContainText("Second");
   expect(cursors).toEqual([null, "second"]);
-  for (const text of ["Already linked.", "Limit reached.", "GitHub item is no longer available."]) {
-    await dialog.getByRole("button", { name: "Link task" }).first().press("Enter");
-    await expect(dialog.getByRole("alert").last()).toContainText(text);
+  const messages = ["Already linked.", "Limit reached.", "GitHub item is no longer available."];
+  for (const [index, text] of messages.entries()) {
+    if (index) {
+      await main.getByRole("button", { name: "Link work", exact: true }).press("Enter");
+      await dialog.getByRole("button", { name: "Next" }).press("Enter");
+      await expect(dialog).toContainText("Second");
+    }
+    await dialog.getByRole("button", { name: "Link task" }).nth(index).press("Enter");
+    await expect(dialog.getByRole("alert")).toContainText(text);
+    await expect(dialog).toContainText(items[index + 1]!.title);
+    await expect(dialog.getByRole("button")).toHaveText(["Close"]);
+    await page.keyboard.press("Escape");
   }
-  await expect(dialog.getByRole("alert")).toHaveCount(3);
-  await page.keyboard.press("Escape");
+  expect(cursors).toEqual([null, "second", null, "second", null, "second"]);
+  expect(errors).toEqual([]);
 }
 
 test("Team choice, consent, Member visibility, revoked assignment and ownership transfer", async ({
@@ -834,8 +854,10 @@ test("Team choice, consent, Member visibility, revoked assignment and ownership 
     });
     await expect(dialog.getByRole("alert")).toContainText("no longer allowed");
     expect(saves).toBe(1);
-    await expect.poll(() => refreshed).toBe(1);
+    await expect(dialog.getByRole("button")).toHaveText(["Close"]);
+    expect(refreshed).toBe(0);
     await member.keyboard.press("Escape");
+    await expect.poll(() => refreshed).toBe(1);
     expect(
       (
         await page.request.patch(base + "/members", {
@@ -929,6 +951,9 @@ test("Branch attachments on task and session survive disconnect and allow offlin
     await expect(page.getByRole("link", { name: /Open Synthetic\/Repo/ })).toHaveCount(0);
     await page.getByRole("button", { name: "Remove attachment" }).click();
     await page.getByRole("button", { name: "Confirm remove" }).click();
+    await expect(page.getByRole("dialog").getByRole("status")).toHaveText("Link removed.");
+    await expect(page.getByText(sha)).toBeVisible();
+    await page.keyboard.press("Escape");
     await expect(page.getByText(sha)).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "GitHub attachments" })).toBeFocused();
     await page.reload();
@@ -1083,7 +1108,7 @@ test("Ignores authorization after leaving the page or restoring it from cache", 
   }
 });
 
-test("Keeps pending changes and retry IDs across Escape and reloads the row after each result", async ({
+test("Keeps the dialog and retry ID through Escape and reloads the row once on dismissal", async ({
   page,
 }) => {
   const { path } = await personalPage(page);
@@ -1140,13 +1165,13 @@ test("Keeps pending changes and retry IDs across Escape and reloads the row afte
     );
     await (remove ? manage : link).press("Enter");
     await dialog.getByRole("button", { name: remove ? "Remove link" : "Link task" }).press("Enter");
-    await expect(dialog).toContainText(remove ? "Removing…" : "Saving link…");
-    await page.keyboard.press("Escape");
-    await expect(dialog).toHaveCount(0);
+    await saving(page);
+    if (outcome === "lost") await capture(page, "saving");
     release();
     if (outcome === "lost") {
-      const retry = main.getByRole("button", { name: "Retry linking item" });
+      const retry = dialog.getByRole("button", { name: "Retry", exact: true });
       await expect(retry).toBeVisible();
+      await capture(page, "not-confirmed");
       await expect(main.getByRole("button", { name: "Check access" })).toBeDisabled();
       expect(reads).toBe(before);
       await page.route(
@@ -1159,10 +1184,24 @@ test("Keeps pending changes and retry IDs across Escape and reloads the row afte
         { times: 1 },
       );
       await retry.click();
-      await expect(manage).toBeVisible();
+      await expect(dialog.getByRole("status")).toHaveText("Saved.");
       expect(payloads).toHaveLength(2);
       expect(payloads[0]).toEqual(payloads[1]);
     }
+    const text =
+      outcome === "duplicate"
+        ? "Already linked."
+        : outcome === "unavailable"
+          ? "The GitHub item is no longer available."
+          : remove
+            ? "Link removed."
+            : "Saved.";
+    await expect(dialog).toContainText(text);
+    await expect(dialog.getByRole("button")).toHaveText(["Close"]);
+    expect(reads).toBe(before);
+    if (outcome === "duplicate") await capture(page, "conflict");
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await expect(dialog).toHaveCount(0);
     await expect(remove ? link : manage).toBeEnabled();
     await expect.poll(() => reads).toBe(before + 1);
   }
@@ -1277,7 +1316,7 @@ test("Back restores the project summary after connect, choice and check in the s
   await deleteE2eUsers([E2E_USERS.githubPullRequests.email]);
 });
 
-test("Uses the new removal revision after a conflict and moves focus between linked tasks", async ({
+test("Uses the new removal revision after a conflict and restores focus after dismissal", async ({
   page,
 }) => {
   const { path } = await personalPage(page);
@@ -1314,11 +1353,231 @@ test("Uses the new removal revision after a conflict and moves focus between lin
   await manage.press("Enter");
   await expect(remove.first()).toHaveAccessibleDescription(task.title);
   await remove.first().press("Enter");
-  await expect(remove).toHaveCount(1);
-  await expect(remove).toHaveAccessibleDescription(other.title);
-  await expect(remove).toBeFocused();
+  await expect(dialog.getByRole("status")).toHaveText("Link removed.");
+  await expect(dialog.getByRole("status")).toBeFocused();
+  await expect(dialog.getByRole("button")).toHaveText(["Close"]);
   expect(deletes).toEqual([3, 4]);
   await page.keyboard.press("Escape");
   await expect(manage).toContainText(other.title);
+  await expect(page.getByRole("button", { name: "Load pull requests" })).toBeFocused();
+  await manage.press("Enter");
+  await expect(remove).toHaveCount(1);
+  await expect(remove).toHaveAccessibleDescription(other.title);
   expect(reads).toBe(3);
+});
+
+async function saving(page: Page) {
+  const dialog = page.getByRole("dialog");
+  const status = dialog.getByRole("status");
+  await expect(status).toHaveText(
+    "Saving… This dialog will show the result as soon as GitHub and DevAxis answer.",
+  );
+  await expect(dialog.getByRole("button")).toHaveText(["Close"]);
+  await expect(dialog.getByRole("button")).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await page.mouse.click(2, 2);
+  await expect(status).toBeVisible();
+}
+
+function hold() {
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { wait, release };
+}
+
+const replies = ["success", "conflict", "lost", "late"] as const;
+for (const view of ["issues", "pull-requests"] as const) {
+  test(
+    "Keeps the result above a changed " + (view === "issues" ? "connection" : "pull request"),
+    async ({ page }) => {
+      const { path } = await personalPage(page);
+      const f = await fake(page);
+      const dialog = page.getByRole("dialog");
+      const isPR = view === "pull-requests";
+      const row = isPR ? pr : issue;
+      const candidate = { ...task, id: randomUUID(), title: "Test keyboard navigation" };
+      await page.route("**/tasks", (route) =>
+        route.fulfill({
+          json: {
+            data: [task, candidate, { ...candidate, id: randomUUID(), title: "Another task" }],
+          },
+        }),
+      );
+      const endpoint = isPR ? "**/pull-request-links/from-github" : "**/github-attachments";
+      let reads = 0,
+        closed = false,
+        deletes = 0;
+      await page.route("**/pull-request-links/*", (route) => {
+        if (route.request().method() === "DELETE") deletes++;
+        return route.fallback();
+      });
+      await page.route("**/github-repository/" + view + "?*", (route) => {
+        reads++;
+        return route.fulfill({ json: { data: { ...common, items: closed ? [] : [row] } } });
+      });
+      await page.clock.install();
+      for (const reply of replies) {
+        f.connection = connected;
+        closed = false;
+        await page.goto(path + "?view=" + view);
+        await page.getByRole("button", { name: isPR ? /Manage links/ : "Link work" }).click();
+        const before = reads;
+        const connections = f.reads;
+        if (isPR) await expect(dialog.getByRole("button", { name: "Remove link" })).toBeEnabled();
+        const first = hold(),
+          done = hold();
+        const bodies: string[] = [];
+        await page.route(
+          endpoint,
+          async (route) => {
+            bodies.push(route.request().postData()!);
+            await first.wait;
+            if (reply === "lost") await route.abort();
+            else if (reply === "conflict") {
+              if (isPR) closed = true;
+              else f.connection = { ...connected, revision: 5 };
+              await route.fulfill({
+                status: 409,
+                json: {
+                  error: {
+                    details: [{ code: isPR ? "github_pr_unavailable" : "github_revision" }],
+                  },
+                },
+              });
+            } else await route.fulfill({ status: 201, json: { data: { id: task.linkId } } });
+            done.release();
+          },
+          { times: 1 },
+        );
+        await dialog
+          .getByRole("listitem")
+          .filter({ hasText: candidate.title })
+          .getByRole("button")
+          .click();
+        await saving(page);
+        await expect.poll(() => bodies.length).toBe(1);
+        if (reply === "late") {
+          await page.clock.fastForward(10000);
+          await expect(dialog.getByRole("status")).toContainText("Saving…");
+          await page.clock.fastForward(5000);
+          await expect(dialog.getByRole("alert")).toContainText("Not confirmed");
+        }
+        first.release();
+        await done.wait;
+        if (reply === "lost" || reply === "late") {
+          await expect(dialog.getByRole("alert")).toContainText("Not confirmed");
+          await expect(dialog.getByRole("button")).toHaveText(["Retry", "Close"]);
+          await page.route(
+            endpoint,
+            (route) => {
+              bodies.push(route.request().postData()!);
+              return route.fulfill({ status: 201, json: { data: { id: task.linkId } } });
+            },
+            { times: 1 },
+          );
+          await dialog.getByRole("button", { name: "Retry" }).click();
+        }
+        if (reply === "conflict")
+          await expect(dialog.getByRole("alert")).toContainText(
+            isPR ? "no longer available as an open pull request" : "connection or link changed",
+          );
+        else await expect(dialog.getByRole("status")).toHaveText("Saved.");
+        await expect(dialog).toContainText(row.title);
+        await expect(dialog).toContainText(candidate.title);
+        await expect(dialog.getByRole("button")).toHaveText(["Close"]);
+        await expect(dialog.getByRole("link")).toHaveCount(0);
+        expect(bodies).toEqual(
+          reply === "lost" || reply === "late" ? [bodies[0], bodies[0]] : [bodies[0]],
+        );
+        expect(JSON.parse(bodies[0]!)).toMatchObject({
+          creationKey: expect.any(String),
+          connectionRevision: 4,
+        });
+        expect([reads, f.reads]).toEqual([before, connections]);
+        await page.keyboard.press("Escape");
+        await expect(page.getByRole("main")).toContainText(
+          closed ? "No open pull requests." : row.title,
+        );
+        await expect.poll(() => reads).toBe(before + 1);
+        expect(f.reads).toBe(connections + Number(!isPR && reply === "conflict"));
+        expect(deletes).toBe(0);
+      }
+    },
+  );
+}
+
+test("Browser history discards pending writes and reads the list on return", async ({ page }) => {
+  const { path, project } = await personalPage(page);
+  const f = await fake(page);
+  let linked = false,
+    reads = 0;
+  await page.route("**/github-repository/issues?*", (route) => {
+    reads++;
+    return route.fulfill({
+      json: { data: { ...common, items: [{ ...issue, linkedWork: linked ? work : linkedWork }] } },
+    });
+  });
+  await page.route("**/tasks", (route) => route.fulfill({ json: { data: [task] } }));
+  const destination = path + "?view=issues";
+  const dialog = page.getByRole("dialog");
+  for (const reply of replies) {
+    linked = false;
+    await page.goto(project);
+    await page.getByRole("link", { name: "GitHub", exact: true }).click();
+    await page.getByRole("link", { name: "Issues", exact: true }).click();
+    await page.getByRole("button", { name: "Link work", exact: true }).click();
+    const before = reads;
+    const delayed = hold(),
+      done = hold();
+    const endpoint = "**/github-attachments";
+    await page.route(
+      endpoint,
+      async (route) => {
+        await delayed.wait;
+        if (reply === "lost") await route.abort();
+        else if (reply === "conflict")
+          await route.fulfill({
+            status: 409,
+            json: { error: { details: [{ code: "github_connection_changed" }] } },
+          });
+        else await route.fulfill({ status: 201, json: { data: { id: task.linkId } } });
+        done.release();
+      },
+      { times: 1 },
+    );
+    const started = page.waitForRequest(endpoint);
+    await dialog.getByRole("button", { name: "Link task" }).click();
+    await started;
+    await saving(page);
+    await page.goBack();
+    await expect(page.getByRole("main")).toContainText(pr.title);
+    await expect(dialog).toHaveCount(0);
+    await page.goBack();
+    await expect(page).toHaveURL(project);
+    linked = reply === "success" || reply === "late";
+    if (reply !== "late") {
+      delayed.release();
+      await done.wait;
+      await expect(page).toHaveURL(project);
+    }
+    await page.goForward();
+    await expect(page.getByRole("main")).toContainText(pr.title);
+    await page.goForward();
+    await expect(page).toHaveURL(destination + "&page=1");
+    await expect(
+      page.getByRole("button", { name: linked ? /Manage links/ : "Link work" }),
+    ).toBeEnabled();
+    if (reply === "late") {
+      delayed.release();
+      await done.wait;
+    }
+    await expect(page).toHaveURL(destination + "&page=1");
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await expect(page.getByText("Saved.", { exact: true })).toHaveCount(0);
+    expect(reads).toBe(before + 1);
+  }
+  expect(f.reads).toBe(8);
 });
