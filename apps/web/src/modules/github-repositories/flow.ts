@@ -445,7 +445,7 @@ export async function callback(principal: Principal, query: GitHubCallback) {
   if (!flow) throw conflict("github_flow_invalid");
   const { workspaceId, projectId, id, revision } = flow;
   const destination = (status: GitHubFlow["status"]) =>
-    redirect(`/app/workspaces/${workspaceId}/projects/${projectId}?github=${status}`);
+    redirect(`/app/workspaces/${workspaceId}/projects/${projectId}/github?github=${status}`);
   const save = (result?: Awaited<ReturnType<typeof discover>>) =>
     getDb().$transaction(async (db) => {
       const { scope, project, checkExpiry, team, slot } = await lockConnectionProject(

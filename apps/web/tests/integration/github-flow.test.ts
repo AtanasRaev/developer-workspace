@@ -184,7 +184,7 @@ it("binds state to the exact session, spends it once and revokes before redirect
   expect(parallel.map((r) => r.status)).toEqual([303, 303]);
   expect(parallel.map((r) => r.headers.get("location")).sort()).toEqual(
     [
-      `${BASE_URL}/app/workspaces/${a.id}/projects/${a.projectId}?github=choose`,
+      `${BASE_URL}/app/workspaces/${a.id}/projects/${a.projectId}/github?github=choose`,
       BASE_URL + "/app?github=failed",
     ].sort(),
   );
@@ -370,7 +370,7 @@ it("handles denial and setup without trusting GitHub redirect fields", async () 
     "error=access_denied&next=https://example.com",
   );
   expect(denied.headers.get("location")).toBe(
-    `${BASE_URL}/app/workspaces/${a.id}/projects/${a.projectId}?github=failed`,
+    `${BASE_URL}/app/workspaces/${a.id}/projects/${a.projectId}/github?github=failed`,
   );
   expect(await data(await call(a))).toEqual({ status: "failed", reason: "denied" });
   const response = await apiRequest(
@@ -382,7 +382,12 @@ it("handles denial and setup without trusting GitHub redirect fields", async () 
   expect(server.calls).not.toHaveBeenCalled();
   server.handlers["/user/installations"] = () =>
     Response.json({ total_count: 0, installations: [] });
-  await finish((await start()).state);
+  const install = await finish((await start()).state);
+  expect(install.headers.get("location")).toBe(
+    `${BASE_URL}/app/workspaces/${a.id}/projects/${a.projectId}/github?github=install_required`,
+  );
+  expect(install.headers.get("referrer-policy")).toBe("no-referrer");
+  expect(install.headers.get("cache-control")).toBe("no-store");
   expect(await data(await call(a))).toEqual({
     status: "install_required",
     incomplete: false,
@@ -693,7 +698,7 @@ for (const writer of ["time entry", "archive"]) {
       const result = await pending!;
       if (state) {
         expect(result.headers.get("location")).toBe(
-          `${BASE_URL}/app/workspaces/${a.id}/projects/${a.projectId}?github=${writer === "archive" ? "failed" : "choose"}`,
+          `${BASE_URL}/app/workspaces/${a.id}/projects/${a.projectId}/github?github=${writer === "archive" ? "failed" : "choose"}`,
         );
       } else expect(result.status).toBe(writer === "archive" && operation !== "GET" ? 409 : 200);
     },
@@ -815,7 +820,7 @@ it("redirects an occupied flow once and hides it on replay or rate limit", async
   });
   const response = await finish(state);
   expect(response.headers.get("location")).toBe(
-    `${BASE_URL}/app/workspaces/${a.id}/projects/${a.projectId}?github=failed`,
+    `${BASE_URL}/app/workspaces/${a.id}/projects/${a.projectId}/github?github=failed`,
   );
   await failed(await finish(state));
   const next = await start({ ...a, projectId: await project(a.id) });

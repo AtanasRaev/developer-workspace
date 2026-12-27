@@ -104,7 +104,7 @@ export async function expectGitHubRedirect(response: Response, operationId: stri
     const url = new URL(response.headers.get("location")!);
     expect(url.origin).toBe(BASE_URL);
     if (operationId === "finishGitHubAuthorization") {
-      expect(url.pathname).toMatch(/^\/app\/workspaces\/[a-f0-9-]+\/projects\/[a-f0-9-]+$/);
+      expect(url.pathname).toMatch(/^\/app\/workspaces\/[a-f0-9-]+\/projects\/[a-f0-9-]+\/github$/);
       expect(url.search).toBe("?github=failed");
     } else expect(url.href).toBe(BASE_URL + "/app");
     expect(response.headers.get("referrer-policy")).toBe("no-referrer");
