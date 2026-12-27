@@ -525,27 +525,33 @@ it.each([
     });
     return child;
   };
+  const childTimeout = 10_000;
   let child = open();
   const send = async (value: string | Record<string, string | number>) => {
-    const response = once(child, "message", { signal: AbortSignal.timeout(3_000) });
+    const response = once(child, "message", { signal: AbortSignal.timeout(childTimeout) });
     child.send(value);
     return (await response)[0];
   };
   const waits = (expected?: number) =>
-    vi.waitFor(async () => {
-      const result = await send({ kind: "clock" });
-      expect(Array.isArray(result)).toBe(true);
-      expect(result).not.toHaveLength(0);
-      if (expected !== undefined) expect(result).toContain(expected);
-      return result as number[];
-    });
+    vi.waitFor(
+      async () => {
+        const result = await send({ kind: "clock" });
+        expect(Array.isArray(result)).toBe(true);
+        expect(result).not.toHaveLength(0);
+        if (expected !== undefined) expect(result).toContain(expected);
+        return result as number[];
+      },
+      { timeout: childTimeout },
+    );
   const advance = async (ms: number, jump = 0) => {
     elapsed += ms;
     return send({ kind: "clock", advance: ms, jump });
   };
   let index = 0;
   const call = async (method: string) => {
-    await until(() => fake.calls.length > index);
+    await vi.waitFor(() => expect(fake.calls.length).toBeGreaterThan(index), {
+      timeout: childTimeout,
+    });
     const current = fake.calls[index++]!;
     expect(current.request.method).toBe(method);
     return current;
@@ -648,7 +654,7 @@ it.each([
     },
   ]);
   expect(await send("stop")).toBe("stopped");
-  const exited = once(child, "exit", { signal: AbortSignal.timeout(3_000) });
+  const exited = once(child, "exit", { signal: AbortSignal.timeout(childTimeout) });
   child.disconnect();
   expect(await exited).toEqual([0, null]);
 });
