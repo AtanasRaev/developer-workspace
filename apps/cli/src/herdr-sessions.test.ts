@@ -649,7 +649,10 @@ test("the entire journal must match its schema even with a valid check", async (
   accept(book, approval);
   stage(book, list(book, rows));
   const saved = readFileSync(file, "utf8");
-  assert.ok(load().pending);
+  const pending = load().pending!;
+  const input = JSON.parse(pending.body);
+  const [left, right] = input.observations;
+  const body = (changes: object) => JSON.stringify({ ...input, ...changes });
   for (const [path, value] of [
     ["extra", true],
     ["data.extra", 0],
@@ -664,6 +667,12 @@ test("the entire journal must match its schema even with a valid check", async (
     ["data.open.0.slotId", "oops"],
     ["data.open.0.agentSessionId", "invalid"],
     ["data.open.0.proof", 42],
+    ["data.open.0.owner", bootDigest("invalid")],
+    ["data.open.1.agentSessionId", left.agentSessionId],
+    ["data.open.1.slotId", left.slotId],
+    ["data.boot", null],
+    ["data.minimum", 1.5],
+    ["data.minimum", 8640000000000001],
     ["data.open.0.since", null],
     ["data.open.0.source", []],
     ["data.open.1.owner", "bad"],
@@ -671,6 +680,31 @@ test("the entire journal must match its schema even with a valid check", async (
     ["data.pending.extra", true],
     ["data.pending.body", "{"],
     ["data.pending.body", "{}"],
+    ["data.pending.body", pending.body.padEnd(96 * 1024 + 1)],
+    ["data.pending.body", body({ extra: true })],
+    ["data.pending.body", body({ endedSessionIds: undefined })],
+    ["data.pending.body", body({ endedSessionIds: [randomUUID()] })],
+    [
+      "data.pending.body",
+      body({ observations: [left, { ...right, agentSessionId: randomUUID() }] }),
+    ],
+    [
+      "data.pending.body",
+      body({ observations: [left, { ...left, order: 2, observationId: randomUUID() }] }),
+    ],
+    ["data.pending.body", body({ observations: [{ ...left, provider: "herdr" }] })],
+    ["data.pending.body", body({ observations: [{ ...left, agentType: "pi" }] })],
+    ["data.pending.body", body({ observations: [{ ...left, slotId: right.slotId }] })],
+    [
+      "data.pending.body",
+      body({
+        kind: "observations",
+        sequence: 2,
+        durableSessions: undefined,
+        endedSessionIds: undefined,
+        gapBeforeBaseline: undefined,
+      }),
+    ],
     ["data.pending.approvalId", "oops"],
     ["data.pending.after", null],
     ["data.pending.after.extra", true],
@@ -700,5 +734,31 @@ test("a shell, runtime or container alias cannot hide a visible level c replacem
     const first = list(book, [row("python", 1)]);
     assert.deepEqual(list(book, [row("ssh", 1)]), []);
     assert.notDeepEqual(list(book, [row("ssh", 2)]), first);
+  }
+});
+
+test("only an acknowledged status in current coverage can enter another baseline", async (t) => {
+  for (const event of ["exit", "omission", "gap"]) {
+    const { load, list, approval, stage } = await setup(t);
+    const book = load();
+    const rows = list(book, [native()]);
+    const { slotId, agentSessionId } = rows[0]!;
+    stage(book, rows);
+    book.startInventory();
+    assert.equal(book.retry(slotId, true), undefined);
+    accept(book, approval);
+    book.startInventory();
+    const held = book.retry(slotId, true)!;
+    assert.equal(held.agentSessionId, agentSessionId);
+    assert.equal(held.status, "working");
+    if (event === "exit") book.finish(slotId);
+    if (event === "gap") book.interrupt();
+    if (event === "omission") {
+      stage(book, list(book, []));
+      accept(book, approval);
+    }
+    book.startInventory();
+    assert.equal(book.retry(slotId, true), undefined, event);
+    assert.deepEqual(book.plan().endedSessionIds, event === "exit" ? [agentSessionId] : []);
   }
 });
