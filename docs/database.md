@@ -439,13 +439,50 @@ Migration `20261226190000_herdr_device_names` adds a nullable text column withou
 
 Migration `20261227070000_herdr_profiles` adds `HerdrAgentProfile`. The membership foreign key and Personal owner check bind each profile to its workspace and user. A partial unique index uses the lowercase NFKC form of the name with the ICU locale `und-x-icu` for active profiles. The server checks the limits under a membership lock. The role is a label.
 
-Each `HerdrAgentSession` has a nullable profile ID, an assignment revision and a dismissal flag. Constant defaults keep old sessions unassigned. The `NOT VALID` foreign key checks new writes without a table scan. Its composite key excludes profiles from other workspaces. The deferred delete check allows the membership cascades to finish in either order. Device deletion removes its sessions. Membership deletion removes both devices and profiles. This applies when the owner account or workspace is removed.
+The intake trigger saves `firstAcceptedAt` from the server receipt time and `firstBaselineAt` from the device time on the first insert. A new stream cannot overwrite these times. Migration `20261227070500_herdr_first_acceptance` runs after the schema transaction releases the locks. It copies times only from the first durable baseline of each older session. Both values stay null without that evidence. The first acceptance time orders history. The device time breaks ties in one slot. The server suppresses suggestions when it cannot establish the predecessor.
 
-Profile writes lock the owner membership and check the workspace owner. Assignment requests take all device locks in ID order with `NOWAIT`. The session lock timeout is 30 ms. On contention the server rolls back the transaction before it waits 25 ms. After four failed attempts it returns HTTP 409 `profile_busy_try_again`. Archive updates only open session rows. If an exit holds the row lock first, PostgreSQL checks the end flag again after the wait. The assignment then stays in history. Reads use one repeatable snapshot.
+Each `HerdrAgentSession` has a nullable profile ID, a nullable release time, an assignment revision and a dismissal flag. Constant defaults keep old sessions unassigned. The `NOT VALID` foreign key checks new writes without a table scan. Its composite key excludes profiles from other workspaces. The deferred delete check allows the membership cascades to finish in either order. Device deletion removes its sessions. Membership deletion removes both devices and profiles. This applies when the owner account or workspace is removed.
 
-The migration waits up to 500 ms for `SHARE ROW EXCLUSIVE` on `WorkspaceMember`. It requests the same lock on `HerdrDevice` and `ACCESS EXCLUSIVE` on `HerdrAgentSession` with `NOWAIT`. A failed attempt releases all locks before a 150 ms delay. After 20 seconds the migration stops. Use the B2 lock recovery procedure with the B3 migration name after you verify the lock failure and the rollback.
+Profile writes lock the owner membership and check the workspace owner. Assignments and archive operations take all necessary device locks in ID order with `NOWAIT`. The session lock timeout is 30 ms. On contention the server rolls back the transaction before it waits 25 ms. After four failed attempts it returns HTTP 409 `profile_busy_try_again`. Archive and move set `releasedAt` only on open sessions without a previous release. An earlier exit preserves the whole assignment. Reads use one repeatable snapshot.
 
-The next three migrations build indexes concurrently. The unique index on workspace and profile permits only one open session per profile. The other indexes support history by profile and by device slot. Check that all three indexes are valid before the server upgrade. If a concurrent build fails, check for an invalid index before you resolve the ledger entry. For an application rollback, keep the B3 migrations, migration image and runtime grants. The earlier web application ignores the new fields. Its role setup expects the earlier grants.
+The migration waits up to 500 ms for `SHARE ROW EXCLUSIVE` on `WorkspaceMember`. It requests the same lock on `HerdrDevice` and `ACCESS EXCLUSIVE` on `HerdrAgentSession` with `NOWAIT`. A failed attempt releases all locks before a 150 ms delay. After 20 seconds the migration stops. The next three index builds run concurrently with normal traffic in separate migrations. The unique index permits one open session without a release per profile.
+
+### Profile migration recovery (Implemented, B3)
+
+Keep the previous server in service. Wait for the failed process to stop. Follow the [deployment recovery procedure](deployment.md). Check the target database, schema, failed `_prisma_migrations` row, checksum and PostgreSQL error in private. Get owner approval before repair. Use the migration login on the same target for all commands.
+
+1. For a lock failure in `20261227070000_herdr_profiles`, confirm SQLSTATE `55P03` and `Could not lock Herdr profile tables within 20 seconds`. Check that the transaction rolled back. The table `HerdrAgentProfile`, function `guard_herdr_profile_owner()` and session columns `firstAcceptedAt`, `firstBaselineAt`, `profileId`, `releasedAt`, `assignmentRevision` and `suggestionDismissed` must be absent. The B2 session table and original `mark_herdr_attention()` must remain. Stop if these checks fail. Wait for the conflicting transaction to finish. Go to step 4.
+2. For a failed concurrent build, identify the pair in the table below. Wait until the builder stops. Run the catalog query below. Check the schema, table, index definition, uniqueness, predicate and `indisvalid` against the migration SQL. If the index is valid, keep it. Stop for a separate ledger review. Stop also for a different definition or an unexpected object.
+3. If the index is absent, go to step 4. If the matching index is invalid, run only its `DROP INDEX CONCURRENTLY` command outside a transaction. The example uses the history index in `public`. Substitute the verified schema and index. Check that the index is now absent.
+4. Set `failed` to the exact failed migration name. Run the resolve command below only for that entry. Use the approved migration procedure to apply the remaining migrations. Check migration status and the ledger. Repeat the catalog query. Require all three matching, valid indexes before the server upgrade.
+
+| Migration                              | Index on `HerdrAgentSession`                        |
+| -------------------------------------- | --------------------------------------------------- |
+| `20261227071000_herdr_live_profile`    | `HerdrAgentSession_live_profile`                    |
+| `20261227072000_herdr_profile_history` | `HerdrAgentSession_profile_history`                 |
+| `20261227073000_herdr_slot_history`    | `HerdrAgentSession_workspaceId_deviceId_slotId_idx` |
+
+```sql
+SELECT n.nspname, c.relname, i.indrelid::regclass, i.indisvalid, pg_get_indexdef(c.oid)
+FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+JOIN pg_index i ON i.indexrelid = c.oid
+WHERE n.nspname = current_schema() AND c.relname IN (
+    'HerdrAgentSession_live_profile', 'HerdrAgentSession_profile_history',
+    'HerdrAgentSession_workspaceId_deviceId_slotId_idx'
+);
+```
+
+```sql
+DROP INDEX CONCURRENTLY public."HerdrAgentSession_profile_history";
+```
+
+```sh
+pnpm --filter @devws/web exec prisma migrate resolve --rolled-back "${failed:?}"
+pnpm --filter @devws/web db:deploy
+pnpm --filter @devws/web db:status
+```
+
+For an application rollback, keep the B3 migrations, migration image and runtime grants. The earlier web application ignores the new fields. Its role setup expects the earlier grants.
 
 ## Durable Herdr sessions (Implemented, B2 part 1)
 

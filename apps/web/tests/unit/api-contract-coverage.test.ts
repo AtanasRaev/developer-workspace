@@ -141,6 +141,8 @@ const machine = {
 
 // These handlers return the list envelope from the domain module.
 const paginated = new Set([
+  "listHerdrProfiles",
+  "listHerdrProfileSessions",
   "listWorkspaces",
   "listTeamMembers",
   "listProjects",

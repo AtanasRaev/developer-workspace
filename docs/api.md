@@ -426,18 +426,22 @@ Use a verified Personal owner web session. The routes start with `/api/v1/worksp
 
 - `GET` lists profiles by name without regard to case. The ID breaks ties. Use `archived=false` (default), `true` or `all`. To filter by role, set `role`. Each item has `id`, `name`, `role`, `revision`, `createdAt`, `archivedAt` and `liveSession`. The last field contains `deviceId` and `agentSessionId` or is null.
 - `POST` creates a profile. Send `{"name":"Sol","role":"WORKER"}`. The role can be `ORCHESTRATOR`, `WORKER`, `REVIEWER` or `UNSPECIFIED` (default). Use the device name rules. The server saves names in Unicode NFC. It compares the lowercase NFKC form for active name uniqueness and sorting. Greek final sigma (ς) and ordinary sigma (σ) stay distinct. The limits are 100 active profiles and 500 profiles in all. HTTP 201 returns the profile.
-- `PATCH /{profileId}` requires the last `revision` and at least one of `name`, `role` and `archived`. Set `archived` to true to archive. Set it to false to restore. HTTP 200 returns the profile with a new revision. Archive removes the open assignment. It keeps all ended assignments. Restore checks the name and active limit.
+- `PATCH /{profileId}` requires the last `revision` and at least one of `name`, `role` and `archived`. Set `archived` to true to archive. Set it to false to restore. HTTP 200 returns the profile with a new revision. Archive releases the live session. It preserves all history. Restore checks the name and active limit.
 - `DELETE /{profileId}` requires `{"revision":1}` with the current revision. HTTP 200 returns the ID. A profile with any assigned session requires archive.
-- `GET /{profileId}/sessions` lists assigned sessions by first server acceptance time, newest first. Sessions without a proven time come last. Device and session IDs break ties. Each item includes the assignment fields, provider, agent type, first baseline time (`startedAt`), server receipt time (`firstAcceptedAt`) and `ended`. Both times are null if an older session has no first baseline. Both lists return up to 20 items in `data`. Pass `pagination.nextCursor` as `cursor` with the same workspace, list and filters. A null value ends the list. An invalid or foreign cursor gives HTTP 400 `VALIDATION_ERROR`. Each request reads current data. An unchanged row appears exactly once, even if other rows change. A row that the owner renames or assigns again between requests can appear twice or be absent.
+- `GET /{profileId}/sessions` lists assigned sessions by first server acceptance time, newest first. Sessions without a proven time come last. Device and session IDs break ties. Each item includes the assignment fields, provider, agent type, first baseline time (`startedAt`), server receipt time (`firstAcceptedAt`) and `ended`. Both times are null if an older session has no first baseline.
+
+Both lists return up to 20 items in `data`. Pass `pagination.nextCursor` as `cursor` with the same workspace, list and filters. A null value ends the list. An invalid or foreign cursor gives HTTP 400 `VALIDATION_ERROR`. Each request reads current data. An unchanged row appears exactly once, even if other rows change. A row that the owner renames or assigns again between requests can appear twice or be absent.
 
 ### Session assignments (Implemented, B3)
 
 The device list includes `profileSessions` when a device has open durable sessions. Use `GET /api/v1/workspaces/{id}/herdr-monitoring?profiles=true` to add profile data to readings and history observations. Do not combine this option with `deviceLimit`. Without it, the monitor keeps the installed MCP format. A null `profile` means unassigned. A profile contains its ID, name and role. A null `suggestion` means no suggestion. Legacy readings have neither a first stream ID nor an assignment revision.
 
+An open session reserves its profile only while `releasedAt` is null. A move or archive saves the server time in `releasedAt`. The session keeps its `profile` as history up to that time. Later work has no profile. The release also increases `assignmentRevision`. An exit alone preserves the assignment for the complete run. A released predecessor can still supply a suggestion if its profile is active and free.
+
 Send `POST /assignments` with the current `deviceId`, `agentSessionId`, `firstStreamId` and `assignmentRevision` of the durable session. Use one of these actions.
 
-- Set `action` to `assign`. Include the active `profileId`. This replaces any assignment on that session. To move from another open session, include `moveFrom` with that session's `deviceId` and `agentSessionId`. A move removes its assignment in the same transaction.
-- Set `action` to `remove` to clear the assignment.
+- Set `action` to `assign`. Include the active `profileId`. This changes the label for the whole session. If the session has a release time, ask the owner before replacing its history. Send `"replaceHistory":true` only with that approval. This clears the release time. To move from another open session, include `moveFrom` with that session's `deviceId` and `agentSessionId`. A move releases the other session in the same transaction.
+- Set `action` to `remove` to clear the assignment and release time for the whole session.
 - Set `action` to `dismiss` to hide the suggestion for this session permanently.
 - For one to ten confirmations, send `{"action":"confirm","items":[...]}`. Put the four session fields in each item. Add `profileId` from `suggestion.profile.id`, `profileRevision` and `previousSessionId` from the suggestion. Compare `previousAgentType` with `agentType` before confirmation. If any suggestion changed, the server refuses the complete request.
 
@@ -445,6 +449,7 @@ HTTP 200 returns `items` in request order. Each result includes the four session
 
 | Code                                                                  | Action                                                                                                 |
 | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `confirm_replace_history`                                             | Keep the history unless the owner confirms the change. To replace it, send `"replaceHistory":true`.    |
 | `profile_busy_try_again`                                              | Try the request again. No change was saved.                                                            |
 | `profile_in_use`                                                      | Read `error.details[0].path` as `["moveFrom", deviceId, agentSessionId]`. Ask the owner before a move. |
 | `durable_session_required`                                            | Select a durable session with its original first stream ID. A legacy session cannot have a profile.    |
