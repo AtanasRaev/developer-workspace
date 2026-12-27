@@ -194,14 +194,14 @@ export function HerdrObservations({
               {device.activity.limited && (
                 <p>
                   Observation and attention counts use up to the latest 256 submissions in the last
-                  hour. Some activity data is missing. Durations can be shorter than the actual
-                  time.
+                  hour. Durations can be shorter than the actual time. Some agents can be missing
+                  from the summary.
                 </p>
               )}
               {device.activity.byAgentType.length ? (
                 <ActivityTotalsList totals={device.activity.byAgentType} heading="h5" />
               ) : (
-                <p>No observations in this window.</p>
+                !device.activity.limited && <p>No observations in this window.</p>
               )}
               {!!device.activity.byProject.length && (
                 <h4 className="font-semibold">Activity by project</h4>

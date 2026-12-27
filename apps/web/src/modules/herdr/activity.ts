@@ -22,13 +22,12 @@ const freshnessMs = 90_000;
 const receiptClockSkewMs = 5_000;
 const windowMs = 3_600_000;
 const receiptLimit = 256;
-// Limit the earlier changes to 256 receipts and eight full batches per device.
-// Sequence zero proves that the read reached the baseline.
-// Without a saved period, check up to 16 hours of 30-second heartbeats
-// with room for changes. Never scan an unbounded stream for heartbeats.
-const changeLimit = 256;
+// The earlier changes must include sequence zero (the baseline).
+// At 60 single-reading changes per hour, these limits cover about 34 hours.
+// If we must also replay 30-second heartbeats, allow about 22 hours.
+const changeLimit = 2048;
 const readingLimit = 8 * HERDR_MAX_BATCH;
-const coverageLimit = 2048;
+const coverageLimit = 4096;
 const attentionLimit = 20;
 const lastAgentId = "ffffffff-ffff-4fff-bfff-ffffffffffff";
 
@@ -131,7 +130,24 @@ export function summarizeHerdrActivity(
     for (const [agent, sample] of previous) close(agent, sample, until);
   }
 
-  function observe(reading: Reading, row: ActivityRow, marked?: boolean) {
+  // A device can report a change up to five seconds early. A gap or a
+  // replacement can arrive before that change takes effect.
+  function readingEnd(index: number, at: number) {
+    const received = ordered[index]!.receivedAt.getTime();
+    if (at <= received) return at;
+    for (let i = index + 1; i < ordered.length; i++) {
+      const next = ordered[i]!;
+      const time = next.receivedAt.getTime();
+      if (time < received || time > at) break;
+      if (next.kind === "gap" || next.kind === "baseline") {
+        return Math.min(time, next.sentAt.getTime());
+      }
+    }
+    return at;
+  }
+
+  function observe(reading: Reading, rowIndex: number, marked?: boolean) {
+    const row = ordered[rowIndex]!;
     const { agentSessionId, status, agentType } = reading;
     const at = Date.parse(reading.observedAt);
     deviceTimeHighWater = Math.max(deviceTimeHighWater, at);
@@ -150,14 +166,14 @@ export function summarizeHerdrActivity(
     if (heartbeat === undefined && row.kind !== "baseline") {
       previous.delete(agentSessionId);
     } else if (inOrder) {
-      if (!row.evidence && prior?.agentType === agentType) close(agentSessionId, prior, at);
+      if (prior?.agentType === agentType) close(agentSessionId, prior, readingEnd(rowIndex, at));
       previous.set(agentSessionId, { at, status, agentType });
     } else if (prior?.at !== at || prior.status !== status || prior.agentType !== agentType) {
       previous.delete(agentSessionId);
     }
   }
 
-  for (const row of ordered) {
+  for (const [rowIndex, row] of ordered.entries()) {
     const received = row.receivedAt.getTime();
     const sent = row.sentAt.getTime();
     deviceTimeHighWater = Math.max(
@@ -218,7 +234,7 @@ export function summarizeHerdrActivity(
       if (parsed.success)
         observe(
           parsed.data,
-          row,
+          rowIndex,
           !row.evidence && received >= startOfWindow ? markedPositions.has(index + 1) : undefined,
         );
     }
@@ -475,8 +491,7 @@ export async function readRecentHerdrRows(
   const earlier = await db.$queryRaw<RecentRow[]>`
     SELECT f."deviceId", f."streamId", p.*, true AS evidence,
       CASE WHEN p.sequence = 0 THEN coalesce(f.start_time, prior.high) END AS "startedAt",
-      prior.truncated AS limited,
-      CASE WHEN p.sequence = 1 AND h.id IS NOT NULL THEN f.last_heartbeat END AS "coveredThrough"
+      prior.truncated AS limited
     FROM (VALUES ${Prisma.join(cutoffs)})
       AS f("deviceId", "streamId", cutoff, sent, received, start_time, last_heartbeat)
     LEFT JOIN "HerdrSubmission" h ON f.last_heartbeat IS NOT NULL
@@ -504,15 +519,23 @@ export async function readRecentHerdrRows(
        WHERE "workspaceId" = ${workspaceId}::uuid AND "deviceId" = f."deviceId"
          AND "streamId" = f."streamId" AND sequence < greatest(1, f.cutoff) AND kind <> 'heartbeat'
        ORDER BY sequence DESC LIMIT ${changeLimit}
+      ), continuous AS (
+        -- Earlier changes can end intervals inside the hour. As in the recent
+        -- read, replay heartbeats if a fast reading could cross expiry.
+        SELECT f.last_heartbeat WHERE h.id IS NOT NULL AND NOT EXISTS (
+          SELECT FROM changes WHERE kind = 'observations' AND "sentAt" > "receivedAt"
+            AND "sentAt" > ${windowStart}
+        )
       )
-      SELECT * FROM changes
+      SELECT *, NULL::timestamptz AS "coveredThrough" FROM changes
       WHERE (SELECT sum(jsonb_array_length(observations)) FROM changes) <= ${readingLimit}
       UNION ALL
-      SELECT id, sequence, kind, "sentAt", "receivedAt", observations, "attentionPositions"
+      SELECT id, sequence, kind, "sentAt", "receivedAt", observations, "attentionPositions",
+        CASE WHEN sequence = 1 THEN (SELECT last_heartbeat FROM continuous) END
       FROM "HerdrSubmission"
       WHERE "workspaceId" = ${workspaceId}::uuid AND "deviceId" = f."deviceId"
         AND "streamId" = f."streamId" AND kind = 'heartbeat'
-        AND sequence < CASE WHEN h.id IS NOT NULL THEN least(2, f.cutoff)
+        AND sequence < CASE WHEN EXISTS (SELECT FROM continuous) THEN least(2, f.cutoff)
           WHEN f.cutoff <= ${coverageLimit} THEN f.cutoff ELSE 0 END
     ) p
     ORDER BY f."deviceId", p.sequence

@@ -463,3 +463,38 @@ it("allows for renewal at the first heartbeat after missing receipts", () => {
     { observations: 2, observedMilliseconds: { working: 0 } },
   ]);
 });
+
+it.each(["gap", "baseline"] as const)("clips a fast reading at the next %s", (kind) => {
+  const rows = [
+    row("baseline", 0, "working"),
+    row("heartbeat", 1),
+    row("observations", 10, "idle", 15),
+    row("heartbeat", 11),
+    row(kind, 12, undefined, 12, kind === "gap" ? firstStream : randomUUID()),
+  ];
+  expect([...summarizeHerdrActivity(rows, at(0), at(20)).sessions.values()]).toMatchObject([
+    { observedMilliseconds: { working: 11000, idle: 0 } },
+  ]);
+});
+
+it("ends coverage at the send time of a delayed gap", () => {
+  const rows = [
+    row("baseline", 0, "working"),
+    row("heartbeat", 1),
+    { ...row("gap", 60), sentAt: at(10) },
+  ];
+  expect([...summarizeHerdrActivity(rows, at(0), at(70)).sessions.values()]).toMatchObject([
+    { observedMilliseconds: { working: 9000 } },
+  ]);
+});
+
+it("clips a fast reading at the check time before revocation", () => {
+  const rows = [
+    row("baseline", 0, "working"),
+    row("heartbeat", 1),
+    row("observations", 10, "idle", 15),
+  ];
+  expect([...summarizeHerdrActivity(rows, at(0), at(11), at(20)).sessions.values()]).toMatchObject([
+    { observations: 1, observedMilliseconds: { working: 10000, idle: 0 } },
+  ]);
+});

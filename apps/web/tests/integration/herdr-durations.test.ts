@@ -5,7 +5,12 @@ import { Client } from "pg";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { getDb, poolConfig } from "@/lib/db";
 import { getHerdrMonitoring } from "@/modules/herdr/monitoring";
-import { herdrBaseline, herdrObservation, herdrSignal } from "../fixtures/herdr-monitoring";
+import {
+  herdrBaseline,
+  herdrObservation,
+  herdrObservationBatch,
+  herdrSignal,
+} from "../fixtures/herdr-monitoring";
 import { installHerdrReceiptClock } from "../fixtures/herdr-receipt-clock";
 import { resetTestDatabase } from "../setup/reset-db";
 import { createSignedInUser } from "../setup/users";
@@ -129,10 +134,18 @@ it("carries covered states past the hour and receipt limits without adding obser
     await change(-75 + i / 4);
   }
   await submit({ ...herdrSignal(base, ++sequence), sentAt: time(-5) });
-  expect((await monitor()).activity).toMatchObject({
+  const busy = await monitor();
+  expect(busy.activity).toMatchObject({
     limited: true,
     byAgentType: [
-      { sessions: 3, observations: 254, observedMilliseconds: { working: 3600000, idle: 0 } },
+      {
+        sessions: 3,
+        observations: 254,
+        observedMilliseconds: {
+          working: 3600000,
+          idle: Date.parse(time(-100)) - Date.parse(busy.activity.windowStart),
+        },
+      },
     ],
   });
   const empty = { ...herdrBaseline([], time(-4)), gapBeforeBaseline: true };
@@ -140,15 +153,15 @@ it("carries covered states past the hour and receipt limits without adding obser
   await submit({ ...herdrSignal(empty, 1), sentAt: time(-3) });
   const ended = await monitor();
   expect(ended.readings).toEqual([]);
-  // The last Done reading before the retained receipts was at -73.25 s.
+  // The first Done reading at -100 s is outside the latest 256 submissions.
   // Both covered states end at the replacement baseline.
   expect(ended.activity.byAgentType).toMatchObject([
     {
       sessions: 2,
       observedMilliseconds: {
         working: Date.parse(time(-4)) - Date.parse(ended.activity.windowStart),
-        idle: 0,
-        done: 69_250,
+        idle: Date.parse(time(-100)) - Date.parse(ended.activity.windowStart),
+        done: 96_000,
       },
     },
   ]);
@@ -219,11 +232,13 @@ async function stream(hours: number, count: number) {
   let next = -hours * 3600;
   await submit(base);
   async function through(second: number) {
-    if (next > second) return;
-    const count = 1 + Math.floor((second - next) / 30);
-    await heartbeats(deviceData.id, base.streamId, sequence, time(next), count);
-    next += 30 * count;
-    sequence += count;
+    // Keep each insert below the query timeout even on a busy test server.
+    while (next <= second) {
+      const count = Math.min(512, 1 + Math.floor((second - next) / 30));
+      await heartbeats(deviceData.id, base.streamId, sequence, time(next), count);
+      next += 30 * count;
+      sequence += count;
+    }
   }
   async function replace(second: number, ids: string[]) {
     base = herdrBaseline(ids, time(second));
@@ -436,17 +451,102 @@ it("discards a reversed reading before the hour and retains its time bound", asy
   });
 });
 
-it("reports a missing prefix only when the change limit hides the baseline", async () => {
-  const { through, change, monitor } = await stream(2, 1);
-  await through(-4500);
-  for (let i = 0; i < 257; i++) {
-    const second = -4500 + i * 3;
-    await through(second);
-    await change(0, second, i % 2 ? "working" : "idle");
+it.each([2047, 2048, 2049])("checks the baseline among %i earlier changes", async (count) => {
+  const { id, time, submit, monitor } = await device();
+  // An empty baseline counts as a change. Even 2,049 changes fit the reading limit.
+  const base = herdrBaseline([], time(-10800));
+  const agent = herdrBaseline([randomUUID()]).observations[0]!;
+  await submit(base);
+  let sequence = 0;
+  let next = -10800;
+  for (let i = 1; i < count; i++) {
+    const second = -10800 + i * 3;
+    if (second >= next) {
+      await submit({ ...herdrSignal(base, ++sequence), sentAt: time(next) });
+      next += 30;
+    }
+    const sentAt = time(second);
+    await submit({
+      ...herdrObservation(base, agent, ++sequence, i % 2 ? "idle" : "working", sentAt),
+      sentAt,
+    });
   }
-  await through(-30);
-  expect((await monitor()).activity).toMatchObject({ limited: true, byAgentType: [] });
+  await heartbeats(id, base.streamId, sequence, time(next), -next / 30);
+  expect((await monitor()).activity).toMatchObject(
+    count > 2048
+      ? { limited: true, byAgentType: [] }
+      : {
+          limited: false,
+          byAgentType: [
+            {
+              observations: 0,
+              observedMilliseconds: { [count % 2 ? "working" : "idle"]: 3600000 },
+            },
+          ],
+        },
+  );
 });
+
+it.each([2047, 2049])("checks %i earlier readings in eight batches", async (count) => {
+  const { id, time, submit, monitor } = await device();
+  const base = herdrBaseline([randomUUID()], time(-3900));
+  await submit(base);
+  await submit({ ...herdrSignal(base, 1), sentAt: time(-3900) });
+  // Include the baseline reading in the limit. The remaining readings
+  // repeat the same state and fit in eight observation submissions.
+  for (let i = 0; i < 8; i++) {
+    const length = Math.min(256, count - 1 - i * 256);
+    const batch = Array.from({ length }, (_, index) => ({
+      ...base.observations[0]!,
+      order: index + 1,
+    }));
+    await submit(herdrObservationBatch(base, batch, i + 2, "working", time(-3890 + i)));
+  }
+  await heartbeats(id, base.streamId, 9, time(-3870), 129);
+  expect((await monitor()).activity).toMatchObject(
+    count > 2048
+      ? { limited: true, byAgentType: [] }
+      : {
+          limited: false,
+          byAgentType: [{ observations: 0, observedMilliseconds: { working: 3600000 } }],
+        },
+  );
+});
+
+it.each(["current", "replaced"])(
+  "keeps unchanged agents in a %s eight-hour stream",
+  async (kind) => {
+    const { agents, through, change, replace, monitor, time } = await stream(8, 6);
+    // Two agents keep their states. Each of four others changes every four minutes.
+    for (let i = 0; i < 475; i++) {
+      const second = -28800 + 20 + i * 60;
+      await through(second);
+      await change(2 + (i % 4), second, i % 8 < 4 ? "idle" : "done");
+    }
+    const replaced = kind === "replaced";
+    if (replaced) {
+      await through(-330);
+      await replace(-300, [...agents, randomUUID()]);
+    }
+    await through(-30);
+    const { activity } = await monitor();
+    // The evening baseline includes the same Working and Blocked agents,
+    // the four changing agents and one new Blocked agent.
+    const afterStart = replaced
+      ? Date.parse(activity.windowStart) + 3600000 - Date.parse(time(-300))
+      : 0;
+    expect(activity).toMatchObject({
+      limited: false,
+      byAgentType: [
+        {
+          sessions: replaced ? 13 : 6,
+          observations: replaced ? 62 : 55,
+          observedMilliseconds: { working: 3600000, blocked: 3600000 + 5 * afterStart },
+        },
+      ],
+    });
+  },
+);
 
 it("uses the highest device time before a replaced stream starts", async () => {
   const { time, submit, monitor } = await device();
@@ -507,15 +607,32 @@ it("respects batch order, a tied unknown and the next later reading before the h
   });
 });
 
-it("limits a replaced stream when its heartbeat proof exceeds the read limit", async () => {
-  const { through, replace, monitor } = await stream(19, 1);
-  await through(-60);
+it.each([4095, 4096, 4097])("checks coverage for %i earlier receipts", async (count) => {
+  // The first retained heartbeat is 65 seconds before the hour.
+  const start = -3665 - (count - 1) * 30;
+  const { through, replace, monitor, time } = await stream(-start / 3600, 1);
+  await through(-35);
   expect((await monitor()).activity).toMatchObject({
     limited: false,
     byAgentType: [{ observedMilliseconds: { working: 3600000 } }],
   });
   await replace(-30, []);
-  expect((await monitor()).activity).toMatchObject({ limited: true, byAgentType: [] });
+  const { activity } = await monitor();
+  expect(activity).toMatchObject(
+    count > 4096
+      ? { limited: true, byAgentType: [] }
+      : {
+          limited: false,
+          byAgentType: [
+            {
+              observations: 0,
+              observedMilliseconds: {
+                working: Date.parse(time(-30)) - Date.parse(activity.windowStart),
+              },
+            },
+          ],
+        },
+  );
 });
 
 it("does not extend an old state past a baseline tied at the receipt limit", async () => {
@@ -549,5 +666,43 @@ it("does not apply a later heartbeat to an interval that a fast reading closed",
   expect((await monitor()).activity).toMatchObject({
     limited: false,
     byAgentType: [{ observations: 2, observedMilliseconds: { working: 90000 } }],
+  });
+});
+
+it("checks the start of a retained baseline after a backward clock step", async () => {
+  const { id, time, submit, monitor } = await device();
+  const earlier = herdrBaseline([], time(-3700));
+  await submit(earlier);
+  await submit({ ...herdrSignal(earlier, 1), sentAt: time(-3686) }, time(-3691));
+  // The earlier heartbeat is outside the 90-second lookback. Its device time
+  // still excludes the baseline reading from the new coverage period.
+  const base = herdrBaseline([randomUUID()], time(-3687));
+  await submit(base);
+  await heartbeats(id, base.streamId, 0, time(-3680), 100);
+  await submit(herdrBaseline([], time(-700)));
+  expect((await monitor()).activity).toMatchObject({ limited: false, byAgentType: [] });
+});
+
+it("checks heartbeat expiry for a fast reading outside the latest 256 submissions", async () => {
+  const { time, submit, monitor } = await device();
+  const base = herdrBaseline([randomUUID()], time(-540));
+  await submit(base);
+  await submit({ ...herdrSignal(base, 1), sentAt: time(-539) });
+  await submit(
+    { ...herdrObservation(base, base.observations[0]!, 2, "idle", time(-445)), sentAt: time(-445) },
+    time(-450),
+  );
+  for (let i = 0; i < 260; i++)
+    await submit({ ...herdrSignal(base, 3 + i), sentAt: time(-450 + i * 1.7) });
+  expect((await monitor()).activity).toMatchObject({
+    limited: true,
+    byAgentType: [
+      {
+        sessions: 1,
+        observations: 0,
+        attentionEvents: 0,
+        observedMilliseconds: { working: 90000 },
+      },
+    ],
   });
 });
