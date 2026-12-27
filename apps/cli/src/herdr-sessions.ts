@@ -164,7 +164,10 @@ function validLedger(data: Ledger) {
       kept.length + ends.size !== data.open.length ||
       after.stored !== data.stored + after.open.length - kept.length ||
       after.open.some((r) => ends.has(r.agentSessionId)) ||
-      kept.some((r) => !after.open.some((n) => matches(n, r))) ||
+      kept.some(
+        (r) =>
+          !after.open.some((n) => matches(n, r) && n.source === r.source && n.proof === r.proof),
+      ) ||
       after.open.some(
         (r) => !kept.some((n) => matches(n, r)) && !input.observations.some((n) => matches(n, r)),
       ) ||

@@ -532,6 +532,110 @@ for (const level of ["a", "b", "c"] as const)
       }
     });
 
+test("a first report waits for the visible process when its start is unavailable", async (t) => {
+  const { load, list, approval } = await setup(t);
+  const book = load();
+  const blocked = { ...native("codex", 42, 2000), status: { state: "blocked", app: "codex" } };
+  assert.deepEqual(list(book, [blocked], ""), []);
+  book.rememberReports(approval);
+  const shell = { ...blocked, foreground: { pid: 22, name: "bash", argv: ["bash", "-i"] } };
+  for (const current of [book, load()]) {
+    assert.deepEqual(list(current, [shell]), []);
+    assert.deepEqual(
+      list(current, [{ ...shell, foreground: { ...shell.foreground, pid: 42 } }]),
+      [],
+    );
+    assert.deepEqual(list(current, [native("codex", 43, 2000)]), []);
+    assert.deepEqual(list(current, [{ ...blocked, status_ms: 1999 }]), []);
+    assert.deepEqual(current.plan().after.open, []);
+    assert.equal(list(current, [blocked])[0]?.status, "blocked");
+    assert.equal(list(current, [{ ...shell, status_ms: 2001 }]).length, 1);
+  }
+});
+
+for (const previous of ["no foreground", "Bash without proof", "Bash with proof"]) {
+  test(`a new report waits for Codex after ${previous}`, async (t) => {
+    const { load, list, approval, stage } = await setup(t);
+    const book = load();
+    const bash = { pid: 11, name: "bash", argv: ["bash", "-i"] };
+    const row = { ...native(), foreground: previous === "no foreground" ? null : bash };
+    const first = list(book, [row], previous === "Bash with proof" ? "10" : "");
+    assert.equal(first.length, Number(previous === "Bash with proof"));
+    stage(book, first);
+    accept(book, approval);
+    const blocked = { ...native("codex", 12, 2000), status: { state: "blocked", app: "codex" } };
+    assert.deepEqual(list(book, [blocked], ""), []);
+    assert.deepEqual(list(book, [{ ...blocked, foreground: bash }]), []);
+    const next = list(book, [blocked]);
+    assert.equal(next.length, 1);
+    assert.equal(next[0]!.agentType, "codex");
+    assert.equal(next[0]!.status, "blocked");
+    assert.notEqual(next[0]!.agentSessionId, first[0]?.agentSessionId);
+  });
+}
+
+test("a slow lookup reserves the new report and restores the same run with matching proof", async (t) => {
+  for (const program of ["codex", PLANTED]) {
+    const { load, list, approval, stage, file } = await setup(t);
+    const book = load();
+    const row = native("codex", 12, 1000, program);
+    const first = list(book, [row]);
+    stage(book, first);
+    accept(book, approval);
+    const owner = [...book.owners.values()][0]!.session;
+    const blocked = { ...row, status_ms: 2000, status: { state: "blocked", app: "codex" } };
+    assert.deepEqual(list(book, [blocked], ""), []);
+    book.rememberReports(approval);
+    assert.notEqual([...book.owners.values()][0]!.session, owner);
+    assert.doesNotMatch(readFileSync(file, "utf8"), /PLANTED/);
+    const expected = [{ ...first[0], status: "blocked" }];
+    assert.deepEqual(list(book, [blocked]), expected);
+    assert.deepEqual(list(load(), [blocked]), program === "codex" ? expected : []);
+    const changed = { ...row, status_ms: 3000 };
+    assert.deepEqual(list(book, [changed], ""), []);
+    assert.notEqual(list(book, [changed], "11")[0]!.agentSessionId, first[0]!.agentSessionId);
+  }
+});
+
+test("a new report replaces the private name and PID while the start time is missing", async (t) => {
+  const { load, list } = await setup(t);
+  const book = load();
+  const first = native("codex", 12, 1000, PLANTED);
+  const next = native("codex", 12, 2000, PLANTED + "other");
+  assert.deepEqual(list(book, [first], ""), []);
+  assert.deepEqual(list(book, [next], ""), []);
+  assert.deepEqual(list(book, [{ ...first, status_ms: 2000 }]), []);
+  const [accepted] = list(book, [next]);
+  assert.ok(accepted);
+  const other = native("codex", 13, 3000, next.foreground.name);
+  assert.deepEqual(list(book, [other], ""), []);
+  const [back] = list(book, [{ ...next, status_ms: 4000 }]);
+  assert.notEqual(back!.agentSessionId, accepted.agentSessionId);
+});
+
+test("a first report without a foreground requires a new report", async (t) => {
+  const { load, list, approval } = await setup(t);
+  const book = load();
+  const row = native();
+  assert.deepEqual(list(book, [{ ...row, foreground: null }]), []);
+  book.rememberReports(approval);
+  const restarted = load();
+  assert.deepEqual(list(restarted, [row]), []);
+  assert.equal(list(restarted, [{ ...row, status_ms: 1001 }]).length, 1);
+});
+
+test("a slow start lookup compares private names only in memory", async (t) => {
+  const { load, list, approval, file } = await setup(t);
+  const book = load();
+  const row = native("codex", 42, 1000, PLANTED);
+  assert.deepEqual(list(book, [row], ""), []);
+  book.rememberReports(approval);
+  assert.doesNotMatch(readFileSync(file, "utf8"), /PLANTED/);
+  assert.deepEqual(list(load(), [row]), []);
+  assert.deepEqual(list(book, [native("codex", 42, 1000, PLANTED + "other")]), []);
+  assert.equal(list(book, [row]).length, 1);
+});
+
 test("an unchanged report first seen during missing evidence cannot pass to Bash", async (t) => {
   for (const row of [{ ...native(), address: "t1" }, container("codex"), container("bash")]) {
     const { load, list, stage, approval } = await setup(t);
@@ -736,6 +840,8 @@ test("the entire journal must match its schema even with a valid check", async (
     ["data.pending.after", null],
     ["data.pending.after.extra", true],
     ["data.pending.after.open.0.extra", true],
+    ["data.pending.after.open.0.source", bootDigest("changed")],
+    [`data.pending.after.open.${processIndex}.proof`, bootDigest("changed")],
     ["data.pending.after.open.0.agentSessionId", randomUUID()],
     ["data.pending.after.stored", 3],
   ] as const) {
@@ -750,13 +856,13 @@ test("the entire journal must match its schema even with a valid check", async (
   }
 });
 
-test("a shell, runtime or container alias cannot hide a visible level c replacement", async (t) => {
-  for (const alias of ["bash", "node", "docker"]) {
+test("an alias cannot hide a visible level c replacement", async (t) => {
+  for (const alias of ["bash", "node", "docker", "codex"]) {
     const { load, list } = await setup(t);
     const book = load();
     const row = (name: string, time: number) => ({
       ...native("codex", 42, time),
-      foreground: { pid: 42, name, argv: [alias, PLANTED] },
+      foreground: { pid: 42, name, argv: [alias, alias === "codex" ? "codex" : PLANTED] },
     });
     const first = list(book, [row("python", 1)]);
     assert.deepEqual(list(book, [row("ssh", 1)]), []);

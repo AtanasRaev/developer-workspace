@@ -32,6 +32,7 @@ type Options = {
   durable?: () => Pick<CoreKeys, "key" | "owners" | "finished"> | undefined;
   projects?: () => CoreKeys["projects"];
   beforeList?: () => void;
+  takeRollback?: () => boolean;
   onReading: (inventory: CoreInventory, signal: AbortSignal) => Promise<void>;
   /** Events were lost. No state is known until the next reading. */
   onGap: (signal: AbortSignal) => Promise<void>;
@@ -167,6 +168,7 @@ export class HerdrCoreProvider implements AgentProvider {
         key: this.#key,
         owners: this.#owners,
         now: this.#options.now,
+        rolledBack: this.#options.takeRollback?.(),
         processStart: this.#limits.processStart,
         projects: this.#options.projects?.(),
         ...this.#options.durable?.(),

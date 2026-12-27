@@ -450,6 +450,46 @@ test(
     assert.equal(Date.parse(second.sentAt), clock.now());
   },
 );
+test("a delayed list after a rollback transfers only a changed report", { skip }, async (t) => {
+  const { open, core, clock, baselines, change } = await setup(t);
+  const time = clock.now();
+  core.terminals = [
+    { ...bob, status_ms: time },
+    { ...alice(), status_ms: time },
+  ];
+  await open();
+  await until(() => core.count("terminal.list") >= 2);
+  const original = baselines()[0]!.observations.find((r) => r.agentType === "codex")!;
+  clock.jump(-5000);
+  core.answer = ({ method }) => {
+    if (method === "terminal.list") {
+      clock.advance(7000);
+      core.answer = undefined;
+    }
+    return false;
+  };
+  const docker = (app: string) => ({
+    pid: process.pid,
+    name: "docker",
+    argv: ["docker", "compose", "exec", "x", app],
+  });
+  change(
+    { ...bob, status_ms: time - 3000, foreground: docker("codex") },
+    { ...alice(), status_ms: time, foreground: docker("claude") },
+  );
+  await until(() => baselines().length >= 2);
+  const next = baselines()[1]!;
+  assert.equal(next.gapBeforeBaseline, true);
+  assert.deepEqual(next.endedSessionIds, [original.agentSessionId]);
+  assert.deepEqual(
+    next.observations.map((r) => r.agentType),
+    ["codex"],
+  );
+  change({ ...bob, status_ms: time - 4000 });
+  await until(() => baselines().length >= 3);
+  assert.deepEqual(baselines()[2]!.observations, []);
+});
+
 test(
   "a long exchange, suspend, rollback and an empty stream require a gap",
   { skip },

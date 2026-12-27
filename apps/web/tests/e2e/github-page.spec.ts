@@ -475,12 +475,8 @@ test("Personal GitHub navigation, late responses, CI isolation, keyboard and pag
   page,
 }) => {
   test.setTimeout(150000);
-  await signUp(page, E2E_USERS.githubPersonal);
-  const workspace = (await (await page.request.get("/api/v1/workspaces")).json()).data[0].id;
-  const api = "/api/v1/workspaces/" + workspace + "/projects";
-  const id = await create(page, api, { name: "Atlas" });
-  const path = api.replace("/api/v1", "/app") + "/" + id + "/github";
-  await create(page, api + "/" + id + "/tasks", {
+  const { api, path } = await personalPage(page);
+  await create(page, api + "/tasks", {
     title: "Test project navigation",
     type: "FEATURE",
   });
@@ -554,6 +550,8 @@ test("Personal GitHub navigation, late responses, CI isolation, keyboard and pag
   await dialog.getByRole("button", { name: "Open commits" }).press("Enter");
   await expect(main.getByLabel("Commit branch")).toHaveValue(branch);
   expect(new URL(page.url()).searchParams.get("branch")).toBe(branch);
+  await expect(main.getByRole("button", { name: commit.subject, exact: true })).toBeVisible();
+  await expect.poll(() => f.lists.at(-1)).toBe("commits");
   const beforeBack = f.lists.length;
   await page.goBack();
   await expect(main).toContainText(branch);

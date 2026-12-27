@@ -287,10 +287,18 @@ export class HerdrConnector implements AgentProvider {
     let wall = this.#clock.now();
     let monotonic = this.#clock.monotonicNow();
     let clockGap = false;
+    let rolledBack = false;
+    const takeRollback = () => {
+      const result = rolledBack;
+      rolledBack = false;
+      return result;
+    };
     const clockChanged = () => {
       const nextWall = this.#clock.now();
       const nextMonotonic = this.#clock.monotonicNow();
-      clockGap ||= Math.abs(nextWall - wall - (nextMonotonic - monotonic)) > clockChangeMs;
+      const drift = nextWall - wall - (nextMonotonic - monotonic);
+      rolledBack ||= drift < -clockChangeMs;
+      clockGap ||= Math.abs(drift) > clockChangeMs;
       wall = nextWall;
       monotonic = nextMonotonic;
       return clockGap;
@@ -304,7 +312,14 @@ export class HerdrConnector implements AgentProvider {
     await this.#delivery?.prepare(approval, this.#provider, signal);
     if (!permitted()) return;
     if (this.#provider === "herdr-core") {
-      return this.#observeCore(approval, signal, permitted, clockChanged, reconcileClockChange);
+      return this.#observeCore(
+        approval,
+        signal,
+        permitted,
+        clockChanged,
+        reconcileClockChange,
+        takeRollback,
+      );
     }
     while (permitted()) {
       if (clockChanged()) reconcileClockChange();
@@ -375,6 +390,7 @@ export class HerdrConnector implements AgentProvider {
     permitted: () => boolean,
     clockChanged: () => boolean,
     reconcileClockChange: () => void,
+    takeRollback: () => boolean,
   ) {
     // Legacy IDs last only for this run.
     let signature = "";
@@ -413,6 +429,7 @@ export class HerdrConnector implements AgentProvider {
           };
       },
       now: () => this.#clock.now(),
+      takeRollback,
       refreshIn: () => refresh,
       beforeConnect: permitted,
       beforeList: () => {

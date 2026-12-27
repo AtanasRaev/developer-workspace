@@ -4,6 +4,11 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Herdr report ownership (Implemented)
+
+- The herdr-core connector accepts a replacement report after a backward clock change, even if the list arrives late. A change of foreground program cannot transfer the first report while the process start time is unavailable. A known program cannot use an agent alias to keep a run.
+- The connector rejects a pending plan that changes the source or proof of a retained session. The monitor shows the stream count warning only for readings without durable sessions.
+
 ### Agent session links (Implemented, C)
 
 - A [durable baseline](docs/api.md#agent-session-links-implemented-c-server) can propose a Personal project for a new session. The owner can replace or remove an automatic link. Manual links work across streams and after a session ends. The monitor, history and workspace export show the link origin. Use [`workspace herdr map`](docs/herdr-core.md#local-project-rules-implemented-c) to approve a tab or folder rule for new herdr-core runs. The names and folders stay on the device.
