@@ -297,7 +297,18 @@ test(
       await next("agent.list", rows);
       await until(() => clock.waits().includes(30000));
     };
-    await baseline(single);
+    // The change on the still subscribed pane lasts for one list.
+    await subscribe();
+    const resumed = { ...single, agents: [one] };
+    await next("agent.list", resumed);
+    await until(() => clock.waits().includes(30000));
+    assert.equal(id().status, "blocked");
+    const resume = requests.at(-1)!;
+    assert.ok(resume.kind === "observations");
+    assert.deepEqual(
+      resume.observations.map((o) => [o.agentSessionId, o.status]),
+      [[first.agentSessionId, "working"]],
+    );
     assert.equal(id().agentSessionId, first.agentSessionId);
     assert.equal(baselines().at(-1)!.gapBeforeBaseline, false);
     clock.advance(30000);

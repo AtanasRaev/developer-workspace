@@ -696,9 +696,11 @@ export class HerdrConnector implements AgentProvider {
       if (new Set(panes).size !== panes.length || panes.some((pane) => !pane)) {
         throw new Error("HERDR_MALFORMED_REPLY");
       }
-      if (panes.length !== statusPanes.length || panes.some((pane, i) => pane !== statusPanes[i])) {
+      const resubscribe =
+        panes.length !== statusPanes.length || panes.some((pane, i) => pane !== statusPanes[i]);
+      if (resubscribe) {
+        const subscribed = statusPanes;
         this.#health = "stale";
-        deliveryBoundary = true;
         pendingHook?.cancel();
         stopStatus();
         // Install the new set, then read a fresh baseline with both subscriptions running.
@@ -715,7 +717,14 @@ export class HerdrConnector implements AgentProvider {
             markStatusGap();
           }
         }
-        continue;
+        // Preserve changes on panes covered by both subscriptions. Only the
+        // next list can supply a first reading for a newly subscribed pane.
+        if (!this.#delivery?.sessions || !subscribed.length) {
+          deliveryBoundary = true;
+          continue;
+        }
+        if (signal.aborted || revision !== lifecycleRevision || !permitted()) continue;
+        agents = agents.filter((agent) => subscribed.includes(agent.pane_id));
       }
       if (endpointIdentity(endpoint) !== identity) throw new Error("HERDR_ENDPOINT_CHANGED");
       if (!checkContinuity()) continue;
@@ -735,7 +744,7 @@ export class HerdrConnector implements AgentProvider {
         : this.#commitInventory(agents, occupants, approval, permitted);
       if (!accepted) return;
       if (!checkContinuity()) continue;
-      this.#health = "current";
+      if (!resubscribe) this.#health = "current";
       baseline();
       retryMs = 250;
 
@@ -758,6 +767,7 @@ export class HerdrConnector implements AgentProvider {
         if (!this.#delivery.canAuthorizeHint) pendingHook?.cancel();
       }
 
+      if (resubscribe) continue;
       const nextInventoryAt =
         this.#clock.monotonicNow() +
         Math.min(refreshMs, this.#delivery?.baselineRetryDelay ?? refreshMs);
