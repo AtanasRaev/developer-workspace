@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
+import Loading from "@/components/app/shell/loading";
 import { BillingSection } from "@/components/app/billing-section";
 import { readWorkspacePageCursor, WorkspacePageLinks } from "@/components/app/workspace-page-links";
 import { buttonVariants } from "@/components/ui/button";
@@ -10,7 +12,18 @@ import { listWorkspacesForUser } from "@/modules/workspaces/queries";
 
 export const metadata: Metadata = { title: "Account settings · DevAxis" };
 
-export default async function AccountSettingsPage({
+export default function AccountSettingsPage(props: Parameters<typeof Settings>[0]) {
+  return (
+    <main id="main-content" tabIndex={-1} className="grid gap-6">
+      <h1 className="text-2xl font-semibold tracking-tight">Account settings</h1>
+      <Suspense fallback={<Loading />}>
+        <Settings {...props} />
+      </Suspense>
+    </main>
+  );
+}
+
+async function Settings({
   searchParams,
 }: {
   searchParams: Promise<{ cursor?: string | string[]; billing?: string | string[] }>;
@@ -31,8 +44,7 @@ export default async function AccountSettingsPage({
     ]),
   );
   return (
-    <main id="main-content" tabIndex={-1} className="grid gap-6">
-      <h1 className="text-2xl font-semibold tracking-tight">Account settings</h1>
+    <>
       <BillingSection billing={billing} checkoutReturn={query.billing} />
       {isAdmin && (
         <a href="/admin" className="w-fit underline underline-offset-4">
@@ -78,6 +90,6 @@ export default async function AccountSettingsPage({
         </ul>
         <WorkspacePageLinks path="/app/settings" after={after} nextCursor={pagination.nextCursor} />
       </section>
-    </main>
+    </>
   );
 }

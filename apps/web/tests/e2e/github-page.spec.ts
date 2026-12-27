@@ -233,6 +233,7 @@ async function capture(page: Page, name: string) {
         "branch-task",
         "branch-session",
         "invisible-branch",
+        "pasted-branch",
         "conflict",
       ].includes(name) ||
       name.startsWith("history-")
@@ -1293,6 +1294,7 @@ test("Shows invisible branch characters and sends the original name. Checks a re
             "topic/🏴",
             "topic/🏴\u{e0061}\u{e007f}",
             "\ufefftopic",
+            "topic\u00a0",
             "topic/😀",
             "topic/😀\ufe0f",
             "topic",
@@ -1317,11 +1319,22 @@ test("Shows invisible branch characters and sends the original name. Checks a re
   await expect(main.getByRole("button", { name: "topic/😀", exact: true })).toBeVisible();
   await capture(page, "invisible-branch");
   const search = main.getByLabel("Search this page");
+  await page.context().grantPermissions(["clipboard-write"], { origin: BASE_URL });
+  for (const text of ["\t" + name, name + "\t", " \t" + name + "\t "]) {
+    await search.clear();
+    await page.evaluate((value) => navigator.clipboard.writeText(value), text);
+    await search.press("Control+v");
+    await expect(search).toHaveValue(text);
+    await expect(branch).toBeVisible();
+    await expect(main.getByRole("listitem")).toHaveCount(1);
+  }
+  await capture(page, "pasted-branch");
   for (const [raw, display] of [
     [name, shown],
     ["topic/😀‍😀", "topic/😀\\u{200D}😀"],
     ["topic/🏴\u{e0061}\u{e007f}", "topic/🏴\\u{E0061}\\u{E007F}"],
     ["\ufefftopic", "\\u{FEFF}topic"],
+    ["topic\u00a0", "topic\\u{A0}"],
     ["topic/😀\ufe0f", "topic/😀\\u{FE0F}"],
     ["topic\u034f", "topic\\u{34F}"],
     ["topic\ufe0f", "topic\\u{FE0F}"],

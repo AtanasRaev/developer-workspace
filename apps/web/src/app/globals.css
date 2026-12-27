@@ -117,6 +117,10 @@ body:has(.workspace-menu[open]) > a[href="#main-content"] {
   pointer-events: none;
 }
 
+#server-menu aside :focus-visible {
+  outline-offset: -2px;
+}
+
 .workspace-list {
   @apply absolute top-full right-0 left-10 z-20 mt-1 grid max-h-[min(50dvh,100dvh-9rem)] auto-rows-max gap-1 overflow-y-auto overscroll-contain rounded-lg border bg-popover p-2 shadow-lg [overflow-anchor:none] lg:fixed lg:top-16 lg:right-auto lg:left-[var(--switch-left,var(--spacing-sidebar))] lg:max-h-[calc(100dvh-5rem)] lg:w-72;
 }
@@ -189,6 +193,11 @@ body:has(.workspace-menu[open]) > a[href="#main-content"] {
     display: none;
   }
 
+  aside[data-collapsed="true"] :is(a, summary, .sidebar-profile button, .sidebar-top .group) {
+    anchor-name: --sidebar-control;
+    anchor-scope: --sidebar-control;
+  }
+
   aside[data-collapsed="true"] .sidebar-label {
     @apply sr-only;
   }
@@ -196,9 +205,7 @@ body:has(.workspace-menu[open]) > a[href="#main-content"] {
   aside[data-collapsed="true"] :is(a, summary, button):is(:hover, :focus-visible) .sidebar-label,
   aside[data-collapsed="true"] .sidebar-top button + span {
     @apply not-sr-only fixed right-auto left-18 z-10 max-w-64 truncate rounded-md bg-foreground px-2 py-1 text-xs font-medium tracking-normal text-background;
-  }
-
-  aside[data-collapsed="true"] .sidebar-top button + span {
-    top: 4rem;
+    position-anchor: --sidebar-control;
+    top: clamp(0px, anchor(center) - 0.75rem, 100dvh - 1.5rem);
   }
 }

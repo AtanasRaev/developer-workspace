@@ -86,7 +86,7 @@ export function Menu({
     >
       {summary}
       {/* On wide screens the layer is fixed beside the sidebar. */}
-      <div className="workspace-list" tabIndex={-1}>
+      <div className="workspace-list" role="group" aria-label="Workspace choices" tabIndex={-1}>
         {children}
       </div>
     </details>

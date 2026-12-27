@@ -329,7 +329,7 @@ function Results({
   const [search, find] = useState("");
   const [sort, order] = useState("");
   const [filter, select] = useState("");
-  const term = search.replace(/^ +| +$/g, "").toLowerCase();
+  const term = search.replace(/^[\t-\r ]+|[\t-\r ]+$/g, "").toLowerCase();
   const rows = list.items.filter((row) => {
     const linked = !!(row.linkedWork.tasks.length || row.linkedWork.sessions.length);
     const branches =
