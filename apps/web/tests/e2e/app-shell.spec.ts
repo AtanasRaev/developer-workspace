@@ -289,6 +289,7 @@ test("the frame follows current membership and preserves the page policy", async
 });
 
 test("page failures keep navigation and frame failures keep recovery controls", async ({
+  browser,
   page,
 }) => {
   test.setTimeout(120_000);
@@ -328,7 +329,29 @@ test("page failures keep navigation and frame failures keep recovery controls", 
   });
   await signIn(page, E2E_USERS.shellFailures.email);
   await expect(page).toHaveURL("/app");
+  await setE2ePlatformRole("ADMIN", E2E_USERS.shellFailures.email);
   await withFailedShellRead("Workspace", async () => {
+    const off = await browser.newPage({
+      baseURL: BASE_URL,
+      storageState: await page.context().storageState(),
+      javaScriptEnabled: false,
+    });
+    try {
+      for (const url of [path, "/app/settings", "/admin"]) {
+        await off.goto(url);
+        await expect(off.getByRole("heading", { name: "Something went wrong" })).toBeVisible();
+        await expect(off.getByRole("link", { name: "Overview" })).toHaveAttribute("href", "/app");
+        await expect(off.getByRole("button", { name: "Sign out" })).toBeDisabled();
+      }
+    } finally {
+      await off.close();
+    }
+    await page.route("**/*.js*", (route) => route.abort());
+    await page.goto("/app/settings");
+    await expect(failure).toBeVisible();
+    await expect(signOut).toBeDisabled();
+    await scanFrame(page, "frame error before scripts");
+    await page.unrouteAll();
     await page.goto(path);
     await expect(failure).toBeVisible();
     await scanFrame(page, "frame-error");
