@@ -4,12 +4,20 @@ import {
   type HerdrAlertCursor,
   type HerdrMonitoring,
 } from "@devws/contracts/herdr-monitoring";
-import { HERDR_MAX_BATCH, HerdrSlotId, herdrAgentTypes } from "@devws/contracts/herdr-values";
+import { HERDR_MAX_BATCH, herdrAgentTypes } from "@devws/contracts/herdr-values";
 import { Prisma } from "@/generated/prisma/client";
+import {
+  type ActivityRow,
+  freshnessMs,
+  receiptClockSkewMs,
+  sessionKey,
+  summarizeHerdrActivity,
+} from "./activity-core.ts";
 import type { listAssociations } from "./associations";
 
+export { summarizeHerdrActivity };
+
 type Device = HerdrMonitoring["devices"][number];
-type Reading = Device["readings"][number];
 type Totals = Device["activity"]["byAgentType"][number];
 type Attention = Device["attention"][number];
 type AlertPage = Pick<
@@ -18,8 +26,6 @@ type AlertPage = Pick<
 > & { restarted?: boolean };
 type AlertPaging = { cursor: HerdrAlertCursor; newer: boolean; durable: boolean };
 
-const freshnessMs = 90_000;
-const receiptClockSkewMs = 5_000;
 const windowMs = 3_600_000;
 const receiptLimit = 256;
 // The earlier changes must include sequence zero (the baseline).
@@ -30,22 +36,6 @@ const readingLimit = 8 * HERDR_MAX_BATCH;
 const coverageLimit = 4096;
 const attentionLimit = 20;
 const lastAgentId = "ffffffff-ffff-4fff-bfff-ffffffffffff";
-
-type ActivityRow = {
-  sequence?: number;
-  evidence?: boolean;
-  coveredThrough?: Date | null;
-  startedAt?: Date | null;
-  id: string;
-  countsOnly?: boolean;
-  streamId: string;
-  kind: "baseline" | "gap" | "heartbeat" | "observations";
-  sentAt: Date;
-  receivedAt: Date;
-  observations: unknown[];
-  attentionPositions: number[];
-  finishedPositions: number[];
-};
 
 export function readings(values: unknown[]) {
   return values.flatMap((value) => {
@@ -75,193 +65,6 @@ function sumByAgentType(sessions: Iterable<Totals>) {
     group.observedMilliseconds.done += session.observedMilliseconds.done;
   }
   return [...groups.values()].sort((a, b) => a.agentType.localeCompare(b.agentType));
-}
-
-// Only the internal activity reader needs the slot marker. Never expose the slot in monitoring.
-const ActivityReading = HerdrReading.extend({ slotId: HerdrSlotId.optional() });
-function sessionKey(streamId: string | undefined, id: string, type: string, durable: boolean) {
-  return `${durable ? "durable" : streamId}:${id}:${type}`;
-}
-
-export function summarizeHerdrActivity(
-  ordered: ActivityRow[],
-  windowStart: Date,
-  checkedAt: Date,
-  revokedAt?: Date | null,
-) {
-  type Sample = {
-    at: number;
-    durable: boolean;
-    status: Reading["status"];
-    agentType: Reading["agentType"];
-  };
-  const sessions = new Map<string, Totals>();
-  const latestObservedAt = new Map<string, number>();
-  const previous = new Map<string, Sample>();
-  const startOfWindow = windowStart.getTime();
-  const checked = checkedAt.getTime();
-  const cutoff = Math.min(checked, revokedAt?.getTime() ?? Infinity);
-  const countedThrough = new Map<string, number>();
-  let streamId: string | undefined;
-  let heartbeat: number | undefined;
-  let freshSince: number | undefined;
-  let baselineReceipt: number | undefined;
-  let periodStart: number | undefined;
-  let deviceTimeHighWater = -Infinity;
-  let awaitingRenewal = false;
-  let priorReceipt: number | undefined;
-  let omittedHighWater: number | undefined;
-
-  function totalFor(agentSessionId: string, agentType: Reading["agentType"], durable: boolean) {
-    const key = sessionKey(streamId, agentSessionId, agentType, durable);
-    const total = sessions.get(key) ?? {
-      agentType,
-      sessions: 1,
-      observations: 0,
-      attentionEvents: 0,
-      finishedTurns: 0,
-      observedMilliseconds: { idle: 0, working: 0, blocked: 0, done: 0 },
-    };
-    sessions.set(key, total);
-    return total;
-  }
-
-  function close(agent: string, sample: Sample, until: number) {
-    if (sample.status === "unknown" || freshSince === undefined || heartbeat === undefined) return;
-    const start = Math.max(sample.at, freshSince, countedThrough.get(agent) ?? startOfWindow);
-    const end = Math.min(until, cutoff, heartbeat + freshnessMs);
-    if (end > start) {
-      countedThrough.set(agent, end);
-      totalFor(agent, sample.agentType, sample.durable).observedMilliseconds[sample.status] +=
-        end - start;
-    }
-  }
-
-  // A delayed gap or replacement can end coverage before a change we already
-  // received. Keep each change's heartbeat limit until we know the period end.
-  const intervals: { agent: string; sample: Sample; end: number }[] = [];
-
-  function closePeriod(until: number, explicitBoundary = false) {
-    // A receipt rollback or a missing baseline only interrupts open states.
-    const boundary = explicitBoundary ? until : cutoff;
-    for (const { agent, sample, end } of intervals) close(agent, sample, Math.min(end, boundary));
-    intervals.length = 0;
-    for (const [agent, sample] of previous) close(agent, sample, until);
-  }
-
-  function observe(
-    reading: Reading & { slotId?: string },
-    row: ActivityRow,
-    marks?: { attention: boolean; finished: boolean },
-  ) {
-    const { agentSessionId, status, agentType } = reading;
-    const durable = reading.slotId !== undefined;
-    const at = Date.parse(reading.observedAt);
-    deviceTimeHighWater = Math.max(deviceTimeHighWater, at);
-    // Earlier evidence can supply a duration, but never a count.
-    if (marks !== undefined && at >= startOfWindow && at <= checked) {
-      const total = totalFor(agentSessionId, agentType, durable);
-      total.observations++;
-      if (marks.attention) total.attentionEvents++;
-      if (marks.finished) total.finishedTurns++;
-    }
-    if (row.countsOnly || (periodStart !== undefined && at < periodStart)) return;
-    const latest = latestObservedAt.get(agentSessionId) ?? omittedHighWater;
-    const prior = previous.get(agentSessionId);
-    // Match mark_herdr_attention. Unknown can clear a state at the same time.
-    const inOrder = latest === undefined || at > latest || (status === "unknown" && at === latest);
-    if (inOrder) latestObservedAt.set(agentSessionId, at);
-    if (heartbeat === undefined && row.kind !== "baseline") {
-      previous.delete(agentSessionId);
-    } else if (inOrder) {
-      if (prior?.agentType === agentType && heartbeat !== undefined) {
-        intervals.push({
-          agent: agentSessionId,
-          sample: prior,
-          end: Math.min(at, heartbeat + freshnessMs),
-        });
-      }
-      previous.set(agentSessionId, { at, status, agentType, durable });
-    } else if (prior?.at !== at || prior.status !== status || prior.agentType !== agentType) {
-      previous.delete(agentSessionId);
-    }
-  }
-
-  for (const row of ordered) {
-    const received = row.receivedAt.getTime();
-    const sent = row.sentAt.getTime();
-    deviceTimeHighWater = Math.max(
-      deviceTimeHighWater,
-      sent,
-      row.startedAt?.getTime() ?? -Infinity,
-    );
-    const coverageReceipt = heartbeat ?? baselineReceipt;
-    const streamChanged = row.streamId !== streamId;
-    const expired = coverageReceipt !== undefined && received >= coverageReceipt + freshnessMs;
-    const reset = streamChanged || row.kind === "baseline";
-    if (reset) latestObservedAt.clear();
-    // A missing prefix may contain a newer reading for an unseeded
-    // agent. Intake allows device time up to five seconds ahead.
-    if (row.countsOnly || (reset && row.sequence)) {
-      omittedHighWater = received + receiptClockSkewMs;
-    }
-    if (
-      reset ||
-      row.kind === "gap" ||
-      expired ||
-      (priorReceipt !== undefined && received < priorReceipt)
-    ) {
-      closePeriod(
-        reset || row.kind === "gap" ? Math.min(received, sent) : received,
-        row.kind === "gap" || row.kind === "baseline",
-      );
-      previous.clear();
-      heartbeat = undefined;
-      freshSince = undefined;
-      baselineReceipt = undefined;
-      if (reset) periodStart = undefined;
-      awaitingRenewal = !reset;
-    }
-    streamId = row.streamId;
-    priorReceipt = received;
-    if (row.kind === "baseline") {
-      baselineReceipt = received;
-      periodStart = deviceTimeHighWater;
-    } else if (row.kind === "heartbeat") {
-      // If the prefix is missing, this heartbeat might renew coverage.
-      // Keep that upper bound separate so an older reading can still
-      // interrupt an interval after a clock reversal.
-      if (coverageReceipt === undefined && !awaitingRenewal && omittedHighWater !== undefined) {
-        omittedHighWater = Math.max(omittedHighWater, deviceTimeHighWater);
-        latestObservedAt.clear();
-      }
-      // A saved continuous period can include later heartbeats.
-      heartbeat = Math.max(heartbeat ?? received, row.coveredThrough?.getTime() ?? received);
-      freshSince ??= received;
-      // The first retained heartbeat can be part of an earlier coverage period.
-      if (awaitingRenewal) {
-        periodStart = deviceTimeHighWater;
-        awaitingRenewal = false;
-      }
-    }
-
-    const attention = new Set(row.attentionPositions);
-    const finished = new Set(row.finishedPositions);
-    for (const [index, value] of row.observations.entries()) {
-      const parsed = ActivityReading.safeParse(value);
-      if (parsed.success)
-        observe(
-          parsed.data,
-          row,
-          !row.evidence && received >= startOfWindow && received <= checked
-            ? { attention: attention.has(index + 1), finished: finished.has(index + 1) }
-            : undefined,
-        );
-    }
-  }
-  closePeriod(checked);
-
-  return { sessions };
 }
 
 type AlertRow = Omit<Attention, "observedAt"> & {
