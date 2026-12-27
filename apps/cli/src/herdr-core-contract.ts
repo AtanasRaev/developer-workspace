@@ -116,6 +116,7 @@ export type CoreReading = Readonly<{
   slot: string;
   /** Null if the running process cannot be proven. */
   session: string | null;
+  source?: string;
   agentType: AgentType;
   status: AgentStatus;
   since: string;
@@ -132,6 +133,7 @@ export type CoreInventory = Readonly<{
 }>;
 
 export type CoreKeys = {
+  finished?: (slot: string) => void;
   coreId: string;
   key: Uint8Array;
   now?: () => number;
@@ -183,7 +185,7 @@ function interactiveShell({ name, argv }: Record<string, unknown>) {
 /** Keeps only the fields of CoreInventory. All other data ends here. */
 export function readCoreTerminals(
   { terminals, hidden_finished }: Record<string, unknown>,
-  { coreId, key, owners, processStart, now = Date.now }: CoreKeys,
+  { coreId, key, owners, processStart, finished, now = Date.now }: CoreKeys,
 ): CoreInventory {
   if (!Array.isArray(terminals) || !isCount(hidden_finished)) unusable();
   if (terminals.length > MAX_TERMINALS) {
@@ -210,7 +212,13 @@ export function readCoreTerminals(
     }
     if (!isLocalAddress(address) || addresses.has(address)) unusable();
     addresses.add(address);
+    const slot = finished
+      ? createHmac("sha256", key)
+          .update(JSON.stringify([coreId, address]))
+          .digest("hex")
+      : hash("slot", coreId, address);
     if (state === "finished") {
+      finished?.(slot);
       leftOut.finished++;
       continue;
     }
@@ -228,7 +236,7 @@ export function readCoreTerminals(
     const { app = "" } = status;
     if (typeof app !== "string") unusable();
     if (!isCount(status_ms) || Number.isNaN(new Date(status_ms).getTime())) unusable();
-    const slot = hash("slot", coreId, address);
+    const source = hash("source", slot, app);
     let session: string | null = null;
     if (foreground !== undefined && foreground !== null) {
       if (!isObject(foreground) || !isCount(foreground.pid) || !foreground.pid) unusable();
@@ -236,7 +244,7 @@ export function readCoreTerminals(
       if (start) {
         const proof = hash("session", slot, app, String(foreground.pid), start);
         // A foreground change alone cannot transfer the last report to another process.
-        const source = hash("source", slot, app);
+
         const owner = owners.get(source);
         if (
           !owner ||
@@ -245,13 +253,21 @@ export function readCoreTerminals(
           (owner.time > now() && status_ms !== owner.time)
         ) {
           owners.set(source, { time: status_ms, session: proof });
-          session = proof;
+          // A container client identifies the wrapper only. The allowed calls give no inner PID.
+          const wrapper =
+            finished &&
+            [foreground.name, Array.isArray(foreground.argv) ? foreground.argv[0] : null].some(
+              (value) =>
+                typeof value === "string" && /(?:^|\/)(?:docker|podman|nerdctl)$/.test(value),
+            );
+          session = wrapper || (finished && !app) ? null : proof;
         }
       }
     }
     readings.push({
       slot,
       session,
+      ...(finished ? { source } : {}),
       agentType: agentTypes.get(app) ?? "unknown",
       status: mapped,
       since: new Date(status_ms).toISOString(),

@@ -400,6 +400,18 @@ export class HerdrLocalState {
     });
   }
 
+  readSessions() {
+    return this.#read("sessions.json", 512 * 1024);
+  }
+  writeSessions(value: object, approval?: Approval) {
+    this.#write(
+      "sessions.json",
+      JSON.stringify(value),
+      () => !approval || this.permits(approval),
+      !approval,
+    );
+  }
+
   #writeDelivery(approval: Approval, value: Delivery) {
     this.#write("delivery.json", JSON.stringify(value), () => this.permits(approval));
   }
