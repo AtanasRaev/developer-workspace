@@ -3711,7 +3711,16 @@ it(
         await writer.query("COMMIT");
         await installing;
       }
-      let sequence = 2;
+      const before = await ownerDb.herdrSubmission.findFirstOrThrow({
+        where: { deviceId: oldDevice.id, sequence: 0 },
+      });
+      expect((await ownerDb.herdrAgentSession.findFirstOrThrow()).firstAcceptedAt).toBeNull();
+      const backfill = await readFile(
+        "prisma/migrations/20261227070500_herdr_first_acceptance/migration.sql",
+        "utf8",
+      );
+      await Promise.all([migrator.query(backfill), sendOld(2)]);
+      let sequence = 3;
       for (const migration of [
         "20261227071000_herdr_live_profile",
         "20261227072000_herdr_profile_history",
@@ -3725,6 +3734,8 @@ it(
       expect(await ownerDb.herdrAgentSession.findMany()).toMatchObject([
         {
           agentSessionId: durable.observations[0]!.agentSessionId,
+          firstAcceptedAt: before.receivedAt,
+          firstBaselineAt: before.sentAt,
           profileId: null,
           assignmentRevision: 0,
           suggestionDismissed: false,

@@ -336,6 +336,72 @@ it.each([false, true])(
   },
 );
 
+it("uses server time across devices and the device key when history times tie", async () => {
+  const d = await enrollDevice(id, owner),
+    other = await enrollDevice(id, owner);
+  const p = await create();
+  const one = (await start(d, [0]))[0]!;
+  await change(assign(one, p.id));
+  await start(d, [], { end: [one] });
+  clock -= 1000;
+  const two = (await start(other, [0]))[0]!;
+  await change(assign(two, p.id));
+  expect((await history(p.id)).items.map((r: Run) => r.deviceId)).toEqual([other.id, d.id]);
+  await db.herdrAgentSession.updateMany({
+    where: { workspaceId: id },
+    data: { firstAcceptedAt: new Date() },
+  });
+  expect((await history(p.id)).items.map((r: Run) => r.deviceId)).toEqual(
+    [other.id, d.id].sort().reverse(),
+  );
+});
+
+it("saves server acceptance once and keeps slot order and history without receipts", async () => {
+  const d = await enrollDevice(id, owner);
+  const p = await create();
+  const initial = (await start(d, [0]))[0]!;
+  const first = (await start(d, [0]))[0]!;
+  const receipt = await db.herdrSubmission.findFirstOrThrow({
+    where: { deviceId: d.id, streamId: first.firstStreamId },
+  });
+  expect(receipt.receivedAt.getTime()).toBeGreaterThan(receipt.sentAt.getTime());
+  await change(assign(first, p.id));
+  await start(d, [0], { ids: [first.agentSessionId] });
+  expect(await current(first)).toMatchObject({
+    startedAt: receipt.sentAt.toISOString(),
+    firstAcceptedAt: receipt.receivedAt.toISOString(),
+  });
+  const next = (await start(d, [0]))[0]!;
+  // Force equal receipt times on the same slot. Device time breaks the tie.
+  await db.herdrAgentSession.updateMany({
+    where: identity(initial),
+    data: { firstAcceptedAt: receipt.receivedAt },
+  });
+  await db.herdrSubmission.deleteMany({
+    where: { deviceId: d.id, streamId: { not: next.firstStreamId } },
+  });
+  expect((await current(next)).suggestion?.previousSessionId).toBe(first.agentSessionId);
+  expect((await history(p.id)).items).toMatchObject([
+    {
+      agentSessionId: first.agentSessionId,
+      firstAcceptedAt: receipt.receivedAt.toISOString(),
+      suggestion: null,
+    },
+  ]);
+  await db.herdrAgentSession.updateMany({ where: identity(next), data: { firstAcceptedAt: null } });
+  expect((await current(next)).suggestion).toBeNull();
+  await db.herdrAgentSession.updateMany({
+    where: identity(next),
+    data: { firstAcceptedAt: new Date() },
+  });
+  await db.herdrAgentSession.updateMany({
+    where: identity(first),
+    data: { firstAcceptedAt: null, firstBaselineAt: null },
+  });
+  expect((await current(next)).suggestion).toBeNull();
+  expect((await history(p.id)).items).toMatchObject([{ firstAcceptedAt: null, startedAt: null }]);
+});
+
 it("releases all device locks before a retry and bounds session waits", async () => {
   const [a, b] = [await enrollDevice(id, owner), await enrollDevice(id, owner)].sort((x, y) =>
     x.id.localeCompare(y.id),

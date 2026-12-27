@@ -278,9 +278,14 @@ async function sessions(
   filter: Prisma.Sql,
   limit = Prisma.empty,
 ) {
-  const rows = await db.$queryRaw<(Omit<HerdrProfileSession, "startedAt"> & { startedAt: Date })[]>`
+  const rows = await db.$queryRaw<
+    (Omit<HerdrProfileSession, "startedAt" | "firstAcceptedAt"> & {
+      startedAt: Date | null;
+      firstAcceptedAt: Date | null;
+    })[]
+  >`
     SELECT s."deviceId", s."agentSessionId", s."firstStreamId", s."assignmentRevision",
-      s.ended, s.provider, s."agentType", b."sentAt" AS "startedAt",
+      s.ended, s.provider, s."agentType", s."firstBaselineAt" AS "startedAt", s."firstAcceptedAt",
       CASE WHEN p.id IS NOT NULL THEN
         jsonb_build_object('id', p.id, 'name', p.name, 'role', p.role)
       END AS profile,
@@ -295,27 +300,28 @@ async function sessions(
     FROM "HerdrAgentSession" s
     JOIN "HerdrDevice" d ON d."workspaceId" = s."workspaceId"
       AND d.id = s."deviceId" AND d."userId" = ${userId}::uuid
-    JOIN "HerdrSubmission" b ON b."workspaceId" = s."workspaceId" AND b."deviceId" = s."deviceId"
-      AND b."streamId" = s."firstStreamId" AND b.sequence = 0
     LEFT JOIN "HerdrAgentProfile" p ON p."workspaceId" = s."workspaceId"
       AND p.id = s."profileId" AND p."userId" = d."userId"
     LEFT JOIN LATERAL (
-      SELECT old."agentSessionId", old."profileId", old."agentType", old.provider
+      SELECT old."agentSessionId", old."profileId", old."agentType", old.provider, old."firstAcceptedAt"
       FROM "HerdrAgentSession" old
-      JOIN "HerdrSubmission" first ON first."workspaceId" = old."workspaceId"
-        AND first."deviceId" = old."deviceId" AND first."streamId" = old."firstStreamId" AND first.sequence = 0
       WHERE NOT s.ended AND s."profileId" IS NULL AND NOT s."suggestionDismissed"
         AND old."workspaceId" = s."workspaceId" AND old."deviceId" = s."deviceId"
-        AND old."slotId" = s."slotId" AND first."sentAt" < b."sentAt"
-      ORDER BY first."sentAt" DESC LIMIT 1
+        AND old."slotId" = s."slotId" AND old.ended
+        AND s."firstAcceptedAt" IS NOT NULL
+      ORDER BY old."firstAcceptedAt" DESC, old."firstBaselineAt" DESC LIMIT 1
     ) prev ON true
     LEFT JOIN "HerdrAgentProfile" candidate ON candidate."workspaceId" = s."workspaceId"
       AND candidate.id = prev."profileId" AND candidate."userId" = d."userId"
-      AND candidate."archivedAt" IS NULL AND prev.provider = s.provider
+      AND prev."firstAcceptedAt" IS NOT NULL AND candidate."archivedAt" IS NULL AND prev.provider = s.provider
     WHERE s."workspaceId" = ${workspaceId}::uuid AND ${filter}
-    ORDER BY b."sentAt" DESC, s."deviceId" DESC, s."agentSessionId" DESC ${limit}
+    ORDER BY coalesce(s."firstAcceptedAt", '-infinity'::timestamptz) DESC, s."deviceId" DESC, s."agentSessionId" DESC ${limit}
   `;
-  return rows.map((row) => ({ ...row, startedAt: row.startedAt.toISOString() }));
+  return rows.map((row) => ({
+    ...row,
+    startedAt: row.startedAt?.toISOString() ?? null,
+    firstAcceptedAt: row.firstAcceptedAt?.toISOString() ?? null,
+  }));
 }
 
 export function listProfileSessions(
@@ -334,13 +340,17 @@ export function listProfileSessions(
       Prisma.sql`s."profileId"=${profileId}::uuid
         ${
           after
-            ? Prisma.sql`AND (b."sentAt",s."deviceId",s."agentSessionId") <
+            ? Prisma.sql`AND (coalesce(s."firstAcceptedAt", '-infinity'::timestamptz),s."deviceId",s."agentSessionId") <
           (${after[0]}::timestamptz,${after[1]}::uuid,${after[2]}::uuid)`
             : Prisma.empty
         }`,
       Prisma.sql`LIMIT ${pageSize + 1}`,
     );
-    return paging.page(rows, (row) => [row.startedAt, row.deviceId, row.agentSessionId]);
+    return paging.page(rows, (row) => [
+      row.firstAcceptedAt ?? "-infinity",
+      row.deviceId,
+      row.agentSessionId,
+    ]);
   });
 }
 

@@ -25,7 +25,8 @@ export const HerdrProfile = summary.extend({
 export const HerdrProfileSession = session.extend({
   provider: HerdrProvider,
   agentType,
-  startedAt: timestamp,
+  startedAt: timestamp.nullable(),
+  firstAcceptedAt: timestamp.nullable(),
   ended: z.boolean(),
   profile: summary.nullable(),
   suggestion: z

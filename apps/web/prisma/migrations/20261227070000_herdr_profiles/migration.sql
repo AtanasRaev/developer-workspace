@@ -63,11 +63,91 @@ CREATE TRIGGER "HerdrAgentProfile_owner" BEFORE INSERT OR UPDATE ON "HerdrAgentP
 -- Constant defaults and an unvalidated FK avoid a scan. Old rows have no profile.
 -- Defer the delete check so the two membership cascades can finish in either order.
 ALTER TABLE "HerdrAgentSession"
+    ADD COLUMN "firstAcceptedAt" timestamptz(3),
+    ADD COLUMN "firstBaselineAt" timestamptz(3),
     ADD COLUMN "profileId" uuid,
     ADD COLUMN "assignmentRevision" integer NOT NULL DEFAULT 0,
     ADD COLUMN "suggestionDismissed" boolean NOT NULL DEFAULT false,
     ADD FOREIGN KEY ("workspaceId", "profileId") REFERENCES "HerdrAgentProfile" ("workspaceId", id)
         ON DELETE NO ACTION ON UPDATE RESTRICT DEFERRABLE INITIALLY DEFERRED NOT VALID;
+
+-- B2 intake with the two first-baseline times in the INSERT only.
+-- A later stream for the same run still takes the DO NOTHING path.
+CREATE OR REPLACE FUNCTION mark_herdr_attention() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER AS $$
+DECLARE
+    previous "HerdrAgentState"[];
+    added integer;
+BEGIN
+    IF NEW."durableSessions" THEN
+        UPDATE "HerdrAgentSession" s SET ended = true
+        WHERE s."workspaceId" = NEW."workspaceId" AND s."deviceId" = NEW."deviceId" AND NOT s.ended
+            AND (s."agentSessionId" = ANY(NEW."endedSessionIds") OR EXISTS (
+                SELECT FROM jsonb_array_elements(NEW.observations) r
+                WHERE r->>'slotId' = s."slotId" AND r->>'agentSessionId' <> s."agentSessionId"::text
+            ));
+        INSERT INTO "HerdrAgentSession" ("workspaceId", "deviceId", "agentSessionId",
+            "slotId", provider, "agentType", "firstStreamId", "firstAcceptedAt", "firstBaselineAt")
+        SELECT NEW."workspaceId", NEW."deviceId", (r->>'agentSessionId')::uuid,
+            r->>'slotId', r->>'provider', r->>'agentType', NEW."streamId", NEW."receivedAt", NEW."sentAt"
+        FROM jsonb_array_elements(NEW.observations) r
+        ON CONFLICT ("workspaceId", "deviceId", "agentSessionId") DO NOTHING;
+        GET DIAGNOSTICS added = ROW_COUNT;
+        IF added > 0 THEN
+            UPDATE "HerdrDevice" SET "storedSessions" = "storedSessions" + added
+            WHERE "workspaceId" = NEW."workspaceId" AND id = NEW."deviceId";
+        END IF;
+
+        IF NOT NEW."gapBeforeBaseline" THEN
+            SELECT array_agg(a) INTO previous FROM "HerdrAgentState" a
+            JOIN "HerdrCoverage" c USING ("workspaceId", "deviceId", "periodSequence")
+            WHERE a."workspaceId" = NEW."workspaceId" AND a."deviceId" = NEW."deviceId"
+                AND a."latestReading" ? 'slotId'
+                AND c."heartbeatReceivedAt" > NEW."receivedAt" - interval '90 seconds'
+                AND NOT c."needsRenewal";
+        END IF;
+    END IF;
+
+    NEW."attentionPositions" := apply_herdr_activity(NEW, true);
+    IF previous IS NOT NULL THEN
+        -- A new stream still needs its own heartbeat. Preserve the original
+        -- alert deadline and receipt. Sequence one is reserved for its first
+        -- heartbeat and is the smallest positive cursor sequence.
+        WITH matches AS (
+            SELECT prior.*, a.status AS current_status,
+                prior."latestReading"->>'status' = prior.status
+                    AND (prior."latestReading"->>'observedAt')::timestamptz = prior."maxObservedAt"
+                    AND prior.status IN ('working', 'idle', 'done') AND a.status = 'blocked'
+                    AND a."maxObservedAt" > prior."maxObservedAt"
+                    AND a."maxObservedAt" <= NEW."receivedAt" + interval '5 seconds'
+                    AND a."maxObservedAt" > NEW."receivedAt" - interval '90 seconds' AS transition
+            FROM unnest(previous) prior JOIN "HerdrAgentState" a
+                USING ("workspaceId", "deviceId", "agentSessionId")
+            WHERE prior."agentType" = a."agentType"
+        ), carried AS (
+            UPDATE "HerdrAgentState" a SET
+                "workingSince" = CASE WHEN m.current_status = 'working'
+                    THEN coalesce(m."workingSince", a."workingSince") END,
+                "attentionReceiptId" = CASE WHEN m.transition THEN NEW.id ELSE m."attentionReceiptId" END,
+                "attentionAt" = CASE WHEN m.transition THEN NEW."sentAt" ELSE m."attentionAt" END,
+                "attentionReceivedAt" = CASE WHEN m.transition THEN NEW."receivedAt" ELSE m."attentionReceivedAt" END,
+                "attentionSequence" = CASE WHEN m.transition THEN 1 ELSE m."attentionSequence" END,
+                "attentionPosition" = CASE WHEN m.transition THEN a.position ELSE m."attentionPosition" END
+            FROM matches m
+            WHERE a."workspaceId" = NEW."workspaceId" AND a."deviceId" = NEW."deviceId"
+                AND a."agentSessionId" = m."agentSessionId"
+                AND (m.transition OR (m.current_status = 'working' AND m.status = 'working')
+                    OR (m.current_status = 'blocked' AND m.status = 'blocked'
+                        AND m."attentionReceiptId" IS NOT NULL
+                        AND m."attentionAt" > NEW."receivedAt" - interval '90 seconds'))
+            RETURNING a.position, m.transition
+        )
+        SELECT coalesce(array_agg(position ORDER BY position) FILTER (WHERE transition), '{}')
+            INTO NEW."baselineAttention" FROM carried;
+    END IF;
+    RETURN NEW;
+END;
+$$;
 
 REVOKE ALL ON "HerdrAgentProfile" FROM PUBLIC;
 REVOKE ALL ON FUNCTION guard_herdr_profile_owner() FROM PUBLIC;
@@ -75,6 +155,7 @@ DO $access$
 DECLARE
     entry record;
 BEGIN
+    EXECUTE format('ALTER FUNCTION mark_herdr_attention() SET search_path = pg_catalog, %I, pg_temp', current_schema());
     EXECUTE format('ALTER FUNCTION guard_herdr_profile_owner() SET search_path = pg_catalog, %I, pg_temp', current_schema());
     FOR entry IN
         SELECT DISTINCT 'TABLE' AS kind, '"HerdrAgentProfile"' AS target, a.grantee
