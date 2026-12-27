@@ -636,7 +636,7 @@ test("a slow start lookup compares private names only in memory", async (t) => {
   assert.equal(list(book, [row]).length, 1);
 });
 
-test("a fresh report without a foreground excludes the previous owner and Bash", async (t) => {
+test("an unchanged report first seen during missing evidence cannot pass to Bash", async (t) => {
   for (const row of [{ ...native(), address: "t1" }, container("codex"), container("bash")]) {
     const { load, list, stage, approval } = await setup(t);
     const book = load();
@@ -647,7 +647,6 @@ test("a fresh report without a foreground excludes the previous owner and Bash",
     assert.deepEqual(list(book, [{ ...blocked, foreground: null }]), []);
     book.rememberReports(approval);
     for (const current of [book, load()]) {
-      assert.deepEqual(list(current, [blocked]), []);
       const shell = { ...blocked, foreground: { pid: 22, name: "bash", argv: ["bash", "-i"] } };
       assert.deepEqual(list(current, [shell]), []);
       assert.deepEqual(current.plan().endedSessionIds, []);
@@ -702,7 +701,7 @@ test("accepting a pending replacement cannot rewind a later report or its owner"
   assert.deepEqual(list(load(), [native("codex", 11, 3000)]), []);
 });
 
-test("a report without a foreground stays unclaimed after a clock rollback", async (t) => {
+test("a report during missing evidence still belongs to the pending run after a clock rollback", async (t) => {
   const { load, list, approval, stage } = await setup(t);
   const book = load();
   const future = Date.now() + 60000;

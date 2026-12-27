@@ -329,8 +329,9 @@ export function readCoreTerminals(
         }
       }
     } else if (finished && fresh) {
-      // No program was visible. None can claim this time later.
-      owners.set(source, { time: status_ms, session: randomBytes(32).toString("base64url") });
+      // Keep the owner or reservation through a missing foreground.
+      if (owner) owner.time = status_ms;
+      else owners.set(source, { time: status_ms, session: randomBytes(32).toString("base64url") });
     }
     readings.push({
       slot,
