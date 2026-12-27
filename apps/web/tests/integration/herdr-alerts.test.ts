@@ -4,6 +4,7 @@ import type { HerdrAlert } from "@devws/contracts/herdr-alerts";
 import { GET as preferences, PATCH as change } from "@/app/api/v1/account/herdr-alerts/route";
 import { POST as intake } from "@/app/api/v1/herdr/intake/route";
 import { POST as enroll } from "@/app/api/v1/workspaces/[id]/herdr-devices/route";
+import { PATCH as updateProfile } from "@/app/api/v1/workspaces/[id]/herdr-profiles/[profileId]/route";
 import { POST as assign } from "@/app/api/v1/workspaces/[id]/herdr-profiles/assignments/route";
 import { GET as list } from "@/app/api/v1/workspaces/[id]/herdr-alerts/route";
 import { GET as summary } from "@/app/api/v1/workspaces/[id]/herdr-alerts/summary/route";
@@ -96,12 +97,51 @@ async function blocked() {
   await submit(observation);
   return { base, source, project };
 }
-it("uses the current profile, accessible link and exact receipt proof independently of the short list", async () => {
+function createProfile() {
+  return db.herdrAgentProfile.create({
+    data: { workspaceId, userId, name: "Example agent", role: "WORKER" },
+    select: { id: true, name: true },
+  });
+}
+
+async function assignProfile(
+  base: ReturnType<typeof herdrBaseline>,
+  profileId: string,
+  previousSession?: string,
+) {
+  const response = await apiRequest(
+    assign,
+    "/workspaces/" + workspaceId + "/herdr-profiles/assignments",
+    {
+      ...options(),
+      headers,
+      method: "POST",
+      body: JSON.stringify({
+        action: "assign",
+        deviceId,
+        agentSessionId: base.observations[0]!.agentSessionId,
+        firstStreamId: base.streamId,
+        assignmentRevision: 0,
+        profileId,
+        moveFrom: previousSession && { deviceId, agentSessionId: previousSession },
+      }),
+    },
+  );
+  expect(response.status).toBe(200);
+}
+
+async function startRun(slotId: string) {
+  const base = herdrBaseline([randomUUID()], new Date().toISOString());
+  base.durableSessions = true;
+  base.observations[0]!.slotId = slotId;
+  await submit(base);
+  return base;
+}
+
+it("uses the assigned profile, accessible link and exact receipt proof independently of the short list", async () => {
   expect(await counts()).toEqual({ current: 0, unread: 0, newestId: null });
   const { source, project } = await blocked();
-  const profile = await db.herdrAgentProfile.create({
-    data: { workspaceId, userId, name: "Example agent", role: "WORKER" },
-  });
+  const profile = await createProfile();
   await db.herdrAgentSession.updateMany({ where: { deviceId }, data: { profileId: profile.id } });
   const old = new Date(Date.now() - 120000);
   const alert = await db.herdrAlert.findFirstOrThrow();
@@ -147,6 +187,7 @@ it("uses the current profile, accessible link and exact receipt proof independen
   ])
     expect((await page("?" + filter)).data).toEqual([]);
   await db.herdrAgentSession.updateMany({ data: { profileId: null } });
+  expect((await page("?profileId=" + profile.id)).data).toEqual([]);
   await db.herdrAssociation.deleteMany({ where: { deviceId } });
   expect((await page()).data).toEqual([{ ...expected, profile: null, project: null }]);
   for (const data of [
@@ -170,44 +211,86 @@ it("uses the current profile, accessible link and exact receipt proof independen
   expect((await counts()).current).toBe(0);
 });
 
-it.each(["before", "after"])(
-  "lists and filters a profile assigned %s session exit",
+it.each(["before exit", "after exit", "before automatic replacement"])(
+  "lists both runs when a profile assigned %s is reused in the same slot",
   async (order) => {
     const { base, source } = await blocked();
-    const profile = await db.herdrAgentProfile.create({
-      data: { workspaceId, userId, name: "Example agent", role: "WORKER" },
-      select: { id: true, name: true },
-    });
-    async function assignProfile() {
+    const profile = await createProfile();
+    if (order !== "after exit") await assignProfile(base, profile.id);
+    const replacement =
+      order === "before automatic replacement" ? await startRun(source.slotId!) : null;
+    if (!replacement) {
+      const exit = herdrBaseline([], new Date().toISOString());
+      exit.durableSessions = true;
+      exit.endedSessionIds = [source.agentSessionId];
+      await submit(exit);
+    }
+    const where = { deviceId, agentSessionId: source.agentSessionId };
+    expect((await db.herdrAgentSession.findFirstOrThrow({ where })).ended).toBe(true);
+    if (order === "after exit") await assignProfile(base, profile.id);
+    const original = (await page()).data;
+    expect(original).toMatchObject([{ state: "historical", profile }]);
+    expect((await page("?profileId=" + profile.id)).data).toEqual(original);
+
+    const next = replacement ?? (await startRun(source.slotId!));
+    await assignProfile(next, profile.id);
+    const second = next.observations[0]!;
+    await submit(herdrSignal(next, 1));
+    await submit(herdrObservation(next, second, 2, "blocked", new Date().toISOString()));
+    const { data } = await page();
+    expect(data).toMatchObject([
+      { agent: { session: second.agentSessionId }, profile },
+      { agent: { session: source.agentSessionId }, profile },
+    ]);
+    expect((await page("?profileId=" + profile.id)).data).toEqual(data);
+  },
+);
+
+it.each(["move", "archive"])(
+  "keeps the profile only for observations before release on %s",
+  async (action) => {
+    const { base, source } = await blocked();
+    const profile = await createProfile();
+    await assignProfile(base, profile.id);
+    const agentSessionId = source.agentSessionId;
+    if (action === "move") {
+      const target = await startRun("c".repeat(64));
+      await assignProfile(target, profile.id, agentSessionId);
+    } else {
       const response = await apiRequest(
-        assign,
-        "/workspaces/" + workspaceId + "/herdr-profiles/assignments",
+        updateProfile,
+        "/workspaces/" + workspaceId + "/herdr-profiles/" + profile.id,
         {
-          ...options(),
+          cookie,
+          params: { id: workspaceId, profileId: profile.id },
           headers,
-          method: "POST",
-          body: JSON.stringify({
-            action: "assign",
-            deviceId,
-            agentSessionId: source.agentSessionId,
-            firstStreamId: base.streamId,
-            assignmentRevision: 0,
-            profileId: profile.id,
-          }),
+          method: "PATCH",
+          body: JSON.stringify({ revision: 1, archived: true }),
         },
       );
       expect(response.status).toBe(200);
     }
-    if (order === "before") await assignProfile();
-    const exit = herdrBaseline([], new Date().toISOString());
-    exit.durableSessions = true;
-    exit.endedSessionIds = [source.agentSessionId];
-    await submit(exit);
-    expect((await db.herdrAgentSession.findFirstOrThrow({ where: { deviceId } })).ended).toBe(true);
-    if (order === "after") await assignProfile();
+    const where = { deviceId, agentSessionId };
+    const { releasedAt } = await db.herdrAgentSession.findFirstOrThrow({ where });
+    expect(releasedAt).toBeInstanceOf(Date);
+    // All three receipts arrive after release. Only the observation time selects the profile.
+    const at = releasedAt!.getTime();
+    const receivedAt = new Date(at + 2);
+    await db.herdrAlert.updateMany({ where, data: { receivedAt, observedAt: new Date(at - 1) } });
+    await db.herdrAlert.createMany({
+      data: [at, at + 1].map((time) => ({
+        ...sample(receivedAt),
+        agentSessionId,
+        observedAt: new Date(time),
+      })),
+    });
     const { data } = await page();
-    expect(data).toMatchObject([{ state: "historical", profile }]);
-    expect((await page("?profileId=" + profile.id)).data).toEqual(data);
+    expect(data).toMatchObject([
+      { observedAt: new Date(at + 1).toISOString(), profile: null },
+      { observedAt: releasedAt!.toISOString(), profile: null },
+      { observedAt: new Date(at - 1).toISOString(), profile },
+    ]);
+    expect((await page("?profileId=" + profile.id)).data).toEqual([data[2]]);
   },
 );
 

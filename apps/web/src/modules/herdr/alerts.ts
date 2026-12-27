@@ -81,7 +81,7 @@ export function listAlerts(principal: Principal, id: string, query: HerdrAlertsQ
       LEFT JOIN "HerdrAgentSession" s ON h."legacyStreamId" IS NULL AND s."workspaceId"=h."workspaceId"
         AND s."deviceId"=h."deviceId" AND s."agentSessionId"=h."agentSessionId"
       LEFT JOIN "HerdrAgentProfile" p ON p."workspaceId"=s."workspaceId" AND p.id=s."profileId"
-        AND p."userId"=d."userId" AND s."releasedAt" IS NULL AND p."archivedAt" IS NULL
+        AND p."userId"=d."userId" AND (s."releasedAt" IS NULL OR h."observedAt" < s."releasedAt")
       LEFT JOIN LATERAL (
         SELECT jsonb_build_object('id',pr.id,'name',pr.name) AS project
         FROM "HerdrAssociation" l JOIN "Project" pr ON pr."workspaceId"=l."workspaceId" AND pr.id=l."projectId"
