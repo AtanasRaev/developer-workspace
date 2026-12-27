@@ -447,6 +447,35 @@ test("long names wrap and invoice figures stay intact in a scrolling table", asy
     endsAt: "2026-01-02T13:30:00Z",
   });
   const invoice = await create(project + "/invoices", { clientId, entryIds: [entry] });
+  await page.goto("/app" + team + "/development-cost-report");
+  const header = page.getByRole("banner");
+  const title = header.getByText("Development cost report", { exact: true });
+  const name = header.getByText("T".repeat(200), { exact: true });
+  await scanFrame(page, "cost report");
+  for (const width of [390, 640, 1024, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expectNoHorizontalScroll(page);
+    await expect(name).toHaveCSS("text-overflow", "ellipsis");
+    expect(await name.evaluate((el) => el.clientWidth > 0 && el.scrollWidth > el.clientWidth)).toBe(
+      true,
+    );
+    const lines = await title.evaluate((el) => {
+      const text = el.firstChild!;
+      const range = document.createRange();
+      return Array.from(el.textContent!.matchAll(/\S+/g), (word) => {
+        range.setStart(text, word.index);
+        range.setEnd(text, word.index + word[0].length);
+        return range.getClientRects().length;
+      });
+    });
+    expect(lines).toEqual([1, 1, 1]);
+    if (width >= 640)
+      expect(
+        await title.evaluate(
+          (el) => el.clientHeight <= parseFloat(getComputedStyle(el).lineHeight) + 1,
+        ),
+      ).toBe(true);
+  }
   for (const path of [
     team + "/projects",
     team + "/clients",

@@ -171,7 +171,7 @@ export async function AppFrame({
       </Sidebar>
       <div className="min-w-0 flex-1">
         <header className="flex min-h-bar flex-wrap items-center gap-x-3 gap-y-2 border-b px-gutter py-3 max-lg:pl-12 print:hidden">
-          <div className="flex min-w-0 flex-1 flex-col items-start gap-x-4 wrap-anywhere sm:flex-row sm:items-center">
+          <div className="flex min-w-0 flex-1 flex-col items-start gap-x-4 sm:flex-row sm:items-center">
             <HeaderTitle />
             {workspace && (
               <span className="flex max-w-full min-w-0 items-center gap-2 text-sm text-muted-foreground sm:border-l sm:pl-4">
