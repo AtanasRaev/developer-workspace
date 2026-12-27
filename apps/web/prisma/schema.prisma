@@ -1050,9 +1050,11 @@ model HerdrDevice {
   sequence         Int?
   lastReceiptAt    DateTime? @db.Timestamptz(3)
   freshAt          DateTime? @db.Timestamptz(3)
+  storedSessions   Int       @default(0) @ignore
   needsBaseline    Boolean   @default(dbgenerated("true"))
 
   member         WorkspaceMember      @relation(fields: [workspaceId, userId], references: [workspaceId, userId], onDelete: Cascade, onUpdate: Restrict)
+  agentSessions  HerdrAgentSession[]
   submissions    HerdrSubmission[]
   observationIds HerdrObservationId[]
   identities     HerdrAgentIdentity[]
@@ -1063,6 +1065,21 @@ model HerdrDevice {
   @@unique([workspaceId, userId, id], map: "HerdrDevice_owner_scope_key")
   @@index([workspaceId, userId])
   @@index([userId])
+}
+
+model HerdrAgentSession {
+  workspaceId    String  @db.Uuid
+  deviceId       String  @db.Uuid
+  agentSessionId String  @db.Uuid
+  slotId         String
+  provider       String
+  agentType      String
+  firstStreamId  String  @db.Uuid
+  ended          Boolean @default(false)
+
+  device HerdrDevice @relation(fields: [workspaceId, deviceId], references: [workspaceId, id], onDelete: Cascade, onUpdate: Restrict, map: "HerdrAgentSession_device_fkey")
+
+  @@id([workspaceId, deviceId, agentSessionId])
 }
 
 model HerdrSubmission {
@@ -1079,6 +1096,9 @@ model HerdrSubmission {
   observations          Json
   gapBeforeBaseline     Boolean
   attentionPositions    Int[]    @default([])
+  durableSessions       Boolean  @default(false) @ignore
+  endedSessionIds       String[] @default([]) @db.Uuid @ignore
+  baselineAttention     Int[]    @default([]) @ignore
   observationIdsPending Boolean  @default(false) @ignore
 
   device HerdrDevice @relation(fields: [workspaceId, deviceId], references: [workspaceId, id], onDelete: Cascade, onUpdate: Restrict)
@@ -1125,6 +1145,7 @@ model HerdrCoverage {
   needsRenewal          Boolean
   heartbeatReceivedAt   DateTime? @db.Timestamptz(3)
   heartbeatObservedAt   DateTime? @db.Timestamptz(3)
+  carryUntil            DateTime? @db.Timestamptz(3) @ignore
 
   device HerdrDevice       @relation(fields: [workspaceId, deviceId], references: [workspaceId, id], onDelete: Cascade, onUpdate: Restrict, map: "HerdrCoverage_device_fkey")
   agents HerdrAgentState[]

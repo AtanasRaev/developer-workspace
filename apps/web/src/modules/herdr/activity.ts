@@ -4,7 +4,7 @@ import {
   type HerdrAlertCursor,
   type HerdrMonitoring,
 } from "@devws/contracts/herdr-monitoring";
-import { HERDR_MAX_BATCH, herdrAgentTypes } from "@devws/contracts/herdr-values";
+import { HERDR_MAX_BATCH, HerdrSlotId, herdrAgentTypes } from "@devws/contracts/herdr-values";
 import { Prisma } from "@/generated/prisma/client";
 import type { listAssociations } from "./associations";
 
@@ -15,8 +15,8 @@ type Attention = Device["attention"][number];
 type AlertPage = Pick<
   Device,
   "attention" | "attentionTruncated" | "olderAlertCursor" | "newerAlertCursor"
->;
-type AlertPaging = { cursor: HerdrAlertCursor; newer: boolean };
+> & { restarted?: boolean };
+type AlertPaging = { cursor: HerdrAlertCursor; newer: boolean; durable: boolean };
 
 const freshnessMs = 90_000;
 const receiptClockSkewMs = 5_000;
@@ -75,6 +75,12 @@ function sumByAgentType(sessions: Iterable<Totals>) {
   return [...groups.values()].sort((a, b) => a.agentType.localeCompare(b.agentType));
 }
 
+// Only the internal activity reader needs the slot marker. Never expose the slot in monitoring.
+const ActivityReading = HerdrReading.extend({ slotId: HerdrSlotId.optional() });
+function sessionKey(streamId: string | undefined, id: string, type: string, durable: boolean) {
+  return `${durable ? "durable" : streamId}:${id}:${type}`;
+}
+
 export function summarizeHerdrActivity(
   ordered: ActivityRow[],
   windowStart: Date,
@@ -83,6 +89,7 @@ export function summarizeHerdrActivity(
 ) {
   type Sample = {
     at: number;
+    durable: boolean;
     status: Reading["status"];
     agentType: Reading["agentType"];
   };
@@ -103,8 +110,8 @@ export function summarizeHerdrActivity(
   let priorReceipt: number | undefined;
   let omittedHighWater: number | undefined;
 
-  function totalFor(agentSessionId: string, agentType: Reading["agentType"]) {
-    const key = `${streamId}:${agentSessionId}:${agentType}`;
+  function totalFor(agentSessionId: string, agentType: Reading["agentType"], durable: boolean) {
+    const key = sessionKey(streamId, agentSessionId, agentType, durable);
     const total = sessions.get(key) ?? {
       agentType,
       sessions: 1,
@@ -122,7 +129,8 @@ export function summarizeHerdrActivity(
     const end = Math.min(until, cutoff, heartbeat + freshnessMs);
     if (end > start) {
       countedThrough.set(agent, end);
-      totalFor(agent, sample.agentType).observedMilliseconds[sample.status] += end - start;
+      totalFor(agent, sample.agentType, sample.durable).observedMilliseconds[sample.status] +=
+        end - start;
     }
   }
 
@@ -138,13 +146,14 @@ export function summarizeHerdrActivity(
     for (const [agent, sample] of previous) close(agent, sample, until);
   }
 
-  function observe(reading: Reading, row: ActivityRow, marked?: boolean) {
+  function observe(reading: Reading & { slotId?: string }, row: ActivityRow, marked?: boolean) {
     const { agentSessionId, status, agentType } = reading;
+    const durable = reading.slotId !== undefined;
     const at = Date.parse(reading.observedAt);
     deviceTimeHighWater = Math.max(deviceTimeHighWater, at);
     // Earlier evidence can supply a duration, but never a count.
     if (marked !== undefined && at >= startOfWindow && at <= checked) {
-      const total = totalFor(agentSessionId, agentType);
+      const total = totalFor(agentSessionId, agentType, durable);
       total.observations++;
       if (marked) total.attentionEvents++;
     }
@@ -164,7 +173,7 @@ export function summarizeHerdrActivity(
           end: Math.min(at, heartbeat + freshnessMs),
         });
       }
-      previous.set(agentSessionId, { at, status, agentType });
+      previous.set(agentSessionId, { at, status, agentType, durable });
     } else if (prior?.at !== at || prior.status !== status || prior.agentType !== agentType) {
       previous.delete(agentSessionId);
     }
@@ -230,7 +239,7 @@ export function summarizeHerdrActivity(
 
     const markedPositions = new Set(row.attentionPositions);
     for (const [index, value] of row.observations.entries()) {
-      const parsed = HerdrReading.safeParse(value);
+      const parsed = ActivityReading.safeParse(value);
       if (parsed.success)
         observe(
           parsed.data,
@@ -260,13 +269,14 @@ function readAlerts(
   newer: boolean,
   limit: number,
   cursor?: HerdrAlertCursor,
+  includeBoundary = false,
 ) {
   const oldest = new Date(checkedAt.getTime() - freshnessMs);
   // A marker can be observed up to five seconds after receipt.
   const oldestReceipt = new Date(oldest.getTime() - receiptClockSkewMs);
   const [, , receiptTime, sequence, position, agentId] = cursor ?? [];
   const direction = newer ? Prisma.sql`ASC` : Prisma.sql`DESC`;
-  const comparison = newer ? Prisma.sql`>` : Prisma.sql`<`;
+  const comparison = includeBoundary ? Prisma.sql`>=` : newer ? Prisma.sql`>` : Prisma.sql`<`;
   const boundary = receiptTime
     ? Prisma.sql`AND ("attentionReceivedAt", "attentionSequence", "attentionPosition", "agentSessionId")
         ${comparison} (${new Date(receiptTime)}, ${sequence}::integer, ${position}::integer, ${agentId})`
@@ -309,6 +319,37 @@ export async function readInitialHerdrAlerts(
   );
 }
 
+// Only a live, carried boundary can move a cursor between durable streams.
+// The origin baseline rules out an unrelated older stream on the same device.
+export async function alertCursorScope(
+  db: Prisma.TransactionClient,
+  workspaceId: string,
+  currentStream: string | null,
+  checkedAt: Date,
+  cursor: HerdrAlertCursor,
+) {
+  const [device, stream, time, sequence, position, agent] = cursor;
+  const [source] = await db.$queryRaw<{ durableSessions: boolean; live: boolean }[]>`
+    SELECT b."durableSessions", EXISTS (
+      SELECT FROM "HerdrAgentState" a
+      JOIN "HerdrCoverage" c USING ("workspaceId", "deviceId", "periodSequence")
+      JOIN "HerdrSubmission" r ON r."workspaceId" = a."workspaceId"
+        AND r."deviceId" = a."deviceId" AND r.id = a."attentionReceiptId"
+      JOIN "HerdrSubmission" origin ON origin."workspaceId" = r."workspaceId"
+        AND origin."deviceId" = r."deviceId" AND origin."streamId" = r."streamId" AND origin.sequence = 0
+      WHERE a."workspaceId" = b."workspaceId" AND a."deviceId" = b."deviceId"
+        AND c."streamId" = ${currentStream}::uuid AND origin."durableSessions" AND origin."sentAt" <= b."sentAt"
+        AND a."agentSessionId" = ${agent} AND a."attentionReceivedAt" = ${new Date(time)}
+        AND a."attentionSequence" = ${sequence} AND a."attentionPosition" = ${position}
+        AND a."attentionAt" > ${new Date(checkedAt.getTime() - freshnessMs)} AND a."attentionAt" <= ${checkedAt}
+    ) AS live
+    FROM "HerdrSubmission" b WHERE b."workspaceId" = ${workspaceId}::uuid
+      AND b."deviceId" = ${device}::uuid AND b."streamId" = ${stream}::uuid AND b.sequence = 0
+  `;
+  if (source?.durableSessions) return source.live ? "durable" : "restart";
+  return stream === currentStream ? "legacy" : "restart";
+}
+
 async function listHerdrAttention(
   db: Prisma.TransactionClient,
   workspaceId: string,
@@ -319,14 +360,23 @@ async function listHerdrAttention(
   paging?: AlertPaging,
 ): Promise<AlertPage> {
   const oldestReceipt = new Date(checkedAt.getTime() - freshnessMs - receiptClockSkewMs);
-  const readPage = (newer: boolean, limit: number, cursor: HerdrAlertCursor) =>
-    readAlerts(db, workspaceId, deviceId, checkedAt, newer, limit, cursor);
-  const rows = paging ? await readPage(paging.newer, attentionLimit + 1, paging.cursor) : initial;
-  if (paging?.newer && rows.length < attentionLimit) {
-    return listHerdrAttention(db, workspaceId, deviceId, streamId, checkedAt, initial);
+  const readPage = (newer: boolean, limit: number, cursor: HerdrAlertCursor, inclusive = false) =>
+    readAlerts(db, workspaceId, deviceId, checkedAt, newer, limit, cursor, inclusive);
+  let rows = paging ? await readPage(paging.newer, attentionLimit + 1, paging.cursor) : initial;
+  let restarted = false;
+  let newer = paging?.newer;
+  if (paging?.newer && (rows.length === 0 || (!paging.durable && rows.length < attentionLimit))) {
+    restarted = paging.durable;
+    rows = initial;
+    paging = undefined;
+    newer = false;
+  } else if (paging?.durable && !newer && rows.length === 0) {
+    // All older rows cleared. Read back through the validated boundary itself.
+    newer = true;
+    rows = await readPage(true, attentionLimit + 1, paging.cursor, true);
   }
   const page = rows.slice(0, attentionLimit);
-  if (paging?.newer) page.reverse();
+  if (newer) page.reverse();
   const hasMore = rows.length > attentionLimit;
   const cursorFor = (row: (typeof rows)[number]): HerdrAlertCursor => [
     deviceId,
@@ -338,18 +388,18 @@ async function listHerdrAttention(
   ];
   const last = page.at(-1);
   const olderCursor = last && cursorFor(last);
-  const hasOlder = paging?.newer
+  const hasOlder = newer
     ? olderCursor !== undefined && (await readPage(false, 1, olderCursor)).length > 0
     : hasMore;
   const olderAlertCursor = hasOlder && olderCursor ? olderCursor.join("~") : null;
   let newerAlertCursor = null;
-  if (paging && (!paging.newer || hasMore)) {
+  if (paging && (!newer || hasMore)) {
     if (page[0]) {
       const newerCursor = cursorFor(page[0]);
-      if (paging.newer || (await readPage(true, 1, newerCursor)).length > 0) {
+      if (newer || (await readPage(true, 1, newerCursor)).length > 0) {
         newerAlertCursor = newerCursor.join("~");
       }
-    } else {
+    } else if (!paging.durable) {
       const [, , time, sequence, position] = paging.cursor;
       // Start after the preceding position so the return page includes a live boundary alert.
       // Each position in a receipt can identify at most one alert.
@@ -372,6 +422,7 @@ async function listHerdrAttention(
     }
   }
   return {
+    restarted,
     attention: page.map(({ receiptId, agentSessionId, agentType, observedAt }) => ({
       receiptId,
       agentSessionId,
@@ -419,7 +470,7 @@ export async function readRecentHerdrRows(
       -- One extra receipt can precede the hour. The next detects a tie
       -- between streams at the cutoff, where UUID order is not time order.
       WITH recent AS MATERIALIZED (
-        SELECT id, "streamId", sequence, kind, "sentAt", "receivedAt", observations, "attentionPositions",
+        SELECT id, "streamId", sequence, kind, "sentAt", "receivedAt", observations, "attentionPositions" || "baselineAttention" AS "attentionPositions",
           row_number() OVER (ORDER BY "receivedAt" DESC, "streamId", sequence DESC) AS n
         FROM "HerdrSubmission"
         WHERE "workspaceId" = ${workspaceId}::uuid AND "deviceId" = device.id
@@ -481,6 +532,7 @@ export async function readRecentHerdrRows(
   // Read the prefix once per device. The partial history index skips all
   // heartbeats. Period zero proves continuity from the baseline if receipt
   // one was a heartbeat. Otherwise replay the heartbeat receipts too.
+  // Evidence supplies durations only. Neither alert array contributes counts.
   const cutoffs = starts.map(
     (row) => Prisma.sql`(
     ${row.deviceId}::uuid, ${row.streamId}::uuid, ${row.sequence}::int,
@@ -530,13 +582,15 @@ export async function readRecentHerdrRows(
       SELECT *, NULL::timestamptz AS "coveredThrough" FROM changes
       WHERE (SELECT sum(jsonb_array_length(observations)) FROM changes) <= ${readingLimit}
       UNION ALL
-      SELECT id, sequence, kind, "sentAt", "receivedAt", observations, "attentionPositions",
-        CASE WHEN sequence = 1 THEN (SELECT last_heartbeat FROM continuous) END
+      SELECT h.id, h.sequence, h.kind, h."sentAt", h."receivedAt", h.observations,
+        h."attentionPositions", last_heartbeat FROM continuous WHERE f.cutoff > 1
+      UNION ALL
+      SELECT id, sequence, kind, "sentAt", "receivedAt", observations, "attentionPositions", NULL::timestamptz
       FROM "HerdrSubmission"
       WHERE "workspaceId" = ${workspaceId}::uuid AND "deviceId" = f."deviceId"
         AND "streamId" = f."streamId" AND kind = 'heartbeat'
-        AND sequence < CASE WHEN EXISTS (SELECT FROM continuous) THEN least(2, f.cutoff)
-          WHEN f.cutoff <= ${coverageLimit} THEN f.cutoff ELSE 0 END
+        AND NOT EXISTS (SELECT FROM continuous)
+        AND f.cutoff <= ${coverageLimit} AND sequence < f.cutoff
     ) p
     ORDER BY f."deviceId", p.sequence
   `;
@@ -583,10 +637,10 @@ export async function summarizeRecentHerdrActivity(
   );
 
   const projectSessions = new Map<string, { label: string; sessions: Set<Totals> }>();
-  for (const { agent, target, projectLabel } of associations) {
+  for (const { agent, target, projectLabel, durable } of associations) {
     if (agent.deviceId !== deviceId) continue;
     for (const type of herdrAgentTypes) {
-      const total = sessions.get(`${agent.streamId}:${agent.agentSessionId}:${type}`);
+      const total = sessions.get(sessionKey(agent.streamId, agent.agentSessionId, type, durable));
       if (!total) continue;
       const project = projectSessions.get(target.projectId) ?? {
         label: projectLabel,

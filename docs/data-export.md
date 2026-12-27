@@ -6,7 +6,7 @@
 2. Select **Account settings**.
 3. In **Export**, select **Download personal export**.
 
-The ZIP file contains your profile, preferences, session list, workspace memberships, time entries, timers, currently assigned tasks, CLI token details, and Herdr device details. Each record in `herdrDevices.json` includes the device name or `null`. The time entries include records from your Personal workspace and Team timer entries tied to your account. The CSV uses the project ID for Team entries from workspaces you have left. Team financial data is available in the workspace export.
+The ZIP file contains your profile, preferences, session list, workspace memberships, time entries, timers, currently assigned tasks, CLI token details, and Herdr device details. Each record in `herdrDevices.json` includes the device name or `null`. For a device with durable sessions in your current Personal workspace, `storedSessions` gives the number of open and ended sessions. The field is absent if the count is zero or you no longer own the workspace. The account export excludes technical agent session records and submission receipts. Readable activity history is planned with the daily totals in E1. The time entries include records from your Personal workspace and Team timer entries tied to your account. The CSV uses the project ID for Team entries from workspaces you have left. Team financial data is available in the workspace export.
 
 In `memberships.json`, each current membership includes your `shareWorkStatus` and `shareWorkProject` preferences. The workspace export excludes both preferences.
 
@@ -20,7 +20,7 @@ Open `feedback.json` for the submissions from your account. The file contains th
 2. Select **Workspace settings** for the workspace on the overview page. In **Account settings**, you can also select the workspace under **Workspace export**. Select **Next workspace page** to see more workspaces.
 3. In **Export**, select **Download workspace export**.
 
-The ZIP file contains projects and their budgets, tasks and assignments, time entries and saved rates, clients, invoices and invoice lines, payments and reversals, member names and roles, repository and pull request links, and your Herdr links in the workspace. Each Herdr link includes its saved agent type. The server saves the type from the current reading when it creates a link. If there is no current reading, it saves a null type. Invoice lines use `invoiceId` to identify their invoice. The archive includes time entry and invoice CSV files.
+The ZIP file contains projects and their budgets, tasks and assignments, time entries and saved rates, clients, invoices and invoice lines, payments and reversals, member names and roles, repository and pull request links, and your Herdr links in the workspace. Each Herdr link includes its saved agent type. For durable sessions the optional `durable` field is true and `streamId` identifies the first stream. The server saves the type from the current reading when it creates a link. If there is no current reading, it saves a null type. Invoice lines use `invoiceId` to identify their invoice. The archive includes time entry and invoice CSV files.
 
 ## GitHub attachments (Implemented in the repository)
 

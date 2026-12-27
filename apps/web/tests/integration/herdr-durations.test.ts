@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { HerdrObservations } from "@/components/app/herdr-observations";
 import { getDb, poolConfig } from "@/lib/db";
+import { readRecentHerdrRows } from "@/modules/herdr/activity";
 import { getHerdrMonitoring } from "@/modules/herdr/monitoring";
 import {
   herdrBaseline,
@@ -57,8 +58,8 @@ async function device() {
     const result = await client.query(
       `
         INSERT INTO "HerdrSubmission" ("workspaceId", "deviceId", "submissionId", "streamId",
-          sequence, kind, "sentAt", digest, observations, "gapBeforeBaseline")
-        VALUES ($1,$2,$3,$4,$5,$6,$7,decode(repeat('00',32),'hex'),$8,$9)
+          sequence, kind, "sentAt", digest, observations, "gapBeforeBaseline","durableSessions","endedSessionIds")
+        VALUES ($1,$2,$3,$4,$5,$6,$7,decode(repeat('00',32),'hex'),$8,$9,$10,$11)
       `,
       [
         workspaceId,
@@ -70,6 +71,8 @@ async function device() {
         input.sentAt,
         JSON.stringify("observations" in input ? input.observations : []),
         input.kind === "baseline" && input.gapBeforeBaseline,
+        input.kind === "baseline" && !!input.durableSessions,
+        input.kind === "baseline" ? (input.endedSessionIds ?? []) : [],
       ],
     );
     expect(result.rowCount).toBe(1);
@@ -796,4 +799,220 @@ it("explains time with zero observations only for the affected group", async () 
   expect(
     html.match(/An earlier reading can supply time while heartbeats continue\./g),
   ).toHaveLength(1);
+});
+
+it("counts A once while B joins and leaves, and excludes time without coverage", async () => {
+  const { time, submit, monitor } = await device();
+  const a = randomUUID(),
+    b = randomUUID();
+  const baseline = async (second: number, ids: string[], gap = false, ends: string[] = []) => {
+    const base = herdrBaseline(ids, time(second));
+    base.durableSessions = true;
+    base.gapBeforeBaseline = gap;
+    base.endedSessionIds = ends;
+    base.observations.forEach((row, i) => {
+      row.slotId = String(i).repeat(64);
+    });
+    await submit(base);
+    await submit({ ...herdrSignal(base, 1), sentAt: base.sentAt });
+    return base;
+  };
+  await baseline(-160, [a]);
+  await baseline(-130, [a, b]);
+  const alone = await baseline(-100, [a], false, [b]);
+  await submit({ ...herdrSignal(alone, 2, "gap"), sentAt: time(-80) });
+  const restart = await baseline(-50, [a], true);
+  await submit({ ...herdrSignal(restart, 2, "gap"), sentAt: time(-20) });
+  expect((await monitor()).activity.byAgentType).toMatchObject([
+    { sessions: 2, observations: 5, observedMilliseconds: { working: 110000, blocked: 30000 } },
+  ]);
+});
+
+it("uses heartbeat coverage for a quiet durable agent and stops at expiry", async () => {
+  const { id, time, submit, monitor } = await device();
+  const agentSessionId = randomUUID();
+  const baseline = async (second: number, status: "working" | "blocked") => {
+    const base = herdrBaseline([agentSessionId], time(second));
+    base.durableSessions = true;
+    Object.assign(base.observations[0]!, { status, slotId: "c".repeat(64) });
+    await submit(base);
+    await submit({ ...herdrSignal(base, 1), sentAt: base.sentAt });
+    return base;
+  };
+  const workingSince = async () =>
+    (
+      await db.herdrAgentState.findFirstOrThrow({
+        where: { workspaceId, deviceId: id, agentSessionId },
+      })
+    ).workingSince?.toISOString();
+  const first = await baseline(-400, "working");
+  await submit({ ...herdrSignal(first, 2), sentAt: time(-340) });
+  await baseline(-280, "working");
+  expect(await workingSince()).toBe(first.sentAt);
+  const renewed = await baseline(-160, "working");
+  expect(await workingSince()).toBe(renewed.sentAt);
+  await submit({ ...herdrSignal(renewed, 2), sentAt: time(-100) });
+  await submit({ ...herdrSignal(renewed, 3), sentAt: time(-40) });
+  const blocked = await baseline(-10, "blocked");
+  expect((await monitor()).attention).toMatchObject([
+    { agentSessionId, observedAt: blocked.sentAt },
+  ]);
+});
+
+it("uses a marked baseline before the hour for duration only", async () => {
+  const { time, submit, id, monitor } = await device();
+  const agent = randomUUID();
+  const inventory = async (second: number, status: "working" | "blocked") => {
+    const base = herdrBaseline([agent], time(second));
+    base.durableSessions = true;
+    Object.assign(base.observations[0]!, { status, slotId: "b".repeat(64) });
+    await submit(base);
+    return base;
+  };
+  const before = await inventory(-3950, "working");
+  await heartbeats(id, before.streamId, 0, time(-3940), 1);
+  const marked = await inventory(-3900, "blocked");
+  await heartbeats(id, marked.streamId, 0, time(-3890), 130);
+  expect(
+    await db.$queryRaw`SELECT "baselineAttention" FROM "HerdrSubmission" WHERE "workspaceId"=${workspaceId}::uuid AND "deviceId"=${id}::uuid AND "streamId"=${marked.streamId}::uuid AND sequence=0`,
+  ).toEqual([{ baselineAttention: [1] }]);
+  expect((await monitor()).activity).toMatchObject({
+    limited: false,
+    byAgentType: [
+      {
+        observations: 0,
+        attentionEvents: 0,
+        sessions: 1,
+        observedMilliseconds: { blocked: 3600000 },
+      },
+    ],
+  });
+});
+
+it("bounds durable time by independent coverage across three streams (61402)", async () => {
+  let seed = 61402;
+  const pick = (n: number) => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) % n;
+  for (let trial = 0; trial < 48; trial++) {
+    const { time, submit, monitor } = await device();
+    const agent = randomUUID();
+    let working = 0,
+      idle = 0;
+    for (let i = 0; i < 3; i++) {
+      const skew = [-8, 0, 4][pick(3)]!;
+      const start = -600 + 180 * i;
+      const beat = start + 10 + pick(10);
+      const change = beat + 15 + pick(15);
+      const gap = change + 20 + pick(10);
+      const base = herdrBaseline([agent], time(start + skew));
+      base.durableSessions = true;
+      base.gapBeforeBaseline = i > 0;
+      base.observations[0]!.slotId = "d".repeat(64);
+      await submit(base, time(start));
+      await submit({ ...herdrSignal(base, 1), sentAt: time(beat + skew) }, time(beat));
+      await submit(
+        herdrObservationBatch(base, base.observations, 2, "idle", time(change + skew)),
+        time(change),
+      );
+      await submit({ ...herdrSignal(base, 3, "gap"), sentAt: time(gap + skew) }, time(gap));
+      working += (change + skew - beat) * 1000;
+      idle += (Math.min(gap, gap + skew) - change - skew) * 1000;
+    }
+    expect((await monitor()).activity.byAgentType).toMatchObject([
+      {
+        sessions: 1,
+        observations: 6,
+        observedMilliseconds: { working, idle, blocked: 0, done: 0 },
+      },
+    ]);
+  }
+});
+
+it("compares legacy trigger results with independent intervals (61401)", async () => {
+  let seed = 61401;
+  const pick = (n: number) =>
+    Math.floor(((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32) * n);
+  for (let trial = 0; trial < 32; trial++) {
+    const { time, submit, monitor } = await device();
+    const ids = [randomUUID(), randomUUID()];
+    let working = 0,
+      blocked = 0,
+      observations = 0;
+    for (let i = 0; i < 3; i++) {
+      const start = -800 + i * 240;
+      const skew = [-8, 0, 4][pick(3)]!;
+      const beat = start + 10 + pick(10);
+      const change = beat + 20 + pick(10);
+      const renewed = change + 10;
+      const end = renewed + 20 + pick(30);
+      const gap = pick(2) === 1;
+      const base = herdrBaseline(ids, time(start + skew));
+      base.observations[1]!.status = "working";
+      await submit(base, time(start));
+      await submit({ ...herdrSignal(base, 1), sentAt: time(beat) }, time(beat));
+      await submit(
+        herdrObservationBatch(base, base.observations, 2, "blocked", time(change + skew)),
+        time(change),
+      );
+      await submit({ ...herdrSignal(base, 3), sentAt: time(renewed) }, time(renewed));
+      const late = base.observations.filter(() => pick(2) === 1);
+      if (late.length)
+        await submit(
+          {
+            ...herdrObservationBatch(base, late, 4, "idle", time(change + skew - 1)),
+            sentAt: time(renewed + 5),
+          },
+          time(renewed + 5),
+        );
+      if (gap)
+        await submit(
+          { ...herdrSignal(base, late.length ? 5 : 4, "gap"), sentAt: time(end + skew) },
+          time(end),
+        );
+      working += 2 * (change + skew - beat) * 1000;
+      blocked +=
+        (2 - late.length) * ((gap ? end + Math.min(0, skew) : renewed + 90) - change - skew) * 1000;
+      observations += 4 + late.length;
+    }
+    expect((await monitor()).activity.byAgentType).toEqual([
+      {
+        agentType: "codex",
+        sessions: 6,
+        observations,
+        attentionEvents: 6,
+        observedMilliseconds: { working, idle: 0, blocked, done: 0 },
+      },
+    ]);
+  }
+});
+
+it("reads a bounded prefix from a large receipt table with the default planner", async () => {
+  // Give the planner real statistics even when this test runs alone.
+  const target = await device();
+  for (let i = 0; i < 8; i++) {
+    const { id, time, submit } = i === 0 ? target : await device();
+    const base = herdrBaseline([randomUUID()], time(-24000));
+    await submit(base);
+    await heartbeats(id, base.streamId, 0, time(-23990), 800);
+  }
+  await client.query('ANALYZE "HerdrSubmission"');
+  await db.$transaction(async (tx) => {
+    const counts = async () =>
+      (
+        await tx.$queryRaw<{ sequential: bigint; indexed: bigint }[]>`
+ SELECT seq_tup_read AS sequential,idx_tup_fetch AS indexed FROM pg_stat_xact_user_tables
+ WHERE relname='HerdrSubmission' AND schemaname=current_schema()`
+      )[0]!;
+    const before = await counts();
+    const rows = await readRecentHerdrRows(tx, workspaceId, target.id, new Date());
+    expect(
+      rows
+        .get(target.id)
+        ?.filter((row) => row.evidence)
+        .map((row) => row.sequence),
+    ).toEqual([0, 1]);
+    expect(await tx.$queryRaw`SHOW enable_seqscan`).toEqual([{ enable_seqscan: "on" }]);
+    const after = await counts();
+    expect(after.sequential - before.sequential).toBe(0n);
+    expect(after.indexed - before.indexed).toBeLessThan(512n);
+  });
 });

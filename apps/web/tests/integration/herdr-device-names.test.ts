@@ -17,6 +17,7 @@ import { GET as monitor } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/ro
 import { getDb } from "@/lib/db";
 import { BASE_URL } from "../setup/auth-request";
 import { exportFiles } from "../setup/export-zip";
+import { captureLogs } from "../setup/logs";
 import { resetTestDatabase } from "../setup/reset-db";
 import { createSignedInUser } from "../setup/users";
 
@@ -81,6 +82,33 @@ it("keeps the ID, accepts duplicate names and exports the latest name after revo
   expect(await monitoring.text()).not.toContain(named.name);
   const files = await exportFiles(await accountExport(request()));
   expect(JSON.parse(files["herdrDevices.json"]!)).toContainEqual(expect.objectContaining(named));
+});
+
+it("rejects invisible names on writes and keeps earlier names readable", async () => {
+  const device = await register("Desk");
+  for (const name of [
+    "\u200b",
+    "\u2060",
+    "\u180e",
+    "\u00ad",
+    "\ufe0f",
+    "\u2800",
+    "\u115f",
+    "\u3164",
+    " \u0300\u200d ",
+  ]) {
+    expect(HerdrEnrollmentInput.safeParse({ enroll: true, name }).success).toBe(false);
+    expect(RenameHerdrDeviceInput.safeParse({ name }).success).toBe(false);
+  }
+  await db.herdrDevice.update({ where: { id: device.id }, data: { name: "\u200b" } });
+  expect((await list(request(), context())).status).toBe(200);
+  const logs = captureLogs();
+  try {
+    expect((await rename(request("PATCH", { name: "👩‍💻" }), context(device.id))).status).toBe(200);
+    expect(logs.lines().map((line) => line.event)).not.toContain("api.request");
+  } finally {
+    logs.restore();
+  }
 });
 
 it("shows plain text beside the matching ID on both pages", async () => {

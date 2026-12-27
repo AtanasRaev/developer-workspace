@@ -200,14 +200,27 @@ export async function writePersonalRows(
       select: fields.ProjectTerminalToken,
     }),
   );
-  await rows.json("herdrDevices", (page) =>
-    db.herdrDevice.findMany({
+  await rows.json("herdrDevices", async (page) => {
+    const devices = await db.herdrDevice.findMany({
       ...page,
       where: account,
       orderBy: { id: "asc" },
       select: fields.HerdrDevice,
-    }),
-  );
+    });
+    if (!devices.length) return [];
+    // The trigger owns the counter. Only the current Personal owner can read it.
+    const counts = await db.$queryRaw<{ id: string; storedSessions: number }[]>`
+      SELECT d.id, d."storedSessions" FROM "HerdrDevice" d
+      JOIN "Workspace" w ON w.id = d."workspaceId" AND w.type = 'PERSONAL' AND w."ownerId" = d."userId"
+      JOIN "WorkspaceMember" m ON m."workspaceId" = w.id AND m."userId" = d."userId" AND m.role = 'OWNER'
+      WHERE d."userId" = ${userId}::uuid AND d."storedSessions" > 0
+        AND d.id = ANY(${devices.map(({ id }) => id)}::uuid[])
+    `;
+    const byId = new Map(counts.map(({ id, storedSessions }) => [id, storedSessions]));
+    return devices.map((device) =>
+      byId.has(device.id) ? { ...device, storedSessions: byId.get(device.id) } : device,
+    );
+  });
   await rows.json(
     "feedback",
     (page) =>
