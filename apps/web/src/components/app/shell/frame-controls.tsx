@@ -12,6 +12,7 @@ const titles: Record<string, string> = {
   members: "Team members",
   presence: "Online presence",
   projects: "Projects",
+  github: "GitHub",
   settings: "Workspace settings",
   time: "Time overview",
   "work-status": "Work status",
