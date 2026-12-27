@@ -1205,7 +1205,11 @@ it("checks provider values under the runtime role before it updates coverage", a
   });
 });
 
-function durableInventory(ids: string[], ms: number, status: "working" | "blocked" = "working") {
+function durableInventory(
+  ids: string[],
+  ms: number,
+  status: "working" | "blocked" | "done" = "working",
+) {
   const base = herdrBaseline(ids, reviewTime(ms));
   base.durableSessions = true;
   for (const [i, r] of base.observations.entries()) {
@@ -1214,6 +1218,159 @@ function durableInventory(ids: string[], ms: number, status: "working" | "blocke
   }
   return base;
 }
+
+it.each([
+  { prior: "working", count: 1 },
+  { prior: "blocked", count: 0 },
+  { prior: "idle", count: 0 },
+  { prior: "unknown", count: 0 },
+  { prior: "done", count: 0 },
+] as const)("checks finished turns from $prior to Done", async ({ prior, count }) => {
+  const base = herdrBaseline([randomUUID()], reviewTime(0));
+  const agent = base.observations[0]!;
+  agent.status = prior;
+  const { submit, monitor } = await startReviewStream(base);
+  await submit(timedSignal(base, 1, 1000), reviewTime(1000));
+  const done = timedReading(base, agent, 2, "done", 2000);
+  await submit(done, done.sentAt);
+  await submit(done, done.sentAt);
+  await submit(timedReading(base, agent, 3, "done", 3000), reviewTime(3000));
+  expect((await monitor(reviewTime(4000))).activity.byAgentType).toMatchObject([
+    { finishedTurns: count, attentionEvents: 0 },
+  ]);
+});
+
+it("saves finished turns by batch position and keeps attention separate", async () => {
+  const { base, submit, monitor } = await startStream([]);
+  const [a, b] = herdrBaseline().observations;
+  const readings = [
+    "done",
+    "working",
+    "working",
+    "done",
+    "done",
+    "working",
+    "done",
+    "blocked",
+    "done",
+  ] as const;
+  const batch = {
+    ...herdrSignal(base, 2),
+    kind: "observations",
+    observations: readings.map((status, index) => ({
+      ...(index === 2 ? b! : a!),
+      status,
+      observationId: randomUUID(),
+      order: index + 1,
+      observedAt: new Date(Date.parse(base.sentAt) + 100 + index).toISOString(),
+    })),
+  };
+  const saved = await submit(batch);
+  expect(saved.attentionPositions).toEqual([8]);
+  expect(
+    await runtime.$queryRaw`SELECT "finishedPositions" FROM "HerdrSubmission" WHERE id=${saved.id}::uuid`,
+  ).toEqual([{ finishedPositions: [4, 7] }]);
+  expect((await monitor()).activity.byAgentType).toMatchObject([
+    { sessions: 2, finishedTurns: 2, attentionEvents: 1 },
+  ]);
+});
+
+it.each([89_999, 90_000])("checks finished turns when Done arrives %i ms late", async (age) => {
+  const base = herdrBaseline([randomUUID()], reviewTime(0));
+  const { submit, monitor } = await startReviewStream(base);
+  await submit(timedSignal(base, 1, 1000), reviewTime(1000));
+  await submit(timedSignal(base, 2, 60000), reviewTime(60000));
+  await submit(
+    timedReading(base, base.observations[0]!, 3, "done", 10000, 65000),
+    reviewTime(10000 + age),
+  );
+  expect((await monitor(reviewTime(101000))).activity.byAgentType).toMatchObject([
+    { finishedTurns: Number(age < 90_000) },
+  ]);
+});
+
+it.each([
+  "no heartbeat",
+  "gap",
+  "expired",
+  "late",
+  "tie",
+  "different type",
+  "legacy age",
+  "revoked",
+] as const)("excludes finished turns with %s", async (reason) => {
+  const base = herdrBaseline([randomUUID()], reviewTime(0));
+  const { id, submit, monitor } = await startReviewStream(base);
+  let seq = 0;
+  async function signal(ms: number, kind?: "gap") {
+    await submit(timedSignal(base, ++seq, ms, kind), reviewTime(ms));
+  }
+  if (reason !== "no heartbeat") await signal(1000);
+  if (reason === "gap") await signal(2000, "gap");
+  if (reason === "legacy age") await signal(60000);
+  if (reason === "expired") await signal(91000);
+  const agent = { ...base.observations[0]! };
+  if (reason === "different type") agent.agentType = "claude";
+  if (reason === "late" || reason === "tie")
+    await submit(timedReading(base, agent, ++seq, "working", 3000), reviewTime(3000));
+  const time = reason === "expired" || reason === "legacy age" ? 92000 : 4000;
+  const input = timedReading(
+    base,
+    agent,
+    ++seq,
+    "done",
+    reason === "late" ? 2000 : reason === "tie" ? 3000 : time,
+    time,
+  );
+  if (reason === "revoked") {
+    await db.herdrDevice.update({ where: { id }, data: { revokedAt: new Date(reviewTime(3500)) } });
+    await expect(submit(input, input.sentAt)).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
+  } else if (reason === "gap") {
+    await expect(submit(input, input.sentAt)).rejects.toMatchObject({ code: "CONFLICT" });
+  } else await submit(input, input.sentAt);
+  expect(
+    await runtime.$queryRaw`SELECT "finishedPositions" FROM "HerdrSubmission" WHERE "deviceId"=${id}::uuid AND cardinality("finishedPositions")>0`,
+  ).toEqual([]);
+  expect(
+    (await monitor(reviewTime(time + 1000))).activity.byAgentType.every(
+      (row) => row.finishedTurns === 0,
+    ),
+  ).toBe(true);
+});
+
+it.each([
+  "baseline",
+  "reading",
+  "gapBeforeBaseline",
+  "gap",
+  "expired",
+  "replaced",
+  "ended",
+] as const)("checks durable finished turns after quiet work with %s", async (form) => {
+  const ids = [randomUUID(), randomUUID()];
+  const base = durableInventory(ids, 0);
+  const { submit, monitor } = await startReviewStream(base);
+  await submit(timedSignal(base, 1, 1000), reviewTime(1000));
+  await submit(timedSignal(base, 2, 60000), reviewTime(60000));
+  if (form === "reading") {
+    await submit(timedReading(base, base.observations[1]!, 3, "done", 120000), reviewTime(120000));
+  } else {
+    if (form === "gap") await submit(timedSignal(base, 3, 100000, "gap"), reviewTime(100000));
+    const next = durableInventory(
+      [ids[0]!, form === "replaced" ? randomUUID() : ids[1]!],
+      form === "expired" ? 150000 : 120000,
+    );
+    next.gapBeforeBaseline = form === "gapBeforeBaseline" || form === "gap";
+    if (form === "ended") {
+      next.endedSessionIds = [ids[1]!];
+      next.observations.pop();
+    } else next.observations[1]!.status = "done";
+    await submit(next, next.sentAt);
+  }
+  expect((await monitor(reviewTime(151000))).activity.byAgentType).toMatchObject([
+    { finishedTurns: Number(form === "reading" || form === "baseline"), attentionEvents: 0 },
+  ]);
+});
 
 it.each([2, 5, 30])("keeps the start and alerts once after %i quiet minutes", async (minutes) => {
   const ids = [randomUUID(), randomUUID()];
@@ -1480,14 +1637,16 @@ it("matches ordered state, alert, deadlines and Working in 300 durable histories
     });
     for (const [index, row] of rows.entries()) {
       const where = `trial ${trial}, receipt ${index}`;
-      const insert = (row: (typeof rows)[number]) => runtime.$queryRaw<{ markers: number[] }[]>`
+      const insert = (row: (typeof rows)[number]) => runtime.$queryRaw<
+        { markers: number[]; finishedPositions: number[] }[]
+      >`
         INSERT INTO "HerdrSubmission" ("workspaceId","deviceId","submissionId","streamId",
           sequence,kind,"sentAt",digest,observations,"gapBeforeBaseline","durableSessions","endedSessionIds")
         SELECT ${workspaceId}::uuid,${id}::uuid,${row.id}::uuid,${row.streamId}::uuid,
           ${row.sequence},${row.kind},${row.sentAt},decode(repeat('00',32),'hex'),
           ${JSON.stringify(row.observations)}::jsonb,${row.gapBeforeBaseline},${row.kind === "baseline"},${row.endedSessionIds}::uuid[]
         FROM set_config('herdr_test.received_at', ${row.receivedAt.toISOString()}, true)
-        RETURNING "attentionPositions" || "baselineAttention" AS markers
+        RETURNING "attentionPositions" || "baselineAttention" AS markers, "finishedPositions"
       `;
       const state = () => runtime.$queryRaw`
         SELECT a.status,a."workingSince",a."attentionAt" AS "alertAt",c."carryUntil",
@@ -1497,7 +1656,7 @@ it("matches ordered state, alert, deadlines and Working in 300 durable histories
       `;
       if (row.conflict) {
         const events = () =>
-          runtime.$queryRaw`SELECT count(*),sum(cardinality("attentionPositions")+cardinality("baselineAttention")) FROM "HerdrSubmission" WHERE "workspaceId"=${workspaceId}::uuid AND "deviceId"=${id}::uuid`;
+          runtime.$queryRaw`SELECT count(*),sum(cardinality("attentionPositions")+cardinality("baselineAttention")+cardinality("finishedPositions")) FROM "HerdrSubmission" WHERE "workspaceId"=${workspaceId}::uuid AND "deviceId"=${id}::uuid`;
         const before = await events();
         expect(await insert(row.conflict), where).toEqual([]);
         expect(await state(), where).toEqual([snapshots[index - 1]]);
@@ -1505,6 +1664,7 @@ it("matches ordered state, alert, deadlines and Working in 300 durable histories
       }
       const [saved] = await insert(row);
       expect(saved?.markers, where).toEqual(row.attentionPositions);
+      expect(saved?.finishedPositions, where).toEqual(row.finishedPositions);
       expect(await state(), where).toEqual([snapshots[index]]);
     }
   }
@@ -2432,28 +2592,30 @@ it.each([false, true])(
   },
 );
 
-it.each(["baseline", "reading"])(
-  "requires ordered evidence after late Unknown before Blocked by %s",
-  async (form) => {
-    const ids = [randomUUID()];
-    const base = durableInventory(ids, 0);
-    const a = base.observations[0]!;
-    const { submit, monitor } = await startReviewStream(base);
-    await submit(timedSignal(base, 1, 1000), reviewTime(1000));
-    await submit(timedReading(base, a, 2, "working", 20000), reviewTime(20000));
-    await submit(timedReading(base, a, 3, "unknown", 19000, 22000), reviewTime(22000));
-    await submit(timedSignal(base, 4, 50000), reviewTime(50000));
-    await submit(timedSignal(base, 5, 100000), reviewTime(100000));
-    if (form === "baseline") {
-      const next = durableInventory(ids, 140000, "blocked");
-      await submit(next, next.sentAt);
-      await submit(timedSignal(next, 1, 141000), reviewTime(141000));
-    } else {
-      await submit(timedReading(base, a, 6, "blocked", 140000), reviewTime(140000));
-    }
-    expect(await monitor(reviewTime(142000))).toMatchObject({
-      attention: [],
-      activity: { byAgentType: [{ attentionEvents: 0 }] },
-    });
-  },
-);
+it.each([
+  ["baseline", "blocked"],
+  ["reading", "blocked"],
+  ["baseline", "done"],
+  ["reading", "done"],
+] as const)("requires ordered evidence after late Unknown for %s to %s", async (form, status) => {
+  const ids = [randomUUID()];
+  const base = durableInventory(ids, 0);
+  const a = base.observations[0]!;
+  const { submit, monitor } = await startReviewStream(base);
+  await submit(timedSignal(base, 1, 1000), reviewTime(1000));
+  await submit(timedReading(base, a, 2, "working", 20000), reviewTime(20000));
+  await submit(timedReading(base, a, 3, "unknown", 19000, 22000), reviewTime(22000));
+  await submit(timedSignal(base, 4, 50000), reviewTime(50000));
+  await submit(timedSignal(base, 5, 100000), reviewTime(100000));
+  if (form === "baseline") {
+    const next = durableInventory(ids, 140000, status);
+    await submit(next, next.sentAt);
+    await submit(timedSignal(next, 1, 141000), reviewTime(141000));
+  } else {
+    await submit(timedReading(base, a, 6, status, 140000), reviewTime(140000));
+  }
+  expect(await monitor(reviewTime(142000))).toMatchObject({
+    attention: [],
+    activity: { byAgentType: [{ attentionEvents: 0, finishedTurns: 0 }] },
+  });
+});

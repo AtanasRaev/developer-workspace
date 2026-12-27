@@ -2801,7 +2801,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           operationId: "getHerdrMonitoring",
           summary: "Read Herdr monitoring as the Personal workspace owner.",
           description:
-            "Current readings and observation history include the provider. Reads without Personal setup repair or session refresh. A missing workspace or membership gives 404. A member without the Owner role gets 403.",
+            "Current readings and observation history include the provider. Activity includes finishedTurns for each agent type and linked project. A finished turn is an observed change from Working to Done. Reads without Personal setup repair or session refresh. A missing workspace or membership gives 404. A member without the Owner role gets 403.",
           security: SESSION_SECURITY,
           parameters: [workspaceIdParameter, ...queryParameters(HerdrMonitoringQuery.shape)],
           responses: {

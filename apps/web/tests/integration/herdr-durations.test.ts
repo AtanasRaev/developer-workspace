@@ -689,6 +689,27 @@ it("checks the start of a retained baseline after a backward clock step", async 
   expect((await monitor()).activity).toMatchObject({ limited: false, byAgentType: [] });
 });
 
+it("counts only retained finished turns in a limited hour", async () => {
+  const { time, submit, monitor } = await device();
+  const base = herdrBaseline([randomUUID()], time(-60));
+  await submit(base);
+  await submit({ ...herdrSignal(base, 1), sentAt: time(-59) });
+  for (const [seq, status] of [
+    [2, "done"],
+    [3, "working"],
+    [4, "done"],
+  ] as const) {
+    const sentAt = time(-59 + seq);
+    await submit({ ...herdrObservation(base, base.observations[0]!, seq, status, sentAt), sentAt });
+  }
+  for (let seq = 5; seq < 260; seq++)
+    await submit({ ...herdrSignal(base, seq), sentAt: time(-54 + seq / 5) });
+  expect((await monitor()).activity).toMatchObject({
+    limited: true,
+    byAgentType: [{ observations: 1, finishedTurns: 1 }],
+  });
+});
+
 it("checks heartbeat expiry for a fast reading outside the latest 256 submissions", async () => {
   const { time, submit, monitor } = await device();
   const base = herdrBaseline([randomUUID()], time(-540));
@@ -859,35 +880,44 @@ it("uses heartbeat coverage for a quiet durable agent and stops at expiry", asyn
   ]);
 });
 
-it("uses a marked baseline before the hour for duration only", async () => {
-  const { time, submit, id, monitor } = await device();
-  const agent = randomUUID();
-  const inventory = async (second: number, status: "working" | "blocked") => {
-    const base = herdrBaseline([agent], time(second));
-    base.durableSessions = true;
-    Object.assign(base.observations[0]!, { status, slotId: "b".repeat(64) });
-    await submit(base);
-    return base;
-  };
-  const before = await inventory(-3950, "working");
-  await heartbeats(id, before.streamId, 0, time(-3940), 1);
-  const marked = await inventory(-3900, "blocked");
-  await heartbeats(id, marked.streamId, 0, time(-3890), 130);
-  expect(
-    await db.$queryRaw`SELECT "baselineAttention" FROM "HerdrSubmission" WHERE "workspaceId"=${workspaceId}::uuid AND "deviceId"=${id}::uuid AND "streamId"=${marked.streamId}::uuid AND sequence=0`,
-  ).toEqual([{ baselineAttention: [1] }]);
-  expect((await monitor()).activity).toMatchObject({
-    limited: false,
-    byAgentType: [
+it.each(["blocked", "done"] as const)(
+  "uses a marked %s baseline before the hour for duration only",
+  async (status) => {
+    const { time, submit, id, monitor } = await device();
+    const agent = randomUUID();
+    const inventory = async (second: number, status: "working" | "blocked" | "done") => {
+      const base = herdrBaseline([agent], time(second));
+      base.durableSessions = true;
+      Object.assign(base.observations[0]!, { status, slotId: "b".repeat(64) });
+      await submit(base);
+      return base;
+    };
+    const before = await inventory(-3950, "working");
+    await heartbeats(id, before.streamId, 0, time(-3940), 1);
+    const marked = await inventory(-3900, status);
+    await heartbeats(id, marked.streamId, 0, time(-3890), 130);
+    expect(
+      await db.$queryRaw`SELECT "baselineAttention","finishedPositions" FROM "HerdrSubmission" WHERE "workspaceId"=${workspaceId}::uuid AND "deviceId"=${id}::uuid AND "streamId"=${marked.streamId}::uuid AND sequence=0`,
+    ).toEqual([
       {
-        observations: 0,
-        attentionEvents: 0,
-        sessions: 1,
-        observedMilliseconds: { blocked: 3600000 },
+        baselineAttention: status === "blocked" ? [1] : [],
+        finishedPositions: status === "done" ? [1] : [],
       },
-    ],
-  });
-});
+    ]);
+    expect((await monitor()).activity).toMatchObject({
+      limited: false,
+      byAgentType: [
+        {
+          observations: 0,
+          attentionEvents: 0,
+          sessions: 1,
+          finishedTurns: 0,
+          observedMilliseconds: { [status]: 3600000 },
+        },
+      ],
+    });
+  },
+);
 
 it("bounds durable time by independent coverage across three streams (61402)", async () => {
   let seed = 61402;
@@ -979,6 +1009,7 @@ it("compares legacy trigger results with independent intervals (61401)", async (
         sessions: 6,
         observations,
         attentionEvents: 6,
+        finishedTurns: 0,
         observedMilliseconds: { working, idle: 0, blocked, done: 0 },
       },
     ]);

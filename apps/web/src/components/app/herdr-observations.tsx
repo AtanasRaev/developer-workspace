@@ -31,13 +31,23 @@ function ActivityTotalsList({
   return (
     <ul className="grid gap-2">
       {totals.map(
-        ({ agentType, sessions, observations, attentionEvents, observedMilliseconds }) => (
+        ({
+          agentType,
+          sessions,
+          observations,
+          attentionEvents,
+          finishedTurns,
+          observedMilliseconds,
+        }) => (
           <li key={agentType}>
             <Heading className="font-semibold">{agentType}</Heading>
             <p>
-              {sessions} {sessions === 1 ? "session" : "sessions"} · {observations}{" "}
-              {observations === 1 ? "observation" : "observations"} · {attentionEvents}{" "}
-              {attentionEvents === 1 ? "attention event" : "attention events"}
+              <span>
+                {sessions} {sessions === 1 ? "session" : "sessions"} · {observations}{" "}
+                {observations === 1 ? "observation" : "observations"} · {attentionEvents}{" "}
+                {attentionEvents === 1 ? "attention event" : "attention events"}
+              </span>{" "}
+              · {finishedTurns} {finishedTurns === 1 ? "finished turn" : "finished turns"}
             </p>
             {observations === 0 && Object.values(observedMilliseconds).some((ms) => ms > 0) && (
               <p>An earlier reading can supply time while heartbeats continue.</p>
@@ -223,15 +233,18 @@ export function HerdrObservations({
             <div className="mt-2 grid gap-2">
               <h4 className="font-semibold">Activity by agent type</h4>
               <p>
-                Last hour. Gaps and incomplete intervals can reduce coverage.
+                Last hour. Gaps and incomplete intervals can reduce coverage. A finished turn is an
+                observed change from Working to Done. It says nothing about the result. Short turns
+                between readings can go undetected. Working can include commands that still run in
+                the background after an agent answers because Herdr reports the agent as working.
                 {device.readings.some((reading) => !("firstStreamId" in reading)) &&
                   " The current connector counts a run again when a new stream starts. This can happen when another agent starts or stops."}
               </p>
               {device.activity.limited && (
                 <p>
-                  Observation and attention counts use up to the latest 256 submissions in the last
-                  hour. Durations can be shorter than the actual time. Some agents can be missing
-                  from the summary.
+                  Counts of observations, attention events, and finished turns use up to the latest
+                  256 submissions in the last hour. Durations can be shorter than the actual time.
+                  Some agents can be missing from the summary.
                 </p>
               )}
               {device.activity.byAgentType.length ? (

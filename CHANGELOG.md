@@ -4,6 +4,11 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Herdr finished turns (Implemented, D1)
+
+- **Recent observed activity** shows finished turns by agent type and linked project. A finished turn is an observed change from Working to Done. It gives no information about the result. The monitor can miss short turns. The server cannot distinguish an interrupt that the program reports as Done.
+- The server sends `finishedTurns` in activity totals. The database trigger saves marks on new receipts only. There is no backfill. The connector and submission format stay the same.
+
 ### Herdr report ownership (Implemented)
 
 - The herdr-core connector accepts a replacement report after a backward clock change, even if the list arrives late. A change of foreground program cannot transfer the first report while the process start time is unavailable. A known program cannot use an agent alias to keep a run.

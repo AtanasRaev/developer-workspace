@@ -600,6 +600,10 @@ The additive migration `20261215200000_herdr_activity` adds a recent-receipt ind
 
 The app runtime gains column-level SELECT on `HerdrSubmission.attentionPositions`. The trigger determines the marker. The app runtime gains no INSERT or UPDATE access to the column. The migration removes PUBLIC and non-owner default EXECUTE grants from the trigger function.
 
+Migration `20261227130000_herdr_finished_turns` adds `HerdrSubmission.finishedPositions` and replaces both activity functions in one transaction. Each value is the one-based position of a **Done** reading that follows **Working**. The same column applies to observation batches and durable baselines. Only the trigger determines which readings qualify. There is no backfill. Earlier receipts keep an empty array. An open session can supply the preceding **Working** reading.
+
+The migration keeps the function signatures, owners, search paths and permissions. The runtime and backup roles can read the new column. The runtime cannot insert or update it. Apply the migration before the new server. For an application rollback, keep the migration and grants. The earlier server can still insert receipts without the column.
+
 ## Onboarding preference (Implemented, v0.8)
 
 The migration adds `UserPreferences.onboardingHidden` with a default of `false`. The app derives checklist status from Personal workspace records. The runtime can update only `onboardingHidden` and `updatedAt` on this table. The role setup scripts apply the same grants.
