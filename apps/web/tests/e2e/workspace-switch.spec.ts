@@ -1,4 +1,4 @@
-import type { Locator, Page } from "@playwright/test";
+import type { CDPSession, Locator, Page } from "@playwright/test";
 import { E2E_USERS } from "./support/env";
 import { expect, signUp, test } from "./support/fixtures";
 import { scanAccessibility } from "./support/scan-accessibility";
@@ -569,6 +569,53 @@ test("a loading press cannot consume a later click without a new press", async (
   }
 });
 
+// Listen before the document handlers. Chromium can target a link near the finger
+// and close the disclosure before touchstart reaches it.
+async function startTouch(
+  page: Page,
+  session: CDPSession,
+  x: number,
+  y: number,
+  hit: string,
+  open = true,
+) {
+  const start = await page.evaluateHandle(() => {
+    const menu = document.querySelector<HTMLDetailsElement>("aside details")!;
+    function state(event: Event, { clientX, clientY }: PointerEvent | Touch) {
+      const node = document.elementFromPoint(clientX, clientY)!;
+      return {
+        open: menu.open,
+        inside: menu.contains(event.target as Node),
+        hit: node.closest("a,button,summary")?.localName ?? node.localName,
+        target: (event.target as Element).localName,
+      };
+    }
+    const result = {} as Record<"pointer" | "touch", ReturnType<typeof state>>;
+    const options = { capture: true, once: true, passive: true };
+    window.addEventListener(
+      "pointerdown",
+      (event) => {
+        result.pointer = state(event, event);
+      },
+      options,
+    );
+    window.addEventListener(
+      "touchstart",
+      (event) => {
+        result.touch = state(event, event.changedTouches[0]!);
+      },
+      options,
+    );
+    return result;
+  });
+  await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+  const { pointer, touch } = await start.jsonValue();
+  await start.dispose();
+  expect(pointer, `pointerdown at (${x}, ${y})`).toMatchObject({ open, inside: true, hit });
+  expect(touch, `touchstart at (${x}, ${y})`).toEqual(pointer);
+  return touch;
+}
+
 test("a touch anywhere in the switch can activate only its original control", async ({ page }) => {
   test.setTimeout(180_000);
   await signUp(page, E2E_USERS.shellAreas);
@@ -577,6 +624,8 @@ test("a touch anywhere in the switch can activate only its original control", as
   const areas = [
     // The padding point exposes Clients on a narrow screen after Escape.
     ["padding", teams.first(), "div", -6, 13],
+    ["above Personal", list.locator("a").first(), "div", 36, -5],
+    ["below More Teams", more, "div", 36, 5],
     ["gap", teams.first(), "div", 0, -2],
     ["gap above Team", teams.first(), "div", 40, -2],
     ["line", list.locator("hr"), "hr", 0, 0],
@@ -586,11 +635,16 @@ test("a touch anywhere in the switch can activate only its original control", as
     ["closed summary", summary, "summary", 50, 20],
     ["open summary", summary, "summary", 50, 20],
     ["Personal", list.getByText("Personal", { exact: true }), "a", 30, 13],
+    ["invitations", list.getByText("Team invitations", { exact: true }), "a", 30, 13],
+    ["create", list.getByText("Create Team", { exact: true }), "a", 30, 13],
     ["Team text", teams.first(), "a", 40, 13],
+    ["Team role", teams.first(), "a", 40, 34],
   ] as const;
   for (const width of [390, 1280]) {
     for (const [area, target, tag, dx, dy] of areas) {
-      for (const action of ["Escape", "resize", "response"]) {
+      const actions = ["Escape", "resize", "response"];
+      if (area === "below More Teams") actions.push("tap", "hold");
+      for (const action of actions) {
         await test.step(`${width} ${area} ${action}`, async () => {
           await visit(width);
           const closed = area === "closed summary";
@@ -618,31 +672,13 @@ test("a touch anywhere in the switch can activate only its original control", as
             ).toBeGreaterThan(3);
           }
           const x = box.x + dx + (area === "scroll bar" ? box.width : 0);
-          const y = box.y + dy;
+          const y = box.y + (area === "below More Teams" ? box.height : 0) + dy;
           const url =
             tag === "a" && action === "response" ? await target.getAttribute("href") : null;
-          // Chromium can send touchstart to a link near the finger on a wide screen.
-          const start = await page.evaluateHandle(() => {
-            const result = { hit: "", target: "" };
-            document.querySelector("aside details")!.addEventListener(
-              "touchstart",
-              (event) => {
-                const { clientX, clientY } = (event as TouchEvent).changedTouches[0]!;
-                const node = document.elementFromPoint(clientX, clientY)!;
-                result.hit = node.closest("a,button,summary")?.localName ?? node.localName;
-                result.target = (event.target as Element).localName;
-              },
-              { once: true },
-            );
-            return result;
-          });
-          await session.send("Input.dispatchTouchEvent", {
-            type: "touchStart",
-            touchPoints: [{ x, y }],
-          });
-          const { hit, target: origin } = await start.jsonValue();
+          const { hit, target: origin } = await startTouch(page, session, x, y, tag, !closed);
           expect(hit).toBe(tag);
-          if (area === "gap above Team") expect(origin).toBe("a");
+          if (area === "Team role") expect(origin).toBe("span");
+          else if (area === "gap above Team") expect(origin).toBe("a");
           else if (width === 390 && tag !== "summary") expect(origin).toBe(tag);
           if (action === "Escape") await page.keyboard.press("Escape");
           if (action === "resize")
@@ -662,6 +698,8 @@ test("a touch anywhere in the switch can activate only its original control", as
               await expect(end).toBeVisible();
             }
             requests++;
+          } else if (action === "tap" || action === "hold") {
+            if (action === "hold") await page.waitForTimeout(170);
           } else {
             await expect(list).toHaveCount(0);
             await expect(page.locator("aside details a[id]")).toHaveCount(0);
@@ -679,6 +717,9 @@ test("a touch anywhere in the switch can activate only its original control", as
               [x, y] as const,
             ));
           await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+          if (area === "below More Teams" && !["Escape", "resize"].includes(action)) {
+            await expect(list).toBeVisible();
+          }
           if (reopen) {
             await expect(teams).toHaveCount(20);
             requests++;
@@ -687,6 +728,157 @@ test("a touch anywhere in the switch can activate only its original control", as
           expect(await page.pageErrors()).toEqual([]);
         });
       }
+    }
+  }
+});
+
+for (const width of [1280, 390] as const) {
+  test(`list padding and the first 12 pixels outside each edge protect links at ${width}px`, async ({
+    page,
+  }) => {
+    test.setTimeout(480_000);
+    const user = `shellEdges${width}` as const;
+    await signUp(page, E2E_USERS[user]);
+    await seedWorkspacePageTeams(user, "Collection", 20);
+    const { session, summary, list, visit, check } = await picker(page);
+    // Replay the two real pages. Each outside tap closes the switch and needs a fresh open.
+    const pages = new Map<string, string>();
+    await page.route(endpoint, async (route) => {
+      const url = route.request().url();
+      if (!pages.has(url)) {
+        const response = await route.fetch();
+        expect(response.ok()).toBe(true);
+        pages.set(url, await response.text());
+      }
+      await route.fulfill({ contentType: "application/json", body: pages.get(url)! });
+    });
+
+    await visit(width);
+    // Keep a real navigation link behind all four edges, even inside the narrow popover.
+    await page.locator("aside").evaluate((aside) => {
+      const link = document.createElement("a");
+      link.id = "behind";
+      link.href = "/app/invitations";
+      link.textContent = "Team invitations";
+      Object.assign(link.style, { position: "fixed", inset: "0", zIndex: "1" });
+      aside.append(link);
+    });
+    let requests = 0;
+    async function open() {
+      await summary.press("Enter");
+      requests++;
+      await page.waitForFunction(
+        () => document.querySelector(".workspace-list button")?.textContent === "More Teams",
+      );
+    }
+    for (const height of [820, 812, 821]) {
+      await page.setViewportSize({ width, height });
+      for (const bottom of [true, false]) {
+        await open();
+        const { left, right, top, end, contentRight } = await list.evaluate((el) => {
+          const box = el.getBoundingClientRect();
+          return {
+            left: box.left,
+            right: box.right,
+            top: box.top,
+            end: box.bottom,
+            contentRight: box.left + el.clientLeft + el.clientWidth,
+          };
+        });
+        // The last pixel inside the right and bottom borders is one less than the box end.
+        // At the clipped end of the list, use side padding beside the partial row.
+        const edges = [
+          ["bottom", left + (bottom ? 45 : 5), end - 4, 0, 1],
+          ["top", left + (bottom ? 5 : 45), top + 4, 0, -1],
+          ["left", left + 4, top + 24, -1, 0],
+          ["right", contentRight - 4, top + 24, 1, 0],
+        ] as const;
+        for (const [edge, px, py, dx, dy] of edges) {
+          await test.step(`${width} × ${height} scrolled to ${bottom ? "end" : "top"}, ${edge}`, async () => {
+            for (let distance = 0; distance <= 12; distance++) {
+              const outside = distance > 0;
+              const x = !outside || !dx ? px : dx < 0 ? left - distance : right - 1 + distance;
+              const y = !outside || !dy ? py : dy < 0 ? top - distance : end - 1 + distance;
+              for (const action of ["tap", "hold", "response"]) {
+                const label = `${action} at (${x}, ${y})`;
+                const behind = await list.evaluate(
+                  (el, { x, y, bottom }) => {
+                    el.scrollTop = bottom ? el.scrollHeight : 0;
+                    const atEnd = el.scrollHeight - el.clientHeight - el.scrollTop < 1;
+                    return (
+                      atEnd === bottom &&
+                      document.elementsFromPoint(x, y).some((node) => node.id === "behind")
+                    );
+                  },
+                  { x, y, bottom },
+                );
+                expect(behind, label).toBe(true);
+                await startTouch(page, session, x, y, outside ? "summary" : "div");
+                if (action === "hold") await page.waitForTimeout(170);
+                if (action === "response") {
+                  await list.locator("button").dispatchEvent("click", { detail: 1 });
+                  await page.waitForFunction(() => document.querySelector("#teams-end"));
+                  requests++;
+                }
+                await session.send("Input.dispatchTouchEvent", {
+                  type: "touchEnd",
+                  touchPoints: [],
+                });
+                expect(await list.count(), label).toBe(outside ? 0 : 1);
+                await check(address, requests);
+                if (!outside && action !== "response") continue;
+                if (!outside) await summary.press("Escape");
+                await page.waitForFunction(() => !document.querySelector(".workspace-list a[id]"));
+                await open();
+              }
+            }
+          });
+        }
+        await summary.press("Escape");
+        await page.waitForFunction(() => !document.querySelector(".workspace-list a[id]"));
+      }
+    }
+    await check(address, requests);
+    expect(await page.pageErrors()).toEqual([]);
+  });
+}
+
+test("the cover blocks the header and the narrow menu backdrop until the next press", async ({
+  page,
+}) => {
+  await signUp(page, E2E_USERS.shellCover);
+  const { summary, list, visit, check, press } = await picker(page);
+  for (const width of [1280, 390]) {
+    const wide = width === 1280;
+    for (const device of [false, true, "pen"] as const) {
+      await visit(width);
+      if (wide && device === "pen")
+        await page.getByRole("button", { name: "Collapse sidebar" }).click();
+      const target = page.getByRole("button", {
+        name: wide ? "Send feedback" : "Dismiss navigation",
+      });
+      const dialog = page.getByRole("dialog", { name: "Send feedback" });
+      const loaded = page.waitForResponse(endpoint);
+      await summary.click();
+      expect((await loaded).ok()).toBe(true);
+      await expect(list).toBeVisible();
+      const releaseCover = await press(target, device);
+      await releaseCover();
+      await expect(list).toHaveCount(0);
+      await expect(summary).toBeFocused();
+      await expect(dialog).toBeHidden();
+      await check(address, 1);
+      const releaseTarget = await press(target, device);
+      await releaseTarget();
+      if (wide) {
+        await expect(dialog).toBeVisible();
+        await dialog.getByRole("button", { name: "Cancel" }).click();
+        await expect(dialog).toBeHidden();
+      } else {
+        await expect(page.locator("#open-menu")).toBeFocused();
+        await expect(summary).toBeHidden();
+      }
+      await expect(page).toHaveURL(address);
     }
   }
 });

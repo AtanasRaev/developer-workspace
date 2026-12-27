@@ -26,7 +26,6 @@ export function Menu({
       if (!element.contains(event.target as Node)) element.open = false;
     }
     document.addEventListener("focusin", dismiss, options);
-    document.addEventListener("pointerdown", dismiss, options);
     // Chromium can send a tap to a different control after the list changes.
     const controls = "a,button,summary";
     function start(event: TouchEvent) {
@@ -57,7 +56,7 @@ export function Menu({
     <details
       ref={menu}
       onToggle={(event) => onToggle(event.currentTarget.open)}
-      className="relative my-4 text-sm"
+      className="workspace-menu relative my-4 text-sm"
       onClick={(event) => {
         if (
           event.target instanceof Element &&

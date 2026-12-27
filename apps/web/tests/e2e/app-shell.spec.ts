@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Locator, Page } from "@playwright/test";
+import type { Locator, Page, Request } from "@playwright/test";
 import { BASE_URL, E2E_USERS } from "./support/env";
 import {
   capturedMail,
@@ -439,7 +439,9 @@ for (const hasTouch of [false, true]) {
     const user = `shell${device}${width}` as const;
     test.describe(`${device} at ${width}px`, () => {
       test.use({ hasTouch, viewport: { width, height: 900 } });
-      test("one press selects each destination with the switch open", async ({ page }) => {
+      test("the first press closes the switch and the next selects each destination", async ({
+        page,
+      }) => {
         test.setTimeout(120_000);
         await signUp(page, E2E_USERS[user]);
         const narrow = width < 1024;
@@ -483,7 +485,21 @@ for (const hasTouch of [false, true]) {
             expect((await loaded).ok()).toBe(true);
             await expect(choices.getByRole("link", { name: /Team · Owner/ })).toHaveCount(count);
             expect(await target.boundingBox()).toEqual(before);
-            // The narrow list leaves the navigation icons exposed.
+            // Use coordinates. A locator would wait for the cover to disappear.
+            const x = before!.x + (narrow ? 20 : before!.width / 2);
+            const y = before!.y + 20;
+            const documents: string[] = [];
+            const record = (request: Request) => {
+              if (request.isNavigationRequest()) documents.push(request.url());
+            };
+            page.on("request", record);
+            if (hasTouch) await page.touchscreen.tap(x, y);
+            else await page.mouse.click(x, y);
+            await expect(choices).toHaveCount(0);
+            await expect(workspaceSwitch(page)).toBeFocused();
+            await expect(page).toHaveURL(start);
+            expect(documents).toEqual([]);
+            page.off("request", record);
             const navigationDone = page.waitForEvent(
               "framenavigated",
               (frame) => frame === page.mainFrame(),
@@ -871,6 +887,12 @@ async function dismissOverBeta(page: Page) {
   ).toBe(true);
   await page.locator("#open-menu").tap();
   await expect(navigation(page)).toBeVisible();
+  await workspaceSwitch(page).tap();
+  await expect(page.locator("details[open]")).toBeVisible();
+  await page.touchscreen.tap(x, y);
+  await expect(page.locator("details[open]")).toHaveCount(0);
+  await expect(navigation(page)).toBeVisible();
+  await expect(page).toHaveURL("/app");
   await page.touchscreen.tap(x, y);
   await expect(navigation(page)).toBeHidden();
   await expect(page).toHaveURL("/app");
