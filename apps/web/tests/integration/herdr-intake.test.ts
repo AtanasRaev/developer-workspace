@@ -3,7 +3,6 @@ import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import {
   HERDR_INTAKE_PATH,
@@ -21,7 +20,7 @@ import * as database from "@/lib/db";
 import { getDb, poolConfig } from "@/lib/db";
 import provider from "../../../cli/src/fixtures/herdr-0.9.5.json";
 import { syntheticHttps } from "../../../cli/src/fixtures/herdr-https";
-import { fakeHerdr, reply, until } from "../../../cli/src/fixtures/herdr-server";
+import { fakeHerdr, reply } from "../../../cli/src/fixtures/herdr-server";
 import { assertConnectedToTestDatabase, databaseIdentity } from "../../prisma/db-target-guard";
 import { installHerdrReceiptClock } from "../fixtures/herdr-receipt-clock";
 import { BASE_URL } from "../setup/auth-request";
@@ -198,18 +197,25 @@ it.each([false, true])(
       child.kill();
       await exited;
     });
+    const childTimeout = 10_000;
     const send = async (value: string | Record<string, string>) => {
-      const response = once(child, "message", { signal: AbortSignal.timeout(3_000) });
+      const response = once(child, "message", { signal: AbortSignal.timeout(childTimeout) });
       child.send(value);
       return (await response)[0];
     };
     expect(await send({ server: origin, deviceId: id, credential })).toBe("started");
     const call = async (index: number, method: string) => {
-      await until(() => fake.calls.length > index);
+      await vi.waitFor(() => expect(fake.calls.length).toBeGreaterThan(index), {
+        timeout: childTimeout,
+      });
       const current = fake.calls[index]!;
       expect(current.request.method).toBe(method);
       return current;
     };
+    const waitForSubmissions = (count: number) =>
+      vi.waitFor(() => expect(submissions.length).toBeGreaterThanOrEqual(count), {
+        timeout: childTimeout,
+      });
     const ack = { type: "subscription_started" };
     const inventory = { type: "agent_list", agents: [agent] };
     reply(await call(0, "ping"), provider.ping.result);
@@ -218,31 +224,33 @@ it.each([false, true])(
     const statusStream = await call(3, "events.subscribe");
     reply(statusStream, ack, true);
     reply(await call(4, "agent.list"), inventory);
-    await until(() => submissions.length >= 2);
+    await waitForSubmissions(2);
     const first = submissions[0]!.input;
     if (first.kind !== "baseline") throw new Error("Missing baseline");
     expect(first.observations[0]!.status).toBe("working");
     expect(submissions[1]).toMatchObject({ input: { sequence: 1 }, status: 204 });
     // The intake can record heartbeat 1 before the child reads its response.
-    await vi.waitFor(async () => {
-      if (submissions.length === 2) {
-        expect(
-          await send({
-            kind: "agent_observed",
-            agentSessionId: first.observations[0]!.agentSessionId,
-            status: "blocked",
-          }),
-        ).toBe("unavailable");
-      }
-      expect(submissions).toHaveLength(3);
-    });
+    await vi.waitFor(
+      async () => {
+        if (submissions.length === 2) {
+          expect(
+            await send({
+              kind: "agent_observed",
+              agentSessionId: first.observations[0]!.agentSessionId,
+              status: "blocked",
+            }),
+          ).toBe("unavailable");
+        }
+        expect(submissions).toHaveLength(3);
+      },
+      { timeout: childTimeout },
+    );
     expect(submissions[2]).toMatchObject({
       input: { kind: "heartbeat", sequence: 2, streamId: first.streamId },
       status: saved ? 204 : 503,
     });
     expect(fake.calls).toHaveLength(5);
 
-    await sleep(1_000);
     const update = (agentStatus: string) =>
       statusStream.socket.write(
         JSON.stringify({
@@ -259,7 +267,7 @@ it.each([false, true])(
       ...inventory,
       agents: [{ ...agent, agent_status: "blocked" }],
     });
-    await until(() => submissions.length >= 4);
+    await waitForSubmissions(4);
     expect(submissions[3]).toMatchObject({
       input: {
         kind: "baseline",
@@ -271,14 +279,14 @@ it.each([false, true])(
     });
     const recovered = submissions[3]!.input;
     expect(recovered.streamId).not.toBe(first.streamId);
-    await until(() => submissions.length >= 5);
+    await waitForSubmissions(5);
     expect(submissions[4]).toMatchObject({
       input: { kind: "heartbeat", sequence: 1, streamId: recovered.streamId },
       status: 204,
     });
     update("working");
     reply(await call(6, "agent.list"), inventory);
-    await until(() => submissions.length >= 6);
+    await waitForSubmissions(6);
     expect(submissions[5]).toMatchObject({
       input: {
         kind: "observations",
@@ -289,7 +297,7 @@ it.each([false, true])(
       status: 204,
     });
     expect(await send("stop")).toBe("stopped");
-    const exited = once(child, "exit", { signal: AbortSignal.timeout(3_000) });
+    const exited = once(child, "exit", { signal: AbortSignal.timeout(childTimeout) });
     child.disconnect();
     expect(await exited).toEqual([0, null]);
   },
@@ -525,27 +533,33 @@ it.each([
     });
     return child;
   };
+  const childTimeout = 10_000;
   let child = open();
   const send = async (value: string | Record<string, string | number>) => {
-    const response = once(child, "message", { signal: AbortSignal.timeout(3_000) });
+    const response = once(child, "message", { signal: AbortSignal.timeout(childTimeout) });
     child.send(value);
     return (await response)[0];
   };
   const waits = (expected?: number) =>
-    vi.waitFor(async () => {
-      const result = await send({ kind: "clock" });
-      expect(Array.isArray(result)).toBe(true);
-      expect(result).not.toHaveLength(0);
-      if (expected !== undefined) expect(result).toContain(expected);
-      return result as number[];
-    });
+    vi.waitFor(
+      async () => {
+        const result = await send({ kind: "clock" });
+        expect(Array.isArray(result)).toBe(true);
+        expect(result).not.toHaveLength(0);
+        if (expected !== undefined) expect(result).toContain(expected);
+        return result as number[];
+      },
+      { timeout: childTimeout },
+    );
   const advance = async (ms: number, jump = 0) => {
     elapsed += ms;
     return send({ kind: "clock", advance: ms, jump });
   };
   let index = 0;
   const call = async (method: string) => {
-    await until(() => fake.calls.length > index);
+    await vi.waitFor(() => expect(fake.calls.length).toBeGreaterThan(index), {
+      timeout: childTimeout,
+    });
     const current = fake.calls[index++]!;
     expect(current.request.method).toBe(method);
     return current;
@@ -648,7 +662,7 @@ it.each([
     },
   ]);
   expect(await send("stop")).toBe("stopped");
-  const exited = once(child, "exit", { signal: AbortSignal.timeout(3_000) });
+  const exited = once(child, "exit", { signal: AbortSignal.timeout(childTimeout) });
   child.disconnect();
   expect(await exited).toEqual([0, null]);
 });

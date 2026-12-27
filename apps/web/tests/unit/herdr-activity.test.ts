@@ -37,7 +37,7 @@ function row(
   };
 }
 
-it("clips paired intervals at the window, the first heartbeat, and 90 seconds of observed state", () => {
+it("clips intervals at the window, first heartbeat and check time", () => {
   const { sessions } = summarizeHerdrActivity(
     [
       row("baseline", 0, "working"),
@@ -55,7 +55,7 @@ it("clips paired intervals at the window, the first heartbeat, and 90 seconds of
       sessions: 1,
       observations: 2,
       attentionEvents: 0,
-      observedMilliseconds: { working: 75_000, blocked: 15_000, idle: 0, done: 0 },
+      observedMilliseconds: { working: 85_000, blocked: 15_000, idle: 5_000, done: 0 },
     },
   ]);
 
@@ -69,7 +69,7 @@ it("clips paired intervals at the window, the first heartbeat, and 90 seconds of
     at(0),
     at(130),
   );
-  expect([...result.sessions.values()][0]?.observedMilliseconds.working).toBe(80_000);
+  expect([...result.sessions.values()][0]?.observedMilliseconds.working).toBe(90_000);
 });
 
 it("breaks pairs at freshness expiry, gaps, reconnects and timestamp regressions", () => {
@@ -96,8 +96,8 @@ it("breaks pairs at freshness expiry, gaps, reconnects and timestamp regressions
   expect(
     [...result.sessions.values()].map(({ observedMilliseconds }) => observedMilliseconds),
   ).toEqual([
-    { working: 89_000, blocked: 0, idle: 2_000, done: 0 },
-    { working: 0, blocked: 0, idle: 2_000, done: 0 },
+    { working: 89_000, blocked: 1_000, idle: 2_000, done: 0 },
+    { working: 0, blocked: 0, idle: 2_000, done: 5_000 },
   ]);
 });
 
@@ -181,4 +181,320 @@ it("keeps duration when an earlier heartbeat has left the summary window", () =>
     const { sessions } = summarizeHerdrActivity(receipts, at(0), at(90));
     expect([...sessions.values()][0]?.observedMilliseconds.working).toBe(6_000);
   }
+});
+
+it.each(["herdr-core", "herdr"])(
+  "counts the open 55 and 52 minute intervals for %s",
+  (provider) => {
+    const working = row("observations", 300, "working");
+    const idle = row("observations", 480, "idle");
+    working.observations = [
+      { ...(working.observations[0] as object), provider, agentType: "claude" },
+    ];
+    idle.observations = [
+      { ...(idle.observations[0] as object), provider, agentSessionId: randomUUID() },
+    ];
+    const rows = [row("baseline", 0)];
+    for (let second = 0; second < 3600; second += 30) {
+      rows.push(row("heartbeat", second));
+      if (second === 300) rows.push(working);
+      if (second === 360) {
+        const repeated = row("observations", 376, "working");
+        repeated.observations = [
+          { ...(working.observations[0] as object), observedAt: at(376).toISOString() },
+        ];
+        rows.push(repeated);
+      }
+      if (second === 480) rows.push(idle);
+    }
+    expect([...summarizeHerdrActivity(rows, at(0), at(3600)).sessions.values()]).toMatchObject([
+      { agentType: "claude", observations: 2, observedMilliseconds: { working: 3_300_000 } },
+      { agentType: "codex", observations: 1, observedMilliseconds: { idle: 3_120_000 } },
+    ]);
+  },
+);
+
+it("counts a covered session without an observation and stops at the gap", () => {
+  const prior = row("baseline", -80, "working");
+  prior.attentionPositions = [1];
+  const rows = [prior, row("heartbeat", -70), row("heartbeat", 10), row("gap", 20)];
+  expect([...summarizeHerdrActivity(rows, at(0), at(90)).sessions.values()]).toEqual([
+    {
+      agentType: "codex",
+      sessions: 1,
+      observations: 0,
+      attentionEvents: 0,
+      observedMilliseconds: { idle: 0, working: 20000, blocked: 0, done: 0 },
+    },
+  ]);
+});
+
+it("ends a removed agent at a replacement baseline, even before its first heartbeat", () => {
+  const next = randomUUID();
+  const rows = [
+    row("baseline", 0, "idle"),
+    row("heartbeat", 2),
+    row("baseline", 17, undefined, 15, next),
+    row("heartbeat", 20, undefined, 20, next),
+  ];
+  rows[2]!.sentAt = at(15);
+  expect([...summarizeHerdrActivity(rows, at(0), at(60)).sessions.values()]).toMatchObject([
+    { observedMilliseconds: { idle: 13000 } },
+  ]);
+});
+
+it.each([90, 91])(
+  "does not revive a state after a heartbeat interval of %i seconds",
+  (duration) => {
+    const rows = [
+      row("baseline", 0, "idle"),
+      row("heartbeat", 1),
+      row("heartbeat", 1 + duration),
+      row("observations", 95, "unknown"),
+      row("observations", 99, "working"),
+    ];
+    expect([...summarizeHerdrActivity(rows, at(0), at(100)).sessions.values()]).toMatchObject([
+      { observations: 3, observedMilliseconds: { idle: 90000, working: 1000 } },
+    ]);
+  },
+);
+
+it("does not count the same time twice after a clock step or reset", () => {
+  const rows = [
+    row("baseline", 0, "working"),
+    row("heartbeat", 0),
+    row("observations", 10, "idle", 15),
+    row("heartbeat", 9),
+    row("baseline", 11, "working", 11),
+    row("heartbeat", 12),
+    row("observations", 13, "done", 15),
+  ];
+  expect([...summarizeHerdrActivity(rows, at(0), at(20)).sessions.values()]).toMatchObject([
+    { observations: 4, observedMilliseconds: { working: 15000, idle: 0, done: 5000 } },
+  ]);
+});
+
+it("breaks on conflicting ties and retains an identical repeat", () => {
+  const rows = [
+    row("baseline", 0, "working"),
+    row("heartbeat", 1),
+    row("observations", 2, "idle", 0),
+    row("observations", 3, "done"),
+    row("observations", 4, "done", 3),
+  ];
+  expect([...summarizeHerdrActivity(rows, at(0), at(10)).sessions.values()]).toMatchObject([
+    { observedMilliseconds: { working: 0, done: 7000 } },
+  ]);
+});
+
+it.each([17, 103, 20261226])("matches a second-by-second count for seed %i", (seed) => {
+  let state = seed;
+  const random = () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 2 ** 32;
+  const statuses = ["working", "idle", "blocked", "done", "unknown"] as const;
+  const sample = () => statuses[Math.floor(random() * statuses.length)]!;
+  const rows: Row[] = [];
+  const expected = { working: 0, idle: 0, blocked: 0, done: 0 };
+  let stream = firstStream;
+  let status: Status = "unknown";
+  let remaining = 0;
+  for (let second = -120; second < 3600; second++) {
+    const p = random();
+    if (second === -120 || p < 0.008) {
+      stream = randomUUID();
+      status = sample();
+      rows.push(
+        row("baseline", second, status, second, stream),
+        row("heartbeat", second, undefined, second, stream),
+      );
+      remaining = 90;
+    } else if (p < 0.013) {
+      rows.push(row("gap", second, undefined, second, stream));
+      remaining = 0;
+    } else if (p < 0.038) {
+      rows.push(row("heartbeat", second, undefined, second, stream));
+      remaining = 90;
+    } else if (p < 0.08) {
+      status = sample();
+      rows.push(row("observations", second, status, second, stream));
+    }
+    if (!remaining) status = "unknown";
+    if (second >= 0 && status !== "unknown") expected[status] += 1000;
+    if (remaining) remaining--;
+    if (!remaining) status = "unknown";
+  }
+  const actual = { working: 0, idle: 0, blocked: 0, done: 0 };
+  for (const session of summarizeHerdrActivity(rows, at(0), at(3600)).sessions.values()) {
+    for (const key of Object.keys(actual) as (keyof typeof actual)[])
+      actual[key] += session.observedMilliseconds[key];
+  }
+  expect(actual).toEqual(expected);
+});
+
+it("rejects a possible rollback at the start of incomplete history even after later recovery", () => {
+  const rows = [
+    { ...row("heartbeat", 0), sequence: 12 },
+    row("observations", 1, "working", 0),
+    row("observations", 5, "idle"),
+    row("observations", 6, "done"),
+  ];
+  expect([...summarizeHerdrActivity(rows, at(0), at(10)).sessions.values()]).toMatchObject([
+    { observations: 3, observedMilliseconds: { working: 0, idle: 0, done: 4000 } },
+  ]);
+});
+
+it("counts only readings in the window and clips a future reading at revocation", () => {
+  const change = row("observations", 2, "blocked");
+  change.attentionPositions = [1];
+  const rows = [
+    row("baseline", -4, "working"),
+    row("heartbeat", -2),
+    row("observations", 0, "idle", -1),
+    change,
+    row("observations", 6, "idle", 11),
+  ];
+  expect([...summarizeHerdrActivity(rows, at(0), at(10), at(8)).sessions.values()]).toMatchObject([
+    {
+      observations: 1,
+      attentionEvents: 1,
+      observedMilliseconds: { working: 0, idle: 2000, blocked: 6000 },
+    },
+  ]);
+});
+
+it("breaks an interval on a different type, including a tie", () => {
+  for (const time of [0, 4]) {
+    const other = row("observations", 4, "working", time);
+    other.observations = [{ ...(other.observations[0] as object), agentType: "pi" }];
+    const rows = [row("baseline", 0, "working"), row("heartbeat", 1), other];
+    expect([...summarizeHerdrActivity(rows, at(0), at(10)).sessions.values()]).toMatchObject([
+      { agentType: "codex", observedMilliseconds: { working: 0 } },
+      { agentType: "pi", observedMilliseconds: { working: time ? 6000 : 0 } },
+    ]);
+  }
+});
+
+it("clips a gap at receipt and an expired heartbeat at expiry despite send time skew", () => {
+  const delayed = { ...row("heartbeat", 100), sentAt: at(80) };
+  const gap = row("gap", 120, undefined, 125);
+  const rows = [
+    row("baseline", 0, "working"),
+    row("heartbeat", 1),
+    delayed,
+    row("observations", 105, "done"),
+    gap,
+  ];
+  expect([...summarizeHerdrActivity(rows, at(0), at(150)).sessions.values()]).toMatchObject([
+    { observedMilliseconds: { working: 90000, done: 15000 } },
+  ]);
+});
+
+it("ends coverage on receipt rollback and rejects a pre-baseline change", () => {
+  const rows = [
+    row("baseline", 0, "working"),
+    row("heartbeat", 1),
+    row("observations", 5, "idle", -1),
+    row("heartbeat", 4),
+  ];
+  expect([...summarizeHerdrActivity(rows, at(0), at(20)).sessions.values()]).toMatchObject([
+    { observedMilliseconds: { working: 3000, idle: 0 } },
+  ]);
+});
+
+it("counts overlapping device times only once if a stream starts mid-history", () => {
+  const next = randomUUID();
+  const rows = [
+    row("baseline", 0, "working"),
+    row("heartbeat", 0),
+    row("observations", 10, "idle", 15),
+    row("heartbeat", 11, undefined, 11, next),
+    row("observations", 12, "done", 12, next),
+  ];
+  expect([...summarizeHerdrActivity(rows, at(0), at(20)).sessions.values()]).toMatchObject([
+    { observedMilliseconds: { working: 15000, idle: 0 } },
+    { observedMilliseconds: { done: 5000 } },
+  ]);
+});
+
+it("breaks an interval when the same state arrives with an earlier time", () => {
+  const rows = [
+    row("baseline", 0),
+    row("heartbeat", 1),
+    row("observations", 5, "working"),
+    row("observations", 6, "working", 4),
+    row("observations", 10, "done"),
+  ];
+  expect([...summarizeHerdrActivity(rows, at(0), at(12)).sessions.values()]).toMatchObject([
+    { observedMilliseconds: { working: 0, done: 2000 } },
+  ]);
+});
+
+it("closes a covered interval at a fast reading received before the hour", () => {
+  const rows = [
+    row("baseline", -40, "working"),
+    row("heartbeat", -30),
+    row("observations", -1, "idle", 4),
+  ];
+  expect([...summarizeHerdrActivity(rows, at(0), at(10)).sessions.values()]).toMatchObject([
+    { observations: 0, observedMilliseconds: { working: 4000, idle: 6000 } },
+  ]);
+});
+
+it("keeps the allowance for missing receipts separate from the period start", () => {
+  const next = randomUUID();
+  const rows = [
+    { ...row("heartbeat", 10), sequence: 12 },
+    row("baseline", 11, undefined, 11, next),
+    row("heartbeat", 12, undefined, 12, next),
+    row("observations", 16, "working", 16, next),
+    row("observations", 17, "working", 14, next),
+  ];
+  expect([...summarizeHerdrActivity(rows, at(0), at(102)).sessions.values()]).toMatchObject([
+    { observations: 2, observedMilliseconds: { working: 0 } },
+  ]);
+});
+
+it("allows for renewal at the first heartbeat after missing receipts", () => {
+  const rows = [
+    { ...row("observations", 0, "unknown"), sequence: 14 },
+    row("heartbeat", 60),
+    row("observations", 61, "working", 50),
+  ];
+  expect([...summarizeHerdrActivity(rows, at(0), at(150)).sessions.values()]).toMatchObject([
+    { observations: 2, observedMilliseconds: { working: 0 } },
+  ]);
+});
+
+it.each(["gap", "baseline"] as const)("clips a fast reading at the next %s", (kind) => {
+  const rows = [
+    row("baseline", 0, "working"),
+    row("heartbeat", 1),
+    row("observations", 10, "idle", 15),
+    row("heartbeat", 11),
+    row(kind, 12, undefined, 12, kind === "gap" ? firstStream : randomUUID()),
+  ];
+  expect([...summarizeHerdrActivity(rows, at(0), at(20)).sessions.values()]).toMatchObject([
+    { observedMilliseconds: { working: 11000, idle: 0 } },
+  ]);
+});
+
+it("ends coverage at the send time of a delayed gap", () => {
+  const rows = [
+    row("baseline", 0, "working"),
+    row("heartbeat", 1),
+    { ...row("gap", 60), sentAt: at(10) },
+  ];
+  expect([...summarizeHerdrActivity(rows, at(0), at(70)).sessions.values()]).toMatchObject([
+    { observedMilliseconds: { working: 9000 } },
+  ]);
+});
+
+it("clips a fast reading at the check time before revocation", () => {
+  const rows = [
+    row("baseline", 0, "working"),
+    row("heartbeat", 1),
+    row("observations", 10, "idle", 15),
+  ];
+  expect([...summarizeHerdrActivity(rows, at(0), at(11), at(20)).sessions.values()]).toMatchObject([
+    { observations: 1, observedMilliseconds: { working: 10000, idle: 0 } },
+  ]);
 });
