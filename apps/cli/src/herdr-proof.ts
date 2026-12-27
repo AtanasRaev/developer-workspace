@@ -2,7 +2,11 @@ import type { AgentType } from "./agent-observation.ts";
 
 export const shells = new Set(["sh", "bash", "zsh", "fish", "nu", "dash", "ksh", "tcsh"]);
 const clients = new Set(["docker", "podman", "nerdctl"]);
-const wrappers = new Set([
+const knownPrograms = new Set([
+  ...clients,
+  ...shells,
+  "node",
+  "bun",
   "python",
   "python3",
   "ruby",
@@ -101,22 +105,24 @@ export function classify(app: AgentType, name: string, argv: string[], start?: s
   if (!start) return { level: "occupant", program: "" };
   const client = program(name);
   const executable = program(argv[0] ?? "");
+  // argv[0] can remain an alias after exec. Prefer the visible name for level c.
+  const foreground = client || executable;
+  const occupant = knownPrograms.has(foreground)
+    ? { level: "occupant", program: foreground }
+    : { level: "occupant", program: "", privateName: foreground };
   const names = [client, executable];
   const container = names.find((value) => clients.has(value));
   if (container) {
     const direct = client === executable && app !== "unknown" && directCommand(argv, client, app);
-    return { level: direct ? "direct" : "occupant", program: container };
+    return direct ? { level: "direct", program: container } : occupant;
   }
   const shell = names.find((value) => shells.has(value) || value === "env");
-  if (shell) return { level: "occupant", program: shell };
+  if (shell) return occupant;
   const runtime = names.find((value) => value === "node" || value === "bun");
   const candidate = runtime
     ? program(argv[1]?.startsWith("-") ? "" : (argv[1] ?? ""))
     : names.find((value) => allowed(app, value));
   if (candidate && allowed(app, candidate))
     return { level: "process", program: runtime ? runtime + "/" + candidate : candidate };
-  const foreground = client || executable;
-  if (runtime || wrappers.has(foreground))
-    return { level: "occupant", program: runtime ?? foreground };
-  return { level: "occupant", program: "", privateName: foreground };
+  return occupant;
 }
