@@ -126,28 +126,19 @@ export function summarizeHerdrActivity(
     }
   }
 
-  function closePeriod(until: number) {
+  // A delayed gap or replacement can end coverage before a change we already
+  // received. Keep each change's heartbeat limit until we know the period end.
+  const intervals: { agent: string; sample: Sample; end: number }[] = [];
+
+  function closePeriod(until: number, explicitBoundary = false) {
+    // A receipt rollback or a missing baseline only interrupts open states.
+    const boundary = explicitBoundary ? until : cutoff;
+    for (const { agent, sample, end } of intervals) close(agent, sample, Math.min(end, boundary));
+    intervals.length = 0;
     for (const [agent, sample] of previous) close(agent, sample, until);
   }
 
-  // A device can report a change up to five seconds early. A gap or a
-  // replacement can arrive before that change takes effect.
-  function readingEnd(index: number, at: number) {
-    const received = ordered[index]!.receivedAt.getTime();
-    if (at <= received) return at;
-    for (let i = index + 1; i < ordered.length; i++) {
-      const next = ordered[i]!;
-      const time = next.receivedAt.getTime();
-      if (time < received || time > at) break;
-      if (next.kind === "gap" || next.kind === "baseline") {
-        return Math.min(time, next.sentAt.getTime());
-      }
-    }
-    return at;
-  }
-
-  function observe(reading: Reading, rowIndex: number, marked?: boolean) {
-    const row = ordered[rowIndex]!;
+  function observe(reading: Reading, row: ActivityRow, marked?: boolean) {
     const { agentSessionId, status, agentType } = reading;
     const at = Date.parse(reading.observedAt);
     deviceTimeHighWater = Math.max(deviceTimeHighWater, at);
@@ -166,14 +157,20 @@ export function summarizeHerdrActivity(
     if (heartbeat === undefined && row.kind !== "baseline") {
       previous.delete(agentSessionId);
     } else if (inOrder) {
-      if (prior?.agentType === agentType) close(agentSessionId, prior, readingEnd(rowIndex, at));
+      if (prior?.agentType === agentType && heartbeat !== undefined) {
+        intervals.push({
+          agent: agentSessionId,
+          sample: prior,
+          end: Math.min(at, heartbeat + freshnessMs),
+        });
+      }
       previous.set(agentSessionId, { at, status, agentType });
     } else if (prior?.at !== at || prior.status !== status || prior.agentType !== agentType) {
       previous.delete(agentSessionId);
     }
   }
 
-  for (const [rowIndex, row] of ordered.entries()) {
+  for (const row of ordered) {
     const received = row.receivedAt.getTime();
     const sent = row.sentAt.getTime();
     deviceTimeHighWater = Math.max(
@@ -197,7 +194,10 @@ export function summarizeHerdrActivity(
       expired ||
       (priorReceipt !== undefined && received < priorReceipt)
     ) {
-      closePeriod(reset || row.kind === "gap" ? Math.min(received, sent) : received);
+      closePeriod(
+        reset || row.kind === "gap" ? Math.min(received, sent) : received,
+        row.kind === "gap" || row.kind === "baseline",
+      );
       previous.clear();
       heartbeat = undefined;
       freshSince = undefined;
@@ -234,7 +234,7 @@ export function summarizeHerdrActivity(
       if (parsed.success)
         observe(
           parsed.data,
-          rowIndex,
+          row,
           !row.evidence && received >= startOfWindow ? markedPositions.has(index + 1) : undefined,
         );
     }

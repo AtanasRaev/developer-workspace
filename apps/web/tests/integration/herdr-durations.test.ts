@@ -2,7 +2,10 @@ import { randomUUID } from "node:crypto";
 import { HerdrMonitoring } from "@devws/contracts/herdr-monitoring";
 import { HerdrSubmissionInput } from "@devws/contracts/herdr-values";
 import { Client } from "pg";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { HerdrObservations } from "@/components/app/herdr-observations";
 import { getDb, poolConfig } from "@/lib/db";
 import { getHerdrMonitoring } from "@/modules/herdr/monitoring";
 import {
@@ -705,4 +708,92 @@ it("checks heartbeat expiry for a fast reading outside the latest 256 submission
       },
     ],
   });
+});
+
+async function delayedBoundary(
+  kind: "gap" | "baseline",
+  received: number,
+  { fast = true, omitted = false } = {},
+) {
+  const { time, submit, monitor } = await device();
+  const at = (second: number) => time(second - 300);
+  const base = herdrBaseline([randomUUID(), randomUUID()], at(0));
+  base.observations[1]!.agentType = "claude";
+  base.observations[1]!.status = "working";
+  await submit(base);
+  await submit({ ...herdrSignal(base, 1), sentAt: at(1) });
+  const sentAt = at(fast ? 15 : 10);
+  await submit(
+    {
+      ...herdrObservation(base, base.observations[0]!, 2, "idle", sentAt),
+      sentAt,
+    },
+    at(10),
+  );
+  const end = at(fast ? 12 : 8);
+  await submit(
+    kind === "gap" ? { ...herdrSignal(base, 3, "gap"), sentAt: end } : herdrBaseline([], end),
+    at(received),
+  );
+  if (omitted) {
+    // Keep the boundary but move the change outside the latest 256 submissions.
+    const replacement = herdrBaseline([], at(16));
+    await submit(replacement);
+    for (let i = 1; i <= 254; i++)
+      await submit({ ...herdrSignal(replacement, i), sentAt: at(16 + i) });
+  }
+  const { activity } = await monitor();
+  const observedMilliseconds = { working: fast ? 11000 : 7000, idle: 0 };
+  expect(activity).toMatchObject({
+    limited: omitted,
+    byAgentType: [
+      { agentType: "claude", observations: omitted ? 0 : 1, observedMilliseconds },
+      { agentType: "codex", observations: omitted ? 0 : 2, observedMilliseconds },
+    ],
+  });
+}
+
+it.each(["gap", "baseline"] as const)(
+  "ends both agents at the delayed %s across the fast reading time",
+  async (kind) => {
+    for (const received of [14.999, 15, 15.001]) await delayedBoundary(kind, received);
+  },
+);
+
+it("ends an omitted fast reading at the retained delayed gap", async () => {
+  await delayedBoundary("gap", 15.001, { omitted: true });
+});
+
+it("ends an on-time change at the earlier send time of a delayed gap", async () => {
+  await delayedBoundary("gap", 11, { fast: false });
+});
+
+it("explains time with zero observations only for the affected group", async () => {
+  const { id, time, submit, monitor } = await device();
+  const base = herdrBaseline([randomUUID(), randomUUID()], time(-3900));
+  base.observations[1]!.agentType = "claude";
+  await submit(base);
+  await heartbeats(id, base.streamId, 0, time(-3890), 130);
+  await submit({
+    ...herdrObservation(base, base.observations[1]!, 131, "idle", time(-10)),
+    sentAt: time(-10),
+  });
+  const result = await monitor();
+  const html = renderToStaticMarkup(
+    createElement(HerdrObservations, {
+      data: {
+        checkedAt: time(0),
+        devices: [result],
+        associations: [],
+        associationsTruncated: false,
+      },
+      names: new Map(),
+      deviceFilter: {},
+    }),
+  );
+  expect(html).toContain("1 session · 0 observations");
+  expect(html).toContain("Working 1 h");
+  expect(
+    html.match(/An earlier reading can supply time while heartbeats continue\./g),
+  ).toHaveLength(1);
 });

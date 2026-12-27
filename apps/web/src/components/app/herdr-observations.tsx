@@ -39,6 +39,9 @@ function ActivityTotalsList({
               {observations === 1 ? "observation" : "observations"} · {attentionEvents}{" "}
               {attentionEvents === 1 ? "attention event" : "attention events"}
             </p>
+            {observations === 0 && Object.values(observedMilliseconds).some((ms) => ms > 0) && (
+              <p>An earlier reading can supply time while heartbeats continue.</p>
+            )}
             <ul className="ms-3 grid gap-1">
               {Object.entries(observedMilliseconds).map(([state, ms]) => (
                 <li key={state}>
