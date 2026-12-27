@@ -16,6 +16,9 @@ export const BASE_URL = `http://localhost:${E2E_PORT}`;
 
 /** The E2E users. Only these emails are in the allowlist of the E2E server. */
 export const E2E_USERS = {
+  shellHints: { name: "Alex Morgan", email: "e2e-shell-hints@example.test" },
+  shellBounds: { name: "Alex Morgan", email: "e2e-shell-bounds@example.test" },
+  shellSettings: { name: "Alex Morgan", email: "e2e-shell-settings@example.test" },
   shellScroll: { name: "Alex Morgan", email: "e2e-shell-scroll@example.test" },
   shellPadding: { name: "Alex Morgan", email: "e2e-shell-padding@example.test" },
   shellAux: { name: "Alex Morgan", email: "e2e-shell-aux@example.test" },
@@ -143,6 +146,9 @@ export const E2E_USERS = {
   invoiceMember: { email: "e2e-invoice-member@example.com", name: "E2E Invoice Member" },
   invoiceOutsider: { email: "e2e-invoice-outsider@example.com", name: "E2E Invoice Outsider" },
   monthlyDashboard: { email: "e2e-monthly@example.com", name: "E2E Monthly Dashboard Owner" },
+  githubOwner: { name: "Morgan Lee", email: "e2e-u2-owner@example.com" },
+  githubMember: { name: "Sam Rivera", email: "e2e-u2-member@example.com" },
+  githubPersonal: { name: "Avery Quinn", email: "e2e-u2-personal@example.com" },
   githubRepository: { email: "e2e-github-repository@example.com", name: "E2E GitHub Owner" },
   githubPullRequests: {
     email: "e2e-github-pull-requests@example.com",

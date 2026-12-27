@@ -732,7 +732,7 @@ test.describe("narrow navigation", () => {
       await expect(signOut).toHaveJSProperty("form", null);
       await expect(open).toBeFocused();
       // The server can send the menu before the overview content.
-      await expect(page.locator("main")).toBeAttached();
+      await expect(page.getByRole("main")).toBeVisible();
       await expect(page.getByText("Loading…", { exact: true })).toHaveCount(0);
       await checkTree(false);
     } finally {
@@ -978,6 +978,10 @@ test("navigation and the open switch pass accessibility checks in both themes", 
         page.locator("details[open]").getByRole("link", { name: /Team · Owner/ }),
       ).toHaveCount(20);
       await expectNoHorizontalScroll(page);
+      expect(await scanAccessibility(page)).toEqual([]);
+      const choices = page.getByRole("group", { name: "Workspace choices" });
+      await choices.focus();
+      await expect(choices).toBeFocused();
       expect(await scanAccessibility(page)).toEqual([]);
       await page.getByRole("button", { name: "More Teams" }).press("Enter");
       await expect(page.getByText("All Teams shown")).toBeFocused();
@@ -1611,5 +1615,32 @@ test("the open switch blocks pointer input on the skip link but keeps Enter befo
       release?.();
       await tab.close();
     }
+  }
+});
+
+test("Account settings keeps one skip target during loading and on the complete page", async ({
+  page,
+}) => {
+  await signUp(page, E2E_USERS.shellSettings);
+  const scripts = await page.context().newCDPSession(page);
+  const download = page.getByRole("link", { name: "Download personal export" });
+  for (const disabled of [true, false]) {
+    await scripts.send("Emulation.setScriptExecutionDisabled", { value: disabled });
+    for (const width of [1280, 390, 320]) {
+      await page.setViewportSize({ width, height: 820 });
+      await page.goto("/app/settings");
+      if (disabled) await expect(download).toBeHidden();
+      else await expect(download).toBeVisible();
+      await page.keyboard.press("Tab");
+      await expect(page.getByRole("link", { name: "Skip to main content" })).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(page.locator("#main-content")).toHaveCount(1);
+      await expect(page.getByRole("main")).toBeFocused();
+      await expect(page.getByRole("main")).toBeInViewport();
+    }
+    // Axe needs timers. Enable them only after the browser has skipped the app scripts.
+    await scripts.send("Emulation.setScriptExecutionDisabled", { value: false });
+    await scanFrame(page, "Account settings");
+    if (disabled) await expect(download).toBeHidden();
   }
 });

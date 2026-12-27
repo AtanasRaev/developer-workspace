@@ -93,7 +93,7 @@ export async function AppFrame({
   }
   const brand = (
     <>
-      <OverviewLink className="flex items-center gap-2 text-[1.375rem] font-semibold tracking-[-0.04em]">
+      <OverviewLink className="flex flex-wrap items-center gap-2 text-[1.375rem] font-semibold tracking-[-0.04em] wrap-anywhere">
         <Icon name="logo" className="size-8 text-primary" />
         <span className="sidebar-label">DevAxis</span>
       </OverviewLink>
@@ -101,7 +101,7 @@ export async function AppFrame({
         type="button"
         popoverTarget="server-menu"
         popoverTargetAction="hide"
-        className="menu-control hidden rounded-md p-2 hover:bg-muted"
+        className="menu-control hidden shrink-0 rounded-md p-2 hover:bg-muted"
         aria-label="Close menu"
       >
         <Icon name="close" />

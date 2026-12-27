@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ManualLinkRevision } from "./manual-link-values";
 import { TaskStatus, TaskTitle } from "./task-values";
 import { GitContext } from "./terminal";
 import {
@@ -112,11 +113,14 @@ export const GitHubCommitSha = z.string().length(40).refine(isGitHubCommitSha);
 
 export const GITHUB_LINKED_WORK_LIMIT = 5;
 const link = { id: z.uuid(), linkId: z.uuid(), canRemove: z.boolean() };
+const linkedTask = z.object({
+  ...link,
+  title: TaskTitle,
+  status: TaskStatus,
+  archived: z.boolean(),
+});
 const linkedWork = z.object({
-  tasks: z
-    .object({ ...link, title: TaskTitle, status: TaskStatus, archived: z.boolean() })
-    .array()
-    .max(GITHUB_LINKED_WORK_LIMIT),
+  tasks: linkedTask.array().max(GITHUB_LINKED_WORK_LIMIT),
   hasMoreTasks: z.boolean(),
   sessions: z
     .object({ ...link, stoppedAt: z.iso.datetime(), gitContext: GitContext.nullable() })
@@ -136,7 +140,12 @@ export const GitHubPullRequestItem = z
     state: z.enum(["open", "closed", "merged"]),
     mergedAt: z.iso.datetime().nullable(),
     closedAt: z.iso.datetime().nullable(),
-    linkedWork,
+    linkedWork: linkedWork.extend({
+      tasks: linkedTask
+        .extend({ revision: ManualLinkRevision })
+        .array()
+        .max(GITHUB_LINKED_WORK_LIMIT),
+    }),
     ...dates,
     headBranch: branchRef,
     baseBranch: branchRef,

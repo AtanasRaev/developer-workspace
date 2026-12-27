@@ -6,7 +6,7 @@ import { notFound } from "next/navigation";
 import { ManualLinksSection } from "@/components/app/manual-links/manual-links-section";
 import { ArchiveForm } from "@/components/app/archive-form";
 import { EditProjectForms } from "@/components/app/projects/edit-project-forms";
-import { GitHubRepository } from "@/components/app/projects/github-repository";
+import { status } from "@/components/app/github/status";
 import { ProjectTimer } from "@/components/app/time-entries/project-timer";
 import { TerminalTokens } from "@/components/app/projects/terminal-tokens";
 import { buttonVariants } from "@/components/ui/button";
@@ -47,6 +47,9 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
   const { project, workspace } = await loadProjectPage(() =>
     getProjectDetail(principal, workspaceId, projectId),
   );
+  const githubRepository = await loadProjectPage(() =>
+    readGitHubRepository(principal, workspaceId, projectId),
+  );
   const listPath = `/app/workspaces/${workspaceId}/projects`;
   const backPath = project.archivedAt ? `${listPath}?archived=true` : listPath;
   const query = ListProjectRatesQuery.safeParse({ cursor });
@@ -57,45 +60,28 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
     !personal && project.archivedAt === null
       ? await loadProjectPage(() => getProjectTimer(principal, workspaceId))
       : undefined;
-  const {
-    rates,
-    currentRate,
-    preferredCurrency,
-    repositoryLinks,
-    terminalTokens,
-    githubRepository,
-    clients,
-  } =
+  const { rates, currentRate, preferredCurrency, repositoryLinks, terminalTokens, clients } =
     workspace.isOwner && query.success
       ? await loadProjectPage(async () => {
           // Read the project revision first. If a rate changes during the page load, a write
           // using the earlier revision cannot overwrite that change.
-          const [
-            rates,
-            currentRates,
-            me,
-            repositoryLinks,
-            terminalTokens,
-            githubRepository,
-            clients,
-          ] = await Promise.all([
-            listProjectRates(principal, workspaceId, projectId, query.data),
-            query.data.cursor
-              ? listProjectRates(principal, workspaceId, projectId, { limit: 1 })
-              : undefined,
-            project.archivedAt === null ? getPageMe(principal) : undefined,
-            personal ? listRepositoryLinks(principal, workspaceId, projectId) : undefined,
-            personal ? listProjectTerminalTokens(principal, workspaceId, projectId) : undefined,
-            personal ? readGitHubRepository(principal, workspaceId, projectId) : undefined,
-            project.archivedAt === null ? listClients(principal, workspaceId) : undefined,
-          ]);
+          const [rates, currentRates, me, repositoryLinks, terminalTokens, clients] =
+            await Promise.all([
+              listProjectRates(principal, workspaceId, projectId, query.data),
+              query.data.cursor
+                ? listProjectRates(principal, workspaceId, projectId, { limit: 1 })
+                : undefined,
+              project.archivedAt === null ? getPageMe(principal) : undefined,
+              personal ? listRepositoryLinks(principal, workspaceId, projectId) : undefined,
+              personal ? listProjectTerminalTokens(principal, workspaceId, projectId) : undefined,
+              project.archivedAt === null ? listClients(principal, workspaceId) : undefined,
+            ]);
           return {
             rates,
             currentRate: (currentRates ?? rates).items[0],
             preferredCurrency: ProjectCurrency.safeParse(me?.preferences.currency).data,
             repositoryLinks,
             terminalTokens,
-            githubRepository,
             clients,
           };
         })
@@ -114,6 +100,17 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
           <p className="text-sm wrap-anywhere text-muted-foreground">{workspace.name}</p>
         ) : null}
         {project.archivedAt ? <p className="text-sm text-muted-foreground">Archived</p> : null}
+        <div className="flex flex-wrap items-center gap-2 text-sm wrap-anywhere">
+          <Link
+            prefetch={false}
+            href={pagePath + "/github"}
+            className="font-semibold text-accent-foreground underline underline-offset-4"
+          >
+            GitHub
+          </Link>
+          <bdi>{githubRepository.name}</bdi>
+          {status[githubRepository.status]}
+        </div>
       </header>
       <nav aria-label="Project sections" className="flex flex-wrap gap-2">
         <Link href={`${pagePath}/tasks`} className={buttonVariants({ variant: "outline" })}>
@@ -146,7 +143,7 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
           canBill={workspace.isOwner}
         />
       ) : null}
-      {repositoryLinks && githubRepository && terminalTokens ? (
+      {repositoryLinks && terminalTokens ? (
         <>
           <div id="repository-links" tabIndex={-1}>
             <ManualLinksSection
@@ -157,11 +154,6 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
               apiPath={`/api/v1/workspaces/${workspaceId}/projects/${projectId}/repository-links`}
             />
           </div>
-          <GitHubRepository
-            key={`github-repository/${project.id}`}
-            apiPath={`/api/v1/workspaces/${workspaceId}/projects/${projectId}/github-repository`}
-            state={githubRepository}
-          />
           <TerminalTokens
             key={project.id}
             apiPath={`/api/v1/workspaces/${workspaceId}/projects/${projectId}/terminal-tokens`}

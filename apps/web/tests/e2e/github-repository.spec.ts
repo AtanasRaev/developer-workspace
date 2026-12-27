@@ -1,3 +1,4 @@
+import { prFields, issueFields, linkedWork } from "./support/github-items";
 import { E2E_USERS } from "./support/env";
 import { expect, expectNoHorizontalScroll, expectPageCsp, signUp, test } from "./support/fixtures";
 import {
@@ -35,15 +36,24 @@ test("disconnects a saved connection on an archived project with GitHub unconfig
   );
   await seedGitHubRepository(projectId);
   await expectPageCsp(page, await page.reload());
+  await expect(page.getByRole("main")).toContainText("Synthetic/Repo");
+  await page.getByRole("link", { name: "GitHub", exact: true }).press("Enter");
   await expect(pilot).toContainText("Synthetic/Repo");
   await expect(pilot.getByRole("link")).toHaveCount(0);
   await expect(pilot.getByRole("button", { name: "Check access" })).toHaveCount(0);
 
+  await page.goto(projectPath);
   await page.getByRole("button", { name: "Archive project" }).press("Enter");
   await expect(page.getByText("Archived", { exact: true })).toBeVisible();
   await expectNoHorizontalScroll(page);
+  await page.getByRole("link", { name: "GitHub", exact: true }).press("Enter");
+  await expect(pilot).toContainText("This project is archived");
   await pilot.getByRole("button", { name: "Disconnect" }).press("Enter");
-  await expect(pilot).toHaveCount(0);
+  await expect(pilot).toContainText("Tasks, sessions and saved links stay");
+  await pilot.getByRole("button", { name: "Confirm disconnect" }).press("Enter");
+  await expect(pilot).toContainText("Not connected");
+  await page.goto(projectPath);
+  await expect(page.getByRole("main")).not.toContainText("Synthetic/Repo");
   await expect(manualLinks.getByRole("link")).toHaveAttribute(
     "href",
     "https://github.com/synthetic/manual",
@@ -68,6 +78,7 @@ test("loads open pull requests on demand and clears stale rows at 320 px", async
   const requests: string[] = [];
   const hostileTitle = `<img alt="injected">${"W".repeat(160)}`;
   const firstItem = {
+    ...prFields,
     number: 42,
     title: hostileTitle,
     draft: true,
@@ -107,11 +118,17 @@ test("loads open pull requests on demand and clears stale rows at 320 px", async
         await route.fulfill({ status: 503, json: { error: { code: "SERVICE_UNAVAILABLE" } } });
         return;
       case "empty":
-        await route.fulfill({ json: { data: { items: [], hasNext: false } } });
+        await route.fulfill({ json: { data: { items: [], limitReached: false, hasNext: false } } });
         return;
       case "invalid-url":
         await route.fulfill({
-          json: { data: { items: [{ ...firstItem, url: "javascript:alert(1)" }], hasNext: false } },
+          json: {
+            data: {
+              limitReached: false,
+              items: [{ ...firstItem, url: "javascript:alert(1)" }],
+              hasNext: false,
+            },
+          },
         });
         return;
       case "list":
@@ -122,12 +139,14 @@ test("loads open pull requests on demand and clears stale rows at 320 px", async
                 requestedPage === "1"
                   ? firstItem
                   : {
+                      ...prFields,
                       number: 41,
                       title: "Earlier pull request",
                       draft: false,
                       url: "https://github.com/Synthetic/Repo/pull/41",
                     },
               ],
+              limitReached: false,
               hasNext: requestedPage === "1",
             },
           },
@@ -135,16 +154,17 @@ test("loads open pull requests on demand and clears stale rows at 320 px", async
     }
   });
   await expectPageCsp(page, await page.reload());
-  const pullRequests = page.getByRole("region", { name: "Open pull requests" });
-  const load = pullRequests.getByRole("button", { name: "Load pull requests", exact: true });
-  const retry = pullRequests.getByRole("button", { name: "Retry loading pull requests" });
+  expect(requests).toEqual([]);
+  await page.getByRole("link", { name: "GitHub", exact: true }).press("Enter");
+  const pullRequests = page.getByRole("region", { name: "Pull requests", exact: true });
+  const load = pullRequests.getByRole("button", { name: "Reload", exact: true });
+  const retry = pullRequests.getByRole("button", { name: "Retry", exact: true });
   const next = pullRequests.getByRole("button", { name: "Next", exact: true });
   const previous = pullRequests.getByRole("button", { name: "Previous", exact: true });
   await expect(load).toBeVisible();
-  expect(requests).toEqual([]);
-  await load.press("Enter");
   const link = pullRequests.getByRole("link", { name: /#42/ });
-  await expect(link).toHaveText(`#42 ${hostileTitle}`);
+  await expect(link).toHaveAccessibleName(`Open on GitHub: #42 ${hostileTitle}`);
+  await expect(pullRequests.getByRole("button", { name: /#42/ })).toHaveText(`#42 ${hostileTitle}`);
   await expect(link).toHaveAttribute("href", firstItem.url);
   await expect(link).toHaveAttribute("referrerpolicy", "no-referrer");
   await expect(pullRequests.locator("img")).toHaveCount(0);
@@ -153,6 +173,9 @@ test("loads open pull requests on demand and clears stale rows at 320 px", async
   await expect(previous).toBeDisabled();
   await next.press("Enter");
   await expect(pullRequests.getByRole("link", { name: "#41 Earlier pull request" })).toBeVisible();
+  await expect(
+    pullRequests.getByRole("button", { name: "Back to first page", exact: true }),
+  ).toBeVisible();
   await expect(next).toBeDisabled();
   await previous.press("Enter");
   await expect(link).toBeVisible();
@@ -197,6 +220,7 @@ test("loads open pull requests on demand and clears stale rows at 320 px", async
     await heldRequestStarted;
     await expect(pullRequests.getByRole("status")).toHaveText("Loading pull requests…");
     await page.getByRole("button", { name: "Disconnect", exact: true }).press("Enter");
+    await page.getByRole("button", { name: "Confirm disconnect" }).press("Enter");
     await expect(page.getByRole("button", { name: "Review repository" })).toBeVisible();
   } finally {
     releaseRequest?.();
@@ -223,7 +247,10 @@ test("links a PR from a populated second page with the keyboard at 320 px", asyn
   await expect(page.getByRole("heading", { name: "Synthetic picker task" })).toBeVisible();
   const taskPath = new URL(page.url()).pathname;
   const pages: string[] = [];
+  let savedWork: object = linkedWork;
   const item = (number: number) => ({
+    ...prFields,
+    linkedWork: number === 22 ? savedWork : linkedWork,
     number,
     title: `Synthetic pull request ${number}`,
     draft: false,
@@ -239,6 +266,7 @@ test("links a PR from a populated second page with the keyboard at 320 px", asyn
       json: {
         data: {
           items: first ? Array.from({ length: 20 }, (_, i) => item(42 - i)) : [item(22)],
+          limitReached: false,
           hasNext: first,
         },
       },
@@ -259,50 +287,79 @@ test("links a PR from a populated second page with the keyboard at 320 px", asyn
       postData: JSON.stringify({ url: savedUrl, creationKey: payload.creationKey }),
     });
     expect(response.status()).toBe(201);
+    savedWork = {
+      ...linkedWork,
+      tasks: [
+        {
+          id: taskPath.split("/").at(-1),
+          linkId: (await response.json()).data.id,
+          title: "Synthetic picker task",
+          status: "TODO",
+          archived: false,
+          canRemove: true,
+          revision: 1,
+        },
+      ],
+    };
     if (attempts.length === 1) await route.abort();
     else await route.fulfill({ response });
   });
 
-  const picker = page.getByRole("region", { name: "Open pull requests" });
+  const picker = page.getByRole("region", { name: "Pull requests", exact: true });
   const links = page.getByRole("region", { name: "Pull requests", exact: true });
-  await expect(picker.getByRole("button", { name: "Link an open pull request" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Link work on GitHub page" })).toBeVisible();
   expect(pages).toEqual([]);
-  await picker.getByRole("button", { name: "Link an open pull request" }).press("Enter");
+  await page.getByRole("link", { name: "Link work on GitHub page" }).press("Enter");
   await expect(picker.getByRole("listitem")).toHaveCount(20);
   await picker.getByRole("button", { name: "Next", exact: true }).press("Enter");
+  await expect(picker.getByRole("listitem")).toHaveCount(1);
   await expect(picker.getByRole("link")).toHaveAttribute("href", item(22).url);
   await picker.getByRole("button", { name: "Previous", exact: true }).press("Enter");
   await expect(picker.getByRole("listitem")).toHaveCount(20);
   await picker.getByRole("button", { name: "Next", exact: true }).press("Enter");
   await expectNoHorizontalScroll(page);
-  await picker.getByRole("button", { name: "Link PR #22", exact: true }).press("Enter");
+  await expect(picker.getByRole("listitem")).toHaveCount(1);
+  await picker.getByRole("button", { name: "Link work", exact: true }).press("Enter");
+  await page.getByRole("button", { name: "Link task", exact: true }).press("Enter");
   const pickerAlert = page.getByRole("main").getByRole("alert");
   await expect(pickerAlert).toContainText("did not confirm");
   await expect(pickerAlert).toBeFocused();
-  await page.getByRole("button", { name: "Retry linking pull request" }).press("Enter");
+  await page.getByRole("button", { name: "Retry", exact: true }).press("Enter");
+  await expect(page.getByRole("dialog").getByRole("status")).toHaveText("Saved.");
+  expect(pages.slice(0, 4)).toEqual(["1", "2", "1", "2"]);
+  await page.keyboard.press("Escape");
+  const manage = picker.getByRole("button", { name: /Manage links/ });
+  await expect(manage).toContainText("Synthetic picker task");
+  await manage.press("Enter");
+  await expect(page.getByRole("dialog").getByRole("listitem")).toContainText("Already linked");
+  await page.keyboard.press("Escape");
+  await page.goto(taskPath);
   await expect(links.getByRole("link")).toHaveAttribute("href", savedUrl);
-  await expect(picker.getByText("Already linked")).toBeVisible();
   expect(attempts).toHaveLength(2);
   expect(attempts[1]).toEqual(attempts[0]);
-  expect(pages).toEqual(["1", "2", "1", "2"]);
+  expect(pages).toEqual(["1", "2", "1", "2", "2"]);
 
   await expectPageCsp(page, await page.reload());
   await expect(links.getByRole("link")).toHaveAttribute("href", savedUrl);
-  await expect(picker.getByRole("listitem")).toHaveCount(0);
-  expect(pages).toEqual(["1", "2", "1", "2"]);
+  await expect(page.getByRole("button", { name: "Link work" })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "GitHub App repository" })).toHaveCount(0);
+  expect(pages).toEqual(["1", "2", "1", "2", "2"]);
   await links.getByRole("button", { name: "Edit link" }).press("Enter");
   await links.getByLabel("Label (optional)").fill("Reviewed");
   await links.getByRole("button", { name: "Save link" }).press("Enter");
   await expect(links.getByRole("link")).toContainText("Reviewed");
   await links.getByRole("button", { name: "Remove link" }).press("Enter");
   await links.getByRole("button", { name: "Confirm remove" }).press("Enter");
+  await expect(page.getByRole("dialog").getByRole("status")).toHaveText("Link removed.");
+  await expect(links.getByRole("link").first()).toBeVisible();
+  await page.keyboard.press("Escape");
   await expect(links.getByRole("link")).toHaveCount(0);
   await page.goto(projectPath);
   await page.getByRole("button", { name: "Archive project" }).press("Enter");
   await expect(page.getByText("Archived", { exact: true })).toBeVisible();
   await page.goto(taskPath);
   await expect(page.getByText("Links in an archived project are read-only.")).toBeVisible();
-  await expect(picker).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Link work on GitHub page" })).toHaveCount(0);
 });
 
 test("links and removes a completed timer session PR with the keyboard at 320 px", async ({
@@ -324,7 +381,10 @@ test("links and removes a completed timer session PR with the keyboard at 320 px
   await seedGitHubRepository(projectId, true);
 
   const pages: string[] = [];
+  let savedWork: object = linkedWork;
   const item = (number: number) => ({
+    ...prFields,
+    linkedWork: number === 22 ? savedWork : linkedWork,
     number,
     title: `<img alt="injected">${"long title ".repeat(18)}`,
     draft: false,
@@ -340,6 +400,7 @@ test("links and removes a completed timer session PR with the keyboard at 320 px
       json: {
         data: {
           items: first ? Array.from({ length: 20 }, (_, i) => item(42 - i)) : [item(22)],
+          limitReached: false,
           hasNext: first,
         },
       },
@@ -355,6 +416,18 @@ test("links and removes a completed timer session PR with the keyboard at 320 px
     attempts.push(input);
     const sessionId = new URL(request.url()).pathname.split("/").at(-2)!;
     const id = await seedSessionPullRequest(sessionId, projectId, input.creationKey, input.number);
+    savedWork = {
+      ...linkedWork,
+      sessions: [
+        {
+          id: sessionId,
+          linkId: id,
+          canRemove: true,
+          stoppedAt: "2026-07-01T10:00:00.000Z",
+          gitContext: null,
+        },
+      ],
+    };
     if (attempts.length === 1) await route.abort();
     else await route.fulfill({ status: 201, json: { data: { id, revision: 1 } } });
   });
@@ -366,19 +439,35 @@ test("links and removes a completed timer session PR with the keyboard at 320 px
   await expect(page.getByRole("button", { name: "Stop timer" })).toBeVisible();
   await ageGitHubE2eTimer(projectId);
   await page.getByRole("button", { name: "Stop timer" }).press("Enter");
-  const load = sessions.getByRole("button", { name: "Link an open pull request" });
+  const timePath = page.url();
+  const load = sessions.getByRole("link", { name: "Link work on GitHub page" });
   await expect(load).toBeVisible();
   expect(pages).toEqual([]);
   await load.press("Enter");
-  const picker = sessions.getByRole("region", { name: "Open pull requests" });
+  const picker = page.getByRole("region", { name: "Pull requests", exact: true });
   await expect(picker.getByRole("listitem")).toHaveCount(20);
   await picker.getByRole("button", { name: "Next", exact: true }).press("Enter");
+  await expect(picker.getByRole("listitem")).toHaveCount(1);
   await expect(picker.getByRole("link")).toHaveAttribute("href", item(22).url);
   await expect(picker.locator("img")).toHaveCount(0);
   await expectNoHorizontalScroll(page);
-  await picker.getByRole("button", { name: "Link PR #22" }).press("Enter");
-  await expect(sessions.getByRole("alert")).toBeFocused();
-  await sessions.getByRole("button", { name: "Retry linking pull request" }).press("Enter");
+  await expect(picker.getByRole("listitem")).toHaveCount(1);
+  await picker.getByRole("button", { name: "Link work", exact: true }).press("Enter");
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Completed sessions" }).press("Enter");
+  await dialog.getByRole("button", { name: "Link session" }).press("Enter");
+  await expect(dialog.getByRole("alert")).toBeFocused();
+  await dialog.getByRole("button", { name: "Retry", exact: true }).press("Enter");
+  await expect(dialog).toContainText("Saved.");
+  expect(pages.slice(0, 2)).toEqual(["1", "2"]);
+  await page.keyboard.press("Escape");
+  const manage = picker.getByRole("button", { name: /Manage links/ });
+  await expect(manage).toContainText("1 session");
+  await manage.press("Enter");
+  await dialog.getByRole("button", { name: "Completed sessions" }).press("Enter");
+  await expect(dialog.getByRole("listitem")).toContainText("Already linked");
+  await page.keyboard.press("Escape");
+  await page.goto(timePath);
   const saved = sessions.getByRole("link", {
     name: "Open saved pull request (Synthetic/Repo #22)",
   });
@@ -388,6 +477,10 @@ test("links and removes a completed timer session PR with the keyboard at 320 px
   expect(attempts[1]).toEqual(attempts[0]);
   const merged = sessions.getByText(/^Merged /);
   await expect(merged).toHaveCount(0);
+  await sessions.getByRole("button", { name: "Remove pull request" }).press("Enter");
+  await expect(sessions.getByRole("button", { name: "Confirm remove" })).toBeVisible();
+  await sessions.getByRole("button", { name: "Cancel" }).press("Enter");
+  await expect(saved).toHaveAttribute("href", destinationPath);
   await seedSessionPullRequestMerge(projectId, 22);
   await expectPageCsp(page, await page.reload());
   await expect(sessions.getByText("Merge marker pending")).toBeVisible();
@@ -403,14 +496,18 @@ test("links and removes a completed timer session PR with the keyboard at 320 px
   await expect(merged).toBeVisible();
   await expect(merged.locator("time")).toHaveAttribute("datetime", "2026-07-01T12:34:56.000Z");
   await expectNoHorizontalScroll(page);
-  expect(pages).toEqual(["1", "2"]);
+  expect(pages).toEqual(["1", "2", "2"]);
   await sessions.getByRole("button", { name: "Remove pull request" }).press("Enter");
+  await sessions.getByRole("button", { name: "Confirm remove" }).press("Enter");
+  await expect(page.getByRole("dialog").getByRole("status")).toHaveText("Link removed.");
+  await expect(sessions.getByRole("link").first()).toBeVisible();
+  await page.keyboard.press("Escape");
   await expect(saved).toHaveCount(0);
   await expect(merged).toHaveCount(0);
   await expect(load).toBeVisible();
   await page.reload();
   await expect(saved).toHaveCount(0);
-  expect(pages).toEqual(["1", "2"]);
+  expect(pages).toEqual(["1", "2", "2"]);
 });
 
 test("loads branches only on request, with keyboard paging at 320 px", async ({ page }) => {
@@ -448,6 +545,10 @@ test("loads branches only on request, with keyboard paging at 320 px", async ({ 
     await route.fulfill({
       json: {
         data: {
+          items: (empty ? [] : requestedPage === "1" ? [hostileName] : ["release/second-page"]).map(
+            (name) => ({ name, linkedWork, lastCommit: null, isDefault: null, comparison: null }),
+          ),
+          details: "unavailable",
           names: empty ? [] : requestedPage === "1" ? [hostileName] : ["release/second-page"],
           hasNext: !empty && requestedPage === "1",
           limitReached: false,
@@ -456,15 +557,18 @@ test("loads branches only on request, with keyboard paging at 320 px", async ({ 
     });
   });
   await expectPageCsp(page, await page.reload());
+  expect(requests).toEqual([]);
+  await expectPageCsp(
+    page,
+    await page.goto(new URL(page.url()).pathname + "/github?view=branches"),
+  );
   const branches = page.getByRole("region", { name: "Branches", exact: true });
-  const load = branches.getByRole("button", { name: "Load branches", exact: true });
+  const load = branches.getByRole("button", { name: "Reload", exact: true });
   const next = branches.getByRole("button", { name: "Next", exact: true });
   const previous = branches.getByRole("button", { name: "Previous", exact: true });
-  const retry = branches.getByRole("button", { name: "Retry loading branches" });
+  const retry = branches.getByRole("button", { name: "Retry", exact: true });
   await expect(load).toBeVisible();
-  expect(requests).toEqual([]);
-  await load.press("Enter");
-  await expect(branches.getByRole("listitem")).toHaveText(hostileName);
+  await expect(branches.getByRole("listitem").getByRole("button").first()).toHaveText(hostileName);
   await expect(branches.getByRole("link")).toHaveCount(0);
   await expect(branches.locator("img")).toHaveCount(0);
   await expectNoHorizontalScroll(page);
@@ -480,10 +584,15 @@ test("loads branches only on request, with keyboard paging at 320 px", async ({ 
   );
   reason = null;
   await retry.press("Enter");
-  await expect(branches.getByRole("listitem")).toHaveText("release/second-page");
+  await expect(branches.getByRole("listitem").getByRole("button").first()).toHaveText(
+    "release/second-page",
+  );
+  await expect(
+    branches.getByRole("button", { name: "Back to first page", exact: true }),
+  ).toBeVisible();
   await expect(next).toBeDisabled();
   await previous.press("Space");
-  await expect(branches.getByRole("listitem")).toHaveText(hostileName);
+  await expect(branches.getByRole("listitem").getByRole("button").first()).toHaveText(hostileName);
   expect(requests).toEqual(["1", "2", "2", "1"]);
 
   reason = "github_branch_permission";
@@ -499,7 +608,7 @@ test("loads branches only on request, with keyboard paging at 320 px", async ({ 
   reason = "github_revision";
   await retry.press("Enter");
   await expect(branches.getByRole("alert")).toHaveText(
-    "The repository connection changed. Reload the project to check it.",
+    "The connection or link changed. Reload the page.",
   );
   reason = null;
   empty = true;
@@ -510,7 +619,7 @@ test("loads branches only on request, with keyboard paging at 320 px", async ({ 
   await expectPageCsp(page, await page.reload());
   await expect(load).toBeVisible();
   await expect(branches.getByRole("listitem")).toHaveCount(0);
-  expect(requests).toHaveLength(8);
+  await expect.poll(() => requests.length).toBe(9);
   await expectNoHorizontalScroll(page);
 });
 
@@ -529,12 +638,14 @@ test("loads issues on demand and keeps a filtered page navigable at 320 px", asy
 
   const hostileTitle = `<img alt="injected">${"W".repeat(180)}`;
   const firstItem = {
+    ...issueFields,
     number: 42,
     title: hostileTitle,
     state: "open",
     url: "https://github.com/Synthetic/Repo/issues/42",
   };
   const lastItem = {
+    ...issueFields,
     number: 11,
     title: "An earlier issue",
     state: "closed",
@@ -574,15 +685,15 @@ test("loads issues on demand and keeps a filtered page navigable at 320 px", asy
   });
 
   await expectPageCsp(page, await page.reload());
+  expect(requests).toEqual([]);
+  await expectPageCsp(page, await page.goto(new URL(page.url()).pathname + "/github?view=issues"));
   const issues = page.getByRole("region", { name: "Issues", exact: true });
-  const load = issues.getByRole("button", { name: "Load issues", exact: true });
+  const load = issues.getByRole("button", { name: "Reload", exact: true });
   const status = issues.getByRole("status");
   const previous = issues.getByRole("button", { name: "Previous", exact: true });
   const next = issues.getByRole("button", { name: "Next", exact: true });
   const rows = issues.getByRole("listitem");
   await expect(load).toBeVisible();
-  expect(requests).toEqual([]);
-  await load.press("Enter");
   await expect(status).toContainText("Issues page 1");
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).toContainText(hostileTitle);
@@ -617,11 +728,11 @@ test("loads issues on demand and keeps a filtered page navigable at 320 px", asy
   expect(requests).toEqual(["1", "2", "3", "2"]);
 
   mode = "unsafe";
-  await load.press("Enter");
+  await issues.getByRole("button", { name: "Back to first page", exact: true }).press("Enter");
   await expect(issues.getByRole("alert")).toBeVisible();
   await expect(issues.getByRole("link")).toHaveCount(0);
   mode = "empty";
-  await issues.getByRole("button", { name: "Retry loading issues" }).press("Enter");
+  await issues.getByRole("button", { name: "Retry", exact: true }).press("Enter");
   await expect(issues).toContainText("No issues.");
   await expect(next).toBeDisabled();
   expect(requests).toEqual(["1", "2", "3", "2", "1", "1"]);
@@ -629,7 +740,7 @@ test("loads issues on demand and keeps a filtered page navigable at 320 px", asy
   await expectPageCsp(page, await page.reload());
   await expect(load).toBeVisible();
   await expect(rows).toHaveCount(0);
-  expect(requests).toHaveLength(6);
+  await expect.poll(() => requests.length).toBe(7);
   await expectNoHorizontalScroll(page);
 });
 
@@ -650,7 +761,14 @@ test("loads default branch commits on demand, with keyboard paging at 320 px", a
   const committedAt = "2026-09-11T12:34:56.000Z";
   const commit = (number: number, subject: string) => {
     const sha = number.toString(16).padEnd(40, "a");
-    return { sha, subject, committedAt, url: `https://github.com/Synthetic/Repo/commit/${sha}` };
+    return {
+      linkedWork,
+      author: null,
+      sha,
+      subject,
+      committedAt,
+      url: `https://github.com/Synthetic/Repo/commit/${sha}`,
+    };
   };
   const firstCommit = commit(42, hostileSubject);
   const secondPageCommit = commit(22, "An older commit");
@@ -690,14 +808,14 @@ test("loads default branch commits on demand, with keyboard paging at 320 px", a
   });
 
   await expectPageCsp(page, await page.reload());
-  const commits = page.getByRole("region", { name: "Default branch commits", exact: true });
-  const load = commits.getByRole("button", { name: "Load commits", exact: true });
-  const controls = commits.getByRole("navigation", { name: "Commit pages" });
+  expect(requests).toEqual([]);
+  await expectPageCsp(page, await page.goto(new URL(page.url()).pathname + "/github?view=commits"));
+  const commits = page.getByRole("region", { name: "Commits", exact: true });
+  const load = commits.getByRole("button", { name: "Reload", exact: true });
+  const controls = commits.getByRole("navigation", { name: "Commits pages" });
   const previous = controls.getByRole("button", { name: "Previous", exact: true });
   const next = controls.getByRole("button", { name: "Next", exact: true });
   await expect(load).toBeVisible();
-  expect(requests).toEqual([]);
-  await load.press("Enter");
   await expect(commits.getByRole("status")).toContainText("Commits page 1");
   await expect(commits).toContainText(/live view/i);
   const rows = commits.getByRole("listitem");
@@ -721,6 +839,7 @@ test("loads default branch commits on demand, with keyboard paging at 320 px", a
   await expect(commits.getByRole("status")).toContainText("Commits page 2");
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).toContainText(secondPageCommit.subject);
+  await expect(commits.getByRole("button", { name: "Back to first page" })).toBeVisible();
   await expect(next).toBeDisabled();
   await page.keyboard.press("Shift+Tab");
   await expect(previous).toBeFocused();
@@ -735,13 +854,13 @@ test("loads default branch commits on demand, with keyboard paging at 320 px", a
   );
   await expect(commits.getByRole("link")).toHaveCount(0);
   mode = "empty";
-  await commits.getByRole("button", { name: "Retry loading commits" }).press("Enter");
+  await commits.getByRole("button", { name: "Retry", exact: true }).press("Enter");
   await expect(commits.getByRole("status")).toContainText("No commits on the default branch.");
   expect(requests).toEqual(["1", "2", "1", "1", "1"]);
 
   await expectPageCsp(page, await page.reload());
   await expect(load).toBeVisible();
   await expect(rows).toHaveCount(0);
-  expect(requests).toHaveLength(5);
+  await expect.poll(() => requests.length).toBe(6);
   await expectNoHorizontalScroll(page);
 });

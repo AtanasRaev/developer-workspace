@@ -267,6 +267,21 @@ describe("buildOpenApiDocument", () => {
       }),
     );
   });
+  it("requires the link revision only for tasks on pull requests", () => {
+    const path = "properties.data.properties.items.items.properties.linkedWork.properties";
+    for (const kind of ["PullRequest", "Issue", "Branch", "Commit"]) {
+      const schema = doc.components.schemas[`GitHub${kind}PageEnvelope`];
+      const task = `${path}.tasks.items`;
+      if (kind === "PullRequest") {
+        expect(schema).toHaveProperty(task + ".required", expect.arrayContaining(["revision"]));
+        expect(schema).toHaveProperty(task + ".properties.revision.type", "integer");
+      } else {
+        expect(schema).not.toHaveProperty(task + ".properties.revision");
+      }
+      expect(schema).not.toHaveProperty(path + ".sessions.items.properties.revision");
+    }
+  });
+
   it("is OpenAPI 3.1", () => {
     expect(doc.openapi).toBe("3.1.0");
   });
@@ -599,7 +614,7 @@ describe("buildOpenApiDocument", () => {
 it("requires both visibility flags and bounds the linked work arrays", () => {
   const id = "00000000-0000-4000-8000-000000000001";
   const link = { id, linkId: id, canRemove: true };
-  const task = { ...link, title: "Task", archived: false, status: "TODO" };
+  const task = { ...link, title: "Task", archived: false, status: "TODO", revision: 0 };
   const session = { ...link, stoppedAt: "2026-03-04T00:00:00Z", gitContext: null };
   const schema = GitHubPullRequestPage.shape.items.element.shape.linkedWork;
   const valid = (count: number) =>
@@ -615,6 +630,9 @@ it("requires both visibility flags and bounds the linked work arrays", () => {
     { hasMoreTasks: undefined },
     { hasMoreSessions: undefined },
     { tasks: [{ ...task, canRemove: null }] },
+    { tasks: [{ ...task, revision: undefined }] },
+    { tasks: [{ ...task, revision: -1 }] },
+    { tasks: [{ ...task, revision: 2147483648 }] },
     { sessions: [{ ...session, gitContext: { state: "named" } }] },
   ]) {
     expect(schema.safeParse({ ...emptyWork, ...extra }).success).toBe(false);

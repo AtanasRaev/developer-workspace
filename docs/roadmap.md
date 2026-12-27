@@ -53,7 +53,7 @@ The [project slot](database.md#github-project-connections-implemented-g1) can st
 
 ### Personal connection API (Implemented in the repository, G2)
 
-The [API](api.md#personal-github-app-connections-implemented-g2) supports authorization, repository choice, access checks and offline disconnect. The connection stores the effective base permission. A loss keeps the last successful role and verification time. The [development App](github-app-development.md) requires separate owner setup. Live checks and page controls remain open.
+The [API](api.md#personal-github-app-connections-implemented-g2) supports authorization, repository choice, access checks and offline disconnect. The connection stores the effective base permission. A loss keeps the last successful role and verification time. The [development App](github-app-development.md) requires separate owner setup. Live checks remain open.
 
 ### Personal repository lists (Implemented in the repository, G3 part 1)
 
@@ -61,7 +61,7 @@ The [saved list API](api.md#saved-repository-lists-implemented-g3-part-1) suppor
 
 ### Personal links and attachments (Implemented in the repository, G3 part 2)
 
-The [item API](api.md#saved-links-and-attachments-implemented-g3-part-2) supports task and completed session PR links and issue, branch and commit attachments. The server separates saved session links from pilot merge results. Live checks, page controls and deployment remain open.
+The [item API](api.md#saved-links-and-attachments-implemented-g3-part-2) supports task and completed session PR links and issue, branch and commit attachments. The server separates saved session links from pilot merge results. Live checks and deployment remain open.
 
 ### Personal access events (Implemented in the repository, G4 part 1)
 
@@ -77,35 +77,39 @@ The [Team API](api.md#team-github-app-connections-implemented-g5-part-1) records
 
 ### Team GitHub items (Implemented in the repository, G5 part 2)
 
-The [Team API](api.md#team-github-items-implemented-g5-part-2) supports task and session links, attachments and session merge markers. The Owner can use all sessions. Other Members see only their own sessions. Web controls, deployment and live checks remain open.
+The [Team API](api.md#team-github-items-implemented-g5-part-2) supports task and session links, attachments and session merge markers. The Owner can use all sessions. Other Members see only their own sessions. Deployment and live checks remain open.
 
 ### GitHub pull request details (Implemented in the repository, G6a)
 
-The [list API](api.md#github-pull-request-details-implemented-g6a) includes drafts, closed and merged pull requests, authors, labels and review requests. Saved Personal and Team connections also support review results. The pilot uses REST only. The page still requests open pull requests. Live checks and deployment remain open.
+The [list API](api.md#github-pull-request-details-implemented-g6a) includes drafts, closed and merged pull requests, authors, labels and review requests. Saved Personal and Team connections also support review results. The pilot uses REST only. The page requests open pull requests by default. Live checks and deployment remain open.
 
 ### GitHub commit authors and branch details (Implemented in the repository, G6b)
 
-The [list API](api.md#github-commit-authors-and-branch-details-implemented-g6b) shows the linked GitHub account of each commit and can list another branch. The branch list shows the last commit and the distance to the default branch. The pilot has no branch details. The page does not use these fields yet. Live checks and deployment remain open.
+The [list API](api.md#github-commit-authors-and-branch-details-implemented-g6b) shows the linked GitHub account of each commit and can list another branch. The branch list shows the last commit and the distance to the default branch. The pilot has no branch details. Live checks and deployment remain open.
 
 ### GitHub issue labels and assignees (Implemented in the repository, G6c)
 
-The [list API](api.md#github-issue-labels-and-assignees-implemented-g6c) shows the labels and assignees of each issue for Personal, Team and pilot connections. It needs no additional GitHub request. The page does not use these fields yet. Live checks and deployment remain open.
+The [list API](api.md#github-issue-labels-and-assignees-implemented-g6c) shows the labels and assignees of each issue for Personal, Team and pilot connections. It needs no additional GitHub request. Live checks and deployment remain open.
 
 ### GitHub CI status (Implemented in the repository, G6d)
 
-The [CI status API](api.md#github-ci-status-implemented-g6d) tells if CI passed, failed, is running or does not exist for up to 20 commits. It combines GitHub checks and commit statuses. The lists do not wait for it. The pilot has no CI status. The page does not use it yet.
+The [CI status API](api.md#github-ci-status-implemented-g6d) tells if CI passed, failed, is running or does not exist for up to 20 commits. It combines GitHub checks and commit statuses. The lists do not wait for it. The pilot has no CI status.
 
-The read-only GitHub details (G6a to G6d) are now complete in the repository. The live checks, the pages and the deployment remain open. The live check must confirm the permissions of the CI query.
+The read-only GitHub details (G6a to G6d) are now complete in the repository. Live checks and deployment remain open. The live check must confirm the permissions of the CI query.
 
 ### GitHub list items (Implemented in the repository, G7)
 
-The [four lists](api.md#github-list-items-and-linked-work-implemented-g7) show linked tasks and visible completed sessions. Pull requests and issues include dates. Pull requests include branch names and a fork flag. Issues include the author. The page and live checks remain open.
+The [four lists](api.md#github-list-items-and-linked-work-implemented-g7) show linked tasks and visible completed sessions. Pull requests and issues include dates. Pull requests include branch names and a fork flag. Issues include the author. Live checks remain open.
+
+### Project GitHub page (Implemented in the repository, U2)
+
+The [GitHub page](frontend.md#project-github-page-implemented-u2) uses the application frame. The project header shows the repository and its state. Personal and Team users can open the four views and link items to work within their permissions. Task details and completed sessions on the Time page show the saved links. The pilot remains available.
 
 ### Next phases (Planned)
 
 After a production release that includes G2, check that every rollback target includes G2 before changing the attachment database constraint. Then enable writes for owner names with underscores in attachments, manual repository links and task and completed session pull request links. Test the G2 readers on the new rows before deployment.
 
-The pages for the repository details and the CI status remain planned. The pilot remains until the owner moves the existing project.
+The pilot remains until the owner moves the existing project.
 
 ## AI Agents monitoring (Implemented part)
 
@@ -172,7 +176,7 @@ The [outbox worker](v0.5-outbox.md#worker-workflow-implemented-v05) delivers mer
 
 Each hosted change requires separate approval. General background repository synchronization remains planned.
 
-The current controls support pull requests. [GitHub attachment storage, export, verification and API routes](github-attachments.md) are implemented in the repository. Web controls remain planned. File, line, and comment links are out of scope.
+The [attachment controls](github-attachments.md) also support issues, branches and commits in the repository. File, line, and comment links are out of scope.
 
 ## v0.4 — Teams and collaboration (Implemented)
 
@@ -394,7 +398,7 @@ These candidates have no assigned release version.
 - Herdr model statistics, token usage, completion and failure signals, automatic links and [remote development](v0.7-herdr.md#remote-development-planned).
 - [Further finance features](#remaining-work-planned), including voiding finalized invoices, tax calculation and currency conversion.
 - A [preview deployment policy](deployment.md#preview-database-policy-planned).
-- [GitHub issue, branch and commit attachments for tasks and completed timer sessions](github-attachments.md) are in progress. Slices 1 and 2 implement storage, export, verification and API routes in the repository. Slice 3 covers Task and Time page controls. Production verification stays disabled until the owner approves an App installation and binding.
+- [GitHub issue, branch and commit attachments for tasks and completed timer sessions](github-attachments.md) are implemented in the repository. Slice 3 adds the GitHub page and the Task and Time page controls. Production verification stays disabled until the owner approves an App installation and binding.
 - Further hosted CLI access remains deferred.
 
 ## Not built in v0.0

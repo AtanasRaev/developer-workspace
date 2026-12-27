@@ -283,13 +283,13 @@ Refer to [GitHub repository pilot](github-repository-pilot.md) for configuration
 
 ### GitHub list items and linked work (Implemented, G7)
 
-For pilot and saved App connections, pull requests and issues include `createdAt` and `updatedAt`. Times use UTC. Issues also include `author` with the GitHub `login` and `type` (`user` or `bot`). A deleted account gives null.
+For pilot and saved App connections, pull requests and issues include `createdAt` and `updatedAt`. Times use UTC. Issues also include `author` with the GitHub `login` and `type` (`user` or `bot`). For issues and pull requests, GitHub type `Bot` gives `bot`. All other account types give `user`. A missing author or an invalid login gives null.
 
 Pull requests include `headBranch`, `baseBranch` and `isFork`. The branch names use the [attachment branch rules](github-attachments.md#slice-1--storage-and-export-implemented-in-the-repository). Different head and base repository IDs give `isFork: true`. Equal IDs give false. A missing or invalid value gives null for that field only. For example, a deleted head repository can leave a valid branch name. These fields use the existing GitHub REST responses.
 
 Each pull request, issue, branch and commit in `data.items` includes `linkedWork`. The server reads it in the final access check after GitHub responds. This check uses one SQL statement for the page. A database failure gives HTTP 500. The server requires an active project and the same access as for the list. See [Team GitHub items](#team-github-items-implemented-g5-part-2).
 
-- `tasks` contains up to five tasks. Each entry has `id`, `title`, `status`, `archived`, `linkId` and `canRemove`. All current Members can see task links. The Owner and the assigned Member can remove a link, including a link on an archived task.
+- `tasks` contains up to five tasks. Each entry has `id`, `title`, `status`, `archived`, `linkId` and `canRemove`. Only a task on a pull request includes the link's `revision`. Send this value in the DELETE request to remove the link. All current Members can see task links. The Owner and the assigned Member can remove a link, including a link on an archived task.
 - `sessions` contains up to five completed timer sessions. Each entry has `id`, `stoppedAt`, `gitContext`, `linkId` and `canRemove`. The Git context is the snapshot at timer start or null. Only the Owner and the Member who started the timer can see and remove the link.
 - Both arrays use descending link ID order. `hasMoreTasks` and `hasMoreSessions` are true only if more visible links exist. A hidden session has no effect on the response. A removed link has no entry.
 
@@ -888,7 +888,7 @@ Transfer, disconnect and access loss preserve saved text and removal rights. The
 Use the Personal workspace Owner's browser session. Send the exact Origin and a JSON body of up to 512 bytes on POST. The base path is `/api/v1/workspaces/{id}/projects/{projectId}/github-repository`. The App requires [development configuration](github-app-development.md). Missing or invalid settings give `409 CONFLICT` with detail `github_binding_unavailable`. State and disconnect remain available.
 
 1. Send `POST .../github-repository/flow` with `{"action":"start"}` for an active project with a free slot. Open `data.authorizeUrl` in the same browser. A new start replaces your previous flow for the project.
-2. GitHub returns to `GET /api/v1/github/callback` with `state` and either `code` or `error`. The server consumes the state once. The browser receives a 303 redirect. A valid state, user and session can return to the saved project if the Owner still has access. The only query field is `github`. Its value is `choose`, `install_required` or `failed`. An archived project or an occupied slot gives `failed`.
+2. GitHub returns to `GET /api/v1/github/callback` with `state` and either `code` or `error`. The server consumes the state once. The browser receives a 303 redirect. A valid state, user and session can return to `/app/workspaces/{id}/projects/{projectId}/github` for the saved project if the Owner still has access. The only query field is `github`. Its value is `choose`, `install_required` or `failed`. An archived project or an occupied slot gives `failed`.
 3. Read `GET .../github-repository/flow` in the original session. A flow expires ten minutes after start. After authorization, one final SQL statement checks ownership, membership, the project, the slot, the flow and the session. It compares both expiry times with the database time at the start of the statement. It takes no row locks and deletes no records. A sign-out that commits after the statement starts does not change this response. For writes, the server checks both expiry times after it locks the flow and before it completes the write.
 
 | `data.status`      | Meaning                                                                                                                                                          |

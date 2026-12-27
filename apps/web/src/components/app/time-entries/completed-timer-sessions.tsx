@@ -1,9 +1,11 @@
+import { visibleBranch } from "../github/display";
 import type { CompletedTimerSessionItem } from "@devws/contracts";
 import Link from "next/link";
-import { ConnectedPullRequestPicker } from "@/components/app/projects/connected-pull-request-picker";
+import { Saved } from "@/components/app/github/saved";
+import type { attachmentPage } from "@/modules/github-repositories/attachments";
 import { buttonVariants } from "@/components/ui/button";
 import { toLocalTime } from "./local-time";
-import { RemoveSessionPullRequest } from "./remove-session-pull-request";
+import { Remove } from "../github/remove";
 
 export function CompletedTimerSessions({
   items,
@@ -12,7 +14,8 @@ export function CompletedTimerSessions({
   pagePath,
   cursors,
   archived,
-  connectionRevision,
+  attachments,
+  rights,
 }: {
   items: CompletedTimerSessionItem[];
   timeZone: string;
@@ -20,7 +23,8 @@ export function CompletedTimerSessions({
   pagePath: string;
   cursors: { entries?: string; sessions?: string; next: string | null };
   archived: boolean;
-  connectionRevision: number | null;
+  attachments: Map<string, Awaited<ReturnType<typeof attachmentPage>>>;
+  rights?: { canRemove: boolean; canAdd: boolean };
 }) {
   function href(sessionCursor?: string) {
     const params = new URLSearchParams();
@@ -47,8 +51,8 @@ export function CompletedTimerSessions({
             const mergedAt = pullRequest?.mergedAt ?? undefined;
             const mergeTime = mergedAt ? toLocalTime(mergedAt, timeZone) : null;
             return (
-              <li key={id} className="grid min-w-0 gap-2 rounded-lg border p-3 text-sm">
-                <p>
+              <li data-links key={id} className="grid min-w-0 gap-2 rounded-lg border p-3 text-sm">
+                <p data-heading tabIndex={-1}>
                   Stopped{" "}
                   <time dateTime={stoppedAt}>
                     {local.value} UTC{local.offset}
@@ -60,7 +64,7 @@ export function CompletedTimerSessions({
                       "Detached HEAD"
                     ) : (
                       <>
-                        Branch <bdi>{gitContext.branch}</bdi>
+                        Branch <bdi>{visibleBranch(gitContext.branch)}</bdi>
                         {gitContext.state === "unborn" ? " (unborn)" : ""}
                       </>
                     )}
@@ -70,6 +74,7 @@ export function CompletedTimerSessions({
                   <>
                     {pullRequest.canOpen ? (
                       <a
+                        target="_blank"
                         href={`${path}/${pullRequest.id}`}
                         rel="noreferrer"
                         referrerPolicy="no-referrer"
@@ -90,20 +95,26 @@ export function CompletedTimerSessions({
                         </time>
                       </p>
                     )}
-                    {!archived && (
-                      <RemoveSessionPullRequest path={path} associationId={pullRequest.id} />
+                    {!archived && (rights?.canRemove ?? true) && (
+                      <Remove
+                        path={path}
+                        body={{ associationId: pullRequest.id }}
+                        label="Remove pull request"
+                        description={name + " · " + stoppedAt}
+                        confirm
+                      />
                     )}
                   </>
-                ) : connectionRevision !== null ? (
-                  <ConnectedPullRequestPicker
-                    repositoryPath={`${apiBase}/github-repository`}
-                    savePath={path}
-                    revision={connectionRevision}
-                    target="session"
-                  />
                 ) : (
                   <p className="text-muted-foreground">No pull request linked.</p>
                 )}
+                <Saved
+                  stoppedAt={stoppedAt}
+                  list={attachments.get(id)!}
+                  path={apiBase + "/completed-timer-sessions/" + id}
+                  github={pagePath.slice(0, pagePath.lastIndexOf("/")) + "/github"}
+                  active={!archived}
+                />
               </li>
             );
           })}

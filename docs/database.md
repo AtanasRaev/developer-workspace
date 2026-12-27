@@ -762,6 +762,49 @@ Each migration builds one index with `CREATE INDEX CONCURRENTLY` outside a trans
 
 - `20261226210000_task_pr_lookup` indexes the workspace, project, canonical task PR URL and link ID.
 - `20261226211000_attachment_lookup` indexes the workspace, project, repository, owner account, attachment kind, target digest and link ID. The query also checks the original target.
-- Session PRs use the existing active index on the workspace, project, repository and PR number. The query checks the owner account ID.
+- `20261226230000_session_pr_lookup` builds `CompletedTimerSessionPullRequest_lookup` for active session links. It indexes the workspace, project, repository, PR number and link ID. The query checks the owner account ID. The link ID lets PostgreSQL read the newest links first.
 
-If a build fails, check the migration ledger and index validity before a retry. Keep both indexes on application rollback.
+Keep `CompletedTimerSessionPullRequest_active_repository_number_idx` for the webhook queries. Keep all indexes on application rollback.
+
+If the concurrent build stops, follow the [index recovery procedure](deployment.md#github-connection-migration-recovery-implemented-g1). Use the failed migration name and its index name in that procedure. Check the migration checksum, the index definition and `indisvalid`. Stop for review if the index is valid or the definition differs. With approval, remove only the matching invalid index with `DROP INDEX CONCURRENTLY` outside a transaction. If the index is absent, skip removal. Resolve the failed migration as rolled back. Apply the migration again. Verify the migration record and index validity.
+
+### Session PR query plans (Implemented, G7)
+
+These local PostgreSQL 17.11 measurements use `EXPLAIN (ANALYZE, BUFFERS)` after `ANALYZE`. Each data set has one Team project. The small case has five active links for each of the 20 PRs on the page. The large case has 3,000 active links for each of 20 other PRs. The Member started two of every three sessions. The Owner started the others.
+
+The table gives the median execution time of nine runs after one warm-up run. Buffer hits are for the complete final access check. The scan column shows the session link scan for each of the 20 PRs.
+
+|  Links | Role   | Scan before → after                    | Time before → after (ms) | Shared buffer hits before → after |
+| -----: | ------ | -------------------------------------- | -----------------------: | --------------------------------: |
+|    100 | Owner  | Sequential → sequential                |            1.263 → 1.249 |                         306 → 306 |
+|    100 | Member | Sequential → sequential                |            1.156 → 1.168 |                         306 → 306 |
+| 60,000 | Owner  | Primary key backward → lookup backward |          293.644 → 0.190 |                       34,226 → 66 |
+| 60,000 | Member | Primary key backward → lookup backward |          294.356 → 0.200 |                       34,226 → 66 |
+
+With 60,000 links, both roles gave these plan results. The old scan rejected 60,000 rows for each PR. The new scan found no matching index entries.
+
+```text
+Index Scan Backward using "CompletedTimerSessionPullRequest_pkey" ... rows=0 loops=20
+  Rows Removed by Filter: 60000
+  Buffers: shared hit=34220
+
+Index Scan Backward using "CompletedTimerSessionPullRequest_lookup" ... rows=0 loops=20
+  Buffers: shared hit=60
+```
+
+The other queries kept their plans and buffer counts. The table gives medians of 31 runs after one warm-up run with 60,000 links. The session list measurement covers the link query for 21 sessions. The export query reads the first 50 links. It has no filter on `removedAt`, so it cannot use either partial index.
+
+| Query                   | Index                        | Time before → after (ms) | Shared buffer hits before → after |
+| ----------------------- | ---------------------------- | -----------------------: | --------------------------------: |
+| Session list, Owner     | Active session key           |            0.025 → 0.024 |                             4 → 4 |
+| Session list, Member    | Active session key           |            0.027 → 0.025 |                             4 → 4 |
+| One-link limit          | Active session key           |            0.009 → 0.009 |                             4 → 4 |
+| Workspace export        | Primary key                  |            0.025 → 0.023 |                             4 → 4 |
+| App webhook, match      | Active repository and number |            0.267 → 0.248 |                             9 → 9 |
+| App webhook, no match   | Active repository and number |            0.043 → 0.040 |                             5 → 5 |
+| Pilot webhook, match    | Active repository and number |            0.993 → 0.870 |                     1,254 → 1,254 |
+| Pilot webhook, no match | Active repository and number |            0.009 → 0.008 |                             2 → 2 |
+
+With 100 links, all eight queries kept their sequential scans on the link table. Buffer counts did not change. The largest change in median execution time was 0.003 ms.
+
+A separate test removed the old index in a transaction. The App webhook query with a match then took 0.308 ms and used 62 shared buffer hits. The pilot query with a match used 1,308 hits. The test rolled back the transaction.

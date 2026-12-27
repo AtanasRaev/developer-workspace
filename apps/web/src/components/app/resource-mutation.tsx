@@ -83,6 +83,7 @@ export function useApiMutation<Result>(parseData: (data: unknown) => Result) {
       status: 400 | 409,
       code: string | undefined,
     ) => string | MutationIssue | undefined,
+    signal?: AbortSignal,
   ): Promise<IssueKind | undefined> {
     if (running.current || refreshing || blocked) return;
     running.current = true;
@@ -92,6 +93,7 @@ export function useApiMutation<Result>(parseData: (data: unknown) => Result) {
     let outcome: MutationIssue;
     try {
       const response = await fetch(path, {
+        signal,
         method,
         credentials: "same-origin",
         headers: { "content-type": "application/json" },
@@ -127,6 +129,7 @@ export function useApiMutation<Result>(parseData: (data: unknown) => Result) {
         outcome = { kind: "unknown", message: UNKNOWN_RESULT };
       }
     } catch {
+      if (signal?.aborted) return;
       outcome = { kind: "unknown", message: UNKNOWN_RESULT };
     } finally {
       running.current = false;

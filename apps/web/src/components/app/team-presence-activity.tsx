@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { useWorkspaceDenial } from "./workspace-access";
 
 const minimumActivityIntervalMs = 5_000;
 
@@ -11,6 +12,7 @@ export function TeamPresenceActivity({
   workspaceId: string;
   membershipVersion: string | null;
 }) {
+  const denied = useWorkspaceDenial();
   const lastSent = useRef(-Infinity);
 
   useEffect(() => {
@@ -29,7 +31,9 @@ export function TeamPresenceActivity({
         body: JSON.stringify({ membershipVersion }),
         signal: controller.signal,
         referrerPolicy: "no-referrer",
-      }).catch(() => undefined);
+      })
+        .then((response) => denied(response, controller.signal))
+        .catch(() => undefined);
     }
 
     recordActivity();
@@ -43,7 +47,7 @@ export function TeamPresenceActivity({
       window.removeEventListener("keydown", recordActivity);
       window.removeEventListener("wheel", recordActivity);
     };
-  }, [workspaceId, membershipVersion]);
+  }, [workspaceId, membershipVersion, denied]);
 
   return null;
 }

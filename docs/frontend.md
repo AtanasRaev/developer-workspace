@@ -16,6 +16,41 @@ This document describes the web user interface of `apps/web`. The security rules
 - The overview, workspace, settings, invitations and admin layouts show the application frame. The app pages show a loading message. The server sends the admin content in the first response so that you can read it without JavaScript. Each segment has a page error and a page for missing records. The frame stays available in each state. A frame error shows **Try again**, **Overview** and **Sign out**. Error pages do not show internal error details.
 - The first page of the overview lists the 20 newest workspaces. Select **Next workspace page** to see more workspaces. On a later page, select **First workspace page** to return to the start. Your Personal workspace appears first on each page.
 
+## Project GitHub page (Implemented, U2)
+
+Open a project. Select **GitHub** in the project header. The project shows the saved repository name and connection state. Manual repository links stay on the project page.
+
+The route is `/app/workspaces/{workspaceId}/projects/{projectId}/github`. The server checks access to the project. The browser reads the connection and loads only the selected list. The URL keeps the view, page number, pull request state and commit branch. Invalid values use the defaults. **Previous** and **Next** read a new page. On page 1, select **Reload** to read the list again. On a later page, select **Back to first page** to return to page 1. After an error, select **Retry** to read the same page. Changes on GitHub can move items between pages. Search, sort and the work filter apply to the current page only.
+
+| View          | Operation                                                                                           |
+| ------------- | --------------------------------------------------------------------------------------------------- |
+| Pull requests | Select open, closed or all. Closed results can include merged pull requests.                        |
+| Commits       | Enter a branch name or use the default branch.                                                      |
+| Branches      | Compare each branch with the default branch. Select a branch to open its commits.                   |
+| Issues        | Check the author, assignees and labels. A page can be empty after the server removes pull requests. |
+
+Select an item to see its details. The panel uses the data from the list. GitHub links open in a new tab without a referrer. For a saved App connection, the page requests CI status for up to 20 different commits after the list loads. The pilot has no CI data. If the CI request fails, the list stays available unless the server reports an archive, loss of project or workspace access, or sign-out. A list failure clears the rows. If access or the connection changes, the page reads the connection again. The page does not poll GitHub.
+
+**A to Z** sorts issues and pull requests by title. The number sets the order for equal titles. The page keeps emoji together in titles, labels, user names, task names and commit subjects.
+
+In a branch name, the page shows an escape for each invisible character. This includes format characters, variation selectors, joiners and tags in emoji. For example, `\u{200D}` identifies a zero width joiner. The page shows a literal backslash as two backslashes. The same rules apply to saved branches and the Git context of a session. You can search for the original branch name or the name on the screen. Requests use the original name.
+
+Only the Owner can manage the connection. **Connect GitHub** starts authorization in the same tab. On return, the page reads the current flow and removes the return parameter. For a Team, the Owner must confirm the sharing text for the selected repository. A different selection clears the confirmation. **Change repository** requires a confirmed disconnect first. Tasks, sessions and links stay in the project. After a transfer, the new Owner must reconnect. The [Personal pilot](github-repository-pilot.md) also supports **Review repository**.
+
+Select **Link work** or **Manage links**. The dialog loads one page of tasks. Select **Completed sessions** to load the first page of sessions. A Member can change links on assigned tasks and on sessions that the Member started. Only open pull requests accept new links. Each session can have one pull request.
+
+When you add or remove a link, the dialog shows **Saving…**. Wait for the result. You cannot close the dialog during this time. If the server does not confirm the change within 15 seconds, the dialog shows **Not confirmed**. Select **Retry** to send the same request with the same ID. Select **Close** to check the list again. After a confirmed change or conflict, close the dialog to read the current list. If the connection changed, the page also checks the connection.
+
+If the server reports an archived project, the page removes the list immediately. If you have not started a change, the dialog closes. During a change, the dialog stays open until you close the result or the **Not confirmed** message. **Retry** is unavailable. When the dialog closes, focus moves to **GitHub App repository**. The page does not read the list again. The Owner can still select **Disconnect**.
+
+If any GitHub page request reports loss of workspace or project access, the page immediately clears the application frame. It closes all dialogs and cancels pending requests. Focus moves to **Checking access…**. If the server reports sign-out, focus moves to **You are signed out. Sign in again.** The browser reloads the document. You see **Page not found** or the sign-in page. Back and Forward cannot restore the old GitHub data.
+
+A missing task, session, link or pull request affects only that operation. Loss of GitHub repository access does not end your DevAxis session.
+
+If you leave the page during a change, the server can still complete the request. The browser does not keep the request for a retry. Check the list when you return.
+
+Task details and the Time page show [saved attachments](github-attachments.md#slice-3--web-controls-implemented-u2). Use **Link work on GitHub page** to add a link. If the page cannot verify that you can add the same link again, it asks you to confirm removal. The Time page cannot verify that a saved pull request is still open.
+
 ## Team workspace creation (Implemented, v0.4)
 
 - On `/app`, enter a name in **Team workspace name**. Select **Create team workspace**. The new Team card shows your role as Owner.
@@ -157,9 +192,9 @@ The platform admin user page shows the source of each grant and labels the reser
 
 ## Application frame (Implemented, U1)
 
-Select **DevAxis** or **Overview** to open the overview. On a narrow screen, select **Open menu** first. On a wide screen, select **Collapse sidebar** to show only the icons. Move the pointer to an icon or use Tab to see its label. Select **Expand sidebar** to show all labels. The [sidebar cookie](security.md#sidebar-preference-implemented-u1) keeps this setting on page loads.
+Select **DevAxis** or **Overview** to open the overview. On a narrow screen, select **Open menu** first. On a wide screen, select **Collapse sidebar** to show only the icons. Move the pointer to an icon or use Tab to see its label. The hint follows the icon when you scroll or resize the window. It stays inside the window. Select **Expand sidebar** to show all labels. The [sidebar cookie](security.md#sidebar-preference-implemented-u1) keeps this setting on page loads.
 
-You can follow navigation links before JavaScript starts. On a narrow screen, select the area outside the menu to close it. If the browser does not support popovers, the navigation stays on the page. **Sign out** and **Collapse sidebar** stay disabled until JavaScript is ready. **Send feedback** appears when the form is ready.
+Long navigation labels wrap in the narrow menu. With JavaScript off, the wide sidebar shows the labels even if you saved the collapsed view. You can follow navigation links before JavaScript starts. On a narrow screen, select the area outside the menu to close it. If the browser does not support popovers, the navigation stays on the page. **Sign out** and **Collapse sidebar** stay disabled until JavaScript is ready. **Send feedback** appears when the form is ready.
 
 Open the workspace switch below the logo. **Personal** opens the overview. Each Team link shows your role and opens the Team project list. Select **More Teams** to load the next page. After the last page, **All Teams shown** replaces the button. **Team invitations** opens the inbox. **Create Team** moves focus to **Team workspaces** above the form on the overview.
 

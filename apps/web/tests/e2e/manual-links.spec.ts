@@ -46,7 +46,7 @@ async function edit(section: Locator, url: string, label: string) {
   await section.getByRole("button", { name: "Save link", exact: true }).press("Enter");
 }
 
-async function remove(section: Locator, url: string) {
+async function remove(section: Locator, url: string, page?: Page) {
   const remove = section.getByRole("button", { name: "Remove link", exact: true });
   await remove.press("Enter");
   const cancel = section.getByRole("button", { name: "Cancel", exact: true });
@@ -56,6 +56,11 @@ async function remove(section: Locator, url: string) {
   await expect(section.getByRole("heading")).toBeFocused();
   await remove.press("Enter");
   await section.getByRole("button", { name: "Confirm remove", exact: true }).press("Enter");
+  if (page) {
+    await expect(page.getByRole("dialog").getByRole("status")).toHaveText("Link removed.");
+    await expect(savedLink(section, url)).toBeVisible();
+    await page.keyboard.press("Escape");
+  }
   await expect(savedLink(section, url)).toHaveCount(0);
 }
 
@@ -107,7 +112,7 @@ test("edits project and task links by keyboard at 320 px and keeps archived link
   await edit(pullRequests, review, "W".repeat(120));
   await expect(savedLink(pullRequests, review)).toBeVisible();
   await expectNoHorizontalScroll(page);
-  await remove(pullRequests, review);
+  await remove(pullRequests, review, page);
   await add(pullRequests, review, "Keep after archive");
   await expect(savedLink(pullRequests, review)).toBeVisible();
 

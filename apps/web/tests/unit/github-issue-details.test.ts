@@ -211,6 +211,17 @@ it("reads only the issue login, account type and dates from the REST page", asyn
   ]);
 });
 
+it.each(["Mannequin", "Organization"])(
+  "shows a %s author on issues and pull requests",
+  async (type) => {
+    const item = row(7, { user: user("example", type) });
+    const expected = { author: { login: "example", type: "user" } };
+    expect((await read(item)).items[0]).toMatchObject(expected);
+    const pull = { ...item, base: { repo: { id: 44 } } };
+    expect(await listGitHubPullRequests(source([pull]), 1)).toMatchObject({ items: [expected] });
+  },
+);
+
 it.each([
   null,
   42,
@@ -219,7 +230,6 @@ it.each([
   {},
   user("bad\n"),
   user("a@b"),
-  user("name", "Organization"),
   user("a\u202eb"),
   user("x".repeat(101)),
 ])("keeps issues with deleted or malformed authors and dates (%#)", async (bad) => {

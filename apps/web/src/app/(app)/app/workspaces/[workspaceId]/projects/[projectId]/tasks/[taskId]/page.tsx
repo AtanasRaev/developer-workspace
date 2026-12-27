@@ -2,7 +2,9 @@ import { ArchiveForm } from "@/components/app/archive-form";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ManualLinksSection } from "@/components/app/manual-links/manual-links-section";
-import { ConnectedPullRequestPicker } from "@/components/app/projects/connected-pull-request-picker";
+import { Saved } from "@/components/app/github/saved";
+import { Remove } from "@/components/app/github/remove";
+import { attachmentPage } from "@/modules/github-repositories/attachments";
 import { TaskAssignmentForm } from "@/components/app/tasks/task-assignment-form";
 import { TaskForm } from "@/components/app/tasks/task-form";
 import {
@@ -12,8 +14,8 @@ import {
 } from "@/components/app/tasks/task-labels";
 import { TaskStatusForm } from "@/components/app/tasks/task-status-form";
 import { requirePageSession } from "@/lib/page-session";
-import { readGitHubRepository } from "@/modules/github-repositories";
-import { listPullRequestLinks } from "@/modules/manual-links";
+
+import { pullRequestList } from "@/modules/manual-links";
 import { getTask, listTeamTaskAssignees } from "@/modules/tasks";
 import { loadProjectPage } from "../../../page-data";
 
@@ -29,15 +31,12 @@ export default async function TaskPage({ params }: TaskPageProps) {
   const { project, task, workspace } = await loadProjectPage(() =>
     getTask(principal, workspaceId, projectId, taskId),
   );
-  const [pullRequestLinks, repository] =
-    workspace.type === "PERSONAL"
-      ? await loadProjectPage(() =>
-          Promise.all([
-            listPullRequestLinks(principal, workspaceId, projectId, taskId),
-            readGitHubRepository(principal, workspaceId, projectId),
-          ]),
-        )
-      : [];
+  const [links, attachments] = await loadProjectPage(() =>
+    Promise.all([
+      pullRequestList(principal, workspaceId, projectId, taskId),
+      attachmentPage(principal, { workspaceId, projectId, taskId }),
+    ]),
+  );
   const assignees =
     workspace.type === "TEAM" && workspace.isOwner && !project.archivedAt && !task.archivedAt
       ? await loadProjectPage(() => listTeamTaskAssignees(principal, workspaceId))
@@ -53,12 +52,18 @@ export default async function TaskPage({ params }: TaskPageProps) {
   const apiPath = `/api/v1/workspaces/${workspaceId}/projects/${projectId}/tasks/${taskId}`;
 
   return (
-    <main id="main-content" tabIndex={-1} className="grid gap-6">
+    <main data-links id="main-content" tabIndex={-1} className="grid gap-6">
       <Link href={listPath} className="w-fit text-sm underline underline-offset-4">
         Back to tasks
       </Link>
       <header className="grid gap-1">
-        <h1 className="text-2xl font-semibold tracking-tight wrap-anywhere">{task.title}</h1>
+        <h1
+          data-heading
+          tabIndex={-1}
+          className="text-2xl font-semibold tracking-tight wrap-anywhere"
+        >
+          {task.title}
+        </h1>
         <p className="text-sm wrap-anywhere text-muted-foreground">{project.name}</p>
       </header>
       {project.archivedAt ? (
@@ -119,24 +124,49 @@ export default async function TaskPage({ params }: TaskPageProps) {
           ) : null}
         </section>
       ) : null}
-      {pullRequestLinks ? (
+      {workspace.type === "PERSONAL" ? (
         <ManualLinksSection
           kind="pullRequest"
-          links={pullRequestLinks}
+          links={links.data}
           archived={project.archivedAt !== null}
           pagePath={pagePath}
           apiPath={`${apiPath}/pull-request-links`}
         />
+      ) : links.data.length ? (
+        <section className="grid gap-3 text-sm wrap-anywhere">
+          <h2 tabIndex={-1} className="font-semibold">
+            Pull requests
+          </h2>
+          {links.data.map((link) => (
+            <div key={link.id} className="grid gap-2">
+              <a
+                className="underline"
+                target="_blank"
+                rel="noreferrer"
+                referrerPolicy="no-referrer"
+                href={link.url}
+              >
+                {link.label || link.url}
+              </a>
+              {links.rights?.canRemove && (
+                <Remove
+                  path={apiPath + "/pull-request-links/" + link.id}
+                  label="Remove link"
+                  description={link.label || link.url}
+                  body={{ revision: link.revision }}
+                  confirm
+                />
+              )}
+            </div>
+          ))}
+        </section>
       ) : null}
-      {pullRequestLinks && repository?.canVerify && repository.status === "verified" ? (
-        <ConnectedPullRequestPicker
-          target="task"
-          repositoryPath={`/api/v1/workspaces/${workspaceId}/projects/${projectId}/github-repository`}
-          savePath={`${apiPath}/pull-request-links/from-github`}
-          revision={repository.revision}
-          savedUrls={pullRequestLinks.map((link) => link.url)}
-        />
-      ) : null}
+      <Saved
+        list={attachments}
+        path={apiPath}
+        github={`/app/workspaces/${workspaceId}/projects/${projectId}/github`}
+        active={!project.archivedAt}
+      />
       {workspace.isOwner && !project.archivedAt && !task.archivedAt ? (
         <section aria-labelledby="edit-task" className="grid gap-3">
           <h2 id="edit-task" className="font-semibold">

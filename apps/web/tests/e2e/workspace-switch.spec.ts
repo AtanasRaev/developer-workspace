@@ -950,6 +950,8 @@ test("Escape after a completed padding press closes only the switch", async ({ p
       if (touch) await page.touchscreen.tap(x + 45, y + 4);
       else await page.mouse.click(x + 45, y + 4);
       await expect(list).toBeFocused();
+      await expect(list).toHaveRole("group");
+      await expect(list).toHaveAccessibleName("Workspace choices");
       await expect(list).toHaveCSS("outline-style", "none");
       await page.keyboard.press("Escape");
       await expect(list).toHaveCount(0);
@@ -977,6 +979,99 @@ test("middle and right clicks on the cover do not follow the link below it", asy
       await expect(summary).toBeFocused();
       await check(address, 1);
       expect(page.context().pages()).toHaveLength(1);
+    }
+  }
+});
+
+test("sidebar hints, keyboard outlines and the menu close button stay in view", async ({
+  page,
+}) => {
+  await signUp(page, E2E_USERS.shellBounds);
+  await seedWorkspacePageTeams("shellBounds", "Collection", 20);
+  const { summary, list, teams, visit } = await picker(page);
+  const sidebar = page.locator("aside");
+  const account = sidebar.getByRole("link", { name: "Account settings" });
+  async function checkOutline(link: Locator) {
+    await expect(link).toBeFocused();
+    await expect(link).toBeInViewport({ ratio: 1 });
+    await expect(link).toHaveCSS("outline-width", "2px");
+    await expect(link).toHaveCSS("outline-offset", "-2px");
+  }
+  async function checkHint() {
+    const hint = account.locator(".sidebar-label");
+    await expect(hint).toBeInViewport({ ratio: 1 });
+    const control = (await account.boundingBox())!;
+    const label = (await hint.boundingBox())!;
+    expect(label.y).toBeGreaterThanOrEqual(control.y);
+    expect(label.y + label.height).toBeLessThanOrEqual(control.y + control.height);
+  }
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await visit(1280);
+    await page.setViewportSize({ width: 1280, height: 520 });
+    await summary.press("Enter");
+    await expect(teams).toHaveCount(20);
+    const sixth = list.getByRole("link", { name: "Collection 6 Team · Owner" });
+    await list.getByRole("link", { name: "Collection 5 Team · Owner" }).press("Tab");
+    await checkOutline(sixth);
+    expect(await scanAccessibility(page)).toEqual([]);
+    await page.keyboard.press("Escape");
+    await account.press("Shift+Tab");
+    await checkOutline(sidebar.getByRole("link", { name: "Workspace settings" }));
+    await page.getByRole("button", { name: "Collapse sidebar" }).click();
+    await summary.press("Tab");
+    await checkOutline(sidebar.getByRole("link", { name: "Overview", exact: true }));
+    await sidebar.evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
+    await account.hover();
+    await checkHint();
+    await page.mouse.move(400, 10);
+    await sidebar.getByRole("link", { name: "Workspace settings" }).press("Tab");
+    await expect(account).toBeFocused();
+    await checkHint();
+    await sidebar.evaluate((el) => el.scrollBy(0, -50));
+    await checkHint();
+    // The control can be partly outside the viewport while it has keyboard focus.
+    await account.evaluate((el) =>
+      el.closest("aside")!.scrollBy(0, el.getBoundingClientRect().top - 510),
+    );
+    await expect(account.locator(".sidebar-label")).toBeInViewport({ ratio: 1 });
+    expect(await scanAccessibility(page)).toEqual([]);
+    await page.getByRole("button", { name: "Expand sidebar" }).click();
+
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 520 });
+      await page.goto(address);
+      await page.evaluate(() => {
+        document.documentElement.style.fontSize = "200%";
+      });
+      await page.locator("#open-menu").click();
+      const close = sidebar.getByRole("button", { name: "Close menu" });
+      await expect(close).toBeInViewport({ ratio: 1 });
+      await sidebar.getByRole("link", { name: "DevAxis" }).press("Tab");
+      await expect(close).toBeFocused();
+      await expect(sidebar).toHaveJSProperty("scrollLeft", 0);
+      expect(await scanAccessibility(page)).toEqual([]);
+      const entries = sidebar.locator("a:visible, summary:visible, button:visible");
+      await expect(entries).toContainText(["Projects", "Development cost report"]);
+      for (const entry of await entries.all()) {
+        await entry.focus();
+        const fits = await entry.evaluate((el) => {
+          const menu = el.closest("aside")!;
+          const left = menu.getBoundingClientRect().left;
+          const rect = el.getBoundingClientRect();
+          return (
+            rect.left >= left &&
+            rect.right <= left + menu.clientWidth &&
+            el.scrollWidth <= el.clientWidth &&
+            menu.scrollLeft === 0
+          );
+        });
+        expect(fits, (await entry.textContent()) ?? "").toBe(true);
+      }
+      await close.press("Enter");
+      await expect(sidebar).toBeHidden();
     }
   }
 });

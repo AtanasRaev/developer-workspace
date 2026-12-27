@@ -12,6 +12,8 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Added
 
+- The [project GitHub page](docs/frontend.md#project-github-page-implemented-u2) shows pull requests, commits, branches and issues. Personal and Team users can link these items to tasks and completed sessions. Task details and the Time page show saved attachments. The Owner can manage the connection from the GitHub page.
+
 - The [Herdr connector](docs/v0.7-herdr.md#durable-connector-mode-implemented-b2-part-2) can keep a run and its links when another agent starts or stops. A matching program name or an attached container `exec` command can prove the run. All container `run` commands use continuous observation. Missing process evidence leaves the accepted run open. Other agents continue to report during both retries and when a different pane closes or moves. A gap clears held statuses. The latest report owner and saved exits survive receipt recovery. If the connector cannot save a confirmed exit, it stops and tells you what to check. A new foreground program needs a new report, even after a pending request. With a shell or Herdr 0.9.5, the run continues until a gap, restart or occupant change. Type `AGREE` to change modes with a saved login. Use `herdr login --durable` to approve the extra fields. Use `herdr status` to check the mode. The connector saves pending requests for recovery. Service installation, removal and shutdown now check the service state.
 
 - The [Herdr server](docs/api.md#durable-agent-sessions-implemented-b2-part-1) can keep one session and its links across streams. Existing logins keep the original stream rules. New device names must contain a visible character. Continuous heartbeats keep durable alerts and the start of Working valid between readings. The first new heartbeat must arrive before the previous coverage expires. A conflicting known state needs a later observation time. Alert pages can continue across a stream change and show the adjacent alerts when a page clears. The account export includes the stored session count for each eligible device.
@@ -72,6 +74,8 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Fixed
 
+- The GitHub page clears private data and reloads when a request reports sign-out or loss of workspace or project access.
+- Sidebar hints stay in the window when you scroll or resize it. Long navigation labels wrap in the narrow menu at 200% text size.
 - [Sign-out](docs/security.md#sessions-implemented-v003) now checks that the session is no longer active. If the check fails, the browser keeps the cookie so you can try again.
 
 - [Recent observed activity](docs/v0.7-herdr.md#recent-observed-activity-and-attention-implemented-v07-slice-5) now counts the current agent state and long intervals during continuous heartbeat coverage.

@@ -42,7 +42,7 @@ export default async function TimeEntriesPage({ params, searchParams }: TimeEntr
       listTimeEntries(principal, workspaceId, projectId, query.data),
       getPageMe(principal),
       personal ? getProjectTimer(principal, workspaceId) : undefined,
-      listCompletedTimerSessions(principal, workspaceId, projectId, sessionQuery.data),
+      listCompletedTimerSessions(principal, workspaceId, projectId, sessionQuery.data, true),
     ]),
   );
   const projectPath = `/app/workspaces/${workspaceId}/projects/${projectId}`;
@@ -139,7 +139,8 @@ export default async function TimeEntriesPage({ params, searchParams }: TimeEntr
             next: sessions.pagination.nextCursor,
           }}
           archived={project.archivedAt !== null}
-          connectionRevision={sessions.connectionRevision}
+          attachments={sessions.attachments!}
+          rights={sessions.rights}
         />
       ) : null}
     </main>

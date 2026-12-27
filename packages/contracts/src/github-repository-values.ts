@@ -29,6 +29,10 @@ export function isGitHubRepositoryName(name: string): boolean {
   return REPOSITORY_NAME.exec(name)?.[0] === name;
 }
 
+export function writableRepositoryOwner(name: string) {
+  return !name.split("/", 1)[0]!.includes("_");
+}
+
 export function githubRepositoryUrl(name: string | null, url: string | null): string | null {
   if (name === null || !isGitHubRepositoryName(name)) return null;
   return url === `https://github.com/${name}` ? url : null;

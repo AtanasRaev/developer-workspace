@@ -185,6 +185,7 @@ it.each(lists)(
     const expected = {
       id: taskId,
       linkId: taskLink,
+      ...(list === "PullRequests" ? { revision: 0 } : {}),
       title: "Local task",
       status: "IN_PROGRESS",
       archived: true,

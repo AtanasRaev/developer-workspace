@@ -109,7 +109,9 @@ const callback = (person: Actor, key: string) =>
   );
 async function choice(person = owner) {
   const res = await callback(person, await start(person));
-  expect(res.headers.get("location")).toContain("?github=choose");
+  expect(res.headers.get("location")).toContain(
+    `/app/workspaces/${id}/projects/${projectId}/github?github=choose`,
+  );
   const result = await data(await flow(person));
   expect(result.candidates).toMatchObject([{ role: "admin", repositoryId: 44 }]);
   return { action: "choose", repositoryId: 44, flowId: result.flowId };

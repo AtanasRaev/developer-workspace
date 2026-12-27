@@ -1,4 +1,5 @@
 import "server-only";
+import { writableRepositoryOwner } from "@devws/contracts/github-repository-values";
 import type { Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
 import { getGitHubPilot } from "./provider";
@@ -75,6 +76,6 @@ export function resolveGitHubConnection(
 
 // G1 validates every saved link and attachment when it reads a list.
 export function requireWritableRepositoryOwner(name: string) {
-  if (name.split("/", 1)[0]!.includes("_"))
+  if (!writableRepositoryOwner(name))
     throw new ApiError("CONFLICT", { details: [{ path: [], code: "github_owner_unsupported" }] });
 }

@@ -11,11 +11,26 @@ import {
   PullRequestLinkUrl,
   RepositoryLinkUrl,
 } from "@devws/contracts/manual-link-values";
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import {
+  useLayoutEffect,
+  useEffectEvent,
+  type FormEvent,
+  lazy,
+  Suspense,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { MutationFeedback, SAVE_NO_SCRIPT, useResourceMutation } from "../resource-mutation";
+
+import type { Change } from "../github/change-dialog";
+
+const ChangeDialog = lazy(() => import("../github/change-dialog"));
 
 const COPY = {
   repository: {
@@ -56,15 +71,35 @@ export function ManualLinksSection({
   const [selection, setSelection] = useState<Selection | null>(null);
   const [invalidField, setInvalidField] = useState<"url" | "label">();
   const [retryAdd, setRetryAdd] = useState(false);
+  const [change, setChange] = useState<Change>();
   const [notice, setNotice] = useState("");
   const { issue, setIssue, pending, blocked, refresh, submit } = useResourceMutation(
     ManualLinkId,
     ManualLinkRevision,
   );
+  const router = useRouter();
+  const writing = useRef<AbortController | null>(null);
+  const restore = useEffectEvent((event: PageTransitionEvent) => {
+    if (event.persisted && writing.current) {
+      writing.current.abort();
+      reload();
+    }
+  });
+  useLayoutEffect(() => {
+    window.addEventListener("pageshow", restore);
+    return () => {
+      window.removeEventListener("pageshow", restore);
+      if (writing.current) {
+        writing.current.abort();
+        router.refresh();
+      }
+    };
+  }, [router]);
   const copy = COPY[kind];
   const edit = selection?.mode === "edit" ? selection.link : undefined;
   const remove = selection?.mode === "remove" ? selection.link : undefined;
-  const cannotSubmit = pending || blocked || (selection !== null && issue?.kind === "unknown");
+  const cannotSubmit =
+    !!change || pending || blocked || (selection !== null && issue?.kind === "unknown");
   const cannotSelect = cannotSubmit || selection !== null || retryAdd;
   const alertId = `${sectionId}-alert`;
   const hintId = `${sectionId}-hint`;
@@ -137,6 +172,29 @@ export function ManualLinksSection({
     setNotice("");
     setInvalidField(undefined);
 
+    if (remove && kind === "pullRequest") {
+      setChange({
+        path: apiPath + "/" + remove.id,
+        method: "DELETE",
+        body: { revision: remove.revision },
+        description: remove.url,
+        validate(data) {
+          ManualLinkId.parse(data.id);
+          ManualLinkRevision.parse(data.revision);
+        },
+      });
+      return;
+    }
+    const controller = new AbortController();
+    writing.current = controller;
+    try {
+      await saveLink(event.currentTarget, controller.signal);
+    } finally {
+      writing.current = null;
+    }
+  }
+
+  async function saveLink(form: HTMLFormElement, signal: AbortSignal) {
     if (remove) {
       const outcome = await submit(
         "DELETE",
@@ -145,16 +203,16 @@ export function ManualLinksSection({
         "The link or project changed. Reload links.",
         () => complete("Link removed."),
         describeIssue,
+        signal,
       );
       showSelectedIssue(outcome);
       return;
     }
 
     if (!edit && attempt.current) {
-      await add(attempt.current);
+      await add(attempt.current, signal);
       return;
     }
-    const form = event.currentTarget;
     const urlSchema = kind === "repository" ? RepositoryLinkUrl : PullRequestLinkUrl;
     const url = urlSchema.safeParse(
       form.querySelector<HTMLInputElement>('input[name="url"]')?.value,
@@ -174,7 +232,7 @@ export function ManualLinksSection({
     }
     if (!edit) {
       attempt.current = { url: url.data, label: label.data, creationKey: crypto.randomUUID() };
-      await add(attempt.current);
+      await add(attempt.current, signal);
       return;
     }
     const outcome = await submit(
@@ -184,6 +242,7 @@ export function ManualLinksSection({
       "The link or project changed. Reload links.",
       () => complete("Link saved."),
       describeIssue,
+      signal,
     );
     showSelectedIssue(outcome);
   }
@@ -200,7 +259,7 @@ export function ManualLinksSection({
     }
   }
 
-  async function add(payload: CreateAttempt) {
+  async function add(payload: CreateAttempt, signal: AbortSignal) {
     const outcome = await submit(
       "POST",
       apiPath,
@@ -208,6 +267,7 @@ export function ManualLinksSection({
       "The request or project changed. Reload links to check the result.",
       () => complete("Link added."),
       describeIssue,
+      signal,
     );
     if (outcome === "unknown") setRetryAdd(true);
     if (outcome === "invalid" || outcome === "rejected") {
@@ -364,6 +424,17 @@ export function ManualLinksSection({
             </p>
           )}
         </>
+      )}
+      {change && (
+        <Suspense fallback={<p role="status">Opening…</p>}>
+          <ChangeDialog
+            change={change}
+            close={() => {
+              setChange(undefined);
+              reload();
+            }}
+          />
+        </Suspense>
       )}
     </section>
   );

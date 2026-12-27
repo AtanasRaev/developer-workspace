@@ -2,7 +2,7 @@
 
 ## Scope and operation (Implemented, v0.3)
 
-The owner of the configured Personal workspace can connect one verified GitHub repository to one active project. Open the project page and select **Review repository**. Confirm the repository name before you select **Connect repository**. **Check access** verifies the connection again. The project page shows the last verification time. Page loads do not contact GitHub. Manual repository and pull-request links stay separate.
+The owner of the configured Personal workspace can connect one verified GitHub repository to one active project. Open the project. Select **GitHub**. Select **Review repository**. Confirm the repository name before you select **Connect repository**. **Check access** verifies the connection again. The GitHub page shows the last verification time. The project summary uses local data. Manual repository and pull-request links stay separate.
 
 The pilot uses a private GitHub App on its owning account. The operator must select **Only select repositories** and grant access to one repository. Set the repository permission to **Metadata: read**. Leave other permissions and webhooks disabled. A repository-scoped token proves access to the selected repository. The operator must check the installation's repository list separately. The application cannot use the scoped token to check what other repositories the installation can access.
 
@@ -27,7 +27,7 @@ If deployment fails after migration, identify the build that serves requests. Ch
 
 ## Open pull requests (Implemented, v0.3)
 
-On an active project with a verified connection, select **Load pull requests** to read up to 20 open pull requests per page. The app does not load the list when you open the project. The list does not save pull requests or change manual task links. Use **Check access** to update the saved verification state.
+Select **GitHub** on an active project with a verified connection. The default view shows up to 20 open pull requests per page. The app does not load the list when you open the project. The list does not save pull requests or change manual task links. Use **Check access** to update the saved verification state.
 
 The original pilot build accepts only **Metadata: read**. The first build with the pull-request list accepts **Metadata: read** alone or with **Pull requests: read**. Deploy a build that supports the list before you add Pull requests read. Repository verification tokens continue to use only Metadata read. List tokens add Pull requests read and use the same single repository.
 
@@ -37,13 +37,13 @@ Before a separately approved rollback to the Metadata-only pilot build, restore 
 
 ## Link a pull request to a task (Implemented, v0.3)
 
-On a task in the active connected project, select **Link an open pull request**. Select **Link PR** beside the pull request to save it. The picker opens on request and does not save PR metadata. The server verifies that the selected PR is open in the connected repository and saves its canonical URL in the existing task-link list.
+Open **GitHub** on the active project. Select **Link work** or **Manage links** on an open pull request. Select **Link task** beside the task. The picker opens on request and does not save PR metadata. The server verifies that the selected PR is open in the connected repository and saves its canonical URL in the existing task-link list.
 
 A saved link uses the same limit, duplicate checks, edit and remove actions as a manual link. It stays in the task when the PR closes or the owner disconnects the repository. Archived project links are read-only. The previous build can display, edit and remove these links. This slice needs no migration or additional permission.
 
 ## Repository branches (Implemented, v0.3)
 
-On an active project with a verified connection, select **Load branches**. The app reads up to 20 names per page and shows them as text. Use **Previous** and **Next** to change pages. If the list has more results after page 50, the app shows the limit. The app reads the current page on each request. Changes on GitHub can move a branch between pages.
+On the GitHub page of an active connected project, select **Branches**. The app reads up to 20 names per page and shows them as text. Use **Previous** and **Next** to change pages. If the list has more results after page 50, the app shows the limit. The app reads the current page on each request. Changes on GitHub can move a branch between pages.
 
 Only the signed-in Personal workspace owner can load a page. The server verifies the installation and repository ID. After GitHub replies, the server checks the owner, active project, connection revision, and binding again. The app does not save branches or change timer branch snapshots. There is no database migration.
 
@@ -59,9 +59,9 @@ Before an approved rollback to build `b044d636daeedb694b943f7c7c0166bd8c02a7b4`,
 
 ## Default branch commits (Implemented, v0.3)
 
-On an active project with a verified connection, select **Load commits**. Each row shows a short commit SHA, the first line of the commit message, the time the commit was made (UTC), and a link to the commit on GitHub. The server uses the commit's committer timestamp. It sends a maximum of 256 characters from the subject. It replaces control and bidirectional formatting characters with the replacement character.
+On the GitHub page of an active connected project, select **Commits**. Each row shows a short commit SHA, the first line of the commit message, the time the commit was made (UTC), and a link to the commit on GitHub. The server uses the commit's committer timestamp. It sends a maximum of 256 characters from the subject. It replaces control and bidirectional formatting characters with the replacement character.
 
-The page omits the branch, so the server sends no `sha` filter and GitHub uses the connected repository's current default history. Each request reads one page with up to 20 commits. Select **Previous** or **Next** to change pages. The list shows a message if more results exist after page 50. This is a live view. A change to the default branch or its history can move results between requests. [GitHub List commits API](https://docs.github.com/en/rest/commits/commits#list-commits)
+If you omit the branch, the server sends no `sha` filter. GitHub then uses the current default branch. To change the branch, enter its name and select **Show commits**. Each request reads one page with up to 20 commits. Select **Previous** or **Next** to change pages. The list shows a message if more results exist after page 50. This is a live view. A change to the default branch or its history can move results between requests. [GitHub List commits API](https://docs.github.com/en/rest/commits/commits#list-commits)
 
 The session, repository, and Contents permission checks follow the branch list procedure. Only the owner can load the list. The server derives the links from the verified repository name and full commit SHAs. A confirmed empty repository gives an empty list. Other conflicts from the history endpoint leave the saved connection intact and give a temporary error.
 
@@ -69,7 +69,7 @@ There are no saved commits or associations. This slice needs no migration or per
 
 ## Repository issues (Implemented, v0.3)
 
-On an active project with a verified connection, select **Load issues**. The project does not load issues when it opens. The list shows the number, title, and state of open and closed issues. The API also gives [labels and assignees](api.md#github-issue-labels-and-assignees-implemented-g6c). The page does not use them yet. The server derives each GitHub link from the verified repository name and issue number. The app does not save issues. It uses the same owner, project, connection revision, and binding checks as the branch list.
+On the GitHub page of an active connected project, select **Issues**. The project does not load issues when it opens. The list shows the number, title, and state of open and closed issues. The page also shows [labels and assignees](api.md#github-issue-labels-and-assignees-implemented-g6c). The server derives each GitHub link from the verified repository name and issue number. The app does not save issues. It uses the same owner, project, connection revision, and binding checks as the branch list.
 
 The server requests one GitHub page of up to 20 results, in order from newest to oldest creation time. The GitHub endpoint includes pull requests. The server removes them from the page. A page can show fewer than 20 issues or no issues. If GitHub indicates that another page exists, use **Next** to read it, even if the current page shows no issues. **Previous** and **Next** refer to GitHub pages. The app stops at page 50 and shows a message if more results exist. Changes on GitHub can move results between pages. [GitHub List repository issues API](https://docs.github.com/en/rest/issues/issues#list-repository-issues)
 
@@ -100,7 +100,7 @@ The [development merge webhook](github-merge-webhook.md#first-live-merge-result-
 Use the connected project during normal work. Record checks that need real repository activity as pending until that activity occurs.
 
 1. Select **Check access** and confirm that the connected repository is the one you expect.
-2. When real open pull requests exist, select **Load pull requests**. Open a listed pull request and confirm that GitHub shows the same repository and pull-request number.
+2. When real open pull requests exist, select **GitHub** on the project. Open a listed pull request and confirm that GitHub shows the same repository and pull-request number.
 3. Use the picker to link a real pull request to a relevant task or completed timer session. Reload the page and confirm that the link still opens the correct pull request.
 4. Open the completed 13-second session linked to PR #1 and confirm that it shows **Merged**. Optionally, check PR #1 in GitHub App **Recent Deliveries** and record the status and response time if visible.
 5. During normal work, use the repository panels to find a branch, a default-branch commit, or an issue you need. Confirm that the panel shows the expected result.
@@ -119,7 +119,7 @@ The signed-in relay ran the checklist in the development app on behalf of the ow
 
 ## Attachment verification (Implemented in the repository)
 
-The [attachment API](github-attachments.md) uses the current installation and one selected repository. Branch and commit checks require Metadata, Pull requests and Contents read on the installation. Issue checks also require Issues read. The token for each lookup requests Metadata read and only the applicable Contents or Issues read permission. Attachment lookups do not change the connection. The web controls remain planned.
+The [attachment API](github-attachments.md) uses the current installation and one selected repository. Branch and commit checks require Metadata, Pull requests and Contents read on the installation. Issue checks also require Issues read. The token for each lookup requests Metadata read and only the applicable Contents or Issues read permission. Attachment lookups do not change the connection. The [GitHub page](frontend.md#project-github-page-implemented-u2) includes the attachment controls.
 
 ## Server configuration for saved connections (Implemented, G1)
 
@@ -131,7 +131,7 @@ For the Personal connection API, use the [separate development App](github-app-d
 
 ## Saved repository lists (Implemented, G3 part 1)
 
-The [saved list API](api.md#saved-repository-lists-implemented-g3-part-1) uses the development App. It supports installations with all or selected repositories. Each list uses a token for one repository. A missing Issues permission does not block branches or commits. The pilot keeps its existing permission combinations and limits. Keep the pilot settings unchanged. The project page has no new controls. The pilot has no [CI status](api.md#github-ci-status-implemented-g6d). The request gives `unavailable` without a GitHub request.
+The [saved list API](api.md#saved-repository-lists-implemented-g3-part-1) uses the development App. It supports installations with all or selected repositories. Each list uses a token for one repository. A missing Issues permission does not block branches or commits. The pilot keeps its existing permission combinations and limits. Keep the pilot settings unchanged. The project header links to the GitHub page. The pilot has no [CI status](api.md#github-ci-status-implemented-g6d). The request gives `unavailable` without a GitHub request.
 
 ## Saved links and attachments (Implemented, G3 part 2)
 

@@ -1957,7 +1957,7 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           ],
           responses: {
             "200": successResponse(
-              "One page of pull requests. A null review indicates unavailable results. A null decision can accompany approvals.",
+              "One page of pull requests. Each linked task includes the link revision for removal. A null review indicates unavailable results. A null decision can accompany approvals.",
               "GitHubPullRequestPageEnvelope",
             ),
             "409": errorResponse(
