@@ -6,6 +6,9 @@ import {
   GitHubIssueQuery,
 } from "@devws/contracts";
 import {
+  byTitle,
+  linkable,
+  target,
   readView,
   query,
   commitBranch,
@@ -14,7 +17,9 @@ import {
   type Row,
 } from "@/components/app/github/model";
 import { loss, reason } from "@/components/app/github/status";
-import { Failure, message } from "@/components/app/github/request";
+import { visible } from "@/components/app/github/display";
+import { refreshAfterChange } from "@/components/app/github/changes";
+import { invalidatesConnection, Failure, message } from "@/components/app/github/request";
 
 describe("GitHub navigation", () => {
   it.each([
@@ -95,10 +100,74 @@ it("distinguishes all discovery and access failures", () => {
     link_duplicate: "Already linked",
     github_attachment_unavailable: "no longer available",
     github_pr_unavailable: "no longer available",
-    github_binding_unavailable: "not configured",
+    github_binding_unavailable: "connection is unavailable",
   }))
     expect(message(new Failure(409, code), "")).toContain(notice);
   expect(message(new Failure(403), "")).toContain("no longer allowed");
   expect(message(new Failure(429), "")).toContain("limit reached");
   expect(message(new Failure(503), "Temporary")).toBe("Temporary");
+});
+
+it("sorts numbered rows by title and uses the number only for ties", () => {
+  const rows = [
+    { number: 1, title: "Zulu" },
+    { number: 10, title: "Alpha" },
+    { number: 2, title: "Alpha" },
+  ] as Row[];
+  expect(rows.sort(byTitle)).toEqual([
+    { number: 2, title: "Alpha" },
+    { number: 10, title: "Alpha" },
+    { number: 1, title: "Zulu" },
+  ]);
+});
+it("keeps the original branch for history and linking", () => {
+  const name = "\u200Bשלום\u202E/👩🏽‍💻";
+  const row = { name } as Row;
+  expect(visible(name)).toBe("\\u{200B}שלום\\u{202E}/👩🏽‍💻");
+  expect(visible("topic\u200d\u2066\ufeff")).toBe("topic\\u{200D}\\u{2066}\\u{FEFF}");
+  expect(visible("مرحبا👨‍👩‍👧‍👦🏴\u{e0067}\u{e0062}\u{e007f}")).toBe(
+    "مرحبا👨‍👩‍👧‍👦🏴\u{e0067}\u{e0062}\u{e007f}",
+  );
+  expect(target(row)).toEqual({ kind: "BRANCH", name });
+  expect(commitBranch(name)).toBe(name);
+});
+it.each([
+  "github_binding_unavailable",
+  "github_revision",
+  "github_connection_changed",
+  "github_issue_access_lost",
+  "github_pr_access_lost",
+])("invalidates the repository after %s", (code) => {
+  expect(invalidatesConnection(new Failure(409, code))).toBe(true);
+});
+it("keeps list errors separate from repository changes", () => {
+  for (const error of [
+    new Failure(503),
+    new Failure(409, "github_branch_permission"),
+    new Failure(409, "link_stale"),
+    new Error(),
+  ])
+    expect(invalidatesConnection(error)).toBeFalsy();
+});
+it("refreshes after lost rights and confirmed conflicts", () => {
+  for (const status of [401, 403, 404, 409])
+    expect(refreshAfterChange(new Failure(status))).toBe(true);
+  for (const status of [400, 429, 503]) expect(refreshAfterChange(new Failure(status))).toBe(false);
+});
+it.each([
+  { name: "main" },
+  { sha: "a".repeat(40) },
+  { number: 1 },
+  { number: 1, draft: true, state: "open" },
+])("checks the current owner for %o", (input) => {
+  const row = input as Row;
+  expect(linkable(row, "dev_owner/atlas")).toBe(false);
+  expect(linkable(row, null)).toBe(false);
+  expect(linkable(row, "dev/atlas_repo")).toBe(true);
+});
+
+it("checks a rename in the current GitHub result before linking", () => {
+  const url = "https://github.com/dev_owner/atlas/issues/39";
+  expect(linkable({ url, number: 39 } as Row, "dev/atlas")).toBe(false);
+  expect(linkable({ name: "main", lastCommit: { url } } as Row, "dev/atlas")).toBe(false);
 });

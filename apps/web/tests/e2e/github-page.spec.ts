@@ -207,6 +207,23 @@ async function create(page: Page, path: string, input: object) {
 async function capture(page: Page, name: string) {
   for (const colorScheme of ["dark", "light"] as const) {
     await page.emulateMedia({ colorScheme });
+    if (
+      [
+        "pull-requests",
+        "commits",
+        "branches",
+        "issues",
+        "details",
+        "link-work",
+        "confirmation",
+      ].includes(name)
+    ) {
+      for (const width of [1280, 390, 320]) {
+        await page.setViewportSize({ width, height: 900 });
+        await expectNoHorizontalScroll(page);
+        await axe(page);
+      }
+    }
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 920 });
       await expectNoHorizontalScroll(page);
@@ -214,7 +231,7 @@ async function capture(page: Page, name: string) {
         await page.screenshot({
           path: join(process.env.U2_SHOTS, name + "-" + colorScheme + "-" + width + ".png"),
           animations: "disabled",
-          fullPage: !["details", "link-work"].includes(name),
+          fullPage: !["details", "link-work", "confirmation"].includes(name),
         });
     }
   }
@@ -253,11 +270,13 @@ async function fake(page: Page) {
     fail: 0,
     ciFailure: false,
     flows: 0,
+    reads: 0,
   };
   await page.route("https://github.com/**", (route) => route.abort());
-  await page.route("**/github-repository", (route) =>
-    route.fulfill({ json: { data: f.connection } }),
-  );
+  await page.route("**/github-repository", (route) => {
+    f.reads++;
+    return route.fulfill({ json: { data: f.connection } });
+  });
   await page.route("**/github-repository/flow", (route) => {
     f.flows++;
     if (route.request().method() === "POST") {
@@ -438,6 +457,7 @@ test("Personal GitHub navigation, late responses, CI isolation, keyboard and pag
     page.getByRole("navigation", { name: "GitHub views" }).getByRole("link", { name });
   const details = main.getByRole("button", { name: /#84/ });
   await expect(main.getByText("Passed").first()).toBeVisible();
+  expect(f.reads).toBe(1);
   expect(f.lists).toEqual(["pull-requests"]);
   expect(f.checks).toEqual([sha]);
   await capture(page, "pull-requests");
@@ -447,6 +467,11 @@ test("Personal GitHub navigation, late responses, CI isolation, keyboard and pag
   await expect(dialog).toContainText("Approved");
   await capture(page, "details");
   await axe(page);
+  await page.keyboard.press("Escape");
+  await expect(details).toBeFocused();
+  await details.press("Enter");
+  await dialog.getByRole("button", { name: "Link DevAxis work" }).press("Enter");
+  await expect(dialog).toContainText("Test project navigation");
   await page.keyboard.press("Escape");
   await expect(details).toBeFocused();
   await main.getByRole("button", { name: "Manage links" }).press("Enter");
@@ -492,10 +517,15 @@ test("Personal GitHub navigation, late responses, CI isolation, keyboard and pag
   await dialog.getByRole("button", { name: "Open commits" }).press("Enter");
   await expect(main.getByLabel("Commit branch")).toHaveValue(branch);
   expect(new URL(page.url()).searchParams.get("branch")).toBe(branch);
+  const beforeBack = f.lists.length;
   await page.goBack();
   await expect(main).toContainText(branch);
+  expect(f.lists.slice(beforeBack)).toEqual(["branches"]);
+  expect(f.reads).toBe(1);
   await tab("Issues").press("Enter");
   await expect(main).toContainText(issue.title);
+  await main.getByLabel("Sort this page").selectOption("title");
+  await expect(main.getByRole("listitem").first()).toContainText(issue.title);
   await capture(page, "issues");
   await axe(page);
   f.ciFailure = true;
@@ -570,9 +600,12 @@ async function checkPicker(page: Page, path: string) {
   await expect(dialog.getByRole("button", { name: "Tasks" })).toHaveCount(0);
   await dialog.getByRole("button", { name: "Remove link" }).press("Enter");
   expect(removals).toHaveLength(0);
+  await capture(page, "confirmation");
+  expect(removals).toHaveLength(0);
   await dialog.getByRole("button", { name: "Confirm remove" }).press("Enter");
   await expect(dialog.getByRole("button", { name: /Confirm remove|Removing/ })).toHaveCount(0);
   expect(removals).toEqual([{ revision: task.revision }]);
+  await expect(dialog.getByRole("heading", { name: "Linked work" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(main.getByRole("button", { name: "Load pull requests" })).toBeFocused();
   const items = ["First", "Second", "Third", "Fourth"].map((title) => ({
@@ -753,8 +786,9 @@ test("Team choice, consent, Member visibility, revoked assignment and ownership 
     const manage = member.getByRole("button", { name: "Manage links" });
     await manage.press("Enter");
     const dialog = member.getByRole("dialog");
-    await expect(dialog.getByRole("button", { name: "Remove link" })).toHaveCount(0);
+    await expect(dialog).toContainText(task.title);
     await expect(dialog).toContainText("No tasks available");
+    await expect(dialog.getByRole("button", { name: "Remove link" })).toHaveCount(0);
     await dialog.getByRole("button", { name: "Completed sessions" }).click();
     await expect(dialog).toContainText("No completed sessions available");
     const body = await member.content();
@@ -786,12 +820,14 @@ test("Team choice, consent, Member visibility, revoked assignment and ownership 
     member.on("request", (r) => {
       if (r.url().endsWith("/from-github")) saves++;
     });
+    const beforeRevocation = other.lists.length;
     await add.evaluate((button) => {
       (button as HTMLButtonElement).click();
       (button as HTMLButtonElement).click();
     });
     await expect(dialog.getByRole("alert")).toContainText("no longer allowed");
     expect(saves).toBe(1);
+    await expect.poll(() => other.lists.length).toBe(beforeRevocation + 1);
     await member.keyboard.press("Escape");
     expect(
       (
@@ -843,8 +879,8 @@ test("Branch attachments on task and session survive disconnect and allow offlin
   const sessionId = (
     await (await page.request.get(api + "/" + id + "/completed-timer-sessions")).json()
   ).data[0].id;
-  await seedBranchAttachment(id, { sessionId }, branch, sha);
-  await seedBranchAttachment(id, { taskId }, branch, sha);
+  await seedBranchAttachment(id, { sessionId }, "\u200B" + branch, sha);
+  await seedBranchAttachment(id, { taskId }, "\u200B" + branch, sha);
   const paths = [project + "/tasks/" + taskId, project + "/time-entries"];
   let opens = 0;
   await page.route("**/github-attachments/*", (route) => {
@@ -858,6 +894,7 @@ test("Branch attachments on task and session survive disconnect and allow offlin
     await page.goto(path);
     await expect(page.getByText(sha)).toBeVisible();
     await expect(page.getByText(/If someone deletes the branch/)).toBeVisible();
+    await expect(page.getByRole("main")).toContainText("\\u{200B}" + branch);
     const open = page.getByRole("link", { name: /Open Synthetic\/Repo/ });
     await expect(open).toHaveAttribute("referrerpolicy", "no-referrer");
     await expect(open).toHaveAttribute("href", /github-attachments\/[a-f0-9-]+$/);
@@ -866,10 +903,19 @@ test("Branch attachments on task and session survive disconnect and allow offlin
   await page.route("**/github-repository/pull-requests?*", (route) =>
     route.fulfill({ json: { data: { ...common, items: [] } } }),
   );
-  await page.goto(project + "/github");
+  await page.goto(project);
+  const summary = page.getByRole("main").locator("header").first();
+  await expect(summary).toContainText("Synthetic/Repo");
+  const documentId = await page.evaluate(() => performance.timeOrigin);
+  await summary.getByRole("link", { name: "GitHub" }).click();
   await page.getByRole("button", { name: "Disconnect", exact: true }).click();
   await page.getByRole("button", { name: "Confirm disconnect" }).click();
   await expect(page.getByText("Not connected", { exact: true })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(project);
+  await expect(summary).toContainText("Not connected");
+  await expect(summary).not.toContainText("Synthetic/Repo");
+  expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentId);
   for (const path of paths) {
     await page.goto(path);
     await expect(page.getByText(sha)).toBeVisible();
@@ -877,8 +923,282 @@ test("Branch attachments on task and session survive disconnect and allow offlin
     await page.getByRole("button", { name: "Remove attachment" }).click();
     await page.getByRole("button", { name: "Confirm remove" }).click();
     await expect(page.getByText(sha)).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "GitHub attachments" })).toBeFocused();
     await page.reload();
     await expect(page.getByText("No saved attachments.")).toBeVisible();
   }
   await deleteE2eUsers([E2E_USERS.githubPullRequests.email]);
+});
+
+async function personalPage(page: Page) {
+  await deleteE2eUsers([E2E_USERS.githubPersonal.email]);
+  await signUp(page, E2E_USERS.githubPersonal);
+  const workspace = (await (await page.request.get("/api/v1/workspaces")).json()).data[0].id;
+  const base = "/api/v1/workspaces/" + workspace + "/projects";
+  const api = base + "/" + (await create(page, base, { name: "Atlas" }));
+  const project = api.replace("/api/v1", "/app");
+  const path = project + "/github";
+  return { api, path, project };
+}
+
+test("Checks the connection once after a definite list failure and keeps CI separate", async ({
+  page,
+  browser,
+}) => {
+  const { path } = await personalPage(page);
+  const f = await fake(page);
+  const main = page.getByRole("main");
+  const list = "**/github-repository/pull-requests?*";
+  const fail = (code: string) =>
+    page.route(
+      list,
+      (route) => route.fulfill({ status: 409, json: { error: { details: [{ code }] } } }),
+      { times: 1 },
+    );
+  f.ciFailure = true;
+  await page.goto(path);
+  await expect(main.getByText("CI unknown")).toHaveCount(2);
+  expect(f.reads).toBe(1);
+  f.fail = 503;
+  await main.getByRole("button", { name: "Load pull requests" }).click();
+  await expect(main.getByRole("alert")).toContainText("temporarily unavailable");
+  expect(f.reads).toBe(1);
+  f.fail = 0;
+  const retry = main.getByRole("button", { name: "Retry loading pull requests" });
+  await fail("github_binding_unavailable");
+  await retry.click();
+  await expect(main.getByRole("alert")).toHaveText("This GitHub connection is unavailable.");
+  expect(f.reads).toBe(2);
+  expect(f.lists).toHaveLength(2);
+  f.connection = { ...connected, revision: 5 };
+  await fail("github_revision");
+  const revised = page.waitForRequest((r) => r.url().includes("/pull-requests?revision=5"));
+  await retry.click();
+  await revised;
+  await expect(main.getByText("CI unknown")).toHaveCount(2);
+  expect(f.reads).toBe(3);
+  f.connection = {
+    ...connected,
+    revision: 6,
+    status: "access_lost",
+    lossReason: "repository_deleted",
+    url: null,
+  };
+  await fail("github_pr_access_lost");
+  await main.getByRole("button", { name: "Load pull requests" }).click();
+  await expect(main).toContainText("The repository was deleted.");
+  await expect(main.getByText("Connected", { exact: true })).toHaveCount(0);
+  await expect(main.getByRole("link", { name: repo })).toHaveCount(0);
+  await expect(main.getByRole("list")).toHaveCount(0);
+  expect(f.reads).toBe(4);
+  await capture(page, "confirmed-loss");
+  expect(f.reads).toBe(4);
+  f.connection = { ...connected, canVerify: true, capabilities: undefined };
+  const calls = f.checks.length;
+  await page.reload();
+  await expect(main.getByText("CI unknown")).toHaveCount(2);
+  expect(f.checks).toHaveLength(calls);
+  const noScript = await browser.newContext({
+    javaScriptEnabled: false,
+    storageState: await page.context().storageState(),
+  });
+  try {
+    const off = await noScript.newPage();
+    await off.goto(BASE_URL + path);
+    await expect(off.getByText("Enable JavaScript to use GitHub.")).toBeVisible();
+    await expect(off.getByRole("navigation").first()).toBeVisible();
+    expect(await off.locator("body").innerText()).not.toContain("Loading");
+    if (process.env.U2_SHOTS)
+      await off.screenshot({
+        path: join(process.env.U2_SHOTS, "without-scripts.png"),
+        fullPage: true,
+      });
+  } finally {
+    await noScript.close();
+  }
+});
+
+test("Ignores authorization after leaving the page or restoring it from cache", async ({
+  page,
+}) => {
+  const { path, project } = await personalPage(page);
+  const f = await fake(page);
+  f.connection = disconnected;
+  const navigations: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().startsWith("https://github.com/")) navigations.push(r.url());
+  });
+  for (const leave of [true, false]) {
+    await page.goto(path);
+    const start = page.getByRole("button", { name: "Connect GitHub" });
+    await expect(start).toBeVisible();
+    let release!: () => void;
+    const wait = new Promise<void>((r) => {
+      release = r;
+    });
+    let finished!: () => void;
+    const done = new Promise<void>((r) => {
+      finished = r;
+    });
+    await page.route(
+      "**/github-repository/flow",
+      async (route) => {
+        await wait;
+        await route.fulfill({
+          json: { data: { authorizeUrl: "https://github.com/login/oauth/authorize?state=late" } },
+        });
+        finished();
+      },
+      { times: 1 },
+    );
+    const started = page.waitForRequest((r) => r.url().endsWith("/flow") && r.method() === "POST");
+    await start.click();
+    await started;
+    if (leave) {
+      await page.getByRole("link", { name: "Back to project Atlas" }).click();
+      await expect(page).toHaveURL(project);
+    } else {
+      await page.evaluate(() => {
+        window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+        window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+      });
+      await expect(start).toBeVisible();
+    }
+    release();
+    await done;
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    expect(navigations).toEqual([]);
+  }
+});
+
+test("Keeps pending changes and retry IDs across Escape and reloads the row after each result", async ({
+  page,
+}) => {
+  const { path } = await personalPage(page);
+  const f = await fake(page);
+  const main = page.getByRole("main");
+  const dialog = page.getByRole("dialog");
+  let linked = false,
+    reads = 0;
+  const payloads: object[] = [];
+  await page.route("**/github-repository/issues?*", (route) => {
+    reads++;
+    return route.fulfill({
+      json: {
+        data: {
+          ...common,
+          items: [{ ...issue, labelCount: undefined, linkedWork: linked ? work : linkedWork }],
+        },
+      },
+    });
+  });
+  await page.route("**/tasks", (route) => route.fulfill({ json: { data: [task] } }));
+  await page.goto(path + "?view=issues");
+  await expect(main).toContainText("enhancement");
+  const link = main.getByRole("button", { name: "Link work", exact: true });
+  const manage = main.getByRole("button", { name: /Manage links/ });
+  await expect(link).toHaveAccessibleDescription("#39 " + issue.title);
+  for (const outcome of ["lost", "remove", "duplicate", "unavailable", "save"]) {
+    const remove = outcome === "remove" || outcome === "unavailable";
+    const before = reads;
+    let release!: () => void;
+    const wait = new Promise<void>((r) => {
+      release = r;
+    });
+    const endpoint = remove ? "**/github-attachments/*" : "**/github-attachments";
+    await page.route(
+      endpoint,
+      async (route) => {
+        if (!remove) payloads.push(route.request().postDataJSON());
+        await wait;
+        if (outcome === "lost") return route.abort();
+        linked = !remove;
+        if (outcome === "duplicate" || outcome === "unavailable")
+          return route.fulfill({
+            status: 409,
+            json: {
+              error: {
+                details: [{ code: remove ? "github_attachment_unavailable" : "attachment_exists" }],
+              },
+            },
+          });
+        return route.fulfill({ status: remove ? 200 : 201, json: { data: { id: task.linkId } } });
+      },
+      { times: 1 },
+    );
+    await (remove ? manage : link).press("Enter");
+    await dialog.getByRole("button", { name: remove ? "Remove link" : "Link task" }).press("Enter");
+    await expect(dialog).toContainText(remove ? "Removing…" : "Saving link…");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    release();
+    if (outcome === "lost") {
+      const retry = main.getByRole("button", { name: "Retry linking item" });
+      await expect(retry).toBeVisible();
+      await expect(main.getByRole("button", { name: "Check access" })).toBeDisabled();
+      expect(reads).toBe(before);
+      await page.route(
+        endpoint,
+        (route) => {
+          payloads.push(route.request().postDataJSON());
+          linked = true;
+          return route.fulfill({ status: 201, json: { data: { id: task.linkId } } });
+        },
+        { times: 1 },
+      );
+      await retry.click();
+      await expect(manage).toBeVisible();
+      expect(payloads).toHaveLength(2);
+      expect(payloads[0]).toEqual(payloads[1]);
+    }
+    await expect(remove ? link : manage).toBeEnabled();
+    await expect.poll(() => reads).toBe(before + 1);
+  }
+  expect(f.reads).toBe(1);
+});
+
+test("Shows invisible branch characters and sends the original name. Checks a renamed owner before linking", async ({
+  page,
+}) => {
+  const { path } = await personalPage(page);
+  const f = await fake(page);
+  const main = page.getByRole("main");
+  const dialog = page.getByRole("dialog");
+  const name = "\u200Btopic/שלום👩🏽‍💻",
+    shown = "\\u{200B}topic/שלום👩🏽‍💻";
+  await page.route("**/github-repository/branches?*", (route) =>
+    route.fulfill({ json: { data: { ...common, items: [{ ...pages.branches.items[0], name }] } } }),
+  );
+  await page.route("**/tasks", (route) => route.fulfill({ json: { data: [task] } }));
+  await page.route("**/github-attachments", (route) =>
+    route.fulfill({ status: 201, json: { data: { id: task.linkId } } }),
+  );
+  await page.goto(path + "?view=branches");
+  const branch = main.getByRole("button", { name: shown, exact: true });
+  await expect(branch).toBeVisible();
+  await capture(page, "invisible-branch");
+  await branch.press("Enter");
+  await expect(dialog).toContainText(shown);
+  await dialog.getByRole("button", { name: "Link DevAxis work" }).press("Enter");
+  await expect(dialog).toContainText(shown);
+  const save = page.waitForRequest("**/github-attachments");
+  await dialog.getByRole("button", { name: "Link task" }).press("Enter");
+  expect((await save).postDataJSON()).toMatchObject({ name, kind: "BRANCH" });
+  await expect(dialog).toContainText("Saved.");
+  await page.keyboard.press("Escape");
+  const renamed = "dev_owner/atlas";
+  f.connection = { ...connected, name: renamed, url: "https://github.com/" + renamed };
+  await page.goto(path + "?view=issues");
+  await expect(main.getByText("Linking unavailable")).toBeVisible();
+  await expect(main.getByRole("button", { name: "Link work" })).toHaveCount(0);
+  await main.getByRole("button", { name: /Manage links/ }).press("Enter");
+  await expect(dialog).toContainText(task.title);
+  await expect(dialog.getByRole("button", { name: "Tasks" })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Remove link" }).press("Enter");
+  await expect(dialog.getByRole("button", { name: "Confirm remove" })).toBeVisible();
 });
