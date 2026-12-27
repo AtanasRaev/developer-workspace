@@ -1631,15 +1631,17 @@ it.each([90999, 91000, 91001, 121000])(
 
 it("matches ordered state, alert, deadlines and Working in 300 durable histories (62302)", async () => {
   for (const [trial, { rows, snapshots }] of durableTrials(62302, 300).entries()) {
-    const { id } = await runtime.herdrDevice.create({
-      data: { workspaceId, userId, credentialDigest: Buffer.alloc(32) },
-      select: { id: true },
-    });
-    for (const [index, row] of rows.entries()) {
-      const where = `trial ${trial}, receipt ${index}`;
-      const insert = (row: (typeof rows)[number]) => runtime.$queryRaw<
-        { markers: number[]; finishedPositions: number[] }[]
-      >`
+    // Commit once per history. Check the trigger after each receipt.
+    await runtime.$transaction(async (tx) => {
+      const { id } = await tx.herdrDevice.create({
+        data: { workspaceId, userId, credentialDigest: Buffer.alloc(32) },
+        select: { id: true },
+      });
+      for (const [index, row] of rows.entries()) {
+        const where = `trial ${trial}, receipt ${index}`;
+        const insert = (row: (typeof rows)[number]) => tx.$queryRaw<
+          { markers: number[]; finishedPositions: number[] }[]
+        >`
         INSERT INTO "HerdrSubmission" ("workspaceId","deviceId","submissionId","streamId",
           sequence,kind,"sentAt",digest,observations,"gapBeforeBaseline","durableSessions","endedSessionIds")
         SELECT ${workspaceId}::uuid,${id}::uuid,${row.id}::uuid,${row.streamId}::uuid,
@@ -1648,25 +1650,26 @@ it("matches ordered state, alert, deadlines and Working in 300 durable histories
         FROM set_config('herdr_test.received_at', ${row.receivedAt.toISOString()}, true)
         RETURNING "attentionPositions" || "baselineAttention" AS markers, "finishedPositions"
       `;
-      const state = () => runtime.$queryRaw`
+        const state = () => tx.$queryRaw`
         SELECT a.status,a."workingSince",a."attentionAt" AS "alertAt",c."carryUntil",
           c."heartbeatReceivedAt"+interval '90 seconds' AS "heartbeatDeadline"
         FROM "HerdrCoverage" c LEFT JOIN "HerdrAgentState" a USING ("workspaceId","deviceId","periodSequence")
         WHERE c."workspaceId"=${workspaceId}::uuid AND c."deviceId"=${id}::uuid
       `;
-      if (row.conflict) {
-        const events = () =>
-          runtime.$queryRaw`SELECT count(*),sum(cardinality("attentionPositions")+cardinality("baselineAttention")+cardinality("finishedPositions")) FROM "HerdrSubmission" WHERE "workspaceId"=${workspaceId}::uuid AND "deviceId"=${id}::uuid`;
-        const before = await events();
-        expect(await insert(row.conflict), where).toEqual([]);
-        expect(await state(), where).toEqual([snapshots[index - 1]]);
-        expect(await events(), where).toEqual(before);
+        if (row.conflict) {
+          const events = () =>
+            tx.$queryRaw`SELECT count(*),sum(cardinality("attentionPositions")+cardinality("baselineAttention")+cardinality("finishedPositions")) FROM "HerdrSubmission" WHERE "workspaceId"=${workspaceId}::uuid AND "deviceId"=${id}::uuid`;
+          const before = await events();
+          expect(await insert(row.conflict), where).toEqual([]);
+          expect(await state(), where).toEqual([snapshots[index - 1]]);
+          expect(await events(), where).toEqual(before);
+        }
+        const [saved] = await insert(row);
+        expect(saved?.markers, where).toEqual(row.attentionPositions);
+        expect(saved?.finishedPositions, where).toEqual(row.finishedPositions);
+        expect(await state(), where).toEqual([snapshots[index]]);
       }
-      const [saved] = await insert(row);
-      expect(saved?.markers, where).toEqual(row.attentionPositions);
-      expect(saved?.finishedPositions, where).toEqual(row.finishedPositions);
-      expect(await state(), where).toEqual([snapshots[index]]);
-    }
+    });
   }
 });
 

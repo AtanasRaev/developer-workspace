@@ -524,10 +524,18 @@ it.each(["current", "replaced"])(
   async (kind) => {
     const { agents, through, change, replace, monitor, time } = await stream(8, 6);
     // Two agents keep their states. Each of four others changes every four minutes.
-    for (let i = 0; i < 475; i++) {
-      const second = -28800 + 20 + i * 60;
-      await through(second);
-      await change(2 + (i % 4), second, i % 8 < 4 ? "idle" : "done");
+    // Commit the history together so disk waits do not move the first change out of the hour.
+    await client.query("BEGIN");
+    try {
+      for (let i = 0; i < 475; i++) {
+        const second = -28800 + 20 + i * 60;
+        await through(second);
+        await change(2 + (i % 4), second, i % 8 < 4 ? "idle" : "done");
+      }
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
     }
     const replaced = kind === "replaced";
     if (replaced) {
