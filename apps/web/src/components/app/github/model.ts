@@ -7,6 +7,7 @@ import type {
   GitHubAttachmentTarget,
 } from "@devws/contracts";
 import {
+  writableRepositoryOwner,
   githubCommitUrl,
   githubIssueUrl,
   githubPullRequestUrl,
@@ -89,6 +90,10 @@ export function title(row: Row) {
       ? row.subject || "No commit subject"
       : row.name;
 }
+export function byTitle(a: Row, b: Row) {
+  if ("title" in a && "title" in b) return a.title.localeCompare(b.title) || a.number - b.number;
+  return title(a).localeCompare(title(b));
+}
 export function updated(row: Row) {
   return "updatedAt" in row
     ? row.updatedAt
@@ -102,7 +107,11 @@ export function target(row: Row): GitHubAttachmentTarget | { number: number } {
   if ("name" in row) return { name: row.name, kind: "BRANCH" };
   return { sha: row.sha, kind: "COMMIT" };
 }
-export function linkable(row: Row) {
+export function linkable(row: Row, repository: string | null) {
+  if (!repository || !writableRepositoryOwner(repository)) return false;
+  // A list check can discover a rename after the connection read.
+  const url = "url" in row ? row.url : "lastCommit" in row ? row.lastCommit?.url : null;
+  if (url && !writableRepositoryOwner(url.split("/")[3]!)) return false;
   if ("draft" in row) return row.state === "open";
   return !("name" in row) || isAttachmentBranchName(row.name);
 }

@@ -1,3 +1,5 @@
+import { useId } from "react";
+import { visible } from "./display";
 import type { ReactNode } from "react";
 import type { GitHubLinkedWork, GitHubPullRequestItem } from "@devws/contracts";
 import { Avatar, Badge } from "@/components/ui/surfaces";
@@ -66,7 +68,7 @@ export function Session({
           ? unknown
           : git.state === "detached"
             ? "Detached HEAD"
-            : git.branch + (git.state === "unborn" ? " (unborn)" : "")}
+            : visible(git.branch) + (git.state === "unborn" ? " (unborn)" : "")}
       </bdi>
     </>
   );
@@ -81,15 +83,15 @@ function People({
   total?: number;
   detail: boolean;
 }) {
-  const visible = items.slice(0, detail ? 10 : 2);
+  const shown = items.slice(0, detail ? 10 : 2);
   return total ? (
     <div className="grid gap-1">
-      {visible.map((person, i) => (
+      {shown.map((person, i) => (
         <div className="flex flex-wrap items-center gap-1" key={i}>
           <span className="[&>span]:size-6 [&>span]:text-xs">
-            <Avatar name={person.login} />
+            <Avatar name={visible(person.login)} />
           </span>
-          <bdi>{person.login}</bdi>
+          <bdi>{visible(person.login)}</bdi>
           {person.type !== "user" && <span>({person.type})</span>}
           {detail && "requested" in person && (
             <span>
@@ -99,18 +101,19 @@ function People({
           )}
         </div>
       ))}
-      {total > visible.length && <span>+{total - visible.length}</span>}
+      {total > shown.length && <span>+{total - shown.length}</span>}
     </div>
   ) : (
     "None"
   );
 }
 function Labels({ row }: { row: Pick<GitHubPullRequestItem, "labels" | "labelCount"> }) {
-  return row.labelCount ? (
+  return row.labelCount !== 0 ? (
     <div className="flex flex-wrap gap-1">
+      {row.labelCount == null && unknown}
       {row.labels.map((label, i) => (
         <Badge key={i}>
-          <bdi>{label.name}</bdi>
+          <bdi>{visible(label.name)}</bdi>
         </Badge>
       ))}
       {row.labelCount > row.labels.length && "+" + (row.labelCount - row.labels.length)}
@@ -178,13 +181,18 @@ export function Fields({
   ci,
   view,
   open,
+  repository,
+  busy,
 }: {
   row: Row;
   ci?: CI;
   view: View;
-  open?: (link: boolean) => void;
+  repository: string | null;
+  busy?: boolean;
+  open?: (link: boolean, trigger: HTMLElement) => void;
 }) {
   const detail = !open;
+  const heading = useId();
   const { tasks, sessions, hasMoreTasks, hasMoreSessions } = row.linkedWork;
   const main = (
     <div className="grid min-w-0 gap-1">
@@ -193,11 +201,15 @@ export function Fields({
           <Glyph view={view} />
         </span>
         {open ? (
-          <button className="min-w-0 text-left hover:underline" onClick={() => open(false)}>
-            <bdi>{title(row)}</bdi>
+          <button
+            className="min-w-0 text-left hover:underline"
+            aria-disabled={busy}
+            onClick={(event) => open(false, event.currentTarget)}
+          >
+            <bdi id={heading}>{visible(title(row))}</bdi>
           </button>
         ) : (
-          <bdi>{title(row)}</bdi>
+          <bdi>{visible(title(row))}</bdi>
         )}
       </div>
       {"number" in row && (
@@ -209,7 +221,8 @@ export function Fields({
             <>
               {row.draft && <span>Draft</span>}
               <code>
-                <bdi>{row.headBranch ?? unknown}</bdi> → <bdi>{row.baseBranch ?? unknown}</bdi>
+                <bdi>{visible(row.headBranch ?? unknown)}</bdi> →{" "}
+                <bdi>{visible(row.baseBranch ?? unknown)}</bdi>
               </code>
               {row.isFork === null ? "Fork unknown" : row.isFork ? "Fork" : null}
             </>
@@ -234,7 +247,7 @@ export function Fields({
           aria-label={
             "sha" in row
               ? "Open commit on GitHub: " + row.sha.slice(0, 7)
-              : "Open on GitHub: " + title(row)
+              : "Open on GitHub: " + visible(title(row))
           }
           className="w-fit text-xs text-accent-foreground hover:underline"
         >
@@ -245,17 +258,21 @@ export function Fields({
     </div>
   );
   const work =
-    open && !linkable(row) && !tasks.length && !sessions.length ? (
+    open && !linkable(row, repository) && !tasks.length && !sessions.length ? (
       <span>
-        {"draft" in row ? "Only open pull requests can have new links." : "Linking unavailable"}
+        {"draft" in row && row.state !== "open"
+          ? "Only open pull requests can have new links."
+          : "Linking unavailable"}
       </span>
     ) : open ? (
       <button
         className="grid gap-1 text-left text-accent-foreground hover:underline"
-        onClick={() => open(true)}
+        aria-describedby={heading}
+        aria-disabled={busy}
+        onClick={(event) => open(true, event.currentTarget)}
       >
         {tasks.slice(0, 1).map((t) => (
-          <bdi key={t.id}>{t.title}</bdi>
+          <bdi key={t.id}>{visible(t.title)}</bdi>
         ))}
         {(tasks.length > 1 || hasMoreTasks) && <span>More tasks</span>}
         {sessions.length > 0 && (
@@ -313,7 +330,7 @@ export function Fields({
               main,
               row.lastCommit ? (
                 <div key="commit">
-                  <bdi>{row.lastCommit.subject || "No commit subject"}</bdi>{" "}
+                  <bdi>{visible(row.lastCommit.subject || "No commit subject")}</bdi>{" "}
                   <code>{row.lastCommit.sha.slice(0, 7)}</code> · {checks}
                 </div>
               ) : (
@@ -390,7 +407,7 @@ export function Fields({
           {row.lastCommit && (
             <>
               <p>
-                Author <bdi>{row.lastCommit.author?.login ?? unknown}</bdi>
+                Author <bdi>{visible(row.lastCommit.author?.login ?? unknown)}</bdi>
               </p>
               <a
                 href={row.lastCommit.url}
