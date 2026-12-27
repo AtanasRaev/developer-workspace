@@ -242,9 +242,11 @@ export default function Browser({
                     changed &&
                     (!failure || refreshAfterChange(failure) || invalidatesConnection(failure))
                   ) {
-                    loadButton.current?.focus();
                     if (invalidatesConnection(failure)) recheck();
-                    else reload();
+                    else {
+                      loadButton.current?.focus();
+                      reload();
+                    }
                   } else trigger.focus();
                 },
               });

@@ -168,6 +168,7 @@ export function Connection({
   const [pending, setPending] = useState(true);
   const [generation, reload] = useState(0);
   const [returned, setReturned] = useState(callback);
+  const section = useRef<HTMLElement>(null);
   const trigger = useRef<"preview" | "change" | "disconnect">("preview");
   const router = useRouter();
   const [access, setAccess] = useState<"signed-out" | "archived">();
@@ -180,6 +181,7 @@ export function Connection({
         setAccess("archived");
       else return false;
       open(undefined);
+      section.current?.focus();
       ask(undefined);
       setPreview(undefined);
       setFlow(undefined);
@@ -343,7 +345,18 @@ export function Connection({
     }
     setPending(false);
   }
-  if (access === "signed-out") return <p role="alert">You are signed out. Sign in again.</p>;
+  if (access === "signed-out")
+    return (
+      <p
+        role="alert"
+        tabIndex={-1}
+        ref={(node) => {
+          node?.focus();
+        }}
+      >
+        You are signed out. Sign in again.
+      </p>
+    );
   const disconnected = state?.status === "disconnected";
   const url = state?.status === "verified" ? githubRepositoryUrl(state.name, state.url) : null;
   function cancel() {
@@ -354,6 +367,8 @@ export function Connection({
   return (
     <>
       <section
+        ref={section}
+        tabIndex={-1}
         aria-label="GitHub App repository"
         aria-busy={pending}
         className="grid min-w-0 gap-3 text-sm wrap-anywhere"
@@ -561,6 +576,7 @@ export function Connection({
             restrict={restrict}
             failedList={failedList}
             recheck={(failure) => {
+              if (!failure) section.current?.focus();
               router.refresh();
               refresh(failure);
             }}

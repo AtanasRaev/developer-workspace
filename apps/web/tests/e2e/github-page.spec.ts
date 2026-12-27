@@ -220,6 +220,8 @@ async function capture(page: Page, name: string) {
         "not-confirmed",
         "missing-link",
         "signed-out",
+        "connection-focus",
+        "archive-focus",
         "conflict",
       ].includes(name) ||
       name.startsWith("history-")
@@ -1577,6 +1579,9 @@ for (const view of ["issues", "pull-requests"] as const) {
         );
         await expect.poll(() => reads).toBe(before + 1);
         expect(f.reads).toBe(connections + Number(!isPR && reply === "conflict"));
+        if (!isPR && reply === "conflict")
+          await expect(page.getByRole("region", { name: "GitHub App repository" })).toBeFocused();
+        else await expect(page.getByRole("button", { name: "Reload", exact: true })).toBeFocused();
         expect(deletes).toBe(0);
       }
     },
@@ -1725,6 +1730,10 @@ test("Handles a changed connection, archive and sign-out once after dismissal", 
     ).toHaveCount(0);
     await expect(main.getByRole("list")).toHaveCount(0);
     expect(f.lists).toHaveLength(before);
+    if (code === "signed-out") await expect(main.getByRole("alert")).toBeFocused();
+    else await expect(main.getByRole("region", { name: "GitHub App repository" })).toBeFocused();
+    if (code === "github_connection_changed") await capture(page, "connection-focus");
+    if (code === "github_archived") await capture(page, "archive-focus");
   }
   await main.getByRole("button", { name: "Disconnect", exact: true }).click();
   f.connection = disconnected;
