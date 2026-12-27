@@ -24,6 +24,7 @@ type Run = {
 type Update = { open: Run[]; stored: number; boot: string | null };
 type Pending = { body: string; approvalId: string; after?: Update };
 type Ledger = Update & {
+  finished: string[];
   reports: { boot: string | null; entries: { source: string; session: string; time: number }[] };
   binding: string;
   key: string;
@@ -119,6 +120,7 @@ function validLedger(data: Ledger) {
     !fields(data, [
       ...mapFields,
       "reports",
+      "finished",
       "binding",
       "key",
       "provider",
@@ -131,11 +133,13 @@ function validLedger(data: Ledger) {
     !HerdrProvider.safeParse(data.provider).success ||
     !timestamp(data.minimum) ||
     !["checking", "durable", "legacy", "unapproved"].includes(data.mode) ||
+    !Array.isArray(data.finished) ||
+    new Set(data.finished).size !== data.finished.length ||
     !validReports(data) ||
     !validMap(data, data.provider)
   )
     return false;
-  if (data.pending === undefined) return true;
+  if (data.pending === undefined) return validEnds(data);
   if (
     !fields(data.pending, ["approvalId", "body", "after"]) ||
     !HerdrId.safeParse(data.pending.approvalId).success
@@ -167,6 +171,7 @@ function validLedger(data: Ledger) {
     )
       return false;
   } else if (after !== undefined || input.kind === "gap") return false;
+  if (!validEnds(data)) return false;
   const map = after ?? data;
   return (
     input.kind === "heartbeat" ||
@@ -174,6 +179,19 @@ function validLedger(data: Ledger) {
       (o) => o.provider === data.provider && map.open.some((r) => matches(o, r)),
     )
   );
+}
+
+function validEnds(data: Ledger) {
+  const possible = new Set(
+    [...data.open, ...(data.pending?.after?.open ?? [])].map((r) => r.agentSessionId),
+  );
+  return data.finished.every((id) => possible.has(id));
+}
+
+// A withdrawn or rejected baseline cannot supply an ID for a confirmed end.
+function clearPending(data: Ledger) {
+  delete data.pending;
+  data.finished = data.finished.filter((id) => data.open.some((r) => r.agentSessionId === id));
 }
 
 function matches(a: { slotId?: string; agentSessionId: string; agentType: AgentType }, b: Run) {
@@ -226,7 +244,6 @@ export class Sessions {
   readonly #data: Ledger;
   #check: string;
   readonly #boot: string | null;
-  readonly #finished = new Set<string>();
   // Temporary evidence lives for one uninterrupted series of inventories.
   readonly #temporary = new Map<string, { client: string; type: AgentType; id: string }>();
   readonly #provisional = new Map<string, Run>();
@@ -263,7 +280,7 @@ export class Sessions {
     const data = read(state);
     if (!data || data.mode === "unapproved") return;
     data.mode = "unapproved";
-    delete data.pending;
+    clearPending(data);
     state.writeSessions({ data, check: seal(data) }, approval);
   }
   static approve(state: HerdrLocalState, binding: string, provider: Provider) {
@@ -278,6 +295,7 @@ export class Sessions {
       binding,
       provider,
       open: [],
+      finished: [],
       reports: { boot: null, entries: [] },
       stored: 0,
       boot: null,
@@ -315,6 +333,9 @@ export class Sessions {
         })),
       };
     }
+    this.#write(approval);
+  }
+  #write(approval: Approval) {
     const check = seal(this.#data);
     if (check === this.#check) return;
     const previous = read(this.#state);
@@ -349,7 +370,7 @@ export class Sessions {
     this.#retry.add(slot);
     if (!hold) return;
     const run = this.#data.open.find((row) => row.slotId === slot);
-    if (!run || this.#finished.has(run.agentSessionId)) return;
+    if (!run || this.#data.finished.includes(run.agentSessionId)) return;
     const { slotId, agentSessionId, agentType } = run;
     const status = this.#sent.get(agentSessionId);
     if (!status) return;
@@ -367,11 +388,16 @@ export class Sessions {
     this.#temporary.clear();
     this.#sent.clear();
   }
-  finish(slot: string) {
+  finish(slot: string, approval?: Approval) {
     this.#provisional.delete(slot);
     this.forget(slot);
+    // An event can arrive between attempts, before the next list. Save the
+    // end against the possible IDs without changing the staged request.
+    const count = this.#data.finished.length;
     for (const run of [...this.#data.open, ...(this.pending?.after?.open ?? [])])
-      if (run.slotId === slot) this.#finished.add(run.agentSessionId);
+      if (run.slotId === slot && !this.#data.finished.includes(run.agentSessionId))
+        this.#data.finished.push(run.agentSessionId);
+    if (approval && this.#data.finished.length !== count) this.#write(approval);
   }
   terminal(id: string) {
     return createHmac("sha256", this.key)
@@ -392,7 +418,7 @@ export class Sessions {
       run.slotId === slot &&
       run.proof === proof &&
       run.agentType === agentType &&
-      !this.#finished.has(run.agentSessionId);
+      !this.#data.finished.includes(run.agentSessionId);
     const pending = this.pending?.after;
     const provisional = this.#provisional.get(slot);
     const same =
@@ -430,7 +456,7 @@ export class Sessions {
       }
       if (
         current ||
-        this.#finished.has(run.agentSessionId) ||
+        this.#data.finished.includes(run.agentSessionId) ||
         (this.#data.boot && this.#boot && this.#data.boot !== this.#boot)
       )
         endedSessionIds.push(run.agentSessionId);
@@ -464,14 +490,12 @@ export class Sessions {
         for (const run of this.#data.open)
           if (this.#provisional.get(run.slotId)?.agentSessionId === run.agentSessionId)
             this.#provisional.delete(run.slotId);
-        for (const id of this.#finished)
-          if (!this.#data.open.some((r) => r.agentSessionId === id)) this.#finished.delete(id);
       }
       minimum = Date.parse(accepted.sentAt) + (accepted.kind === "heartbeat" ? 0 : 1);
     }
     this.#data.minimum = Math.max(this.minimum, minimum);
+    clearPending(this.#data);
     if (firstHeartbeat) this.#data.pending = { body: firstHeartbeat, approvalId: approval.id };
-    else delete this.#data.pending;
     this.#save(approval);
   }
 }

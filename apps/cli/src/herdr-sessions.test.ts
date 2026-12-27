@@ -668,6 +668,9 @@ test("the entire journal must match its schema even with a valid check", async (
     ["data.boot", "boot"],
     ["data.stored", 65537],
     ["data.stored", 1],
+    ["data.finished", null],
+    ["data.finished", [randomUUID()]],
+    ["data.finished", [left.agentSessionId, left.agentSessionId]],
     ["data.open.0.extra", true],
     ["data.open.0.slotId", "oops"],
     ["data.open.0.agentSessionId", "invalid"],
@@ -683,6 +686,14 @@ test("the entire journal must match its schema even with a valid check", async (
     ["data.reports.boot", "invalid"],
     ["data.reports.boot", null],
     ["data.reports.entries", {}],
+    [
+      "data.reports.entries",
+      Array.from({ length: 1025 }, (_, i) => ({
+        source: bootDigest(String(i)),
+        session: bootDigest("owner"),
+        time: 1000,
+      })),
+    ],
     ["data.reports.entries.0.extra", true],
     ["data.reports.entries.0.source", 42],
     ["data.reports.entries.0.session", null],
@@ -822,6 +833,7 @@ test("owner storage follows read order and retains only current, open and pendin
   assert.equal(load().owners.size, 2);
   book.finish(book.plan().after.open[0]!.slotId);
   stage(book, list(book, []));
+  assert.equal(load().owners.size, 2);
   accept(book, approval);
   assert.equal(load().owners.size, 1);
 });
@@ -855,4 +867,34 @@ test("a private owner survives an incremental upload only as an opaque token", a
   assert.deepEqual(list(restored, [latest]), []);
   assert.equal(list(restored, [{ ...latest, status_ms: 2001 }]).length, 1);
   assert.notEqual([...restored.owners.values()][0]!.session, owner.session);
+});
+
+test("an exit event before the next list survives a restart and applies only to accepted IDs", async (t) => {
+  for (const outcome of ["accepted", "rejected", "withdrawn"]) {
+    const { load, list, stage, approval, state } = await setup(t);
+    const book = load();
+    const [old] = list(book, [native()]);
+    stage(book, [old!]);
+    accept(book, approval);
+    const [pending] = list(book, [native("codex", process.pid + 1, 2000)]);
+    const body = stage(book, [pending!]);
+    const writes = t.mock.method(state, "writeSessions");
+    book.finish(old!.slotId, approval);
+    book.finish(old!.slotId, approval);
+    assert.equal(writes.mock.callCount(), 1);
+    const saved = load();
+    assert.equal(saved.pending!.body, body);
+    if (outcome === "accepted") accept(saved, approval);
+    else if (outcome === "rejected") saved.resolve(approval, false);
+    else Sessions.withoutApproval(state, approval);
+    const next = load();
+    assert.equal(next.pending, undefined);
+    assert.deepEqual(next.plan().endedSessionIds, [
+      outcome === "accepted" ? pending!.agentSessionId : old!.agentSessionId,
+    ]);
+    assert.equal(next.retry(old!.slotId, true), undefined);
+    stage(next, list(next, []));
+    accept(next, approval);
+    assert.deepEqual(load().plan().endedSessionIds, []);
+  }
 });

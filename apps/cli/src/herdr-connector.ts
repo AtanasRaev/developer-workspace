@@ -381,7 +381,7 @@ export class HerdrConnector implements AgentProvider {
             owners: book.owners,
             finished: (slot) => {
               signature = "";
-              book.finish(slot);
+              book.finish(slot, approval);
             },
           };
       },
@@ -617,7 +617,7 @@ export class HerdrConnector implements AgentProvider {
           for (const { paneId } of accepted) {
             const slot = occupants.get(paneId)?.slot;
             if (!slot) continue;
-            if (exited) book.finish(slot);
+            if (exited) book.finish(slot, approval);
             else book.forget(slot);
           }
         deliveryBoundary = true;
