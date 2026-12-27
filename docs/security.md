@@ -440,6 +440,10 @@ Production uses a restricted runtime login and a separate migration login. The [
 
 An existing login permits only legacy uploads. The [durable login](v0.7-herdr.md#durable-connector-mode-implemented-b2-part-2) adds a keyed identifier per terminal place, a random ID per run and confirmed ends. The server can correlate a place across streams on the same enrollment. The connector checks the public API description without the device credential. It sends the credential only to intake.
 
+To change the mode with a saved credential, type `AGREE` in a terminal after you read the notice. The CLI hides the input. It never prints the credential. Without a terminal or with a different answer, the CLI makes no change.
+
+The connector checks container command arguments in memory only. It never hashes, stores, sends or logs them. An attached client can supply process proof for a direct agent command. Without proof, the connector keeps the evidence for continuous observation only in memory. A gap or restart ends this continuity.
+
 The enrollment key, boot evidence and process proof stay on the device. The connector binds the key to the keyring login. The private directory uses mode 0700. State files use mode 0600. The connector saves the exact pending body without credentials. A local integrity check detects damage. It cannot protect against a process with the owner's access. Revoke the device and enroll again in a new directory after key or map loss.
 
 ### Local access (Implemented)
