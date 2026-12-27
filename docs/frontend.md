@@ -20,7 +20,7 @@ This document describes the web user interface of `apps/web`. The security rules
 
 Open a project. Select **GitHub** in the project header. The project shows the saved repository name and connection state. Manual repository links stay on the project page.
 
-The route is `/app/workspaces/{workspaceId}/projects/{projectId}/github`. The server checks access to the project. The browser reads the connection and loads only the selected list. The URL keeps the view, page number, pull request state and commit branch. Invalid values use the defaults. **Previous** and **Next** read a new page. Changes on GitHub can move items between pages. Search, sort and the work filter apply to the current page only.
+The route is `/app/workspaces/{workspaceId}/projects/{projectId}/github`. The server checks access to the project. The browser reads the connection and loads only the selected list. The URL keeps the view, page number, pull request state and commit branch. Invalid values use the defaults. **Previous** and **Next** read a new page. On page 1, select **Reload** to read the list again. On a later page, select **Back to first page** to return to page 1. After an error, select **Retry** to read the same page. Changes on GitHub can move items between pages. Search, sort and the work filter apply to the current page only.
 
 | View          | Operation                                                                                           |
 | ------------- | --------------------------------------------------------------------------------------------------- |
@@ -31,11 +31,15 @@ The route is `/app/workspaces/{workspaceId}/projects/{projectId}/github`. The se
 
 Select an item to see its details. The panel uses the data from the list. GitHub links open in a new tab without a referrer. For a saved App connection, the page requests CI status for up to 20 different commits after the list loads. The pilot has no CI data. If this request fails, the list stays available. A list failure clears the rows. If access or the connection changes, the page reads the connection again. The page does not poll GitHub.
 
-**A to Z** sorts issues and pull requests by title. The number sets the order for equal titles. A visible escape such as `\u{200B}` identifies an invisible character. The request keeps the original character.
+**A to Z** sorts issues and pull requests by title. The number sets the order for equal titles. A visible escape such as `\u{200B}` identifies an invisible character. The page shows a literal backslash as two backslashes. You can search for the original name or the name on the screen. The request keeps the original character.
 
 Only the Owner can manage the connection. **Connect GitHub** starts authorization in the same tab. On return, the page reads the current flow and removes the return parameter. For a Team, the Owner must confirm the sharing text for the selected repository. A different selection clears the confirmation. **Change repository** requires a confirmed disconnect first. Tasks, sessions and links stay in the project. After a transfer, the new Owner must reconnect. The [Personal pilot](github-repository-pilot.md) also supports **Review repository**.
 
-Select **Link work** or **Manage links**. The dialog loads one page of tasks. Select **Completed sessions** to load the first page of sessions. A Member can change links on assigned tasks and on sessions that the Member started. Only open pull requests accept new links. Each session can have one pull request. Each change has its own result. You can close the dialog during a change. The list reads the page again after a confirmed change or conflict. If the server does not confirm the change, use the retry button in the dialog or on the list. The request ID stays the same.
+Select **Link work** or **Manage links**. The dialog loads one page of tasks. Select **Completed sessions** to load the first page of sessions. A Member can change links on assigned tasks and on sessions that the Member started. Only open pull requests accept new links. Each session can have one pull request.
+
+When you add or remove a link, the dialog shows **Saving…**. Wait for the result. You cannot close the dialog during this time. If the server does not confirm the change within 15 seconds, the dialog shows **Not confirmed**. Select **Retry** to send the same request with the same ID. Select **Close** to check the list again. After a confirmed change or conflict, close the dialog to read the current list. If the connection changed, the page also checks the connection.
+
+If you leave the page during a change, the server can still complete the request. The browser does not keep the request for a retry. Check the list when you return.
 
 Task details and the Time page show [saved attachments](github-attachments.md#slice-3--web-controls-implemented-u2). Use **Link work on GitHub page** to add a link. If the page cannot verify that you can add the same link again, it asks you to confirm removal. The Time page cannot verify that a saved pull request is still open.
 

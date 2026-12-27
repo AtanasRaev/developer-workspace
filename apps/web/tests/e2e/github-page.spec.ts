@@ -969,8 +969,30 @@ test("Branch attachments on task and session survive disconnect and allow offlin
     await page.goto(path);
     await expect(page.getByText(sha)).toBeVisible();
     await expect(page.getByRole("link", { name: /Open Synthetic\/Repo/ })).toHaveCount(0);
+    const attempts: string[] = [];
+    const send = hold();
+    await page.route(
+      "**/github-attachments/*",
+      async (route) => {
+        expect(route.request().method()).toBe("DELETE");
+        attempts.push(route.request().url());
+        await send.wait;
+        const response = await route.fetch();
+        expect(response.status()).toBe(200);
+        if (attempts.length === 1) return route.abort();
+        return route.fulfill({ response });
+      },
+      { times: 2 },
+    );
     await page.getByRole("button", { name: "Remove attachment" }).click();
+    expect(attempts).toHaveLength(0);
     await page.getByRole("button", { name: "Confirm remove" }).click();
+    await saving(page);
+    send.release();
+    await expect(page.getByRole("dialog").getByRole("alert")).toContainText("Not confirmed");
+    await page.getByRole("dialog").getByRole("button", { name: "Retry" }).click();
+    await expect.poll(() => attempts.length).toBe(2);
+    expect(attempts[0]).toBe(attempts[1]);
     await expect(page.getByRole("dialog").getByRole("status")).toHaveText("Link removed.");
     await expect(page.getByText(sha)).toBeVisible();
     await page.keyboard.press("Escape");
@@ -1726,4 +1748,72 @@ test("A list or connection response can end access before a write", async ({ pag
   await expect(main.getByText(/This project is archived/)).toHaveCount(1);
   await expect(check).toHaveCount(0);
   await expect(main.getByRole("button", { name: "Disconnect", exact: true })).toBeEnabled();
+});
+
+test("Details retry the exact removal and discard a write on page restoration", async ({
+  page,
+}) => {
+  const { path } = await personalPage(page);
+  const f = await fake(page);
+  const dialog = page.getByRole("dialog");
+  const deletes: { url: string; body: string | null }[] = [];
+  const endpoint = "**/pull-request-links/" + task.linkId;
+  const delayed = hold();
+  await page.route(endpoint, async (route) => {
+    const request = route.request();
+    expect(request.method()).toBe("DELETE");
+    deletes.push({ url: request.url(), body: request.postData() });
+    if (deletes.length === 1) {
+      await delayed.wait;
+      return route.fulfill({ status: 503, json: { error: {} } });
+    }
+    if (deletes.length === 2) return route.fulfill({ json: { data: {} } });
+    return route.fulfill({ json: { data: { id: task.linkId } } });
+  });
+  await page.goto(path);
+  const details = page.getByRole("button", { name: /#84/ });
+  await details.click();
+  await dialog.getByRole("button", { name: "Remove link" }).click();
+  await saving(page);
+  delayed.release();
+  for (const count of [1, 2]) {
+    await expect(dialog.getByRole("alert")).toContainText("Not confirmed");
+    await expect(dialog.getByRole("button")).toHaveText(["Retry", "Close"]);
+    expect(deletes).toHaveLength(count);
+    await dialog.getByRole("button", { name: "Retry", exact: true }).click();
+  }
+  await expect(dialog.getByRole("status")).toHaveText("Link removed.");
+  expect(deletes).toEqual([deletes[0], deletes[0], deletes[0]]);
+  expect(JSON.parse(deletes[0]!.body!)).toEqual({ revision: task.revision });
+  expect(f.lists).toEqual(["pull-requests"]);
+  await page.keyboard.press("Escape");
+  await expect.poll(() => f.lists.length).toBe(2);
+
+  const late = hold(),
+    done = hold();
+  await page.route(
+    endpoint,
+    async (route) => {
+      await late.wait;
+      await route.fulfill({ json: { data: { id: task.linkId } } });
+      done.release();
+    },
+    { times: 1 },
+  );
+  await details.click();
+  const started = page.waitForRequest(endpoint);
+  await dialog.getByRole("button", { name: "Remove link" }).click();
+  await started;
+  await saving(page);
+  await page.evaluate(() => {
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+  });
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(() => f.lists.length).toBe(3);
+  late.release();
+  await done.wait;
+  await expect(details).toBeVisible();
+  expect(f.reads).toBe(2);
+  await expect(page.getByText("Link removed.")).toHaveCount(0);
 });
