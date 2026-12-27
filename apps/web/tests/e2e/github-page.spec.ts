@@ -222,6 +222,7 @@ async function capture(page: Page, name: string) {
         "signed-out",
         "connection-focus",
         "archive-focus",
+        "invisible-branch",
         "conflict",
       ].includes(name) ||
       name.startsWith("history-")
@@ -1274,7 +1275,15 @@ test("Shows invisible branch characters and sends the original name. Checks a re
       json: {
         data: {
           ...common,
-          items: [name, "topic", "topic\u034f", "topic\ufe0f", "\\u{200B}topic"].map((name) => ({
+          items: [
+            name,
+            "topic/😀",
+            "topic/😀\ufe0f",
+            "topic",
+            "topic\u034f",
+            "topic\ufe0f",
+            "\\u{200B}topic",
+          ].map((name) => ({
             ...pages.branches.items[0],
             name,
           })),
@@ -1289,10 +1298,12 @@ test("Shows invisible branch characters and sends the original name. Checks a re
   await page.goto(path + "?view=branches");
   const branch = main.getByRole("button", { name: shown, exact: true });
   await expect(branch).toBeVisible();
+  await expect(main.getByRole("button", { name: "topic/😀", exact: true })).toBeVisible();
   await capture(page, "invisible-branch");
   const search = main.getByLabel("Search this page");
   for (const [raw, display] of [
     [name, shown],
+    ["topic/😀\ufe0f", "topic/😀\\u{FE0F}"],
     ["topic\u034f", "topic\\u{34F}"],
     ["topic\ufe0f", "topic\\u{FE0F}"],
     ["\\u{200B}topic", "\\\\u{200B}topic"],

@@ -195,3 +195,15 @@ it("explains a missing link only after an unconfirmed removal", () => {
       "This action is no longer allowed. Reload the page.",
     );
 });
+
+it("keeps only registered presentation sequences in branch names", () => {
+  expect(visible("topic/😀")).toBe("topic/😀");
+  expect(visible("topic/😀\ufe0f")).toBe("topic/😀\\u{FE0F}");
+  expect(visible("😀\ufe0e 😀\ufe0f‍🔥 😀\ufe0f\u20e3")).toBe(
+    "😀\\u{FE0E} 😀\\u{FE0F}‍🔥 😀\\u{FE0F}\u20e3",
+  );
+  expect(visible("1\ufe0e 1\ufe0f ❤\ufe0e ♥\ufe0f ⌚\ufe0e 😐\ufe0f")).toBe(
+    "1\ufe0e 1\ufe0f ❤\ufe0e ♥\ufe0f ⌚\ufe0e 😐\ufe0f",
+  );
+  expect(visible("❤️\ufe0f")).toBe("❤️\\u{FE0F}");
+});
