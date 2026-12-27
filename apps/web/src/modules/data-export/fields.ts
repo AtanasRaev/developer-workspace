@@ -168,6 +168,14 @@ export const exportSelect = {
     revokedAt: true,
     freshAt: true,
   },
+  HerdrAgentSession: {
+    agentSessionId: true,
+    slotId: true,
+    provider: true,
+    agentType: true,
+    firstStreamId: true,
+    ended: true,
+  },
   HerdrAssociation: {
     id: true,
     workspaceId: true,

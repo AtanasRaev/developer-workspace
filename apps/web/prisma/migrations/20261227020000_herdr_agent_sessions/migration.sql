@@ -1,0 +1,239 @@
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+
+CREATE TABLE "HerdrAgentSession" (
+    "workspaceId" uuid NOT NULL,
+    "deviceId" uuid NOT NULL,
+    "agentSessionId" uuid NOT NULL,
+    "slotId" text NOT NULL CHECK ("slotId" COLLATE "C" ~ '^[0-9a-f]{64}$'),
+    provider text NOT NULL CHECK (provider IN ('herdr','herdr-core')),
+    "agentType" text NOT NULL CHECK ("agentType" IN ('claude','codex','opencode','pi','unknown')),
+    "firstStreamId" uuid NOT NULL,
+    ended boolean NOT NULL DEFAULT false,
+    PRIMARY KEY ("workspaceId", "deviceId", "agentSessionId"),
+    CONSTRAINT "HerdrAgentSession_device_fkey" FOREIGN KEY ("workspaceId", "deviceId")
+        REFERENCES "HerdrDevice" ("workspaceId", id) ON DELETE CASCADE ON UPDATE RESTRICT
+);
+CREATE UNIQUE INDEX "HerdrAgentSession_open_slot"
+    ON "HerdrAgentSession" ("workspaceId", "deviceId", "slotId") WHERE NOT ended;
+
+-- Constant defaults leave existing rows in legacy mode without a rewrite.
+ALTER TABLE "HerdrDevice" ADD COLUMN "storedSessions" integer NOT NULL DEFAULT 0;
+ALTER TABLE "HerdrSubmission"
+    ADD COLUMN "durableSessions" boolean NOT NULL DEFAULT false,
+    ADD COLUMN "endedSessionIds" uuid[] NOT NULL DEFAULT '{}',
+    ADD COLUMN "baselineAttention" integer[] NOT NULL DEFAULT '{}';
+
+-- The observation guard has locked the device. Run before accept changes it.
+CREATE FUNCTION guard_herdr_sessions() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER AS $$
+DECLARE
+    added integer;
+    remaining integer;
+    stored integer;
+    durable boolean;
+BEGIN
+    IF NEW.kind <> 'baseline' AND (NEW."durableSessions" OR cardinality(NEW."endedSessionIds") > 0) THEN
+        RETURN NULL;
+    END IF;
+    IF NEW.kind = 'observations' THEN
+        SELECT b."durableSessions" INTO durable FROM "HerdrSubmission" b
+        WHERE b."workspaceId" = NEW."workspaceId" AND b."deviceId" = NEW."deviceId"
+            AND b."streamId" = NEW."streamId" AND b.sequence = 0;
+        IF durable THEN
+            -- Only a baseline can change the set. The current state contains
+            -- exactly the last durable inventory for an accepted stream.
+            IF EXISTS (
+                SELECT FROM jsonb_array_elements(NEW.observations) r
+                LEFT JOIN "HerdrAgentState" a ON a."workspaceId" = NEW."workspaceId"
+                    AND a."deviceId" = NEW."deviceId" AND a."agentSessionId" = r->>'agentSessionId'
+                WHERE a."agentSessionId" IS NULL OR a."agentType" IS DISTINCT FROM r->>'agentType'
+                    OR a."latestReading"->>'slotId' IS DISTINCT FROM r->>'slotId'
+                    OR r->>'slotId' IS NULL
+            ) THEN RETURN NULL; END IF;
+            RETURN NEW;
+        END IF;
+    END IF;
+    IF NOT NEW."durableSessions" THEN
+        IF cardinality(NEW."endedSessionIds") > 0 OR EXISTS (
+            SELECT FROM jsonb_array_elements(NEW.observations) r WHERE r ? 'slotId'
+        ) THEN RETURN NULL; END IF;
+        RETURN NEW;
+    END IF;
+    IF cardinality(NEW."endedSessionIds") > 256 THEN RETURN NULL; END IF;
+
+    SELECT d."storedSessions" INTO stored FROM "HerdrDevice" d
+    WHERE d."workspaceId" = NEW."workspaceId" AND d.id = NEW."deviceId";
+    IF EXISTS (
+        SELECT FROM "HerdrCoverage" c WHERE c."workspaceId" = NEW."workspaceId"
+            AND c."deviceId" = NEW."deviceId" AND NEW."sentAt" < c."deviceTimeHighWaterAt"
+    ) THEN RETURN NULL; END IF;
+
+    -- An exit refers to a run this device has already submitted. Repeating an exit is safe.
+    IF EXISTS (
+        SELECT FROM unnest(NEW."endedSessionIds") AS exited(id)
+        WHERE NOT EXISTS (
+            SELECT FROM "HerdrAgentSession" s WHERE s."workspaceId" = NEW."workspaceId"
+                AND s."deviceId" = NEW."deviceId" AND s."agentSessionId" = exited.id
+        )
+    ) THEN RETURN NULL; END IF;
+
+    WITH inventory AS MATERIALIZED (
+        SELECT (r->>'agentSessionId')::uuid AS id, r->>'slotId' AS slot,
+            r->>'provider' AS provider, r->>'agentType' AS agent_type
+        FROM jsonb_array_elements(NEW.observations) r
+    ), checked AS (
+        SELECT i.*, s."agentSessionId" IS NULL AS fresh,
+            s.ended OR (s."slotId", s.provider, s."agentType") <> (i.slot, i.provider, i.agent_type) AS conflict
+        FROM inventory i LEFT JOIN "HerdrAgentSession" s ON s."workspaceId" = NEW."workspaceId"
+            AND s."deviceId" = NEW."deviceId" AND s."agentSessionId" = i.id
+    )
+    SELECT count(*) FILTER (WHERE fresh) INTO added FROM checked
+    HAVING count(*) = count(DISTINCT id) AND count(*) = count(DISTINCT slot)
+        AND NOT coalesce(bool_or(conflict OR id = ANY(NEW."endedSessionIds")
+            OR slot COLLATE "C" !~ '^[0-9a-f]{64}$'), false);
+    IF NOT FOUND OR stored + added > 65536 THEN RETURN NULL; END IF;
+
+    SELECT count(*) INTO remaining FROM "HerdrAgentSession" s
+    WHERE s."workspaceId" = NEW."workspaceId" AND s."deviceId" = NEW."deviceId" AND NOT s.ended
+        AND NOT (s."agentSessionId" = ANY(NEW."endedSessionIds"))
+        AND NOT EXISTS (
+            SELECT FROM jsonb_array_elements(NEW.observations) r
+            WHERE r->>'slotId' = s."slotId" AND r->>'agentSessionId' <> s."agentSessionId"::text
+        );
+    IF remaining + added > 256 THEN RETURN NULL; END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER "HerdrSubmission_02_sessions"
+BEFORE INSERT ON "HerdrSubmission"
+FOR EACH ROW WHEN (NEW.kind IN ('baseline', 'observations') OR NEW."durableSessions"
+    OR cardinality(NEW."endedSessionIds") > 0)
+EXECUTE FUNCTION guard_herdr_sessions();
+
+CREATE OR REPLACE FUNCTION mark_herdr_attention() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER AS $$
+DECLARE
+    previous "HerdrAgentState"[];
+    added integer;
+BEGIN
+    IF NEW."durableSessions" THEN
+        UPDATE "HerdrAgentSession" s SET ended = true
+        WHERE s."workspaceId" = NEW."workspaceId" AND s."deviceId" = NEW."deviceId" AND NOT s.ended
+            AND (s."agentSessionId" = ANY(NEW."endedSessionIds") OR EXISTS (
+                SELECT FROM jsonb_array_elements(NEW.observations) r
+                WHERE r->>'slotId' = s."slotId" AND r->>'agentSessionId' <> s."agentSessionId"::text
+            ));
+        INSERT INTO "HerdrAgentSession" ("workspaceId", "deviceId", "agentSessionId",
+            "slotId", provider, "agentType", "firstStreamId")
+        SELECT NEW."workspaceId", NEW."deviceId", (r->>'agentSessionId')::uuid,
+            r->>'slotId', r->>'provider', r->>'agentType', NEW."streamId"
+        FROM jsonb_array_elements(NEW.observations) r
+        ON CONFLICT ("workspaceId", "deviceId", "agentSessionId") DO NOTHING;
+        GET DIAGNOSTICS added = ROW_COUNT;
+        IF added > 0 THEN
+            UPDATE "HerdrDevice" SET "storedSessions" = "storedSessions" + added
+            WHERE "workspaceId" = NEW."workspaceId" AND id = NEW."deviceId";
+        END IF;
+
+        IF NOT NEW."gapBeforeBaseline" THEN
+            SELECT array_agg(a) INTO previous FROM "HerdrAgentState" a
+            JOIN "HerdrCoverage" c USING ("workspaceId", "deviceId", "periodSequence")
+            WHERE a."workspaceId" = NEW."workspaceId" AND a."deviceId" = NEW."deviceId"
+                AND a."latestReading" ? 'slotId'
+                AND c."heartbeatReceivedAt" > NEW."receivedAt" - interval '90 seconds'
+                AND NOT c."needsRenewal";
+        END IF;
+    END IF;
+
+    NEW."attentionPositions" := apply_herdr_activity(NEW, true);
+    IF previous IS NOT NULL THEN
+        -- A new stream still needs its own heartbeat. Preserve the original
+        -- alert deadline and receipt. Sequence one is reserved for its first
+        -- heartbeat and is the smallest positive cursor sequence.
+        WITH matches AS (
+            SELECT prior.*, a.status AS current_status,
+                prior.status IN ('working', 'idle', 'done') AND a.status = 'blocked'
+                    AND a."maxObservedAt" > prior."maxObservedAt"
+                    AND a."maxObservedAt" <= NEW."receivedAt" + interval '5 seconds'
+                    AND a."maxObservedAt" > NEW."receivedAt" - interval '90 seconds' AS transition
+            FROM unnest(previous) prior JOIN "HerdrAgentState" a
+                USING ("workspaceId", "deviceId", "agentSessionId")
+            WHERE prior."agentType" = a."agentType" AND prior."latestReading"->>'status' = prior.status
+                AND prior."latestReading"->>'observedAt' IS NOT NULL
+                AND (prior."latestReading"->>'observedAt')::timestamptz = prior."maxObservedAt"
+        ), carried AS (
+            UPDATE "HerdrAgentState" a SET
+                "workingSince" = CASE WHEN m.current_status = 'working'
+                    THEN coalesce(m."workingSince", a."workingSince") END,
+                "attentionReceiptId" = CASE WHEN m.transition THEN NEW.id ELSE m."attentionReceiptId" END,
+                "attentionAt" = CASE WHEN m.transition THEN NEW."sentAt" ELSE m."attentionAt" END,
+                "attentionReceivedAt" = CASE WHEN m.transition THEN NEW."receivedAt" ELSE m."attentionReceivedAt" END,
+                "attentionSequence" = CASE WHEN m.transition THEN 1 ELSE m."attentionSequence" END,
+                "attentionPosition" = CASE WHEN m.transition THEN a.position ELSE m."attentionPosition" END
+            FROM matches m
+            WHERE a."workspaceId" = NEW."workspaceId" AND a."deviceId" = NEW."deviceId"
+                AND a."agentSessionId" = m."agentSessionId"
+                AND (m.transition OR (m.current_status = 'working' AND m.status = 'working')
+                    OR (m.current_status = 'blocked' AND m.status = 'blocked'
+                        AND m."attentionAt" > NEW."receivedAt" - interval '90 seconds'))
+            RETURNING a.position, m.transition
+        )
+        SELECT coalesce(array_agg(position ORDER BY position) FILTER (WHERE transition), '{}')
+            INTO NEW."baselineAttention" FROM carried;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+-- The existing guard checks the submitted stream and locks the device first.
+CREATE FUNCTION bind_herdr_session_link() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER AS $$
+DECLARE
+    first_stream uuid;
+BEGIN
+    SELECT s."firstStreamId" INTO first_stream FROM "HerdrAgentSession" s
+    JOIN "HerdrAgentState" a ON a."workspaceId" = s."workspaceId" AND a."deviceId" = s."deviceId"
+        AND a."agentSessionId" = s."agentSessionId"::text AND a."latestReading" ? 'slotId'
+    WHERE s."workspaceId" = NEW."workspaceId" AND s."deviceId" = NEW."deviceId"
+        AND s."agentSessionId" = NEW."agentSessionId" AND NOT s.ended;
+    IF FOUND THEN NEW."streamId" := first_stream; END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER "HerdrAssociation_session" BEFORE INSERT ON "HerdrAssociation"
+FOR EACH ROW EXECUTE FUNCTION bind_herdr_session_link();
+
+REVOKE ALL ON "HerdrAgentSession" FROM PUBLIC;
+REVOKE ALL ON FUNCTION guard_herdr_sessions(), bind_herdr_session_link() FROM PUBLIC;
+DO $access$
+DECLARE
+    entry record;
+BEGIN
+    EXECUTE format('ALTER FUNCTION guard_herdr_sessions() SET search_path = pg_catalog, %I, pg_temp', current_schema());
+    EXECUTE format('ALTER FUNCTION mark_herdr_attention() SET search_path = pg_catalog, %I, pg_temp', current_schema());
+    EXECUTE format('ALTER FUNCTION bind_herdr_session_link() SET search_path = pg_catalog, %I, pg_temp', current_schema());
+    FOR entry IN
+        SELECT DISTINCT 'TABLE' AS kind, '"HerdrAgentSession"' AS target, a.grantee
+        FROM pg_class c CROSS JOIN LATERAL aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) a
+        WHERE c.oid = '"HerdrAgentSession"'::regclass AND a.grantee NOT IN (0, c.relowner)
+        UNION
+        SELECT DISTINCT 'FUNCTION', p.oid::regprocedure::text, a.grantee
+        FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+        WHERE p.oid IN ('guard_herdr_sessions()'::regprocedure, 'bind_herdr_session_link()'::regprocedure)
+            AND a.grantee NOT IN (0, p.proowner)
+    LOOP
+        EXECUTE format('REVOKE ALL ON %s %s FROM %I', entry.kind, entry.target, pg_get_userbyid(entry.grantee));
+    END LOOP;
+    IF to_regrole('devws_app_runtime') IS NOT NULL THEN
+        GRANT SELECT ON "HerdrAgentSession" TO devws_app_runtime;
+        GRANT SELECT ("baselineAttention", "durableSessions"), INSERT ("durableSessions", "endedSessionIds")
+            ON "HerdrSubmission" TO devws_app_runtime;
+    END IF;
+    IF to_regrole('devws_prod_backup') IS NOT NULL THEN
+        GRANT SELECT ON "HerdrAgentSession" TO devws_prod_backup;
+    END IF;
+END;
+$access$;
+COMMIT;

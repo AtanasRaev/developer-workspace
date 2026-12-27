@@ -425,6 +425,7 @@ describe("fresh migration", () => {
           "Invoice",
           "InvoiceLine",
           "HerdrAgentIdentity",
+          "HerdrAgentSession",
           "HerdrAgentState",
           "HerdrAssociation",
           "HerdrCoverage",
@@ -2776,8 +2777,10 @@ it(
         ]),
         ...[
           "attentionPositions",
+          "baselineAttention",
           "deviceId",
           "digest",
+          "durableSessions",
           "gapBeforeBaseline",
           "id",
           "kind",
@@ -3354,6 +3357,124 @@ it(
       });
     } finally {
       await client.$disconnect();
+      await assertTestDatabase();
+      await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+it(
+  "keeps a legacy link and accepts the legacy writer on both sides of the session migration",
+  { timeout: 180000 },
+  async () => {
+    await assertTestDatabase();
+    const schema = `b2_upgrade_${randomBytes(6).toString("hex")}`;
+    const directory = await mkdtemp(join(tmpdir(), "devws-b2-upgrade-"));
+    const ownerDb = schemaClient(schema);
+    const writer = new pg.Client(poolConfig(process.env.TEST_DATABASE_URL!));
+    const migrator = new pg.Client(poolConfig(process.env.TEST_DATABASE_URL!));
+    const migration = "20261227020000_herdr_agent_sessions";
+    try {
+      await db.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`);
+      await deployBaseline(
+        schema,
+        directory,
+        MIGRATIONS.filter((name) => name < migration),
+      );
+      const { id: userId } = await insertBaselineUser(ownerDb, "b2@example.com", "Synthetic");
+      const { id: workspaceId } = await ownerDb.workspace.create({
+        data: {
+          name: "Personal",
+          type: "PERSONAL",
+          slug: "b2",
+          ownerId: userId,
+          members: { create: { userId, role: "OWNER" } },
+        },
+      });
+      const { id: deviceId } = await ownerDb.herdrDevice.create({
+        data: { workspaceId, userId, credentialDigest: Buffer.alloc(32) },
+        select: { id: true },
+      });
+      const { id: projectId } = await ownerDb.project.create({
+        data: { workspaceId, name: "Test", creationKey: randomUUID() },
+      });
+      for (const client of [writer, migrator]) {
+        await client.connect();
+        assertConnectedToTestDatabase(
+          (await client.query("SELECT current_database() AS name")).rows[0].name,
+        );
+        await client.query(`SET search_path TO "${schema}"`);
+      }
+      const base = herdrBaseline([randomUUID()]);
+      const append = async (sequence: number) => {
+        const result = await writer.query(
+          `INSERT INTO "HerdrSubmission" ("workspaceId","deviceId","submissionId","streamId",sequence,kind,"sentAt",digest,observations,"gapBeforeBaseline")
+        VALUES ($1,$2,gen_random_uuid(),$3,$4,$5,$6,decode(repeat('00',32),'hex'),$7,false)`,
+          [
+            workspaceId,
+            deviceId,
+            base.streamId,
+            sequence,
+            sequence ? "heartbeat" : "baseline",
+            sequence ? new Date() : base.sentAt,
+            JSON.stringify(sequence ? [] : base.observations),
+          ],
+        );
+        expect(result.rowCount).toBe(1);
+      };
+      await append(0);
+      await append(1);
+      const link = await ownerDb.herdrAssociation.create({
+        data: {
+          workspaceId,
+          userId,
+          deviceId,
+          streamId: base.streamId,
+          agentSessionId: base.observations[0]!.agentSessionId,
+          projectId,
+        },
+      });
+      const sql = await readFile(join("prisma/migrations", migration, "migration.sql"), "utf8");
+      await writer.query("BEGIN");
+      await append(2);
+      const installing = migrator.query(sql);
+      try {
+        await expect
+          .poll(
+            async () =>
+              (
+                await writer.query(
+                  "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE pg_backend_pid()=ANY(pg_blocking_pids(pid))) AS waiting",
+                )
+              ).rows[0].waiting,
+            { timeout: 1500, interval: 25 },
+          )
+          .toBe(true);
+      } finally {
+        await writer.query("COMMIT");
+        await installing;
+      }
+      await append(3);
+      expect(await ownerDb.herdrSubmission.count()).toBe(4);
+      expect(await ownerDb.herdrAgentSession.count()).toBe(0);
+      const result = await getHerdrMonitoringForUpgrade();
+      expect(result.associations).toMatchObject([
+        { id: link.id, agent: { deviceId, streamId: base.streamId } },
+      ]);
+      async function getHerdrMonitoringForUpgrade() {
+        const mock = vi.spyOn(database, "getDb").mockReturnValue(ownerDb);
+        try {
+          return await getHerdrMonitoring(
+            { authMethod: "session", userId, sessionId: randomUUID() },
+            workspaceId,
+          );
+        } finally {
+          mock.mockRestore();
+        }
+      }
+    } finally {
+      await Promise.all([writer.end(), migrator.end(), ownerDb.$disconnect()]);
       await assertTestDatabase();
       await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
       await rm(directory, { recursive: true, force: true });

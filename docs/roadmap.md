@@ -109,11 +109,15 @@ The pages for the repository details and the CI status remain planned. The pilot
 
 ## AI Agents monitoring (Implemented part)
 
-The CLI can read agent states from herdr-core on the same computer. `workspace herdr check` shows the readings and sends nothing. Gate 1 passed on 2026-12-26. The server accepts version 1 readings from both providers for Personal devices. The monitoring API includes the provider. The [herdr-core connector](herdr-core.md) sends readings after a separate login. Session IDs last for one run. The owner can install a [systemd user service](herdr-core.md#user-service-implemented-a3) for background collection.
+The CLI can read agent states from herdr-core on the same computer. `workspace herdr check` shows the readings and sends nothing. Gate 1 passed on 2026-12-26. The server accepts version 1 readings from both providers for Personal devices. The monitoring API includes the provider. The [herdr-core connector](herdr-core.md) sends readings after a separate login. The installed connector keeps session IDs for one connector run. The owner can install a [systemd user service](herdr-core.md#user-service-implemented-a3) for background collection.
 
 Personal owners can set, change and clear Herdr device names (B1). The CLI's MCP reader ignores unknown response fields in monitoring data. Restart each local MCP process with the new CLI.
 
+The [B2 server](api.md#durable-agent-sessions-implemented-b2-part-1) accepts durable agent sessions and terminal slot hashes. One session keeps its links and counts once across streams. Earlier submissions keep their original counts.
+
 ### AI Agents connector (Planned)
+
+In B2 part 2, save local process proof and random IDs across connector restarts. Request local consent before sending slot hashes.
 
 Complete [Gate 2](herdr-core.md#gate-2-planned-owner) on the development server. Check background collection on the target computer. Show agent profiles, project associations, history and indicators for finished turns and errors. Add in-app notifications.
 

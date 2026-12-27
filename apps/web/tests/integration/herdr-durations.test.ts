@@ -57,8 +57,8 @@ async function device() {
     const result = await client.query(
       `
         INSERT INTO "HerdrSubmission" ("workspaceId", "deviceId", "submissionId", "streamId",
-          sequence, kind, "sentAt", digest, observations, "gapBeforeBaseline")
-        VALUES ($1,$2,$3,$4,$5,$6,$7,decode(repeat('00',32),'hex'),$8,$9)
+          sequence, kind, "sentAt", digest, observations, "gapBeforeBaseline","durableSessions","endedSessionIds")
+        VALUES ($1,$2,$3,$4,$5,$6,$7,decode(repeat('00',32),'hex'),$8,$9,$10,$11)
       `,
       [
         workspaceId,
@@ -70,6 +70,8 @@ async function device() {
         input.sentAt,
         JSON.stringify("observations" in input ? input.observations : []),
         input.kind === "baseline" && input.gapBeforeBaseline,
+        input.kind === "baseline" && !!input.durableSessions,
+        input.kind === "baseline" ? (input.endedSessionIds ?? []) : [],
       ],
     );
     expect(result.rowCount).toBe(1);
@@ -796,4 +798,62 @@ it("explains time with zero observations only for the affected group", async () 
   expect(
     html.match(/An earlier reading can supply time while heartbeats continue\./g),
   ).toHaveLength(1);
+});
+
+it("counts A once while B joins and leaves, and excludes time without coverage", async () => {
+  const { time, submit, monitor } = await device();
+  const a = randomUUID(),
+    b = randomUUID();
+  const baseline = async (second: number, ids: string[], gap = false, ends: string[] = []) => {
+    const base = herdrBaseline(ids, time(second));
+    base.durableSessions = true;
+    base.gapBeforeBaseline = gap;
+    base.endedSessionIds = ends;
+    base.observations.forEach((row, i) => {
+      row.slotId = String(i).repeat(64);
+    });
+    await submit(base);
+    await submit({ ...herdrSignal(base, 1), sentAt: base.sentAt });
+    return base;
+  };
+  await baseline(-160, [a]);
+  await baseline(-130, [a, b]);
+  const alone = await baseline(-100, [a], false, [b]);
+  await submit({ ...herdrSignal(alone, 2, "gap"), sentAt: time(-80) });
+  const restart = await baseline(-50, [a], true);
+  await submit({ ...herdrSignal(restart, 2, "gap"), sentAt: time(-20) });
+  expect((await monitor()).activity.byAgentType).toMatchObject([
+    { sessions: 2, observations: 5, observedMilliseconds: { working: 110000, blocked: 30000 } },
+  ]);
+});
+
+it("uses heartbeat coverage for a quiet durable agent and stops at expiry", async () => {
+  const { id, time, submit, monitor } = await device();
+  const agentSessionId = randomUUID();
+  const baseline = async (second: number, status: "working" | "blocked") => {
+    const base = herdrBaseline([agentSessionId], time(second));
+    base.durableSessions = true;
+    Object.assign(base.observations[0]!, { status, slotId: "c".repeat(64) });
+    await submit(base);
+    await submit({ ...herdrSignal(base, 1), sentAt: base.sentAt });
+    return base;
+  };
+  const workingSince = async () =>
+    (
+      await db.herdrAgentState.findFirstOrThrow({
+        where: { workspaceId, deviceId: id, agentSessionId },
+      })
+    ).workingSince?.toISOString();
+  const first = await baseline(-400, "working");
+  await submit({ ...herdrSignal(first, 2), sentAt: time(-340) });
+  await baseline(-280, "working");
+  expect(await workingSince()).toBe(first.sentAt);
+  const renewed = await baseline(-160, "working");
+  expect(await workingSince()).toBe(renewed.sentAt);
+  await submit({ ...herdrSignal(renewed, 2), sentAt: time(-100) });
+  await submit({ ...herdrSignal(renewed, 3), sentAt: time(-40) });
+  const blocked = await baseline(-10, "blocked");
+  expect((await monitor()).attention).toMatchObject([
+    { agentSessionId, observedAt: blocked.sentAt },
+  ]);
 });

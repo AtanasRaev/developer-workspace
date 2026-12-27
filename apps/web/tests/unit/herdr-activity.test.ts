@@ -328,6 +328,16 @@ it.each([17, 103, 20261226])("matches a second-by-second count for seed %i", (se
       actual[key] += session.observedMilliseconds[key];
   }
   expect(actual).toEqual(expected);
+  const durable = rows.map((row) => ({
+    ...row,
+    observations: row.observations.map((sample) => ({
+      ...(sample as object),
+      slotId: "a".repeat(64),
+    })),
+  }));
+  expect([...summarizeHerdrActivity(durable, at(0), at(3600)).sessions.values()]).toMatchObject([
+    { sessions: 1, observedMilliseconds: expected },
+  ]);
 });
 
 it("rejects a possible rollback at the start of incomplete history even after later recovery", () => {

@@ -325,7 +325,7 @@ describe("Herdr device intake", () => {
     const body = padded(input, op.requestBody!["x-max-body-bytes"]);
     await checkResponse(await send(body), op, 204);
     expect(storage.transactionQuery).toHaveBeenCalledTimes(3);
-    expect(storage.transactionQuery.mock.calls[2]!.slice(1, 7)).toEqual([
+    expect(storage.transactionQuery.mock.calls[2]!.slice(2, 8)).toEqual([
       workspaceId,
       deviceId,
       input.submissionId,
@@ -335,6 +335,38 @@ describe("Herdr device intake", () => {
     ]);
     await checkError(await send(body + " "), op, "PAYLOAD_TOO_LARGE");
     expect(storage.transactionQuery).toHaveBeenCalledTimes(3);
+  });
+
+  it("accepts only opaque slots on durable baselines", async () => {
+    const reading = {
+      provider: "herdr-core",
+      agentSessionId: deviceId,
+      observationId: workspaceId,
+      agentType: "codex",
+      status: "working",
+      observedAt: now,
+      order: 1,
+      slotId: "f".repeat(64),
+    };
+    const baseline = {
+      ...input,
+      durableSessions: true,
+      endedSessionIds: [ownerId],
+      observations: [reading],
+    };
+    validate(op.requestBody!.content["application/json"]!.schema, baseline);
+    await checkResponse(await send(JSON.stringify(baseline)), op, 204);
+    for (const invalid of [
+      { ...input, observations: [reading] },
+      { ...input, endedSessionIds: [ownerId] },
+      { ...baseline, endedSessionIds: [ownerId, ownerId] },
+      { ...baseline, observations: [{ ...reading, processId: 42 }] },
+      ...[undefined, "t1", "F".repeat(64), "f".repeat(63), "f".repeat(65)].map((slotId) => ({
+        ...baseline,
+        observations: [{ ...reading, slotId }],
+      })),
+    ])
+      await checkError(await send(JSON.stringify(invalid)), op, "VALIDATION_ERROR");
   });
 
   it("rejects invalid credentials, inputs and rate limits", async () => {

@@ -193,7 +193,10 @@ export function HerdrObservations({
             <summary className="cursor-pointer">Recent observed activity</summary>
             <div className="mt-2 grid gap-2">
               <h4 className="font-semibold">Activity by agent type</h4>
-              <p>Last hour. Gaps and incomplete intervals can reduce coverage.</p>
+              <p>
+                Last hour. Gaps and incomplete intervals can reduce coverage. Earlier connectors
+                count a session again when a new stream starts.
+              </p>
               {device.activity.limited && (
                 <p>
                   Observation and attention counts use up to the latest 256 submissions in the last

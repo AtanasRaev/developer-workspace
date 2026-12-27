@@ -435,6 +435,54 @@ Authentication runs the bootstrap after each session creation. The first verifie
 
 Migration `20261226190000_herdr_device_names` adds a nullable text column without a default. Existing rows have a null name. The `NOT VALID` check applies to each insert and update without a scan of old rows. The migration sets a two-second lock timeout. It grants the runtime role `SELECT`, `INSERT` and `UPDATE` on the new column only. The previous application can still enroll and revoke devices. Keep the column if you roll back the application.
 
+## Durable Herdr sessions (Implemented, B2 part 1)
+
+Migration `20261227020000_herdr_agent_sessions` adds `HerdrAgentSession`. The primary key contains the workspace ID, device ID and random agent session UUID. The partial unique index allows one open run per slot on each device. The device counter limits all runs to 65,536. An exit or replacement closes a run permanently. An absent run keeps its slot until an exit or replacement. The limit of 256 open runs includes absent runs. The membership and device foreign keys remove the records on deletion.
+
+The observation guard locks the device. The session guard checks the baseline mode and current readings before the accept trigger changes the stream. A durable baseline checks incoming IDs and the open slots. The attention trigger saves accepted runs, exits and the device count in the receipt transaction. It keeps previous evidence only for a matching session with continuous heartbeat coverage. A new transition on a baseline uses `baselineAttention`. This keeps the original constraint on `attentionPositions`. The runtime can select session data and supply the mode and exits. Only the trigger can change session records and attention markers.
+
+The link guard checks the current stream under the same device lock. For a durable run the next trigger saves the first stream ID in the existing unique key. All links to that run use that fixed value. The monitor supplies the current stream ID when the run is present. This keeps the existing index and the earlier links. A legacy ID cannot select a durable link.
+
+Apply the SQL first. It sets a two-second lock timeout. Constant defaults keep earlier receipts in legacy mode. There is no receipt rewrite, backfill or new index on an existing table. Install the new server before enabling durable submissions. For rollback, stop durable submissions first. Restore the earlier server and use legacy submissions. Keep the migration and data. The earlier server shows links under their saved streams and counts each stream separately.
+
+### Local read and write measurements (Implemented)
+
+PostgreSQL 17.12 ran on loopback. Each device had one synthetic Codex agent, one baseline, 480 state changes and 960 heartbeats over eight hours. The test measured an authenticated one-reading submission and the full owner monitor read for all devices. The figures include application processing. They exclude HTTP transport and page rendering. Each figure is the median of 11 calls after two warmup calls. The comparison used separate databases and the same server. It used asynchronous commits to reduce disk wait variation.
+
+| Devices | Operation    | 586f64a, legacy | B2, durable |
+| ------- | ------------ | --------------: | ----------: |
+| 1       | Submit       |         6.92 ms |     5.03 ms |
+| 1       | Read monitor |        18.05 ms |    15.54 ms |
+| 20      | Submit       |         4.38 ms |     5.37 ms |
+| 20      | Read monitor |       123.59 ms |   130.42 ms |
+
+An earlier run with synchronous commits gave submission times of 45.02 and 219.44 ms for one device and 77.21 and 183.63 ms for 20 devices. Monitor times were 13.20 and 14.20 ms for one device and 101.83 and 116.22 ms for 20 devices. Disk waits and other work on the host can affect these results. These samples do not predict hosted latency.
+
+The following excerpts show the executed plan nodes from `auto_explain` with nested statements and execution statistics. Each line shows the rows per loop. The one-device monitor included the extra submission samples. The 20-device plan shows the average per device.
+
+```text
+586f64a and B2, submission
+  Index Scan HerdrSubmission_history_idx                     rows=1 loops=1
+B2, additional stream and session checks
+  Index Scan HerdrSubmission_deviceId_streamId_sequence_key  rows=1 loops=1
+  Index Scan HerdrAgentState_pkey                            rows=1 loops=1
+
+586f64a, one device, earlier changes and first heartbeat
+  Seq Scan HerdrSubmission                                   rows=419 loops=1
+  Seq Scan HerdrSubmission                                   rows=1 loops=1
+B2, one device
+  Bitmap Index Scan HerdrSubmission_recent_idx               rows=198 loops=1
+  Index Scan HerdrSubmission_history_idx                     rows=51 loops=1
+  Bitmap Index Scan HerdrSubmission_history_idx              rows=419 loops=1
+  Bitmap Index Scan HerdrSubmission_deviceId_streamId_sequence_key rows=2 loops=1
+586f64a and B2, 20 devices
+  Index Scan HerdrSubmission_recent_idx                      rows=185 loops=20
+  Index Scan HerdrSubmission_history_idx                     rows=51 loops=20
+  Index Scan HerdrSubmission_history_idx                     rows=419 loops=20
+```
+
+For the earlier activity query the monitor sets `enable_seqscan` to `off` in its transaction. The setting ends at transaction completion. The history index skips heartbeat rows. The A4 limits on earlier evidence, recent receipts and readings still apply.
+
 ## Herdr stream provider (Implemented, A2 part 1)
 
 Migration `20261226120000_herdr_core_intake` replaces two functions. Under the device lock, `guard_herdr_observation_ids` checks the last receipt other than a heartbeat in the same workspace, device and stream. The history index supports this lookup. An empty baseline leaves the choice of provider to the first reading. The guard rejects unknown, mixed or changed providers before it changes the stream state. The function `record_herdr_agent_identities` records both providers with the existing identity key.

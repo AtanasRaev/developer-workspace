@@ -200,13 +200,36 @@ export async function writePersonalRows(
       select: fields.ProjectTerminalToken,
     }),
   );
-  await rows.json("herdrDevices", (page) =>
-    db.herdrDevice.findMany({
-      ...page,
-      where: account,
-      orderBy: { id: "asc" },
-      select: fields.HerdrDevice,
-    }),
+  await rows.json(
+    "herdrDevices",
+    (page) =>
+      db.herdrDevice.findMany({
+        ...page,
+        where: account,
+        orderBy: { id: "asc" },
+        select: {
+          ...fields.HerdrDevice,
+          agentSessions: {
+            select: fields.HerdrAgentSession,
+            orderBy: { agentSessionId: "asc" },
+            where: { device: { member: { role: "OWNER", workspace: personalWorkspace } } },
+          },
+        },
+      }),
+    ({ agentSessions, ...device }) =>
+      agentSessions.length ? { ...device, agentSessions } : device,
+    // At least 200 bytes per serialized session. Reject an oversized device before loading it.
+    measureRows(
+      db,
+      Prisma.sql`
+      SELECT (SELECT count(*)::int * 200 FROM "HerdrAgentSession" s
+              JOIN "Workspace" w ON w.id = s."workspaceId" AND w.type = 'PERSONAL'
+              JOIN "WorkspaceMember" m ON m."workspaceId" = w.id AND m."userId" = w."ownerId"
+              WHERE s."workspaceId" = d."workspaceId" AND s."deviceId" = d.id
+                AND w."ownerId" = d."userId" AND m.role = 'OWNER') AS bytes
+      FROM "HerdrDevice" d WHERE d."userId" = ${userId}::uuid ORDER BY d.id
+    `,
+    ),
   );
   await rows.json(
     "feedback",

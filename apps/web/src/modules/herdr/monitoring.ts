@@ -117,7 +117,7 @@ async function listDevices(
       FROM "HerdrDevice" device
       CROSS JOIN LATERAL (
         WITH streams AS (
-          SELECT b."streamId", b."sentAt"
+          SELECT b."streamId", b."sentAt", b."durableSessions"
           FROM "HerdrSubmission" b
           WHERE b."workspaceId" = ${workspaceId}::uuid AND b."deviceId" = device.id
               AND b.kind = 'baseline'
@@ -125,7 +125,7 @@ async function listDevices(
           LIMIT ${historyFetchLimit}
         ), activity AS (
           SELECT s.kind, s."streamId", s.sequence, s."receivedAt", s.observations,
-              s."gapBeforeBaseline", b."sentAt" AS "baselineAt"
+              s."gapBeforeBaseline", b."durableSessions", b."sentAt" AS "baselineAt"
           FROM streams b
           CROSS JOIN LATERAL (
             SELECT s.kind, s."streamId", s.sequence, s."receivedAt", s.observations, s."gapBeforeBaseline"
@@ -139,7 +139,7 @@ async function listDevices(
           LIMIT ${historyFetchLimit}
         )
         SELECT a.kind, a."streamId", a."receivedAt", a.observations, a."baselineAt", a.sequence,
-          a."gapBeforeBaseline" OR (a.kind = 'baseline' AND EXISTS (
+          a."gapBeforeBaseline" OR (a.kind = 'baseline' AND NOT a."durableSessions" AND EXISTS (
             SELECT FROM "HerdrSubmission" previous
             WHERE previous."workspaceId" = ${workspaceId}::uuid AND previous."deviceId" = device.id
                 AND previous.kind = 'baseline' AND previous."sentAt" < a."baselineAt"

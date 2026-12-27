@@ -12,6 +12,7 @@ import {
 import { POST as submitFeedback } from "@/app/api/v1/feedback/route";
 import { GET as personalExport } from "@/app/api/v1/account/export.zip/route";
 import { GET as workspaceExport } from "@/app/api/v1/workspaces/[id]/export.zip/route";
+import { POST as intake } from "@/app/api/v1/herdr/intake/route";
 import { POST as enrollDevice } from "@/app/api/v1/workspaces/[id]/herdr-devices/route";
 import { PATCH as renameDevice } from "@/app/api/v1/workspaces/[id]/herdr-devices/[deviceId]/route";
 import { POST as createClient } from "@/app/api/v1/workspaces/[id]/clients/route";
@@ -38,6 +39,7 @@ import { assertConnectedToTestDatabase, databaseIdentity } from "../../prisma/db
 import { identifier } from "../../scripts/app-db-role";
 import { grantProductionRoles } from "../../scripts/grant-production-roles";
 import { provisionSelfHostRuntime } from "../../scripts/self-host-runtime-role";
+import { herdrBaseline } from "../fixtures/herdr-monitoring";
 import { apiRequest } from "../setup/api-request";
 import {
   authRequest,
@@ -196,6 +198,18 @@ it("uses the restricted login for registration, project work, time tracking and 
     "PATCH",
   );
   expect(renamed.name).toBe("Laptop");
+  const baseline = herdrBaseline([randomUUID()]);
+  baseline.durableSessions = true;
+  baseline.observations[0]!.slotId = "a".repeat(64);
+  const accepted = await apiRequest(intake, "/herdr/intake", {
+    method: "POST",
+    headers: { authorization: "Bearer " + device.credential, "content-type": "application/json" },
+    body: JSON.stringify(baseline),
+  });
+  expect(accepted.status).toBe(204);
+  const where = { workspaceId: id, deviceId: device.id };
+  expect(await db.herdrAgentSession.count({ where })).toBe(1);
+  await expect(db.herdrAgentSession.updateMany({ where, data: { ended: true } })).rejects.toThrow();
 
   const client = await write(createClient, "/clients", { name: "Synthetic client" }, 201);
   const project = await write(

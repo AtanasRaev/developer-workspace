@@ -40,6 +40,7 @@ const excluded = {
     "streamId",
     "streamStartedAt",
   ],
+  HerdrAgentSession: ["workspaceId", "deviceId"],
   HerdrAssociation: [],
   Invoice: [],
   InvoiceLine: [],

@@ -4,7 +4,7 @@ import {
   type HerdrAlertCursor,
   type HerdrMonitoring,
 } from "@devws/contracts/herdr-monitoring";
-import { HERDR_MAX_BATCH, herdrAgentTypes } from "@devws/contracts/herdr-values";
+import { HERDR_MAX_BATCH, HerdrSlotId, herdrAgentTypes } from "@devws/contracts/herdr-values";
 import { Prisma } from "@/generated/prisma/client";
 import type { listAssociations } from "./associations";
 
@@ -75,6 +75,12 @@ function sumByAgentType(sessions: Iterable<Totals>) {
   return [...groups.values()].sort((a, b) => a.agentType.localeCompare(b.agentType));
 }
 
+// Only the internal activity reader needs the slot marker. Never expose the slot in monitoring.
+const ActivityReading = HerdrReading.extend({ slotId: HerdrSlotId.optional() });
+function sessionKey(streamId: string | undefined, id: string, type: string, durable: boolean) {
+  return `${durable ? "durable" : streamId}:${id}:${type}`;
+}
+
 export function summarizeHerdrActivity(
   ordered: ActivityRow[],
   windowStart: Date,
@@ -83,6 +89,7 @@ export function summarizeHerdrActivity(
 ) {
   type Sample = {
     at: number;
+    durable: boolean;
     status: Reading["status"];
     agentType: Reading["agentType"];
   };
@@ -103,8 +110,8 @@ export function summarizeHerdrActivity(
   let priorReceipt: number | undefined;
   let omittedHighWater: number | undefined;
 
-  function totalFor(agentSessionId: string, agentType: Reading["agentType"]) {
-    const key = `${streamId}:${agentSessionId}:${agentType}`;
+  function totalFor(agentSessionId: string, agentType: Reading["agentType"], durable: boolean) {
+    const key = sessionKey(streamId, agentSessionId, agentType, durable);
     const total = sessions.get(key) ?? {
       agentType,
       sessions: 1,
@@ -122,7 +129,8 @@ export function summarizeHerdrActivity(
     const end = Math.min(until, cutoff, heartbeat + freshnessMs);
     if (end > start) {
       countedThrough.set(agent, end);
-      totalFor(agent, sample.agentType).observedMilliseconds[sample.status] += end - start;
+      totalFor(agent, sample.agentType, sample.durable).observedMilliseconds[sample.status] +=
+        end - start;
     }
   }
 
@@ -138,13 +146,14 @@ export function summarizeHerdrActivity(
     for (const [agent, sample] of previous) close(agent, sample, until);
   }
 
-  function observe(reading: Reading, row: ActivityRow, marked?: boolean) {
+  function observe(reading: Reading & { slotId?: string }, row: ActivityRow, marked?: boolean) {
     const { agentSessionId, status, agentType } = reading;
+    const durable = reading.slotId !== undefined;
     const at = Date.parse(reading.observedAt);
     deviceTimeHighWater = Math.max(deviceTimeHighWater, at);
     // Earlier evidence can supply a duration, but never a count.
     if (marked !== undefined && at >= startOfWindow && at <= checked) {
-      const total = totalFor(agentSessionId, agentType);
+      const total = totalFor(agentSessionId, agentType, durable);
       total.observations++;
       if (marked) total.attentionEvents++;
     }
@@ -164,7 +173,7 @@ export function summarizeHerdrActivity(
           end: Math.min(at, heartbeat + freshnessMs),
         });
       }
-      previous.set(agentSessionId, { at, status, agentType });
+      previous.set(agentSessionId, { at, status, agentType, durable });
     } else if (prior?.at !== at || prior.status !== status || prior.agentType !== agentType) {
       previous.delete(agentSessionId);
     }
@@ -230,7 +239,7 @@ export function summarizeHerdrActivity(
 
     const markedPositions = new Set(row.attentionPositions);
     for (const [index, value] of row.observations.entries()) {
-      const parsed = HerdrReading.safeParse(value);
+      const parsed = ActivityReading.safeParse(value);
       if (parsed.success)
         observe(
           parsed.data,
@@ -419,7 +428,7 @@ export async function readRecentHerdrRows(
       -- One extra receipt can precede the hour. The next detects a tie
       -- between streams at the cutoff, where UUID order is not time order.
       WITH recent AS MATERIALIZED (
-        SELECT id, "streamId", sequence, kind, "sentAt", "receivedAt", observations, "attentionPositions",
+        SELECT id, "streamId", sequence, kind, "sentAt", "receivedAt", observations, "attentionPositions" || "baselineAttention" AS "attentionPositions",
           row_number() OVER (ORDER BY "receivedAt" DESC, "streamId", sequence DESC) AS n
         FROM "HerdrSubmission"
         WHERE "workspaceId" = ${workspaceId}::uuid AND "deviceId" = device.id
@@ -488,6 +497,9 @@ export async function readRecentHerdrRows(
     ${row.startedAt}::timestamptz, ${row.coveredThrough}::timestamptz
   )`,
   );
+  // For a small database the planner can scan all receipts twice for this prefix.
+  // Prefer the history and sequence indexes only in this monitor transaction.
+  await db.$executeRaw`SET LOCAL enable_seqscan = off`;
   const earlier = await db.$queryRaw<RecentRow[]>`
     SELECT f."deviceId", f."streamId", p.*, true AS evidence,
       CASE WHEN p.sequence = 0 THEN coalesce(f.start_time, prior.high) END AS "startedAt",
@@ -583,10 +595,10 @@ export async function summarizeRecentHerdrActivity(
   );
 
   const projectSessions = new Map<string, { label: string; sessions: Set<Totals> }>();
-  for (const { agent, target, projectLabel } of associations) {
+  for (const { agent, target, projectLabel, durable } of associations) {
     if (agent.deviceId !== deviceId) continue;
     for (const type of herdrAgentTypes) {
-      const total = sessions.get(`${agent.streamId}:${agent.agentSessionId}:${type}`);
+      const total = sessions.get(sessionKey(agent.streamId, agent.agentSessionId, type, durable));
       if (!total) continue;
       const project = projectSessions.get(target.projectId) ?? {
         label: projectLabel,

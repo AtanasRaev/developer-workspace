@@ -6,6 +6,7 @@ import {
   HerdrCredential,
   HerdrSubmissionInput,
 } from "@devws/contracts/herdr-values";
+import { Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
 import { readBodyBytes } from "@/lib/api/mutation-body";
 import { limitRequestsPerMinute } from "@/lib/api/rate-limit";
@@ -123,13 +124,16 @@ export async function receiveHerdrSubmission(request: Request) {
       }
     }
     // The observation ID guard rejects a new receipt before the stream state changes.
+    const durable = input.kind === "baseline" && input.durableSessions;
     const saved = await tx.$queryRaw<{ id: string }[]>`
       INSERT INTO "HerdrSubmission" ("workspaceId", "deviceId", "submissionId", "streamId",
-        "sequence", "kind", "sentAt", "digest", "observations", "gapBeforeBaseline")
+        "sequence", "kind", "sentAt", "digest", "observations", "gapBeforeBaseline"
+        ${durable ? Prisma.sql`, "durableSessions", "endedSessionIds"` : Prisma.empty})
       VALUES (${workspaceId}::uuid, ${deviceId}::uuid, ${input.submissionId}::uuid,
         ${input.streamId}::uuid, ${input.sequence}, ${input.kind}, ${new Date(input.sentAt)},
         ${contentDigest}, ${JSON.stringify("observations" in input ? input.observations : [])}::jsonb,
-        ${input.kind === "baseline" && input.gapBeforeBaseline})
+        ${input.kind === "baseline" && input.gapBeforeBaseline}
+        ${durable ? Prisma.sql`, true, ${input.endedSessionIds ?? []}::uuid[]` : Prisma.empty})
       RETURNING id
     `;
     if (!saved.length) throw new ApiError("CONFLICT");
