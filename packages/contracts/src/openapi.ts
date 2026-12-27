@@ -1,3 +1,4 @@
+import { HerdrHistory, HerdrHistoryQuery } from "./herdr-history";
 import {
   HerdrAlert,
   HerdrAlertsQuery,
@@ -324,6 +325,7 @@ const components = {
   HerdrDeviceEnvelope: dataEnvelope(HerdrDeviceItem.omit({ name: true })),
   RenamedHerdrDeviceEnvelope: dataEnvelope(HerdrDeviceItem),
   HerdrEnrollmentEnvelope: dataEnvelope(HerdrDeviceItem.extend({ credential: HerdrCredential })),
+  HerdrHistoryEnvelope: dataEnvelope(HerdrHistory),
   HerdrAlertListEnvelope: listEnvelope(HerdrAlert),
   HerdrAlertSummaryEnvelope: dataEnvelope(HerdrAlertSummary),
   ReadHerdrAlertsEnvelope: dataEnvelope(ReadHerdrAlerts),
@@ -2829,6 +2831,20 @@ export function buildOpenApiDocument(sessionCookieName: string) {
           responses: {
             "200": successResponse("Revoked device.", "HerdrDeviceEnvelope"),
             ...HERDR_WRITE_ERRORS,
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/herdr-history": {
+        get: {
+          operationId: "getHerdrHistory",
+          summary: "Read Personal agent time by local day, week or month.",
+          description:
+            "Only the Personal owner can read history. Weeks start on Monday. Dates can go back 13 months. Detail requires a day and retained receipts. A session counts once in totals and in full for each linked project.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, ...queryParameters(HerdrHistoryQuery.shape)],
+          responses: {
+            "200": successResponse("Agent time and observation counts.", "HerdrHistoryEnvelope"),
+            ...HERDR_ERRORS,
           },
         },
       },

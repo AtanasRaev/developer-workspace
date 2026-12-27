@@ -187,6 +187,7 @@ const pathDenialCodes: Record<string, Record<string, ErrorCode>> = {
   renameHerdrDevice: workspaceErrors("deviceId"),
   revokeHerdrDevice: workspaceErrors("deviceId"),
   listHerdrAlerts: workspaceErrors(),
+  getHerdrHistory: workspaceErrors(),
   getHerdrAlertSummary: workspaceErrors(),
   readHerdrAlerts: workspaceErrors(),
   getHerdrMonitoring: workspaceErrors(),
@@ -258,6 +259,7 @@ const extendedOperations = new Set([
   "renameHerdrDevice",
   "revokeHerdrDevice",
   "listHerdrAlerts",
+  "getHerdrHistory",
   "getHerdrAlertSummary",
   "readHerdrAlerts",
   "getHerdrMonitoring",
@@ -1344,6 +1346,10 @@ async function prepare(operation: Operation) {
       ],
     },
     listHerdrAlerts: { data: includes({ id: alertId, kind: "attention" }) },
+    getHerdrHistory: {
+      query: "?groupBy=device",
+      data: record({ groups: includes({ key: params.deviceId }) }),
+    },
     getHerdrAlertSummary: { data: { current: 1, unread: 1, newestId: alertId } },
     readHerdrAlerts: {
       body: { through: alertId },
@@ -1518,7 +1524,7 @@ it("keeps the single-field and parent-field denial pairs", () => {
   expect(parentPairs.filter((items) => items.length > 0)).toHaveLength(62);
   expect(
     pairs.flat().filter((pair) => pair.foreignFields.length === 1 && !pair.relatedBody),
-  ).toHaveLength(198);
+  ).toHaveLength(199);
   expect(pairs.flat().filter((pair) => pair.relatedBody)).toHaveLength(8);
 });
 

@@ -178,6 +178,7 @@ The unique key prevents a replay from changing the first merge time. Redelivery 
 
 ### Read and maintenance effects
 
+- `GET /api/v1/workspaces/[id]/herdr-history` requires a read-only Personal Owner session. A request can save totals from existing receipts for up to two finished days per device on up to 20 devices. This maintenance has an Origin exemption and no separate rate limit. The server disables request logging and caching. The response excludes raw receipts.
 - A session read can extend the session or remove an expired session. This applies to `GET /api/auth/get-session` and session-backed API reads that permit refresh. The session itself is the record of this maintenance. The auth endpoint has a 30-per-minute IP limit. Read routes that permit session maintenance have an Origin exemption for that effect.
 - A session read can repair the caller's missing Personal workspace or membership. This applies to signed-in pages and to the session guard. The repair uses only the authenticated account and selects no target from the request. The server logs repair failures. This maintenance has an Origin exemption and no separate rate limit.
 - `GET /api/v1/account/export.zip` and `GET /api/v1/workspaces/[id]/export.zip` create rate-limit counter entries. They require a verified account or a Workspace Owner or Admin session, respectively. Each export type permits three calls per account per minute. The request log records each call. Exempt from Origin checks because these routes only export data and count their requests.

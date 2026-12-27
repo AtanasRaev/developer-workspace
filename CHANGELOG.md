@@ -4,6 +4,11 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Herdr agent history (Implemented, E2a)
+
+- Personal owners can read agent time by day, week or month through the API. Day detail includes intervals and event marks while readings remain available. The Personal export includes saved dates and session totals.
+- The server checks for a concurrent save before it locks a device. A day with more than 20,000 receipts now counts as incomplete.
+
 ### Saved Herdr daily totals (Implemented, E1b)
 
 - After a new baseline, the server saves up to two finished local days per device. Session totals remain available without the raw readings. This change adds no page and deletes no readings.

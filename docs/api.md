@@ -484,6 +484,26 @@ Use `GET /api/v1/account/herdr-alerts` for preferences. The defaults are `{"atte
 
 The Personal export includes saved rows in `herdrAlerts.json` and the switches in `preferences.json`. See [alert states and limits](v0.7-herdr.md#in-app-agent-alerts-implemented-d3-api).
 
+## Herdr history (Implemented, E2a)
+
+Use `GET /api/v1/workspaces/{id}/herdr-history` with the Personal owner's web session. A missing workspace or membership gives `404 WORKSPACE_NOT_FOUND`. A member without the Owner role gets `403 FORBIDDEN`. A Team owner gets 404. The server does not refresh the session, repair the Personal setup, log the request or permit caching.
+
+- `period` selects `day` (default), `week` (Monday through Sunday) or `month`. Supply a local `date` in YYYY-MM-DD format within the period. The default is today in the owner's time zone. The earliest permitted date is 13 months before today. Future dates are invalid.
+- `groupBy` selects `agentType` (default), `profile`, `role`, `project` or `device`. The server applies all supplied filters together. The filters are `deviceId`, `profileId`, `projectId`, `role` and `agentType`.
+- Use `detail=true` only for a day. The default omits detail.
+
+The response gives `period`, `timeZone`, inclusive local dates `from` and `to`, and the UTC check time `asOf`. The period ends no later than today. The server uses UTC if the owner has no valid time zone. Saved dates keep their original limits. The server adds separate ranges for the same date after a zone change.
+
+`totals` gives agent time in milliseconds in `workingMs`, `waitingMs` (Blocked), `idleMs`, `doneMs` and `noDataMs` (gaps between observations). Parallel agents each add their full time. The counts are `sessions`, `finishedTurns` and `attentionEvents`. Each session counts once per period even if it occurs on several dates. Each entry in `days` gives a `date`, `observed` and the same values. A date without matching data has zeros and `observed: false`.
+
+Each entry in `groups` gives a `key`, `label`, `totals` and `days`. Current profile assignments and project links apply to saved dates. Archived profiles and projects have `archived: true`. A session counts in full for each linked project and once in the overall totals. A missing project or profile has the key `unassigned`. Time from profile release has no profile. The role group `unassigned` differs from the profile role `UNSPECIFIED`.
+
+For detail, `lanes` gives the device, session ID, legacy stream ID, agent type, profile with release time and projects for each session. Each lane has ordered `intervals` with `state`, `start` and `end`, and `marks` with `kind` (`finished` or `attention`) and `time`. Times are UTC. If the server cannot reconstruct the day from raw readings, it returns `detailAvailable: false` and omits `lanes`.
+
+The server reads up to 20 devices, with active devices first. It returns up to 50 groups and the longest complete lanes that fit (60 lanes and 3,000 intervals in all). An exceeded limit sets `truncated: true`. There is no cursor. Group and lane limits do not reduce totals. The device limit sets `complete: false`. Use `deviceId` to select one device.
+
+The server first saves up to two finished days per device. It calculates up to two more dates per device without saving them, newest first. Missing coverage sets `complete: false`. The `incomplete` list gives each affected `date` and `reason`. For `pending`, the next request continues the saves. For `tooLarge`, the day or its earlier evidence exceeds the [receipt limits](v0.7-herdr.md#history-reader-implemented-e2a).
+
 ## Herdr monitoring routes (Implemented, v0.7 slices 4–5)
 
 Each route starts with `/api/v1/workspaces/{id}/herdr-monitoring`. Use a browser session with current Personal owner access. Write requests require the permitted Origin. GET requests do not extend the session or repair the Personal setup. A missing workspace or membership gives `404 WORKSPACE_NOT_FOUND`. A member without the Owner role gets `403 FORBIDDEN`. These checks also apply to the device list.

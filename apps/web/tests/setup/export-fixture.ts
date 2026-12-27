@@ -199,5 +199,34 @@ export async function populateExport(db: PrismaClient, userId: string) {
       agentSessionId,
     },
   });
+  await db.herdrHistoryDay.create({
+    data: {
+      workspaceId: personalId,
+      deviceId: device.id,
+      date: startsAt,
+      timeZone: "UTC",
+      startAt: startsAt,
+      endAt: endsAt,
+      sessions: {
+        create: {
+          agentSessionId,
+          streamId: baseline.streamId,
+          agentType: "codex",
+          durable: false,
+          part: 0,
+          working: 1000,
+          blocked: 0,
+          idle: 0,
+          done: 0,
+          noData: 0,
+          finishedTurns: 0,
+          attentionEvents: 0,
+          observations: 1,
+          firstAt: startsAt,
+          lastAt: new Date(+startsAt + 1000),
+        },
+      },
+    },
+  });
   return { personalId, workspaceId };
 }
