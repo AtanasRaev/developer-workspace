@@ -63,7 +63,7 @@ const appTables = {
   TeamProjectTimer: "SELECT, INSERT, UPDATE",
   TeamProjectTimerSegment: "SELECT, INSERT, DELETE",
   TeamTaskAssignment: "SELECT, INSERT, UPDATE, DELETE",
-  TimeEntry: "SELECT, INSERT, UPDATE",
+  TimeEntry: "SELECT, INSERT",
   TimeEntryPriceSegment: "SELECT, INSERT, DELETE",
   User: "SELECT",
   Verification: "SELECT, INSERT, DELETE",
@@ -272,6 +272,11 @@ export const runtimeGrants: Grant[] = [
     columns: ["subscriptionStatus", "currentPeriodEnd", "givesPro", "deleted"],
   },
   { table: "PlanGrant", privilege: "UPDATE", columns: ["revokedAt", "revokedBy", "updatedAt"] },
+  {
+    table: "TimeEntry",
+    privilege: "UPDATE",
+    columns: ["startsAt", "endsAt", "billable", "revision", "updatedAt"],
+  },
   { table: "Account", privilege: "UPDATE", columns: ["password", "updatedAt"] },
   { table: "HerdrAlert", privilege: "UPDATE", columns: ["readAt"] },
   {

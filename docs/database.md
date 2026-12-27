@@ -330,6 +330,14 @@ PostgreSQL scans `WorkspaceMember` to validate the `CHECK` constraint. It holds 
 - Team receipts keep a separate member request key. The receipt link in a completed session uses the internal request key. Personal timer records and receipts use their existing keys.
 - The migration grants `SELECT, INSERT, UPDATE` on `TeamProjectTimer` and `SELECT, INSERT, DELETE` on `TeamProjectTimerSegment` to an existing `devws_app_runtime` role. It also grants `EXECUTE` on `time_entry_overlaps_team_project_timer` to that role. New role setup includes the same grants.
 
+### Completed session intervals (Implemented, S1)
+
+Migration `20261228090000_time_entry_session` adds nullable `TimeEntry.completedSessionId` without a default. The foreign key includes the workspace and project IDs. It checks new writes immediately. The migration uses `NOT VALID` to avoid a scan under the initial lock. Migration `20261228091000_time_entry_session_index` builds `TimeEntry_session_idx` concurrently on workspace, project, session and start time. Migration `20261228092000_validate_time_entry_session` validates the foreign key separately. Both transactions use a two-second lock timeout.
+
+The runtime role can read and insert entries. It can update only `startsAt`, `endsAt`, `billable`, `revision` and `updatedAt`. The backup role keeps read access. The export omits the internal link. For an application rollback, keep the schema and grants. Older writers omit the link.
+
+A start receipt has no interval IDs or exact start instant. A correction can change either end of an interval. A stop during a pause can follow the last interval. A matching end time cannot prove the full chain of entries. The migration leaves all earlier entries unlinked.
+
 ### Online presence (Implemented, v0.4)
 
 `WorkspaceMember` stores the sharing setting and one nullable expiry value. The database clock sets the expiry. The online list excludes expired values. An activity request replaces the value for that membership. Turning sharing off clears the value. Deleting a membership removes both values. The app saves no activity history.

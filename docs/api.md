@@ -530,7 +530,7 @@ Use `/api/v1/workspaces/{id}/timer`. In a Personal workspace, access requires th
 ### Team timer access (Implemented, v0.4)
 
 - Use the same timer route with a session cookie. Each current Team member can read and change their own timer in that Team.
-- The response contains the revision, state, project ID, and project name for the caller's timer. It contains no timestamps or duration.
+- GET and PATCH return the revision, state, project ID and project name for the caller's timer. The same snapshot includes `serverNow`, `runningSince` and `recordedSeconds`. Only a running timer has a non-null `runningSince`. Add the whole seconds from `runningSince` to `serverNow` to the recorded seconds. Use zero for a negative difference. Paused and idle timers use only the recorded seconds.
 - The app scopes the revision and request key to the workspace and caller. A retry of a successful request returns the caller's current state.
 - Only a Team Owner can set `billable: true` when they stop their own timer. Team time entries, rates and earnings require Team ownership. Members can read [their own completed sessions](#team-github-items-implemented-g5-part-2).
 - Use `GET /api/v1/workspaces/{id}/work-status/shared` with a current Team member session. The list includes only current members who share their status and have an unfinished timer on an active project in this Team. Each item contains `userId`, `name`, `state` (**Working** or **Paused**), and `project`. In either state, `project` is `null` unless the member also shares their project. With both preferences on, it contains only `id` and `name`. To select one project, filter the list by `project.id`.
@@ -542,6 +542,15 @@ Use `/api/v1/workspaces/{id}/timer`. In a Personal workspace, access requires th
 - For bearer `start`, send the project ID and Git context in the body. For bearer `pause`, `resume`, and `stop`, send `?projectId=<project-id>` and the existing action payload. A control token is required for these three actions. A bearer stop saves non-billable work.
 - A successful bearer `PATCH` includes `replayed`. A replay confirms the original request and does not change the current timer. A bearer control request cannot replay a browser receipt or a receipt bound to another project.
 - A signed-in owner can issue a token with `POST /api/v1/workspaces/{id}/projects/{projectId}/terminal-tokens`. Send `{"control":true}` for a control token. An empty object issues a read/start token. List and revoke tokens through the existing project token routes.
+
+## Completed timer sessions (Implemented, S1)
+
+Use `GET /api/v1/workspaces/{id}/projects/{projectId}/completed-timer-sessions` with a browser session. Append `/{sessionId}` to read one session. The Personal Owner or Team Owner can read all sessions in the project. A current Team Member can read only sessions that they started. A wrong scope or an inaccessible session returns `404`. Archived projects remain readable. Terminal tokens cannot read these routes.
+
+- Linked list rows and the detail include `startedAt`, `workedSeconds` and `pausedSeconds`. These values come from the current linked entries. The first entry gives the start time. Only gaps between entries count as pauses. A stop during a pause adds no final gap.
+- The detail includes `id`, `project` with `id` and `name`, the original `stoppedAt`, `linked`, `intervals` and `pauses`. Both arrays use `startsAt`, `endsAt` and `durationSeconds` in time order. With no linked entries, `linked` is false, both arrays are empty and the three calculated fields are null. The list omits these fields for unlinked rows.
+- Only Owner intervals include `billable`, `hasMissingRate` and `amounts`. Each amount has a currency and a decimal string. The server sums saved price segments by currency before rounding. Non-billable work has an empty amount list. The response omits person, rate and invoice data.
+- A time correction can change the intervals and gaps. A billing change can change the amounts. Neither operation changes the link or the original stop time. Entry requests cannot supply a session ID.
 
 ## Time summary route (Implemented, v0.1 fifth slice)
 

@@ -579,6 +579,7 @@ describe("fresh migration", () => {
       expect(timeConstraints.map(({ conname }) => conname)).toEqual([
         "TimeEntry_positive_interval_check",
         "TimeEntry_revision_check",
+        "TimeEntry_session_fkey",
         "TimeEntry_whole_seconds_check",
         "TimeEntry_workspaceId_projectId_fkey",
       ]);
@@ -4089,6 +4090,96 @@ it(
     } finally {
       await Promise.all([blocker.end(), direct.end()]);
       await assertTestDatabase();
+      await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+it(
+  "keeps a filled timer history unlinked and permits previous timer writes",
+  { timeout: 180_000 },
+  async () => {
+    await assertTestDatabase();
+    const schema = `entry_session_${randomBytes(6).toString("hex")}`;
+    const directory = await mkdtemp(join(tmpdir(), "devws-session-upgrade-"));
+    const client = schemaClient(schema);
+    try {
+      await db.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`);
+      await deployBaseline(
+        schema,
+        directory,
+        MIGRATIONS.filter((name) => name < "20261228090000_time_entry_session"),
+      );
+      const project = async (label: string) => {
+        const user = await insertBaselineUser(client, label + "@example.com", label);
+        const { workspaceId } = await ensurePersonalWorkspace(user.id, client);
+        return client.project.create({
+          data: { workspaceId, name: label, creationKey: randomUUID() },
+        });
+      };
+      const first = await project("First");
+      const { workspaceId, id: projectId } = first;
+      const second = await client.project.create({
+        data: { workspaceId, name: "Second", creationKey: randomUUID() },
+      });
+      const foreign = await project("Foreign");
+      const previousStop = async (inputRevision: number) => {
+        const startRequestKey = randomUUID();
+        const stoppedAt = new Date(Date.UTC(2025, 0, 1, inputRevision + 1));
+        await client.projectTimerRequest.create({
+          data: {
+            workspaceId,
+            projectId,
+            requestKey: startRequestKey,
+            action: "start",
+            inputRevision,
+          },
+        });
+        await client.$executeRaw`INSERT INTO "TimeEntry" (id,"workspaceId","projectId","creationKey","startsAt","endsAt","updatedAt",billable)
+        VALUES (${uuidv7()}::uuid,${workspaceId}::uuid,${projectId}::uuid,${randomUUID()}::uuid,${new Date(+stoppedAt - 60000)},${stoppedAt},now(),false)`;
+        const session = await client.completedTimerSession.create({
+          data: { workspaceId, projectId, startRequestKey, stoppedAt },
+        });
+        await client.projectTimerRequest.create({
+          data: {
+            workspaceId,
+            requestKey: randomUUID(),
+            action: "stop",
+            inputRevision: inputRevision + 1,
+            billable: false,
+          },
+        });
+        return session;
+      };
+      const session = await previousStop(0);
+      await deployMigrations(schema);
+      await previousStop(2);
+      expect(await client.timeEntry.findMany({ select: { completedSessionId: true } })).toEqual([
+        { completedSessionId: null },
+        { completedSessionId: null },
+      ]);
+      expect(
+        await client.$queryRaw`SELECT convalidated, indisvalid FROM pg_constraint, pg_index
+      WHERE conrelid='"TimeEntry"'::regclass AND conname='TimeEntry_session_fkey'
+        AND indexrelid='"TimeEntry_session_idx"'::regclass`,
+      ).toEqual([{ convalidated: true, indisvalid: true }]);
+      for (const other of [second, foreign]) {
+        await expect(
+          client.timeEntry.create({
+            data: {
+              workspaceId: other.workspaceId,
+              projectId: other.id,
+              completedSessionId: session.id,
+              creationKey: randomUUID(),
+              startsAt: new Date("2025-01-03T00:00:00Z"),
+              endsAt: new Date("2025-01-03T00:01:00Z"),
+            },
+          }),
+        ).rejects.toMatchObject({ code: "P2003" });
+      }
+    } finally {
+      await client.$disconnect();
       await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
       await rm(directory, { recursive: true, force: true });
     }

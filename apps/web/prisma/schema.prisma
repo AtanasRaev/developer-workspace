@@ -669,12 +669,15 @@ model TimeEntry {
   createdAt   DateTime @default(now()) @db.Timestamptz(3)
   updatedAt   DateTime @updatedAt @db.Timestamptz(3)
 
-  project       Project                 @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade)
-  priceSegments TimeEntryPriceSegment[]
-  timerUserId   String?                 @db.Uuid
+  project            Project                 @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade)
+  priceSegments      TimeEntryPriceSegment[]
+  timerUserId        String?                 @db.Uuid
+  completedSessionId String?                 @db.Uuid
+  completedSession   CompletedTimerSession?  @relation(fields: [workspaceId, projectId, completedSessionId], references: [workspaceId, projectId, id], onDelete: NoAction, onUpdate: NoAction, map: "TimeEntry_session_fkey")
 
   @@unique([workspaceId, id])
   @@unique([workspaceId, projectId, creationKey])
+  @@index([workspaceId, projectId, completedSessionId, startsAt], map: "TimeEntry_session_idx")
   @@index([workspaceId, projectId, startsAt, id])
   @@index([workspaceId, startsAt, id])
   @@index([workspaceId, endsAt])
@@ -872,6 +875,8 @@ model CompletedTimerSession {
   pullRequests      CompletedTimerSessionPullRequest[]
   githubAttachments GitHubAttachment[]
   herdrAssociations HerdrAssociation[]
+
+  entries TimeEntry[]
 
   @@unique([workspaceId, startRequestKey], map: "CompletedTimerSession_start_key")
   @@unique([workspaceId, projectId, id], map: "CompletedTimerSession_scope_key")

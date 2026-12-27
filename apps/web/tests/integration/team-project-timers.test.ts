@@ -1,6 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { TeamTimerSnapshot, type UpdateTimerInput } from "@devws/contracts";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { Client, type QueryConfig, type QueryResult } from "pg";
+import * as logger from "@/lib/logger";
+import { GET as getTeam } from "@/app/api/v1/workspaces/[id]/route";
+import { GET as roster } from "@/app/api/v1/workspaces/[id]/members/route";
+import { GET as online } from "@/app/api/v1/workspaces/[id]/presence/online/route";
+import { GET as presence } from "@/app/api/v1/workspaces/[id]/presence/route";
+import { GET as getSession } from "@/app/api/v1/workspaces/[id]/projects/[projectId]/completed-timer-sessions/[sessionId]/route";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DELETE as leaveTeam } from "@/app/api/v1/workspaces/[id]/members/self/route";
 import {
   DELETE as removeMember,
@@ -24,6 +31,9 @@ const db = getDb();
 const headers = { origin: BASE_URL, "content-type": "application/json" };
 
 beforeEach(() => resetTestDatabase(db));
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 afterAll(() => db.$disconnect());
 
 function projectIn(workspaceId: string, name = "Synthetic project") {
@@ -113,7 +123,109 @@ function shared(id: string, cookie: string) {
   return apiRequest(getShared, `/workspaces/${id}/work-status/shared`, { params: { id }, cookie });
 }
 
+function detail(id: string, projectId: string, sessionId: string, cookie: string) {
+  return apiRequest(
+    getSession,
+    `/workspaces/${id}/projects/${projectId}/completed-timer-sessions/${sessionId}`,
+    { params: { id, projectId, sessionId }, cookie },
+  );
+}
+
 describe("Team project timers", () => {
+  it("samples only the caller's work at a fixed clock across pauses, resume and stop", async () => {
+    const { team, member, second, project } = await fixture();
+    const client: { query(config: QueryConfig): Promise<QueryResult> } = Client.prototype;
+    const run = client.query;
+    let now = "2025-01-02T03:00:00Z";
+    vi.spyOn(client, "query").mockImplementation(function (
+      this: Client,
+      config,
+      ...rest: unknown[]
+    ) {
+      if (config.text?.includes('AS "serverNow"') || config.text?.includes('AS "instant"')) {
+        config = {
+          ...config,
+          text: config.text.replace("clock_timestamp()", `timestamptz '${now}'`),
+        };
+      }
+      return Reflect.apply(run, this, [config, ...rest]);
+    });
+    const check = async (
+      state: string,
+      runningSince: string | null,
+      recordedSeconds: number,
+      input?: UpdateTimerInput,
+    ) => {
+      expect(await snapshot(await timer(team, member.cookie, input))).toMatchObject({
+        state,
+        serverNow: new Date(now).toISOString(),
+        runningSince,
+        recordedSeconds,
+      });
+    };
+    await check("idle", null, 0);
+    await check("running", now, 0, start(project.id));
+    await snapshot(await timer(team, second.cookie, start(project.id)));
+    now = "2025-01-02T03:00:07Z";
+    await snapshot(await timer(team, second.cookie, change("pause", 1)));
+    now = "2025-01-02T03:00:12Z";
+    await check("paused", null, 12, change("pause", 1));
+    now = "2025-01-02T03:01:00Z";
+    await check("paused", null, 12);
+    const resumed = now;
+    await check("running", resumed, 12, change("resume", 2));
+    now = "2025-01-02T03:01:08Z";
+    await check("running", resumed, 12);
+    await check("idle", null, 0, change("stop", 3));
+    const session = await db.completedTimerSession.findFirstOrThrow({
+      where: { workspaceId: team },
+    });
+    const response = await detail(team, project.id, session.id, member.cookie);
+    expect((await response.json()).data).toMatchObject({ workedSeconds: 20, pausedSeconds: 48 });
+    await check("running", now, 0, start(project.id, 4));
+    await check("idle", null, 0, change("stop", 5));
+    expect(await db.completedTimerSession.count()).toBe(1);
+    expect(await db.timeEntry.count()).toBe(2);
+  });
+
+  it("keeps timer samples out of Team overview, roster, presence polls, shared status and request logs", async () => {
+    const { team, owner, member, project } = await fixture();
+    const logs: string[] = [];
+    vi.spyOn(logger, "getLogger").mockReturnValue(
+      logger.createLogger({
+        write(line) {
+          logs.push(line);
+        },
+      }),
+    );
+    await preference(team, member.userId, member.cookie, true, true);
+    await db.workspaceMember.update({
+      where: { workspaceId_userId: { workspaceId: team, userId: member.userId } },
+      data: { shareOnlinePresence: true, onlineUntil: new Date(Date.now() + 30000) },
+    });
+    await snapshot(await timer(team, member.cookie, start(project.id)));
+    await snapshot(await timer(team, member.cookie));
+    const fields = /serverNow|runningSince|recordedSeconds/;
+    for (const [handler, path] of [
+      [getTeam, ""],
+      [roster, "/members"],
+      [presence, "/presence"],
+      [online, "/presence/online"],
+      [getShared, "/work-status/shared"],
+    ] as const) {
+      const response = await apiRequest(handler, `/workspaces/${team}${path}`, {
+        params: { id: team },
+        cookie: owner.cookie,
+      });
+      expect(response.status).toBe(200);
+      const body = await response.text();
+      if (handler === online || handler === getShared) expect(body).toContain(member.userId);
+      expect(body).not.toMatch(fields);
+    }
+    expect(logs.join("")).toContain("/timer");
+    expect(logs.join("")).not.toMatch(fields);
+  });
+
   it("runs independent timers in the same project and saves overlapping intervals once", async () => {
     const { owner, member, second, team, project } = await fixture();
     const starting = start(project.id);
@@ -126,6 +238,9 @@ describe("Team project timers", () => {
         state: "running",
         projectId: project.id,
         projectName: project.name,
+        recordedSeconds: 0,
+        serverNow: expect.any(String),
+        runningSince: expect.any(String),
       });
     }
     expect(await snapshot(await timer(team, owner.cookie))).toMatchObject({
@@ -194,6 +309,41 @@ describe("Team project timers", () => {
     expect(entries.every((entry) => entry.billable === false)).toBe(true);
     expect(await db.completedTimerSession.count({ where: { workspaceId: team } })).toBe(2);
 
+    const sessions = await db.completedTimerSession.findMany({
+      where: { workspaceId: team },
+      include: { startRequest: true },
+    });
+    for (const entry of entries) {
+      expect(
+        sessions.find((s) => s.id === entry.completedSessionId)?.startRequest.timerUserId,
+      ).toBe(entry.timerUserId);
+    }
+    const sessionId = sessions.find((s) => s.startRequest.timerUserId === member.userId)!.id;
+    const read = (cookie: string) => detail(team, project.id, sessionId, cookie);
+    expect((await read(second.cookie)).status).toBe(404);
+    const mine = (await (await read(member.cookie)).json()).data;
+    expect(mine.linked).toBe(true);
+    expect(Object.keys(mine).sort()).toEqual([
+      "id",
+      "intervals",
+      "linked",
+      "pausedSeconds",
+      "pauses",
+      "project",
+      "startedAt",
+      "stoppedAt",
+      "workedSeconds",
+    ]);
+    for (const interval of mine.intervals)
+      expect(Object.keys(interval).sort()).toEqual(["durationSeconds", "endsAt", "startsAt"]);
+    const owned = (await (await read(owner.cookie)).json()).data;
+    expect(owned.intervals[0]).toMatchObject({
+      billable: false,
+      amounts: [],
+      hasMissingRate: false,
+    });
+    expect(JSON.stringify([mine, owned])).not.toContain(member.userId);
+
     const paths = [
       { handler: getEntries, path: `/projects/${project.id}/time-entries` },
       { handler: getSessions, path: `/projects/${project.id}/completed-timer-sessions` },
@@ -230,6 +380,8 @@ describe("Team project timers", () => {
     const { membershipVersion } = await db.workspaceMember.findUniqueOrThrow({
       where: { workspaceId_userId: { workspaceId: team, userId: member.userId } },
     });
+    await snapshot(await timer(team, member.cookie, start(project.id)));
+    await backdateRunning(team, member.userId);
     const transfer = await apiRequest(transferOwnership, `/workspaces/${team}/members`, {
       params: { id: team },
       cookie: owner.cookie,
@@ -245,6 +397,34 @@ describe("Team project timers", () => {
     expect(await db.timeEntry.findMany({ where: { workspaceId: team } })).toMatchObject([
       { timerUserId: owner.userId, billable: true },
     ]);
+    const old = await db.completedTimerSession.findFirstOrThrow({ where: { workspaceId: team } });
+    const own = (await (await detail(team, project.id, old.id, owner.cookie)).json()).data;
+    expect(JSON.stringify(own)).not.toMatch(/billable|amount|rate|invoice/i);
+    const newOwner = (await (await detail(team, project.id, old.id, member.cookie)).json()).data;
+    expect(newOwner.intervals[0]).toMatchObject({
+      billable: true,
+      hasMissingRate: true,
+      amounts: [],
+    });
+    expect(await snapshot(await timer(team, member.cookie))).toMatchObject({
+      state: "running",
+      revision: 1,
+    });
+    await snapshot(
+      await timer(team, member.cookie, {
+        action: "stop",
+        revision: 1,
+        requestKey: randomUUID(),
+        billable: true,
+      }),
+    );
+    const saved = await db.timeEntry.findFirstOrThrow({
+      where: { workspaceId: team, timerUserId: member.userId },
+    });
+    expect(saved.completedSessionId).toBeTruthy();
+    expect((await detail(team, project.id, saved.completedSessionId!, owner.cookie)).status).toBe(
+      404,
+    );
     await snapshot(await timer(team, owner.cookie, start(project.id, 2)));
     expect(
       (await timer(team, owner.cookie, { ...stop, revision: 3, requestKey: randomUUID() })).status,
@@ -409,6 +589,13 @@ describe("Team project timers", () => {
     ]);
     expect(await db.completedTimerSession.count({ where: { workspaceId: team } })).toBe(1);
 
+    const saved = await db.completedTimerSession.findFirstOrThrow({
+      where: { workspaceId: team },
+      include: { entries: true },
+    });
+    expect(saved.entries).toMatchObject([{ timerUserId: member.userId }]);
+    expect((await detail(team, project.id, saved.id, member.cookie)).status).toBe(404);
+    expect((await detail(team, project.id, saved.id, owner.cookie)).status).toBe(200);
     const rejoined = await db.workspaceMember.create({
       data: { workspaceId: team, userId: member.userId, role: "MEMBER" },
     });

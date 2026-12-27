@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { GitHubRepositoryName } from "./github-repositories";
 import { ProjectIdParams } from "./projects";
+import { ProjectId, ProjectName } from "./project-values";
+import { TimeEntryItem } from "./time-entries";
+import { EarningsTotal } from "./time-summary";
 import { GitContext } from "./terminal";
 
 export const CompletedTimerSessionQuery = z.strictObject({
@@ -14,7 +17,33 @@ export const CompletedSessionAssociationParams = CompletedTimerSessionParams.ext
   associationId: z.uuid(),
 });
 
+const sessionTime = z.object({
+  startedAt: z.iso.datetime(),
+  workedSeconds: z.int().nonnegative(),
+  pausedSeconds: z.int().nonnegative(),
+});
+const span = TimeEntryItem.pick({ startsAt: true, endsAt: true, durationSeconds: true });
+export const CompletedTimerSessionDetail = z.object({
+  id: z.uuid(),
+  project: z.object({ id: ProjectId, name: ProjectName }),
+  stoppedAt: z.iso.datetime(),
+  startedAt: sessionTime.shape.startedAt.nullable(),
+  workedSeconds: sessionTime.shape.workedSeconds.nullable(),
+  pausedSeconds: sessionTime.shape.pausedSeconds.nullable(),
+  linked: z.boolean(),
+  intervals: z.array(
+    span.extend({
+      billable: TimeEntryItem.shape.billable.optional(),
+      hasMissingRate: z.boolean().optional(),
+      amounts: EarningsTotal.shape.amounts.optional(),
+    }),
+  ),
+  pauses: z.array(span),
+});
+export type CompletedTimerSessionDetail = z.infer<typeof CompletedTimerSessionDetail>;
+
 export const CompletedTimerSessionItem = z.object({
+  ...sessionTime.partial().shape,
   id: z.uuid(),
   stoppedAt: z.iso.datetime(),
   gitContext: GitContext.nullable(),
