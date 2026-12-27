@@ -4,14 +4,14 @@ import { herdrConsent } from "@devws/contracts/herdr-consent";
 import { HerdrId, HerdrProvider } from "@devws/contracts/herdr-values";
 import { createHerdrCredentialStore } from "./credential-store.ts";
 import { CliError, ProtocolOutputAbandonedError } from "./error.ts";
-import { bindingFor, Sessions, sessionStatus } from "./herdr-sessions.ts";
+import { bindingFor, Sessions } from "./herdr-sessions.ts";
 import { HerdrLocalState } from "./herdr-local-state.ts";
 import { HerdrConnector } from "./herdr-connector.ts";
 import { coreEndpoint, runHerdrCoreCheck } from "./herdr-core-check.ts";
 import { checkHerdrCredential } from "./herdr-delivery.ts";
 import { readHerdrHooks } from "./herdr-hooks.ts";
 import {
-  installedStateDirectory,
+  collectionStatus,
   installService,
   manageService,
   readCoreLogin,
@@ -119,9 +119,7 @@ export async function runHerdrCommand(
       (values.length !== 2 || values[0] !== "--state" || !isAbsolute(values[1]!))
     )
       throw new CliError(usage);
-    const directory = values[1] ?? installedStateDirectory();
-    if (!directory) return output("No installed service. Specify --state for a terminal run.");
-    return output(sessionStatus(new HerdrLocalState(directory, Date.now)));
+    return output(await collectionStatus(values[1]));
   }
   const installing = verb === "service" && values[0] === "install";
   if (verb === "service" && !installing) {

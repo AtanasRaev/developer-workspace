@@ -30,7 +30,7 @@ import { checkCoreEndpoint, CoreSocketError } from "./herdr-core-ipc.ts";
 import { checkHerdrCredential } from "./herdr-delivery.ts";
 import { lockHerdrEndpoint, lockHerdrHandle } from "./herdr-endpoint-lock.ts";
 import { isHerdrEndpoint, isLocalPath } from "./herdr-ipc.ts";
-import { SessionError } from "./herdr-sessions.ts";
+import { bindingFor, SessionError, Sessions, sessionStatus } from "./herdr-sessions.ts";
 import { HerdrLocalState } from "./herdr-local-state.ts";
 import { requirePrivateDiagnostics } from "./private-diagnostics.ts";
 import { parseOrigin } from "./state.ts";
@@ -56,6 +56,10 @@ const reasons = new Map([
   [66, refused],
   [67, "This run lost its approval. Use a separate --state directory for each run."],
   [68, "Invalid saved credential. Run workspace herdr login --provider herdr-core."],
+  [
+    69,
+    "Check the session journal and workspace herdr status. Check the limits or enroll a new device.",
+  ],
   [75, login],
   [76, "Waiting for herdr-core."],
   [77, busy],
@@ -110,7 +114,7 @@ Environment=DEVWS_HERDR_SERVICE=${encode(settings)}
 UnsetEnvironment=NODE_OPTIONS NODE_DEBUG NODE_DEBUG_NATIVE
 ExecStart="${settings.node}" "${settings.cli}" herdr service
 Restart=on-failure
-RestartPreventExitStatus=1 64 65 66 67 68 203
+RestartPreventExitStatus=1 64 65 66 67 68 69 203
 RestartForceExitStatus=SIGHUP SIGPIPE SIGTERM SIGINT
 RestartSec=60s
 NoNewPrivileges=yes
@@ -281,10 +285,32 @@ function status(path: string, output: Output) {
   }
 }
 
-export function installedStateDirectory() {
+export async function collectionStatus(requested?: string) {
   const path = unitPath();
   checkParents(dirname(path));
-  return readUnit(path)?.settings.directory;
+  const settings = readUnit(path)?.settings;
+  const directory = requested ?? settings?.directory;
+  if (!directory) return "No installed service. Specify --state for a terminal run.";
+  if (!lstatSync(directory, { throwIfNoEntry: false }))
+    return "No recorded mode. Check the state directory.";
+  const local = new HerdrLocalState(directory, Date.now, {}, "herdr-core", false);
+  const recorded = sessionStatus(local);
+  const last = "Last recorded mode. " + recorded;
+  if (!settings || settings.directory !== directory) return last;
+  requirePrivateDiagnostics();
+  let expected;
+  try {
+    const saved = await readCoreLogin(settings, true, new AbortController().signal);
+    if (!saved) return last;
+    expected = checkHerdrCredential(settings.deviceId, saved).expected;
+  } catch {
+    return "Cannot verify the saved login. " + last;
+  }
+  if (!expected) return "Legacy mode. No local approval for durable sessions.";
+  new Sessions(local, bindingFor(settings.server, settings.deviceId), "herdr-core", expected);
+  const info = inspect();
+  checkFragment(path, info.get("FragmentPath") ?? "");
+  return info.get("ActiveState") === "active" ? recorded : last;
 }
 
 function unitPath() {
@@ -623,7 +649,7 @@ async function collectService(settings: Installation, output: Output, signal: Ab
     }
     if (error instanceof SessionError) {
       output(error.message);
-      return 68;
+      return 69;
     }
     if (error instanceof LostApprovalError) {
       output(error.message);

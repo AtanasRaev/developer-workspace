@@ -22,6 +22,7 @@ import { herdrConsent } from "@devws/contracts/herdr-consent";
 import { HerdrSubmissionInput } from "@devws/contracts/herdr-values";
 import { address, agent, fakeHerdrCore, PLANTED } from "./fixtures/herdr-core-server.ts";
 import { syntheticHttps } from "./fixtures/herdr-https.ts";
+import { Sessions, bindingFor } from "./herdr-sessions.ts";
 import { HerdrLocalState } from "./herdr-local-state.ts";
 
 const options = {
@@ -218,7 +219,7 @@ test(
       first.split("\n").filter((line) => line.startsWith("Restart")),
       [
         "Restart=on-failure",
-        "RestartPreventExitStatus=1 64 65 66 67 68 203",
+        "RestartPreventExitStatus=1 64 65 66 67 68 69 203",
         "RestartForceExitStatus=SIGHUP SIGPIPE SIGTERM SIGINT",
         "RestartSec=60s",
       ],
@@ -417,6 +418,7 @@ test(
       [66, "enrollment"],
       [67, "lost its approval"],
       [68, "Invalid saved credential"],
+      [69, "session journal"],
       [75, "keyring"],
       [76, "Waiting for herdr-core"],
       [77, "already uses"],
@@ -1030,10 +1032,9 @@ test(
 test("an inactive unit can be repaired or removed after stop fails", options, async (t) => {
   const { install, path, command, start, contents, calls, home } = await setup(t);
   const missing = { TEST_FAIL: "stop", TEST_FRAGMENT: "", TEST_INFO: "ActiveState=inactive" };
-  assert.match(
-    await command("remove", { ...missing, TEST_FAIL: "stop disable" }).end(),
-    /not installed/,
-  );
+  const removed = await command("remove", { ...missing, TEST_FAIL: "stop disable" }).end();
+  assert.match(removed, /not installed/);
+  assert.doesNotMatch(removed, /stop failed|disable failed|Repeat the command/i);
   for (const action of ["stop", "remove"]) {
     assert.match(await command(action, missing).end(), /not installed/);
   }
@@ -1109,5 +1110,35 @@ test(
       await command("remove", { TEST_INFO: "ActiveState=inactive" }).end(),
       /not installed/,
     );
+  },
+);
+
+test(
+  "mode uses the installed login and distinguishes a stopped service and a lost map",
+  options,
+  async (t) => {
+    const { directory, install, start, worker, server, core } = await setup(t);
+    const explicit = ["status", "--state", directory];
+    assert.match(await start(explicit).end(), /No recorded mode/);
+    assert.equal(existsSync(directory), false);
+    await start(install).end();
+    const state = new HerdrLocalState(directory, Date.now, {}, "herdr-core");
+    const binding = bindingFor(server.origin, id);
+    const marker = Sessions.approve(state, binding, "herdr-core");
+    const approval = state.approve({ endpoint: core.endpoint, scope: "session" });
+    new Sessions(state, binding, "herdr-core", marker).mode(approval, "durable");
+    const login = { TEST_VALUE: "b2." + marker + "." + "A".repeat(43) };
+    assert.match(await start(["status"], login).end(), /^Durable mode. Local approval/);
+    for (const command of [["status"], explicit]) {
+      const plain = await start(command).end();
+      assert.match(plain, /Legacy mode. No local approval/);
+      assert.doesNotMatch(plain, /support confirmed/);
+      assert.match(
+        await start(command, { ...login, TEST_INFO: "ActiveState=inactive" }).end(),
+        /Last recorded mode.*Durable/,
+      );
+    }
+    unlinkSync(join(directory, "sessions.json"));
+    assert.match(await worker(login).end(69), /Enroll a new device/);
   },
 );

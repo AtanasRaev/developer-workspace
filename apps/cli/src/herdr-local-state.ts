@@ -133,6 +133,7 @@ export class HerdrLocalState {
     now: () => number,
     limits: Partial<Limits> = {},
     provider: Provider = "herdr",
+    create = true,
   ) {
     this.#provider = provider;
     this.#directory = directory;
@@ -151,7 +152,7 @@ export class HerdrLocalState {
       throw new Error("HERDR_INVALID_LIMIT");
     try {
       try {
-        mkdirSync(directory, { mode: 0o700 });
+        if (create) mkdirSync(directory, { mode: 0o700 });
       } catch (error) {
         if (!isObject(error) || error.code !== "EEXIST") throw error;
       }

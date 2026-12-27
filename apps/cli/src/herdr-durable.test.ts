@@ -157,7 +157,10 @@ test(
     control.hold = "heartbeat";
     const connector = await open();
     await until(() => !!control.held);
-    assert.match(await status(), /^Durable/);
+    assert.match(
+      await status(),
+      /^Last recorded mode. Durable mode. Local approval and server support confirmed/,
+    );
     const first = baselines()[0]!.observations[0]!;
     change(alice(), bob);
     assert.equal(core.count("terminal.list"), 1);
@@ -241,7 +244,7 @@ for (const mode of ["old", "no consent", "strict"]) {
       JSON.stringify(requests.slice(-2)),
       /durableSessions|slotId|endedSessionIds/,
     );
-    assert.match(await status(), /^Legacy/);
+    assert.match(await status(), /^Last recorded mode. Legacy mode/);
   });
 }
 test(
