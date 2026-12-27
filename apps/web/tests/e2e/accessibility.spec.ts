@@ -1,3 +1,4 @@
+import { prFields } from "./support/github-items";
 import { randomUUID } from "node:crypto";
 import type { Locator, Page, TestInfo } from "@playwright/test";
 import { herdrBaseline, herdrSignal } from "../fixtures/herdr-monitoring";
@@ -359,8 +360,10 @@ test("primary signed-in routes pass in empty and populated workspaces", async ({
     }));
     await checkRoutes(false);
     await page.goto(`${projects}/${projectId}`);
+    await page.getByRole("link", { name: "GitHub", exact: true }).press("Enter");
     const repository = page.getByRole("region", { name: "GitHub App repository" });
     const review = repository.getByRole("button", { name: "Review repository" });
+    await expect(review).toBeVisible();
     await page.route("**/github-repository", (route) =>
       route.fulfill({
         json: { data: { preview: { name: "Synthetic/Repo", confirmation: "fixture" } } },
@@ -471,30 +474,34 @@ test("primary signed-in routes pass in empty and populated workspaces", async ({
         .sort(),
     );
     await page.goto(project);
-    const repositoryUrl = await repository
-      .getByRole("link", { name: "Synthetic/Repo" })
-      .getAttribute("href");
-    expect(repositoryUrl).toBeTruthy();
+    const repositoryUrl = "https://github.com/Synthetic/Repo";
     await page.route("**/github-repository/pull-requests?*", (route) =>
       route.fulfill({
         json: {
           data: {
             items: [
               {
+                ...prFields,
                 number: 1,
                 title: "Synthetic pull request",
                 url: `${repositoryUrl}/pull/1`,
                 draft: false,
               },
             ],
+            limitReached: false,
             hasNext: false,
           },
         },
       }),
     );
-    await page.getByRole("button", { name: "Load pull requests", exact: true }).press("Enter");
+    await page.getByRole("link", { name: "GitHub", exact: true }).press("Enter");
+    await expect(repository.getByRole("link", { name: "Synthetic/Repo" })).toHaveAttribute(
+      "href",
+      repositoryUrl,
+    );
     await expect(page.getByRole("link", { name: "#1 Synthetic pull request" })).toBeVisible();
     await scan(page, "GitHub pull requests loaded");
+    await page.goto(project);
     await expectTabOrder(
       page,
       [

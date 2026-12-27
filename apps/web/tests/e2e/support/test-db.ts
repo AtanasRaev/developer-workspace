@@ -284,16 +284,19 @@ export function addE2eTimerInterval(startsAt: string, endsAt: string): Promise<v
 }
 
 /** Moves the start of the selected synthetic browser timer back by ten seconds. */
-export function ageGitHubE2eTimer(projectId: string): Promise<void> {
+export function ageGitHubE2eTimer(
+  projectId: string,
+  owner: "githubPullRequests" | "githubOwner" = "githubPullRequests",
+): Promise<void> {
   return withTestDatabase(async (client) => {
     const { rowCount } = await client.query(
-      `UPDATE "ProjectTimer" AS t
+      `UPDATE "${owner === "githubOwner" ? "TeamProjectTimer" : "ProjectTimer"}" AS t
        SET "runningSince" = t."runningSince" - interval '10 seconds',
            "lastTransitionAt" = t."lastTransitionAt" - interval '10 seconds'
        FROM "Workspace" AS w JOIN "User" AS u ON u.id = w."ownerId"
        WHERE t."workspaceId" = w.id AND t."projectId" = $1::uuid
          AND u.email = $2 AND t."runningSince" IS NOT NULL`,
-      [projectId, E2E_USERS.githubPullRequests.email],
+      [projectId, E2E_USERS[owner].email],
     );
     if (rowCount !== 1) throw new Error("Missing synthetic running timer");
   });
@@ -569,5 +572,31 @@ export function removePersonalWorkspace() {
       [E2E_USERS.shellRepair.email],
     );
     if (rowCount !== 1) throw new Error("Missing synthetic Personal workspace.");
+  });
+}
+
+export async function seedBranchAttachment(
+  projectId: string,
+  parent: { taskId: string } | { sessionId: string },
+  branch: string,
+  sha: string,
+) {
+  return withTestDatabase(async (client) => {
+    const { rows } = await client.query<{ id: string }>(
+      `INSERT INTO "GitHubAttachment" (id,"workspaceId","projectId","taskId","sessionId",kind,"repositoryId","accountId","repositoryName","branchName","initialTipSha","targetKey","connectionRevision","creationKey","creationFingerprint","createdBy")
+ SELECT gen_random_uuid(),p."workspaceId",p.id,$2::uuid,$3::uuid,'BRANCH','44','33','Synthetic/Repo',$4,$5,$6,1,gen_random_uuid(),$6,u.id
+ FROM "Project" p JOIN "Workspace" w ON w.id=p."workspaceId" JOIN "User" u ON u.id=w."ownerId" WHERE p.id=$1::uuid AND u.email=$7 RETURNING id`,
+      [
+        projectId,
+        "taskId" in parent ? parent.taskId : null,
+        "sessionId" in parent ? parent.sessionId : null,
+        branch,
+        sha,
+        createHash("sha256").update(branch).digest("hex"),
+        E2E_USERS.githubPullRequests.email,
+      ],
+    );
+    if (!rows[0]) throw new Error("Missing synthetic parent");
+    return rows[0].id;
   });
 }

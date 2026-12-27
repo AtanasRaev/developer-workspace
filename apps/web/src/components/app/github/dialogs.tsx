@@ -245,6 +245,11 @@ export default function Dialogs({
     element.showModal();
     return () => element.close();
   }, [editing]);
+  function dismiss() {
+    // Restore the page before a reload removes the row that opened the dialog.
+    dialog.current?.close();
+    close(dirty);
+  }
   return (
     <Container
       {...(!editing ? { side: "right" as const } : {})}
@@ -253,7 +258,7 @@ export default function Dialogs({
       className="w-[30rem] max-w-[94vw] p-5 text-sm wrap-anywhere"
       onCancel={(e) => {
         e.preventDefault();
-        close(dirty);
+        dismiss();
       }}
     >
       <div className="grid min-w-0 gap-4">
@@ -261,7 +266,7 @@ export default function Dialogs({
           <h2 id="github-detail" className="text-lg font-semibold">
             {editing ? "Link DevAxis work" : "GitHub details"}
           </h2>
-          <Button variant="outline" onClick={() => close(dirty)}>
+          <Button variant="outline" onClick={dismiss}>
             Close
           </Button>
         </div>

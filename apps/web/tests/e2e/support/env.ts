@@ -142,6 +142,9 @@ export const E2E_USERS = {
   invoiceMember: { email: "e2e-invoice-member@example.com", name: "E2E Invoice Member" },
   invoiceOutsider: { email: "e2e-invoice-outsider@example.com", name: "E2E Invoice Outsider" },
   monthlyDashboard: { email: "e2e-monthly@example.com", name: "E2E Monthly Dashboard Owner" },
+  githubOwner: { name: "Morgan Lee", email: "e2e-u2-owner@example.com" },
+  githubMember: { name: "Sam Rivera", email: "e2e-u2-member@example.com" },
+  githubPersonal: { name: "Avery Quinn", email: "e2e-u2-personal@example.com" },
   githubRepository: { email: "e2e-github-repository@example.com", name: "E2E GitHub Owner" },
   githubPullRequests: {
     email: "e2e-github-pull-requests@example.com",
