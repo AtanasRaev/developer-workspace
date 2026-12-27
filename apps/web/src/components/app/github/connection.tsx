@@ -8,13 +8,15 @@ import type {
   GITHUB_TEAM_SHARING,
 } from "@devws/contracts";
 import { githubRepositoryUrl } from "@devws/contracts/github-repository-values";
-import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { EmptyState } from "@/components/ui/surfaces";
-import { Failure, message, request } from "./request";
-import { Browser } from "./browser";
+import { invalidatesConnection, Failure, message, request } from "./request";
 import { status, loss, reason } from "./status";
+
+const Browser = lazy(() => import("./browser"));
 
 type Sharing = typeof GITHUB_TEAM_SHARING;
 type Props = {
@@ -144,11 +146,45 @@ export function Connection({ api, archived, owner, userId, sharing, callback }: 
   const [asking, ask] = useState<"change" | "disconnect">();
   const [error, setError] = useState("");
   const [disabled, setDisabled] = useState(false);
+  const [changing, setChanging] = useState(false);
   const [pending, setPending] = useState(true);
   const [generation, reload] = useState(0);
   const [returned, setReturned] = useState(callback);
   const trigger = useRef<"preview" | "change" | "disconnect">("preview");
-  const lock = useRef(false);
+  const router = useRouter();
+  const [failedList, fail] = useState<{ path: string; error: string }>();
+  const action = useRef<AbortController | null>(null);
+  const authorization = useRef(false);
+  useLayoutEffect(() => {
+    function cancel() {
+      action.current?.abort();
+      action.current = null;
+    }
+    function restore(event: PageTransitionEvent) {
+      if (event.persisted) {
+        cancel();
+        setPending(false);
+      }
+    }
+    function leave(event: MouseEvent) {
+      if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)
+        return;
+      const link = event.target instanceof Element && event.target.closest("a");
+      if (link && !link.target && action.current && authorization.current) {
+        cancel();
+        setPending(false);
+      }
+    }
+    document.addEventListener("click", leave, true);
+    window.addEventListener("pagehide", cancel);
+    window.addEventListener("pageshow", restore);
+    return () => {
+      cancel();
+      document.removeEventListener("click", leave, true);
+      window.removeEventListener("pagehide", cancel);
+      window.removeEventListener("pageshow", restore);
+    };
+  }, [path]);
   useEffect(() => {
     const url = new URL(location.href);
     if (url.searchParams.has("github")) {
@@ -176,10 +212,15 @@ export function Connection({ api, archived, owner, userId, sharing, callback }: 
         if (!signal.aborted) setPending(false);
       }
     }
-    void load();
+    queueMicrotask(() => {
+      if (!signal.aborted) void load();
+    });
     return () => controller.abort();
   }, [path, owner, archived, generation, returned]);
-  function refresh() {
+  function refresh(failure?: { path: string; error: string }) {
+    fail(failure);
+    ask(undefined);
+    setPreview(undefined);
     setPending(true);
     setError("");
     setState(undefined);
@@ -189,8 +230,11 @@ export function Connection({ api, archived, owner, userId, sharing, callback }: 
     reload((n) => n + 1);
   }
   async function save(input: GitHubFlowWrite | GitHubRepositoryWrite) {
-    if (!owner || lock.current || pending) return;
-    lock.current = true;
+    if (!owner || action.current || pending) return;
+    const controller = new AbortController();
+    action.current = controller;
+    authorization.current = input.action === "start";
+    const origin = location.href;
     setPending(true);
     setError("");
     setPreview(undefined);
@@ -200,9 +244,14 @@ export function Connection({ api, archived, owner, userId, sharing, callback }: 
       const isFlow = input.action === "start" || input.action === "choose";
       const { data } = await request<GitHubRepositoryResult & { authorizeUrl?: string }>(
         path + (isFlow ? "/flow" : ""),
-        { method: "POST", body: input },
+        { method: "POST", body: input, signal: controller.signal },
       );
+      if (action.current !== controller) return;
       if (input.action === "start") {
+        if (location.href !== origin) {
+          setPending(false);
+          return;
+        }
         if (!data.authorizeUrl?.startsWith("https://github.com/login/oauth/authorize?"))
           throw new Error();
         location.assign(data.authorizeUrl);
@@ -212,10 +261,17 @@ export function Connection({ api, archived, owner, userId, sharing, callback }: 
         if (!data.preview?.name || !data.preview.confirmation) throw new Error();
         setPreview(data.preview);
       } else {
+        router.refresh();
         refresh();
         return;
       }
     } catch (e) {
+      if (action.current !== controller) return;
+      if (invalidatesConnection(e)) {
+        router.refresh();
+        refresh();
+        return;
+      }
       setError(
         message(
           e,
@@ -226,7 +282,7 @@ export function Connection({ api, archived, owner, userId, sharing, callback }: 
       );
       if (input.action !== "preview") setFlow(undefined);
     } finally {
-      lock.current = false;
+      if (action.current === controller) action.current = null;
     }
     setPending(false);
   }
@@ -307,7 +363,7 @@ export function Connection({ api, archived, owner, userId, sharing, callback }: 
                   <>
                     {!archived && (state.canVerify || state.capabilities?.canCheck) && (
                       <Button
-                        disabled={pending}
+                        disabled={pending || changing}
                         variant="outline"
                         onClick={() => void save({ action: "check", revision: state.revision })}
                       >
@@ -317,7 +373,7 @@ export function Connection({ api, archived, owner, userId, sharing, callback }: 
                     {!archived && (
                       <Button
                         variant="outline"
-                        disabled={pending}
+                        disabled={pending || changing}
                         id="gh-change"
                         onClick={() => {
                           trigger.current = "change";
@@ -328,7 +384,7 @@ export function Connection({ api, archived, owner, userId, sharing, callback }: 
                       </Button>
                     )}
                     <Button
-                      disabled={pending}
+                      disabled={pending || changing}
                       variant="outline"
                       id="gh-disconnect"
                       onClick={() => {
@@ -396,7 +452,7 @@ export function Connection({ api, archived, owner, userId, sharing, callback }: 
             >
               {error}
             </p>
-            <Button variant="outline" onClick={refresh}>
+            <Button variant="outline" onClick={() => refresh()}>
               Reload connection
             </Button>
           </div>
@@ -437,7 +493,21 @@ export function Connection({ api, archived, owner, userId, sharing, callback }: 
         <noscript>Enable JavaScript to use GitHub.</noscript>
       </section>
       {state && url && !archived && !pending && !error && (
-        <Browser key={state.revision} api={api} state={state} owner={owner} userId={userId} />
+        <Suspense fallback={<p role="status">Loading GitHub items…</p>}>
+          <Browser
+            setChanging={setChanging}
+            failedList={failedList}
+            recheck={(failure) => {
+              router.refresh();
+              refresh(failure);
+            }}
+            key={state.revision}
+            api={api}
+            state={state}
+            owner={owner}
+            userId={userId}
+          />
+        </Suspense>
       )}
     </>
   );

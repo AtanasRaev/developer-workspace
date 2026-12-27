@@ -30,6 +30,16 @@ export async function request<T>(
   };
 }
 
+export function invalidatesConnection(error: unknown) {
+  return (
+    error instanceof Failure &&
+    (error.code?.endsWith("_access_lost") ||
+      error.code === "github_revision" ||
+      error.code === "github_connection_changed" ||
+      error.code === "github_binding_unavailable")
+  );
+}
+
 export function message(error: unknown, fallback: string) {
   if (!(error instanceof Failure)) return fallback;
   if (error.status === 429) return "Request limit reached. Try again later.";
@@ -37,7 +47,7 @@ export function message(error: unknown, fallback: string) {
     return "This action is no longer allowed. Reload the page.";
   switch (error.code) {
     case "github_binding_unavailable":
-      return "The GitHub App is not configured for this connection.";
+      return "This GitHub connection is unavailable.";
     case "github_archived":
     case "link_archived":
       return "This project is archived. You cannot change its links.";
