@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Client } from "pg";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { getDb, poolConfig } from "@/lib/db";
+import * as history from "@/modules/herdr/history-day";
 import { dayBounds, type HistoryRow, summarizeHerdrDay } from "@/modules/herdr/history-day";
 import { saveFinishedDays } from "@/modules/herdr/history-store";
 import { durableTrials } from "../fixtures/herdr-durable-model";
@@ -366,9 +367,7 @@ it("rolls the day back on a failed session insert and retries from the same rece
   }
 });
 
-async function heartbeats(count: number, seconds: number) {
-  const first = base(at(0));
-  await insert(first);
+async function heartbeats(first: Receipt, count: number, stepMs: number) {
   // Commit short batches so the intake triggers can reuse the device row.
   for (let start = 1; start <= count; start += 250) {
     const end = Math.min(start + 249, count);
@@ -377,22 +376,130 @@ async function heartbeats(count: number, seconds: number) {
     INSERT INTO "HerdrSubmission" ("workspaceId","deviceId","submissionId","streamId",
       sequence,kind,"sentAt",digest,observations,"gapBeforeBaseline")
     SELECT ${workspaceId}::uuid, ${deviceId}::uuid, gen_random_uuid(), ${first.streamId}::uuid,
-      n, 'heartbeat', set_config('herdr_test.received_at',
-        (${at(0)}::timestamptz + n * ${seconds}::int * interval '1 second')::text, true)::timestamptz,
+      n + ${first.sequence}::int, 'heartbeat', set_config('herdr_test.received_at',
+        (${first.receivedAt}::timestamptz + n * ${stepMs}::int * interval '1 millisecond')::text, true)::timestamptz,
       ${Buffer.alloc(32)}, '[]', false FROM generate_series(${start}::int, ${end}::int) n`,
     ).toBe(end - start + 1);
   }
 }
 
-it("refuses more than 20000 receipts without skipping ahead", { timeout: 30000 }, async () => {
-  await heartbeats(20000, 4);
-  await insert(base(at(86400)));
-  const log = vi.spyOn(process.stdout, "write");
-  try {
-    expect(await save()).toBe(0);
-    expect(JSON.stringify(log.mock.calls)).toContain("HERDR_HISTORY_TOO_LARGE");
-    expect(await days()).toHaveLength(0);
-  } finally {
-    log.mockRestore();
-  }
-});
+it.each([true, false])(
+  "matches complete replay over several days of one stream (seed 69201, durable=%s)",
+  async (durable) => {
+    const trial = durableTrials(69201, 1)[0]!;
+    const start = -2 * 86400 - 450;
+    const { rows } = shiftTrial(
+      trial,
+      trial.rows.at(-1)!.receivedAt.getTime(),
+      +at(start),
+      durable,
+    );
+    for (const r of rows) await insert({ ...r, endedSessionIds: durable ? r.endedSessionIds : [] });
+    const last = rows.at(-1)!;
+    let sequence = last.sequence;
+    const beat = (time: number, sent = time) => ({
+      streamId: last.streamId,
+      kind: "heartbeat" as const,
+      sequence: ++sequence,
+      sentAt: at(sent),
+      receivedAt: at(time),
+      durableSessions: false,
+      observations: [],
+    });
+    await insert(beat(start + 30));
+    await insert(beat(start + 60));
+    // Expire exactly at 90 s. Tie the renewal, a fast reading and a
+    // heartbeat whose send clock moved back. Sequence determines their order.
+    const renewal = start + 150;
+    await insert(beat(renewal));
+    await insert({
+      ...beat(renewal, renewal + 5),
+      kind: "observations",
+      observations: [
+        {
+          ...last.observations[0]!,
+          observationId: randomUUID(),
+          observedAt: at(renewal + 5).toISOString(),
+          status: "working",
+        },
+      ],
+    });
+    const tied = beat(renewal, renewal - 1);
+    await insert(tied);
+    await heartbeats(tied, 2400, 72000);
+    sequence += 2400;
+    for (const time of [-240, -180, -120, -60, 0]) await insert(beat(time));
+    await insert({ ...beat(30), kind: "gap" });
+
+    const raw = await db.$queryRaw<HistoryRow[]>`
+      SELECT * FROM "HerdrSubmission" WHERE "deviceId" = ${deviceId}::uuid`;
+    const replay = vi.spyOn(history, "summarizeHerdrDay");
+    try {
+      expect(await save(4)).toBe(4);
+      const calls = replay.mock.calls.slice();
+      const results = replay.mock.results.slice();
+      expect(calls).toHaveLength(4);
+      for (const [i, [, bounds, checkedAt]] of calls.entries()) {
+        expect(results[i]!.value).toEqual(readDay(raw, bounds, checkedAt));
+      }
+      const prefix = calls[3]![0].filter(
+        (r) => r.kind === "heartbeat" && r.streamId === last.streamId && r.receivedAt < at(0),
+      );
+      expect(prefix.sort((a, b) => a.sequence - b.sequence)).toMatchObject([
+        { receivedAt: at(start - 1), coveredThrough: at(start + 60) },
+        { receivedAt: at(renewal), coveredThrough: at(-180) },
+        { receivedAt: at(-120), coveredThrough: null },
+        { receivedAt: at(-60), coveredThrough: null },
+      ]);
+      expect(
+        await db.herdrHistorySession.findMany({ where: { deviceId, startAt: at(0) } }),
+      ).toMatchObject([{ working: 30000 }]);
+    } finally {
+      replay.mockRestore();
+    }
+  },
+);
+
+it(
+  "refuses more than 20000 receipts in the day or its retained prefix",
+  { timeout: 30000 },
+  async () => {
+    const first = base(at(-100));
+    await insert(first);
+    await heartbeats(first, 20000, 4);
+    await insert({
+      ...first,
+      kind: "heartbeat",
+      sequence: 20001,
+      observations: [],
+      durableSessions: false,
+      receivedAt: at(0),
+      sentAt: at(0),
+    });
+    const log = vi.spyOn(process.stdout, "write");
+    try {
+      expect(await save()).toBe(0);
+      expect(JSON.stringify(log.mock.calls)).toContain("HERDR_HISTORY_TOO_LARGE");
+      expect(await days()).toHaveLength(0);
+
+      // Advance the fixture cursor. All earlier receipts fall inside the
+      // midnight window, so they still exceed the limit after compression.
+      await db.herdrHistoryDay.create({
+        data: {
+          workspaceId,
+          deviceId,
+          startAt: yesterday.start,
+          endAt: today.start,
+          date: yesterday.start,
+          timeZone: "UTC",
+        },
+      });
+      log.mockClear();
+      expect(await save()).toBe(0);
+      expect(JSON.stringify(log.mock.calls)).toContain("HERDR_HISTORY_TOO_LARGE");
+      expect(await days()).toHaveLength(1);
+    } finally {
+      log.mockRestore();
+    }
+  },
+);

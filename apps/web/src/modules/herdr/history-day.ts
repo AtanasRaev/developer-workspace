@@ -8,10 +8,7 @@ import {
   summarizeHerdrActivity,
 } from "./activity-core.ts";
 
-export type HistoryRow = Omit<
-  ActivityRow,
-  "evidence" | "countsOnly" | "coveredThrough" | "startedAt"
-> & {
+export type HistoryRow = Omit<ActivityRow, "evidence" | "countsOnly" | "startedAt"> & {
   sequence: number;
   durableSessions: boolean;
 };

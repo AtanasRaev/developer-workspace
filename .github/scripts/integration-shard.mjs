@@ -30,6 +30,7 @@ const seconds = {
   "team-project-timers.test.ts": 20,
   "projects.test.ts": 20,
   "authorization.test.ts": 19,
+  "herdr-history.test.ts": 19, // Local run with 19 cases.
   "manual-links.test.ts": 17,
   "platform-plans.test.ts": 17,
   "feedback.test.ts": 17,
