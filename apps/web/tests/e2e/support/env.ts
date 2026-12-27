@@ -39,6 +39,7 @@ export const E2E_USERS = {
   shellFallback: { name: "Alex Morgan", email: "e2e-shell-fallback@example.test" },
   shellMobile: { name: "Alex Morgan", email: "e2e-shell-mobile@example.test" },
   shellAxe: { name: "Alex Morgan", email: "e2e-shell-axe@example.test" },
+  shellSignOut: { name: "Alex Morgan", email: "e2e-shell-signout@example.test" },
   shellOwner: { name: "Alex Morgan", email: "e2e-shell-owner@example.test" },
   shellMember: { name: "Sam Lee", email: "e2e-shell-member@example.test" },
   shellRepair: { name: "Alex Morgan", email: "e2e-shell-repair@example.test" },

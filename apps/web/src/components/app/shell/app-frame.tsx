@@ -171,9 +171,9 @@ export async function AppFrame({
             <Icon name="help" />
             <span className="sidebar-label">Help / Get started</span>
           </a>
-          <div className="sidebar-profile mt-2 flex min-w-0 items-center gap-2 border-t px-1 py-3">
+          <div className="sidebar-profile mt-2 flex min-w-0 flex-wrap items-center gap-2 border-t px-1 py-3">
             <Avatar name={name} />
-            <div className="sidebar-detail min-w-0 flex-1 text-sm">
+            <div className="sidebar-detail min-w-14 flex-1 text-sm">
               <p className="truncate font-medium" title={name}>
                 {name}
               </p>
