@@ -1,3 +1,4 @@
+import { visible } from "./display";
 import { branchWarning } from "./status";
 import type { CompletedTimerSessionItem, TaskListItem } from "@devws/contracts";
 import { useLayoutEffect, useEffect, useRef, useState } from "react";
@@ -8,15 +9,28 @@ import { TASK_STATUS_LABELS } from "../tasks/task-labels";
 import { Fields, Session } from "./fields";
 import { commitBranch, linkable, target, title, type Row, type View, type CI } from "./model";
 import { Remove } from "./remove";
-import { request, message, Failure } from "./request";
+import type { Changes } from "./changes";
+import { request, message } from "./request";
 
-type Props = { row: Row; api: string; userId: string; owner: boolean; revision: number };
+type Props = {
+  row: Row;
+  api: string;
+  userId: string;
+  owner: boolean;
+  revision: number;
+  repository: string | null;
+  changes: Changes;
+};
 type Choice = TaskListItem | CompletedTimerSessionItem;
-type Result = { item: Choice; text: string; retry?: string; error?: boolean };
+type Result = { item: Choice; text: string; retry?: boolean; error?: boolean };
+function taskDescription(item: Choice) {
+  return "title" in item ? visible(item.title) : item.stoppedAt;
+}
 function WorkName({ item }: { item: Choice }) {
   return "title" in item ? (
     <>
-      <bdi>{item.title}</bdi> · {TASK_STATUS_LABELS[item.status]} {item.archivedAt && " · Archived"}
+      <bdi>{visible(item.title)}</bdi> · {TASK_STATUS_LABELS[item.status]}{" "}
+      {item.archivedAt && " · Archived"}
     </>
   ) : (
     <Session session={item} />
@@ -28,14 +42,13 @@ function Picker({
   userId,
   row,
   revision,
-  changed,
+  changes,
   removed,
-}: Props & { changed: () => void; removed: string[] }) {
+}: Props & { removed: string[] }) {
   const [kind, pick] = useState<"tasks" | "completed-timer-sessions">("tasks");
   const [cursors, page] = useState<string[]>([]);
   const [results, setResults] = useState<Record<string, Result>>({});
-  const [pending, busy] = useState(false);
-  const lock = useRef(false);
+  const { pending, outcome, send } = changes;
   const cursor = cursors.at(-1);
   const path = api + "/" + kind + (cursor ? "?" + new URLSearchParams({ cursor }) : "");
   const [loaded, show] = useState<{
@@ -69,43 +82,33 @@ function Picker({
     void load();
     return () => controller.abort();
   }, [path, owner, userId]);
-  async function save(item: Choice, key = crypto.randomUUID() as string) {
-    if (lock.current) return;
-    lock.current = true;
-    busy(true);
+  async function save(item: Choice, retry = false) {
     const task = "title" in item;
-    const url =
+    const path =
       api +
       (task ? "/tasks/" : "/completed-timer-sessions/") +
       encodeURIComponent(item.id) +
       (pr ? (task ? "/pull-request-links/from-github" : "/pull-request") : "/github-attachments");
-    let result: Result;
-    try {
-      const { data } = await request<{ id: string }>(url, {
-        method: "POST",
-        body: { ...target(row), connectionRevision: revision, creationKey: key },
-      });
-      if (!data.id) throw new Error();
-      result = { item, text: "Saved." };
-      changed();
-    } catch (e) {
-      const uncertain = !(e instanceof Failure) || e.status >= 500;
-      result = {
-        item,
-        error: true,
-        retry: uncertain ? key : undefined,
-        text: message(
-          e,
-          uncertain
-            ? "The server did not confirm the change. Retry to check the result."
-            : "The link could not be saved. Reload the page.",
-        ),
-      };
-    } finally {
-      lock.current = false;
-      busy(false);
-    }
-    setResults((previous) => ({ ...previous, [item.id]: result }));
+    const result = await send(
+      retry && outcome?.retry
+        ? outcome.retry
+        : {
+            path,
+            method: "POST",
+            body: {
+              ...target(row),
+              connectionRevision: revision,
+              creationKey: crypto.randomUUID(),
+            },
+            description: visible(title(row) + " · " + (task ? item.title : item.stoppedAt)),
+            retryLabel: pr ? "Retry linking pull request" : "Retry linking item",
+          },
+    );
+    if (result)
+      setResults((previous) => ({
+        ...previous,
+        [item.id]: { item, text: result.text, error: result.error, retry: !!result.retry },
+      }));
   }
   return (
     <div className="grid min-w-0 gap-3">
@@ -157,8 +160,9 @@ function Picker({
                       ? "Already linked"
                       : !results[item.id] && (
                           <Button
-                            disabled={pending}
+                            disabled={!!pending || !!outcome?.retry}
                             variant="outline"
+                            aria-description={taskDescription(item)}
                             onClick={() => void save(item)}
                           >
                             Link {tasks ? "task" : "session"}
@@ -194,7 +198,7 @@ function Picker({
           Next
         </Button>
       </div>
-      {pending && <p role="status">Saving link…</p>}
+      {pending?.method === "POST" && <p role="status">Saving link…</p>}
       {Object.values(results).map(({ item, error, text, retry }) => (
         <div key={item.id} className="grid gap-2 rounded-lg border p-3">
           <WorkName item={item} />
@@ -208,7 +212,7 @@ function Picker({
             {text}
           </p>
           {retry && (
-            <Button disabled={pending} onClick={() => void save(item, retry)}>
+            <Button disabled={!!pending} onClick={() => void save(item, retry)}>
               Retry linking {pr ? "pull request" : "item"}
             </Button>
           )}
@@ -229,17 +233,17 @@ export default function Dialogs({
   link: boolean;
   view: View;
   ci?: CI;
-  close: (changed: boolean) => void;
+  close: () => void;
   commits: (branch: string) => void;
 }) {
   const { row, api } = props;
   const [editing, edit] = useState(link);
   const [removed, remove] = useState<string[]>([]);
-  const [dirty, setDirty] = useState(false);
+
   const dialog = useRef<HTMLDialogElement>(null);
   const { tasks, sessions, hasMoreTasks, hasMoreSessions } = row.linkedWork;
   const pr = "draft" in row;
-  const canLink = linkable(row);
+  const canLink = linkable(row, props.repository);
   const Container = editing ? Dialog : SidePanel;
   useLayoutEffect(() => {
     const element = dialog.current!;
@@ -249,7 +253,7 @@ export default function Dialogs({
   function dismiss() {
     // Restore the page before a reload removes the row that opened the dialog.
     dialog.current?.close();
-    close(dirty);
+    close();
   }
   return (
     <Container
@@ -273,10 +277,10 @@ export default function Dialogs({
         </div>
         {editing ? (
           <strong>
-            <bdi>{title(row)}</bdi>
+            <bdi>{visible(title(row))}</bdi>
           </strong>
         ) : (
-          <Fields row={row} view={view} ci={ci} />
+          <Fields row={row} repository={props.repository} view={view} ci={ci} />
         )}
         {"name" in row && (
           <>
@@ -284,7 +288,7 @@ export default function Dialogs({
             {!editing && commitBranch(row.name) && (
               <Button
                 onClick={() => {
-                  close(false);
+                  dismiss();
                   commits(row.name);
                 }}
               >
@@ -299,66 +303,67 @@ export default function Dialogs({
             request.
           </p>
         )}
-        <h3 className="font-semibold">Linked work</h3>
-        {[...tasks, ...sessions]
-          .filter((item) => !removed.includes(item.linkId))
-          .map((item) => {
-            const task = "title" in item;
-            const path =
-              api + (task ? "/tasks/" : "/completed-timer-sessions/") + encodeURIComponent(item.id);
-            const id = encodeURIComponent(item.linkId);
-            const revision =
-              "revision" in item && typeof item.revision === "number" ? item.revision : undefined;
-            return (
-              <div key={item.linkId} className="grid gap-2 rounded-lg border p-3">
-                {task ? (
-                  <p>
-                    <bdi>{item.title}</bdi> · {TASK_STATUS_LABELS[item.status]}{" "}
-                    {item.archived && " · Archived"}
-                  </p>
-                ) : (
-                  <Session session={item} />
-                )}
-                {item.canRemove && (!pr || !task || revision !== undefined) && (
-                  <Remove
-                    path={
-                      path +
-                      (pr
-                        ? task
-                          ? "/pull-request-links/" + id
-                          : "/pull-request"
-                        : "/github-attachments/" + id)
-                    }
-                    body={
-                      pr
-                        ? task
-                          ? { revision: revision! }
-                          : { associationId: item.linkId }
-                        : undefined
-                    }
-                    label="Remove link"
-                    confirm={!canLink}
-                    onRemoved={() => {
-                      setDirty(true);
-                      remove((ids) => [...ids, item.linkId]);
-                    }}
-                  />
-                )}
-              </div>
-            );
-          })}
+        <div data-links className="grid gap-3">
+          <h3 tabIndex={-1} className="font-semibold">
+            Linked work
+          </h3>
+          {[...tasks, ...sessions]
+            .filter((item) => !removed.includes(item.linkId))
+            .map((item) => {
+              const task = "title" in item;
+              const path =
+                api +
+                (task ? "/tasks/" : "/completed-timer-sessions/") +
+                encodeURIComponent(item.id);
+              const id = encodeURIComponent(item.linkId);
+              const revision =
+                "revision" in item && typeof item.revision === "number" ? item.revision : undefined;
+              return (
+                <div key={item.linkId} className="grid gap-2 rounded-lg border p-3">
+                  {task ? (
+                    <p>
+                      <bdi>{visible(item.title)}</bdi> · {TASK_STATUS_LABELS[item.status]}{" "}
+                      {item.archived && " · Archived"}
+                    </p>
+                  ) : (
+                    <Session session={item} />
+                  )}
+                  {item.canRemove && (!pr || !task || revision !== undefined) && (
+                    <Remove
+                      path={
+                        path +
+                        (pr
+                          ? task
+                            ? "/pull-request-links/" + id
+                            : "/pull-request"
+                          : "/github-attachments/" + id)
+                      }
+                      body={
+                        pr
+                          ? task
+                            ? { revision: revision! }
+                            : { associationId: item.linkId }
+                          : undefined
+                      }
+                      description={task ? visible(item.title) : item.stoppedAt}
+                      changes={props.changes}
+                      label="Remove link"
+                      confirm={!canLink}
+                      onRemoved={() => {
+                        remove((ids) => [...ids, item.linkId]);
+                      }}
+                    />
+                  )}
+                </div>
+              );
+            })}
+        </div>
         {hasMoreTasks && <p>More tasks are linked.</p>}
         {hasMoreSessions && <p>More sessions are linked.</p>}
-        {!dirty && !tasks.length && !sessions.length && <p>No linked work.</p>}
+        {!tasks.length && !sessions.length && <p>No linked work.</p>}
         {canLink &&
           (editing ? (
-            <Picker
-              {...props}
-              removed={removed}
-              changed={() => {
-                setDirty(true);
-              }}
-            />
+            <Picker {...props} removed={removed} />
           ) : (
             <Button onClick={() => edit(true)}>Link DevAxis work</Button>
           ))}

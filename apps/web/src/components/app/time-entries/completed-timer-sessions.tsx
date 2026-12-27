@@ -1,3 +1,4 @@
+import { visible } from "../github/display";
 import type { CompletedTimerSessionItem } from "@devws/contracts";
 import Link from "next/link";
 import { Saved } from "@/components/app/github/saved";
@@ -50,8 +51,8 @@ export function CompletedTimerSessions({
             const mergedAt = pullRequest?.mergedAt ?? undefined;
             const mergeTime = mergedAt ? toLocalTime(mergedAt, timeZone) : null;
             return (
-              <li key={id} className="grid min-w-0 gap-2 rounded-lg border p-3 text-sm">
-                <p>
+              <li data-links key={id} className="grid min-w-0 gap-2 rounded-lg border p-3 text-sm">
+                <p data-heading tabIndex={-1}>
                   Stopped{" "}
                   <time dateTime={stoppedAt}>
                     {local.value} UTC{local.offset}
@@ -63,7 +64,7 @@ export function CompletedTimerSessions({
                       "Detached HEAD"
                     ) : (
                       <>
-                        Branch <bdi>{gitContext.branch}</bdi>
+                        Branch <bdi>{visible(gitContext.branch)}</bdi>
                         {gitContext.state === "unborn" ? " (unborn)" : ""}
                       </>
                     )}
@@ -99,6 +100,7 @@ export function CompletedTimerSessions({
                         path={path}
                         body={{ associationId: pullRequest.id }}
                         label="Remove pull request"
+                        description={name + " · " + stoppedAt}
                         confirm
                       />
                     )}
@@ -107,6 +109,7 @@ export function CompletedTimerSessions({
                   <p className="text-muted-foreground">No pull request linked.</p>
                 )}
                 <Saved
+                  stoppedAt={stoppedAt}
                   list={attachments.get(id)!}
                   path={apiBase + "/completed-timer-sessions/" + id}
                   github={pagePath.slice(0, pagePath.lastIndexOf("/")) + "/github"}

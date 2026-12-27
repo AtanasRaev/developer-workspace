@@ -52,12 +52,18 @@ export default async function TaskPage({ params }: TaskPageProps) {
   const apiPath = `/api/v1/workspaces/${workspaceId}/projects/${projectId}/tasks/${taskId}`;
 
   return (
-    <main id="main-content" tabIndex={-1} className="grid gap-6">
+    <main data-links id="main-content" tabIndex={-1} className="grid gap-6">
       <Link href={listPath} className="w-fit text-sm underline underline-offset-4">
         Back to tasks
       </Link>
       <header className="grid gap-1">
-        <h1 className="text-2xl font-semibold tracking-tight wrap-anywhere">{task.title}</h1>
+        <h1
+          data-heading
+          tabIndex={-1}
+          className="text-2xl font-semibold tracking-tight wrap-anywhere"
+        >
+          {task.title}
+        </h1>
         <p className="text-sm wrap-anywhere text-muted-foreground">{project.name}</p>
       </header>
       {project.archivedAt ? (
@@ -128,7 +134,9 @@ export default async function TaskPage({ params }: TaskPageProps) {
         />
       ) : links.data.length ? (
         <section className="grid gap-3 text-sm wrap-anywhere">
-          <h2 className="font-semibold">Pull requests</h2>
+          <h2 tabIndex={-1} className="font-semibold">
+            Pull requests
+          </h2>
           {links.data.map((link) => (
             <div key={link.id} className="grid gap-2">
               <a
@@ -144,6 +152,7 @@ export default async function TaskPage({ params }: TaskPageProps) {
                 <Remove
                   path={apiPath + "/pull-request-links/" + link.id}
                   label="Remove link"
+                  description={link.label || link.url}
                   body={{ revision: link.revision }}
                   confirm
                 />

@@ -1,12 +1,20 @@
 import type { GitHubRepositoryState, GitHubCiStatus } from "@devws/contracts";
 import { useSearchParams } from "next/navigation";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Search } from "@/components/ui/search";
 import { Select } from "@/components/ui/select";
 import { Tabs } from "@/components/ui/surfaces";
-import { message, request } from "./request";
+import { invalidatesConnection, message, request } from "./request";
 import {
   type List,
   type View,
@@ -19,8 +27,11 @@ import {
   shas,
   views,
   title,
+  byTitle,
   updated,
 } from "./model";
+import { useChanges } from "./changes";
+import { visible } from "./display";
 import { Fields, columns, Glyph } from "./fields";
 import styles from "./rows.module.css";
 
@@ -31,12 +42,29 @@ function go(to: Parameters<typeof query>[0]) {
   history.pushState(null, "", "?" + query(to));
 }
 
-function useList(path: string, view: View, revision: number) {
+type Recovery = {
+  failedList?: { path: string; error: string };
+  recheck: (failure?: Recovery["failedList"]) => void;
+};
+function useList(
+  path: string,
+  view: View,
+  state: GitHubRepositoryState,
+  { failedList, recheck }: Recovery,
+) {
+  const { revision, canVerify: pilot } = state;
+  const invalidate = useEffectEvent(recheck);
   const [attempt, retry] = useState(0);
   const key = path + "#" + attempt;
-  const [result, set] = useState<Data>({ key });
+  // Do not replay a failed request when the connection still has the same revision.
+  const [result, set] = useState<Data>({
+    key,
+    error: failedList?.path === path ? failedList.error : undefined,
+  });
+  const blocked = !!result.error && result.key === key;
   if (result.key !== key) set({ key });
   useEffect(() => {
+    if (blocked) return;
     const controller = new AbortController();
     const { signal } = controller;
     async function load() {
@@ -44,7 +72,7 @@ function useList(path: string, view: View, revision: number) {
         const list = checkList((await request<List>(path, { signal })).data, view);
         if (signal.aborted) return;
         set({ key, list });
-        const ids = shas(list.items);
+        const ids = pilot ? [] : shas(list.items);
         if (!ids.length) return;
         const params = new URLSearchParams({ revision: String(revision), sha: ids.join(",") });
         const ci = await request<GitHubCiStatus>(
@@ -55,25 +83,63 @@ function useList(path: string, view: View, revision: number) {
           .catch(() => ({ status: "unavailable" as const, items: [] }));
         if (!signal.aborted) set({ key, list, ci });
       } catch (e) {
-        if (!signal.aborted)
-          set({
-            key,
-            error: message(e, views[view] + " are temporarily unavailable. Try again later."),
-          });
+        if (signal.aborted) return;
+        const error = message(e, views[view] + " are temporarily unavailable. Try again later.");
+        if (invalidatesConnection(e)) invalidate({ path, error });
+        else set({ key, error });
       }
     }
-    void load();
+    queueMicrotask(() => {
+      if (!signal.aborted) void load();
+    });
     return () => controller.abort();
-  }, [path, key, view, revision]);
+  }, [path, key, view, revision, pilot, blocked]);
   return { ...result, reload: () => retry((n) => n + 1) };
 }
 
-export function Browser({ state, ...props }: Props) {
+export default function Browser({
+  state,
+  failedList,
+  recheck,
+  setChanging,
+  ...props
+}: Props & Recovery & { setChanging: (active: boolean) => void }) {
   const loadButton = useRef<HTMLButtonElement>(null);
   const current = readView(new URLSearchParams(useSearchParams()));
   const { view, page, branch, state: filter } = current;
   const path = props.api + "/github-repository/" + view + "?" + query(current, state.revision);
-  const { list, error, ci, reload } = useList(path, view, state.revision);
+  const { list, error, ci, reload } = useList(path, view, state, { failedList, recheck });
+  const changes = useChanges(() => {
+    if (
+      loadButton.current?.closest("section")?.contains(document.activeElement) &&
+      document.activeElement?.closest("li,[data-retry]")
+    )
+      loadButton.current.focus();
+    reload();
+  }, recheck);
+  const busy = !!changes.pending || !!changes.outcome?.retry;
+  useLayoutEffect(() => {
+    if (!busy) return;
+    setChanging(true);
+    return () => setChanging(false);
+  }, [busy, setChanging]);
+  const [dialog, open] = useState<{
+    row: Row;
+    link: boolean;
+    trigger: HTMLElement;
+    path: string;
+  }>();
+  if (dialog && dialog.path !== path) open(undefined);
+  function status(row: Row) {
+    const id = sha(row);
+    return !id || state.canVerify
+      ? null
+      : !ci
+        ? undefined
+        : ci.status === "available"
+          ? (ci.items.find((i) => i.sha === id)?.ci ?? null)
+          : null;
+  }
   const pending = !list && !error;
   const name = views[view];
   const limit = list?.limitReached;
@@ -142,7 +208,13 @@ export function Browser({ state, ...props }: Props) {
               }
             }}
           >
-            {error ? "Retry loading " + name.toLowerCase() : "Load " + name.toLowerCase()}
+            {error
+              ? "Retry loading " + name.toLowerCase()
+              : view === "commits"
+                ? page === 1
+                  ? "Reload"
+                  : "Back to first page"
+                : "Load " + name.toLowerCase()}
           </Button>
           <span className="text-xs text-muted-foreground">
             {view === "branches" && "Compared with the default branch. "}Live view. Items can move
@@ -165,19 +237,62 @@ export function Browser({ state, ...props }: Props) {
             {error}
           </p>
         )}
+        {!dialog && changes.pending && (
+          <p role="status">{changes.pending.method === "POST" ? "Saving link…" : "Removing…"}</p>
+        )}
+        {!dialog && changes.outcome && (
+          <div className="p-4">
+            <p role={changes.outcome.error ? "alert" : "status"}>{changes.outcome.text}</p>
+            {changes.outcome.retry && (
+              <>
+                <p className="wrap-anywhere">{changes.outcome.retry.description}</p>
+                <Button
+                  data-retry
+                  onClick={() => {
+                    loadButton.current?.focus();
+                    void changes.send(changes.outcome!.retry!);
+                  }}
+                >
+                  {changes.outcome.retry.retryLabel}
+                </Button>
+              </>
+            )}
+          </div>
+        )}
         {list && (
           <Results
             key={path}
-            {...props}
             list={list}
-            ci={ci}
+            status={status}
             view={view}
-            revision={state.revision}
-            reload={() => {
-              loadButton.current?.focus();
-              reload();
+            repository={state.name}
+            open={(row, link, trigger) => {
+              if (busy) return;
+              changes.clear();
+              open({ row, link, trigger, path });
             }}
+            busy={busy}
           />
+        )}
+        {dialog && (
+          <Suspense fallback={<p role="status">Opening…</p>}>
+            <Dialogs
+              {...props}
+              row={dialog.row}
+              link={dialog.link}
+              changes={changes}
+              revision={state.revision}
+              repository={state.name}
+              view={view}
+              ci={status(dialog.row)}
+              close={() => {
+                open(undefined);
+                if (!changes.outcome?.retry) changes.clear();
+                (dialog.trigger.isConnected ? dialog.trigger : loadButton.current)?.focus();
+              }}
+              commits={(branch) => go({ view: "commits", branch })}
+            />
+          </Suspense>
         )}
         <nav
           aria-label={name + " pages"}
@@ -224,6 +339,7 @@ function BranchFilter({ branch }: { branch: string }) {
         placeholder="Default branch"
         onChange={(e) => set(e.target.value)}
       />
+      {visible(value) !== value && <bdi className="wrap-anywhere">{visible(value)}</bdi>}
       <Button type="submit" variant="outline">
         Show commits
       </Button>
@@ -238,21 +354,22 @@ function BranchFilter({ branch }: { branch: string }) {
 
 function Results({
   list,
-  ci,
+  status,
   view,
-  reload,
-  ...props
-}: Omit<Props, "state"> & {
+  repository,
+  open,
+  busy,
+}: {
   view: View;
   list: List;
-  ci?: GitHubCiStatus;
-  revision: number;
-  reload: () => void;
+  status: (row: Row) => import("./model").CI | undefined;
+  repository: string | null;
+  open: (row: Row, link: boolean, trigger: HTMLElement) => void;
+  busy: boolean;
 }) {
   const [search, find] = useState("");
   const [sort, order] = useState("");
   const [filter, select] = useState("");
-  const [dialog, open] = useState<{ row: Row; link: boolean }>();
   const rows = list.items.filter((row) => {
     const linked = !!(row.linkedWork.tasks.length || row.linkedWork.sessions.length);
     const text = [
@@ -270,18 +387,8 @@ function Results({
       text.toLowerCase().includes(search.trim().toLowerCase())
     );
   });
-  if (sort === "title") rows.sort((a, b) => title(a).localeCompare(title(b)));
+  if (sort === "title") rows.sort(byTitle);
   if (sort === "recent") rows.sort((a, b) => (updated(b) ?? "").localeCompare(updated(a) ?? ""));
-  function status(row: Row) {
-    const id = sha(row);
-    return !id
-      ? null
-      : !ci
-        ? undefined
-        : ci.status === "available"
-          ? (ci.items.find((i) => i.sha === id)?.ci ?? null)
-          : null;
-  }
   if (!list.items.length) return null;
   return (
     <>
@@ -340,29 +447,16 @@ function Results({
               >
                 <Fields
                   row={row}
+                  repository={repository}
+                  busy={busy}
                   view={view}
                   ci={status(row)}
-                  open={(link) => open({ row, link })}
+                  open={(link, trigger) => open(row, link, trigger)}
                 />
               </li>
             ))}
           </ul>
         </div>
-      )}
-      {dialog && (
-        <Suspense fallback={<p role="status">Opening…</p>}>
-          <Dialogs
-            {...props}
-            {...dialog}
-            view={view}
-            ci={status(dialog.row)}
-            close={(changed) => {
-              open(undefined);
-              if (changed) reload();
-            }}
-            commits={(branch) => go({ view: "commits", branch })}
-          />
-        </Suspense>
       )}
     </>
   );

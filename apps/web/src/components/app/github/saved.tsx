@@ -1,3 +1,4 @@
+import { visible } from "./display";
 import Link from "next/link";
 import type { attachmentPage } from "@/modules/github-repositories/attachments";
 import { Remove } from "./remove";
@@ -8,30 +9,33 @@ export function Saved({
   path,
   github,
   active,
+  stoppedAt,
 }: {
   list: Awaited<ReturnType<typeof attachmentPage>>;
   path: string;
   github: string;
   active: boolean;
+  stoppedAt?: string;
 }) {
   const canRemove = active && (list.rights?.canRemove ?? true);
   const canAdd = active && (list.rights?.canAdd ?? true);
   return (
-    <div className="grid min-w-0 gap-2 text-sm wrap-anywhere">
-      <h3 className="font-semibold">GitHub attachments</h3>
+    <div data-links className="grid min-w-0 gap-2 text-sm wrap-anywhere">
+      <h3 tabIndex={-1} className="font-semibold">
+        GitHub attachments
+      </h3>
       {!list.data.length && <p className="text-muted-foreground">No saved attachments.</p>}
       {list.data.map((item) => {
         const url = path + "/github-attachments/" + item.id;
-        const label = (
-          <bdi>
-            {item.repositoryName} ·{" "}
-            {item.kind === "ISSUE"
-              ? "Issue #" + item.number
-              : item.kind === "BRANCH"
-                ? "Branch " + item.name
-                : "Commit " + item.sha}
-          </bdi>
-        );
+        const description =
+          item.repositoryName +
+          " · " +
+          (item.kind === "ISSUE"
+            ? "Issue #" + item.number
+            : item.kind === "BRANCH"
+              ? "Branch " + visible(item.name)
+              : "Commit " + item.sha);
+        const label = <bdi>{description}</bdi>;
         return (
           <div key={item.id} className="grid min-w-0 gap-2 rounded-lg border p-3">
             {item.canOpen ? (
@@ -56,7 +60,11 @@ export function Saved({
               </>
             )}
             {canRemove && (
-              <Remove path={url} confirm={!canAdd || !item.canOpen || !list.writableOwner} />
+              <Remove
+                description={stoppedAt ? description + " · " + stoppedAt : description}
+                path={url}
+                confirm={!canAdd || !item.canOpen || !list.writableOwner}
+              />
             )}
           </div>
         );
