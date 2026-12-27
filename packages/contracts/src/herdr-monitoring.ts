@@ -116,13 +116,15 @@ const milliseconds = z.record(
 function monitoringSchemas(strict: boolean) {
   const object = strict ? z.strictObject : z.object;
   const reading = strict
-    ? HerdrReading.strict().extend({
-        firstStreamId: HerdrId.optional(),
-        assignmentRevision: HerdrProfileSession.shape.assignmentRevision.optional(),
-        profile: HerdrProfileSession.shape.profile.optional(),
-        releasedAt: HerdrProfileSession.shape.releasedAt.optional(),
-        suggestion: HerdrProfileSession.shape.suggestion.optional(),
-      })
+    ? HerdrReading.strict().extend(
+        HerdrProfileSession.pick({
+          firstStreamId: true,
+          assignmentRevision: true,
+          profile: true,
+          releasedAt: true,
+          suggestion: true,
+        }).partial().shape,
+      )
     : HerdrReading;
   const HerdrAssociation = object({
     id: HerdrId,

@@ -65,7 +65,6 @@ async function withOwner<T>(
           FOR NO KEY UPDATE OF m FOR SHARE OF w
         `;
             if (!locked.length) throw new ApiError("WORKSPACE_NOT_FOUND");
-            await db.$executeRaw`SET LOCAL lock_timeout = '30ms'`;
           }
           return work(db, { workspaceId, userId });
         },
@@ -111,7 +110,9 @@ function pageCursor<T extends string[]>(scope: (string | undefined)[]) {
       try {
         const bytes = Buffer.from(cursor, "base64url");
         if (bytes.toString("base64url") !== cursor) throw new Error();
-        const cipher = createDecipheriv("aes-256-gcm", key, bytes.subarray(0, 12));
+        const cipher = createDecipheriv("aes-256-gcm", key, bytes.subarray(0, 12), {
+          authTagLength: 16,
+        });
         cipher.setAAD(context);
         cipher.setAuthTag(bytes.subarray(12, 28));
         return JSON.parse(
@@ -222,6 +223,7 @@ async function lockDevices(db: Db, { workspaceId, userId }: Scope, devices: Set<
       ORDER BY id FOR SHARE NOWAIT
     `;
   if (locked.length !== devices.size) throw new ApiError("NOT_FOUND");
+  await db.$executeRaw`SET LOCAL lock_timeout = '30ms'`;
 }
 
 // The owner lock excludes competing assignments. A concurrent exit can only
@@ -289,13 +291,39 @@ export function deleteProfile(
   });
 }
 
+const suggestionValue = Prisma.sql`
+      CASE WHEN candidate.id IS NOT NULL AND NOT EXISTS (
+        SELECT FROM "HerdrAgentSession" busy
+        WHERE busy."workspaceId" = s."workspaceId" AND busy."profileId" = candidate.id AND NOT busy.ended AND busy."releasedAt" IS NULL
+      ) THEN jsonb_build_object(
+        'profile', jsonb_build_object('id', candidate.id, 'name', candidate.name, 'role', candidate.role),
+        'profileRevision', candidate.revision, 'previousSessionId', prev."agentSessionId",
+        'previousAgentType', prev."agentType", 'agentType', s."agentType"
+      ) END
+`;
+
 // Use the first accepted baseline. Receipt time can tie, but stream start time
 // increases strictly on each device. Never skip an unassigned predecessor.
+const suggestionJoins = Prisma.sql`
+    LEFT JOIN LATERAL (
+      SELECT old."agentSessionId", old."profileId", old."agentType", old.provider, old."firstAcceptedAt"
+      FROM "HerdrAgentSession" old
+      WHERE NOT s.ended AND s."profileId" IS NULL AND NOT s."suggestionDismissed"
+        AND old."workspaceId" = s."workspaceId" AND old."deviceId" = s."deviceId"
+        AND old."slotId" = s."slotId" AND old.ended
+        AND s."firstAcceptedAt" IS NOT NULL
+      ORDER BY old."firstAcceptedAt" DESC, old."firstBaselineAt" DESC LIMIT 1
+    ) prev ON true
+    LEFT JOIN "HerdrAgentProfile" candidate ON candidate."workspaceId" = s."workspaceId"
+      AND candidate.id = prev."profileId" AND candidate."userId" = d."userId"
+      AND prev."firstAcceptedAt" IS NOT NULL AND candidate."archivedAt" IS NULL AND prev.provider = s.provider
+`;
+
 async function sessions(
   db: Db,
   { workspaceId, userId }: Scope,
   filter: Prisma.Sql,
-  limit = Prisma.empty,
+  history = false,
 ) {
   const rows = await db.$queryRaw<
     (Omit<HerdrProfileSession, "startedAt" | "firstAcceptedAt" | "releasedAt"> & {
@@ -309,33 +337,16 @@ async function sessions(
       CASE WHEN p.id IS NOT NULL THEN
         jsonb_build_object('id', p.id, 'name', p.name, 'role', p.role)
       END AS profile,
-      CASE WHEN candidate.id IS NOT NULL AND NOT EXISTS (
-        SELECT FROM "HerdrAgentSession" busy
-        WHERE busy."workspaceId" = s."workspaceId" AND busy."profileId" = candidate.id AND NOT busy.ended AND busy."releasedAt" IS NULL
-      ) THEN jsonb_build_object(
-        'profile', jsonb_build_object('id', candidate.id, 'name', candidate.name, 'role', candidate.role),
-        'profileRevision', candidate.revision, 'previousSessionId', prev."agentSessionId",
-        'previousAgentType', prev."agentType", 'agentType', s."agentType"
-      ) END AS suggestion
+      ${history ? Prisma.sql`NULL::jsonb` : suggestionValue} AS suggestion
     FROM "HerdrAgentSession" s
     JOIN "HerdrDevice" d ON d."workspaceId" = s."workspaceId"
       AND d.id = s."deviceId" AND d."userId" = ${userId}::uuid
     LEFT JOIN "HerdrAgentProfile" p ON p."workspaceId" = s."workspaceId"
       AND p.id = s."profileId" AND p."userId" = d."userId"
-    LEFT JOIN LATERAL (
-      SELECT old."agentSessionId", old."profileId", old."agentType", old.provider, old."firstAcceptedAt"
-      FROM "HerdrAgentSession" old
-      WHERE NOT s.ended AND s."profileId" IS NULL AND NOT s."suggestionDismissed"
-        AND old."workspaceId" = s."workspaceId" AND old."deviceId" = s."deviceId"
-        AND old."slotId" = s."slotId" AND old.ended
-        AND s."firstAcceptedAt" IS NOT NULL
-      ORDER BY old."firstAcceptedAt" DESC, old."firstBaselineAt" DESC LIMIT 1
-    ) prev ON true
-    LEFT JOIN "HerdrAgentProfile" candidate ON candidate."workspaceId" = s."workspaceId"
-      AND candidate.id = prev."profileId" AND candidate."userId" = d."userId"
-      AND prev."firstAcceptedAt" IS NOT NULL AND candidate."archivedAt" IS NULL AND prev.provider = s.provider
+    ${history ? Prisma.empty : suggestionJoins}
     WHERE s."workspaceId" = ${workspaceId}::uuid AND ${filter}
-    ORDER BY coalesce(s."firstAcceptedAt", '-infinity'::timestamptz) DESC, s."deviceId" DESC, s."agentSessionId" DESC ${limit}
+    ORDER BY coalesce(s."firstAcceptedAt", '-infinity'::timestamptz) DESC, s."deviceId" DESC, s."agentSessionId" DESC
+    ${history ? Prisma.sql`LIMIT ${pageSize + 1}` : Prisma.empty}
   `;
   return rows.map((row) => ({
     ...row,
@@ -365,7 +376,7 @@ export function listProfileSessions(
           (${after[0]}::timestamptz,${after[1]}::uuid,${after[2]}::uuid)`
             : Prisma.empty
         }`,
-      Prisma.sql`LIMIT ${pageSize + 1}`,
+      true,
     );
     return paging.page(rows, (row) => [
       row.firstAcceptedAt ?? "-infinity",
@@ -414,15 +425,28 @@ export function changeAssignments(principal: Principal, id: string, input: Herdr
     for (const item of requests) {
       const { deviceId, agentSessionId, firstStreamId, assignmentRevision } = item;
       const key = { workspaceId, deviceId, agentSessionId };
-      const [run] = await sessions(
-        db,
-        scope,
-        Prisma.sql`s."deviceId"=${deviceId}::uuid AND s."agentSessionId"=${agentSessionId}::uuid`,
-      );
+      const run =
+        input.action === "confirm" || input.action === "dismiss"
+          ? (
+              await sessions(
+                db,
+                scope,
+                Prisma.sql`s."deviceId"=${deviceId}::uuid AND s."agentSessionId"=${agentSessionId}::uuid`,
+              )
+            )[0]
+          : await db.herdrAgentSession.findUnique({
+              where: { workspaceId_deviceId_agentSessionId: key },
+              select: {
+                firstStreamId: true,
+                assignmentRevision: true,
+                ended: true,
+                releasedAt: true,
+              },
+            });
       if (!run || firstStreamId !== run.firstStreamId) conflict("durable_session_required");
       if (run.assignmentRevision !== assignmentRevision) conflict("stale_assignment");
+      const suggestion = "suggestion" in run ? run.suggestion : null;
       if ("previousSessionId" in item) {
-        const suggestion = run.suggestion;
         if (
           !suggestion ||
           suggestion.profile.id !== item.profileId ||
@@ -431,7 +455,7 @@ export function changeAssignments(principal: Principal, id: string, input: Herdr
         )
           conflict("stale_suggestion");
       } else if (item.action === "dismiss") {
-        if (!run.suggestion) conflict("stale_suggestion");
+        if (!suggestion) conflict("stale_suggestion");
       } else if (item.action === "assign") {
         const profile = await findProfile(db, scope, item.profileId);
         if (profile.archivedAt) conflict("profile_archived");

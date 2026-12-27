@@ -425,12 +425,47 @@ it("releases all device locks before a retry and bounds session waits", async ()
       expect((await change(move, 409)).code).toBe("profile_busy_try_again");
     });
     await db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "HerdrDevice" WHERE id=${a!.id}::uuid FOR UPDATE`;
+      expect((await change(move, 409)).code).toBe("profile_busy_try_again");
+      expect((await patch(profile.id, { revision: 1, archived: true }, 409)).code).toBe(
+        "profile_busy_try_again",
+      );
+    });
+    await db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT ended FROM "HerdrAgentSession" WHERE "deviceId"=${b!.id}::uuid FOR UPDATE`;
       expect((await change(move, 409)).code).toBe("profile_busy_try_again");
     });
     expect((await current(source)).assignmentRevision).toBe(1);
     expect((await current(target)).profile).toBeNull();
-    await change(move);
+    let signalPause!: () => void;
+    let resume!: () => void;
+    const paused = new Promise<void>((resolve) => {
+      signalPause = resolve;
+    });
+    const resumed = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    let pending: Promise<Response> | undefined;
+    try {
+      await db.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "HerdrDevice" WHERE id=${b!.id}::uuid FOR UPDATE`;
+        pause.mockImplementationOnce(async () => {
+          signalPause();
+          await resumed;
+        });
+        pending = call("changeHerdrAssignments", move);
+        await Promise.race([
+          paused,
+          pending.then(() => {
+            throw Error("Expected a retry");
+          }),
+        ]);
+      });
+    } finally {
+      resume();
+    }
+    await result(pending!);
+    expect((await current(target)).profile?.id).toBe(profile.id);
   } finally {
     pause.mockRestore();
   }
