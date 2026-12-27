@@ -362,17 +362,30 @@ test("page failures keep navigation and frame failures keep recovery controls", 
   } finally {
     await off.close();
   }
+  const address = "/app/settings?search=studio&n=2#main-content";
+  const retry = page.getByRole("button", { name: "Try again" });
+  await withFailedShellRead("Workspace", async () => {
+    await page.goto(address);
+    await expect(failure).toBeVisible();
+    await expect(retry).toBeVisible();
+  });
+  const reload = page.waitForEvent("request", (request) => request.isNavigationRequest());
+  await retry.click();
+  expect((await reload).url()).toBe(BASE_URL + address.split("#")[0]);
+  await expect(page.getByRole("heading", { name: "Account settings" })).toBeVisible();
+  await expect(page).toHaveURL(address);
   await withFailedShellRead("Workspace", async () => {
     await page.route("**/*.js*", (route) => route.abort());
     await page.goto("/app/settings");
     await expect(failure).toBeVisible();
     await expect(signOut).toBeDisabled();
+    await expect(page.getByRole("link", { name: "Try again" })).toHaveAttribute("href", "");
     await scanFrame(page, "frame error before scripts");
     await page.unrouteAll();
     await page.goto(path);
     await expect(failure).toBeVisible();
+    await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
     await scanFrame(page, "frame-error");
-    await expect(page.getByRole("link", { name: "Try again" })).toBeVisible();
     await expect(page.getByRole("main").getByRole("link", { name: "Overview" })).toHaveAttribute(
       "href",
       "/app",
