@@ -170,6 +170,7 @@ export const exportSelect = {
     freshAt: true,
   },
   HerdrAssociation: {
+    automatic: true,
     id: true,
     workspaceId: true,
     userId: true,

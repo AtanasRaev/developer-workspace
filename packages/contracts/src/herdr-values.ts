@@ -55,7 +55,10 @@ export const HerdrSubmissionInput = z
       gapBeforeBaseline: z.boolean(),
       durableSessions: z.literal(true).optional(),
       endedSessionIds: HerdrId.array().max(HERDR_MAX_BATCH).optional(),
-      observations,
+      observations: observation
+        .extend({ projectId: z.uuid().optional() })
+        .array()
+        .max(HERDR_MAX_BATCH),
     }),
     envelope.extend({ kind: z.literal("observations"), observations: observations.min(1) }),
     envelope.extend({ kind: z.literal("heartbeat") }),
@@ -78,6 +81,7 @@ export const HerdrSubmissionInput = z
       if (
         record.provider !== input.observations[0]!.provider ||
         (record.slotId !== undefined) !== durable ||
+        (!durable && "projectId" in record) ||
         ids.has(record.observationId) ||
         record.order <= order ||
         age < 0 ||

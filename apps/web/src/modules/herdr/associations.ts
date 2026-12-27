@@ -45,11 +45,20 @@ function targetDetails(row: TargetRow): { target: Target; label: string } {
 
 export async function listAssociations(
   db: Prisma.TransactionClient,
-  { workspaceId, userId }: WorkspaceAccess,
-  deviceIds?: readonly string[],
-  limit?: number,
+  { workspaceId, userId }: Pick<WorkspaceAccess, "workspaceId" | "userId">,
+  {
+    deviceIds,
+    limit,
+    details,
+    sessions,
+  }: {
+    deviceIds?: readonly string[];
+    limit?: number;
+    details: boolean;
+    sessions?: { deviceId: string; agentSessionId: string; firstStreamId: string }[];
+  },
 ) {
-  if (deviceIds?.length === 0) return [];
+  if (deviceIds?.length === 0 || sessions?.length === 0) return [];
   const rows = await db.$queryRaw<
     (TargetRow & {
       id: string;
@@ -59,16 +68,28 @@ export async function listAssociations(
       agentType: string | null;
       archived: boolean;
       durable: boolean;
+      firstStreamId: string | null;
+      origin: "automatic" | "manual";
     })[]
   >`
     WITH links AS MATERIALIZED (
       SELECT * FROM "HerdrAssociation"
       WHERE "workspaceId" = ${workspaceId}::uuid AND "userId" = ${userId}::uuid
           ${deviceIds ? Prisma.sql`AND "deviceId" IN (${Prisma.join(deviceIds.map((id) => Prisma.sql`${id}::uuid`))})` : Prisma.empty}
+          ${
+            sessions
+              ? Prisma.sql`AND ("deviceId", "agentSessionId", "streamId") IN (
+            SELECT "deviceId", "agentSessionId", "firstStreamId"
+            FROM jsonb_to_recordset(${JSON.stringify(sessions)}::jsonb)
+              AS keys("deviceId" uuid, "agentSessionId" uuid, "firstStreamId" uuid)
+          )`
+              : Prisma.empty
+          }
       ORDER BY "deviceId", "streamId", "agentSessionId", "projectId", "taskId", "workSessionId"
       LIMIT ${limit ?? null}::int
     )
-    SELECT a.id, a."deviceId",
+    SELECT a.id, a."deviceId", run."firstStreamId",
+        CASE WHEN ${details ? Prisma.sql`a.automatic` : Prisma.sql`false`} THEN 'automatic' ELSE 'manual' END AS origin,
         CASE WHEN run."agentSessionId" IS NOT NULL AND state."latestReading" ? 'slotId'
              THEN c."streamId" ELSE a."streamId" END AS "streamId",
         run."agentSessionId" IS NOT NULL AS durable, a."agentSessionId", a."projectId", a."taskId", a."workSessionId",
@@ -91,12 +112,25 @@ export async function listAssociations(
     ORDER BY a.id
   `;
   return rows.map(
-    ({ id, deviceId, streamId, agentSessionId, agentType, archived, durable, ...target }) => ({
+    ({
+      id,
+      deviceId,
+      streamId,
+      agentSessionId,
+      agentType,
+      archived,
+      durable,
+      firstStreamId,
+      origin,
+      ...target
+    }) => ({
       id,
       agent: { deviceId, streamId, agentSessionId },
       agentType: herdrAgentTypes.find((type) => type === agentType),
       archived,
       durable,
+      origin,
+      firstStreamId,
       projectLabel: target.projectName,
       ...targetDetails(target),
     }),
@@ -197,8 +231,8 @@ export async function createHerdrAssociation(
     const [device] = await db.$queryRaw<{ id: string }[]>`
       SELECT id FROM "HerdrDevice"
       WHERE "workspaceId" = ${workspaceId}::uuid AND "userId" = ${userId}::uuid
-        AND id = ${agent.deviceId}::uuid AND "streamId" = ${agent.streamId}::uuid
-      FOR SHARE
+        AND id = ${agent.deviceId}::uuid AND "revokedAt" IS NULL
+      FOR UPDATE
     `;
     if (!device) throw new ApiError("CONFLICT");
 
@@ -238,9 +272,15 @@ export async function removeHerdrAssociation(
     const scope = { workspaceId, userId, id: associationId };
     const link = await db.herdrAssociation.findFirst({
       where: scope,
-      select: { projectId: true, taskId: true },
+      select: { projectId: true, taskId: true, deviceId: true },
     });
     if (!link) throw new ApiError("NOT_FOUND");
+    // A replacement gets a new ID. Recheck the selected ID on deletion.
+    await db.$queryRaw`
+      SELECT id FROM "HerdrDevice"
+      WHERE "workspaceId" = ${workspaceId}::uuid AND "userId" = ${userId}::uuid
+          AND id = ${link.deviceId}::uuid FOR UPDATE
+    `;
     const [project] = await db.$queryRaw<{ archivedAt: Date | null }[]>`
       SELECT p."archivedAt"
       FROM "Project" p JOIN "Workspace" w ON w.id = p."workspaceId"

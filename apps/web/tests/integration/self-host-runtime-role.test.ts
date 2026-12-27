@@ -12,6 +12,7 @@ import {
 import { POST as submitFeedback } from "@/app/api/v1/feedback/route";
 import { GET as personalExport } from "@/app/api/v1/account/export.zip/route";
 import { GET as workspaceExport } from "@/app/api/v1/workspaces/[id]/export.zip/route";
+import { POST as link } from "@/app/api/v1/workspaces/[id]/herdr-monitoring/associations/route";
 import { POST as intake } from "@/app/api/v1/herdr/intake/route";
 import { POST as createProfile } from "@/app/api/v1/workspaces/[id]/herdr-profiles/route";
 import { POST as changeAssignments } from "@/app/api/v1/workspaces/[id]/herdr-profiles/assignments/route";
@@ -204,7 +205,15 @@ it("uses the restricted login for registration, project work, time tracking and 
     "PATCH",
   );
   expect(renamed.name).toBe("Laptop");
+  const project = await write(
+    createProject,
+    "/projects",
+    { name: "Synthetic project", creationKey: randomUUID() },
+    201,
+  );
+  const projectId = project.id as string;
   const baseline = herdrBaseline([randomUUID()]);
+  baseline.observations[0]!.projectId = projectId;
   baseline.durableSessions = true;
   baseline.observations[0]!.slotId = "a".repeat(64);
   const accepted = await apiRequest(intake, "/herdr/intake", {
@@ -215,6 +224,25 @@ it("uses the restricted login for registration, project work, time tracking and 
   expect(accepted.status).toBe(204);
   const where = { workspaceId: id, deviceId: device.id };
   expect(await db.herdrAgentSession.count({ where })).toBe(1);
+  expect(await db.herdrAssociation.findMany({ where })).toMatchObject([
+    { projectId, automatic: true },
+  ]);
+  await write(
+    link,
+    "/herdr-monitoring/associations",
+    {
+      agent: {
+        deviceId: device.id,
+        streamId: baseline.streamId,
+        agentSessionId: baseline.observations[0]!.agentSessionId,
+      },
+      target: { type: "project", projectId },
+    },
+    201,
+  );
+  expect(await db.herdrAssociation.findMany({ where })).toMatchObject([
+    { projectId, automatic: false },
+  ]);
   await expect(db.herdrAgentSession.updateMany({ where, data: { ended: true } })).rejects.toThrow();
 
   const profile = await write(createProfile, "/herdr-profiles", { name: "Pilot" }, 201);
@@ -259,13 +287,6 @@ it("uses the restricted login for registration, project work, time tracking and 
     }),
   ).rejects.toThrow();
   const client = await write(createClient, "/clients", { name: "Synthetic client" }, 201);
-  const project = await write(
-    createProject,
-    "/projects",
-    { name: "Synthetic project", creationKey: randomUUID() },
-    201,
-  );
-  const projectId = project.id as string;
   const scope = { projectId };
   const path = `/projects/${projectId}`;
   await write(
@@ -791,6 +812,7 @@ it("enforces the production grants for existing runtime and backup roles", async
         { default_transaction_read_only: "on" },
       ]);
       await reader.query('SELECT 1 FROM public."_prisma_migrations" LIMIT 1');
+      await reader.query('SELECT automatic FROM public."HerdrAssociation" LIMIT 0');
       await reader.query('SELECT * FROM public."GitHubAttachment" LIMIT 0');
       await reader.query("SELECT last_value FROM public.runtime_role_test_sequence");
       // A user-settable PostgreSQL default cannot confer write privileges.
@@ -798,6 +820,7 @@ it("enforces the production grants for existing runtime and backup roles", async
       for (const statement of [
         'UPDATE public."Project" SET name = name WHERE false',
         'DELETE FROM public."Project" WHERE false',
+        'DELETE FROM public."HerdrAssociation" WHERE false',
         'TRUNCATE public."Project"',
         'INSERT INTO public."GitHubAttachment" DEFAULT VALUES',
         'UPDATE public."GitHubAttachment" SET "removedAt" = now() WHERE false',
@@ -817,6 +840,8 @@ it("enforces the production grants for existing runtime and backup roles", async
         'UPDATE public."Account" SET password = password, "updatedAt" = "updatedAt" WHERE false',
       );
       for (const statement of [
+        'INSERT INTO public."HerdrAssociation" (automatic) VALUES (true)',
+        'UPDATE public."HerdrAssociation" SET automatic = true WHERE false',
         'UPDATE public."Verification" SET value = value WHERE false',
         'DELETE FROM public."ProcessedStripeEvent" WHERE false',
         'UPDATE public."ProcessedStripeEvent" SET "processedAt" = "processedAt" WHERE false',

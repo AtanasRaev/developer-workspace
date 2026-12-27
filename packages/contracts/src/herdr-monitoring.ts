@@ -1,3 +1,4 @@
+import { HerdrTarget, targetSchema, HerdrLinkOrigin } from "./herdr-links.ts";
 import { HerdrProfileSession } from "./herdr-profiles.ts";
 import { z } from "zod";
 import { herdrTargetLabelMaxLength, herdrTargetSearchMaxLength } from "./herdr-target-values.ts";
@@ -24,18 +25,7 @@ export const HerdrReading = z.object({
   observedAt: z.iso.datetime({ precision: 3 }),
 });
 
-function targetSchema(object: typeof z.strictObject | typeof z.object) {
-  return z.discriminatedUnion("type", [
-    object({ type: z.literal("project"), projectId: z.uuid() }),
-    object({ type: z.literal("task"), projectId: z.uuid(), taskId: z.uuid() }),
-    object({
-      type: z.literal("workSession"),
-      projectId: z.uuid(),
-      workSessionId: z.uuid(),
-    }),
-  ]);
-}
-export const HerdrTarget = targetSchema(z.strictObject);
+export { HerdrTarget };
 
 export const HerdrLinkInput = z.strictObject({
   agent: HerdrAgentIdentity,
@@ -128,6 +118,7 @@ function monitoringSchemas(strict: boolean) {
     : HerdrReading;
   const HerdrAssociation = object({
     id: HerdrId,
+    ...(strict ? { origin: HerdrLinkOrigin.optional(), firstStreamId: HerdrId.optional() } : {}),
     agent: strict ? HerdrAgentIdentity : HerdrAgentIdentity.strip(),
     target: strict ? HerdrTarget : targetSchema(z.object),
     label: TargetLabel,

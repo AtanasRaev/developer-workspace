@@ -1992,3 +1992,297 @@ it("uses the published schema and a private keyring login for a durable CLI run"
   expect(await run.ended).toBe(0);
   expect(run.stderr + run.stdout).not.toContain(PLANTED);
 });
+
+it("accepts mixed proposals privately and never reconsiders an existing session", async () => {
+  const { id: deviceId, credential } = await device();
+  const outsider = await createSignedInUser(db, "other-links@example.com");
+  const foreign = await db.workspace.findFirstOrThrow({ where: { ownerId: outsider.userId } });
+  const team = await createTeamWorkspace(db, userId, [{ userId: outsider.userId, role: "MEMBER" }]);
+  const { id: open } = await project();
+  const { id: archived } = await project(workspaceId, "Closed project");
+  await db.project.update({ where: { id: archived }, data: { archivedAt: new Date() } });
+  const hidden = [
+    (await project(foreign.id, "private foreign")).id,
+    (await project(team, "private team")).id,
+    archived,
+    randomUUID(),
+  ];
+  const ids = Array.from({ length: 6 }, () => randomUUID());
+  const t = Date.now() - 6000;
+  const base = durableBaseline(ids, t);
+  const marker = "planted-local-text";
+  const log = vi.spyOn(process.stdout, "write");
+  try {
+    for (const key of ["projectId", "path", "folder", "tab", "rule", "title"]) {
+      const bad = structuredClone(base);
+      Object.assign(bad.observations[0]!, { [key]: marker });
+      const response = await intake(
+        new Request(BASE_URL, {
+          method: "POST",
+          headers: { authorization: "Bearer " + credential, "content-type": "application/json" },
+          body: JSON.stringify(bad),
+        }),
+      );
+      expect(response.status).toBe(400);
+      expect(await response.text()).not.toContain(marker);
+    }
+    [open, ...hidden].forEach((projectId, i) => {
+      base.observations[i]!.projectId = projectId;
+    });
+    await submit(credential, base);
+    await submit(credential, base);
+    const changed = structuredClone(base);
+    changed.observations[0]!.projectId = randomUUID();
+    await submit(credential, changed, 409);
+    const where = { workspaceId, deviceId };
+    const links = await db.herdrAssociation.findMany({ where });
+    expect(links).toMatchObject([{ automatic: true, projectId: open, agentSessionId: ids[0] }]);
+    const saved = JSON.stringify([
+      await db.herdrSubmission.findMany({ where }),
+      await db.herdrAgentState.findMany({ where }),
+      await db.herdrAgentSession.findMany({ where }),
+    ]);
+    expect(saved).not.toContain("projectId");
+    const { raw, data } = await snapshot();
+    expect(data.associations[0]).not.toHaveProperty("origin");
+    const files = await exportFiles(await workspaceExport(browser("GET"), context()));
+    expect(JSON.parse(files["herdrAssociations.json"]!)).toMatchObject([
+      { origin: "automatic", durable: true, projectId: open },
+    ]);
+    for (const privateValue of [...hidden, marker, "private foreign", "private team"]) {
+      expect(raw + saved + JSON.stringify(links) + JSON.stringify(log.mock.calls)).not.toContain(
+        privateValue,
+      );
+    }
+    const remove = (session: string) =>
+      unlink(browser("DELETE", {}, session), context(workspaceId, links[0]!.id));
+    const input = {
+      agent: { deviceId, streamId: base.streamId, agentSessionId: ids[0] },
+      target: { type: "project", projectId: open },
+    };
+    for (const status of [403, 404]) {
+      const denied = await monitor(
+        browser("GET", undefined, outsider.cookie, "?profiles=true"),
+        context(team),
+      );
+      expect(denied.status).toBe(status);
+      expect(await denied.text()).not.toContain("Synthetic project");
+      expect((await link(browser("POST", input, outsider.cookie), context(team))).status).toBe(
+        status,
+      );
+      expect(
+        (await unlink(browser("DELETE", {}, outsider.cookie), context(team, links[0]!.id))).status,
+      ).toBe(status);
+      if (status === 403)
+        await db.workspaceMember.delete({
+          where: { workspaceId_userId: { workspaceId: team, userId: outsider.userId } },
+        });
+    }
+    expect((await remove(outsider.cookie)).status).toBe(404);
+    expect((await remove(cookie)).status).toBe(200);
+    await submit(credential, base);
+    await db.project.update({ where: { id: archived }, data: { archivedAt: null } });
+    const restarted = durableBaseline(ids, t + 1000, true);
+    for (const row of restarted.observations) row.projectId = open;
+    await submit(credential, restarted);
+    await submit(credential, restarted);
+    expect(await db.herdrAssociation.count({ where })).toBe(0);
+  } finally {
+    log.mockRestore();
+  }
+});
+
+it.each(["project", "task", "workSession"] as const)(
+  "replaces the automatic link with a manual %s on a stored run",
+  async (type) => {
+    const { id: deviceId, credential } = await device();
+    const agentSessionId = randomUUID();
+    const t = Date.now() - 8000;
+    const base = durableBaseline([agentSessionId], t);
+    const { id: projectId } = await project();
+    base.observations[0]!.projectId = projectId;
+    await submit(credential, base);
+    const next = durableBaseline([agentSessionId], t + 1000);
+    next.observations[0]!.projectId = (await project(workspaceId, "Ignored proposal")).id;
+    await submit(credential, next);
+    const where = { workspaceId, deviceId };
+    const automatic = await db.herdrAssociation.findFirstOrThrow({ where });
+    expect(automatic).toMatchObject({ automatic: true, projectId });
+    const details = async () => {
+      const response = await monitor(
+        browser("GET", undefined, cookie, "?profiles=true&deviceId=" + deviceId),
+        context(),
+      );
+      expect(response.status).toBe(200);
+      const result = await response.json();
+      const { data } = HerdrMonitoringDetailResponse.parse(result);
+      const legacy = HerdrMonitoringDetailReader.parse(result).data.associations;
+      expect(legacy).toHaveLength(data.associations.length);
+      for (const link of legacy) {
+        expect(link).not.toHaveProperty("origin");
+        expect(link).not.toHaveProperty("firstStreamId");
+      }
+      return data;
+    };
+    const page = await details();
+    expect(page.associations).toMatchObject([
+      { firstStreamId: base.streamId, origin: "automatic", agent: { streamId: next.streamId } },
+    ]);
+    const html = renderToStaticMarkup(
+      createElement(HerdrObservations, { data: page, names: new Map(), deviceFilter: {} }),
+    );
+    expect(html.match(/Automatic link to Synthetic project/g)).toHaveLength(3);
+    const replacement = durableBaseline([randomUUID()], t + 2000);
+    if (type !== "project") await submit(credential, replacement);
+    const agent = {
+      deviceId,
+      agentSessionId,
+      streamId: type === "project" ? next.streamId : base.streamId,
+    };
+    const target: HerdrLinkInput["target"] = { type: "project", projectId };
+    let choice: HerdrLinkInput["target"] = target;
+    if (type === "task") {
+      const task = await db.task.create({
+        data: {
+          workspaceId,
+          projectId,
+          title: "Manual task",
+          type: "BUG",
+          creationKey: randomUUID(),
+        },
+      });
+      choice = { type, projectId, taskId: task.id };
+    }
+    if (type === "workSession") {
+      const startRequestKey = randomUUID();
+      await db.projectTimerRequest.create({
+        data: {
+          workspaceId,
+          projectId,
+          requestKey: startRequestKey,
+          inputRevision: 0,
+          action: "start",
+        },
+      });
+      const session = await db.completedTimerSession.create({
+        data: { workspaceId, projectId, startRequestKey, stoppedAt: new Date() },
+      });
+      choice = { type, projectId, workSessionId: session.id };
+    }
+    const save = (streamId = agent.streamId) =>
+      link(browser("POST", { agent: { ...agent, streamId }, target: choice }), context());
+    expect((await save(randomUUID())).status).toBe(409);
+    expect((await save()).status).toBe(201);
+    expect((await save()).status).toBe(409);
+    expect((await unlink(browser("DELETE", {}), context(workspaceId, automatic.id))).status).toBe(
+      404,
+    );
+    if (type === "project") await submit(credential, replacement);
+    const after = await details();
+    expect(after.associations).toMatchObject([
+      { agent: { agentSessionId, streamId: base.streamId }, origin: "manual", target: choice },
+    ]);
+    expect(
+      renderToStaticMarkup(
+        createElement(HerdrObservations, { data: after, names: new Map(), deviceFilter: {} }),
+      ).match(/Manual link to/g),
+    ).toHaveLength(2);
+    await db.project.update({ where: { id: projectId }, data: { archivedAt: new Date() } });
+    expect((await details()).associations).toMatchObject([{ archived: true }]);
+    expect((await save(base.streamId)).status).toBe(409);
+    if (type === "project") {
+      await db.project.delete({ where: { id: projectId } });
+      expect((await details()).associations).toEqual([]);
+    }
+  },
+);
+
+it("serializes manual replacement, stale unlink and intake without losing other links", async () => {
+  const { id: deviceId, credential } = await device();
+  const agentSessionId = randomUUID();
+  const t = Date.now() - 4000;
+  const base = durableBaseline([agentSessionId], t);
+  const first = (await project()).id;
+  const second = (await project(workspaceId, "Other project")).id;
+  base.observations[0]!.projectId = first;
+  await submit(credential, base);
+  const where = { deviceId, workspaceId };
+  const old = await db.herdrAssociation.findFirstOrThrow({ where });
+  const agent = { agentSessionId, deviceId, streamId: base.streamId };
+  const manual = (projectId: string) =>
+    link(browser("POST", { agent, target: { type: "project", projectId } }), context());
+  const next = durableBaseline([agentSessionId], t + 1000, true);
+  next.observations[0]!.projectId = first;
+  const [a, b, c, removed] = await Promise.all([
+    manual(first),
+    manual(second),
+    manual(second),
+    unlink(browser("DELETE", {}), context(workspaceId, old.id)),
+    submit(credential, next),
+  ]);
+  expect(a.status).toBe(201);
+  expect([b.status, c.status].sort()).toEqual([201, 409]);
+  expect([200, 404]).toContain(removed.status);
+  const rows = await db.herdrAssociation.findMany({ where });
+  expect(rows.map((r) => r.projectId).sort()).toEqual([first, second].sort());
+  expect(rows.every((r) => !r.automatic && r.streamId === base.streamId)).toBe(true);
+  await db.herdrDevice.update({ where: { id: deviceId }, data: { revokedAt: new Date() } });
+  await submit(credential, next, 401);
+  expect((await manual((await project(workspaceId, "Third")).id)).status).toBe(409);
+  expect((await snapshot()).data.associations).toHaveLength(2);
+});
+
+it("keeps monitoring during a project lock and cascades automatic links on deletion", async () => {
+  const { id: deviceId, credential } = await device();
+  const t = Date.now() - 4000;
+  const projectId = (await project()).id;
+  const base = durableBaseline([randomUUID()], t);
+  base.observations[0]!.projectId = projectId;
+  await db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "Project" WHERE id=${projectId}::uuid FOR UPDATE`;
+    await submit(credential, base);
+  });
+  const where = { deviceId, workspaceId };
+  expect(await db.herdrAssociation.count({ where })).toBe(0);
+  const next = durableBaseline([randomUUID(), randomUUID()], t + 1000);
+  const other = (await project(workspaceId, "Second")).id;
+  next.observations[0]!.projectId = projectId;
+  next.observations[1]!.projectId = other;
+  await submit(credential, next);
+  expect(await db.herdrAssociation.count({ where })).toBe(2);
+  await db.project.update({ where: { id: projectId }, data: { archivedAt: new Date() } });
+  const archived = (await snapshot()).data.associations.find(
+    (a) => a.target.projectId === projectId,
+  )!;
+  expect(archived.archived).toBe(true);
+  expect((await unlink(browser("DELETE", {}), context(workspaceId, archived.id))).status).toBe(409);
+  await db.project.delete({ where: { id: projectId } });
+  expect(await db.herdrAssociation.findMany({ where })).toMatchObject([{ projectId: other }]);
+  await db.workspaceMember.delete({ where: { workspaceId_userId: { workspaceId, userId } } });
+  expect(await db.herdrAssociation.count({ where })).toBe(0);
+  await submit(credential, next, 401);
+});
+
+it("isolates identical durable IDs by device and deletes links with the account", async () => {
+  const first = await device();
+  const second = await device();
+  const base = durableBaseline([randomUUID()], Date.now() - 3000);
+  const projectId = (await project()).id;
+  base.observations[0]!.projectId = projectId;
+  await submit(first.credential, base);
+  const copy = structuredClone(base);
+  copy.submissionId = randomUUID();
+  copy.observations[0]!.projectId = (await project(workspaceId, "Second device")).id;
+  await submit(second.credential, copy);
+  const response = await monitor(
+    browser("GET", undefined, cookie, "?profiles=true&deviceId=" + first.id),
+    context(),
+  );
+  const detail = HerdrMonitoringDetailResponse.parse(await response.json());
+  expect(detail.data.associations).toMatchObject([{ origin: "automatic", target: { projectId } }]);
+  expect(JSON.stringify(detail)).not.toContain("Second device");
+  expect(await db.herdrAssociation.count({ where: { userId } })).toBe(2);
+  await db.workspace.delete({ where: { id: workspaceId } });
+  await db.user.delete({ where: { id: userId } });
+  expect(await db.herdrAssociation.count({ where: { userId } })).toBe(0);
+});

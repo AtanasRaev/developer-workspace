@@ -254,10 +254,7 @@ export function HerdrMonitoring({
   children,
 }: {
   data: Pick<MonitoringData, "associations" | "associationsTruncated"> & {
-    devices: Pick<
-      MonitoringData["devices"][number],
-      "id" | "streamId" | "coverage" | "readings" | "attention"
-    >[];
+    agents: { agent: Agent; label: string }[];
   };
   apiPath: string;
   linkAgentTypes: Record<string, string>;
@@ -267,15 +264,7 @@ export function HerdrMonitoring({
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
   const [refreshCount, setRefreshCount] = useState(0);
-  const agents = data.devices.flatMap(({ id, streamId, coverage, readings, attention }) => {
-    if (!streamId || coverage !== "current") return [];
-    const listed = new Set(readings.map(({ agentSessionId }) => agentSessionId));
-    const alertAgents = attention.filter(({ agentSessionId }) => !listed.has(agentSessionId));
-    return [...readings, ...alertAgents].map(({ agentSessionId, agentType }) => {
-      const agent = { deviceId: id, streamId, agentSessionId };
-      return { agent, label: agentLabel(agent, agentType) };
-    });
-  });
+  const { agents } = data;
 
   function refresh() {
     setRefreshCount((count) => count + 1);
@@ -331,31 +320,40 @@ export function HerdrMonitoring({
         {data.associationsTruncated && <p>Shows the first 50 links and their project activity.</p>}
         {!data.associations.length && <p>No saved links.</p>}
         <ul className="grid gap-2" aria-label="Saved agent links">
-          {data.associations.map(({ id, agent, target, label, archived }) => {
-            const source = agentLabel(agent, linkAgentTypes[id]);
-            const destination = `${targetLabels[target.type]} · ${target.type === "workSession" ? workSessionText(label) : label}`;
-            return (
-              <li key={id} className="grid min-w-0 gap-1 rounded-lg border p-3 wrap-anywhere">
-                <span>{source}</span>
-                <span>
-                  {targetLabels[target.type]} · <TargetReference target={target} label={label} />
-                  {archived ? " · Archived" : ""}
-                </span>
-                {!archived && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="w-fit"
-                    disabled={pending}
-                    aria-label={removeLinkName(destination, targetId(target), source)}
-                    onClick={() => void change(id)}
-                  >
-                    Remove link
-                  </Button>
-                )}
-              </li>
-            );
-          })}
+          {data.associations.map(
+            ({ id, agent, target, label, archived, origin, firstStreamId }) => {
+              const source = agentLabel(
+                typeof firstStreamId === "string" ? { ...agent, streamId: firstStreamId } : agent,
+                linkAgentTypes[id],
+              );
+              const destination = `${targetLabels[target.type]} · ${target.type === "workSession" ? workSessionText(label) : label}`;
+              return (
+                <li key={id} className="grid min-w-0 gap-1 rounded-lg border p-3 wrap-anywhere">
+                  <span>
+                    {source}
+                    {typeof origin === "string" &&
+                      (origin === "automatic" ? " · Automatic" : " · Manual")}
+                  </span>
+                  <span>
+                    {targetLabels[target.type]} · <TargetReference target={target} label={label} />
+                    {archived ? " · Archived" : ""}
+                  </span>
+                  {!archived && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="w-fit"
+                      disabled={pending}
+                      aria-label={removeLinkName(destination, targetId(target), source)}
+                      onClick={() => void change(id)}
+                    >
+                      Remove link
+                    </Button>
+                  )}
+                </li>
+              );
+            },
+          )}
         </ul>
       </section>
     </>

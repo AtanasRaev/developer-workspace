@@ -385,6 +385,7 @@ describe("fresh migration", () => {
       ).toEqual([
         `ALTER TABLE "Feedback" ALTER COLUMN "status" SET DEFAULT 'NEW'::"FeedbackStatus";`,
         'ALTER TABLE "HerdrAgentProfile" ALTER COLUMN "revision" SET DEFAULT 1;',
+        'ALTER TABLE "HerdrAssociation" ALTER COLUMN "automatic" SET DEFAULT false;',
         'ALTER TABLE "HerdrDevice" ALTER COLUMN "needsBaseline" SET DEFAULT true;',
         `ALTER TABLE "User" ALTER COLUMN "platformRole" SET DEFAULT 'USER'::"PlatformRole";`,
         'ALTER TABLE "UserPreferences" ALTER COLUMN "onboardingHidden" SET DEFAULT false;',
@@ -399,6 +400,12 @@ describe("fresh migration", () => {
         WHERE table_schema = ${SCHEMA} AND table_name = 'HerdrAgentProfile' AND column_name = 'revision'
       `,
       ).toEqual([{ column_default: "1" }]);
+      expect(
+        await db.$queryRaw`
+        SELECT column_default, is_nullable FROM information_schema.columns
+        WHERE table_schema = ${SCHEMA} AND table_name = 'HerdrAssociation' AND column_name = 'automatic'
+      `,
+      ).toEqual([{ column_default: "false", is_nullable: "NO" }]);
       const routines = await db.$queryRaw<{ name: string; config: string[] | null }[]>`
         SELECT proname AS name, proconfig AS config FROM pg_proc
         WHERE pronamespace = ${SCHEMA}::regnamespace
@@ -3728,6 +3735,7 @@ it(
       await append(0);
       await append(1);
       const link = await ownerDb.herdrAssociation.create({
+        select: { id: true },
         data: {
           workspaceId,
           userId,
