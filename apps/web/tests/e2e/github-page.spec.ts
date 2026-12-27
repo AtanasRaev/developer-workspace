@@ -218,6 +218,7 @@ async function capture(page: Page, name: string) {
         "confirmation",
         "saving",
         "not-confirmed",
+        "missing-link",
         "conflict",
       ].includes(name) ||
       name.startsWith("history-")
@@ -247,6 +248,7 @@ async function capture(page: Page, name: string) {
             "confirmation",
             "saving",
             "not-confirmed",
+            "missing-link",
             "conflict",
           ].includes(name),
         });
@@ -2090,4 +2092,39 @@ test("Forward during a repository save and Back before the reply show the saved 
   await done.wait;
   await expect(links.getByRole("status")).toBeEmpty();
   await expect(page).toHaveURL(project);
+});
+
+test("A repeated task removal reports a missing link after the first reply is lost", async ({
+  page,
+}) => {
+  const { api, project } = await personalPage(page);
+  const id = await create(page, api + "/tasks", { title: task.title, type: "FEATURE" });
+  const links = api + "/tasks/" + id + "/pull-request-links";
+  const link = await create(page, links, { url: pr.url });
+  const attempts: string[] = [];
+  await page.route(links + "/" + link, async (route) => {
+    expect(route.request().method()).toBe("DELETE");
+    attempts.push(route.request().postData()!);
+    const response = await route.fetch();
+    expect(response.status()).toBe(attempts.length === 1 ? 200 : 404);
+    if (attempts.length === 1) return route.abort();
+    await route.fulfill({ response });
+  });
+  await page.goto(project + "/tasks/" + id);
+  const section = page.getByRole("region", { name: "Pull requests" });
+  const dialog = page.getByRole("dialog");
+  await section.getByRole("button", { name: "Remove link" }).click();
+  await section.getByRole("button", { name: "Confirm remove" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Not confirmed");
+  await dialog.getByRole("button", { name: "Retry" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "This link is no longer available. The first removal may have succeeded.",
+  );
+  await expect(dialog.getByRole("alert")).toBeFocused();
+  await expect(dialog.getByRole("button")).toHaveText(["Close"]);
+  await expect(section.getByRole("link")).toHaveText(pr.url);
+  expect(attempts).toEqual([attempts[0], attempts[0]]);
+  await capture(page, "missing-link");
+  await dialog.getByRole("button").click();
+  await expect(section.getByText("No pull-request links.")).toBeVisible();
 });

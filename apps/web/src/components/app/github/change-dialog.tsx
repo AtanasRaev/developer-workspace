@@ -3,7 +3,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-import { Failure, message, request } from "./request";
+import { Failure, changeMessage, request } from "./request";
 
 export type Change = {
   path: string;
@@ -26,6 +26,7 @@ export default function ChangeDialog({
   const dialog = useRef<HTMLDialogElement>(null);
   const [result, show] = useState<Result>();
   const { path, body, method, description, validate } = change;
+  const retry = useRef(false);
   const saving = !result;
   const router = useRouter();
   const outstanding = useRef(false);
@@ -61,7 +62,7 @@ export default function ChangeDialog({
         show({ text: method === "POST" ? "Saved." : "Link removed." });
       } catch (e) {
         if (e instanceof Failure && e.status < 500)
-          show({ failure: e, text: message(e, "The link could not be changed.") });
+          show({ failure: e, text: changeMessage(e, method, retry.current) });
         else show({ retry: true, text: "Not confirmed. The server did not confirm the change." });
       } finally {
         clearTimeout(timer);
@@ -107,7 +108,16 @@ export default function ChangeDialog({
             "Saving… This dialog will show the result as soon as GitHub and DevAxis answer."}
         </p>
         <div className="flex flex-wrap justify-end gap-2">
-          {result?.retry && <Button onClick={() => show(undefined)}>Retry</Button>}
+          {result?.retry && (
+            <Button
+              onClick={() => {
+                retry.current = true;
+                show(undefined);
+              }}
+            >
+              Retry
+            </Button>
+          )}
           <Button variant="outline" disabled={saving} onClick={dismiss}>
             Close
           </Button>

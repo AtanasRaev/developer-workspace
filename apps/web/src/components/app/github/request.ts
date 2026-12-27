@@ -96,3 +96,9 @@ export function message(error: unknown, fallback: string) {
 export function refreshAfterChange(error: unknown) {
   return error instanceof Failure && [401, 403, 404, 409].includes(error.status);
 }
+
+export function changeMessage(error: Failure, method: "POST" | "DELETE", retry: boolean) {
+  if (retry && method === "DELETE" && error.status === 404)
+    return "This link is no longer available. The first removal may have succeeded.";
+  return message(error, "The link could not be changed.");
+}

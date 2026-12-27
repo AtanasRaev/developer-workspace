@@ -18,7 +18,7 @@ import {
 } from "@/components/app/github/model";
 import { loss, reason } from "@/components/app/github/status";
 import { visible } from "@/components/app/github/display";
-import { refreshAfterChange } from "@/components/app/github/request";
+import { changeMessage, refreshAfterChange } from "@/components/app/github/request";
 import { invalidatesConnection, Failure, message } from "@/components/app/github/request";
 
 describe("GitHub navigation", () => {
@@ -179,4 +179,19 @@ it("distinguishes hidden marks, format characters and literal escapes", () => {
   expect(visible("\\\u200b")).toBe("\\\\\\u{200B}");
   const emoji = "שלום مرحبا e\u0301 ☀️ 1️⃣ ❤️‍🔥 👨‍👨‍👧‍👦 ©︎";
   expect(visible(emoji)).toBe(emoji);
+});
+
+it("explains a missing link only after an unconfirmed removal", () => {
+  const missing = new Failure(404);
+  expect(changeMessage(missing, "DELETE", true)).toBe(
+    "This link is no longer available. The first removal may have succeeded.",
+  );
+  for (const [status, method, retry] of [
+    [404, "DELETE", false],
+    [404, "POST", true],
+    [403, "DELETE", true],
+  ] as const)
+    expect(changeMessage(new Failure(status), method, retry)).toBe(
+      "This action is no longer allowed. Reload the page.",
+    );
 });
