@@ -186,10 +186,19 @@ export type Selection = Props & {
   view: View;
   ci?: CI;
   close: (changed?: boolean, failure?: Failure) => void;
+  onHistory: () => void;
   commits: (branch: string) => void;
 };
 
-export default function Dialogs({ link, close, view, ci, commits, ...props }: Selection) {
+export default function Dialogs({
+  link,
+  close,
+  view,
+  ci,
+  commits,
+  onWrite,
+  ...props
+}: Selection & { onWrite: () => void }) {
   const { row, api } = props;
   const [editing, edit] = useState(link);
   const [change, send] = useState<Change>();
@@ -205,7 +214,10 @@ export default function Dialogs({ link, close, view, ci, commits, ...props }: Se
     element.showModal();
     return () => element.close();
   }, [editing, change]);
-  if (change) return <ChangeDialog change={change} close={(failure) => close(true, failure)} />;
+  if (change)
+    return (
+      <ChangeDialog onWrite={onWrite} change={change} close={(failure) => close(true, failure)} />
+    );
   function dismiss() {
     // Restore the page before a reload removes the row that opened the dialog.
     dialog.current?.close();

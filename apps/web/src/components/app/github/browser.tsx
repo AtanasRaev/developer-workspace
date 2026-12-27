@@ -30,7 +30,8 @@ import styles from "./rows.module.css";
 type Data = { key: string; list?: List; ci?: GitHubCiStatus; error?: string };
 type Props = { state: GitHubRepositoryState; api: string; owner: boolean; userId: string };
 function go(to: Parameters<typeof query>[0]) {
-  history.pushState(null, "", "?" + query(to));
+  const current = readView(new URLSearchParams(location.search));
+  if (query({ ...current, ...to }) !== query(current)) history.pushState(null, "", "?" + query(to));
 }
 
 type Recovery = {
@@ -212,6 +213,7 @@ export default function Browser({
             view={view}
             repository={state.name}
             open={(row, link, trigger) => {
+              const pathname = location.pathname;
               open({
                 ...props,
                 row,
@@ -220,6 +222,14 @@ export default function Browser({
                 ci: status(row),
                 revision: state.revision,
                 repository: state.name,
+                onHistory() {
+                  // A different list already triggers its own read.
+                  if (
+                    pathname === location.pathname &&
+                    query(readView(new URLSearchParams(location.search))) === query(current)
+                  )
+                    reload();
+                },
                 commits: (branch) => go({ view: "commits", branch }),
                 close(changed, failure) {
                   open();
@@ -287,7 +297,7 @@ function BranchFilter({ branch }: { branch: string }) {
         Show commits
       </Button>
       {branch && (
-        <Button variant="outline" onClick={() => go({ view: "commits" })}>
+        <Button variant="outline" onClick={() => go({ view: "commits", branch: "" })}>
           Default branch
         </Button>
       )}

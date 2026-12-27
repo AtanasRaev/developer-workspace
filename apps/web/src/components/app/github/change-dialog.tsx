@@ -1,5 +1,6 @@
 "use client";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Failure, message, request } from "./request";
@@ -15,26 +16,44 @@ type Result = { text: string; failure?: Failure; retry?: boolean };
 
 export default function ChangeDialog({
   change,
+  onWrite,
   close,
 }: {
   change: Change;
+  onWrite?: () => void;
   close: (failure?: Failure) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [result, show] = useState<Result>();
   const { path, body, method, description, validate } = change;
   const saving = !result;
+  const router = useRouter();
+  const outstanding = useRef(false);
+  const restore = useEffectEvent((event: PageTransitionEvent) => {
+    if (event.persisted) {
+      outstanding.current = false;
+      close();
+    }
+  });
   useLayoutEffect(() => {
     const element = dialog.current!;
     element.showModal();
-    return () => element.close();
-  }, []);
+    window.addEventListener("pageshow", restore);
+    return () => {
+      window.removeEventListener("pageshow", restore);
+      element.close();
+      // Navigation bypasses dismissal. Invalidate cached pages even if no reply arrives.
+      if (outstanding.current) router.refresh();
+    };
+  }, [router]);
   useEffect(() => {
     if (!saving) return;
     const controller = new AbortController();
     const { signal } = controller;
     const timer = setTimeout(() => controller.abort(), 15000);
     async function send() {
+      if (onWrite) onWrite();
+      else outstanding.current = true;
       try {
         const { data } = await request<{ id: string }>(path, { method, body, signal });
         if (!data.id) throw new Error();
@@ -55,9 +74,10 @@ export default function ChangeDialog({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [saving, method, path, body, validate]);
+  }, [saving, method, path, body, validate, onWrite]);
   function dismiss() {
     if (!result) return;
+    outstanding.current = false;
     dialog.current?.close();
     close(result.failure);
   }

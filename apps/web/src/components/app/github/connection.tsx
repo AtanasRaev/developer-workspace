@@ -9,7 +9,16 @@ import type {
 } from "@devws/contracts";
 import { githubRepositoryUrl } from "@devws/contracts/github-repository-values";
 import { useRouter } from "next/navigation";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffectEvent,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { EmptyState } from "@/components/ui/surfaces";
@@ -181,7 +190,18 @@ export function Connection({
   );
   const [failedList, fail] = useState<{ path: string; error: string }>();
   const action = useRef<AbortController | null>(null);
-  const authorization = useRef(false);
+  const changed = useRef<"writing" | "dismissed">(undefined);
+  const markChanged = useCallback(() => {
+    changed.current = "writing";
+  }, []);
+  const dismiss = useEffectEvent((event: Event) => {
+    if (changed.current === "writing") {
+      changed.current = "dismissed";
+      if (event.type === "popstate") dialog?.onHistory();
+    }
+    open(undefined);
+  });
+  const operation = useRef<GitHubFlowWrite["action"] | GitHubRepositoryWrite["action"]>(undefined);
   useLayoutEffect(() => {
     function cancel() {
       action.current?.abort();
@@ -197,13 +217,10 @@ export function Connection({
       if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)
         return;
       const link = event.target instanceof Element && event.target.closest("a");
-      if (link && !link.target && action.current && authorization.current) {
+      if (link && !link.target && action.current && operation.current === "start") {
         cancel();
         setPending(false);
       }
-    }
-    function dismiss() {
-      open(undefined);
     }
     window.addEventListener("popstate", dismiss);
     window.addEventListener("pagehide", dismiss);
@@ -211,6 +228,11 @@ export function Connection({
     window.addEventListener("pagehide", cancel);
     window.addEventListener("pageshow", restore);
     return () => {
+      if (
+        changed.current ||
+        (action.current && operation.current !== "start" && operation.current !== "preview")
+      )
+        router.refresh();
       cancel();
       window.removeEventListener("popstate", dismiss);
       window.removeEventListener("pagehide", dismiss);
@@ -218,7 +240,7 @@ export function Connection({
       window.removeEventListener("pagehide", cancel);
       window.removeEventListener("pageshow", restore);
     };
-  }, [path]);
+  }, [path, router]);
   useEffect(() => {
     const url = new URL(location.href);
     if (url.searchParams.has("github")) {
@@ -267,7 +289,7 @@ export function Connection({
     if (!owner || action.current || pending || !!dialog) return;
     const controller = new AbortController();
     action.current = controller;
-    authorization.current = input.action === "start";
+    operation.current = input.action;
     const origin = location.href;
     setPending(true);
     setError("");
@@ -531,7 +553,10 @@ export function Connection({
       {state && url && !archived && !pending && !error && (
         <Suspense fallback={<p role="status">Loading GitHub items…</p>}>
           <Browser
-            open={open}
+            open={(selection) => {
+              if (changed.current) changed.current = "dismissed";
+              open(selection);
+            }}
             restrict={restrict}
             failedList={failedList}
             recheck={(failure) => {
@@ -548,7 +573,7 @@ export function Connection({
       )}
       {dialog && (
         <Suspense fallback={<p role="status">Opening…</p>}>
-          <Dialogs {...dialog} />
+          <Dialogs {...dialog} onWrite={markChanged} />
         </Suspense>
       )}
     </>
