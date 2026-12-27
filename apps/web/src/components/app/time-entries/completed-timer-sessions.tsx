@@ -1,9 +1,10 @@
 import type { CompletedTimerSessionItem } from "@devws/contracts";
 import Link from "next/link";
-import { ConnectedPullRequestPicker } from "@/components/app/projects/connected-pull-request-picker";
+import { Saved } from "@/components/app/github/saved";
+import type { attachmentList } from "@/modules/github-repositories/attachments";
 import { buttonVariants } from "@/components/ui/button";
 import { toLocalTime } from "./local-time";
-import { RemoveSessionPullRequest } from "./remove-session-pull-request";
+import { Remove } from "../github/remove";
 
 export function CompletedTimerSessions({
   items,
@@ -12,7 +13,8 @@ export function CompletedTimerSessions({
   pagePath,
   cursors,
   archived,
-  connectionRevision,
+  attachments,
+  rights,
 }: {
   items: CompletedTimerSessionItem[];
   timeZone: string;
@@ -20,7 +22,8 @@ export function CompletedTimerSessions({
   pagePath: string;
   cursors: { entries?: string; sessions?: string; next: string | null };
   archived: boolean;
-  connectionRevision: number | null;
+  attachments: Map<string, Awaited<ReturnType<typeof attachmentList>>>;
+  rights?: { canRemove: boolean; canAdd: boolean };
 }) {
   function href(sessionCursor?: string) {
     const params = new URLSearchParams();
@@ -70,6 +73,7 @@ export function CompletedTimerSessions({
                   <>
                     {pullRequest.canOpen ? (
                       <a
+                        target="_blank"
                         href={`${path}/${pullRequest.id}`}
                         rel="noreferrer"
                         referrerPolicy="no-referrer"
@@ -90,20 +94,28 @@ export function CompletedTimerSessions({
                         </time>
                       </p>
                     )}
-                    {!archived && (
-                      <RemoveSessionPullRequest path={path} associationId={pullRequest.id} />
+                    {!archived && (rights?.canRemove ?? true) && (
+                      <Remove
+                        path={path}
+                        body={{ associationId: pullRequest.id }}
+                        label="Remove pull request"
+                        confirm={
+                          !pullRequest.canOpen ||
+                          !!pullRequest.mergeStatus ||
+                          rights?.canAdd === false
+                        }
+                      />
                     )}
                   </>
-                ) : connectionRevision !== null ? (
-                  <ConnectedPullRequestPicker
-                    repositoryPath={`${apiBase}/github-repository`}
-                    savePath={path}
-                    revision={connectionRevision}
-                    target="session"
-                  />
                 ) : (
                   <p className="text-muted-foreground">No pull request linked.</p>
                 )}
+                <Saved
+                  list={attachments.get(id)!}
+                  path={apiBase + "/completed-timer-sessions/" + id}
+                  github={pagePath.slice(0, pagePath.lastIndexOf("/")) + "/github"}
+                  active={!archived}
+                />
               </li>
             );
           })}
