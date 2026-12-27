@@ -246,9 +246,9 @@ With [local approval and server support](v0.7-herdr.md#durable-connector-mode-im
 
 The connector can use an agent process or an attached container client as proof. The program name must match the reported agent. For Node.js and Bun the script name must match. Only attached `exec` commands that start the agent directly qualify for Docker, Docker Compose, Podman and nerdctl. Every container `run` has level c. A replacement inside the same command can go undetected.
 
-For a shell, a detached command or unknown options, only continuous observation can keep a run ID. A change of the visible program requires a fresh report. The connector compares unknown program names only in memory. After a restart, an unknown program needs a new report.
+For a shell, a detached command or unknown options, only continuous observation can keep a run ID. A change of the visible program requires a fresh report. The connector compares unknown program names only in memory. After a restart, an unknown program needs a new report. A changing foreground title can look like repeated program replacements even when the arguments stay the same.
 
-At all three levels, each place has two retries for missing evidence or an old report. The connector keeps its last acknowledged status during these retries. It processes all other places on each list. After two unsuccessful retries it omits the place and keeps the accepted run open. See [the results for each reading](v0.7-herdr.md#reading-one-terminal-place-implemented).
+At all three levels, each place has two retries for missing evidence or an old report. During continuous coverage, the connector keeps the last acknowledged status for these retries. A gap clears that status. The latest report owner and time stay separate from the pending request. A confirmed exit takes priority over a missing foreground. It processes all other places on each list. After two unsuccessful retries it omits the place and keeps the accepted run open. See [the results for each reading](v0.7-herdr.md#reading-one-terminal-place-implemented).
 
 At level c, a replacement inside the same shell can go undetected. A gap or a connector restart starts a new session. See the [three levels of proof](v0.7-herdr.md#durable-connector-mode-implemented-b2-part-2).
 
