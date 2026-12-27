@@ -281,6 +281,12 @@ function status(path: string, output: Output) {
   }
 }
 
+export function installedStateDirectory() {
+  const path = unitPath();
+  checkParents(dirname(path));
+  return readUnit(path)?.settings.directory;
+}
+
 function unitPath() {
   const config = process.env.XDG_CONFIG_HOME || join(homedir(), ".config");
   return join(config, "systemd", "user", unit);

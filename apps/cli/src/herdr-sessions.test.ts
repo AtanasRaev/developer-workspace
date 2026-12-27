@@ -140,6 +140,30 @@ test("absence alone keeps the slot, exits cover accepted runs only", async (t) =
   book.resolve(approval, true);
   assert.equal(load().plan().after.open.length, 1);
 });
+test("an exit during an outage cannot end the next run in the same slot", async (t) => {
+  const { load, list, approval, stage } = await setup(t);
+  const book = load();
+  const first = list(book, [agent("t1")]);
+  stage(book, first);
+  book.resolve(approval, true);
+  list(book, [{ address: "t1", state: "finished" }]);
+  const next = list(book, [agent("t1")]);
+  assert.notDeepEqual(next, first);
+  stage(book, next);
+  book.resolve(approval, true);
+  assert.deepEqual(list(book, [agent("t1")]), next);
+  assert.deepEqual(book.plan().endedSessionIds, []);
+});
+test("a restart remembers the time of the latest report before an incremental upload", async (t) => {
+  const { load, list, approval, stage } = await setup(t);
+  const book = load();
+  const row = agent("t1");
+  stage(book, list(book, [row]));
+  book.resolve(approval, true);
+  list(book, [{ ...row, status_ms: Number(row.status_ms) + 1 }]);
+  book.stage(approval, JSON.stringify({ kind: "observations" }));
+  assert.deepEqual(load().owners, book.owners);
+});
 test("damage, deletion or a different enrollment stops before the next write", async (t) => {
   const { load, expected, file, state, binding, approval } = await setup(t);
   const book = load();

@@ -1,3 +1,4 @@
+import { PassThrough } from "node:stream";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -13,6 +14,7 @@ import { syntheticHttps } from "./fixtures/herdr-https.ts";
 import { manualClock } from "./fixtures/herdr-manual-clock.ts";
 import { fakeHerdr, reply } from "./fixtures/herdr-server.ts";
 import { runHerdrCommand } from "./herdr-command.ts";
+import { HerdrDelivery } from "./herdr-delivery.ts";
 import { HerdrConnector } from "./herdr-connector.ts";
 import { HerdrLocalState } from "./herdr-local-state.ts";
 import { Sessions, bindingFor } from "./herdr-sessions.ts";
@@ -100,7 +102,11 @@ async function setup(
           return;
         }
         if (control.minimum) res.setHeader("Herdr-Minimum-Baseline-At", control.minimum);
-        res.writeHead(control.status).end(control.status === 204 ? undefined : PLANTED);
+        const code =
+          control.status === 400 && !body.includes("durableSessions") && !body.includes("slotId")
+            ? 204
+            : control.status;
+        res.writeHead(code).end(code === 204 ? undefined : PLANTED);
       });
   });
   const ca = getCACertificates();
@@ -213,7 +219,7 @@ for (const hold of ["baseline", "heartbeat", "observations"]) {
 }
 for (const mode of ["old", "no consent", "strict"]) {
   test("legacy compatibility with " + mode, { skip }, async (t) => {
-    const { open, requests, control, status, clock, core } = await setup(
+    const { open, requests, control, status, core } = await setup(
       t,
       "herdr-core",
       mode !== "no consent",
@@ -223,9 +229,8 @@ for (const mode of ["old", "no consent", "strict"]) {
     await open();
     if (mode === "strict") {
       await until(() => core.count("terminal.list") >= 2);
-      control.status = 204;
-      clock.advance(10000);
-      core.event("status");
+      assert.equal(requests[0]?.kind, "baseline");
+      assert.ok("durableSessions" in requests[0]!);
     }
     await until(() => requests.at(-1)?.kind === "heartbeat");
     assert.equal(control.checks, mode === "no consent" ? 0 : 1);
@@ -273,6 +278,7 @@ test(
   { skip },
   async (t) => {
     const { open, core, control, clock, baselines } = await setup(t);
+    const handled = t.mock.method(HerdrDelivery.prototype, "reconciled");
     control.minimum = new Date(clock.now() + 5001).toISOString();
     control.status = 409;
     await open();
@@ -280,7 +286,7 @@ test(
     const first = baselines()[0]!;
     clock.advance(5000);
     core.event("status");
-    await until(() => core.count("terminal.list") >= 2);
+    await until(() => core.count("terminal.list") >= 2 && handled.mock.callCount() >= 2);
     assert.equal(baselines().length, 1);
     clock.advance(90000);
     core.terminals = [alice("blocked")];
@@ -301,19 +307,22 @@ test(
   { skip },
   async (t) => {
     const { open, core, clock, baselines, change } = await setup(t);
+    const handled = t.mock.method(HerdrDelivery.prototype, "reconciled");
+    const processed = (count: number) =>
+      until(() => core.count("terminal.list") >= count && handled.mock.callCount() >= count);
     await open();
-    await until(() => core.count("terminal.list") >= 2);
+    await processed(2);
     clock.advance(58000);
     change(alice(), bob);
-    await until(() => core.count("terminal.list") >= 4);
+    await processed(4);
     assert.equal(baselines()[1]!.gapBeforeBaseline, true);
     clock.jump(-5000);
     change(alice());
-    await until(() => core.count("terminal.list") >= 5);
+    await processed(5);
     assert.equal(baselines().length, 2);
     clock.advance(6000);
     change(alice());
-    await until(() => core.count("terminal.list") >= 7);
+    await processed(7);
     assert.equal(baselines()[2]!.gapBeforeBaseline, true);
     clock.jump(120000);
     change();
@@ -323,3 +332,66 @@ test(
     assert.equal(baselines()[3]!.gapBeforeBaseline, true);
   },
 );
+
+test(
+  "the login notice names both identifiers before the hidden prompt and status reveals no settings",
+  { skip },
+  async (t) => {
+    const { runtime } = await fakeHerdrCore(t);
+    const original = process.env;
+    process.env = {
+      ...original,
+      DBUS_SESSION_BUS_ADDRESS: "unix:path=/synthetic",
+      XDG_CONFIG_HOME: runtime,
+    };
+    t.after(() => {
+      process.env = original;
+    });
+    const io = { input: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() };
+    await assert.rejects(
+      runHerdrCommand(
+        [
+          "login",
+          "--durable",
+          "--state",
+          runtime,
+          "--provider",
+          "herdr-core",
+          "--server",
+          "https://example.com",
+          "--device",
+          randomUUID(),
+        ],
+        assert.fail,
+        io,
+      ),
+      /interactive terminal/,
+    );
+    assert.match(
+      String(io.stderr.read()),
+      /irreversible identifier for each terminal place and a random ID for each agent run[\s\S]*Enter the device credential to agree/,
+    );
+    const messages: string[] = [];
+    await runHerdrCommand(["status"], (s) => messages.push(s));
+    assert.deepEqual(messages, ["No installed service. Specify --state for a terminal run."]);
+  },
+);
+
+test("persistent unqualified conflicts stop with a fixed recovery action", { skip }, async (t) => {
+  const { open, core, control, clock, baselines } = await setup(t);
+  control.status = 409;
+  const connector = await open();
+  await until(() => baselines().length === 1);
+  await until(() => connector.pending().length > 0);
+  const end = connector.finished();
+  const poke = setInterval(() => {
+    clock.advance(10000);
+    core.event("status");
+  }, 20);
+  try {
+    await assert.rejects(end, /Enroll a new device/);
+  } finally {
+    clearInterval(poke);
+  }
+  assert.equal(baselines().length, 2);
+});

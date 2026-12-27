@@ -1085,6 +1085,9 @@ test("an inactive unit can be repaired or removed after stop fails", options, as
   assert.match(refused, /unrecognized.*delete it manually/);
   assert.equal(contents(), "foreign");
   writeFileSync(path, damaged);
+  assert.match(await command("remove", missing).end(), /Removed/);
+  assert.ok(!existsSync(path));
+  writeFileSync(path, damaged, { mode: 0o600 });
   assert.match(await command("remove", { ...missing, TEST_FAIL: "stop disable" }).end(), /Removed/);
   assert.ok(!existsSync(path));
 });
@@ -1094,7 +1097,9 @@ test(
   options,
   async (t) => {
     const { install, start, path, calls, command } = await setup(t);
+    assert.match(await start(["status"]).end(), /No installed service/);
     await start(install).end();
+    assert.match(await start(["status"]).end(), /Legacy mode. No local approval/);
     unlinkSync(path);
     const before = calls().length;
     await start(install).end();

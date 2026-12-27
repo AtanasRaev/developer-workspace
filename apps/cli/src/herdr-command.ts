@@ -11,6 +11,7 @@ import { coreEndpoint, runHerdrCoreCheck } from "./herdr-core-check.ts";
 import { checkHerdrCredential } from "./herdr-delivery.ts";
 import { readHerdrHooks } from "./herdr-hooks.ts";
 import {
+  installedStateDirectory,
   installService,
   manageService,
   readCoreLogin,
@@ -23,7 +24,7 @@ import { promptToken } from "./prompt.ts";
 import { parseOrigin } from "./state.ts";
 
 const usage = `Use workspace herdr with one of these commands.
-  workspace herdr status --state <directory>
+  workspace herdr status [--state <directory>]
   workspace herdr login --durable --state <directory> [--provider herdr-core] --server <https-origin> --device <id>
   workspace herdr login|logout [--provider herdr-core] --server <https-origin> --device <id>
   workspace herdr run --server <https-origin> --device <id> --state <directory> --endpoint <socket> --scope <session|workspace-ids> [--hooks]
@@ -113,9 +114,14 @@ export async function runHerdrCommand(
 ) {
   const [verb, ...values] = args;
   if (verb === "status") {
-    if (values.length !== 2 || values[0] !== "--state" || !isAbsolute(values[1]!))
+    if (
+      values.length &&
+      (values.length !== 2 || values[0] !== "--state" || !isAbsolute(values[1]!))
+    )
       throw new CliError(usage);
-    return output(sessionStatus(new HerdrLocalState(values[1]!, Date.now)));
+    const directory = values[1] ?? installedStateDirectory();
+    if (!directory) return output("No installed service. Specify --state for a terminal run.");
+    return output(sessionStatus(new HerdrLocalState(directory, Date.now)));
   }
   const installing = verb === "service" && values[0] === "install";
   if (verb === "service" && !installing) {

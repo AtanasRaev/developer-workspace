@@ -89,7 +89,10 @@ export class HerdrDelivery {
   }
 
   async prepare(approval: Approval, provider: AgentObservation["provider"], signal: AbortSignal) {
-    if (!this.#expected) return;
+    if (!this.#expected) {
+      Sessions.withoutApproval(this.#state, approval);
+      return;
+    }
     const book = new Sessions(this.#state, this.#binding, provider, this.#expected);
     const supported = await supportsSessions(this.#url, signal);
     if (signal.aborted) return;
@@ -410,12 +413,12 @@ export class HerdrDelivery {
         if (this.#stream) this.#stream.lastSentAt = sentAt;
         return;
       }
-      if (status === 400 && book && input.kind === "baseline") {
+      if (status === 400 && book) {
         book.resolve(approval, false);
         book.mode(approval, "legacy");
         this.#sessions = undefined;
         this.#refresh = true;
-        throw new Error("HERDR_INTAKE_UNAVAILABLE");
+        throw new Error("HERDR_BASELINE_CONFLICT");
       }
       if (status === 409) {
         if (

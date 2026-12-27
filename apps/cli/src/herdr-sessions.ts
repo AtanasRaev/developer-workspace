@@ -26,7 +26,7 @@ type Ledger = Update & {
   provider: Provider;
   minimum: number;
   pending?: Pending;
-  mode: "checking" | "durable" | "legacy";
+  mode: "checking" | "durable" | "legacy" | "unapproved";
 };
 export class SessionError extends CliError {}
 const lost =
@@ -66,7 +66,8 @@ function read(state: HerdrLocalState) {
 }
 export function sessionStatus(state: HerdrLocalState) {
   const data = read(state);
-  if (!data) return "Legacy mode. No local approval for durable sessions.";
+  if (!data || data.mode === "unapproved")
+    return "Legacy mode. No local approval for durable sessions.";
   if (data.mode === "legacy") return "Legacy mode. The server did not confirm support.";
   if (data.mode === "checking") return "Legacy mode. Waiting for the server check.";
   if (data.stored >= 65536) return "Durable mode. " + full;
@@ -113,6 +114,13 @@ export class Sessions {
     this.#data = data;
     this.#boot = boot;
     this.#restoreOwners();
+  }
+  static withoutApproval(state: HerdrLocalState, approval: Approval) {
+    const data = read(state);
+    if (!data || data.mode === "unapproved") return;
+    data.mode = "unapproved";
+    delete data.pending;
+    state.writeSessions({ data, check: seal(data) }, approval);
   }
   static approve(state: HerdrLocalState, binding: string, provider: Provider) {
     const previous = read(state);
@@ -165,11 +173,8 @@ export class Sessions {
     this.#present.clear();
   }
   finish(slot: string) {
-    if (
-      this.#data.open.some((r) => r.slotId === slot) ||
-      this.pending?.after?.open.some((r) => r.slotId === slot)
-    )
-      this.#finished.add(slot);
+    for (const run of [...this.#data.open, ...(this.pending?.after?.open ?? [])])
+      if (run.slotId === slot) this.#finished.add(run.agentSessionId);
   }
   terminal(id: string) {
     return createHmac("sha256", this.key)
@@ -193,7 +198,7 @@ export class Sessions {
       this.#boot === this.#data.boot &&
       previous.proof === proof &&
       previous.agentType === agentType &&
-      !this.#finished.has(slot);
+      !this.#finished.has(previous.agentSessionId);
     const agentSessionId = same ? previous.agentSessionId : randomUUID();
     this.#present.set(slot, {
       slotId: slot,
@@ -217,7 +222,7 @@ export class Sessions {
       }
       if (
         current ||
-        this.#finished.has(run.slotId) ||
+        this.#finished.has(run.agentSessionId) ||
         (this.#data.boot && this.#boot && this.#data.boot !== this.#boot)
       )
         endedSessionIds.push(run.agentSessionId);
@@ -230,6 +235,11 @@ export class Sessions {
   stage(approval: Approval, body: string, after?: Update) {
     if (this.pending || Buffer.byteLength(body) > HERDR_MAX_BODY_BYTES)
       throw new SessionError(lost);
+    // Keep an old status from moving to a different process after a crash.
+    for (const run of this.#data.open) {
+      const current = this.#present.get(run.slotId);
+      if (current?.agentSessionId === run.agentSessionId) run.since = current.since;
+    }
     this.#data.pending = { body, approvalId: approval.id, after };
     this.#save(approval);
   }
@@ -240,8 +250,8 @@ export class Sessions {
       const input = HerdrSubmissionInput.parse(JSON.parse(pending.body));
       if (pending.after) {
         Object.assign(this.#data, pending.after);
-        for (const slot of this.#finished)
-          if (!this.#data.open.some((r) => r.slotId === slot)) this.#finished.delete(slot);
+        for (const id of this.#finished)
+          if (!this.#data.open.some((r) => r.agentSessionId === id)) this.#finished.delete(id);
         this.#restoreOwners();
       }
       minimum = Date.parse(input.sentAt) + (input.kind === "heartbeat" ? 0 : 1);
