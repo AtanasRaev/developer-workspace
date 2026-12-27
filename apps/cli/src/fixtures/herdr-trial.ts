@@ -231,7 +231,16 @@ async function openSocket(
   }
   return {
     close,
-    async restart() {
+    queuedIds() {
+      return connector.pending().flatMap((r) => ("kind" in r ? [] : [r.agentSessionId]));
+    },
+    async gap() {
+      next = waitForList();
+      core.notify({ method: "missed" });
+      await ready();
+    },
+    async restart(withdraw = false) {
+      if (withdraw) connector.stop();
       await connector.close();
       next = waitForList();
       await start();

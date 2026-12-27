@@ -1661,7 +1661,8 @@ it.each(connectorGroups)(
           const split = replace || (kind === "shell" && network === 2);
           expect(active === first).toBe(!split);
           expect(result.rows).toHaveLength(2 + Number(split));
-          // Legacy links and counts start again for each changed set.
+          // Both modes can see these commands. This bound applies to these
+          // histories only. An interactive shell is tested separately.
           const legacySessions = 1 + Number(neighbor) + (1 + Number(!neighbor));
           expect(result.rows.length).toBeLessThanOrEqual(legacySessions);
           expect(result.rows.filter((r) => r.ended).map((r) => r.agentSessionId)).toEqual(
@@ -1996,8 +1997,9 @@ it.each(connectorGroups)(
         workspaceId,
         project,
         trial,
-        async ({ socket, link, snapshot, baselines, submissions, control }) => {
-          const { step } = await socket();
+        async ({ clock, socket, link, snapshot, baselines, submissions, control }) => {
+          const driver = await socket();
+          const { step } = driver;
           const programs = ["codex", "docker compose exec x codex", "docker exec x bash"];
           const left = programs[trial % 3]!;
           const right = programs[(trial + 1) % 3]!;
@@ -2052,6 +2054,44 @@ it.each(connectorGroups)(
           expect(result.device.attention.map((o) => o.agentSessionId)).toEqual(
             ids.filter((_, i) => previous[i] === "blocked"),
           );
+
+          // Follow the same two places across a break. On an outage, SSH
+          // reports while the earlier baseline is pending. Bash cannot reuse it.
+          control.lose = false;
+          const a: TrialRow = ["t1", left, previous[0]!, clock.now() + 100];
+          const b: TrialRow = ["t2", "ssh host", "working", clock.now() + 100];
+          const stale: TrialRow = ["t2", "bash", "working", b[3]];
+          if (network >= 2) {
+            control.offline = true;
+            const start = control.attempts.length;
+            await step([a]);
+            expect(control.attempts.slice(start)).toEqual(Array(3).fill(control.attempts[start]));
+            await step([a, b]);
+            control.offline = false;
+          }
+          if (network % 2) await driver.restart();
+          else await driver.gap();
+          if (network >= 2) {
+            await step([a, stale], 9000);
+            expect(control.attempts.at(-2)).toBe(control.attempts.at(-3));
+            await step([a, stale]);
+            expect(baselines().at(-1)!.observations).toHaveLength(1);
+          }
+          await step([a, b]);
+          const last = baselines().at(-1)!;
+          expect(last.gapBeforeBaseline).toBe(network < 2);
+          expect(last.observations).toHaveLength(2);
+          const split = trial % 3 === 2;
+          const after = await snapshot();
+          expect(after.rows).toHaveLength(3 + Number(split));
+          expect(
+            after.rows
+              .filter((row) => row.ended)
+              .map((row) => row.agentSessionId)
+              .sort(),
+          ).toEqual((split ? ids : [ids[1]!]).slice().sort());
+          expect(after.link.streamId === after.device.streamId).toBe(!split);
+          expect(after.device.activity.byAgentType).toMatchObject([{ attentionEvents: alerts }]);
           expect(control.responses.every((s) => s === 204)).toBe(true);
         },
       );
@@ -2082,12 +2122,15 @@ it.each([58400, 61000, 95000])("drops held evidence before a gap at %i ms", asyn
         endedSessionIds: [],
       });
       await step([["t1", command, "blocked", 2000], other], 1000);
+      expect(baselines().map((b) => b.gapBeforeBaseline)).toEqual([false, true, false]);
       expect(baselines().at(-1)!.observations).toContainEqual(
         expect.objectContaining({ agentSessionId: id, status: "blocked" }),
       );
       const result = await snapshot();
       expect(result.device.attention).toEqual([]);
-      expect(result.device.activity.byAgentType).toMatchObject([{ attentionEvents: 0 }]);
+      expect(result.device.activity.byAgentType).toMatchObject([
+        { attentionEvents: 0, observedMilliseconds: { working: Math.min(elapsed, 90000) } },
+      ]);
       expect(result.rows).toHaveLength(2);
       expect(result.link.agentSessionId).toBe(id);
       expect(control.responses.every((s) => s === 204)).toBe(true);
@@ -2188,5 +2231,203 @@ it.each(["pane_closed", "pane_moved"] as const)(
           "herdr",
         );
       }
+  },
+);
+
+// Cross each state at the receipt boundary with every interruption. A change of
+// approval stops the old sender and starts a new one on the same enrollment.
+const boundaries = [
+  "gap",
+  "restart",
+  "503 series",
+  "clock back",
+  "clock forward",
+  "support lost",
+  "approval withdrawn",
+  "terminal closed",
+] as const;
+const phases = [
+  "hold",
+  "temporary ID",
+  "provisional ID",
+  "owner",
+  "pending baseline",
+  "first heartbeat",
+  "finished",
+] as const;
+type TrialRow = [string, string | null, string, number];
+it.each(phases.flatMap((phase) => boundaries.map((event) => ({ phase, event }))))(
+  "receipt boundary: $phase / $event",
+  async ({ phase, event }) => {
+    await connectorTrial(
+      runtime,
+      userId,
+      workspaceId,
+      await connectorProject(),
+      652,
+      async ({ socket, control, clock, baselines, submissions, deviceId }) => {
+        const driver = await socket();
+        const temporary = phase === "temporary ID";
+        const pending = phase !== "hold" && !temporary;
+        const heartbeat = phase === "first heartbeat";
+        const withdrawn = event === "approval withdrawn";
+        const closed = event === "terminal closed" || phase === "finished";
+        const initial: TrialRow = ["t1", temporary ? "vim" : "codex", "working", 1000];
+        const next: TrialRow = ["t1", "docker compose exec x codex", "blocked", 2000];
+        const missing: TrialRow = ["t1", null, "blocked", 2000];
+        const finish: TrialRow = ["t1", "finished", "done", 2000];
+        const neighbor: TrialRow = ["t2", "codex", "idle", 1000];
+        control.offline = pending && !heartbeat;
+        control.failHeartbeat = heartbeat;
+        await driver.step([initial]);
+        const first = baselines()[0]!.observations[0]!;
+        if (phase === "hold") await driver.step([missing]);
+        if (phase === "owner" || phase === "provisional ID") await driver.step([next]);
+        if (phase === "finished") await driver.step([finish]);
+        const provisional = driver.queuedIds().at(-1);
+        if (phase === "provisional ID") {
+          expect(provisional).toBeDefined();
+          expect(provisional).not.toBe(first.agentSessionId);
+        }
+        if (pending)
+          expect(control.attempts.slice(-3)).toEqual(Array(3).fill(control.attempts.at(-1)));
+        const last =
+          phase === "hold"
+            ? missing
+            : phase === "owner"
+              ? (["t1", "bash", "blocked", 2000] as TrialRow)
+              : phase === "provisional ID"
+                ? next
+                : initial;
+        const rows = closed ? [neighbor] : [last, neighbor];
+        switch (event) {
+          case "gap":
+            await driver.gap();
+            break;
+          case "support lost":
+            control.support = false;
+            await driver.restart();
+            break;
+          case "approval withdrawn":
+          case "restart":
+            await driver.restart(withdrawn);
+            break;
+          case "clock back":
+          case "clock forward":
+            clock.jump(event === "clock back" ? -5000 : 5000);
+            await driver.step(rows);
+            break;
+          case "terminal closed":
+            await driver.step([finish]);
+            break;
+          case "503 series": {
+            control.offline = true;
+            const start = control.attempts.length;
+            await driver.step(rows, 9000);
+            expect(control.attempts.slice(start)).toEqual(Array(3).fill(control.attempts[start]));
+            if (pending) expect(control.attempts[start]).toBe(control.attempts[start - 1]);
+            break;
+          }
+        }
+        const before = control.attempts.length;
+        control.offline = control.failHeartbeat = false;
+        await driver.step(rows, 9000);
+        if (pending || event === "503 series") {
+          if (withdrawn) expect(control.attempts[before]).not.toBe(control.attempts[before - 1]);
+          else {
+            expect(control.attempts[before]).toBe(control.attempts[before - 1]);
+            if (!heartbeat)
+              expect(submissions()[before + 1]).toMatchObject({
+                kind: "heartbeat",
+                sequence: 1,
+                streamId: submissions()[before]!.streamId,
+              });
+          }
+        }
+        await driver.step(rows);
+        if (event === "support lost") {
+          expect(baselines().at(-1)!.durableSessions).toBeUndefined();
+          control.support = true;
+          await driver.restart();
+          await driver.step(rows);
+        }
+        const recovered = baselines().at(-1)!;
+        expect(recovered.durableSessions).toBe(true);
+        if (event !== "terminal closed") expect(recovered.gapBeforeBaseline).toBe(true);
+        expect(recovered.observations.filter((o) => o.status === "idle")).toHaveLength(1);
+        const target = recovered.observations.find((o) => o.slotId === first.slotId);
+        const firstAccepted = !withdrawn || !pending || heartbeat;
+        const replaced = temporary || phase === "provisional ID";
+        if (closed || phase === "hold" || phase === "owner") expect(target).toBeUndefined();
+        else {
+          expect(target?.status).toBe(last[2]);
+          expect(target!.agentSessionId === first.agentSessionId).toBe(firstAccepted && !replaced);
+          if (phase === "provisional ID") {
+            const restarted = withdrawn || event === "restart" || event === "support lost";
+            expect(target!.agentSessionId === provisional).toBe(!restarted);
+          }
+        }
+        const saved = await runtime.herdrAgentSession.findMany({
+          where: { deviceId, agentSessionId: first.agentSessionId },
+        });
+        expect(saved.map((r) => r.ended)).toEqual(firstAccepted ? [closed || replaced] : []);
+        expect(control.responses.every((s) => s === 204)).toBe(true);
+      },
+    );
+  },
+);
+
+it("excludes interactive Bash from the count comparison because only durable mode sees it", async () => {
+  const project = await connectorProject();
+  for (const legacy of [true, false]) {
+    await connectorTrial(
+      runtime,
+      userId,
+      workspaceId,
+      project,
+      652,
+      async ({ socket, baselines, control }) => {
+        const { step } = await socket(legacy);
+        for (let i = 0; i < 4; i++) await step([["t1", "bash", "working", 1000]]);
+        expect(baselines()).toHaveLength(1);
+        expect(baselines()[0]!.observations).toHaveLength(legacy ? 0 : 1);
+        expect(control.responses).toEqual([204, 204]);
+      },
+    );
+  }
+});
+it.each([false, true])(
+  "keeps the argument vector fixed while the visible title changes: %s",
+  async (changing) => {
+    await connectorTrial(
+      runtime,
+      userId,
+      workspaceId,
+      await connectorProject(),
+      652,
+      async ({ socket, baselines, snapshot, link, control }) => {
+        const { step } = await socket();
+        for (let i = 0; i < 10; i++) {
+          await step([
+            [
+              "t1",
+              "wrapper fixed",
+              i % 2 ? "blocked" : "working",
+              1000 + i,
+              42,
+              "PLANTED state editor-v" + (changing ? i : 0),
+            ],
+          ]);
+          if (i === 0) await link(baselines()[0]!.observations[0]!.agentSessionId);
+        }
+        const result = await snapshot();
+        expect(result.device.activity.byAgentType).toMatchObject([
+          { sessions: changing ? 10 : 1, attentionEvents: changing ? 0 : 5 },
+        ]);
+        expect(result.link.streamId === result.device.streamId).toBe(!changing);
+        expect(control.attempts.join("")).not.toMatch(/PLANTED|editor-v|wrapper/);
+        expect(control.responses.every((s) => s === 204)).toBe(true);
+      },
+    );
   },
 );

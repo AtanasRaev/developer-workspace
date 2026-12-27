@@ -40,11 +40,12 @@ export async function connectorTrial(
   const control = controls();
   const seen = new Set<string>();
   const db = vi.spyOn(database, "getDb").mockReturnValue(runtime);
-  const schema = vi.spyOn(api, "supportsSessions").mockResolvedValue(true);
+  const schema = vi.spyOn(api, "supportsSessions").mockImplementation(async () => control.support);
   const post = vi.spyOn(api, "postAcknowledgment").mockImplementation(async (url, token, body) => {
     control.attempts.push(body);
     if (control.offline) return { status: 503 };
     const input = HerdrSubmissionInput.parse(JSON.parse(body));
+    if (input.kind === "heartbeat" && control.failHeartbeat) return { status: 503 };
     if (input.kind === "heartbeat" && control.delay) {
       clock.advance(control.delay);
       control.delay = 0;
@@ -135,7 +136,9 @@ async function openDriver(
       ) => Promise<void>;
       socket: (legacy?: boolean) => Promise<{
         close: () => Promise<void>;
-        restart: () => Promise<void>;
+        restart: (withdraw?: boolean) => Promise<void>;
+        gap: () => Promise<void>;
+        queuedIds: () => string[];
         step: (
           rows: [string, string | null, string?, number?, number?, string?][],
           elapsed?: number,
@@ -212,6 +215,8 @@ function controls() {
   return {
     close: undefined as (() => Promise<void>) | undefined,
     stopAt: 0,
+    support: true,
+    failHeartbeat: false,
     offline: false,
     lose: false,
     revoked: false,
