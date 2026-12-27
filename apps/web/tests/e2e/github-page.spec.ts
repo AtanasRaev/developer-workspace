@@ -1202,3 +1202,111 @@ test("Shows invisible branch characters and sends the original name. Checks a re
   await dialog.getByRole("button", { name: "Remove link" }).press("Enter");
   await expect(dialog.getByRole("button", { name: "Confirm remove" })).toBeVisible();
 });
+
+test("Back restores the project summary after connect, choice and check in the same document", async ({
+  page,
+}) => {
+  await deleteE2eUsers([E2E_USERS.githubPullRequests.email]);
+  await signUp(page, E2E_USERS.githubPullRequests);
+  await bindE2eGitHubPullRequestWorkspace();
+  const workspace = (await (await page.request.get("/api/v1/workspaces")).json()).data[0].id;
+  const base = "/api/v1/workspaces/" + workspace + "/projects";
+  const f = await fake(page);
+  const pilot = {
+    ...connected,
+    name: "Synthetic/Repo",
+    url: "https://github.com/Synthetic/Repo",
+    canVerify: true,
+    capabilities: undefined,
+  };
+  for (const action of ["connect", "choose", "check"]) {
+    const id = await create(page, base, { name: "History " + action });
+    const project = base.replace("/api/v1", "/app") + "/" + id;
+    const endpoint = base + "/" + id + "/github-repository";
+    f.connection =
+      action === "check"
+        ? { ...pilot, status: "access_lost", url: null }
+        : { ...disconnected, canVerify: true };
+    f.flow =
+      action === "choose"
+        ? { ...choose, candidates: [{ ...choose.candidates[0], name: pilot.name }] }
+        : { status: "expired" };
+    await page.route(endpoint + (action === "choose" ? "/flow" : ""), async (route) => {
+      if (route.request().method() === "GET") return route.fallback();
+      const body = route.request().postDataJSON();
+      if (body.action === "preview")
+        return route.fulfill({
+          json: { data: { preview: { name: pilot.name, confirmation: "test" } } },
+        });
+      expect(body.action).toBe(action);
+      await seedGitHubRepository(id, true);
+      f.connection = pilot;
+      return route.fulfill({ json: { data: { state: pilot } } });
+    });
+    await page.goto(project);
+    const summary = page.getByRole("main").locator("header").first();
+    await expect(summary).toContainText("Not connected");
+    const start = await page.evaluate(() => performance.timeOrigin);
+    await summary.getByRole("link", { name: "GitHub" }).click();
+    if (action === "connect") await page.getByRole("button", { name: "Review repository" }).click();
+    await page
+      .getByRole("button", {
+        name: action === "check" ? "Check access" : "Connect repository",
+        exact: true,
+      })
+      .click();
+    await expect(page.getByText("Connected", { exact: true })).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(project);
+    await expect(summary).toContainText(pilot.name);
+    await expect(summary).toContainText("Connected");
+    expect(await page.evaluate(() => performance.timeOrigin)).toBe(start);
+  }
+  await deleteE2eUsers([E2E_USERS.githubPullRequests.email]);
+});
+
+test("Uses the new removal revision after a conflict and moves focus between linked tasks", async ({
+  page,
+}) => {
+  const { path } = await personalPage(page);
+  await fake(page);
+  const other = { ...task, title: "Another linked task", id: randomUUID(), linkId: randomUUID() };
+  let revision = 3,
+    reads = 0;
+  const tasks = [{ ...task }, other];
+  await page.route("**/github-repository/pull-requests?*", (route) => {
+    reads++;
+    return route.fulfill({
+      json: { data: { ...common, items: [{ ...pr, linkedWork: { ...work, tasks } }] } },
+    });
+  });
+  const deletes: number[] = [];
+  await page.route("**/pull-request-links/*", (route) => {
+    deletes.push(route.request().postDataJSON().revision);
+    if (deletes.length === 1) {
+      tasks[0]!.revision = ++revision;
+      return route.fulfill({ status: 409, json: { error: { details: [{ code: "link_stale" }] } } });
+    }
+    tasks.shift();
+    return route.fulfill({ json: { data: { id: task.linkId } } });
+  });
+  await page.goto(path);
+  const manage = page.getByRole("button", { name: /Manage links/ });
+  const dialog = page.getByRole("dialog");
+  const remove = dialog.getByRole("button", { name: "Remove link" });
+  await manage.press("Enter");
+  await remove.first().press("Enter");
+  await expect(dialog.getByRole("alert")).toContainText("link changed");
+  await page.keyboard.press("Escape");
+  await expect.poll(() => reads).toBe(2);
+  await manage.press("Enter");
+  await expect(remove.first()).toHaveAccessibleDescription(task.title);
+  await remove.first().press("Enter");
+  await expect(remove).toHaveCount(1);
+  await expect(remove).toHaveAccessibleDescription(other.title);
+  await expect(remove).toBeFocused();
+  expect(deletes).toEqual([3, 4]);
+  await page.keyboard.press("Escape");
+  await expect(manage).toContainText(other.title);
+  expect(reads).toBe(3);
+});
