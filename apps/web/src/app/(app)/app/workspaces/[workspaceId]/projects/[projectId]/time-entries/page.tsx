@@ -1,4 +1,3 @@
-import { attachmentList } from "@/modules/github-repositories/attachments";
 import { CompletedTimerSessionQuery, ListTimeEntriesQuery } from "@devws/contracts";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -43,16 +42,9 @@ export default async function TimeEntriesPage({ params, searchParams }: TimeEntr
       listTimeEntries(principal, workspaceId, projectId, query.data),
       getPageMe(principal),
       personal ? getProjectTimer(principal, workspaceId) : undefined,
-      listCompletedTimerSessions(principal, workspaceId, projectId, sessionQuery.data),
+      listCompletedTimerSessions(principal, workspaceId, projectId, sessionQuery.data, true),
     ]),
   );
-  const attachments = await loadProjectPage(async () => {
-    const lists = new Map<string, Awaited<ReturnType<typeof attachmentList>>>();
-    // Keep the number of concurrent transactions small, even for a full session page.
-    for (const { id } of sessions?.items ?? [])
-      lists.set(id, await attachmentList(principal, { workspaceId, projectId, sessionId: id }));
-    return lists;
-  });
   const projectPath = `/app/workspaces/${workspaceId}/projects/${projectId}`;
   const pagePath = `${projectPath}/time-entries`;
   const apiBase = `/api/v1/workspaces/${workspaceId}/projects/${projectId}`;
@@ -147,7 +139,7 @@ export default async function TimeEntriesPage({ params, searchParams }: TimeEntr
             next: sessions.pagination.nextCursor,
           }}
           archived={project.archivedAt !== null}
-          attachments={attachments}
+          attachments={sessions.attachments!}
           rights={sessions.rights}
         />
       ) : null}

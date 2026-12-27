@@ -4,7 +4,7 @@ import Link from "next/link";
 import { ManualLinksSection } from "@/components/app/manual-links/manual-links-section";
 import { Saved } from "@/components/app/github/saved";
 import { Remove } from "@/components/app/github/remove";
-import { attachmentList } from "@/modules/github-repositories/attachments";
+import { attachmentPage } from "@/modules/github-repositories/attachments";
 import { TaskAssignmentForm } from "@/components/app/tasks/task-assignment-form";
 import { TaskForm } from "@/components/app/tasks/task-form";
 import {
@@ -34,7 +34,7 @@ export default async function TaskPage({ params }: TaskPageProps) {
   const [links, attachments] = await loadProjectPage(() =>
     Promise.all([
       pullRequestList(principal, workspaceId, projectId, taskId),
-      attachmentList(principal, { workspaceId, projectId, taskId }),
+      attachmentPage(principal, { workspaceId, projectId, taskId }),
     ]),
   );
   const assignees =

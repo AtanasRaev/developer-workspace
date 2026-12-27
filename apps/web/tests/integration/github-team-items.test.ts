@@ -1,3 +1,4 @@
+import { listCompletedTimerSessions } from "@/modules/github-repositories/completed-sessions";
 import * as limits from "@/lib/api/rate-limit";
 import { Client, type QueryConfig, type QueryResult } from "pg";
 import { readContext } from "@/modules/github-repositories/read-context";
@@ -179,6 +180,23 @@ it("filters the session page, cursor, link, attachment, open, removal and person
   await completed(id, projectId, other.userId, rows.at(-1));
   const page = await ok(await call(member, list));
   expect(page.data.map((row: { id: string }) => row.id)).toEqual(own.reverse());
+  const visible = await listCompletedTimerSessions(member, id, projectId, {}, true);
+  expect([...visible.attachments!.keys()]).toEqual(own);
+  const older = await listCompletedTimerSessions(
+    member,
+    id,
+    projectId,
+    { cursor: page.pagination.nextCursor },
+    true,
+  );
+  expect([...older.attachments!.keys()]).toEqual([first]);
+  const single = await ok(await call(member, "listCompletedSessionGitHubAttachments"));
+  expect(older.attachments!.get(first)).toEqual({
+    data: single.data,
+    rights: single.rights,
+    writableOwner: true,
+  });
+  expect(single.data).toMatchObject([{ id: attachment.id, canOpen: true }]);
   const cursor = (key: string) => call(member, list, undefined, undefined, "?cursor=" + key);
   const last = await ok(await cursor(page.pagination.nextCursor));
   expect(last.pagination.nextCursor).toBeNull();

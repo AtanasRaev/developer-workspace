@@ -1,7 +1,7 @@
 import type { CompletedTimerSessionItem } from "@devws/contracts";
 import Link from "next/link";
 import { Saved } from "@/components/app/github/saved";
-import type { attachmentList } from "@/modules/github-repositories/attachments";
+import type { attachmentPage } from "@/modules/github-repositories/attachments";
 import { buttonVariants } from "@/components/ui/button";
 import { toLocalTime } from "./local-time";
 import { Remove } from "../github/remove";
@@ -22,7 +22,7 @@ export function CompletedTimerSessions({
   pagePath: string;
   cursors: { entries?: string; sessions?: string; next: string | null };
   archived: boolean;
-  attachments: Map<string, Awaited<ReturnType<typeof attachmentList>>>;
+  attachments: Map<string, Awaited<ReturnType<typeof attachmentPage>>>;
   rights?: { canRemove: boolean; canAdd: boolean };
 }) {
   function href(sessionCursor?: string) {
@@ -99,11 +99,7 @@ export function CompletedTimerSessions({
                         path={path}
                         body={{ associationId: pullRequest.id }}
                         label="Remove pull request"
-                        confirm={
-                          !pullRequest.canOpen ||
-                          !!pullRequest.mergeStatus ||
-                          rights?.canAdd === false
-                        }
+                        confirm
                       />
                     )}
                   </>

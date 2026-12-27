@@ -1,4 +1,5 @@
 import "server-only";
+import { sessionAttachments } from "./attachments";
 import {
   GitContext,
   githubPullRequestUrl,
@@ -62,6 +63,7 @@ export function listCompletedTimerSessions(
   workspaceId: string,
   projectId: string,
   query: CompletedTimerSessionQuery,
+  includeAttachments = false,
 ) {
   return getDb().$transaction(
     async (db) => {
@@ -206,6 +208,14 @@ export function listCompletedTimerSessions(
       });
       return {
         items,
+        attachments: includeAttachments
+          ? await sessionAttachments(
+              db,
+              context,
+              projectId,
+              items.map((item) => item.id),
+            )
+          : undefined,
         rights: itemRights(context),
         pagination: {
           nextCursor: rows.length > pageSize ? encodeCursor(items[pageSize - 1]!.id) : null,

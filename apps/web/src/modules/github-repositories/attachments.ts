@@ -1,4 +1,5 @@
 import "server-only";
+import { writableRepositoryOwner } from "@devws/contracts/github-repository-values";
 import { createHash } from "node:crypto";
 import {
   type CreateGitHubAttachmentInput,
@@ -342,7 +343,78 @@ export async function listGitHubAttachments(principal: Principal, parent: Parent
   return (await attachmentList(principal, parent)).data;
 }
 
-export function attachmentList(principal: Principal, parent: Parent) {
+type AttachmentRow = Pick<
+  GitHubAttachment,
+  | "id"
+  | "kind"
+  | "repositoryName"
+  | "repositoryId"
+  | "accountId"
+  | "issueNumber"
+  | "branchName"
+  | "initialTipSha"
+  | "commitSha"
+  | "createdAt"
+>;
+
+function projectAttachments(
+  context: Context,
+  current: ReturnType<typeof connection>,
+  rows: AttachmentRow[],
+) {
+  const data = rows.map((row) => {
+    const target = savedTarget(row);
+    return {
+      id: row.id,
+      repositoryName: row.repositoryName!,
+      createdAt: row.createdAt.toISOString(),
+      canOpen: canOpen(current, row, "list"),
+      ...(target.kind === "BRANCH" ? { ...target, initialTipSha: row.initialTipSha! } : target),
+    };
+  });
+  return {
+    data,
+    rights: itemRights(context),
+    writableOwner: !!context.slot?.name && writableRepositoryOwner(context.slot.name),
+  };
+}
+
+// Only the Time page needs the attachments. Its session IDs come from the
+// authorized page in this transaction. Apply the limit to each session.
+export async function sessionAttachments(
+  db: Db,
+  context: Context,
+  projectId: string,
+  ids: string[],
+) {
+  const rows = ids.length
+    ? await db.$queryRaw<(AttachmentRow & { sessionId: string })[]>`
+    SELECT s.id AS "sessionId", a.*
+    FROM unnest(${ids}::uuid[]) AS s(id)
+    CROSS JOIN LATERAL (
+      SELECT id, kind, "repositoryName", "repositoryId", "accountId", "issueNumber",
+             "branchName", "initialTipSha", "commitSha", "createdAt"
+      FROM "GitHubAttachment"
+      WHERE "workspaceId" = ${context.workspaceId}::uuid AND "projectId" = ${projectId}::uuid
+        AND "sessionId" = s.id AND "removedAt" IS NULL
+      ORDER BY "createdAt" DESC, id DESC
+      LIMIT ${GITHUB_ATTACHMENT_LIMIT}
+    ) a
+    ORDER BY s.id, a."createdAt" DESC, a.id DESC
+  `
+    : [];
+  const groups = new Map(ids.map((id) => [id, [] as AttachmentRow[]]));
+  for (const row of rows) groups.get(row.sessionId)!.push(row);
+  const current = connection(context);
+  return new Map(ids.map((id) => [id, projectAttachments(context, current, groups.get(id)!)]));
+}
+
+export async function attachmentList(principal: Principal, parent: Parent) {
+  const { data, rights } = await attachmentPage(principal, parent);
+  return { data, rights };
+}
+
+export function attachmentPage(principal: Principal, parent: Parent) {
   return getDb().$transaction(
     async (db) => {
       const context = await readContext(principal, parent.workspaceId, parent.projectId, {
@@ -368,17 +440,7 @@ export function attachmentList(principal: Principal, parent: Parent) {
           createdAt: true,
         },
       });
-      const data = rows.map((row) => {
-        const target = savedTarget(row);
-        return {
-          id: row.id,
-          repositoryName: row.repositoryName!,
-          createdAt: row.createdAt.toISOString(),
-          canOpen: canOpen(current, row, "list"),
-          ...(target.kind === "BRANCH" ? { ...target, initialTipSha: row.initialTipSha! } : target),
-        };
-      });
-      return { data, rights: itemRights(context) };
+      return projectAttachments(context, current, rows);
     },
     { isolationLevel: "RepeatableRead" },
   );

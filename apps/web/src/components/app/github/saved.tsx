@@ -1,5 +1,5 @@
 import Link from "next/link";
-import type { attachmentList } from "@/modules/github-repositories/attachments";
+import type { attachmentPage } from "@/modules/github-repositories/attachments";
 import { Remove } from "./remove";
 
 import { branchWarning } from "./status";
@@ -9,7 +9,7 @@ export function Saved({
   github,
   active,
 }: {
-  list: Awaited<ReturnType<typeof attachmentList>>;
+  list: Awaited<ReturnType<typeof attachmentPage>>;
   path: string;
   github: string;
   active: boolean;
@@ -55,7 +55,9 @@ export function Saved({
                 <p>{branchWarning}</p>
               </>
             )}
-            {canRemove && <Remove path={url} confirm={!canAdd || !item.canOpen} />}
+            {canRemove && (
+              <Remove path={url} confirm={!canAdd || !item.canOpen || !list.writableOwner} />
+            )}
           </div>
         );
       })}
