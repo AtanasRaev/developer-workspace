@@ -647,19 +647,19 @@ async function checkPicker(page: Page, path: string) {
   await page.goto(path + "?view=issues");
   await expect(main).toContainText(issue.title);
   expect(cursors).toEqual([]);
-  await main.getByRole("button", { name: "Link work", exact: true }).press("Enter");
-  await expect(dialog).toContainText("First");
-  expect(cursors).toEqual([null]);
-  await dialog.getByRole("button", { name: "Next" }).press("Enter");
-  await expect(dialog).toContainText("Second");
-  expect(cursors).toEqual([null, "second"]);
   const messages = ["Already linked.", "Limit reached.", "GitHub item is no longer available."];
+  const expectedCursors: (string | null)[] = [];
   for (const [index, text] of messages.entries()) {
-    if (index) {
-      await main.getByRole("button", { name: "Link work", exact: true }).press("Enter");
-      await dialog.getByRole("button", { name: "Next" }).press("Enter");
-      await expect(dialog).toContainText("Second");
-    }
+    await main.getByRole("button", { name: "Link work", exact: true }).press("Enter");
+    await expect(dialog).toContainText("First");
+    expectedCursors.push(null);
+    expect(cursors).toEqual(expectedCursors);
+    const next = dialog.getByRole("button", { name: "Next" });
+    await expect(next).toBeEnabled();
+    await next.press("Enter");
+    await expect(dialog).toContainText("Second");
+    expectedCursors.push("second");
+    expect(cursors).toEqual(expectedCursors);
     await dialog.getByRole("button", { name: "Link task" }).nth(index).press("Enter");
     await expect(dialog.getByRole("alert")).toContainText(text);
     await expect(dialog).toContainText(items[index + 1]!.title);
