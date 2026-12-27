@@ -2,6 +2,10 @@ import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import {
   HERDR_MAX_BATCH,
+  HerdrId,
+  HerdrProvider,
+  HerdrSlotId,
+  herdrAgentTypes,
   HerdrSubmissionInput,
   HERDR_MAX_BODY_BYTES,
 } from "@devws/contracts/herdr-values";
@@ -35,7 +39,7 @@ const lost =
 const full =
   "The device has 65,536 stored sessions. Continue with known open runs or enroll a new device.";
 const occupied = "All 256 session slots are in use. Confirm exits or enroll a new device.";
-const hex = /^[a-f0-9]{64}$/;
+
 export function bindingFor(server: string, deviceId: string) {
   return createHash("sha256")
     .update(JSON.stringify([server, deviceId]))
@@ -49,6 +53,111 @@ function seal(data: Ledger) {
     .update(JSON.stringify(data))
     .digest("hex");
 }
+function fields(value: object, names: string[]) {
+  return Object.keys(value).every((key) => names.includes(key));
+}
+function digest(value: unknown) {
+  return typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value);
+}
+function timestamp(value: unknown) {
+  return (
+    typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value >= 0 &&
+    value <= 8640000000000000
+  );
+}
+const mapFields = ["open", "stored", "boot"];
+function validMap({ open, stored, boot }: Update, provider: Provider) {
+  if (
+    !Array.isArray(open) ||
+    open.length > HERDR_MAX_BATCH ||
+    !Number.isInteger(stored) ||
+    stored < open.length ||
+    stored > 65536 ||
+    !(boot === null || digest(boot)) ||
+    new Set(open.map((r) => r.slotId)).size !== open.length ||
+    new Set(open.map((r) => r.agentSessionId)).size !== open.length
+  )
+    return false;
+  return open.every((run) => {
+    if (
+      !HerdrSlotId.safeParse(run.slotId).success ||
+      !HerdrId.safeParse(run.agentSessionId).success ||
+      !herdrAgentTypes.includes(run.agentType)
+    )
+      return false;
+    const keys = ["slotId", "agentSessionId", "agentType", "proof"];
+    if (provider === "herdr") return run.proof === null && fields(run, keys);
+    return (
+      fields(run, [...keys, "owner", "source", "since"]) &&
+      digest(run.source) &&
+      timestamp(run.since) &&
+      (run.proof === null
+        ? digest(run.owner)
+        : boot !== null && digest(run.proof) && run.owner === undefined)
+    );
+  });
+}
+
+function validLedger(data: Ledger) {
+  if (
+    !fields(data, [...mapFields, "binding", "key", "provider", "minimum", "pending", "mode"]) ||
+    !HerdrSlotId.safeParse(data.binding).success ||
+    !HerdrSlotId.safeParse(data.key).success ||
+    !HerdrProvider.safeParse(data.provider).success ||
+    !timestamp(data.minimum) ||
+    !["checking", "durable", "legacy", "unapproved"].includes(data.mode) ||
+    !validMap(data, data.provider)
+  )
+    return false;
+  if (data.pending === undefined) return true;
+  if (
+    !fields(data.pending, ["approvalId", "body", "after"]) ||
+    !HerdrId.safeParse(data.pending.approvalId).success
+  )
+    return false;
+  const { body, after } = data.pending;
+  if (typeof body !== "string" || Buffer.byteLength(body) > HERDR_MAX_BODY_BYTES) return false;
+  const input = HerdrSubmissionInput.parse(JSON.parse(body));
+  if (input.kind === "baseline") {
+    if (
+      !input.durableSessions ||
+      !input.endedSessionIds ||
+      !after ||
+      !fields(after, mapFields) ||
+      !validMap(after, data.provider)
+    )
+      return false;
+    const ends = new Set(input.endedSessionIds);
+    const kept = data.open.filter((run) => !ends.has(run.agentSessionId));
+    if (
+      kept.length + ends.size !== data.open.length ||
+      after.stored !== data.stored + after.open.length - kept.length ||
+      after.open.some((r) => ends.has(r.agentSessionId)) ||
+      kept.some((r) => !after.open.some((n) => matches(n, r))) ||
+      after.open.some(
+        (r) => !kept.some((n) => matches(n, r)) && !input.observations.some((n) => matches(n, r)),
+      ) ||
+      new Set(input.observations.map((o) => o.slotId)).size !== input.observations.length
+    )
+      return false;
+  } else if (after !== undefined || input.kind === "gap") return false;
+  const map = after ?? data;
+  return (
+    input.kind === "heartbeat" ||
+    input.observations.every(
+      (o) => o.provider === data.provider && map.open.some((r) => matches(o, r)),
+    )
+  );
+}
+
+function matches(a: { slotId?: string; agentSessionId: string; agentType: AgentType }, b: Run) {
+  return (
+    a.slotId === b.slotId && a.agentSessionId === b.agentSessionId && a.agentType === b.agentType
+  );
+}
+
 function read(state: HerdrLocalState) {
   try {
     const file = state.readSessions() as { data: Ledger; check: string } | undefined;
@@ -57,7 +166,8 @@ function read(state: HerdrLocalState) {
       return;
     }
     const { data, check } = file;
-    if (!hex.test(data.key) || !Array.isArray(data.open) || check !== seal(data)) throw new Error();
+    if (!fields(file, ["data", "check"]) || !validLedger(data) || check !== seal(data))
+      throw new Error();
     const pin = state.sessionPin();
     if (pin !== undefined && pin !== fingerprint(data.key)) throw new SessionError(lost);
     return data;
@@ -271,7 +381,13 @@ export class Sessions {
       agentSessionId,
       agentType,
       proof,
-      ...(source ? { source, since: Date.parse(since), owner: proof ? undefined : client } : {}),
+      ...(source
+        ? {
+            source,
+            since: Date.parse(since),
+            owner: proof ? undefined : (client ?? session ?? undefined),
+          }
+        : {}),
     };
     this.#present.set(slot, run);
     if (proof && !same) this.#provisional.set(slot, run);

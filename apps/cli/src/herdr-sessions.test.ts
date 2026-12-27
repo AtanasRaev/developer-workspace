@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHmac, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomUUID } from "node:crypto";
 import { readFileSync, statSync, writeFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -34,6 +34,7 @@ function native(app = "codex", pid = process.pid, time = 1000, program = app) {
     foreground: { ...foreground(pid), name: program, argv: [program, PLANTED] },
   };
 }
+const bootDigest = (name: string) => createHash("sha256").update(name).digest("base64url");
 async function setup(t: TestContext) {
   const { runtime, endpoint } = await temporaryRuntime(t);
   const state = new HerdrLocalState(runtime, Date.now, {}, "herdr-core");
@@ -41,7 +42,7 @@ async function setup(t: TestContext) {
   const binding = bindingFor("https://example.com", randomUUID());
   const expected = Sessions.approve(state, binding, "herdr-core");
   const load = (boot: string | null = "boot") =>
-    new Sessions(state, binding, "herdr-core", expected, boot);
+    new Sessions(state, binding, "herdr-core", expected, boot && bootDigest(boot));
   const file = join(runtime, "sessions.json");
   const list = (sessions: Sessions, terminals: unknown[], start = "10", coreId = CORE_ID) => {
     sessions.startInventory();
@@ -129,7 +130,7 @@ test("only complete matching process proof survives a restart and an ambiguous s
   const unavailable = load(null);
   assert.deepEqual(list(unavailable, [row], start), []);
   assert.deepEqual(unavailable.plan().endedSessionIds, []);
-  assert.equal(unavailable.plan().after.boot, "boot");
+  assert.equal(unavailable.plan().after.boot, bootDigest("boot"));
   assert.notEqual(list(load(), [row], start, "another")[0]!.slotId, slotId);
   assert.deepEqual(load("new boot").plan().endedSessionIds, [agentSessionId]);
   const local = load();
@@ -190,8 +191,20 @@ test("a restart remembers the time of the latest report before an incremental up
   const row = native();
   stage(book, list(book, [row]));
   accept(book, approval);
-  list(book, [{ ...row, status_ms: Number(row.status_ms) + 1 }]);
-  book.stage(approval, JSON.stringify({ kind: "observations" }));
+  const [reading] = list(book, [{ ...row, status_ms: Number(row.status_ms) + 1 }]);
+  const sentAt = new Date().toISOString();
+  book.stage(
+    approval,
+    JSON.stringify({
+      version: 1,
+      kind: "observations",
+      submissionId: randomUUID(),
+      streamId: randomUUID(),
+      sentAt,
+      sequence: 2,
+      observations: [{ ...reading, observedAt: sentAt, order: 1, observationId: randomUUID() }],
+    }),
+  );
   assert.deepEqual(load().owners, book.owners);
 });
 test("damage, deletion or a different enrollment stops before the next write", async (t) => {
@@ -625,5 +638,53 @@ test("level c recognizes fixed labels and compares private program names only in
     const restored = load();
     assert.equal(list(restored, [row]).length, 0);
     assert.equal(list(restored, [{ ...other, status_ms: 1001 }]).length, Number(fixed));
+  }
+});
+
+test("the entire journal must match its schema even with a valid check", async (t) => {
+  const { load, list, approval, stage, file, state } = await setup(t);
+  const book = load();
+  const rows = [native(), container("bash")];
+  stage(book, list(book, rows));
+  accept(book, approval);
+  stage(book, list(book, rows));
+  const saved = readFileSync(file, "utf8");
+  assert.ok(load().pending);
+  for (const [path, value] of [
+    ["extra", true],
+    ["data.extra", 0],
+    ["data.mode", "future"],
+    ["data.minimum", -1],
+    ["data.provider", "other"],
+    ["data.binding", null],
+    ["data.boot", "boot"],
+    ["data.stored", 65537],
+    ["data.stored", 1],
+    ["data.open.0.extra", true],
+    ["data.open.0.slotId", "oops"],
+    ["data.open.0.agentSessionId", "invalid"],
+    ["data.open.0.proof", 42],
+    ["data.open.0.since", null],
+    ["data.open.0.source", []],
+    ["data.open.1.owner", "bad"],
+    ["data.open.1.agentType", "other"],
+    ["data.pending.extra", true],
+    ["data.pending.body", "{"],
+    ["data.pending.body", "{}"],
+    ["data.pending.approvalId", "oops"],
+    ["data.pending.after", null],
+    ["data.pending.after.extra", true],
+    ["data.pending.after.open.0.extra", true],
+    ["data.pending.after.open.0.agentSessionId", randomUUID()],
+    ["data.pending.after.stored", 3],
+  ] as const) {
+    const copy = JSON.parse(saved);
+    const keys = path.split(".");
+    const key = keys.pop()!;
+    keys.reduce((obj, k) => obj[k], copy)[key] = value;
+    copy.check = createHmac("sha256", book.key).update(JSON.stringify(copy.data)).digest("hex");
+    writeFileSync(file, JSON.stringify(copy));
+    assert.throws(load, /Enroll a new device/, path);
+    assert.throws(() => sessionStatus(state), /Enroll a new device/, path);
   }
 });
