@@ -16,6 +16,27 @@ This document describes the web user interface of `apps/web`. The security rules
 - The overview, workspace, settings, invitations and admin layouts show the application frame. The app pages show a loading message. The server sends the admin content in the first response so that you can read it without JavaScript. Each segment has a page error and a page for missing records. The frame stays available in each state. A frame error shows **Try again**, **Overview** and **Sign out**. Error pages do not show internal error details.
 - The first page of the overview lists the 20 newest workspaces. Select **Next workspace page** to see more workspaces. On a later page, select **First workspace page** to return to the start. Your Personal workspace appears first on each page.
 
+## Project GitHub page (Implemented, U2)
+
+Open a project. Select **GitHub** in the project header. The project shows the saved repository name and connection state. Manual repository links stay on the project page.
+
+The route is `/app/workspaces/{workspaceId}/projects/{projectId}/github`. The server checks access to the project. The browser reads the connection and loads only the selected list. The URL keeps the view, page number, pull request state and commit branch. Invalid values use the defaults. **Previous** and **Next** read a new page. Changes on GitHub can move items between pages. Search, sort and the work filter apply to the current page only.
+
+| View          | Operation                                                                                           |
+| ------------- | --------------------------------------------------------------------------------------------------- |
+| Pull requests | Select open, closed or all. Closed results can include merged pull requests.                        |
+| Commits       | Enter a branch name or use the default branch.                                                      |
+| Branches      | Compare each branch with the default branch. Select a branch to open its commits.                   |
+| Issues        | Check the author, assignees and labels. A page can be empty after the server removes pull requests. |
+
+Select an item to see its details. The panel uses the data from the list. GitHub links open in a new tab without a referrer. The page requests CI status for up to 20 different commits after the list loads. If this request fails, the list stays available. A list failure clears the rows. The page does not poll GitHub.
+
+Only the Owner can manage the connection. **Connect GitHub** starts authorization in the same tab. On return, the page reads the current flow and removes the return parameter. For a Team, the Owner must confirm the sharing text for the selected repository. A different selection clears the confirmation. **Change repository** requires a confirmed disconnect first. Tasks, sessions and links stay in the project. After a transfer, the new Owner must reconnect. The [Personal pilot](github-repository-pilot.md) also supports **Review repository**.
+
+Select **Link work** or **Manage links**. The dialog loads one page of tasks. Select **Completed sessions** to load the first page of sessions. A Member can change links on assigned tasks and on sessions that the Member started. Only open pull requests accept new links. Each session can have one pull request. Each change has its own result. If the server does not confirm creation, retry in the same dialog to use the same request ID.
+
+Task details and the Time page show [saved attachments](github-attachments.md#slice-3--web-controls-implemented-u2). Use **Link work on GitHub page** to add a link.
+
 ## Team workspace creation (Implemented, v0.4)
 
 - On `/app`, enter a name in **Team workspace name**. Select **Create team workspace**. The new Team card shows your role as Owner.

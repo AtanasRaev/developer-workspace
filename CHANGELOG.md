@@ -6,6 +6,8 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Added
 
+- The [project GitHub page](docs/frontend.md#project-github-page-implemented-u2) shows pull requests, commits, branches and issues. Personal and Team users can link these items to tasks and completed sessions. Task details and the Time page show saved attachments. The Owner can manage the connection from the GitHub page.
+
 - The [DevAxis application frame](docs/frontend.md#application-frame-implemented-u1) gives signed-in users a workspace switch, a sidebar and a menu for narrow screens. The sidebar can show only icons. Navigation stays available while a page loads or shows an error.
 
 - The [Herdr server](docs/api.md#durable-agent-sessions-implemented-b2-part-1) can keep one session and its links across streams. Existing connectors still use stream IDs. New device names must contain a visible character. Continuous heartbeats keep durable alerts and the start of Working valid between readings. The first new heartbeat must arrive before the previous coverage expires. A conflicting known state needs a later observation time. Alert pages can continue across a stream change and show the adjacent alerts when a page clears. The account export includes the stored session count for each eligible device.

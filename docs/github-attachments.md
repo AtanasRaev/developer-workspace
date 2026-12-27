@@ -43,9 +43,13 @@ The [API](api.md#github-attachments-implemented-in-the-repository) supports list
 - On open, the server checks the current connection against the saved repository and account IDs. It repeats the authorized read after verification. A removed attachment or changed connection prevents the redirect. The server builds the destination from the current verified repository name. Project archive permits verified opens.
 - The pilot keeps its binding after provider errors. It does not retry automatically. Each process observes GitHub backoff for its configured binding. For the shared pause and retry rules, see [saved Personal App connections](#saved-personal-app-connections-implemented-g3-part-2). A repository transfer requires approved rebinding and reconnection. Remove the old attachment and create a new one to use the new owner.
 
-## Slice 3 — Web controls (Planned)
+## Slice 3 — Web controls (Implemented, U2)
 
-Add sections to task details and completed sessions on the Time page. Show the initial verified tip SHA. Warn that a deleted and recreated branch name can point to unrelated work. Load pickers on request. Do not prefetch links. Test reload, keyboard use, narrow screens, removal after disconnect and Team permissions.
+Open the [project GitHub page](frontend.md#project-github-page-implemented-u2). Select **Link work** or **Manage links** on an issue, branch or commit. Select a task or a completed session. The dialog reads one page at a time. It uses the project task and completed session routes. A retry uses the original creation key.
+
+Task details and the project Time page show the saved attachments. Each branch attachment shows the commit SHA at creation. If someone deletes the branch and creates it again with the same name, the link can point to other work. The server verifies the current tip when you open the link.
+
+The pages use the local list and do not prefetch destinations. The list supplies `canOpen` for each item. The Team list also supplies `rights`. A disconnect keeps the saved text. On an active project, a user with removal rights can still remove the attachment. Confirm removal when the page cannot offer the same link again.
 
 Keep file, line and comment links, automatic linking, synchronization and repository writes out of scope. The CLI, MCP, Herdr and existing merge processing stay unchanged.
 

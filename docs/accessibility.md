@@ -4,7 +4,7 @@
 
 CI runs axe-core 4.14.1 in Playwright Chromium against the production build and synthetic data. The scan uses the WCAG A and AA rules through WCAG 2.2 that axe can test. The tests also check the page heading, main landmark, skip link, keyboard focus, and focus order on main forms.
 
-The suite covers registration, sign-in, email verification, password recovery, and the getting-started guide. In an authenticated session it covers the overview and checklist, account and workspace settings, project and task pages, timers and time entries, clients, invoices and print view, reports, team invitations, and Herdr devices and monitoring. The GitHub controls are part of project detail. The tests use a synthetic connection and local responses.
+The suite covers registration, sign-in, email verification, password recovery, and the getting-started guide. In an authenticated session it covers the overview and checklist, account and workspace settings, project and task pages, timers and time entries, clients, invoices and print view, reports, team invitations, and Herdr devices and monitoring. The project header links to the GitHub page. The GitHub tests check the four lists, the details panel, the link dialog, Team consent and the Member view. They use synthetic accounts and local responses.
 
 The pages follow the browser light or dark preference. The tests scan both schemes and check the reduced-motion preference.
 
