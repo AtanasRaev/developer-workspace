@@ -72,6 +72,9 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ### Fixed
 
+- The GitHub page clears private data and reloads when a request reports sign-out or loss of workspace or project access.
+- Sidebar hints stay in the window when you scroll or resize it. Long navigation labels wrap in the narrow menu at 200% text size.
+
 - [Recent observed activity](docs/v0.7-herdr.md#recent-observed-activity-and-attention-implemented-v07-slice-5) now counts the current agent state and long intervals during continuous heartbeat coverage.
 
 ### Documentation

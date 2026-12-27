@@ -13,12 +13,14 @@ import {
   lazy,
   Suspense,
   useCallback,
+  useContext,
   useEffectEvent,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
+import { AccessDenied } from "../workspace-access";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { EmptyState } from "@/components/ui/surfaces";
@@ -172,21 +174,28 @@ export function Connection({
   const section = useRef<HTMLElement>(null);
   const trigger = useRef<"preview" | "change" | "disconnect">("preview");
   const router = useRouter();
-  const [access, setAccess] = useState<"signed-out" | "archived">();
-  const archived = initialArchive || access === "archived";
+  const deny = useContext(AccessDenied);
+  const [archiveReported, setArchiveReported] = useState(false);
+  const archived = initialArchive || archiveReported;
+  const action = useRef<AbortController | null>(null);
   const refreshNeeded = useRef<"dialog" | "page">(undefined);
-  const focusAfterArchive = access === "archived" && !dialog;
+  const focusAfterArchive = archiveReported && !dialog;
   useLayoutEffect(() => {
     if (focusAfterArchive) section.current?.focus();
   }, [focusAfterArchive]);
   const restrict = useCallback(
     (error: unknown) => {
       if (!(error instanceof Failure)) return false;
-      if (error.status === 401) {
-        setAccess("signed-out");
-        open(undefined);
-      } else if (error.code === "github_archived" || error.code === "link_archived") {
-        setAccess("archived");
+      if (error.denial) {
+        // The document reload replaces the usual refresh on departure.
+        action.current?.abort();
+        action.current = null;
+        refreshNeeded.current = undefined;
+        deny(error.denial);
+        return true;
+      }
+      if (error.code === "github_archived" || error.code === "link_archived") {
+        setArchiveReported(true);
         if (refreshNeeded.current !== "dialog") open(undefined);
       } else return false;
       ask(undefined);
@@ -196,10 +205,9 @@ export function Connection({
       router.refresh();
       return true;
     },
-    [router],
+    [router, deny],
   );
   const [failedList, fail] = useState<{ path: string; error: string }>();
-  const action = useRef<AbortController | null>(null);
   const dismiss = useEffectEvent((event: Event) => {
     if (refreshNeeded.current === "dialog") {
       refreshNeeded.current = "page";
@@ -354,18 +362,6 @@ export function Connection({
     }
     setPending(false);
   }
-  if (access === "signed-out")
-    return (
-      <p
-        role="alert"
-        tabIndex={-1}
-        ref={(node) => {
-          node?.focus();
-        }}
-      >
-        You are signed out. Sign in again.
-      </p>
-    );
   const disconnected = state?.status === "disconnected";
   const url = state?.status === "verified" ? githubRepositoryUrl(state.name, state.url) : null;
   function cancel() {

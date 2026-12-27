@@ -1,6 +1,13 @@
 "use client";
 import { usePathname } from "next/navigation";
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useHydrated } from "../use-hydrated";
 import { Tooltip } from "@/components/ui/tooltip";
 
@@ -68,6 +75,56 @@ export function NavigationLink({ href, children }: { href: string; children: Rea
   );
 }
 
+function useSidebarHints(panel: RefObject<HTMLDivElement | null>, collapsed: boolean) {
+  const frame = useRef(0);
+
+  const position = useCallback(
+    function align() {
+      const menu = panel.current;
+      if (!menu) return;
+      let visible = false;
+      for (const hint of menu.querySelectorAll<HTMLElement>(
+        ".sidebar-label, .sidebar-top button + span",
+      )) {
+        if (getComputedStyle(hint).position !== "fixed" || !hint.getClientRects().length) continue;
+        const control = hint.closest("a, summary, button") ?? hint.previousElementSibling!;
+        const { top, height } = control.getBoundingClientRect();
+        const size = hint.getBoundingClientRect().height;
+        const centered = top + (height - size) / 2;
+        const y = Math.max(0, Math.min(centered, document.documentElement.clientHeight - size));
+        hint.style.setProperty("--hint-top", y + "px");
+        visible = true;
+      }
+      if (visible) {
+        window.addEventListener("scroll", align, true);
+        window.addEventListener("resize", align);
+      } else {
+        window.removeEventListener("scroll", align, true);
+        window.removeEventListener("resize", align);
+      }
+    },
+    [panel],
+  );
+
+  // Wait for :hover, focus and Escape dismissal to take effect before measuring.
+  function schedule() {
+    if (!collapsed) return;
+    cancelAnimationFrame(frame.current);
+    frame.current = requestAnimationFrame(position);
+  }
+
+  useLayoutEffect(() => {
+    if (collapsed) position();
+    return () => {
+      window.removeEventListener("scroll", position, true);
+      window.removeEventListener("resize", position);
+      cancelAnimationFrame(frame.current);
+    };
+  }, [collapsed, position]);
+
+  return schedule;
+}
+
 export function Sidebar({
   children,
   brand,
@@ -82,7 +139,9 @@ export function Sidebar({
   toggle: ReactNode;
 }) {
   const ready = useHydrated();
+  const [collapsed, setCollapsed] = useState(defaultCollapsed);
   const panel = useRef<HTMLDivElement>(null);
+  const schedule = useSidebarHints(panel, collapsed);
   // Repeat after hydration to include the Next.js route announcer.
   useLayoutEffect(() => {
     const menu = panel.current!;
@@ -154,7 +213,6 @@ export function Sidebar({
       first.autofocus = false;
     };
   }, [ready]);
-  const [collapsed, setCollapsed] = useState(defaultCollapsed);
   const toggleLabel = collapsed ? "Expand sidebar" : "Collapse sidebar";
   function change() {
     const value = collapsed ? "expanded" : "collapsed";
@@ -166,6 +224,11 @@ export function Sidebar({
       id="server-menu"
       popover="auto"
       ref={panel}
+      onFocus={schedule}
+      onBlur={schedule}
+      onMouseOver={schedule}
+      onMouseOut={schedule}
+      onKeyDown={schedule}
       className="static m-0 block w-full max-w-none shrink-0 border-0 bg-transparent p-0 text-foreground lg:sticky lg:top-0 lg:h-dvh lg:w-auto lg:overflow-clip"
       onClick={(event) => {
         if (
@@ -178,7 +241,7 @@ export function Sidebar({
     >
       <aside
         data-collapsed={collapsed}
-        className="min-w-0 overflow-auto overscroll-contain border-r bg-sidebar lg:h-full lg:w-sidebar"
+        className="min-w-0 overflow-auto overscroll-contain border-r bg-sidebar wrap-anywhere lg:h-full lg:w-sidebar"
       >
         <div className="sidebar-content flex min-h-full flex-col px-3.5 pb-2">
           <div className="sidebar-top flex min-h-bar items-center justify-between gap-2 pl-2">

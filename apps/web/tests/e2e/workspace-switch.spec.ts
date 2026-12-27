@@ -1053,6 +1053,23 @@ test("sidebar hints, keyboard outlines and the menu close button stay in view", 
       await expect(close).toBeFocused();
       await expect(sidebar).toHaveJSProperty("scrollLeft", 0);
       expect(await scanAccessibility(page)).toEqual([]);
+      const entries = sidebar.locator("a:visible, summary:visible, button:visible");
+      await expect(entries).toContainText(["Projects", "Development cost report"]);
+      for (const entry of await entries.all()) {
+        await entry.focus();
+        const fits = await entry.evaluate((el) => {
+          const menu = el.closest("aside")!;
+          const left = menu.getBoundingClientRect().left;
+          const rect = el.getBoundingClientRect();
+          return (
+            rect.left >= left &&
+            rect.right <= left + menu.clientWidth &&
+            el.scrollWidth <= el.clientWidth &&
+            menu.scrollLeft === 0
+          );
+        });
+        expect(fits, (await entry.textContent()) ?? "").toBe(true);
+      }
       await close.press("Enter");
       await expect(sidebar).toBeHidden();
     }

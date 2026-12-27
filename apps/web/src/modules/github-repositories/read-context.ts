@@ -160,7 +160,9 @@ export async function readContext(
     if (row.role !== "OWNER") throw new ApiError("FORBIDDEN");
     if (!row.owned) throw new ApiError("WORKSPACE_NOT_FOUND");
   }
-  if (!row.project) throw new ApiError("NOT_FOUND");
+  // Item writes and session cursors can also return NOT_FOUND for an individual record.
+  if (!row.project)
+    throw new ApiError("NOT_FOUND", { details: [{ path: [], code: "project_not_found" }] });
   if (!row.live) throw new ApiError("UNAUTHENTICATED");
   if (!row.active) throw new ApiError("NOT_FOUND");
   const owner = row.owned && row.role === "OWNER";

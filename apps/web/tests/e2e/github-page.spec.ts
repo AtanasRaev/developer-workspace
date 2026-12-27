@@ -1,4 +1,6 @@
 import {
+  addGitHubMember,
+  removeGitHubProject,
   ageGitHubE2eTimer,
   deleteE2eUsers,
   seedGitHubRepository,
@@ -220,6 +222,7 @@ async function capture(page: Page, name: string) {
         "not-confirmed",
         "missing-link",
         "signed-out",
+        "denied",
         "connection-focus",
         "archive-focus",
         "archive-waiting",
@@ -1717,6 +1720,12 @@ test("Browser history discards pending writes and reads the list on return", asy
   expect(f.reads).toBe(8);
 });
 
+// A synthetic 401 does not end the real session. Keep the document for the
+// alert checks. The revocation tests below let the server handle the reload.
+async function keepDeniedDocument(page: Page) {
+  await page.route(/\/github(?:\?|$)/, (route) => route.fulfill({ status: 204 }), { times: 1 });
+}
+
 test("Handles a changed connection and archive on dismissal and sign-out immediately", async ({
   page,
 }) => {
@@ -1757,6 +1766,7 @@ test("Handles a changed connection and archive on dismissal and sign-out immedia
         (await page.request.patch(api, { headers, data: { archive: true, revision } })).status(),
       ).toBe(200);
     }
+    if (code === "signed-out") await keepDeniedDocument(page);
     delayed.release();
     await expect(main.getByRole("alert")).toHaveCount(1);
     if (code === "signed-out") {
@@ -1800,7 +1810,10 @@ test("A list or connection response can end access before a write", async ({ pag
   for (const target of ["github-repository/issues?*", "github-repository"]) {
     await page.route(
       "**/" + target,
-      (route) => route.fulfill({ status: 401, json: { error: {} } }),
+      async (route) => {
+        await keepDeniedDocument(page);
+        await route.fulfill({ status: 401, json: { error: {} } });
+      },
       { times: 1 },
     );
     await page.goto(path + "?view=issues");
@@ -2226,6 +2239,7 @@ test("Picker and CI sign-out remove the dialog and all GitHub controls", async (
       "**/" + target,
       async (route) => {
         await release.wait;
+        await keepDeniedDocument(page);
         await route.fulfill({ status: 401, json: { error: {} } });
       },
       { times: 1 },
@@ -2328,9 +2342,10 @@ test("GitHub dialog restrictions by source, response and dialog state", async ({
               await expect(removed).toBeVisible();
             }
           }
-          await (read ?? change!).fulfill(error(code));
           // A picker read is cancelled as soon as the write replaces the picker.
           const stale = source === "picker" && !picker;
+          if (!stale && code === "signed-out") await keepDeniedDocument(page);
+          await (read ?? change!).fulfill(error(code));
           const archived = !stale && code === "github_archived";
           if (!stale && code === "signed-out") {
             await expect(main.getByRole("alert")).toHaveText([
@@ -2465,4 +2480,193 @@ test("Search and details distinguish PR branches from descriptive emoji and sess
   await dialog.getByRole("button", { name: "Completed sessions" }).click();
   await expect(dialog).toContainText("fix/1\\u{FE0F}\u20e3");
   await capture(page, "branch-picker");
+});
+
+for (const loss of ["membership", "project", "session"] as const) {
+  for (const source of ["picker", "CI", "link"] as const) {
+    test(`Clears GitHub data on the first denied ${source} response after loss of ${loss}`, async ({
+      page: owner,
+      browser,
+    }) => {
+      await deleteE2eUsers([E2E_USERS.githubOwner.email, E2E_USERS.githubMember.email]);
+      await signUp(owner, E2E_USERS.githubOwner);
+      const workspace = await create(owner, "/api/v1/workspaces", { name: "Private workspace" });
+      const base = "/api/v1/workspaces/" + workspace;
+      const projectId = await create(owner, base + "/projects", { name: "Private project" });
+      const api = base + "/projects/" + projectId;
+      const path = api.replace("/api/v1", "/app") + "/github";
+      const context = await browser.newContext({ baseURL: BASE_URL });
+      const page = await context.newPage();
+      let receive!: (route: Route) => void;
+      const ci = new Promise<Route>((resolve) => {
+        receive = resolve;
+      });
+      try {
+        await signUp(page, E2E_USERS.githubMember);
+        const membership = await addGitHubMember(workspace);
+        const id = await create(owner, api + "/tasks", { title: "Private task", type: "BUG" });
+        expect(
+          (
+            await owner.request.patch(api + "/tasks/" + id + "/assignee", {
+              headers,
+              data: { userId: membership.userId },
+            })
+          ).status(),
+        ).toBe(200);
+        // Only the initial repository data is synthetic. Send the denial request to the server.
+        const f = await fake(page);
+        await page.route("**/github-repository/ci-status?*", receive, { times: 1 });
+        await page.goto(path + "?view=issues");
+        await expect(page.getByText(issue.title)).toBeVisible();
+        await page.getByRole("link", { name: "Pull requests", exact: true }).click();
+        const title = page.getByRole("button", { name: /Search across active projects/ });
+        const manage = page.getByRole("button", { name: /Manage links/ });
+        await expect(title).toBeVisible();
+        await expect(manage).toContainText(task.title);
+        const pending = await ci;
+        const dialog = page.getByRole("dialog");
+        if (source === "CI") {
+          await title.click();
+          await expect(dialog).toContainText(sha);
+        }
+        const add = dialog.getByRole("button", { name: "Link task" });
+        if (source === "link") {
+          await manage.click();
+          await expect(add).toBeEnabled();
+          await expect(dialog).toContainText("Private task");
+        }
+        if (loss === "membership") {
+          expect(
+            (await owner.request.delete(base + "/members", { headers, data: membership })).status(),
+          ).toBe(200);
+        } else if (loss === "project") await removeGitHubProject(projectId);
+        else {
+          const tab = await page.context().newPage();
+          await tab.goto("/app");
+          await tab.getByRole("button", { name: "Sign out" }).click();
+          await expect(tab).toHaveURL("/sign-in");
+          await tab.close();
+        }
+
+        // Save only the result of the DOM check before the browser leaves the page.
+        await page.evaluate(() => {
+          window.addEventListener(
+            "beforeunload",
+            () => {
+              const alert = document.querySelector("main [role=alert]");
+              sessionStorage.setItem(
+                "denial",
+                JSON.stringify({
+                  notice: alert?.textContent,
+                  focused: alert === document.activeElement,
+                  controls: document.querySelectorAll(
+                    'dialog, [aria-label="GitHub App repository"], aside, main button, main a, main li',
+                  ).length,
+                  privateData:
+                    /Private (task|workspace|project)|Sam Rivera|northwind\/atlas|Connected|Improve project search|Search across active projects|676ae93/.test(
+                      document.body.textContent,
+                    ),
+                }),
+              );
+            },
+            { once: true },
+          );
+        });
+        // A 204 keeps the old document available for late replies and Axe.
+        // CI cases take the normal navigation directly.
+        const reload = page.waitForRequest(
+          (request) => request.isNavigationRequest() && request.url().includes(path),
+        );
+        if (source !== "CI") await keepDeniedDocument(page);
+        const endpoint =
+          source === "CI"
+            ? "/github-repository/ci-status?"
+            : source === "picker"
+              ? "/tasks"
+              : "/tasks/" + id + "/pull-request-links/from-github";
+        const denied = page.waitForResponse((response) => response.url().includes(api + endpoint));
+        if (source === "CI") await pending.continue();
+        else if (source === "picker") await manage.click();
+        else await add.click();
+        const response = await denied;
+        expect(response.status()).toBe(loss === "session" ? 401 : 404);
+        expect((await response.json()).error.code).toBe(
+          loss === "session"
+            ? "UNAUTHENTICATED"
+            : loss === "membership"
+              ? "WORKSPACE_NOT_FOUND"
+              : "NOT_FOUND",
+        );
+        await reload;
+        if (source !== "CI") {
+          const alert = page.getByRole("main").getByRole("alert");
+          await expect(alert).toBeFocused();
+          await pending.fulfill({ json: { data: { status: "available", items: [] } } });
+          await page.keyboard.press("Escape");
+          await expect(alert).toBeFocused();
+          await expect(
+            page.locator("dialog, [aria-label='GitHub App repository'], aside"),
+          ).toHaveCount(0);
+          await expect(title).toHaveCount(0);
+          if (source === "picker" && loss === "membership") await capture(page, "denied");
+          await page.reload();
+        }
+        async function finalPage() {
+          await expect(
+            page.getByRole("heading", {
+              name: loss === "session" ? "Sign in" : "Page not found",
+              exact: true,
+            }),
+          ).toBeVisible();
+          await expect(page.locator("body")).not.toContainText(repo);
+          await expect(page.locator("body")).not.toContainText(task.title);
+          await expect(title).toHaveCount(0);
+          expect(f.lists).toEqual(["issues", "pull-requests"]);
+        }
+        await finalPage();
+        const state = await page.evaluate(() =>
+          JSON.parse(sessionStorage.getItem("denial") ?? "null"),
+        );
+        expect(state).toEqual({
+          notice: loss === "session" ? "You are signed out. Sign in again." : "Checking access…",
+          focused: true,
+          controls: 0,
+          privateData: false,
+        });
+
+        await page.goBack();
+        await finalPage();
+        await page.goForward();
+        await finalPage();
+      } finally {
+        await context.close();
+      }
+    });
+  }
+}
+
+test("A missing session cursor or link keeps the GitHub dialog and repository", async ({
+  page,
+}) => {
+  const { path } = await personalPage(page);
+  await fake(page);
+  const missing = { status: 404, json: { error: { code: "NOT_FOUND" } } };
+  await page.route("**/completed-timer-sessions", (route) =>
+    route.fulfill({ json: { data: [], pagination: { nextCursor: "second" } } }),
+  );
+  await page.route("**/completed-timer-sessions?cursor=second", (route) => route.fulfill(missing));
+  await page.route("**/pull-request-links/" + task.linkId, (route) => route.fulfill(missing));
+  await page.goto(path);
+  await page.getByRole("button", { name: /Manage links/ }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Completed sessions" }).click();
+  await dialog.getByRole("button", { name: "Next" }).click();
+  const alert = dialog.getByRole("alert");
+  await expect(alert).toHaveText("This action is no longer allowed. Reload the page.");
+  await dialog.getByRole("button", { name: "Remove link" }).click();
+  await expect(dialog.getByRole("heading", { name: "Remove link" })).toBeVisible();
+  await expect(alert).toHaveText("This action is no longer allowed. Reload the page.");
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(page.getByRole("link", { name: repo })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Search across active projects/ })).toBeVisible();
 });

@@ -173,7 +173,7 @@ body:has(.workspace-menu[open]) > a[href="#main-content"] {
   }
 }
 
-@media (width >= 64rem) {
+@media (width >= 64rem) and (scripting: enabled) {
   aside[data-collapsed="true"] {
     width: 4.375rem;
     --switch-left: 4.375rem;
@@ -193,19 +193,13 @@ body:has(.workspace-menu[open]) > a[href="#main-content"] {
     display: none;
   }
 
-  aside[data-collapsed="true"] :is(a, summary, .sidebar-profile button, .sidebar-top .group) {
-    anchor-name: --sidebar-control;
-    anchor-scope: --sidebar-control;
-  }
-
   aside[data-collapsed="true"] .sidebar-label {
     @apply sr-only;
   }
 
-  aside[data-collapsed="true"] :is(a, summary, button):is(:hover, :focus-visible) .sidebar-label,
+  aside[data-collapsed="true"] :is(a, summary, button):is(:hover, :focus) .sidebar-label,
   aside[data-collapsed="true"] .sidebar-top button + span {
     @apply not-sr-only fixed right-auto left-18 z-10 max-w-64 truncate rounded-md bg-foreground px-2 py-1 text-xs font-medium tracking-normal text-background;
-    position-anchor: --sidebar-control;
-    top: clamp(0px, anchor(center) - 0.75rem, 100dvh - 1.5rem);
+    top: var(--hint-top, 0px);
   }
 }

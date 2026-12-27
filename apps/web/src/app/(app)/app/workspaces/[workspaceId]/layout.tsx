@@ -1,3 +1,4 @@
+import { WorkspaceAccess } from "@/components/app/workspace-access";
 import { AppFrame } from "@/components/app/shell/app-frame";
 import type { ReactNode } from "react";
 import { TeamPresenceActivity } from "@/components/app/team-presence-activity";
@@ -26,14 +27,16 @@ export default async function WorkspaceLayout({
   if (preference === undefined) return <FrameError />;
 
   return (
-    <AppFrame workspaceId={workspaceId}>
-      {preference?.shareOnlinePresence ? (
-        <TeamPresenceActivity
-          workspaceId={preference.workspaceId}
-          membershipVersion={preference.membershipVersion}
-        />
-      ) : null}
-      {children}
-    </AppFrame>
+    <WorkspaceAccess>
+      <AppFrame workspaceId={workspaceId}>
+        {preference?.shareOnlinePresence ? (
+          <TeamPresenceActivity
+            workspaceId={preference.workspaceId}
+            membershipVersion={preference.membershipVersion}
+          />
+        ) : null}
+        {children}
+      </AppFrame>
+    </WorkspaceAccess>
   );
 }

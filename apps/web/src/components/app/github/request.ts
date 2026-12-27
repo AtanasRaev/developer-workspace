@@ -1,14 +1,33 @@
-import { readIssueCode } from "@/components/app/resource-mutation";
-
 export class Failure {
   constructor(
     readonly status: number,
     readonly code?: string,
+    readonly denial?: string,
   ) {}
 }
+export async function readFailure(res: Response, scope: "project" | "item") {
+  const { status } = res;
+  const body = await res.json().catch(() => null);
+  const code = body?.error?.code;
+  const detail = body?.error?.details?.[0]?.code;
+  // A 401 also ends access when the response body could not be decoded.
+  if (status === 401) return new Failure(status, code, "You are signed out. Sign in again.");
+  if (
+    code === "WORKSPACE_NOT_FOUND" ||
+    (code === "NOT_FOUND" && (scope === "project" || detail === "project_not_found"))
+  )
+    return new Failure(status, code, "Checking access…");
+  return new Failure(status, typeof detail === "string" ? detail : undefined);
+}
+
 export async function request<T>(
   path: string,
-  options: { method?: "DELETE" | "POST"; body?: object; signal?: AbortSignal } = {},
+  options: {
+    method?: "DELETE" | "POST";
+    body?: object;
+    signal?: AbortSignal;
+    scope?: "project" | "item";
+  } = {},
 ) {
   const { method, body, signal } = options;
   const res = await fetch(path, {
@@ -20,7 +39,7 @@ export async function request<T>(
     headers: body ? { "Content-Type": "application/json" } : undefined,
     body: body ? JSON.stringify(body) : undefined,
   });
-  if (!res.ok) throw new Failure(res.status, await readIssueCode(res));
+  if (!res.ok) throw await readFailure(res, options.scope ?? "project");
   const result = await res.json();
   if (result?.data == null) throw new Error();
   return result as {

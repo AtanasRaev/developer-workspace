@@ -19,7 +19,12 @@ import {
 import { loss, reason } from "@/components/app/github/status";
 import { visible, visibleBranch } from "@/components/app/github/display";
 import { changeMessage, refreshAfterChange } from "@/components/app/github/request";
-import { invalidatesConnection, Failure, message } from "@/components/app/github/request";
+import {
+  invalidatesConnection,
+  Failure,
+  message,
+  readFailure,
+} from "@/components/app/github/request";
 
 describe("GitHub navigation", () => {
   it.each([
@@ -218,4 +223,56 @@ it("escapes all branch selectors, joiners and tags even inside emoji", () => {
   expect(visibleBranch("a\u00a0\u2800b")).toBe("a\\u{A0}\\u{2800}b");
   expect(visible("a\u200d😀\u200db\u{e0061}")).toBe("a\\u{200D}😀\\u{200D}b\\u{E0061}");
   expect(visible("❤️\ufe0f")).toBe("❤️\\u{FE0F}");
+});
+
+describe("GitHub page access", () => {
+  async function failure(status: number, code: string, scope: "item" | "project", detail?: string) {
+    return readFailure(
+      Response.json(
+        {
+          error: { code, message: "WORKSPACE_NOT_FOUND", details: [{ code: detail }] },
+        },
+        { status },
+      ),
+      scope,
+    );
+  }
+
+  it.each(["project", "item"] as const)(
+    "checks the envelope before details for %s",
+    async (scope) => {
+      expect((await failure(404, "WORKSPACE_NOT_FOUND", scope, "link_stale")).denial).toBe(
+        "Checking access…",
+      );
+      expect((await failure(401, "UNAUTHENTICATED", scope)).denial).toBe(
+        "You are signed out. Sign in again.",
+      );
+      expect((await readFailure(new Response(null, { status: 401 }), scope)).denial).toBe(
+        "You are signed out. Sign in again.",
+      );
+      for (const [status, code, detail] of [
+        [403, "FORBIDDEN", undefined],
+        [409, "CONFLICT", "github_archived"],
+        [409, "CONFLICT", "github_pr_unavailable"],
+        [409, "CONFLICT", "github_pr_access_lost"],
+        [409, "CONFLICT", "github_binding_unavailable"],
+        [429, "RATE_LIMITED", undefined],
+        [503, "SERVICE_UNAVAILABLE", undefined],
+      ] as const) {
+        const result = await failure(status, code, scope, detail);
+        expect(result.denial).toBeUndefined();
+        expect(result.code).toBe(detail);
+      }
+    },
+  );
+
+  it("distinguishes a missing project from a missing task, session, cursor or link", async () => {
+    expect((await failure(404, "NOT_FOUND", "project")).denial).toBe("Checking access…");
+    expect((await failure(404, "NOT_FOUND", "item", "project_not_found")).denial).toBe(
+      "Checking access…",
+    );
+    expect((await failure(404, "NOT_FOUND", "item")).denial).toBeUndefined();
+    expect((await failure(404, "NOT_FOUND", "item", "WORKSPACE_NOT_FOUND")).denial).toBeUndefined();
+    expect((await failure(404, "OTHER", "project", "project_not_found")).denial).toBeUndefined();
+  });
 });

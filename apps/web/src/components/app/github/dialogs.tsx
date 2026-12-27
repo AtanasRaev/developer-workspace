@@ -71,7 +71,10 @@ function Picker({
     const { signal } = controller;
     async function load() {
       try {
-        const result = await request<Choice[]>(path, { signal });
+        const result = await request<Choice[]>(path, {
+          signal,
+          scope: !tasks && cursor ? "item" : "project",
+        });
         if (signal.aborted) return;
         const items =
           result.rights && !result.rights.canAdd
@@ -87,7 +90,7 @@ function Picker({
     }
     void load();
     return () => controller.abort();
-  }, [path, owner, userId, restrict]);
+  }, [path, owner, userId, restrict, tasks, cursor]);
   function save(item: Choice) {
     const task = "title" in item;
     const path =

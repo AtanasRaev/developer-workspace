@@ -58,7 +58,12 @@ export default function ChangeDialog({
       // The GitHub page tracks its own writes across navigation. Other pages use this dialog.
       outstanding.current = !restrict;
       try {
-        const { data } = await request<{ id: string }>(path, { method, body, signal });
+        const { data } = await request<{ id: string }>(path, {
+          method,
+          body,
+          signal,
+          scope: "item",
+        });
         if (!data.id) throw new Error();
         validate?.(data);
         show({ text: method === "POST" ? "Saved." : "Link removed." });

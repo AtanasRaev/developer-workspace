@@ -29,7 +29,7 @@ The route is `/app/workspaces/{workspaceId}/projects/{projectId}/github`. The se
 | Branches      | Compare each branch with the default branch. Select a branch to open its commits.                   |
 | Issues        | Check the author, assignees and labels. A page can be empty after the server removes pull requests. |
 
-Select an item to see its details. The panel uses the data from the list. GitHub links open in a new tab without a referrer. For a saved App connection, the page requests CI status for up to 20 different commits after the list loads. The pilot has no CI data. If the CI request fails, the list stays available unless the server reports an archive or sign-out. A list failure clears the rows. If access or the connection changes, the page reads the connection again. The page does not poll GitHub.
+Select an item to see its details. The panel uses the data from the list. GitHub links open in a new tab without a referrer. For a saved App connection, the page requests CI status for up to 20 different commits after the list loads. The pilot has no CI data. If the CI request fails, the list stays available unless the server reports an archive, loss of project or workspace access, or sign-out. A list failure clears the rows. If access or the connection changes, the page reads the connection again. The page does not poll GitHub.
 
 **A to Z** sorts issues and pull requests by title. The number sets the order for equal titles. The page keeps emoji together in titles, labels, user names, task names and commit subjects.
 
@@ -43,7 +43,9 @@ When you add or remove a link, the dialog shows **Saving…**. Wait for the resu
 
 If the server reports an archived project, the page removes the list immediately. If you have not started a change, the dialog closes. During a change, the dialog stays open until you close the result or the **Not confirmed** message. **Retry** is unavailable. When the dialog closes, focus moves to **GitHub App repository**. The page does not read the list again. The Owner can still select **Disconnect**.
 
-If the server reports that you signed out, the page closes the dialog immediately. Focus moves to the sign-out alert.
+If any GitHub page request reports loss of workspace or project access, the page immediately clears the application frame. It closes all dialogs and cancels pending requests. Focus moves to **Checking access…**. If the server reports sign-out, focus moves to **You are signed out. Sign in again.** The browser reloads the document. You see **Page not found** or the sign-in page. Back and Forward cannot restore the old GitHub data.
+
+A missing task, session, link or pull request affects only that operation. Loss of GitHub repository access does not end your DevAxis session.
 
 If you leave the page during a change, the server can still complete the request. The browser does not keep the request for a retry. Check the list when you return.
 
@@ -190,9 +192,9 @@ The platform admin user page shows the source of each grant and labels the reser
 
 ## Application frame (Implemented, U1)
 
-Select **DevAxis** or **Overview** to open the overview. On a narrow screen, select **Open menu** first. On a wide screen, select **Collapse sidebar** to show only the icons. Move the pointer to an icon or use Tab to see its label. Select **Expand sidebar** to show all labels. The [sidebar cookie](security.md#sidebar-preference-implemented-u1) keeps this setting on page loads.
+Select **DevAxis** or **Overview** to open the overview. On a narrow screen, select **Open menu** first. On a wide screen, select **Collapse sidebar** to show only the icons. Move the pointer to an icon or use Tab to see its label. The hint follows the icon when you scroll or resize the window. It stays inside the window. Select **Expand sidebar** to show all labels. The [sidebar cookie](security.md#sidebar-preference-implemented-u1) keeps this setting on page loads.
 
-You can follow navigation links before JavaScript starts. On a narrow screen, select the area outside the menu to close it. If the browser does not support popovers, the navigation stays on the page. **Sign out** and **Collapse sidebar** stay disabled until JavaScript is ready. **Send feedback** appears when the form is ready.
+Long navigation labels wrap in the narrow menu. With JavaScript off, the wide sidebar shows the labels even if you saved the collapsed view. You can follow navigation links before JavaScript starts. On a narrow screen, select the area outside the menu to close it. If the browser does not support popovers, the navigation stays on the page. **Sign out** and **Collapse sidebar** stay disabled until JavaScript is ready. **Send feedback** appears when the form is ready.
 
 Open the workspace switch below the logo. **Personal** opens the overview. Each Team link shows your role and opens the Team project list. Select **More Teams** to load the next page. After the last page, **All Teams shown** replaces the button. **Team invitations** opens the inbox. **Create Team** moves focus to **Team workspaces** above the form on the overview.
 

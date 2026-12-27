@@ -600,3 +600,31 @@ export async function seedBranchAttachment(
     return rows[0].id;
   });
 }
+
+export function addGitHubMember(workspaceId: string) {
+  return withTestDatabase(async (client) => {
+    const { rows } = await client.query<{ userId: string; membershipVersion: string }>(
+      `INSERT INTO "WorkspaceMember" ("workspaceId", "userId", role, "updatedAt")
+       SELECT w.id, u.id, 'MEMBER', now() FROM "Workspace" w, "User" u, "User" owner
+       WHERE w.id = $1 AND w.type = 'TEAM' AND owner.id = w."ownerId"
+         AND owner.email = $2 AND u.email = $3
+       RETURNING "userId", "membershipVersion"`,
+      [workspaceId, E2E_USERS.githubOwner.email, E2E_USERS.githubMember.email],
+    );
+    if (!rows[0]) throw new Error("Missing GitHub Team member.");
+    return rows[0];
+  });
+}
+
+// There is no project deletion control. Remove only this synthetic project.
+export function removeGitHubProject(projectId: string) {
+  return withTestDatabase(async (client) => {
+    const { rowCount } = await client.query(
+      `DELETE FROM "Project" p USING "Workspace" w, "User" owner
+       WHERE p.id = $1 AND p.name = 'Private project' AND p."workspaceId" = w.id
+         AND owner.id = w."ownerId" AND owner.email = $2`,
+      [projectId, E2E_USERS.githubOwner.email],
+    );
+    if (rowCount !== 1) throw new Error("Missing synthetic GitHub project.");
+  });
+}
