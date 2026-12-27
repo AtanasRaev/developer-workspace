@@ -27,6 +27,7 @@ export const HerdrProfileSession = session.extend({
   agentType,
   startedAt: timestamp.nullable(),
   firstAcceptedAt: timestamp.nullable(),
+  releasedAt: timestamp.nullable(),
   ended: z.boolean(),
   profile: summary.nullable(),
   suggestion: z
@@ -75,6 +76,7 @@ export const HerdrAssignmentInput = z.discriminatedUnion("action", [
     action: z.literal("assign"),
     profileId: HerdrId,
     moveFrom: identity.optional(),
+    replaceHistory: z.literal(true).optional(),
   }),
   session.extend({ action: z.literal("remove") }),
   session.extend({ action: z.literal("dismiss") }),

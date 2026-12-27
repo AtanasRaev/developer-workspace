@@ -66,6 +66,8 @@ ALTER TABLE "HerdrAgentSession"
     ADD COLUMN "firstAcceptedAt" timestamptz(3),
     ADD COLUMN "firstBaselineAt" timestamptz(3),
     ADD COLUMN "profileId" uuid,
+    ADD COLUMN "releasedAt" timestamptz(3),
+    ADD CHECK ("releasedAt" IS NULL OR "profileId" IS NOT NULL) NOT VALID,
     ADD COLUMN "assignmentRevision" integer NOT NULL DEFAULT 0,
     ADD COLUMN "suggestionDismissed" boolean NOT NULL DEFAULT false,
     ADD FOREIGN KEY ("workspaceId", "profileId") REFERENCES "HerdrAgentProfile" ("workspaceId", id)
@@ -171,7 +173,7 @@ BEGIN
     IF to_regrole('devws_app_runtime') IS NOT NULL THEN
         GRANT SELECT, DELETE, INSERT ("workspaceId", "userId", name, role),
             UPDATE (name, role, "archivedAt", revision) ON "HerdrAgentProfile" TO devws_app_runtime;
-        GRANT UPDATE ("profileId", "assignmentRevision", "suggestionDismissed")
+        GRANT UPDATE ("profileId", "releasedAt", "assignmentRevision", "suggestionDismissed")
             ON "HerdrAgentSession" TO devws_app_runtime;
     END IF;
     IF to_regrole('devws_prod_backup') IS NOT NULL THEN

@@ -1085,6 +1085,7 @@ model HerdrAgentProfile {
 }
 
 model HerdrAgentSession {
+  releasedAt          DateTime?          @db.Timestamptz(3)
   firstAcceptedAt     DateTime?          @db.Timestamptz(3)
   firstBaselineAt     DateTime?          @db.Timestamptz(3)
   profileId           String?            @db.Uuid

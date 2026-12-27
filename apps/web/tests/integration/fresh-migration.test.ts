@@ -2764,6 +2764,9 @@ it(
       SELECT has_table_privilege($1,'"HerdrAgentProfile"','SELECT,INSERT,UPDATE,DELETE') AS reader,
        has_function_privilege($1,'guard_herdr_profile_owner()','EXECUTE') AS callable,
        has_column_privilege('devws_app_runtime','"HerdrAgentSession"','profileId','UPDATE') AS assign,
+       has_column_privilege('devws_app_runtime','"HerdrAgentSession"','releasedAt','UPDATE') AS release,
+       has_column_privilege('devws_app_runtime','"HerdrAgentSession"','firstAcceptedAt','UPDATE') AS acceptance,
+       has_column_privilege('devws_app_runtime','"HerdrAgentSession"','firstBaselineAt','UPDATE') AS baseline,
        has_column_privilege('devws_app_runtime','"HerdrAgentSession"','ended','UPDATE') AS close,
        has_column_privilege('devws_app_runtime','"HerdrAgentProfile"','userId','UPDATE') AS transfer,
        has_column_privilege('devws_app_runtime','"HerdrAgentProfile"','revision','INSERT') AS initial`,
@@ -2774,6 +2777,9 @@ it(
           reader: false,
           callable: false,
           assign: true,
+          release: true,
+          acceptance: false,
+          baseline: false,
           close: false,
           transfer: false,
           initial: false,
@@ -3734,6 +3740,7 @@ it(
       expect(await ownerDb.herdrAgentSession.findMany()).toMatchObject([
         {
           agentSessionId: durable.observations[0]!.agentSessionId,
+          releasedAt: null,
           firstAcceptedAt: before.receivedAt,
           firstBaselineAt: before.sentAt,
           profileId: null,

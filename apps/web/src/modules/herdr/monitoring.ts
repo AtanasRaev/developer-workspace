@@ -195,8 +195,8 @@ async function listDevices(
             ? profiles.get(deviceId + reading.agentSessionId)
             : undefined;
         if (!run) return { ...reading, profile: null, suggestion: null };
-        const { profile, suggestion, firstStreamId, assignmentRevision } = run;
-        return { ...reading, profile, suggestion, firstStreamId, assignmentRevision };
+        const { profile, releasedAt, suggestion, firstStreamId, assignmentRevision } = run;
+        return { ...reading, profile, releasedAt, suggestion, firstStreamId, assignmentRevision };
       }),
     );
   }

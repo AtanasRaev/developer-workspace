@@ -459,7 +459,14 @@ it("rule 5 serializes competing assignments and permits a checked move even from
   await db.herdrDevice.update({ where: { id: live.deviceId }, data: { revokedAt: new Date() } });
   await change(assign(next, profile.id, identity(next)), 409);
   await change(assign(next, profile.id, identity(live)));
-  expect((await current(live)).profile).toBeNull();
+  const released = await current(live);
+  expect(released).toMatchObject({
+    profile: { id: profile.id },
+    releasedAt: expect.any(String),
+    assignmentRevision: 2,
+    suggestion: null,
+  });
+  expect((await list()).items).toMatchObject([{ liveSession: identity(next) }]);
   expect((await current(next)).profile?.id).toBe(profile.id);
   expect((await change(assign(live, profile.id), 409)).code).toBe("stale_assignment");
   await change(assign({ ...next, assignmentRevision: 1 }, profile.id, identity(live)), 409);
@@ -482,16 +489,178 @@ it("rule 5 serializes competing assignments and permits a checked move even from
   });
   expect(JSON.parse(files["herdrProfileCounts.json"]!)).toContainEqual({
     deviceId: live.deviceId,
+    profileId: profile.id,
+    sessions: 1,
+    open: 0,
+  });
+  expect(Object.values(files).join("")).not.toContain(next.agentSessionId);
+  await patch(profile.id, { revision: 1, archived: true });
+  expect(await current(next)).toMatchObject({
+    profile: { id: profile.id },
+    releasedAt: expect.any(String),
+    assignmentRevision: 2,
+  });
+  expect(await current(live)).toEqual(released);
+  expect((await list("?archived=true")).items).toMatchObject([{ liveSession: null }]);
+  expect((await change(assign({ ...next, assignmentRevision: 2 }, profile.id), 409)).code).toBe(
+    "profile_archived",
+  );
+});
+
+it("retains a release across intake and restore until the owner explicitly replaces or removes it", async () => {
+  const d = await enrollDevice(id, owner);
+  const [source, target, spare] = await start(d, [0, 1, 2]);
+  const p = await create(),
+    q = await create("Two");
+  await change(assign(source!, p.id));
+  await change(assign(target!, p.id, identity(source!)));
+  const old = await current(source!);
+  expect(old.releasedAt).toEqual(expect.any(String));
+  await start(d, [0], { ids: [source!.agentSessionId] });
+  expect(await current(source!)).toEqual(old);
+  const query = "?deviceId=" + d.id;
+  const plain = await result(call("getHerdrMonitoring", undefined, undefined, query));
+  expect(plain.devices[0].readings[0]).not.toHaveProperty("releasedAt");
+  const web = await result(
+    call("getHerdrMonitoring", undefined, undefined, query + "&profiles=true"),
+  );
+  for (const rows of [web.devices[0].readings, web.devices[0].history]) {
+    expect(rows).toContainEqual(
+      expect.objectContaining({
+        agentSessionId: source!.agentSessionId,
+        profile: old.profile,
+        releasedAt: old.releasedAt,
+      }),
+    );
+  }
+  const replacement = assign({ ...source!, assignmentRevision: 2 }, q.id);
+  expect(await change(replacement, 409)).toEqual({
+    path: ["replaceHistory"],
+    code: "confirm_replace_history",
+  });
+  expect(await current(source!)).toEqual(old);
+  await change({ ...replacement, replaceHistory: true });
+  expect(await current(source!)).toMatchObject({
+    profile: { id: q.id },
+    releasedAt: null,
+    assignmentRevision: 3,
+  });
+  expect((await history(p.id)).items).toMatchObject([{ agentSessionId: target!.agentSessionId }]);
+  await patch(q.id, { revision: 1, archived: true });
+  const archived = await current(source!);
+  expect(archived.releasedAt).toEqual(expect.any(String));
+  expect((await result(call("deleteHerdrProfile", { revision: 2 }, q.id), 409)).code).toBe(
+    "profile_has_sessions",
+  );
+  expect((await patch(q.id, { revision: 2, archived: false })).liveSession).toBeNull();
+  expect(await current(source!)).toEqual(archived);
+  expect((await change(assign({ ...source!, assignmentRevision: 4 }, q.id), 409)).code).toBe(
+    "confirm_replace_history",
+  );
+  await change(assign(spare!, q.id));
+  await change({ action: "remove", ...source!, assignmentRevision: 4 });
+  expect(await current(source!)).toMatchObject({
+    profile: null,
+    releasedAt: null,
+    assignmentRevision: 5,
+  });
+  expect((await history(q.id)).items).toMatchObject([{ agentSessionId: spare!.agentSessionId }]);
+  const files = await exportFiles(await call("exportWorkspaceData"));
+  expect(JSON.parse(files["herdrProfileCounts.json"]!)).toContainEqual({
+    deviceId: d.id,
     profileId: null,
     sessions: 1,
     open: 1,
   });
-  expect(Object.values(files).join("")).not.toContain(next.agentSessionId);
-  await patch(profile.id, { revision: 1, archived: true });
-  expect((await current(next)).profile).toBeNull();
-  expect((await change(assign({ ...next, assignmentRevision: 2 }, profile.id), 409)).code).toBe(
-    "profile_archived",
-  );
+});
+
+it("suggests the direct released predecessor only when active and free", async () => {
+  const d = await enrollDevice(id, owner);
+  const [run, other] = await start(d, [0, 1]);
+  const p = await create();
+  await change(assign(run!, p.id));
+  await patch(p.id, { revision: 1, archived: true });
+  const next = (await start(d, [0]))[0]!;
+  expect((await current(next)).suggestion).toBeNull();
+  await patch(p.id, { revision: 2, archived: false });
+  expect((await current(next)).suggestion).toMatchObject({
+    profile: { id: p.id },
+    previousSessionId: run!.agentSessionId,
+  });
+  await change(assign(other!, p.id));
+  expect((await current(next)).suggestion).toBeNull();
+  await patch(p.id, { revision: 3, archived: true });
+  await patch(p.id, { revision: 4, archived: false });
+  await change({
+    action: "confirm",
+    items: [{ ...confirmation(next, p.id, run!), profileRevision: 5 }],
+  });
+  expect((await history(p.id)).items).toMatchObject([
+    { agentSessionId: next.agentSessionId, releasedAt: null, suggestion: null },
+    ...[other!, run!]
+      .sort((a, b) => b.agentSessionId.localeCompare(a.agentSessionId))
+      .map((r) => ({
+        agentSessionId: r.agentSessionId,
+        releasedAt: expect.any(String),
+        suggestion: null,
+      })),
+  ]);
+  const correction = assign({ ...run!, assignmentRevision: 2 }, p.id);
+  expect((await change(correction, 409)).code).toBe("confirm_replace_history");
+  await change({ ...correction, replaceHistory: true });
+  expect(
+    (await history(p.id)).items.find((r: Run) => r.agentSessionId === run!.agentSessionId),
+  ).toMatchObject({ releasedAt: null, ended: true });
+});
+
+it.each(["source", "target"])("keeps history when a move races the %s exit", async (side) => {
+  const d = await enrollDevice(id, owner),
+    other = await enrollDevice(id, owner);
+  const a = (await start(d, [0]))[0]!,
+    b = (await start(other, [0]))[0]!;
+  const p = await create();
+  await change(assign(a, p.id));
+  const [move] = await Promise.all([
+    call("changeHerdrAssignments", assign(b, p.id, identity(a))),
+    side === "source" ? start(d, [], { end: [a] }) : start(other, [], { end: [b] }),
+  ]);
+  if (!move.ok) {
+    expect(move.status).toBe(409);
+    expect((await move.json()).error.details[0].code).toBe("stale_move");
+  }
+  const rows = (await history(p.id)).items;
+  expect(rows).toHaveLength(move.ok ? 2 : 1);
+  expect(rows.find((r: Run) => r.deviceId === d.id)).toMatchObject({
+    ended: side === "source",
+    releasedAt: move.ok ? expect.any(String) : null,
+    assignmentRevision: move.ok ? 2 : 1,
+  });
+  if (move.ok)
+    expect(rows[0]).toMatchObject({
+      agentSessionId: b.agentSessionId,
+      ended: side === "target",
+      releasedAt: null,
+    });
+});
+
+it("archives against continuing intake without restoring the reservation", async () => {
+  const d = await enrollDevice(id, owner);
+  const a = (await start(d, [0]))[0]!;
+  const p = await create();
+  await change(assign(a, p.id));
+  await Promise.all([
+    patch(p.id, { revision: 1, archived: true }),
+    start(d, [0], { ids: [a.agentSessionId] }),
+  ]);
+  const saved = await current(a);
+  expect(saved).toMatchObject({
+    profile: { id: p.id },
+    releasedAt: expect.any(String),
+    ended: false,
+    assignmentRevision: 2,
+  });
+  await start(d, [0], { ids: [a.agentSessionId] });
+  expect(await current(a)).toEqual(saved);
 });
 
 it("checks every suggestion and rolls back a stale batch even during replacement", async () => {
@@ -652,7 +821,14 @@ it("orders ended sessions and isolates historical edits, archive and deletion", 
   ]);
   await change(assign({ ...runs[1]!, assignmentRevision: 1 }, q.id));
   await patch(p.id, { archived: true, revision: 1 });
-  expect((await history(p.id)).items).toHaveLength(19);
+  const archived = (await history(p.id)).items;
+  expect(archived).toHaveLength(20);
+  expect(archived[0]).toMatchObject({ releasedAt: expect.any(String), ended: false });
+  expect(archived.slice(1)).toEqual(
+    Array(19).fill(
+      expect.objectContaining({ ended: true, releasedAt: null, assignmentRevision: 1 }),
+    ),
+  );
   expect((await history(q.id)).items).toMatchObject([
     { ended: true, agentSessionId: runs[1]!.agentSessionId },
   ]);
@@ -679,7 +855,11 @@ it("serializes assignment against exit, archive and device deletion", async () =
     patch(q.id, { revision: 1, archived: true }),
   ]);
   expect([200, 409]).toContain(response.status);
-  expect((await current(b!)).profile).toBeNull();
+  expect(await current(b!)).toMatchObject(
+    response.ok
+      ? { profile: { id: q.id }, releasedAt: expect.any(String) }
+      : { profile: null, releasedAt: null },
+  );
   const [deleted] = await Promise.all([
     call("changeHerdrAssignments", assign(c!, p.id)),
     db.herdrDevice.delete({ where: { id: d.id } }),
@@ -739,9 +919,15 @@ it("matches 300 independent random histories (seed 637)", async () => {
     const profile = await createProfile(principal, id, { name: "Model", role: "WORKER" });
     let archived = false,
       revision = 1;
-    type Model = Run & { assigned: boolean; dismissed: boolean; ended: boolean; previous?: Model };
+    type Model = Run & {
+      assigned: boolean;
+      released: boolean;
+      dismissed: boolean;
+      ended: boolean;
+      previous?: Model;
+    };
     const slots: Model[][] = [[], []];
-    const live = () => slots.flat().find((r) => r.assigned && !r.ended);
+    const live = () => slots.flat().find((r) => r.assigned && !r.ended && !r.released);
     function suggested(r: Model) {
       return (
         !r.ended && !r.dismissed && !r.assigned && !archived && !!r.previous?.assigned && !live()
@@ -763,6 +949,7 @@ it("matches 300 independent random histories (seed 637)", async () => {
           agentSessionId: observation.agentSessionId,
           assignmentRevision: 0,
           assigned: false,
+          released: false,
           dismissed: false,
           ended: false,
           previous,
@@ -791,7 +978,8 @@ it("matches 300 independent random histories (seed 637)", async () => {
         await updateProfile(principal, id, profile.id, { revision: revision++, archived });
         const active = live();
         if (active) {
-          active.assigned = false;
+          active.released = true;
+          counts.add("release");
           active.assignmentRevision++;
         }
       } else if (r.ended || op === 1 || op === 2) {
@@ -805,6 +993,7 @@ it("matches 300 independent random histories (seed 637)", async () => {
         counts.add("remove");
         await changeAssignments(principal, id, { action: "remove", ...key });
         r.assigned = false;
+        r.released = false;
         r.assignmentRevision++;
       } else {
         const source = live();
@@ -814,13 +1003,17 @@ it("matches 300 independent random histories (seed 637)", async () => {
           action: "assign",
           ...key,
           profileId: profile.id,
+          replaceHistory: r.released ? true : undefined,
           moveFrom: move ? identity(source) : undefined,
         });
         if (move) {
-          source.assigned = false;
+          source.released = true;
+          counts.add("release");
           source.assignmentRevision++;
         }
+        if (r.released) counts.add("relabel");
         r.assigned = true;
+        r.released = false;
         r.assignmentRevision++;
       }
       const where = "trial " + trial + ", step " + step;
@@ -830,10 +1023,16 @@ it("matches 300 independent random histories (seed 637)", async () => {
       for (const run of expected) {
         const row = active.find((item) => item.agentSessionId === run.agentSessionId);
         expect(
-          [row?.assignmentRevision, row?.profile?.id ?? null, row?.suggestion?.profile.id ?? null],
+          [
+            row?.assignmentRevision,
+            !!row?.releasedAt,
+            row?.profile?.id ?? null,
+            row?.suggestion?.profile.id ?? null,
+          ],
           where,
         ).toEqual([
           run.assignmentRevision,
+          run.released,
           run.assigned ? profile.id : null,
           suggested(run) ? profile.id : null,
         ]);
@@ -845,6 +1044,8 @@ it("matches 300 independent random histories (seed 637)", async () => {
       expect(saved.find((row) => row.agentSessionId === run.agentSessionId)).toMatchObject({
         ended: run.ended,
         profileId: run.assigned ? profile.id : null,
+        releasedAt: run.released ? expect.any(Date) : null,
+        assignmentRevision: run.assignmentRevision,
         suggestionDismissed: run.dismissed,
       });
     await db.herdrDevice.delete({ where: { id: d.id } });
@@ -856,6 +1057,8 @@ it("matches 300 independent random histories (seed 637)", async () => {
     "dismiss",
     "end",
     "move",
+    "relabel",
+    "release",
     "remove",
     "replace",
     "restore",

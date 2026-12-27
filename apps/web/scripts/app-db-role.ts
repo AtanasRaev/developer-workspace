@@ -115,7 +115,7 @@ export const runtimeGrants: Grant[] = [
   {
     table: "HerdrAgentSession",
     privilege: "UPDATE",
-    columns: ["profileId", "assignmentRevision", "suggestionDismissed"],
+    columns: ["profileId", "releasedAt", "assignmentRevision", "suggestionDismissed"],
   },
   { table: "GitHubPause", privilege: "UPDATE", columns: ["deadline", "count"] },
   { table: "GitHubConnectionFlow", privilege: "UPDATE", columns: ["stateHash", "result"] },

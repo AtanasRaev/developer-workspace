@@ -120,6 +120,7 @@ function monitoringSchemas(strict: boolean) {
         firstStreamId: HerdrId.optional(),
         assignmentRevision: HerdrProfileSession.shape.assignmentRevision.optional(),
         profile: HerdrProfileSession.shape.profile.optional(),
+        releasedAt: HerdrProfileSession.shape.releasedAt.optional(),
         suggestion: HerdrProfileSession.shape.suggestion.optional(),
       })
     : HerdrReading;

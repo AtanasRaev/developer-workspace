@@ -8,7 +8,7 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 - The Personal owner can [create and edit profiles](docs/api.md#agent-profiles-implemented-b3), assign durable sessions and confirm or dismiss suggestions. Replacements start unassigned. The workspace export includes profiles and session counts by device and profile. The profile pages are planned.
 
-<!-- api-breaking-change-approved: sha256:35cb60429038481ae0d6992223c207551b13a93f54dbd111e144e4346c9cb9a5 Only optional reading fields changed inside the monitor response union. The server sends them only with profiles=true. Existing requests and MCP responses keep their original format. -->
+<!-- api-breaking-change-approved: sha256:ad934c227f40ecfc933ad528aa26b1844611f3f5a4f75cde0b9f81e26d37c2cc Only five optional reading fields (including releasedAt) changed inside the monitor response union. The server sends them only with profiles=true. Existing requests and MCP responses keep their original format. -->
 
 ### Added
 

@@ -234,6 +234,24 @@ it("uses the restricted login for registration, project work, time tracking and 
   );
   const pathProfile = "/herdr-profiles/" + profile.id;
   await write(updateProfile, pathProfile, { revision: 1, archived: true }, 200, params, "PATCH");
+  await write(deleteProfile, pathProfile, { revision: 2 }, 409, params, "DELETE");
+  const released = await db.herdrAgentSession.findFirstOrThrow({ where });
+  expect(released.releasedAt).toBeInstanceOf(Date);
+  await expect(
+    db.herdrAgentSession.updateMany({ where, data: { firstAcceptedAt: null } }),
+  ).rejects.toThrow();
+  await write(
+    changeAssignments,
+    "/herdr-profiles/assignments",
+    {
+      action: "remove",
+      deviceId: device.id,
+      firstStreamId: baseline.streamId,
+      agentSessionId: released.agentSessionId,
+      assignmentRevision: 2,
+    },
+    200,
+  );
   await write(deleteProfile, pathProfile, { revision: 2 }, 200, params, "DELETE");
   await expect(
     db.herdrAgentProfile.create({

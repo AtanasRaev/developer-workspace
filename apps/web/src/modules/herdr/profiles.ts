@@ -153,7 +153,7 @@ export function listProfiles(
         END AS "liveSession"
       FROM "HerdrAgentProfile" p
       LEFT JOIN "HerdrAgentSession" s ON s."workspaceId" = p."workspaceId"
-        AND s."profileId" = p.id AND NOT s.ended
+        AND s."profileId" = p.id AND NOT s.ended AND s."releasedAt" IS NULL
       WHERE p."workspaceId" = ${workspaceId}::uuid AND p."userId" = ${userId}::uuid
         ${role ? Prisma.sql`AND p.role = ${role}` : Prisma.empty}
         ${archived === "all" ? Prisma.empty : Prisma.sql`AND (p."archivedAt" IS NOT NULL) = ${archived === "true"}`}
@@ -209,12 +209,31 @@ async function findProfile(db: Db, scope: Scope, id: string, revision?: number) 
 
 async function liveSession(db: Db, workspaceId: string, profileId: string) {
   return db.herdrAgentSession.findFirst({
-    where: { workspaceId, profileId, ended: false },
+    where: { workspaceId, profileId, ended: false, releasedAt: null },
     select: { deviceId: true, agentSessionId: true },
   });
 }
 
-const clearAssignment = { profileId: null, assignmentRevision: { increment: 1 } } as const;
+async function lockDevices(db: Db, { workspaceId, userId }: Scope, devices: Set<string>) {
+  const locked = await db.$queryRaw<{ id: string }[]>`
+      SELECT id FROM "HerdrDevice"
+      WHERE "workspaceId" = ${workspaceId}::uuid AND "userId" = ${userId}::uuid
+        AND id = ANY(${[...devices]}::uuid[])
+      ORDER BY id FOR SHARE NOWAIT
+    `;
+  if (locked.length !== devices.size) throw new ApiError("NOT_FOUND");
+}
+
+// The owner lock excludes competing assignments. A concurrent exit can only
+// remove the reservation. Never change a previous release time.
+async function releaseLive(db: Db, workspaceId: string, profileId: string) {
+  await db.$executeRaw`
+   UPDATE "HerdrAgentSession" SET "releasedAt"=clock_timestamp(), "assignmentRevision"="assignmentRevision"+1
+   WHERE "workspaceId"=${workspaceId}::uuid AND "profileId"=${profileId}::uuid
+     AND NOT ended AND "releasedAt" IS NULL
+ `;
+}
+
 export function updateProfile(
   principal: Principal,
   id: string,
@@ -227,11 +246,11 @@ export function updateProfile(
     const archived = input.archived ?? !!saved.archivedAt;
     if (!archived) await checkActive(db, scope, input.name ?? saved.name, profileId);
     if (archived) {
-      // UPDATE rechecks ended under the row lock if intake completed first.
-      await db.herdrAgentSession.updateMany({
-        where: { workspaceId, profileId, ended: false },
-        data: clearAssignment,
-      });
+      const live = await liveSession(db, workspaceId, profileId);
+      if (live) {
+        await lockDevices(db, scope, new Set([live.deviceId]));
+        await releaseLive(db, workspaceId, profileId);
+      }
     }
     const row = await db.herdrAgentProfile.update({
       where: { workspaceId_id: { workspaceId, id: profileId } },
@@ -279,19 +298,20 @@ async function sessions(
   limit = Prisma.empty,
 ) {
   const rows = await db.$queryRaw<
-    (Omit<HerdrProfileSession, "startedAt" | "firstAcceptedAt"> & {
+    (Omit<HerdrProfileSession, "startedAt" | "firstAcceptedAt" | "releasedAt"> & {
+      releasedAt: Date | null;
       startedAt: Date | null;
       firstAcceptedAt: Date | null;
     })[]
   >`
     SELECT s."deviceId", s."agentSessionId", s."firstStreamId", s."assignmentRevision",
-      s.ended, s.provider, s."agentType", s."firstBaselineAt" AS "startedAt", s."firstAcceptedAt",
+      s.ended, s."releasedAt", s.provider, s."agentType", s."firstBaselineAt" AS "startedAt", s."firstAcceptedAt",
       CASE WHEN p.id IS NOT NULL THEN
         jsonb_build_object('id', p.id, 'name', p.name, 'role', p.role)
       END AS profile,
       CASE WHEN candidate.id IS NOT NULL AND NOT EXISTS (
         SELECT FROM "HerdrAgentSession" busy
-        WHERE busy."workspaceId" = s."workspaceId" AND busy."profileId" = candidate.id AND NOT busy.ended
+        WHERE busy."workspaceId" = s."workspaceId" AND busy."profileId" = candidate.id AND NOT busy.ended AND busy."releasedAt" IS NULL
       ) THEN jsonb_build_object(
         'profile', jsonb_build_object('id', candidate.id, 'name', candidate.name, 'role', candidate.role),
         'profileRevision', candidate.revision, 'previousSessionId', prev."agentSessionId",
@@ -319,6 +339,7 @@ async function sessions(
   `;
   return rows.map((row) => ({
     ...row,
+    releasedAt: row.releasedAt?.toISOString() ?? null,
     startedAt: row.startedAt?.toISOString() ?? null,
     firstAcceptedAt: row.firstAcceptedAt?.toISOString() ?? null,
   }));
@@ -383,19 +404,12 @@ function sameRun(a: Key, b: Key) {
 
 export function changeAssignments(principal: Principal, id: string, input: HerdrAssignmentInput) {
   return withOwner(principal, id, true, async (db, scope) => {
-    const { workspaceId, userId } = scope;
+    const { workspaceId } = scope;
     const requests = input.action === "confirm" ? input.items : [input];
     const devices = new Set(requests.map((item) => item.deviceId));
     const source = input.action === "assign" ? input.moveFrom : undefined;
     if (source) devices.add(source.deviceId);
-    const locked = await db.$queryRaw<{ id: string }[]>`
-      SELECT id FROM "HerdrDevice"
-      WHERE "workspaceId" = ${workspaceId}::uuid AND "userId" = ${userId}::uuid
-        AND id = ANY(${[...devices]}::uuid[])
-      ORDER BY id FOR SHARE NOWAIT
-    `;
-    if (locked.length !== devices.size) throw new ApiError("NOT_FOUND");
-
+    await lockDevices(db, scope, devices);
     const items = [];
     for (const item of requests) {
       const { deviceId, agentSessionId, firstStreamId, assignmentRevision } = item;
@@ -421,14 +435,13 @@ export function changeAssignments(principal: Principal, id: string, input: Herdr
       } else if (item.action === "assign") {
         const profile = await findProfile(db, scope, item.profileId);
         if (profile.archivedAt) conflict("profile_archived");
+        if (run.releasedAt && !item.replaceHistory)
+          conflict("confirm_replace_history", ["replaceHistory"]);
         const live = run.ended ? null : await liveSession(db, workspaceId, item.profileId);
         if (live && !sameRun(live, item)) {
           if (!source || !sameRun(live, source))
             conflict("profile_in_use", ["moveFrom", live.deviceId, live.agentSessionId]);
-          await db.herdrAgentSession.updateMany({
-            where: { workspaceId, ...live, profileId: item.profileId, ended: false },
-            data: clearAssignment,
-          });
+          await releaseLive(db, workspaceId, item.profileId);
         } else if (source) conflict("stale_move");
       }
       const profileId = "profileId" in item ? item.profileId : null;
@@ -436,6 +449,7 @@ export function changeAssignments(principal: Principal, id: string, input: Herdr
         where: { workspaceId_deviceId_agentSessionId: key },
         data: {
           profileId,
+          releasedAt: null,
           assignmentRevision: { increment: 1 },
           ...(input.action === "dismiss" ? { suggestionDismissed: true } : {}),
         },

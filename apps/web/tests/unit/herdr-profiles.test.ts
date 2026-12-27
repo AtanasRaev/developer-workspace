@@ -61,9 +61,17 @@ it("requires durable keys and an exact move or confirmation", () => {
     profileRevision: 1,
     previousSessionId: randomUUID(),
   };
+  const assignment = { ...target, action: "assign", profileId: item.profileId };
+  expect(HerdrAssignmentInput.parse({ ...assignment, replaceHistory: true })).toMatchObject({
+    replaceHistory: true,
+  });
+  for (const replaceHistory of [false, "true", 1, null])
+    expect(HerdrAssignmentInput.safeParse({ ...assignment, replaceHistory }).success).toBe(false);
   const batch = { action: "confirm", items: Array(10).fill(item) };
   expect(HerdrAssignmentInput.safeParse(batch).success).toBe(true);
   for (const body of [
+    { ...batch, items: [{ ...item, replaceHistory: true }] },
+    { ...target, action: "remove", replaceHistory: true },
     { ...batch, items: [] },
     { ...batch, items: Array(11).fill(item) },
     { ...batch, items: [{ ...item, profileRevision: undefined }] },
