@@ -14,7 +14,6 @@ export function Input({ className, ...props }: ComponentProps<"input">) {
   );
 }
 
-export { Select } from "./select";
 export function SegmentedControl({
   label,
   name,
