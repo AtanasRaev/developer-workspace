@@ -21,6 +21,8 @@ export const E2E_USERS = {
   shellmouse390: { name: "Alex Morgan", email: "e2e-shellmouse390@example.test" },
   shelltouch1280: { name: "Alex Morgan", email: "e2e-shelltouch1280@example.test" },
   shelltouch390: { name: "Alex Morgan", email: "e2e-shelltouch390@example.test" },
+  shellStream: { name: "Alex Morgan", email: "e2e-shell-stream@example.test" },
+  shellHelp: { name: "Alex Morgan", email: "e2e-shell-help@example.test" },
   shellArrival: { name: "Alex Morgan", email: "e2e-shell-arrival@example.test" },
   shellFocus: { name: "Alex Morgan", email: "e2e-shell-focus@example.test" },
   shellCreate: { name: "Alex Morgan", email: "e2e-shellcreate@example.test" },

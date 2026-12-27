@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 
 // The stream can insert a heading in a hidden container before it shows the page.
-export function focusHeading(id: "get-started" | "team-workspaces", link?: HTMLAnchorElement) {
+function focusHeading(id: string) {
   const events = new AbortController();
   const observer = new MutationObserver(move);
   function cancel() {
@@ -12,16 +12,13 @@ export function focusHeading(id: "get-started" | "team-workspaces", link?: HTMLA
   }
   function move() {
     const heading = document.getElementById(id);
+    if (!heading && document.getElementById("main-content")) return cancel();
     if (!heading?.offsetHeight || getComputedStyle(heading).visibility !== "visible") return;
     cancel();
-    link?.closest<HTMLElement>("[popover]")?.hidePopover?.();
-    heading.focus();
-    if (document.activeElement !== heading) return;
+    heading.focus({ preventScroll: true });
     heading.scrollIntoView();
-    if (link && id === "team-workspaces" && location.hash !== "#" + id)
-      history.pushState(null, "", "#" + id);
   }
-  for (const type of ["focusin", "pointerdown", "keydown", "popstate", "pagehide"])
+  for (const type of ["focusin", "pointerdown", "keydown", "wheel", "popstate", "pagehide"])
     window.addEventListener(type, cancel, { capture: true, signal: events.signal });
   observer.observe(document.body, {
     subtree: true,
@@ -35,9 +32,10 @@ export function focusHeading(id: "get-started" | "team-workspaces", link?: HTMLA
 export function OverviewFocus() {
   useEffect(() => {
     if (document.activeElement !== document.body) return;
-    if (location.hash === "#team-workspaces") return focusHeading("team-workspaces");
-    if (new URLSearchParams(location.search).get("help") === "get-started")
-      return focusHeading("get-started");
+    const values = new URLSearchParams(location.search).getAll("help");
+    const id = values[0];
+    if (values.length === 1 && (id === "team-workspaces" || id === "get-started"))
+      return focusHeading(id);
   }, []);
   return null;
 }

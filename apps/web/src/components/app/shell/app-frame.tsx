@@ -10,7 +10,6 @@ import { requirePageSession } from "@/lib/page-session";
 import { getUserName } from "@/modules/identity/me";
 import { requireWorkspaceMember } from "@/modules/workspaces/authorization";
 import { getWorkspaceSummary, personalWorkspaceForMenu } from "@/modules/workspaces/queries";
-import { GetStartedLink } from "../onboarding-preference";
 import { OverviewLink } from "../overview-link";
 import { SendFeedback } from "../send-feedback";
 import { SignOutButton } from "../sign-out-button";
@@ -148,9 +147,14 @@ export async function AppFrame({
             <Icon name="settings" />
             <span className="sidebar-label">Account settings</span>
           </NavigationLink>
-          <GetStartedLink>
+          <a
+            id="menu-get-started"
+            href="/app?help=get-started"
+            className="flex min-h-10 items-center gap-3 rounded-lg px-3 text-nav hover:bg-muted"
+          >
             <Icon name="help" />
-          </GetStartedLink>
+            <span className="sidebar-label">Help / Get started</span>
+          </a>
           <div className="sidebar-profile mt-2 flex min-w-0 items-center gap-2 border-t px-1 py-3">
             <Avatar name={name} />
             <div className="sidebar-detail min-w-0 flex-1 text-sm">

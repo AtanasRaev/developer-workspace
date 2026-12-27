@@ -55,7 +55,7 @@ export default async function OverviewPage({
         </h1>
         <p className="text-sm text-muted-foreground">Your workspaces</p>
       </div>
-      {steps && <OnboardingChecklist steps={steps} />}
+      {steps && <OnboardingChecklist steps={steps} restore={preference.hidden} />}
       <a href="/app/invitations" className="w-fit text-sm underline underline-offset-4">
         Team invitations
       </a>

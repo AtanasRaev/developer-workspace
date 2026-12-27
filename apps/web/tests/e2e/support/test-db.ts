@@ -548,3 +548,15 @@ export function withFailedShellRead(table: "Project" | "Workspace", check: () =>
     }
   });
 }
+
+export function withDelayedProjects(check: () => Promise<void>) {
+  return withTestDatabase(async (client) => {
+    await client.query("BEGIN");
+    try {
+      await client.query('LOCK TABLE "Project" IN ACCESS EXCLUSIVE MODE');
+      await check();
+    } finally {
+      await client.query("ROLLBACK");
+    }
+  });
+}

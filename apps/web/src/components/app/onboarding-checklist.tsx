@@ -3,7 +3,9 @@ import { DismissOnboarding } from "./onboarding-preference";
 
 export function OnboardingChecklist({
   steps,
+  restore,
 }: {
+  restore: boolean;
   steps: ReturnType<typeof deriveOnboardingSteps>;
 }) {
   return (
@@ -31,7 +33,7 @@ export function OnboardingChecklist({
           </li>
         ))}
       </ol>
-      <DismissOnboarding />
+      <DismissOnboarding restore={restore} />
     </section>
   );
 }

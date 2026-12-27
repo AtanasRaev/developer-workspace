@@ -11,7 +11,13 @@ import {
   test,
 } from "./support/fixtures";
 import { scanAccessibility } from "./support/scan-accessibility";
-import { seedInvoiceProject, seedWorkspacePageTeams, withFailedShellRead } from "./support/test-db";
+import {
+  setE2ePlatformRole,
+  withDelayedProjects,
+  seedInvoiceProject,
+  seedWorkspacePageTeams,
+  withFailedShellRead,
+} from "./support/test-db";
 
 const navigation = (page: Page) => page.getByRole("navigation", { name: "Workspace navigation" });
 const workspaceSwitch = (page: Page) => page.locator("summary[aria-label^='Switch workspace']");
@@ -85,7 +91,7 @@ test("keyboard navigation, long names and a second page of Teams", async ({ page
   );
   await expect(choices.getByRole("link", { name: "Create Team" })).toHaveAttribute(
     "href",
-    "/app#team-workspaces",
+    "/app?help=team-workspaces",
   );
   await choices.getByRole("button", { name: "More Teams" }).press("Enter");
   const last = choices.getByRole("link", { name: prefix + " 21 Team · Owner" });
@@ -307,6 +313,15 @@ test("page failures keep navigation and frame failures keep recovery controls", 
     await page.goto("/app");
     await expect(failure).toBeVisible();
     await expect(projects).toBeVisible();
+    await page.goto("/app?help=get-started");
+    await expect(failure).toBeVisible();
+    // An error ends the focus request, even if a matching element appears later.
+    await failure.evaluate((el) => {
+      el.tabIndex = -1;
+      el.id = "get-started";
+      el.append(" ");
+    });
+    await expect(failure).not.toBeFocused();
     await signOut.click();
     await expect(page).toHaveURL("/sign-in");
   });
@@ -406,7 +421,7 @@ test("Create Team finds the streamed form and an expired switch goes to sign-in"
       const choices = page.locator("details[open]");
       await expect(choices.getByRole("link", { name: /Team · Owner/ })).toHaveCount(20);
       await choices.getByRole("link", { name: "Create Team" }).click();
-      await expect(page).toHaveURL("/app#team-workspaces");
+      await expect(page).toHaveURL("/app?help=team-workspaces");
       await expect(choices).toHaveCount(0);
       await expect(page.locator("#team-workspaces")).toBeFocused();
       await expect(page.getByLabel("Team workspace name")).toBeInViewport();
@@ -558,8 +573,8 @@ test.describe("narrow navigation", () => {
     await open.tap();
     await panel.getByRole("link", { name: "Help / Get started" }).press("Enter");
     await expect(panel).toBeHidden();
+    await expect(page).toHaveURL("/app?help=get-started");
     await expect(page.locator("#get-started")).toBeFocused();
-    await expect(page).toHaveURL("/app");
     const release = await holdScripts(page);
     try {
       await expect(open).toBeVisible();
@@ -710,7 +725,7 @@ test.describe("navigation during hydration", () => {
     for (const touch of [false, true]) {
       for (const [name, path] of [
         ["Team invitations", "/app/invitations"],
-        ["Create Team", "/app#team-workspaces"],
+        ["Create Team", "/app?help=team-workspaces"],
       ] as const) {
         const release = await holdScripts(page);
         const choices = page.locator("details[open]");
@@ -860,8 +875,24 @@ test.describe("navigation during hydration", () => {
   });
 });
 
+async function hideArrivalHeading(page: Page) {
+  await page.addInitScript(() => {
+    const id = new URLSearchParams(location.search).get("help");
+    if (!id) return;
+    const observer = new MutationObserver(() => {
+      const target = document.getElementById(id);
+      if (target) {
+        target.parentElement!.hidden = true;
+        observer.disconnect();
+      }
+    });
+    observer.observe(document, { subtree: true, childList: true });
+  });
+}
+
 test("streamed headings wait for visibility and respect later input", async ({ page }) => {
   await signUp(page, E2E_USERS.shellFocus);
+  await hideArrivalHeading(page);
   const trigger = page.locator("#open-menu");
   const menu = page.getByRole("dialog", { name: "Navigation" });
   for (const width of [1280, 390]) {
@@ -872,17 +903,21 @@ test("streamed headings wait for visibility and respect later input", async ({ p
       for (const cancel of [false, true]) {
         await page.goto("/app");
         await expect(target).toBeVisible();
-        await target.evaluate((heading) => (heading.parentElement!.hidden = true));
         if (narrow) await trigger.click();
         if (id === "team-workspaces") await workspaceSwitch(page).click();
         const link = page.locator("aside").getByRole("link", {
           name: id === "team-workspaces" ? "Create Team" : "Help / Get started",
         });
         await link.click();
+        await expect(page).toHaveURL("/app?help=" + id);
+        await expect(target).toBeAttached();
         await expect(target).toBeHidden();
-        await expect(link).toBeFocused();
-        if (narrow) await expect(menu).toBeVisible();
-        if (cancel) await workspaceSwitch(page).focus();
+        await expect(page.getByRole("button", { name: "Send feedback" })).toBeVisible();
+        await expect(menu).toBeHidden();
+        if (cancel) {
+          if (narrow) await trigger.click();
+          await workspaceSwitch(page).focus();
+        }
         await target.evaluate((heading) => (heading.parentElement!.hidden = false));
         await expect(target).toBeVisible();
         if (cancel) {
@@ -903,18 +938,7 @@ test("a later action cancels focus on arrival from Projects", async ({ page }) =
   const projects = (await navigation(page)
     .getByRole("link", { name: "Projects" })
     .getAttribute("href"))!;
-  // Keep the streamed form hidden until the user has selected another control.
-  await page.addInitScript(() => {
-    if (location.hash !== "#team-workspaces") return;
-    const observer = new MutationObserver(() => {
-      const target = document.getElementById("team-workspaces");
-      if (target) {
-        target.parentElement!.hidden = true;
-        observer.disconnect();
-      }
-    });
-    observer.observe(document, { subtree: true, childList: true });
-  });
+  await hideArrivalHeading(page);
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 820 });
     await page.goto(projects);
@@ -922,7 +946,7 @@ test("a later action cancels focus on arrival from Projects", async ({ page }) =
     if (width === 390) await open.click();
     await workspaceSwitch(page).click();
     await page.getByRole("link", { name: "Create Team" }).click();
-    await expect(page).toHaveURL("/app#team-workspaces");
+    await expect(page).toHaveURL("/app?help=team-workspaces");
     const target = page.locator("#team-workspaces");
     await expect(target).toBeAttached();
     await expect(target).toBeHidden();
@@ -1034,4 +1058,114 @@ test.describe("paging the workspace switch", () => {
       }
     }
   });
+});
+
+test("the switch keeps focus through document completion", async ({ page }) => {
+  await signUp(page, E2E_USERS.shellStream);
+  const projects = (await navigation(page)
+    .getByRole("link", { name: "Projects" })
+    .getAttribute("href"))!;
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 820 });
+    for (const id of ["team-workspaces", "get-started"]) {
+      await page.goto(projects);
+      await expect(page.locator("main")).toBeVisible();
+      const open = page.locator("#open-menu");
+      if (width === 390) await open.click();
+      if (id === "team-workspaces") await workspaceSwitch(page).click();
+      const link = page.locator("aside").getByRole("link", {
+        name: id === "team-workspaces" ? "Create Team" : "Help / Get started",
+      });
+      await withDelayedProjects(async () => {
+        await link.click({ noWaitAfter: true });
+        await page.waitForURL("/app?help=" + id, { waitUntil: "commit" });
+        await expect(page.getByText("Loading…", { exact: true })).toBeVisible();
+        if (width === 390) {
+          await open.press("Enter");
+          await page.keyboard.press("Tab");
+          await page.keyboard.press("Tab");
+        } else await workspaceSwitch(page).focus();
+        await expect(workspaceSwitch(page)).toBeFocused();
+        expect(await page.evaluate(() => document.readyState)).toBe("loading");
+      });
+      await page.waitForLoadState("load");
+      await expect(page.locator("#" + id)).toBeVisible();
+      await expect(workspaceSwitch(page)).toBeFocused();
+      if (width === 390)
+        await expect(page.getByRole("dialog", { name: "Navigation" })).toBeVisible();
+    }
+  }
+});
+
+test("Help opens the checklist before saving and never redirects a later edit", async ({
+  page,
+}) => {
+  const user = E2E_USERS.shellHelp;
+  await signUp(page, user);
+  await setE2ePlatformRole("ADMIN", user.email);
+  const feedback = await page.request.post("/api/v1/feedback", {
+    headers,
+    data: { category: "BUG", message: "Check navigation" },
+  });
+  expect(feedback.status()).toBe(201);
+  const detail = "/admin/feedback/" + (await feedback.json()).data.id;
+  const preference = "/api/v1/account/onboarding";
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 820 });
+    expect((await page.request.patch(preference, { headers, data: { hidden: true } })).ok()).toBe(
+      true,
+    );
+    await page.goto(detail);
+    if (width === 390) await page.locator("#open-menu").click();
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(
+      "**" + preference,
+      async (route) => {
+        const response = await route.fetch();
+        await pending;
+        await route.fulfill({ response });
+      },
+      { times: 1 },
+    );
+    try {
+      const request = page.waitForRequest(preference);
+      await page.getByRole("link", { name: "Help / Get started" }).click();
+      await expect(page).toHaveURL("/app?help=get-started");
+      await expect(page.locator("#get-started")).toBeFocused();
+      const patch = await request;
+      expect(patch.method()).toBe("PATCH");
+      expect(patch.postDataJSON()).toEqual({ hidden: false });
+      await expect(page.getByRole("button", { name: "Hide checklist" })).toHaveAttribute(
+        "aria-disabled",
+        "true",
+      );
+      if (width === 1280) await scanFrame(page, "Help");
+      await page.goto(detail);
+      await page.getByLabel("Admin note").fill("Unsaved text");
+    } finally {
+      release();
+      await page.unrouteAll({ behavior: "wait" });
+    }
+    await expect(page).toHaveURL(detail);
+    await expect(page.getByLabel("Admin note")).toHaveValue("Unsaved text");
+  }
+  expect((await page.request.patch(preference, { headers, data: { hidden: true } })).ok()).toBe(
+    true,
+  );
+  for (const query of ["help=main-content", "help=team-workspaces&help=get-started"]) {
+    await page.goto("/app?" + query);
+    await expect(page.locator("#team-workspaces")).toBeVisible();
+    await expect(page.locator("#get-started")).toHaveCount(0);
+    await expect(page.locator("body")).toBeFocused();
+  }
+  await page.route("**" + preference, (route) => route.abort());
+  await page.goto("/app?help=get-started");
+  await expect(page.getByRole("main").getByRole("alert")).toHaveText(
+    "Could not save your checklist preference.",
+  );
+  await expect(page.locator("#get-started")).toBeFocused();
+  await expect(page.getByRole("button", { name: "Hide checklist" })).toBeEnabled();
 });
