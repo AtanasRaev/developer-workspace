@@ -74,7 +74,10 @@ function useList(
           { signal },
         )
           .then((r) => r.data)
-          .catch(() => ({ status: "unavailable" as const, items: [] }));
+          .catch((error) => {
+            if (!signal.aborted) restricted(error);
+            return { status: "unavailable" as const, items: [] };
+          });
         if (!signal.aborted) set({ key, list, ci });
       } catch (e) {
         if (signal.aborted || restricted(e)) return;
@@ -217,6 +220,7 @@ export default function Browser({
               open({
                 ...props,
                 row,
+                restrict,
                 link,
                 view,
                 ci: status(row),

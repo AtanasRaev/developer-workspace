@@ -16,6 +16,7 @@ import { request, message } from "./request";
 type Props = {
   row: Row;
   api: string;
+  restrict: (error: unknown) => boolean;
   userId: string;
   owner: boolean;
   revision: number;
@@ -37,6 +38,7 @@ function WorkName({ item }: { item: Choice }) {
 }
 function Picker({
   api,
+  restrict,
   owner,
   userId,
   row,
@@ -71,13 +73,13 @@ function Picker({
               );
         show({ path, items, next: result.pagination?.nextCursor });
       } catch (e) {
-        if (!signal.aborted)
+        if (!signal.aborted && !restrict(e))
           show({ path, items: [], error: message(e, "Work is temporarily unavailable.") });
       }
     }
     void load();
     return () => controller.abort();
-  }, [path, owner, userId]);
+  }, [path, owner, userId, restrict]);
   function save(item: Choice) {
     const task = "title" in item;
     const path =

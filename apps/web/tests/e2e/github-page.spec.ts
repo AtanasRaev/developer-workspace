@@ -219,6 +219,7 @@ async function capture(page: Page, name: string) {
         "saving",
         "not-confirmed",
         "missing-link",
+        "signed-out",
         "conflict",
       ].includes(name) ||
       name.startsWith("history-")
@@ -2127,4 +2128,37 @@ test("A repeated task removal reports a missing link after the first reply is lo
   await capture(page, "missing-link");
   await dialog.getByRole("button").click();
   await expect(section.getByText("No pull-request links.")).toBeVisible();
+});
+
+test("Picker and CI sign-out remove the dialog and all GitHub controls", async ({ page }) => {
+  const { path } = await personalPage(page);
+  await fake(page);
+  const main = page.getByRole("main");
+  const dialog = page.getByRole("dialog");
+  for (const target of ["tasks", "completed-timer-sessions", "github-repository/ci-status?*"]) {
+    const ci = target.includes("ci-status");
+    const release = hold();
+    await page.route(
+      "**/" + target,
+      async (route) => {
+        await release.wait;
+        await route.fulfill({ status: 401, json: { error: {} } });
+      },
+      { times: 1 },
+    );
+    await page.goto(ci ? path : path + "?view=issues");
+    await main
+      .getByRole("button", { name: ci ? /Manage links/ : "Link work", exact: true })
+      .first()
+      .click();
+    if (target === "completed-timer-sessions")
+      await dialog.getByRole("button", { name: "Completed sessions" }).click();
+    await expect(dialog).toBeVisible();
+    release.release();
+    await expect(main.getByRole("alert")).toHaveText(["You are signed out. Sign in again."]);
+    await expect(dialog).toHaveCount(0);
+    await expect(main.getByRole("button")).toHaveCount(0);
+    await expect(main.getByRole("list")).toHaveCount(0);
+    if (ci) await capture(page, "signed-out");
+  }
 });

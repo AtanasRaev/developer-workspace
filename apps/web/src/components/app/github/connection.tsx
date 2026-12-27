@@ -179,6 +179,7 @@ export function Connection({
       else if (error.code === "github_archived" || error.code === "link_archived")
         setAccess("archived");
       else return false;
+      open(undefined);
       ask(undefined);
       setPreview(undefined);
       setFlow(undefined);
