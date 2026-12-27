@@ -17,6 +17,7 @@ import {
   herdrSignal,
 } from "../fixtures/herdr-monitoring";
 import { durableTrials } from "../fixtures/herdr-durable-model";
+import { connectorTrial } from "../fixtures/herdr-connector";
 import { installHerdrReceiptClock } from "../fixtures/herdr-receipt-clock";
 import { resetTestDatabase } from "../setup/reset-db";
 import { createSignedInUser } from "../setup/users";
@@ -1506,5 +1507,169 @@ it("matches ordered state, alert, deadlines and Working in 300 durable histories
       expect(saved?.markers, where).toEqual(row.attentionPositions);
       expect(await state(), where).toEqual([snapshots[index]]);
     }
+  }
+});
+
+async function connectorProject() {
+  return (
+    await db.project.create({ data: { workspaceId, name: "Synthetic", creationKey: randomUUID() } })
+  ).id;
+}
+
+it("keeps a linked run through two inventory changes and more than 90 seconds of quiet work despite lost replies", async () => {
+  await connectorTrial(
+    runtime,
+    userId,
+    workspaceId,
+    await connectorProject(),
+    0,
+    async ({ control, clock, read, link, snapshot, deviceId }) => {
+      control.lose = true;
+      const id = await read("working", false);
+      await link(id);
+      for (const neighbor of [false, true, false, false]) {
+        clock.advance(30000);
+        expect(await read("working", neighbor)).toBe(id);
+      }
+      clock.advance(1);
+      await read("blocked", false);
+      const quiet = await snapshot();
+      expect(quiet.device.attention).toMatchObject([{ agentSessionId: id }]);
+      expect(quiet.device.activity.byAgentType).toMatchObject([{ attentionEvents: 1 }]);
+      await read("working", false);
+      await read("blocked", false);
+      const { device, link: association, rows } = await snapshot();
+      expect(rows).toHaveLength(2);
+      expect(device.attention.map((a) => a.agentSessionId)).toEqual([id]);
+      expect(association).toMatchObject({ agentSessionId: id, streamId: device.streamId });
+      const bodies = control.attempts;
+      for (let i = 0; i < bodies.length; i += 2) expect(bodies[i]).toBe(bodies[i + 1]);
+      expect(control.responses.every((s) => s === 204)).toBe(true);
+      const stamps = [...new Set(bodies)]
+        .map((b) => HerdrSubmissionInput.parse(JSON.parse(b)))
+        .filter((r) => r.kind === "observations")
+        .map((o) => Date.parse(o.observations[0]!.observedAt));
+      expect(stamps).toEqual([clock.now(), clock.now() + 1, clock.now() + 2]);
+      await db.herdrDevice.update({ where: { id: deviceId }, data: { revokedAt: new Date() } });
+      control.lose = false;
+      clock.advance(30000);
+      await read("working", false);
+      expect(control.revoked).toBe(true);
+    },
+  );
+});
+
+it.each(Array.from({ length: 10 }, (_, i) => 62900 + i))(
+  "matches sessions, alerts and links for 30 connector histories with seed %i",
+  async (seed) => {
+    let value = seed;
+    function pick(n: number) {
+      value = (Math.imul(value, 1664525) + 1013904223) >>> 0;
+      return Math.floor((value / 2 ** 32) * n);
+    }
+    const project = await connectorProject();
+    for (let trial = 0; trial < 30; trial++) {
+      const replace = pick(3) === 0;
+      const block = pick(2) === 0;
+      const network = pick(4);
+      const neighbor = pick(2) === 0;
+      await connectorTrial(
+        runtime,
+        userId,
+        workspaceId,
+        project,
+        trial,
+        async ({ control, clock, read, link, snapshot, delivery }) => {
+          const first = await read("working", neighbor);
+          const original = await link(first);
+          clock.advance(30000);
+          await read("working", neighbor);
+          clock.advance(30000);
+          control.lose = network === 1;
+          if (network === 2) delivery.interrupt(true);
+          if (network === 3) control.delay = 60000;
+          const active = await read(block ? "blocked" : "working", !neighbor, replace ? 2 : 1);
+          const result = await snapshot();
+          expect(active === first).toBe(!replace);
+          expect(result.rows).toHaveLength(2 + Number(replace));
+          expect(result.rows.filter((r) => r.ended).map((r) => r.agentSessionId)).toEqual(
+            replace ? [first] : [],
+          );
+          expect(result.link.agentSessionId).toBe(first);
+          expect(result.link.streamId).toBe(replace ? original : result.device.streamId);
+          expect(result.device.attention.map((a) => a.agentSessionId)).toEqual(
+            block && !replace && network < 2 ? [first] : [],
+          );
+          expect(control.responses.every((s) => s === 204)).toBe(true);
+        },
+      );
+    }
+  },
+);
+
+it("reconciles an expired uncommitted receipt after minutes offline and marks the gap", async () => {
+  await connectorTrial(
+    runtime,
+    userId,
+    workspaceId,
+    await connectorProject(),
+    0,
+    async ({ control, clock, read, link, snapshot }) => {
+      const first = await read("working", false);
+      await link(first);
+      clock.advance(10000);
+      control.offline = true;
+      await read("blocked", true);
+      const pending = control.attempts.at(-1);
+      clock.advance(180000);
+      control.offline = false;
+      await read("working", false);
+      expect(control.attempts.at(-1)).toBe(pending);
+      expect(control.responses.at(-1)).toBe(409);
+      clock.advance(10000);
+      await read("blocked", false);
+      const baseline = JSON.parse(control.attempts.at(-2)!);
+      expect(baseline.gapBeforeBaseline).toBe(true);
+      expect(baseline.endedSessionIds).toEqual([]);
+      const result = await snapshot();
+      expect(result.rows).toHaveLength(1);
+      expect(result.device.attention).toEqual([]);
+      expect(result.link.agentSessionId).toBe(first);
+    },
+  );
+});
+
+it("recovers at every journal publication in a baseline, heartbeat and change", async () => {
+  const project = await connectorProject();
+  for (let step = 1; step <= 5; step++) {
+    await connectorTrial(
+      runtime,
+      userId,
+      workspaceId,
+      project,
+      step,
+      async ({ control, clock, read, link, snapshot, reopen }) => {
+        control.stopAt = step;
+        await expect(
+          (async () => {
+            await read("working", false);
+            clock.advance(1000);
+            await read("blocked", false);
+          })(),
+        ).rejects.toThrow("HERDR_LOCAL_STATE_UNAVAILABLE");
+        control.stopAt = 0;
+        clock.advance(2000);
+        const fresh = await reopen();
+        await fresh.read("blocked", false);
+        clock.advance(1000);
+        const id = await fresh.read("blocked", false);
+        await link(id);
+        const result = await snapshot();
+        expect(result.rows).toHaveLength(1);
+        expect(result.rows[0]!.agentSessionId).toBe(id);
+        expect(control.responses.every((s) => s === 204)).toBe(true);
+        expect(new Set(control.attempts).size).toBe(control.attempts.length);
+      },
+    );
   }
 });

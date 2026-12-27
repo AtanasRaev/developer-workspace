@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { GET as schema } from "@/app/api/v1/openapi.json/route";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -1939,3 +1941,54 @@ it.each([51, 91])(
     expect((await page(border.newerAlertCursor, true, true)).attention).toEqual(border.attention);
   },
 );
+
+it("uses the published schema and a private keyring login for a durable CLI run", async () => {
+  const enrolled = await device();
+  const t = { after: onTestFinished };
+  const core = await fakeHerdrCore(t);
+  core.terminals = [agent("t2", "working", "claude-code", process.pid)];
+  const paths: string[] = [];
+  const server = await syntheticHttps(t, core.runtime, async (req, res) => {
+    paths.push(req.url!);
+    if (req.method === "GET") {
+      expect(req.headers.authorization).toBeUndefined();
+      const response = await schema(new Request(BASE_URL + req.url));
+      res.writeHead(response.status).end(await response.text());
+      return;
+    }
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    expect(body).not.toContain(PLANTED);
+    expect(req.headers.authorization).toBe("Bearer " + enrolled.credential);
+    const response = await intake(
+      new Request(BASE_URL + req.url, {
+        method: "POST",
+        headers: {
+          authorization: req.headers.authorization!,
+          "content-type": "application/json",
+          "herdr-baseline-bound": req.headers["herdr-baseline-bound"] as string,
+        },
+        body,
+      }),
+    );
+    res.writeHead(response.status).end();
+  });
+  const { approveTrial } = await vi.importActual<{
+    approveTrial: (directory: string, server: string, id: string, token: string) => string;
+  }>("../../../cli/src/fixtures/herdr-trial");
+  const credential = approveTrial(
+    join(core.runtime, "state"),
+    server.origin,
+    enrolled.id,
+    enrolled.credential,
+  );
+  const run = startCoreCli(t, core.runtime, server, { ...enrolled, credential });
+  await vi.waitFor(() => expect(core.count("terminal.list")).toBeGreaterThanOrEqual(2), {
+    timeout: 8000,
+  });
+  expect(paths).toEqual(["/api/v1/openapi.json", "/api/v1/herdr/intake", "/api/v1/herdr/intake"]);
+  expect(await db.herdrAgentSession.count({ where: { deviceId: enrolled.id } })).toBe(1);
+  run.child.kill("SIGINT");
+  expect(await run.ended).toBe(0);
+  expect(run.stderr + run.stdout).not.toContain(PLANTED);
+});
