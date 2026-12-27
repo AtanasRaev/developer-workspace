@@ -11,6 +11,10 @@ BEGIN
             LOCK TABLE "WorkspaceMember" IN SHARE ROW EXCLUSIVE MODE;
             LOCK TABLE "HerdrDevice" IN SHARE ROW EXCLUSIVE MODE NOWAIT;
             LOCK TABLE "HerdrAgentSession" IN ACCESS EXCLUSIVE MODE NOWAIT;
+            IF EXISTS (SELECT FROM "HerdrAgentSession") THEN
+                RAISE EXCEPTION 'HerdrAgentSession must be empty before the agent profile migration'
+                    USING ERRCODE = '55000';
+            END IF;
             RETURN;
         EXCEPTION WHEN lock_not_available OR deadlock_detected THEN
             NULL;
@@ -60,11 +64,10 @@ $$;
 CREATE TRIGGER "HerdrAgentProfile_owner" BEFORE INSERT OR UPDATE ON "HerdrAgentProfile"
     FOR EACH ROW EXECUTE FUNCTION guard_herdr_profile_owner();
 
--- Constant defaults and an unvalidated FK avoid a scan. Old rows have no profile.
 -- Defer the delete check so the two membership cascades can finish in either order.
 ALTER TABLE "HerdrAgentSession"
-    ADD COLUMN "firstAcceptedAt" timestamptz(3),
-    ADD COLUMN "firstBaselineAt" timestamptz(3),
+    ADD COLUMN "firstAcceptedAt" timestamptz(3) NOT NULL,
+    ADD COLUMN "firstBaselineAt" timestamptz(3) NOT NULL,
     ADD COLUMN "profileId" uuid,
     ADD COLUMN "releasedAt" timestamptz(3),
     ADD CHECK ("releasedAt" IS NULL OR "profileId" IS NOT NULL) NOT VALID,

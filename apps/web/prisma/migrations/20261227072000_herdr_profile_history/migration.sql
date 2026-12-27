@@ -1,1 +1,1 @@
-CREATE INDEX CONCURRENTLY "HerdrAgentSession_profile_history" ON "HerdrAgentSession" ("workspaceId", "profileId", (coalesce("firstAcceptedAt", '-infinity'::timestamptz)) DESC, "deviceId" DESC, "agentSessionId" DESC) WHERE "profileId" IS NOT NULL;
+CREATE INDEX CONCURRENTLY "HerdrAgentSession_profile_history" ON "HerdrAgentSession" ("workspaceId", "profileId", "firstAcceptedAt" DESC, "deviceId" DESC, "agentSessionId" DESC) WHERE "profileId" IS NOT NULL;

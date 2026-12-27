@@ -85,7 +85,14 @@ const confirmation = (run: Run, profileId: string, previous: Run) => ({
 async function start(
   device: Device,
   slots: number[],
-  options: { legacy?: boolean; ids?: string[]; core?: boolean; claude?: boolean; end?: Run[] } = {},
+  options: {
+    legacy?: boolean;
+    gap?: boolean;
+    ids?: string[];
+    core?: boolean;
+    claude?: boolean;
+    end?: Run[];
+  } = {},
 ) {
   const base = herdrBaseline(
     options.ids ?? slots.map(() => randomUUID()),
@@ -93,6 +100,7 @@ async function start(
   );
   if (!options.legacy) {
     base.durableSessions = true;
+    base.gapBeforeBaseline = options.gap ?? false;
     base.endedSessionIds = options.end?.map((r) => r.agentSessionId);
     for (const [index, row] of base.observations.entries()) {
       row.slotId = slots[index]!.toString(16).padStart(64, "0");
@@ -388,18 +396,32 @@ it("saves server acceptance once and keeps slot order and history without receip
       suggestion: null,
     },
   ]);
-  await db.herdrAgentSession.updateMany({ where: identity(next), data: { firstAcceptedAt: null } });
-  expect((await current(next)).suggestion).toBeNull();
-  await db.herdrAgentSession.updateMany({
-    where: identity(next),
-    data: { firstAcceptedAt: new Date() },
+});
+
+it.each([false, true])("saves both first times on durable inserts with gap=%s", async (gap) => {
+  const d = await enrollDevice(id, owner);
+  const first = await start(d, [0, 1, 2], { gap });
+  async function checkTimes(run: Run) {
+    const receipt = await db.herdrSubmission.findFirstOrThrow({
+      where: { deviceId: run.deviceId, streamId: run.firstStreamId, sequence: 0 },
+    });
+    expect(receipt.receivedAt.getTime()).toBeGreaterThan(receipt.sentAt.getTime());
+    expect(await db.herdrAgentSession.findFirstOrThrow({ where: identity(run) })).toMatchObject({
+      firstStreamId: run.firstStreamId,
+      firstAcceptedAt: receipt.receivedAt,
+      firstBaselineAt: receipt.sentAt,
+    });
+  }
+  for (const run of first) await checkTimes(run);
+  // Keep one session, replace a slot, end another session and add a new slot.
+  const mixed = await start(d, [0, 1, 3], {
+    ids: [first[0]!.agentSessionId, randomUUID(), randomUUID()],
+    gap,
+    end: [first[2]!],
   });
-  await db.herdrAgentSession.updateMany({
-    where: identity(first),
-    data: { firstAcceptedAt: null, firstBaselineAt: null },
-  });
-  expect((await current(next)).suggestion).toBeNull();
-  expect((await history(p.id)).items).toMatchObject([{ firstAcceptedAt: null, startedAt: null }]);
+  for (const run of [...first, ...mixed.slice(1)]) await checkTimes(run);
+  const afterEnd = await start(d, [2], { gap, core: true });
+  await checkTimes(afterEnd[0]!);
 });
 
 it("releases all device locks before a retry and bounds session waits", async () => {
@@ -875,6 +897,7 @@ it("keeps unchanged history across edits and confines plain cursors to the reque
     "invalid",
     first.nextCursor + "A",
     ...[
+      ["-infinity", d.id, boundary.agentSessionId],
       ["0000-01-01T00:00:00.000Z", d.id, boundary.agentSessionId],
       ["2026-02-31T00:00:00.000Z", d.id, boundary.agentSessionId],
       [boundary.firstAcceptedAt, "bad", boundary.agentSessionId],
@@ -891,7 +914,7 @@ it("keeps unchanged history across edits and confines plain cursors to the reque
   ).toBe(400);
 });
 
-it("continues through unknown times with the device and session keys", async () => {
+it("continues through equal acceptance times with the device and session keys", async () => {
   const d = await enrollDevice(id, owner),
     other = await enrollDevice(id, owner);
   const p = await create();
@@ -903,7 +926,7 @@ it("continues through unknown times with the device and session keys", async () 
   await start(other, [], { end: runs.slice(20) });
   await db.herdrAgentSession.updateMany({
     where: { workspaceId: id },
-    data: { profileId: p.id, firstAcceptedAt: null, firstBaselineAt: null },
+    data: { profileId: p.id, firstAcceptedAt: new Date(clock) },
   });
   const first = await history(p.id);
   const last = await history(p.id, first.nextCursor);
@@ -913,7 +936,17 @@ it("continues through unknown times with the device and session keys", async () 
   expect([...first.items, ...last.items].map(key)).toEqual(runs.map(key).sort().reverse());
   const raw = Buffer.from(first.nextCursor, "base64url").toString();
   expect(raw).toBe(
-    ["-infinity", first.items[19].deviceId, first.items[19].agentSessionId].join("|"),
+    [new Date(clock).toISOString(), first.items[19].deviceId, first.items[19].agentSessionId].join(
+      "|",
+    ),
+  );
+  // Change only the unused bits in the last base64url digit. The decoded key stays the same.
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  const alias =
+    first.nextCursor.slice(0, -1) + alphabet[alphabet.indexOf(first.nextCursor.at(-1)) + 1];
+  expect(Buffer.from(alias, "base64url").toString()).toBe(raw);
+  expect((await call("listHerdrProfileSessions", undefined, p.id, "?cursor=" + alias)).status).toBe(
+    400,
   );
   expect(
     (await call("listHerdrProfileSessions", undefined, p.id, "?cursor=" + first.nextCursor + "="))

@@ -257,17 +257,16 @@ const suggestionValue = Prisma.sql`
 // increases strictly on each device. Never skip an unassigned predecessor.
 const suggestionJoins = Prisma.sql`
     LEFT JOIN LATERAL (
-      SELECT old."agentSessionId", old."profileId", old."agentType", old.provider, old."firstAcceptedAt"
+      SELECT old."agentSessionId", old."profileId", old."agentType", old.provider
       FROM "HerdrAgentSession" old
       WHERE NOT s.ended AND s."profileId" IS NULL AND NOT s."suggestionDismissed"
         AND old."workspaceId" = s."workspaceId" AND old."deviceId" = s."deviceId"
         AND old."slotId" = s."slotId" AND old.ended
-        AND s."firstAcceptedAt" IS NOT NULL
       ORDER BY old."firstAcceptedAt" DESC, old."firstBaselineAt" DESC LIMIT 1
     ) prev ON true
     LEFT JOIN "HerdrAgentProfile" candidate ON candidate."workspaceId" = s."workspaceId"
       AND candidate.id = prev."profileId" AND candidate."userId" = d."userId"
-      AND prev."firstAcceptedAt" IS NOT NULL AND candidate."archivedAt" IS NULL AND prev.provider = s.provider
+      AND candidate."archivedAt" IS NULL AND prev.provider = s.provider
 `;
 
 async function sessions(
@@ -279,8 +278,8 @@ async function sessions(
   const rows = await db.$queryRaw<
     (Omit<HerdrProfileSession, "startedAt" | "firstAcceptedAt" | "releasedAt"> & {
       releasedAt: Date | null;
-      startedAt: Date | null;
-      firstAcceptedAt: Date | null;
+      startedAt: Date;
+      firstAcceptedAt: Date;
     })[]
   >`
     SELECT s."deviceId", s."agentSessionId", s."firstStreamId", s."assignmentRevision",
@@ -296,23 +295,20 @@ async function sessions(
       AND p.id = s."profileId" AND p."userId" = d."userId"
     ${history ? Prisma.empty : suggestionJoins}
     WHERE s."workspaceId" = ${workspaceId}::uuid AND ${filter}
-    ORDER BY coalesce(s."firstAcceptedAt", '-infinity'::timestamptz) DESC, s."deviceId" DESC, s."agentSessionId" DESC
+    ORDER BY s."firstAcceptedAt" DESC, s."deviceId" DESC, s."agentSessionId" DESC
     ${history ? Prisma.sql`LIMIT ${pageSize + 1}` : Prisma.empty}
   `;
   return rows.map((row) => ({
     ...row,
     releasedAt: row.releasedAt?.toISOString() ?? null,
-    startedAt: row.startedAt?.toISOString() ?? null,
-    firstAcceptedAt: row.firstAcceptedAt?.toISOString() ?? null,
+    startedAt: row.startedAt.toISOString(),
+    firstAcceptedAt: row.firstAcceptedAt.toISOString(),
   }));
 }
 
-// PostgreSQL rejects year zero. Older sessions can have no proven acceptance time.
+// PostgreSQL rejects year zero.
 const historyKey = z.tuple([
-  z.union([
-    z.iso.datetime({ precision: 3 }).refine((value) => !value.startsWith("0000")),
-    z.literal("-infinity"),
-  ]),
+  z.iso.datetime({ precision: 3 }).refine((value) => !value.startsWith("0000")),
   HerdrId,
   HerdrId,
 ]);
@@ -327,7 +323,7 @@ function historyBoundary(cursor?: string) {
     });
   }
   const [accepted, device, session] = key.data;
-  return Prisma.sql`AND (coalesce(s."firstAcceptedAt", '-infinity'::timestamptz),s."deviceId",s."agentSessionId") <
+  return Prisma.sql`AND (s."firstAcceptedAt",s."deviceId",s."agentSessionId") <
     (${accepted}::timestamptz,${device}::uuid,${session}::uuid)`;
 }
 
@@ -351,9 +347,7 @@ export function listProfileSessions(
       pagination: {
         nextCursor:
           rows.length > pageSize && last
-            ? encodeCursor(
-                `${last.firstAcceptedAt ?? "-infinity"}|${last.deviceId}|${last.agentSessionId}`,
-              )
+            ? encodeCursor(`${last.firstAcceptedAt}|${last.deviceId}|${last.agentSessionId}`)
             : null,
       },
     };

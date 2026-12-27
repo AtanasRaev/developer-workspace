@@ -7,8 +7,18 @@ import {
   HerdrAssignmentInput,
   HerdrProfileQuery,
   HerdrSessionQuery,
+  HerdrProfileSession,
   DeleteHerdrProfile,
 } from "@devws/contracts/herdr-profiles";
+
+it("requires both first times on each profile session", () => {
+  for (const key of ["startedAt", "firstAcceptedAt"] as const) {
+    const field = HerdrProfileSession.shape[key];
+    expect(field.safeParse(new Date().toISOString()).success).toBe(true);
+    expect(field.safeParse(null).success).toBe(false);
+    expect(field.safeParse(undefined).success).toBe(false);
+  }
+});
 
 it("requires a typed visible name and a known label", () => {
   expect(CreateHerdrProfile.parse({ name: "e\u0301".repeat(60) }).name).toBe("é".repeat(60));

@@ -3540,6 +3540,132 @@ async function exerciseHerdrUpgrade(
   }
 }
 
+const profileMigration = "20261227070000_herdr_profiles";
+
+it(
+  "stops the profile migration on a nonempty session table and preserves the main schema",
+  { timeout: 180000 },
+  async () => {
+    await assertTestDatabase();
+    const schema = `b3_upgrade_${randomBytes(6).toString("hex")}`;
+    const directory = await mkdtemp(join(tmpdir(), "devws-b3-upgrade-"));
+    const ownerDb = schemaClient(schema);
+    const client = new pg.Client(poolConfig(process.env.TEST_DATABASE_URL!));
+    const earlier = MIGRATIONS.filter((name) => name < profileMigration);
+    const options = { env: prismaEnv(schema), timeout: 90000 };
+    const migrate = (...args: string[]) =>
+      run("node_modules/.bin/prisma", ["migrate", ...args], options).then(
+        () => true,
+        () => false,
+      );
+    try {
+      await db.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`);
+      await deployBaseline(schema, directory, earlier);
+      await client.connect();
+      assertConnectedToTestDatabase(
+        (await client.query("SELECT current_database() AS name")).rows[0].name,
+      );
+      await client.query(`SET search_path TO "${schema}"`);
+      const { id: userId } = await insertBaselineUser(ownerDb, "b3@example.com", "Synthetic");
+      const { id: workspaceId } = await ownerDb.workspace.create({
+        data: {
+          name: "Personal",
+          type: "PERSONAL",
+          slug: "b3",
+          ownerId: userId,
+          members: { create: { userId, role: "OWNER" } },
+        },
+      });
+      const { id: deviceId } = await ownerDb.herdrDevice.create({
+        data: { workspaceId, userId, credentialDigest: Buffer.alloc(32) },
+        select: { id: true },
+      });
+      const state = async () =>
+        (
+          await client.query(`SELECT
+        to_regclass('"HerdrAgentProfile"') AS profile,
+        to_regprocedure('guard_herdr_profile_owner()') AS guard,
+        pg_get_functiondef('mark_herdr_attention()'::regprocedure) AS intake,
+        (SELECT jsonb_agg(s) FROM "HerdrAgentSession" s) AS sessions,
+        (SELECT array_agg(attname ORDER BY attnum) FROM pg_attribute
+          WHERE attrelid='"HerdrAgentSession"'::regclass AND attnum>0 AND NOT attisdropped) AS columns`)
+        ).rows[0];
+      // Commit the unexpected row while the migration waits for the exclusive lock.
+      await client.query("BEGIN");
+      await client.query(
+        `INSERT INTO "HerdrAgentSession" ("workspaceId","deviceId","agentSessionId","slotId",provider,"agentType","firstStreamId",ended)
+        VALUES ($1,$2,gen_random_uuid(),repeat('0',64),'herdr','codex',gen_random_uuid(),true)`,
+        [workspaceId, deviceId],
+      );
+      const before = await state();
+      expect(before.sessions).toHaveLength(1);
+      const deploying = migrate("deploy");
+      try {
+        await expect
+          .poll(
+            async () =>
+              (
+                await ownerDb.$queryRaw<
+                  { waiting: boolean }[]
+                >`SELECT EXISTS (SELECT FROM pg_stat_activity
+          WHERE datname=current_database() AND wait_event='PgSleep' AND query LIKE '%$locks$%'
+          AND pid<>pg_backend_pid()) AS waiting`
+              )[0]?.waiting,
+            { timeout: 15000 },
+          )
+          .toBe(true);
+      } finally {
+        await client.query("COMMIT");
+        await deploying;
+      }
+      expect(await deploying).toBe(false);
+      // Prisma can report only the aborted transaction. Check the original SQL error too.
+      const sql = await readFile(
+        join("prisma/migrations", profileMigration, "migration.sql"),
+        "utf8",
+      );
+      await expect(client.query(sql)).rejects.toMatchObject({
+        code: "55000",
+        message: "HerdrAgentSession must be empty before the agent profile migration",
+      });
+      await client.query("ROLLBACK");
+      expect(await state()).toEqual(before);
+      expect(await appliedMigrations(schema)).toEqual(earlier);
+      expect(
+        (
+          await client.query(`SELECT migration_name FROM "_prisma_migrations"
+        WHERE finished_at IS NULL AND rolled_back_at IS NULL`)
+        ).rows,
+      ).toEqual([{ migration_name: profileMigration }]);
+      expect(await migrate("status")).toBe(false);
+      // Only the synthetic row in this disposable schema can be removed here.
+      expect(
+        (await client.query('DELETE FROM "HerdrAgentSession" WHERE "deviceId"=$1', [deviceId]))
+          .rowCount,
+      ).toBe(1);
+      expect(await ownerDb.herdrAgentSession.count()).toBe(0);
+      expect(await migrate("resolve", "--rolled-back", profileMigration)).toBe(true);
+      await deployMigrations(schema);
+      expect(await migrate("status")).toBe(true);
+      expect(await appliedMigrations(schema)).toEqual(MIGRATIONS);
+      const columns = await client.query(`SELECT attname,attnotnull,atthasdef FROM pg_attribute
+        WHERE attrelid='"HerdrAgentSession"'::regclass AND attname IN ('firstAcceptedAt','firstBaselineAt') ORDER BY attname`);
+      expect(columns.rows).toEqual(
+        ["firstAcceptedAt", "firstBaselineAt"].map((attname) => ({
+          attname,
+          attnotnull: true,
+          atthasdef: false,
+        })),
+      );
+    } finally {
+      await Promise.all([client.end(), ownerDb.$disconnect()]);
+      await assertTestDatabase();
+      await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
 it(
   "keeps a legacy link and accepts the legacy writer on both sides of the session migration",
   { timeout: 180000 },
@@ -3665,8 +3791,7 @@ it(
       expect(result.associations).toMatchObject([
         { id: link.id, agent: { deviceId, streamId: base.streamId } },
       ]);
-      // Exercise the next upgrade on these same streams. A B2 writer can
-      // already have an open durable run and hold a session table lock.
+      // Keep legacy traffic active while the profile migration waits for the empty table.
       const durable = herdrBaseline([randomUUID()], new Date(Date.now() - 1000).toISOString());
       durable.observations[0]!.slotId = "b".repeat(64);
       const oldDevice = await ownerDb.herdrDevice.create({
@@ -3690,8 +3815,7 @@ it(
         );
         expect(saved.rowCount).toBe(1);
       };
-      await sendOld(0);
-      const profileMigration = "20261227070000_herdr_profiles";
+
       const profiles = await readFile(
         join("prisma/migrations", profileMigration, "migration.sql"),
         "utf8",
@@ -3712,21 +3836,17 @@ it(
             { interval: 15, timeout: 3000 },
           )
           .toBe(0);
-        await sendOld(1);
+        await append(5);
       } finally {
         await writer.query("COMMIT");
         await installing;
       }
+      expect(await ownerDb.herdrAgentSession.count()).toBe(0);
+      await sendOld(0);
       const before = await ownerDb.herdrSubmission.findFirstOrThrow({
         where: { deviceId: oldDevice.id, sequence: 0 },
       });
-      expect((await ownerDb.herdrAgentSession.findFirstOrThrow()).firstAcceptedAt).toBeNull();
-      const backfill = await readFile(
-        "prisma/migrations/20261227070500_herdr_first_acceptance/migration.sql",
-        "utf8",
-      );
-      await Promise.all([migrator.query(backfill), sendOld(2)]);
-      let sequence = 3;
+      let sequence = 1;
       for (const migration of [
         "20261227071000_herdr_live_profile",
         "20261227072000_herdr_profile_history",
