@@ -1,3 +1,4 @@
+import timers from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import { expect, it, beforeEach, vi } from "vitest";
 import { HerdrMonitoringDetailResponse } from "@devws/contracts/herdr-monitoring";
@@ -286,6 +287,40 @@ it.each([false, true])(
     expect(legacyMonitor.devices[0].readings[0]).not.toHaveProperty("firstStreamId");
   },
 );
+
+it("releases all device locks before a retry and bounds session waits", async () => {
+  const [a, b] = [await enrollDevice(id, owner), await enrollDevice(id, owner)].sort((x, y) =>
+    x.id.localeCompare(y.id),
+  );
+  const source = (await start(a!, [0]))[0]!;
+  const target = (await start(b!, [0]))[0]!;
+  const profile = await create();
+  await change(assign(source, profile.id));
+  const move = assign(target, profile.id, identity(source));
+  const pause = vi.spyOn(timers, "setTimeout");
+  try {
+    await db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "HerdrDevice" WHERE id=${b!.id}::uuid FOR UPDATE`;
+      // Keep B locked. At the first retry, intake must be able to lock A.
+      pause.mockImplementationOnce(async () => {
+        await start(a!, [0], { ids: [source.agentSessionId] });
+      });
+      expect((await change(move, 409)).code).toBe("profile_busy_try_again");
+      expect(pause).toHaveBeenCalledTimes(3);
+      await tx.$queryRaw`SELECT id FROM "HerdrDevice" WHERE id=${a!.id}::uuid FOR UPDATE NOWAIT`;
+      expect((await change(move, 409)).code).toBe("profile_busy_try_again");
+    });
+    await db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT ended FROM "HerdrAgentSession" WHERE "deviceId"=${b!.id}::uuid FOR UPDATE`;
+      expect((await change(move, 409)).code).toBe("profile_busy_try_again");
+    });
+    expect((await current(source)).assignmentRevision).toBe(1);
+    expect((await current(target)).profile).toBeNull();
+    await change(move);
+  } finally {
+    pause.mockRestore();
+  }
+});
 
 it("rule 5 serializes competing assignments and permits a checked move even from a revoked device", async () => {
   const devices = [await enrollDevice(id, owner), await enrollDevice(id, owner)];

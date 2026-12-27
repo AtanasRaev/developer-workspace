@@ -1,4 +1,6 @@
 import "server-only";
+import timers from "node:timers/promises";
+import { z } from "zod";
 import type {
   CreateHerdrProfile,
   UpdateHerdrProfile,
@@ -25,39 +27,55 @@ function conflict(code: string, path: string[] = []): never {
   throw new ApiError("CONFLICT", { details: [{ code, path }] });
 }
 
-function withOwner<T>(
+const lockFailure = z.object({
+  meta: z.object({
+    driverAdapterError: z.object({ cause: z.object({ code: z.literal("55P03") }) }),
+  }),
+});
+
+async function withOwner<T>(
   principal: Principal,
   requested: string,
   write: boolean,
   work: (db: Db, scope: Scope) => Promise<T>,
 ) {
-  return getDb().$transaction(
-    async (db) => {
-      if (principal.authMethod !== "session") throw new ApiError("UNAUTHENTICATED");
-      const { workspaceId, userId } = await requirePersonalWorkspaceOwner(
-        principal,
-        requested,
-        db,
-      ).catch((error: unknown) => {
-        if (error instanceof ApiError && error.code === "FORBIDDEN")
-          throw new ApiError("WORKSPACE_NOT_FOUND");
-        throw error;
-      });
-      if (write) {
-        // Serialize owner edits before reading limits or assignments. Intake uses a device lock.
-        const locked = await db.$queryRaw<unknown[]>`
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await getDb().$transaction(
+        async (db) => {
+          if (principal.authMethod !== "session") throw new ApiError("UNAUTHENTICATED");
+          const { workspaceId, userId } = await requirePersonalWorkspaceOwner(
+            principal,
+            requested,
+            db,
+          ).catch((error: unknown) => {
+            if (error instanceof ApiError && error.code === "FORBIDDEN")
+              throw new ApiError("WORKSPACE_NOT_FOUND");
+            throw error;
+          });
+          if (write) {
+            // Serialize owner edits before reading limits or assignments. Intake uses a device lock.
+            const locked = await db.$queryRaw<unknown[]>`
           SELECT m."userId" FROM "WorkspaceMember" m
           JOIN "Workspace" w ON w.id = m."workspaceId"
           WHERE w.id = ${workspaceId}::uuid AND w.type = 'PERSONAL' AND m.role = 'OWNER'
             AND m."userId" = ${userId}::uuid AND w."ownerId" = m."userId"
           FOR NO KEY UPDATE OF m FOR SHARE OF w
         `;
-        if (!locked.length) throw new ApiError("WORKSPACE_NOT_FOUND");
-      }
-      return work(db, { workspaceId, userId });
-    },
-    { isolationLevel: write ? "ReadCommitted" : "RepeatableRead" },
-  );
+            if (!locked.length) throw new ApiError("WORKSPACE_NOT_FOUND");
+            await db.$executeRaw`SET LOCAL lock_timeout = '30ms'`;
+          }
+          return work(db, { workspaceId, userId });
+        },
+        { isolationLevel: write ? "ReadCommitted" : "RepeatableRead" },
+      );
+    } catch (error) {
+      if (!write || !lockFailure.safeParse(error).success) throw error;
+      if (attempt === 4) conflict("profile_busy_try_again");
+      // The transaction has rolled back. Intake can use every device during the pause.
+      await timers.setTimeout(25);
+    }
+  }
 }
 
 const profileFields = {
@@ -306,7 +324,7 @@ export function changeAssignments(principal: Principal, id: string, input: Herdr
       SELECT id FROM "HerdrDevice"
       WHERE "workspaceId" = ${workspaceId}::uuid AND "userId" = ${userId}::uuid
         AND id = ANY(${[...devices]}::uuid[])
-      ORDER BY id FOR SHARE
+      ORDER BY id FOR SHARE NOWAIT
     `;
     if (locked.length !== devices.size) throw new ApiError("NOT_FOUND");
 

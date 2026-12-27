@@ -445,6 +445,7 @@ HTTP 200 returns `items` in request order. Each result includes the four session
 
 | Code                                                                  | Action                                                                                                 |
 | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `profile_busy_try_again`                                              | Try the request again. No change was saved.                                                            |
 | `profile_in_use`                                                      | Read `error.details[0].path` as `["moveFrom", deviceId, agentSessionId]`. Ask the owner before a move. |
 | `durable_session_required`                                            | Select a durable session with its original first stream ID. A legacy session cannot have a profile.    |
 | `stale_profile`, `stale_assignment`, `stale_move`, `stale_suggestion` | Read the current data again.                                                                           |
