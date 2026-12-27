@@ -1,7 +1,6 @@
 import {
   CreateHerdrProfile,
   HerdrProfile,
-  HerdrProfileList,
   HerdrProfileQuery,
 } from "@devws/contracts/herdr-profiles";
 import { z } from "zod";
@@ -17,9 +16,9 @@ export const GET = apiHandler({
   params,
   readOnlySession: true,
   query: HerdrProfileQuery,
-  response: HerdrProfileList,
+  response: HerdrProfile.array(),
   async handle({ principal, params, query }) {
-    return { data: await listProfiles(principal, params.id, query) };
+    return listProfiles(principal, params.id, query);
   },
 });
 export const POST = apiHandler({

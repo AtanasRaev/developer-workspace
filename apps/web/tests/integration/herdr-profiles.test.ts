@@ -48,9 +48,26 @@ const create = (name = "Sol") => result(call("createHerdrProfile", { name }), 20
 const patch = (profileId: string, body: object, status = 200) =>
   result(call("updateHerdrProfile", body, profileId), status);
 const change = (body: object, status = 200) => result(call("changeHerdrAssignments", body), status);
-const history = (profileId: string, page = 1) =>
-  result(call("listHerdrProfileSessions", undefined, profileId, "?page=" + page));
-const list = (query = "") => result(call("listHerdrProfiles", undefined, undefined, query));
+async function page(response: Promise<Response>) {
+  const r = await response;
+  expect(r.status).toBe(200);
+  const { data, pagination } = await r.json();
+  expect(pagination.nextCursor === null || typeof pagination.nextCursor === "string").toBe(true);
+  return { items: data, nextCursor: pagination.nextCursor };
+}
+const history = (profileId: string, cursor?: string) =>
+  page(call("listHerdrProfileSessions", undefined, profileId, cursor && "?cursor=" + cursor));
+const list = (query = "") => page(call("listHerdrProfiles", undefined, undefined, query));
+async function lastPage(query: string, count: number) {
+  let result = await list(query);
+  for (let i = 1; i < count; i++) {
+    expect(result.items).toHaveLength(20);
+    expect(result.nextCursor).toBeTruthy();
+    result = await list(query + "&cursor=" + result.nextCursor);
+  }
+  expect(result.nextCursor).toBeNull();
+  return result.items;
+}
 type Device = Awaited<ReturnType<typeof enrollDevice>>;
 type Run = {
   deviceId: string;
@@ -159,7 +176,7 @@ it("checks revisions, unique active names, both limits, roles, pages and logs", 
     ).toMatchObject({ code: "profile_name_taken" });
     expect((await call("createHerdrProfile", { name: marker + "\n" })).status).toBe(400);
     await patch(profile.id, { revision: 1, archived: true });
-    expect(await list()).toEqual({ items: [], hasMore: false });
+    expect(await list()).toEqual({ items: [], nextCursor: null });
     expect((await list("?archived=true")).items[0].id).toBe(profile.id);
     const duplicate = await create(marker);
     expect((await patch(profile.id, { revision: 2, archived: false }, 409)).code).toBe(
@@ -191,8 +208,8 @@ it("checks revisions, unique active names, both limits, roles, pages and logs", 
         .map((r) => r.status)
         .sort(),
     ).toEqual([201, 409]);
-    expect((await list()).hasMore).toBe(true);
-    expect((await list("?role=WORKER&page=5")).items).toHaveLength(17);
+    expect((await list()).nextCursor).toBeTruthy();
+    expect(await lastPage("?role=WORKER", 5)).toHaveLength(17);
     expect((await result(call("createHerdrProfile", { name: "Extra" }), 409)).code).toBe(
       "active_profile_limit",
     );
@@ -215,7 +232,7 @@ it("checks revisions, unique active names, both limits, roles, pages and logs", 
       "profile_limit",
     );
     await patch(more.id, { revision: 2, archived: false });
-    expect((await list("?archived=all&page=25")).items).toHaveLength(20);
+    expect(await lastPage("?archived=all", 25)).toHaveLength(20);
     expect(
       [...log.mock.calls, ...err.mock.calls]
         .map((c) => String(c[0]))
@@ -455,6 +472,102 @@ it("checks every suggestion and rolls back a stale batch even during replacement
   expect((await current(fifth[0]!)).profile).toBeNull();
 });
 
+it("continues from the full name key after inserts, deletes and renames", async () => {
+  const data = Array.from({ length: 22 }, (_, i) => ({
+    workspaceId: id,
+    userId: owner.userId,
+    name: "Ｂ" + (10 + i),
+    role: "WORKER",
+  }));
+  await db.herdrAgentProfile.createMany({ data });
+  const first = await list();
+  expect(first.items.at(-1).name).toBe("Ｂ29");
+  const next = () => list("?cursor=" + first.nextCursor);
+  const added = await create("A");
+  expect((await next()).items.map((r: { name: string }) => r.name)).toEqual(["Ｂ30", "Ｂ31"]);
+  await result(call("deleteHerdrProfile", { revision: 1 }, added.id));
+  await result(call("deleteHerdrProfile", { revision: 1 }, first.items[0].id));
+  expect((await next()).items.map((r: { name: string }) => r.name)).toEqual(["Ｂ30", "Ｂ31"]);
+  await patch(first.items.at(-1).id, { revision: 1, name: "Z" });
+  expect((await next()).items.map((r: { name: string }) => r.name)).toEqual(["Ｂ30", "Ｂ31", "Z"]);
+  for (const query of [
+    "?cursor=bad",
+    "?page=1",
+    "?cursor=" + first.nextCursor + "=",
+    "?cursor=" + first.nextCursor + "&role=WORKER",
+    "?cursor=" + first.nextCursor + "&archived=all",
+  ]) {
+    expect((await call("listHerdrProfiles", undefined, undefined, query)).status).toBe(400);
+  }
+  const other = await createSignedInUser(db, "cursor@example.com");
+  const foreign = (await db.workspace.findFirstOrThrow({ where: { ownerId: other.userId } })).id;
+  expect(
+    (
+      await operationRequest(
+        "listHerdrProfiles",
+        { params: { id: foreign }, cookie: other.cookie, query: "?cursor=" + first.nextCursor },
+        false,
+      )
+    ).status,
+  ).toBe(400);
+});
+
+it("pages through equal archived name keys by ID", async () => {
+  const rows = Array.from({ length: 21 }, (_, i) => ({
+    id: randomUUID(),
+    workspaceId: id,
+    userId: owner.userId,
+    role: "WORKER",
+    name: i % 2 ? "ＳＯＬ" : "sol",
+    archivedAt: new Date(),
+  }));
+  await db.herdrAgentProfile.createMany({ data: rows });
+  const first = await list("?archived=true");
+  const second = await list("?archived=true&cursor=" + first.nextCursor);
+  expect([...first.items, ...second.items].map((r) => r.id)).toEqual(rows.map((r) => r.id).sort());
+});
+
+it("keeps unchanged history across new and removed assignments and rejects foreign cursors", async () => {
+  const d = await enrollDevice(id, owner);
+  const p = await create(),
+    q = await create("Other");
+  const runs = await start(
+    d,
+    Array.from({ length: 22 }, (_, i) => i),
+  );
+  await start(d, [], { end: runs });
+  for (const r of runs) await change(assign(r, p.id));
+  const first = await history(p.id);
+  const tail = runs
+    .map((r) => r.agentSessionId)
+    .sort()
+    .slice(0, 2)
+    .reverse();
+  const remaining = async () =>
+    (await history(p.id, first.nextCursor)).items.map((r: Run) => r.agentSessionId);
+  expect(await remaining()).toEqual(tail);
+  const newest = (await start(d, [0]))[0]!;
+  await change(assign(newest, p.id));
+  expect(await remaining()).toEqual(tail);
+  for (const i of [0, 19]) {
+    const run = runs.find((r) => r.agentSessionId === first.items[i].agentSessionId)!;
+    await change(assign({ ...run, assignmentRevision: 1 }, q.id));
+  }
+  expect(await remaining()).toEqual(tail);
+  for (const [profile, cursor] of [
+    [q.id, first.nextCursor],
+    [p.id, "invalid"],
+    [p.id, first.nextCursor + "A"],
+  ]) {
+    expect(
+      (await call("listHerdrProfileSessions", undefined, profile, "?cursor=" + cursor)).status,
+    ).toBe(400);
+  }
+  expect(
+    (await call("listHerdrProfiles", undefined, undefined, "?cursor=" + first.nextCursor)).status,
+  ).toBe(400);
+});
+
 it("orders ended sessions and isolates historical edits, archive and deletion", async () => {
   const d = await enrollDevice(id, owner);
   const p = await create(),
@@ -468,7 +581,7 @@ it("orders ended sessions and isolates historical edits, archive and deletion", 
   expect((await history(p.id)).items.map((s: Run) => s.agentSessionId)).toEqual(
     runs.slice(0, 20).map((s) => s.agentSessionId),
   );
-  expect((await history(p.id, 2)).items).toMatchObject([
+  expect((await history(p.id, (await history(p.id)).nextCursor)).items).toMatchObject([
     { agentSessionId: runs[20]!.agentSessionId },
   ]);
   await change(assign({ ...runs[1]!, assignmentRevision: 1 }, q.id));

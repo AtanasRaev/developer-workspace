@@ -80,9 +80,12 @@ it("keeps the summary and monitor modes separate and bounds profile pages", () =
   expect(HerdrMonitoringQuery.safeParse({ profiles: "true", deviceLimit: "1" }).success).toBe(
     false,
   );
-  expect(HerdrProfileQuery.parse({})).toEqual({ page: 1, archived: "false" });
+  expect(HerdrProfileQuery.parse({})).toEqual({ archived: "false" });
   for (const query of [
     { archived: "yes" },
+    { page: "1" },
+    { cursor: "" },
+    { cursor: "x".repeat(1025) },
     { page: "0" },
     { page: "1.5" },
     { page: "100000001" },

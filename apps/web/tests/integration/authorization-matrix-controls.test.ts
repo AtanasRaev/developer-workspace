@@ -1243,8 +1243,8 @@ async function prepare(operation: Operation) {
         { table: "HerdrSubmission", fields: { workspaceId: personal.id, deviceId: device.id } },
       ],
     },
-    listHerdrProfiles: { data: record({ items: includes({ id: params.profileId }) }) },
-    listHerdrProfileSessions: { data: { items: [], hasMore: false } },
+    listHerdrProfiles: { data: includes({ id: params.profileId }) },
+    listHerdrProfileSessions: { data: [] },
     createHerdrProfile: {
       body: { name: newName },
       status: 201,

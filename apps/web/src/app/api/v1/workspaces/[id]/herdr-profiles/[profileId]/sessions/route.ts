@@ -1,4 +1,4 @@
-import { HerdrSessionList, HerdrSessionQuery } from "@devws/contracts/herdr-profiles";
+import { HerdrProfileSession, HerdrSessionQuery } from "@devws/contracts/herdr-profiles";
 import { HerdrId } from "@devws/contracts/herdr-values";
 import { z } from "zod";
 import { getOnlyRouteHandlers } from "@/lib/api/fallback";
@@ -13,9 +13,9 @@ export const GET = apiHandler({
   params,
   readOnlySession: true,
   query: HerdrSessionQuery,
-  response: HerdrSessionList,
+  response: HerdrProfileSession.array(),
   async handle({ principal, params, query }) {
-    return { data: await listProfileSessions(principal, params.id, params.profileId, query.page) };
+    return listProfileSessions(principal, params.id, params.profileId, query.cursor);
   },
 });
 export const { OPTIONS, POST, PUT, PATCH, DELETE } = getOnlyRouteHandlers(route);

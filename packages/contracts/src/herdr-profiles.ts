@@ -42,13 +42,8 @@ export const HerdrDeviceWithProfiles = HerdrDeviceItem.extend({
   profileSessions: HerdrProfileSession.array().optional(),
 });
 export type HerdrProfileSession = z.infer<typeof HerdrProfileSession>;
-export const HerdrProfileList = z.object({ items: HerdrProfile.array(), hasMore: z.boolean() });
-export const HerdrSessionList = z.object({
-  items: HerdrProfileSession.array(),
-  hasMore: z.boolean(),
-});
 export const HerdrSessionQuery = z.strictObject({
-  page: z.coerce.number().int().min(1).max(100000000).default(1),
+  cursor: z.string().min(1).max(1024).optional(),
 });
 export const HerdrProfileQuery = HerdrSessionQuery.extend({
   role: role.optional(),
