@@ -3,11 +3,11 @@ import {
   HerdrDeviceItem,
   HerdrId,
   NewHerdrName,
+  NewHerdrProfileName,
   HerdrProvider,
   herdrAgentTypes,
 } from "./herdr-values.ts";
 
-const profileName = z.string().normalize("NFC").pipe(NewHerdrName);
 const role = z.enum(["UNSPECIFIED", "ORCHESTRATOR", "WORKER", "REVIEWER"]);
 const revision = z.int().positive().max(2147483647);
 const assignmentRevision = z.int().nonnegative().max(2147483647);
@@ -54,14 +54,14 @@ export const HerdrProfileQuery = z.strictObject({
 });
 export type HerdrProfileQuery = z.infer<typeof HerdrProfileQuery>;
 export const CreateHerdrProfile = z.strictObject({
-  name: profileName,
+  name: NewHerdrProfileName,
   role: role.default("UNSPECIFIED"),
 });
 export type CreateHerdrProfile = z.infer<typeof CreateHerdrProfile>;
 export const DeletedHerdrProfile = z.object({ id: HerdrId });
 export const DeleteHerdrProfile = z.strictObject({ revision });
 export const UpdateHerdrProfile = DeleteHerdrProfile.extend({
-  name: profileName.optional(),
+  name: NewHerdrProfileName.optional(),
   role: role.optional(),
   archived: z.boolean().optional(),
 }).refine((value) => Object.keys(value).length > 1);

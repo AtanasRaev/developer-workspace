@@ -93,18 +93,24 @@ export const HerdrSubmissionInput = z
 export type HerdrSubmissionInput = z.infer<typeof HerdrSubmissionInput>;
 
 // Reject controls before trimming. PostgreSQL char_length also counts Unicode code points.
-const HerdrDeviceName = z
-  .string()
-  .regex(/^[^\p{Cc}\p{Cs}\p{Zl}\p{Zp}\p{Bidi_Control}]+$/u)
-  .trim()
-  .min(1)
-  .refine((value) => Array.from(value).length <= 60)
-  .meta({ maxLength: 60 });
+const nameText = z.string().regex(/^[^\p{Cc}\p{Cs}\p{Zl}\p{Zp}\p{Bidi_Control}]+$/u);
+function checkedName(text: z.ZodString) {
+  return text
+    .trim()
+    .min(1)
+    .refine((value) => Array.from(value).length <= 60);
+}
+const HerdrDeviceName = checkedName(nameText).meta({ maxLength: 60 });
 
 // Keep historical names readable even when they have no visible base character.
-export const NewHerdrName = HerdrDeviceName.refine((value) =>
-  /[^\p{Default_Ignorable_Code_Point}\p{C}\p{M}\p{Z}\u2800]/u.test(value),
-);
+const hasVisibleCharacter = (value: string) =>
+  /[^\p{Default_Ignorable_Code_Point}\p{C}\p{M}\p{Z}\u2800]/u.test(value);
+export const NewHerdrName = HerdrDeviceName.refine(hasVisibleCharacter);
+export const NewHerdrProfileName = checkedName(nameText.normalize("NFC"))
+  .refine(hasVisibleCharacter)
+  .describe(
+    "The name must contain a visible character. The limit is 60 Unicode code points after NFC normalization and trimming.",
+  );
 
 export const HerdrEnrollmentInput = z.strictObject({
   enroll: z.literal(true),

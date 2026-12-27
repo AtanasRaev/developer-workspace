@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, it } from "vitest";
+import { buildOpenApiDocument } from "@devws/contracts";
 import { HerdrMonitoringQuery } from "@devws/contracts/herdr-monitoring";
 import {
   CreateHerdrProfile,
@@ -10,6 +11,32 @@ import {
   HerdrProfileSession,
   DeleteHerdrProfile,
 } from "@devws/contracts/herdr-profiles";
+
+it("publishes the input rules for both profile names without a raw length limit", () => {
+  const { schemas } = buildOpenApiDocument("session").components;
+  for (const key of ["CreateHerdrProfile", "UpdateHerdrProfile"]) {
+    const { name } = schemas[key]!.properties as { name: { pattern: string } };
+    expect(name).toMatchObject({
+      type: "string",
+      minLength: 1,
+      description: expect.stringMatching(
+        /visible character.*60 Unicode code points after NFC normalization and trimming/,
+      ),
+    });
+    expect(name).not.toHaveProperty("maxLength");
+    const pattern = new RegExp(name.pattern, "u");
+    for (const bad of ["a\n", "a\u2066", "a\u2028", "a\u2029", "a\ud800"])
+      expect(pattern.test(bad)).toBe(false);
+    expect(pattern.test("e\u0301".repeat(60))).toBe(true);
+  }
+  for (const schema of [CreateHerdrProfile, UpdateHerdrProfile]) {
+    const input = schema === CreateHerdrProfile ? {} : { revision: 1 };
+    expect(schema.parse({ ...input, name: "  " + "e\u0301".repeat(60) + "  " }).name).toBe(
+      "é".repeat(60),
+    );
+    expect(schema.safeParse({ ...input, name: "e\u0301".repeat(61) }).success).toBe(false);
+  }
+});
 
 it("requires both first times on each profile session", () => {
   for (const key of ["startedAt", "firstAcceptedAt"] as const) {
