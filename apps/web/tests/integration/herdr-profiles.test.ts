@@ -1216,3 +1216,28 @@ it("matches 300 independent random histories (seed 637)", async () => {
     "start",
   ]);
 }, 90000);
+
+it("shows the current link on the device and in profile history without transferring it to a successor", async () => {
+  const device = await enrollDevice(id, owner);
+  const p = await create();
+  const project = await db.project.create({
+    data: { workspaceId: id, creationKey: randomUUID(), name: "Visible project" },
+  });
+  const run = (await start(device, [1]))[0]!;
+  await change(assign(run, p.id));
+  const target = { type: "project", projectId: project.id };
+  const saved = await result(
+    call("createHerdrAssociation", {
+      agent: { ...identity(run), streamId: run.firstStreamId },
+      target,
+    }),
+    201,
+  );
+  const links = [{ id: saved.id, origin: "manual", target, label: project.name, archived: false }];
+  expect((await current(run)).links).toEqual(links);
+  const next = (await start(device, [1]))[0]!;
+  expect(await current(next)).not.toHaveProperty("links");
+  expect((await history(p.id)).items).toMatchObject([{ ended: true, links }]);
+  await db.project.delete({ where: { id: project.id } });
+  expect((await history(p.id)).items[0]).not.toHaveProperty("links");
+});

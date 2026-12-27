@@ -18,6 +18,7 @@ import {
   type Principal,
   type WorkspaceAccess,
 } from "@/modules/workspaces/authorization";
+import { listAssociations } from "./associations";
 import { groupDeviceRows } from "./activity";
 
 type Db = Prisma.TransactionClient;
@@ -327,6 +328,20 @@ function historyBoundary(cursor?: string) {
     (${accepted}::timestamptz,${device}::uuid,${session}::uuid)`;
 }
 
+async function addSessionLinks(db: Db, scope: Scope, rows: HerdrProfileSession[]) {
+  const sessions = rows.map(({ deviceId, agentSessionId, firstStreamId }) => ({
+    deviceId,
+    agentSessionId,
+    firstStreamId,
+  }));
+  const links = await listAssociations(db, scope, { sessions, details: true });
+  const byRun = new Map(rows.map((row) => [row.deviceId + row.agentSessionId, row]));
+  for (const { agent, id, label, origin, target, archived } of links) {
+    const row = byRun.get(agent.deviceId + agent.agentSessionId);
+    if (row) (row.links ??= []).push({ id, label, origin, target, archived });
+  }
+}
+
 export function listProfileSessions(
   principal: Principal,
   id: string,
@@ -342,8 +357,10 @@ export function listProfileSessions(
       true,
     );
     const last = rows[pageSize - 1];
+    const data = rows.slice(0, pageSize);
+    await addSessionLinks(db, scope, data);
     return {
-      data: rows.slice(0, pageSize),
+      data,
       pagination: {
         nextCursor:
           rows.length > pageSize && last
@@ -374,6 +391,7 @@ export async function openProfileSessions(db: Db, scope: Scope, deviceIds: strin
     scope,
     Prisma.sql`NOT s.ended AND s."deviceId"=ANY(${deviceIds}::uuid[])`,
   );
+  await addSessionLinks(db, scope, rows);
   return groupDeviceRows(rows);
 }
 

@@ -418,7 +418,15 @@ For durable sessions, use these rules.
 
 HTTP 400 indicates an invalid format. HTTP 409 indicates a conflict with stored identity, duplicate slots or sessions in a baseline, or a session limit. Each device can have 256 open sessions and 65,536 stored sessions. Missing sessions occupy open slots until an exit or replacement. The server keeps ended IDs and refuses reuse. At the storage limit, known open sessions can continue. A new enrollment starts a separate history. The 96 KiB body limit still applies.
 
-Submit links with the current stream ID. On a later stream the monitor returns the current stream ID for the same present session. For an absent or ended durable session it returns the first stream ID. A stale write can give HTTP 409. Refresh the monitor before another attempt. The monitor never returns a slot ID.
+## Agent session links (Implemented, C server)
+
+Check the baseline alternative in `components.schemas.HerdrSubmissionInput.oneOf`. Require both `properties.durableSessions` and `properties.observations.items.properties.projectId` before sending a proposal. On older servers, omit the proposal. Set `durableSessions` to true. Each baseline reading can include one optional `projectId` (UUID). Omit it for ambiguous matches and incremental readings. Send no local selection data. Repeat the exact request on a retry.
+
+Only a new session can receive an automatic link. The project must be open in the device owner's Personal workspace. If the project is unavailable or locked, intake returns the usual acknowledgment. It gives no selection result. The first manual link replaces the automatic link. A duplicate manual link gives HTTP 409. Removal is permanent for automatic selection.
+
+Use the first stream ID for a stored durable session, including an ended session. The current stream ID also works for a present session. Other streams can give HTTP 409. Legacy writes still require current coverage. The monitor returns the current stream ID for a present session and the first stream ID for an absent or ended session. It never returns a slot ID.
+
+With `profiles=true`, durable associations can include `firstStreamId` and `origin` (`automatic` or `manual`). Match recent observations by device, first stream and session ID. Device session records and profile history can include `links` with the link ID, origin, target, label and archive flag. The default monitor and MCP formats stay the same.
 
 ## Agent profiles (Implemented, B3)
 

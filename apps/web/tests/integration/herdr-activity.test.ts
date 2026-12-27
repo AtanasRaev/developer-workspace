@@ -2431,3 +2431,29 @@ it.each([false, true])(
     );
   },
 );
+
+it.each(["baseline", "reading"])(
+  "requires ordered evidence after late Unknown before Blocked by %s",
+  async (form) => {
+    const ids = [randomUUID()];
+    const base = durableInventory(ids, 0);
+    const a = base.observations[0]!;
+    const { submit, monitor } = await startReviewStream(base);
+    await submit(timedSignal(base, 1, 1000), reviewTime(1000));
+    await submit(timedReading(base, a, 2, "working", 20000), reviewTime(20000));
+    await submit(timedReading(base, a, 3, "unknown", 19000, 22000), reviewTime(22000));
+    await submit(timedSignal(base, 4, 50000), reviewTime(50000));
+    await submit(timedSignal(base, 5, 100000), reviewTime(100000));
+    if (form === "baseline") {
+      const next = durableInventory(ids, 140000, "blocked");
+      await submit(next, next.sentAt);
+      await submit(timedSignal(next, 1, 141000), reviewTime(141000));
+    } else {
+      await submit(timedReading(base, a, 6, "blocked", 140000), reviewTime(140000));
+    }
+    expect(await monitor(reviewTime(142000))).toMatchObject({
+      attention: [],
+      activity: { byAgentType: [{ attentionEvents: 0 }] },
+    });
+  },
+);

@@ -4,6 +4,13 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Agent session links (Implemented, C server)
+
+- A [durable baseline](docs/api.md#agent-session-links-implemented-c-server) can propose a Personal project for a new session. The owner can replace or remove an automatic link. Manual links work across streams and after a session ends. The monitor, history and workspace export show the link origin. The local mapping command is planned.
+- Single durable readings and continuous baselines now require the same ordered evidence for a new Blocked alert after a late Unknown.
+
+<!-- api-breaking-change-approved: sha256:08ecd94ed63d4a694106d8108f73f25e08c791803b51957676f9c00f56e6b38d A durable baseline accepts an optional projectId. With profiles=true the monitor can return origin and firstStreamId on durable links. Earlier requests and MCP responses keep their format. Install the server first. -->
+
 ### Agent profiles (Implemented, B3)
 
 - The Personal owner can [create and edit profiles](docs/api.md#agent-profiles-implemented-b3), assign durable sessions and confirm or dismiss suggestions. Replacements start unassigned. A move or archive keeps the previous label up to the release time. The workspace export includes profiles and session counts by device and profile. The API returns all matching profiles in one response. Session history uses cursor pagination. The profile pages are planned.

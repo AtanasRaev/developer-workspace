@@ -1,3 +1,4 @@
+import { linkableAgents } from "@/components/app/herdr-agent-labels";
 import { HerdrMonitoringQuery } from "@devws/contracts/herdr-monitoring";
 import { HerdrMonitoring } from "@/components/app/herdr-monitoring";
 import { HerdrObservations } from "@/components/app/herdr-observations";
@@ -47,13 +48,7 @@ export default async function HerdrMonitoringPage({
         data={{
           associations: data.associations,
           associationsTruncated: data.associationsTruncated,
-          devices: data.devices.map(({ id, streamId, coverage, readings, attention }) => ({
-            id,
-            streamId,
-            coverage,
-            readings,
-            attention,
-          })),
+          agents: linkableAgents(data.devices),
         }}
         linkAgentTypes={linkAgentTypes}
         apiPath={`/api/v1/workspaces/${workspaceId}/herdr-monitoring`}

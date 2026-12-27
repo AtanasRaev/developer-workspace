@@ -230,6 +230,7 @@ export async function writeWorkspaceRows(
     );
   }
   await rows.json("herdrAssociations", async (page) => {
+    if (!personal) return [];
     const links = await db.herdrAssociation.findMany({
       ...page,
       where: { workspaceId, userId },
@@ -252,14 +253,14 @@ export async function writeWorkspaceRows(
       },
       select: { deviceId: true, agentSessionId: true, firstStreamId: true },
     });
-    return links.map((link) =>
+    return links.map(({ automatic, ...link }) =>
       runs.some(
         (run) =>
           run.deviceId === link.deviceId &&
           run.agentSessionId === link.agentSessionId &&
           run.firstStreamId === link.streamId,
       )
-        ? { ...link, durable: true }
+        ? { ...link, durable: true, origin: automatic ? "automatic" : "manual" }
         : link,
     );
   });

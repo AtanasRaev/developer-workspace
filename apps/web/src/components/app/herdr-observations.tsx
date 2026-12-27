@@ -130,6 +130,29 @@ export function HerdrObservations({
   names: ReadonlyMap<string, string | null>;
   deviceFilter: DeviceFilter;
 }) {
+  const links = new Map<string, MonitoringData["associations"]>();
+  for (const link of data.associations) {
+    if (!link.firstStreamId) continue;
+    const key = link.agent.deviceId + link.firstStreamId + link.agent.agentSessionId;
+    const group = links.get(key) ?? [];
+    group.push(link);
+    links.set(key, group);
+  }
+  function sessionLinks(
+    deviceId: string,
+    reading: { agentSessionId: string; firstStreamId?: string },
+  ) {
+    if (!reading.firstStreamId) return null;
+    return links
+      .get(deviceId + reading.firstStreamId + reading.agentSessionId)
+      ?.map(({ id, origin, label, archived }) => (
+        <span key={id}>
+          {" "}
+          · {origin === "automatic" ? "Automatic" : "Manual"} link to {label}
+          {archived ? " · Archived" : ""}
+        </span>
+      ));
+  }
   return (
     <section className="grid gap-3" aria-labelledby="herdr-observations">
       <h2 id="herdr-observations" className="text-xl font-semibold">
@@ -179,6 +202,7 @@ export function HerdrObservations({
                   <time dateTime={reading.observedAt}>
                     {formatHerdrTimestamp(reading.observedAt)}
                   </time>
+                  {sessionLinks(device.id, reading)}
                 </li>
               ))}
             </ul>
@@ -243,6 +267,7 @@ export function HerdrObservations({
                               <time dateTime={item.observedAt}>
                                 {formatHerdrTimestamp(item.observedAt)}
                               </time>
+                              {sessionLinks(device.id, item)}
                             </>
                           ) : (
                             <>

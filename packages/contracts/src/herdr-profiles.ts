@@ -1,3 +1,4 @@
+import { HerdrSessionLink } from "./herdr-links.ts";
 import { z } from "zod";
 import {
   HerdrDeviceItem,
@@ -23,6 +24,7 @@ export const HerdrProfile = summary.extend({
   liveSession: identity.nullable(),
 });
 export const HerdrProfileSession = session.extend({
+  links: HerdrSessionLink.array().optional(),
   provider: HerdrProvider,
   agentType,
   startedAt: timestamp,

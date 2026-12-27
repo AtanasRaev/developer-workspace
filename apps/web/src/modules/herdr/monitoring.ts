@@ -270,12 +270,11 @@ async function loadHerdrMonitoring(
         query.deviceId || query.deviceLimit !== undefined
           ? rows.slice(0, query.deviceLimit).map(({ id }) => id)
           : undefined;
-      const links = await listAssociations(
-        db,
-        access,
-        selectedIds,
-        query.deviceId ? herdrMonitoringLinkLimit + 1 : undefined,
-      );
+      const links = await listAssociations(db, access, {
+        deviceIds: selectedIds,
+        limit: query.deviceId ? herdrMonitoringLinkLimit + 1 : undefined,
+        details: !!query.profiles,
+      });
       const associations = query.deviceId ? links.slice(0, herdrMonitoringLinkLimit) : links;
       const devices = await listDevices(db, access, checkedAt, associations, query, rows);
       const data: HerdrMonitoring = {
@@ -283,13 +282,16 @@ async function loadHerdrMonitoring(
         devices: devices.items,
         ...(query.deviceLimit === undefined ? {} : { devicesTruncated: devices.truncated }),
         associationsTruncated: links.length > associations.length,
-        associations: associations.map(({ id, agent, target, label, archived }) => ({
-          id,
-          agent,
-          target,
-          label,
-          archived,
-        })),
+        associations: associations.map(
+          ({ id, agent, target, label, archived, origin, firstStreamId }) => ({
+            ...(query.profiles && firstStreamId ? { origin, firstStreamId } : {}),
+            id,
+            agent,
+            target,
+            label,
+            archived,
+          }),
+        ),
       };
       const linkAgentTypes = includeLinkTypes
         ? Object.fromEntries(
@@ -315,7 +317,7 @@ export function getHerdrMonitoringPageData(
   requestedWorkspaceId: string,
   query: HerdrMonitoringQuery,
 ) {
-  return loadHerdrMonitoring(principal, requestedWorkspaceId, query, true);
+  return loadHerdrMonitoring(principal, requestedWorkspaceId, { ...query, profiles: "true" }, true);
 }
 
 export async function getHerdrMonitoringSummary(

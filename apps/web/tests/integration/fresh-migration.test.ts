@@ -3728,6 +3728,7 @@ it(
       await append(0);
       await append(1);
       const link = await ownerDb.herdrAssociation.create({
+        select: { id: true },
         data: {
           workspaceId,
           userId,

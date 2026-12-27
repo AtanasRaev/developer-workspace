@@ -1203,6 +1203,7 @@ model HerdrAgentState {
 }
 
 model HerdrAssociation {
+  automatic      Boolean @default(dbgenerated("false"))
   id             String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   workspaceId    String  @db.Uuid
   userId         String  @db.Uuid

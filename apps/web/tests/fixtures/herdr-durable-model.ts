@@ -200,7 +200,7 @@ function reference(rows: Step[], checkedAt: Date) {
           state &&
           state.status !== "blocked" &&
           state.status !== "unknown" &&
-          (!baseline || ordered)
+          ordered
         ) {
           alertAt = new Date(at);
           row.attentionPositions = [1];

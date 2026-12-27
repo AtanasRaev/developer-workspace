@@ -574,9 +574,17 @@ A guard checks the index under the device lock before the accept trigger changes
 
 - The migration adds `HerdrAssociation` and indexes on the intake tables. It keeps existing intake data. PostgreSQL generates each link ID. The runtime cannot supply or update this ID.
 - Each link refers to a device in the same workspace and owner scope. Its target is a project, a task in that project, or a completed work session in that project. Foreign keys check these relationships. The unique index permits one link from each device, stream, and agent session to each target.
-- The insert guard locks the current membership, device, and target records. It requires a fresh heartbeat, an accepted baseline, and an eligible observation in the active stream. It refuses writes after an archive, gap, revocation, or stream change. A duplicate insert cannot add a second row. The API removes one row by its scoped link ID.
+- The insert guard locks the current membership, device, and target records. For legacy writes it requires a fresh heartbeat, an accepted baseline, and an eligible observation in the active stream. It refuses writes after an archive, gap, revocation, or stream change. A duplicate insert cannot add a second row. The API removes one row by its scoped link ID.
 - The migration removes grants to PUBLIC and other default grantees on the new table and guard. The runtime can select and delete links. It can insert only the link scope and target columns. The guard runs with the owner's authority. The runtime gains column-level SELECT on stream state and normalized receipt data. Existing UPDATE grants stay in effect.
 - To roll back, restore the previous application build. Keep the migration and its rows.
+
+## Durable session links (Implemented, C server)
+
+The migration adds `HerdrAssociation.automatic` with a constant false default. It retries short lock attempts. Existing rows stay manual. The runtime can read the flag but cannot set it. The backup role reads the complete row. Keep the schema in place for an application rollback.
+
+The receipt trigger uses only the IDs that the session insert returns. It checks the device, Personal owner membership and open project in the receipt transaction. It skips locked candidates. The receipt digest includes the proposal. The trigger removes the field before it stores observations or updates activity. Removal needs no separate record because the session already exists.
+
+The first stream ID identifies the durable link across streams. Manual writes and removals lock the device. The guard checks the stored session and the target before replacement. A manual insert removes the automatic row and gets a new ID. A stale removal cannot delete this replacement. The composite device and target keys still apply. Account, membership, device or target deletion removes the dependent rows. Revocation and archive preserve the rows.
 
 ## Herdr agent identity index (Implemented, v0.9)
 
