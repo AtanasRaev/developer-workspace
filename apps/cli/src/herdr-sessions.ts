@@ -11,7 +11,7 @@ import {
 } from "@devws/contracts/herdr-values";
 import type { AgentStatus, AgentType, Provider } from "./agent-observation.ts";
 import { CliError } from "./error.ts";
-import type { CoreKeys, CoreReading } from "./herdr-core-contract.ts";
+import { MAX_TERMINALS, type CoreKeys, type CoreReading } from "./herdr-core-contract.ts";
 import type { HerdrLocalState } from "./herdr-local-state.ts";
 
 type Run = {
@@ -19,13 +19,12 @@ type Run = {
   agentSessionId: string;
   agentType: AgentType;
   proof: string | null;
-  owner?: string;
   source?: string;
-  since?: number;
 };
 type Update = { open: Run[]; stored: number; boot: string | null };
 type Pending = { body: string; approvalId: string; after?: Update };
 type Ledger = Update & {
+  reports: { boot: string | null; entries: { source: string; session: string; time: number }[] };
   binding: string;
   key: string;
   provider: Provider;
@@ -90,24 +89,49 @@ function validMap({ open, stored, boot }: Update, provider: Provider) {
     const keys = ["slotId", "agentSessionId", "agentType", "proof"];
     if (provider === "herdr") return run.proof === null && fields(run, keys);
     return (
-      fields(run, [...keys, "owner", "source", "since"]) &&
+      fields(run, [...keys, "source"]) &&
       digest(run.source) &&
-      timestamp(run.since) &&
-      (run.proof === null
-        ? digest(run.owner)
-        : boot !== null && digest(run.proof) && run.owner === undefined)
+      (run.proof === null || (boot !== null && digest(run.proof)))
     );
   });
 }
 
+function validReports({ reports, provider }: Ledger) {
+  const { boot, entries } = reports;
+  return (
+    fields(reports, ["boot", "entries"]) &&
+    (boot === null || (provider === "herdr-core" && digest(boot))) &&
+    Array.isArray(entries) &&
+    entries.length <= (boot === null ? 0 : MAX_TERMINALS + 2 * HERDR_MAX_BATCH) &&
+    new Set(entries.map((r) => r.source)).size === entries.length &&
+    entries.every(
+      (r) =>
+        fields(r, ["source", "session", "time"]) &&
+        digest(r.source) &&
+        digest(r.session) &&
+        timestamp(r.time),
+    )
+  );
+}
+
 function validLedger(data: Ledger) {
   if (
-    !fields(data, [...mapFields, "binding", "key", "provider", "minimum", "pending", "mode"]) ||
+    !fields(data, [
+      ...mapFields,
+      "reports",
+      "binding",
+      "key",
+      "provider",
+      "minimum",
+      "pending",
+      "mode",
+    ]) ||
     !HerdrSlotId.safeParse(data.binding).success ||
     !HerdrSlotId.safeParse(data.key).success ||
     !HerdrProvider.safeParse(data.provider).success ||
     !timestamp(data.minimum) ||
     !["checking", "durable", "legacy", "unapproved"].includes(data.mode) ||
+    !validReports(data) ||
     !validMap(data, data.provider)
   )
     return false;
@@ -207,6 +231,7 @@ export class Sessions {
   readonly #temporary = new Map<string, { client: string; type: AgentType; id: string }>();
   readonly #provisional = new Map<string, Run>();
   #continued = false;
+  #sources?: Set<string | undefined>;
   readonly #sent = new Map<string, AgentStatus>();
   readonly #retry = new Set<string>();
   readonly #present = new Map<string, Run>();
@@ -230,8 +255,9 @@ export class Sessions {
     this.#check = seal(data);
     this.#data = data;
     this.#boot = boot;
-    this.#restoreOwners(this.#data);
-    if (this.pending?.after) this.#restoreOwners(this.pending.after);
+    if (boot && boot === data.reports.boot)
+      for (const { source, session, time } of data.reports.entries)
+        this.owners.set(source, { session, time });
   }
   static withoutApproval(state: HerdrLocalState, approval: Approval) {
     const data = read(state);
@@ -252,6 +278,7 @@ export class Sessions {
       binding,
       provider,
       open: [],
+      reports: { boot: null, entries: [] },
       stored: 0,
       boot: null,
       minimum: 0,
@@ -270,9 +297,28 @@ export class Sessions {
     return this.#data.minimum;
   }
   #save(approval: Approval) {
+    if (this.#sources) {
+      const sources = new Set(this.#sources);
+      for (const r of [...this.#data.open, ...(this.pending?.after?.open ?? [])])
+        sources.add(r.source);
+      for (const key of this.owners.keys()) if (!sources.has(key)) this.owners.delete(key);
+    }
+    if (this.#data.provider === "herdr-core" && this.#boot) {
+      // Only fixed proofs or opaque tokens enter the file. A private name
+      // can be compared only in this process.
+      this.#data.reports = {
+        boot: this.#boot,
+        entries: Array.from(this.owners, ([source, { session, time }]) => ({
+          source,
+          session,
+          time,
+        })),
+      };
+    }
+    const check = seal(this.#data);
+    if (check === this.#check) return;
     const previous = read(this.#state);
     if (!previous || seal(previous) !== this.#check) throw new SessionError(lost);
-    const check = seal(this.#data);
     this.#state.writeSessions({ data: this.#data, check }, approval);
     this.#check = check;
   }
@@ -280,32 +326,17 @@ export class Sessions {
     this.#data.mode = mode;
     this.#save(approval);
   }
-  #restoreOwners(update: Update) {
-    if (this.#boot && this.#boot === update.boot)
-      for (const run of update.open) {
-        const owner = run.proof ?? run.owner;
-        if (run.source && owner && run.since !== undefined)
-          this.owners.set(run.source, { session: owner, time: run.since });
-      }
-  }
   uncertain({ session, client, slot }: CoreReading) {
     return (
       (!session && !client) ||
       (!this.#boot && !!this.#data.boot && this.#data.open.some((run) => run.slotId === slot))
     );
   }
-  rememberReports(approval: Approval) {
-    let changed = false;
-    // A staged baseline can already be on the server. Update both possible
-    // maps before retrying it. Only the local plan changes, never the body.
-    for (const run of [...this.#data.open, ...(this.pending?.after?.open ?? [])]) {
-      const owner = run.source && this.owners.get(run.source);
-      if (owner && owner.session === (run.proof ?? run.owner) && owner.time !== run.since) {
-        run.since = owner.time;
-        changed = true;
-      }
-    }
-    if (changed) this.#save(approval);
+  rememberReports(approval: Approval, readings?: readonly CoreReading[]) {
+    // A pending baseline may already have reached intake. Keep both sets of
+    // open sources, even when a third process made the most recent report.
+    if (readings) this.#sources = new Set(readings.map((r) => r.source));
+    this.#save(approval);
   }
   startInventory() {
     this.#continued = false;
@@ -351,7 +382,6 @@ export class Sessions {
     slot,
     session,
     agentType,
-    since,
     source,
     client,
   }: Pick<CoreReading, "slot" | "session" | "agentType" | "source" | "since" | "client">) {
@@ -382,13 +412,7 @@ export class Sessions {
       agentSessionId,
       agentType,
       proof,
-      ...(source
-        ? {
-            source,
-            since: Date.parse(since),
-            owner: proof ? undefined : (client ?? session ?? undefined),
-          }
-        : {}),
+      source,
     };
     this.#present.set(slot, run);
     if (proof && !same) this.#provisional.set(slot, run);
@@ -419,11 +443,6 @@ export class Sessions {
   stage(approval: Approval, body: string, after?: Update) {
     if (this.pending || Buffer.byteLength(body) > HERDR_MAX_BODY_BYTES)
       throw new SessionError(lost);
-    // Keep an old status from moving to a different process after a crash.
-    for (const run of this.#data.open) {
-      const current = this.#present.get(run.slotId);
-      if (current?.agentSessionId === run.agentSessionId) run.since = current.since;
-    }
     this.#data.pending = { body, approvalId: approval.id, after };
     this.#save(approval);
   }
@@ -447,7 +466,6 @@ export class Sessions {
             this.#provisional.delete(run.slotId);
         for (const id of this.#finished)
           if (!this.#data.open.some((r) => r.agentSessionId === id)) this.#finished.delete(id);
-        // The live owner can already be newer than the accepted plan.
       }
       minimum = Date.parse(accepted.sentAt) + (accepted.kind === "heartbeat" ? 0 : 1);
     }

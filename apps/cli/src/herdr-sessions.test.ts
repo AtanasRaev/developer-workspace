@@ -551,7 +551,7 @@ test("an unchanged report first seen during missing evidence cannot pass to Bash
   }
 });
 
-test("the pending plan preserves newer report ownership without changing the saved bytes", async (t) => {
+test("the journal preserves newer report ownership during a pending baseline without changing the saved bytes", async (t) => {
   for (const row of [{ ...native(), address: "t1" }, container("codex"), container("bash")]) {
     const { load, list, approval, stage } = await setup(t);
     const book = load();
@@ -562,7 +562,7 @@ test("the pending plan preserves newer report ownership without changing the sav
     book.rememberReports(approval);
     const restored = load();
     assert.equal(restored.pending!.body, body);
-    assert.equal(restored.pending!.after!.open[0]!.since, 2000);
+    assert.equal(restored.owners.get(restored.pending!.after!.open[0]!.source!)!.time, 2000);
     assert.deepEqual(restored.owners, book.owners);
     const shell = { ...missing, foreground: { pid: 22, name: "bash", argv: ["bash"] } };
     assert.deepEqual(list(restored, [shell]), []);
@@ -678,6 +678,17 @@ test("the entire journal must match its schema even with a valid check", async (
     ["data.boot", null],
     ["data.minimum", 1.5],
     ["data.minimum", 8640000000000001],
+    ["data.reports", null],
+    ["data.reports.extra", true],
+    ["data.reports.boot", "invalid"],
+    ["data.reports.boot", null],
+    ["data.reports.entries", {}],
+    ["data.reports.entries.0.extra", true],
+    ["data.reports.entries.0.source", 42],
+    ["data.reports.entries.0.session", null],
+    ["data.reports.entries.0.time", -1],
+    ["data.reports.entries.1.source", JSON.parse(saved).data.reports.entries[0].source],
+    ["data.pending.after.open.0.since", 1000],
     ["data.open.0.since", null],
     ["data.open.0.source", []],
     [`data.open.${shellIndex}.owner`, "bad"],
@@ -766,4 +777,82 @@ test("only an acknowledged status in current coverage can enter another baseline
     assert.equal(book.retry(slotId, true), undefined, event);
     assert.deepEqual(book.plan().endedSessionIds, event === "exit" ? [agentSessionId] : []);
   }
+});
+
+test("owner storage follows read order and retains only current, open and pending sources", async (t) => {
+  const { load, list, stage, approval, state } = await setup(t);
+  const book = load();
+  stage(book, list(book, [native()]));
+  accept(book, approval);
+  const future = Date.now() + 60000;
+  const row = { ...native("pi", 13, future), address: "t3" };
+  const body = stage(book, list(book, [row]));
+  const writes = t.mock.method(state, "writeSessions");
+  const read = (terminals: unknown[]) => {
+    const { readings } = readCoreTerminals(
+      { terminals, hidden_finished: 0 },
+      {
+        key: book.key,
+        coreId: CORE_ID,
+        owners: book.owners,
+        processStart: () => "10",
+        finished: (s) => book.finish(s),
+      },
+    );
+    book.rememberReports(approval, readings);
+  };
+  const later = { ...row, foreground: native("pi", 14).foreground, status_ms: future - 5000 };
+  read([later]);
+  read([later]);
+  assert.equal(writes.mock.callCount(), 1);
+  assert.equal(load().pending!.body, body);
+  assert.deepEqual(load().owners, book.owners);
+  assert.deepEqual(
+    [...load().owners.values()].map((o) => o.time),
+    [1000, future - 5000],
+  );
+  assert.equal(load("another boot").owners.size, 0);
+  for (let i = 4; i < 10; i++) {
+    read([{ ...row, address: "t" + i }]);
+    assert.equal(load().owners.size, 3);
+  }
+  read([]);
+  assert.equal(load().owners.size, 2);
+  accept(book, approval);
+  assert.equal(load().owners.size, 2);
+  book.finish(book.plan().after.open[0]!.slotId);
+  stage(book, list(book, []));
+  accept(book, approval);
+  assert.equal(load().owners.size, 1);
+});
+
+test("a private owner survives an incremental upload only as an opaque token", async (t) => {
+  const { load, list, stage, approval, file } = await setup(t);
+  const book = load();
+  const row = native("codex", 42, 1000, PLANTED);
+  stage(book, list(book, [row]));
+  accept(book, approval);
+  const latest = { ...row, status_ms: 2000 };
+  const [reading] = list(book, [latest]);
+  const sentAt = new Date().toISOString();
+  book.stage(
+    approval,
+    JSON.stringify({
+      version: 1,
+      kind: "observations",
+      submissionId: randomUUID(),
+      streamId: randomUUID(),
+      sentAt,
+      sequence: 2,
+      observations: [{ ...reading, observedAt: sentAt, order: 1, observationId: randomUUID() }],
+    }),
+  );
+  const owner = [...book.owners.values()][0]!;
+  assert.ok(owner.local);
+  assert.doesNotMatch(readFileSync(file, "utf8"), /PLANTED/);
+  const restored = load();
+  assert.deepEqual([...restored.owners.values()], [{ session: owner.session, time: 2000 }]);
+  assert.deepEqual(list(restored, [latest]), []);
+  assert.equal(list(restored, [{ ...latest, status_ms: 2001 }]).length, 1);
+  assert.notEqual([...restored.owners.values()][0]!.session, owner.session);
 });

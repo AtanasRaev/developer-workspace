@@ -404,19 +404,19 @@ export class HerdrConnector implements AgentProvider {
       onReading: async ({ readings }, segment): Promise<void> => {
         permitted();
         first = false;
+        const book = this.#delivery?.sessions;
+        book?.rememberReports(approval, readings);
         if (clockChanged()) {
           // A reading across a clock change has no reliable observation time.
           reconcileClockChange();
           refresh = 0;
           return;
         }
-        const book = this.#delivery?.sessions;
         this.#delivery?.beforeInventory();
         const pending = new Map<string, number>();
         for (const reading of readings)
           if (book ? book.uncertain(reading) : !reading.session)
             pending.set(reading.slot, (retries.get(reading.slot) ?? 0) + 1);
-        book?.rememberReports(approval);
         retries = pending;
         const retry = [...pending.values()].some((count) => count <= 2);
         // A retry can change the inventory even when the provider repeats the same list.

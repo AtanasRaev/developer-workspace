@@ -6,7 +6,7 @@ import { isObject } from "./herdr-discovery-contract.ts";
 
 // Subset of the herdr-core 0.1.23 API, protocol generation 1.
 const GENERATION = 1;
-const MAX_TERMINALS = 512;
+export const MAX_TERMINALS = 512;
 
 const methods = ["hello", "terminal.list", "events.subscribe"] as const;
 export type CoreMethod = (typeof methods)[number];
