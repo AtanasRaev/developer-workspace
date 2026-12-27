@@ -39,6 +39,9 @@ function ActivityTotalsList({
               {observations === 1 ? "observation" : "observations"} · {attentionEvents}{" "}
               {attentionEvents === 1 ? "attention event" : "attention events"}
             </p>
+            {observations === 0 && Object.values(observedMilliseconds).some((ms) => ms > 0) && (
+              <p>An earlier reading can supply time while heartbeats continue.</p>
+            )}
             <ul className="ms-3 grid gap-1">
               {Object.entries(observedMilliseconds).map(([state, ms]) => (
                 <li key={state}>
@@ -191,11 +194,17 @@ export function HerdrObservations({
             <div className="mt-2 grid gap-2">
               <h4 className="font-semibold">Activity by agent type</h4>
               <p>Last hour. Gaps and incomplete intervals can reduce coverage.</p>
-              {device.activity.limited && <p>Shows activity from the latest 256 submissions.</p>}
+              {device.activity.limited && (
+                <p>
+                  Observation and attention counts use up to the latest 256 submissions in the last
+                  hour. Durations can be shorter than the actual time. Some agents can be missing
+                  from the summary.
+                </p>
+              )}
               {device.activity.byAgentType.length ? (
                 <ActivityTotalsList totals={device.activity.byAgentType} heading="h5" />
               ) : (
-                <p>No observations in this window.</p>
+                !device.activity.limited && <p>No observations in this window.</p>
               )}
               {!!device.activity.byProject.length && (
                 <h4 className="font-semibold">Activity by project</h4>

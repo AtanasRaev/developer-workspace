@@ -22,11 +22,22 @@ const freshnessMs = 90_000;
 const receiptClockSkewMs = 5_000;
 const windowMs = 3_600_000;
 const receiptLimit = 256;
+// The earlier changes must include sequence zero (the baseline).
+// At 60 single-reading changes per hour, these limits cover about 34 hours.
+// If we must also replay 30-second heartbeats, allow about 22 hours.
+const changeLimit = 2048;
+const readingLimit = 8 * HERDR_MAX_BATCH;
+const coverageLimit = 4096;
 const attentionLimit = 20;
 const lastAgentId = "ffffffff-ffff-4fff-bfff-ffffffffffff";
 
 type ActivityRow = {
+  sequence?: number;
+  evidence?: boolean;
+  coveredThrough?: Date | null;
+  startedAt?: Date | null;
   id: string;
+  countsOnly?: boolean;
   streamId: string;
   kind: "baseline" | "gap" | "heartbeat" | "observations";
   sentAt: Date;
@@ -64,7 +75,12 @@ function sumByAgentType(sessions: Iterable<Totals>) {
   return [...groups.values()].sort((a, b) => a.agentType.localeCompare(b.agentType));
 }
 
-export function summarizeHerdrActivity(ordered: ActivityRow[], windowStart: Date, checkedAt: Date) {
+export function summarizeHerdrActivity(
+  ordered: ActivityRow[],
+  windowStart: Date,
+  checkedAt: Date,
+  revokedAt?: Date | null,
+) {
   type Sample = {
     at: number;
     status: Reading["status"];
@@ -75,6 +91,8 @@ export function summarizeHerdrActivity(ordered: ActivityRow[], windowStart: Date
   const previous = new Map<string, Sample>();
   const startOfWindow = windowStart.getTime();
   const checked = checkedAt.getTime();
+  const cutoff = Math.min(checked, revokedAt?.getTime() ?? Infinity);
+  const countedThrough = new Map<string, number>();
   let streamId: string | undefined;
   let heartbeat: number | undefined;
   let freshSince: number | undefined;
@@ -83,27 +101,109 @@ export function summarizeHerdrActivity(ordered: ActivityRow[], windowStart: Date
   let deviceTimeHighWater = -Infinity;
   let awaitingRenewal = false;
   let priorReceipt: number | undefined;
+  let omittedHighWater: number | undefined;
+
+  function totalFor(agentSessionId: string, agentType: Reading["agentType"]) {
+    const key = `${streamId}:${agentSessionId}:${agentType}`;
+    const total = sessions.get(key) ?? {
+      agentType,
+      sessions: 1,
+      observations: 0,
+      attentionEvents: 0,
+      observedMilliseconds: { idle: 0, working: 0, blocked: 0, done: 0 },
+    };
+    sessions.set(key, total);
+    return total;
+  }
+
+  function close(agent: string, sample: Sample, until: number) {
+    if (sample.status === "unknown" || freshSince === undefined || heartbeat === undefined) return;
+    const start = Math.max(sample.at, freshSince, countedThrough.get(agent) ?? startOfWindow);
+    const end = Math.min(until, cutoff, heartbeat + freshnessMs);
+    if (end > start) {
+      countedThrough.set(agent, end);
+      totalFor(agent, sample.agentType).observedMilliseconds[sample.status] += end - start;
+    }
+  }
+
+  // A delayed gap or replacement can end coverage before a change we already
+  // received. Keep each change's heartbeat limit until we know the period end.
+  const intervals: { agent: string; sample: Sample; end: number }[] = [];
+
+  function closePeriod(until: number, explicitBoundary = false) {
+    // A receipt rollback or a missing baseline only interrupts open states.
+    const boundary = explicitBoundary ? until : cutoff;
+    for (const { agent, sample, end } of intervals) close(agent, sample, Math.min(end, boundary));
+    intervals.length = 0;
+    for (const [agent, sample] of previous) close(agent, sample, until);
+  }
+
+  function observe(reading: Reading, row: ActivityRow, marked?: boolean) {
+    const { agentSessionId, status, agentType } = reading;
+    const at = Date.parse(reading.observedAt);
+    deviceTimeHighWater = Math.max(deviceTimeHighWater, at);
+    // Earlier evidence can supply a duration, but never a count.
+    if (marked !== undefined && at >= startOfWindow && at <= checked) {
+      const total = totalFor(agentSessionId, agentType);
+      total.observations++;
+      if (marked) total.attentionEvents++;
+    }
+    if (row.countsOnly || (periodStart !== undefined && at < periodStart)) return;
+    const latest = latestObservedAt.get(agentSessionId) ?? omittedHighWater;
+    const prior = previous.get(agentSessionId);
+    // Match mark_herdr_attention. Unknown can clear a state at the same time.
+    const inOrder = latest === undefined || at > latest || (status === "unknown" && at === latest);
+    if (inOrder) latestObservedAt.set(agentSessionId, at);
+    if (heartbeat === undefined && row.kind !== "baseline") {
+      previous.delete(agentSessionId);
+    } else if (inOrder) {
+      if (prior?.agentType === agentType && heartbeat !== undefined) {
+        intervals.push({
+          agent: agentSessionId,
+          sample: prior,
+          end: Math.min(at, heartbeat + freshnessMs),
+        });
+      }
+      previous.set(agentSessionId, { at, status, agentType });
+    } else if (prior?.at !== at || prior.status !== status || prior.agentType !== agentType) {
+      previous.delete(agentSessionId);
+    }
+  }
 
   for (const row of ordered) {
     const received = row.receivedAt.getTime();
     const sent = row.sentAt.getTime();
-    deviceTimeHighWater = Math.max(deviceTimeHighWater, sent);
+    deviceTimeHighWater = Math.max(
+      deviceTimeHighWater,
+      sent,
+      row.startedAt?.getTime() ?? -Infinity,
+    );
     const coverageReceipt = heartbeat ?? baselineReceipt;
     const streamChanged = row.streamId !== streamId;
     const expired = coverageReceipt !== undefined && received >= coverageReceipt + freshnessMs;
-    if (streamChanged) latestObservedAt.clear();
+    const reset = streamChanged || row.kind === "baseline";
+    if (reset) latestObservedAt.clear();
+    // A missing prefix may contain a newer reading for an unseeded
+    // agent. Intake allows device time up to five seconds ahead.
+    if (row.countsOnly || (reset && row.sequence)) {
+      omittedHighWater = received + receiptClockSkewMs;
+    }
     if (
-      streamChanged ||
+      reset ||
       row.kind === "gap" ||
       expired ||
       (priorReceipt !== undefined && received < priorReceipt)
     ) {
+      closePeriod(
+        reset || row.kind === "gap" ? Math.min(received, sent) : received,
+        row.kind === "gap" || row.kind === "baseline",
+      );
       previous.clear();
       heartbeat = undefined;
       freshSince = undefined;
       baselineReceipt = undefined;
-      if (streamChanged) periodStart = undefined;
-      awaitingRenewal = !streamChanged;
+      if (reset) periodStart = undefined;
+      awaitingRenewal = !reset;
     }
     streamId = row.streamId;
     priorReceipt = received;
@@ -111,7 +211,15 @@ export function summarizeHerdrActivity(ordered: ActivityRow[], windowStart: Date
       baselineReceipt = received;
       periodStart = deviceTimeHighWater;
     } else if (row.kind === "heartbeat") {
-      heartbeat = received;
+      // If the prefix is missing, this heartbeat might renew coverage.
+      // Keep that upper bound separate so an older reading can still
+      // interrupt an interval after a clock reversal.
+      if (coverageReceipt === undefined && !awaitingRenewal && omittedHighWater !== undefined) {
+        omittedHighWater = Math.max(omittedHighWater, deviceTimeHighWater);
+        latestObservedAt.clear();
+      }
+      // A saved continuous period can include later heartbeats.
+      heartbeat = Math.max(heartbeat ?? received, row.coveredThrough?.getTime() ?? received);
       freshSince ??= received;
       // The first retained heartbeat can be part of an earlier coverage period.
       if (awaitingRenewal) {
@@ -123,62 +231,15 @@ export function summarizeHerdrActivity(ordered: ActivityRow[], windowStart: Date
     const markedPositions = new Set(row.attentionPositions);
     for (const [index, value] of row.observations.entries()) {
       const parsed = HerdrReading.safeParse(value);
-      if (!parsed.success) continue;
-      const reading = parsed.data;
-      const { agentSessionId, status, agentType } = reading;
-      const at = Date.parse(reading.observedAt);
-      deviceTimeHighWater = Math.max(deviceTimeHighWater, at);
-      const marked = markedPositions.has(index + 1);
-      const eligible = periodStart === undefined || at >= periodStart;
-      const latest = latestObservedAt.get(agentSessionId);
-      // Match mark_herdr_attention. A known state must advance the time
-      // for this agent. Unknown can also clear the state at the same time.
-      const inOrder =
-        latest === undefined || at > latest || (status === "unknown" && at === latest);
-      if (eligible && inOrder) latestObservedAt.set(agentSessionId, at);
-      const prior = previous.get(agentSessionId);
-      if (at >= startOfWindow && at <= checked) {
-        const key = `${row.streamId}:${agentSessionId}:${agentType}`;
-        const total = sessions.get(key) ?? {
-          agentType,
-          sessions: 1,
-          observations: 0,
-          attentionEvents: 0,
-          observedMilliseconds: { idle: 0, working: 0, blocked: 0, done: 0 },
-        };
-        total.observations += 1;
-        if (marked) total.attentionEvents += 1;
-        if (
-          eligible &&
-          inOrder &&
-          prior &&
-          prior.status !== "unknown" &&
-          prior.agentType === agentType &&
-          freshSince !== undefined &&
-          heartbeat !== undefined
-        ) {
-          const start = Math.max(prior.at, freshSince, startOfWindow);
-          const end = Math.min(at, prior.at + freshnessMs, heartbeat + freshnessMs);
-          total.observedMilliseconds[prior.status] += Math.max(0, end - start);
-        }
-        sessions.set(key, total);
-      }
-      if (!eligible) continue;
-      // A known repeat at the same time leaves a covered reading open.
-      const covered = heartbeat !== undefined || row.kind === "baseline";
-      const repeat =
-        !inOrder &&
-        at === latest &&
-        prior?.at === at &&
-        prior.status === status &&
-        prior.agentType === agentType;
-      if (covered && inOrder) {
-        previous.set(agentSessionId, { at, status, agentType });
-      } else if (!covered || !repeat) {
-        previous.delete(agentSessionId);
-      }
+      if (parsed.success)
+        observe(
+          parsed.data,
+          row,
+          !row.evidence && received >= startOfWindow ? markedPositions.has(index + 1) : undefined,
+        );
     }
   }
+  closePeriod(checked);
 
   return { sessions };
 }
@@ -323,7 +384,14 @@ async function listHerdrAttention(
   };
 }
 
-type RecentRow = ActivityRow & { deviceId: string; baselineAt: Date | null; limited: boolean };
+type RecentRow = ActivityRow & {
+  sequence: number;
+  deviceId: string;
+  baselineAt?: Date | null;
+  baselineReceipt?: Date;
+  revokedAt?: Date | null;
+  limited?: boolean;
+};
 
 export function groupDeviceRows<T extends { deviceId: string }>(rows: T[]) {
   const groups = new Map<string, T[]>();
@@ -344,30 +412,154 @@ export async function readRecentHerdrRows(
   const windowStart = new Date(checkedAt.getTime() - windowMs);
   // Limit each device's receipts before the baseline join. Older baselines prove stream identity.
   const rows = await db.$queryRaw<RecentRow[]>`
-    SELECT device.id AS "deviceId", activity.*
+    SELECT device.id AS "deviceId", device."revokedAt", activity.*
     FROM "HerdrDevice" device
     CROSS JOIN LATERAL (
+      -- Keep the start of coverage even if the hour has no receipts.
+      -- One extra receipt can precede the hour. The next detects a tie
+      -- between streams at the cutoff, where UUID order is not time order.
       WITH recent AS MATERIALIZED (
-        SELECT id, "streamId", sequence, kind, "sentAt", "receivedAt", observations, "attentionPositions"
+        SELECT id, "streamId", sequence, kind, "sentAt", "receivedAt", observations, "attentionPositions",
+          row_number() OVER (ORDER BY "receivedAt" DESC, "streamId", sequence DESC) AS n
         FROM "HerdrSubmission"
         WHERE "workspaceId" = ${workspaceId}::uuid AND "deviceId" = device.id
-            AND "receivedAt" >= ${windowStart} AND "receivedAt" <= ${checkedAt}
+            AND "receivedAt" > ${new Date(windowStart.getTime() - freshnessMs)} AND "receivedAt" <= ${checkedAt}
         ORDER BY "receivedAt" DESC, "streamId", sequence DESC
-        LIMIT ${receiptLimit + 1}
-      ), bounded AS (
-        SELECT * FROM recent ORDER BY "receivedAt" DESC, "streamId", sequence DESC LIMIT ${receiptLimit}
+        LIMIT ${receiptLimit + 2}
+      ), omitted AS (
+        SELECT * FROM recent WHERE n > ${receiptLimit} AND ("receivedAt" >= ${windowStart} OR n > ${receiptLimit + 1})
+        ORDER BY n LIMIT 1
+      ), retained AS (
+        SELECT r.*, c."startedAt", c."heartbeatReceivedAt" AS "coveredThrough",
+          max(r.n) FILTER (WHERE r.kind = 'heartbeat' AND c."heartbeatReceivedAt" IS NOT NULL)
+            OVER () AS first_heartbeat,
+          coalesce(o."receivedAt" >= ${windowStart}, false) AS limited,
+          coalesce(o."receivedAt" = r."receivedAt" AND (
+            o."streamId" <> r."streamId" OR o."receivedAt" = (SELECT "receivedAt" FROM recent WHERE n = ${receiptLimit + 2})
+          ), false) AS "countsOnly"
+        FROM recent r LEFT JOIN omitted o ON true
+        LEFT JOIN "HerdrCoverage" c ON c."workspaceId" = ${workspaceId}::uuid
+          AND c."deviceId" = device.id AND c."streamId" = r."streamId" AND c."periodSequence" = 0
+          -- A fast reading can close an interval beyond the previous
+          -- heartbeat's expiry. Keep receipt order for that check.
+          AND NOT EXISTS (
+            SELECT FROM recent WHERE kind = 'observations' AND "sentAt" > "receivedAt"
+          )
+        WHERE o.n IS NULL OR r.n < o.n
       )
-      SELECT r.*, b."sentAt" AS "baselineAt", (SELECT count(*) FROM recent) > ${receiptLimit} AS limited
-      FROM bounded r
+      -- Only the current, uninterrupted period can prove all later heartbeats.
+      -- Apply this reduction after the receipt limit so counts stay unchanged.
+      SELECT r.*, b."sentAt" AS "baselineAt", b."receivedAt" AS "baselineReceipt"
+      FROM retained r
       LEFT JOIN "HerdrSubmission" b ON b."workspaceId" = ${workspaceId}::uuid
           AND b."deviceId" = device.id AND b."streamId" = r."streamId"
           AND b.sequence = 0 AND b.kind = 'baseline'
+      WHERE r.kind <> 'heartbeat' OR r."coveredThrough" IS NULL OR r.n = r.first_heartbeat
     ) activity
     WHERE device."workspaceId" = ${workspaceId}::uuid
         AND device.id = ANY(string_to_array(${deviceIds}, ',')::uuid[])
     ORDER BY device.id, activity."baselineAt", activity.sequence
   `;
-  return groupDeviceRows(rows);
+  const groups = groupDeviceRows(rows);
+  const starts = [...groups.values()].flatMap((group) => {
+    const first = group[0]!;
+    if (first.baselineAt === null) {
+      first.limited = true;
+      return [];
+    }
+    if (group.some((row) => row.countsOnly)) {
+      first.limited = true;
+      for (const row of group) {
+        if (row.receivedAt.getTime() === first.receivedAt.getTime()) row.countsOnly = true;
+      }
+      return [];
+    }
+    return first.sequence || !first.startedAt ? [first] : [];
+  });
+  if (!starts.length) return groups;
+
+  // Read the prefix once per device. The partial history index skips all
+  // heartbeats. Period zero proves continuity from the baseline if receipt
+  // one was a heartbeat. Otherwise replay the heartbeat receipts too.
+  const cutoffs = starts.map(
+    (row) => Prisma.sql`(
+    ${row.deviceId}::uuid, ${row.streamId}::uuid, ${row.sequence}::int,
+    ${row.baselineAt}::timestamptz, ${row.baselineReceipt}::timestamptz,
+    ${row.startedAt}::timestamptz, ${row.coveredThrough}::timestamptz
+  )`,
+  );
+  const earlier = await db.$queryRaw<RecentRow[]>`
+    SELECT f."deviceId", f."streamId", p.*, true AS evidence,
+      CASE WHEN p.sequence = 0 THEN coalesce(f.start_time, prior.high) END AS "startedAt",
+      prior.truncated AS limited
+    FROM (VALUES ${Prisma.join(cutoffs)})
+      AS f("deviceId", "streamId", cutoff, sent, received, start_time, last_heartbeat)
+    LEFT JOIN "HerdrSubmission" h ON f.last_heartbeat IS NOT NULL
+      AND h."workspaceId" = ${workspaceId}::uuid AND h."deviceId" = f."deviceId"
+      AND h."streamId" = f."streamId" AND h.sequence = 1 AND h.kind = 'heartbeat'
+    -- An earlier stream can raise the baseline time. Read only receipts
+    -- whose send time could exceed it (intake allows five seconds ahead).
+    LEFT JOIN LATERAL (
+      SELECT max(prev."sentAt") FILTER (WHERE b."sentAt" < f.sent) AS high,
+        count(*) > ${receiptLimit} AS truncated
+      FROM (
+        SELECT "streamId", "sentAt" FROM "HerdrSubmission"
+        WHERE "workspaceId" = ${workspaceId}::uuid AND "deviceId" = f."deviceId"
+          AND "receivedAt" > f.sent - interval '5 seconds' AND "receivedAt" <= f.received
+          AND f.start_time IS NULL
+        ORDER BY "receivedAt" DESC, "streamId", sequence DESC LIMIT ${receiptLimit + 1}
+      ) prev
+      JOIN "HerdrSubmission" b ON b."workspaceId" = ${workspaceId}::uuid
+        AND b."deviceId" = f."deviceId" AND b."streamId" = prev."streamId" AND b.sequence = 0
+    ) prior ON true
+    CROSS JOIN LATERAL (
+      WITH changes AS MATERIALIZED (
+       SELECT id, sequence, kind, "sentAt", "receivedAt", observations, "attentionPositions"
+       FROM "HerdrSubmission"
+       WHERE "workspaceId" = ${workspaceId}::uuid AND "deviceId" = f."deviceId"
+         AND "streamId" = f."streamId" AND sequence < greatest(1, f.cutoff) AND kind <> 'heartbeat'
+       ORDER BY sequence DESC LIMIT ${changeLimit}
+      ), continuous AS (
+        -- Earlier changes can end intervals inside the hour. As in the recent
+        -- read, replay heartbeats if a fast reading could cross expiry.
+        SELECT f.last_heartbeat WHERE h.id IS NOT NULL AND NOT EXISTS (
+          SELECT FROM changes WHERE kind = 'observations' AND "sentAt" > "receivedAt"
+            AND "sentAt" > ${windowStart}
+        )
+      )
+      SELECT *, NULL::timestamptz AS "coveredThrough" FROM changes
+      WHERE (SELECT sum(jsonb_array_length(observations)) FROM changes) <= ${readingLimit}
+      UNION ALL
+      SELECT id, sequence, kind, "sentAt", "receivedAt", observations, "attentionPositions",
+        CASE WHEN sequence = 1 THEN (SELECT last_heartbeat FROM continuous) END
+      FROM "HerdrSubmission"
+      WHERE "workspaceId" = ${workspaceId}::uuid AND "deviceId" = f."deviceId"
+        AND "streamId" = f."streamId" AND kind = 'heartbeat'
+        AND sequence < CASE WHEN EXISTS (SELECT FROM continuous) THEN least(2, f.cutoff)
+          WHEN f.cutoff <= ${coverageLimit} THEN f.cutoff ELSE 0 END
+    ) p
+    ORDER BY f."deviceId", p.sequence
+  `;
+  const prefixes = groupDeviceRows(earlier);
+  for (const first of starts) {
+    const prefix = prefixes.get(first.deviceId) ?? [];
+    if (
+      prefix[0]?.sequence !== 0 ||
+      prefix[0].limited ||
+      (first.sequence && !prefix[1]?.coveredThrough && prefix.length !== first.sequence)
+    ) {
+      first.limited = true;
+      if (!first.sequence) first.countsOnly = true;
+      continue;
+    }
+    if (!first.sequence) {
+      first.startedAt = prefix[0].startedAt;
+      continue;
+    }
+    const group = groups.get(first.deviceId)!;
+    groups.set(first.deviceId, [...prefix, ...group]);
+  }
+  return groups;
 }
 
 export async function summarizeRecentHerdrActivity(
@@ -382,10 +574,12 @@ export async function summarizeRecentHerdrActivity(
   paging?: AlertPaging,
 ): Promise<Pick<Device, "activity"> & AlertPage> {
   const windowStart = new Date(checkedAt.getTime() - windowMs);
+  const first = rows.find((row) => !row.evidence);
   const { sessions } = summarizeHerdrActivity(
     rows.filter(({ baselineAt }) => baselineAt !== null),
     windowStart,
     checkedAt,
+    first?.revokedAt,
   );
 
   const projectSessions = new Map<string, { label: string; sessions: Set<Totals> }>();
@@ -406,7 +600,7 @@ export async function summarizeRecentHerdrActivity(
   return {
     activity: {
       windowStart: windowStart.toISOString(),
-      limited: rows[0]?.limited ?? false,
+      limited: first?.limited ?? false,
       byAgentType: sumByAgentType(sessions.values()),
       byProject: [...projectSessions].map(([projectId, project]) => ({
         projectId,

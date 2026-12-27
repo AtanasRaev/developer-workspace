@@ -56,6 +56,10 @@ All notable changes to this project are in this file. The format is based on [Ke
 - If a PostgreSQL or Node.js pull from Docker Hub fails, CI tries ECR Public once with the same tag and digest. CI stops if it cannot verify the local digest.
 - CI runs four integration jobs, E2E, Compose and fast checks in parallel. Documentation-only pull requests run fast checks and keep the final `Verify` result.
 
+### Fixed
+
+- [Recent observed activity](docs/v0.7-herdr.md#recent-observed-activity-and-attention-implemented-v07-slice-5) now counts the current agent state and long intervals during continuous heartbeat coverage.
+
 ### Documentation
 
 - Recorded the [owner checks on 2026-12-22](docs/roadmap.md#owner-checks-on-2026-12-22-implemented) for production access, scheduled backup and restore, and Stripe Checkout in the development sandbox.
