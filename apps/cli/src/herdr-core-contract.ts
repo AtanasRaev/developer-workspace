@@ -152,6 +152,13 @@ export function coreSlot(key: Uint8Array, coreId: string, address: string) {
     .digest("hex");
 }
 
+// Private names and their last complete proof stay in memory during a slow lookup.
+type PrivateProgram = {
+  pid: number;
+  name: string;
+  proof?: { key: string; token: string };
+};
+
 export type CoreKeys = {
   projects?: ProjectMap;
   finished?: (slot: string) => void;
@@ -159,7 +166,7 @@ export type CoreKeys = {
   key: Uint8Array;
   now?: () => number;
   rolledBack?: boolean;
-  owners: Map<string, { time: number; session: string; local?: string }>;
+  owners: Map<string, { time: number; session: string; local?: PrivateProgram }>;
   processStart: (pid: number) => string | undefined;
 };
 
@@ -273,13 +280,19 @@ export function readCoreTerminals(
       const { level, program, privateName } = finished
         ? classify(type, foreground.name as string, foreground.argv as string[], start)
         : { level: "process", program: "" };
-      // Reserve a first report for the visible program until its start time is available.
+      const local: PrivateProgram | undefined =
+        privateName === undefined
+          ? undefined
+          : owner?.local?.name === privateName && owner.local.pid === foreground.pid
+            ? owner.local
+            : { name: privateName, pid: foreground.pid };
+      // Reserve each fresh report for the program visible at that time.
       const waiting = () => hash("waiting", source, String(foreground.pid), program);
-      if (finished && !owner && !start) {
+      if (finished && fresh && !start) {
         owners.set(source, {
           time: status_ms,
           session: waiting(),
-          ...(privateName !== undefined ? { local: privateName } : {}),
+          ...(local ? { local } : {}),
         });
       }
       if (start) {
@@ -294,12 +307,11 @@ export function readCoreTerminals(
         );
         // Keep arbitrary names out of fingerprints and the journal. After restart
         // the random owner token alone cannot establish a match.
-        const local = privateName === undefined ? undefined : processKey + privateName;
         const proof =
           local === undefined
             ? processKey
-            : owner?.local === local
-              ? owner.session
+            : local.proof?.key === processKey
+              ? local.proof.token
               : randomBytes(32).toString("base64url");
         // A foreground change alone cannot transfer the last report to another process.
         if (
@@ -307,20 +319,19 @@ export function readCoreTerminals(
           owner.session === proof ||
           (finished &&
             status_ms === owner.time &&
-            owner.local === privateName &&
+            owner.local === local &&
             owner.session === waiting())
         ) {
+          if (local) local.proof = { key: processKey, token: proof };
           owners.set(source, { time: status_ms, session: proof, ...(local ? { local } : {}) });
           if (level === "occupant") client = proof;
           else session = proof;
         }
       }
-    } else if (finished && !owner) {
+    } else if (finished && fresh) {
       // No program was visible. None can claim this time later.
       owners.set(source, { time: status_ms, session: randomBytes(32).toString("base64url") });
     }
-    // A report first seen without process data predates any later foreground change.
-    if (finished && owner && !session && !client && fresh) owner.time = status_ms;
     readings.push({
       slot,
       session,

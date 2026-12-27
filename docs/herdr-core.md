@@ -276,7 +276,7 @@ A change to the set of agents starts a new stream with a complete baseline. The 
 
 With [local approval and server support](v0.7-herdr.md#durable-connector-mode-implemented-b2-part-2), each reading also contains the keyed slot hash. A baseline can report confirmed ends. The connector keeps its key and accepted session map in the private state directory. A matching boot identity and complete process proof can preserve the run and its links across restarts. A reboot requires a new run ID.
 
-If the first report has no process start time, the connector saves the report time. The same visible program with the same process ID can use that report when the start time becomes available. If no program was visible, the connector waits for a new report.
+If the process start time is missing, the connector reserves each new report for the visible program and process ID. When the start time becomes available, matching proof keeps the same session ID. If no program was visible, the connector waits for a new report.
 
 The connector can use an agent process or an attached container client as proof. The program name must match the reported agent. For Node.js and Bun the script name must match. Only attached `exec` commands that start the agent directly qualify for Docker, Docker Compose, Podman and nerdctl. Every container `run` has level c. A replacement inside the same command can go undetected.
 
