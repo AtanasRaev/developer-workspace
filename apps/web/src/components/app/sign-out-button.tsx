@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { postAuth } from "@/modules/identity/auth-client";
 import { GENERIC_AUTH_ERROR } from "@/modules/identity/auth-errors";
@@ -16,6 +16,15 @@ export function SignOutButton({ children }: { children: React.ReactNode }) {
   const ready = useHydrated();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const button = useRef<HTMLButtonElement>(null);
+  const alert = useRef<HTMLParagraphElement>(null);
+
+  useLayoutEffect(() => {
+    if (!error) return;
+    if (document.activeElement === document.body) button.current?.focus({ preventScroll: true });
+    alert.current?.scrollIntoView({ block: "nearest" });
+  }, [error]);
 
   async function signOut() {
     if (pending) return;
@@ -36,8 +45,9 @@ export function SignOutButton({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <div className="flex flex-col items-end gap-1">
+    <>
       <Button
+        ref={button}
         className="px-2"
         title="Sign out"
         variant="outline"
@@ -48,10 +58,10 @@ export function SignOutButton({ children }: { children: React.ReactNode }) {
         <span className="sidebar-label sr-only">{pending ? "Signing out…" : "Sign out"}</span>
       </Button>
       {error ? (
-        <p role="alert" className="text-xs text-destructive">
+        <p ref={alert} role="alert" className="w-full text-xs wrap-anywhere text-destructive">
           {error}
         </p>
       ) : null}
-    </div>
+    </>
   );
 }

@@ -799,31 +799,130 @@ test.describe("narrow navigation", () => {
   });
 });
 
+const signOutFailure = "Could not confirm the sign-out. Try again.";
+
+async function checkSignOutAlert(alert: Locator, button: Locator) {
+  await expect(alert).toBeVisible();
+  await expect(alert).toBeInViewport({ ratio: 1 });
+  const box = (await alert.boundingBox())!;
+  const control = (await button.boundingBox())!;
+  expect(box.y).toBeGreaterThanOrEqual(control.y + control.height);
+  expect(await alert.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+}
+
 test("a sign-out that the server cannot confirm stays on the page and can be repeated", async ({
   page,
 }) => {
   await signUp(page, E2E_USERS.shellSignOut);
-  await page.goto("/app");
   const button = page.getByRole("button", { name: "Sign out" });
-  let failures = 1;
-  await page.route("**/api/auth/sign-out", async (route) => {
-    if (failures-- > 0) await route.fulfill({ status: 500, json: { message: "Internal" } });
-    else await route.continue();
+  const alert = page.getByRole("alert").filter({ hasText: signOutFailure });
+  const path = "**/api/auth/sign-out";
+  await page.route(path, (route) => route.fulfill({ status: 500, json: { message: "Internal" } }));
+  await withFailedShellRead("Workspace", async () => {
+    await page.setViewportSize({ width: 320, height: 800 });
+    await page.goto("/app/settings");
+    await expect(page.getByRole("heading", { name: "Something went wrong" })).toBeVisible();
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = "200%";
+    });
+    await expect(button).toBeEnabled();
+    await button.press("Enter");
+    await checkSignOutAlert(alert, button);
+    await expect(button).toBeFocused();
+    await expectNoHorizontalScroll(page);
+    expect(await scanAccessibility(page)).toEqual([]);
   });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/app");
+  await expect(button).toBeEnabled();
   await button.focus();
   await page.keyboard.press("Enter");
-  const alert = page.getByRole("alert").filter({ hasText: "sign-out" });
-  await expect(alert).toHaveText("Could not confirm the sign-out. Try again.");
+  await expect(alert).toHaveText(signOutFailure);
   await expect(page).toHaveURL(/\/app$/);
   expect((await page.request.get("/api/v1/me")).status()).toBe(200);
   await expect(button).toBeEnabled();
-  await scanFrame(page, "failed sign-out");
+  await expect(button).toBeFocused();
+
+  const profile = page.locator(".sidebar-profile");
+  const message = profile.getByRole("alert");
+  await page.route(
+    path,
+    (route) => route.fulfill({ status: 429, headers: { "X-Retry-After": "17" }, json: {} }),
+    { times: 1 },
+  );
+  await page.keyboard.press("Space");
+  await expect(message).toHaveText("Too many attempts. Try again in 17 seconds.");
+  await expect(button).toBeFocused();
+  await page.route(path, (route) => route.abort(), { times: 1 });
+  await page.keyboard.press("Enter");
+  await expect(message).toHaveText(
+    "Cannot connect to the server. Check your connection and try again.",
+  );
+  await expect(button).toBeFocused();
+
+  const settings = page.getByRole("link", { name: "Account settings" });
+  await page.route(
+    path,
+    async (route) => {
+      await expect(page.getByRole("button", { name: "Signing out…" })).toBeDisabled();
+      await settings.focus();
+      await route.fallback();
+    },
+    { times: 1 },
+  );
+  await button.click();
+  await expect(alert).toHaveText(signOutFailure);
+  await expect(settings).toBeFocused();
+
+  async function retrySignOut() {
+    await button.evaluate((element) => element.scrollIntoView({ block: "end" }));
+    await Promise.all([page.waitForResponse(path), button.press("Enter")]);
+    await checkSignOutAlert(alert, button);
+    await expect(button).toBeFocused();
+  }
+
+  for (const size of ["100%", "200%"]) {
+    await page.evaluate((value) => {
+      document.documentElement.style.fontSize = value;
+    }, size);
+    await scanFrame(page, `failed sign-out at ${size}`, async (width) => {
+      if (width < 1280) {
+        if (await button.isVisible()) await page.keyboard.press("Escape");
+        await page.getByRole("button", { name: "Open menu" }).click();
+      }
+      await retrySignOut();
+      const role = profile.getByText("Owner", { exact: true });
+      await expect(role).toBeVisible();
+      const owner = (await role.boundingBox())!;
+      const box = (await alert.boundingBox())!;
+      expect(box.y).toBeGreaterThanOrEqual(owner.y + owner.height);
+      const control = (await button.boundingBox())!;
+      expect(owner.x + owner.width <= control.x || owner.y + owner.height <= control.y).toBe(true);
+      const contentWidth = await profile.evaluate((element) => {
+        const style = getComputedStyle(element);
+        return element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      });
+      expect(box.width).toBeCloseTo(contentWidth, 0);
+    });
+  }
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = "";
+  });
+  await page.getByRole("button", { name: "Collapse sidebar" }).click();
+  await retrySignOut();
+  expect((await alert.boundingBox())!.width).toBeGreaterThan(160);
+  const hint = (await button.locator(".sidebar-label").boundingBox())!;
+  const control = (await button.boundingBox())!;
+  expect(hint.x).toBeGreaterThanOrEqual(control.x + control.width);
+  expect(await scanAccessibility(page)).toEqual([]);
+
+  await page.unroute(path);
   await button.click();
   await expect(page).toHaveURL("/sign-in");
   expect((await page.request.get("/api/v1/me")).status()).toBe(401);
 });
 
-async function scanFrame(page: Page, state: string) {
+async function scanFrame(page: Page, state: string, beforeScan?: (width: number) => Promise<void>) {
   const original = page.viewportSize()!;
   for (const width of [1280, 390, 320]) {
     await page.setViewportSize({ width, height: 800 });
@@ -835,6 +934,7 @@ async function scanFrame(page: Page, state: string) {
           .filter((animation) => animation instanceof CSSTransition);
         await Promise.allSettled(transitions.map((animation) => animation.finished));
       });
+      await beforeScan?.(width);
       await expectNoHorizontalScroll(page);
       expect(await scanAccessibility(page), `${state} at ${width} in ${colorScheme}`).toEqual([]);
     }
