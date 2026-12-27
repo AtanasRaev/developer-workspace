@@ -176,8 +176,7 @@ async function listDevices(
         cursor && cursor[0] === device.id
           ? await alertCursorScope(db, workspaceId, liveStream, checkedAt, cursor)
           : undefined;
-      if (scope === "restart") restartedAlerts = device.id;
-      const recent = await summarizeRecentHerdrActivity(
+      const { restarted, ...recent } = await summarizeRecentHerdrActivity(
         db,
         workspaceId,
         device.id,
@@ -190,6 +189,8 @@ async function listDevices(
           ? { cursor, newer: newerAlerts !== undefined, durable: scope === "durable" }
           : undefined,
       );
+      if ((scope === "restart" || restarted) && recent.attention.length)
+        restartedAlerts = device.id;
       return {
         ...deviceStatus(device),
         ...recent,

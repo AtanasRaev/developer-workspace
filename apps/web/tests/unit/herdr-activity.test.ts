@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, it } from "vitest";
 import { summarizeHerdrActivity } from "@/modules/herdr/activity";
+import { durableTrials } from "../fixtures/herdr-durable-model";
 
 type Row = Parameters<typeof summarizeHerdrActivity>[0][number];
 type Status = "working" | "idle" | "blocked" | "done" | "unknown";
@@ -569,5 +570,19 @@ it("matches independent legacy session maps with offsets, reversals, gaps and ex
       if (gap) rows.push({ ...row("gap", end, undefined, end, stream), sentAt: at(end + skew) });
     }
     expect(summarizeHerdrActivity(rows, at(-10), at(720)).sessions).toEqual(expected);
+  }
+});
+
+it("matches 2,000 durable histories with independent covered intervals (62301)", () => {
+  for (const [index, { rows, checkedAt, totals }] of durableTrials(62301, 2000).entries()) {
+    const { sessions } = summarizeHerdrActivity(rows, at(-1), checkedAt);
+    expect(sessions.size).toBe(totals.size);
+    for (const [id, total] of totals) {
+      expect(sessions.get(`durable:${id}:codex`), `trial ${index}`).toEqual({
+        agentType: "codex",
+        sessions: 1,
+        ...total,
+      });
+    }
   }
 });

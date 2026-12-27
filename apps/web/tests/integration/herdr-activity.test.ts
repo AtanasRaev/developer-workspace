@@ -16,6 +16,7 @@ import {
   herdrObservationBatch,
   herdrSignal,
 } from "../fixtures/herdr-monitoring";
+import { durableTrials } from "../fixtures/herdr-durable-model";
 import { installHerdrReceiptClock } from "../fixtures/herdr-receipt-clock";
 import { resetTestDatabase } from "../setup/reset-db";
 import { createSignedInUser } from "../setup/users";
@@ -1370,4 +1371,131 @@ it("restarts at live alerts when the durable cursor expires", async () => {
     newerAlertCursor: null,
     olderAlertCursor: null,
   });
+});
+
+it.each(["working", "idle", "done", "blocked"] as const)(
+  "refuses a tied change to %s and accepts the reported minimum",
+  async (status) => {
+    const ids = [randomUUID()];
+    const base = durableInventory(ids, 0);
+    const { submit, monitor } = await startReviewStream(base);
+    await submit(timedSignal(base, 1, 1000), reviewTime(1000));
+    const previous = status === "blocked" ? "working" : "blocked";
+    const event = await submit(
+      timedReading(base, base.observations[0]!, 2, previous, 20000),
+      reviewTime(20000),
+    );
+    const early = durableInventory(ids, 19000);
+    early.observations[0]!.status = status;
+    await expect(submit(early, reviewTime(20500), true)).rejects.toMatchObject({
+      code: "CONFLICT",
+      minimumBaselineAt: new Date(reviewTime(20001)),
+    });
+    const tied = durableInventory(ids, 20000);
+    tied.observations[0]!.status = status;
+    await expect(submit(tied, reviewTime(20500), true)).rejects.toMatchObject({
+      code: "CONFLICT",
+      minimumBaselineAt: new Date(reviewTime(20001)),
+    });
+    await expect(submit(tied, reviewTime(20500))).rejects.toMatchObject({ code: "CONFLICT" });
+    const same = durableInventory(ids, 20000, previous);
+    await submit(same, reviewTime(20500), true);
+    await submit(timedSignal(same, 1, 21000), reviewTime(21000));
+    await submit(timedReading(same, same.observations[0]!, 2, "blocked", 22000), reviewTime(22000));
+    const current = await monitor(reviewTime(22000));
+    expect(current.activity.byAgentType).toMatchObject([{ attentionEvents: 1 }]);
+    if (previous === "blocked") expect(current.attention).toMatchObject([{ receiptId: event.id }]);
+    const next = durableInventory(ids, 22000);
+    await expect(submit(next, reviewTime(22500), true)).rejects.toMatchObject({
+      code: "CONFLICT",
+      minimumBaselineAt: new Date(reviewTime(22001)),
+    });
+    const recovery = durableInventory(ids, 22001);
+    await submit(recovery, reviewTime(22500), true);
+    await submit(timedSignal(recovery, 1, 23000), reviewTime(23000));
+    expect((await monitor(reviewTime(23000))).attention).toEqual([]);
+  },
+);
+
+it.each(["legacy", "gap", "unknown", "uncovered"] as const)(
+  "accepts a baseline tie with %s evidence and the requested time bound",
+  async (source) => {
+    const ids = [randomUUID()];
+    const base = source === "legacy" ? herdrBaseline(ids, reviewTime(0)) : durableInventory(ids, 0);
+    const { submit, monitor } = await startReviewStream(base);
+    const covered = source !== "uncovered";
+    if (covered) await submit(timedSignal(base, 1, 1000), reviewTime(1000));
+    await submit(
+      timedReading(base, base.observations[0]!, covered ? 2 : 1, "blocked", 20000),
+      reviewTime(20000),
+    );
+    const next = durableInventory(ids, 20000);
+    next.gapBeforeBaseline = source === "gap";
+    if (source === "unknown") next.observations[0]!.status = "unknown";
+    await submit(next, reviewTime(20500), true);
+    await submit(timedSignal(next, 1, 21000), reviewTime(21000));
+    expect(await monitor(reviewTime(21000))).toMatchObject({
+      attention: [],
+      readings: [{ status: next.observations[0]!.status }],
+    });
+  },
+);
+
+it.each([90999, 91000, 91001, 121000])(
+  "checks pending evidence at the first new heartbeat at %i ms",
+  async (first) => {
+    const ids = [randomUUID(), randomUUID(), randomUUID()];
+    const base = durableInventory(ids, 0);
+    const { id, submit, monitor } = await startReviewStream(base);
+    await submit(timedSignal(base, 1, 1000), reviewTime(1000));
+    const event = await submit(
+      timedReading(base, base.observations[0]!, 2, "blocked", 75000),
+      reviewTime(75000),
+    );
+    const next = durableInventory(ids, 81000);
+    next.observations[0]!.status = "blocked";
+    next.observations[2]!.status = "blocked";
+    const transition = await submit(next, next.sentAt);
+    expect((await monitor(reviewTime(82000))).attention).toEqual([]);
+    await submit(timedSignal(next, 1, first), reviewTime(first));
+    await submit(timedSignal(next, 2, 122000), reviewTime(122000));
+    const current = await monitor(reviewTime(123000));
+    expect(current.attention.map((a) => a.receiptId)).toEqual(
+      first < 91000 ? [transition.id, event.id] : [],
+    );
+    expect(current.activity.byAgentType).toMatchObject([{ attentionEvents: 2 }]);
+    const state = await runtime.herdrAgentState.findFirstOrThrow({
+      where: { workspaceId, deviceId: id, agentSessionId: ids[1]! },
+    });
+    expect(state.workingSince?.toISOString()).toBe(first < 91000 ? base.sentAt : next.sentAt);
+  },
+);
+
+it("matches ordered state, alert, deadlines and Working in 300 durable histories (62302)", async () => {
+  for (const [trial, { rows, snapshots }] of durableTrials(62302, 300).entries()) {
+    const { id } = await runtime.herdrDevice.create({
+      data: { workspaceId, userId, credentialDigest: Buffer.alloc(32) },
+      select: { id: true },
+    });
+    for (const [index, row] of rows.entries()) {
+      const where = `trial ${trial}, receipt ${index}`;
+      const [saved] = await runtime.$queryRaw<{ markers: number[] }[]>`
+        INSERT INTO "HerdrSubmission" ("workspaceId","deviceId","submissionId","streamId",
+          sequence,kind,"sentAt",digest,observations,"gapBeforeBaseline","durableSessions","endedSessionIds")
+        SELECT ${workspaceId}::uuid,${id}::uuid,${row.id}::uuid,${row.streamId}::uuid,
+          ${row.sequence},${row.kind},${row.sentAt},decode(repeat('00',32),'hex'),
+          ${JSON.stringify(row.observations)}::jsonb,${row.gapBeforeBaseline},${row.kind === "baseline"},${row.endedSessionIds}::uuid[]
+        FROM set_config('herdr_test.received_at', ${row.receivedAt.toISOString()}, true)
+        RETURNING "attentionPositions" || "baselineAttention" AS markers
+      `;
+      expect(saved?.markers, where).toEqual(row.attentionPositions);
+      const state = await runtime.$queryRaw`
+        SELECT a.status,a."workingSince",a."attentionAt" AS "alertAt",c."carryUntil",
+          c."heartbeatReceivedAt"+interval '90 seconds' AS "heartbeatDeadline"
+        FROM "HerdrCoverage" c LEFT JOIN "HerdrAgentState" a USING ("workspaceId","deviceId","periodSequence")
+        WHERE c."workspaceId"=${workspaceId}::uuid AND c."deviceId"=${id}::uuid
+      `;
+      expect(state, where).toEqual([snapshots[index]]);
+    }
+  }
 });

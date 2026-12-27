@@ -15,7 +15,7 @@ type Attention = Device["attention"][number];
 type AlertPage = Pick<
   Device,
   "attention" | "attentionTruncated" | "olderAlertCursor" | "newerAlertCursor"
->;
+> & { restarted?: boolean };
 type AlertPaging = { cursor: HerdrAlertCursor; newer: boolean; durable: boolean };
 
 const freshnessMs = 90_000;
@@ -269,13 +269,14 @@ function readAlerts(
   newer: boolean,
   limit: number,
   cursor?: HerdrAlertCursor,
+  includeBoundary = false,
 ) {
   const oldest = new Date(checkedAt.getTime() - freshnessMs);
   // A marker can be observed up to five seconds after receipt.
   const oldestReceipt = new Date(oldest.getTime() - receiptClockSkewMs);
   const [, , receiptTime, sequence, position, agentId] = cursor ?? [];
   const direction = newer ? Prisma.sql`ASC` : Prisma.sql`DESC`;
-  const comparison = newer ? Prisma.sql`>` : Prisma.sql`<`;
+  const comparison = includeBoundary ? Prisma.sql`>=` : newer ? Prisma.sql`>` : Prisma.sql`<`;
   const boundary = receiptTime
     ? Prisma.sql`AND ("attentionReceivedAt", "attentionSequence", "attentionPosition", "agentSessionId")
         ${comparison} (${new Date(receiptTime)}, ${sequence}::integer, ${position}::integer, ${agentId})`
@@ -359,14 +360,23 @@ async function listHerdrAttention(
   paging?: AlertPaging,
 ): Promise<AlertPage> {
   const oldestReceipt = new Date(checkedAt.getTime() - freshnessMs - receiptClockSkewMs);
-  const readPage = (newer: boolean, limit: number, cursor: HerdrAlertCursor) =>
-    readAlerts(db, workspaceId, deviceId, checkedAt, newer, limit, cursor);
-  const rows = paging ? await readPage(paging.newer, attentionLimit + 1, paging.cursor) : initial;
-  if (paging?.newer && !paging.durable && rows.length < attentionLimit) {
-    return listHerdrAttention(db, workspaceId, deviceId, streamId, checkedAt, initial);
+  const readPage = (newer: boolean, limit: number, cursor: HerdrAlertCursor, inclusive = false) =>
+    readAlerts(db, workspaceId, deviceId, checkedAt, newer, limit, cursor, inclusive);
+  let rows = paging ? await readPage(paging.newer, attentionLimit + 1, paging.cursor) : initial;
+  let restarted = false;
+  let newer = paging?.newer;
+  if (paging?.newer && (rows.length === 0 || (!paging.durable && rows.length < attentionLimit))) {
+    restarted = paging.durable;
+    rows = initial;
+    paging = undefined;
+    newer = false;
+  } else if (paging?.durable && !newer && rows.length === 0) {
+    // All older rows cleared. Read back through the validated boundary itself.
+    newer = true;
+    rows = await readPage(true, attentionLimit + 1, paging.cursor, true);
   }
   const page = rows.slice(0, attentionLimit);
-  if (paging?.newer) page.reverse();
+  if (newer) page.reverse();
   const hasMore = rows.length > attentionLimit;
   const cursorFor = (row: (typeof rows)[number]): HerdrAlertCursor => [
     deviceId,
@@ -378,18 +388,18 @@ async function listHerdrAttention(
   ];
   const last = page.at(-1);
   const olderCursor = last && cursorFor(last);
-  const hasOlder = paging?.newer
+  const hasOlder = newer
     ? olderCursor !== undefined && (await readPage(false, 1, olderCursor)).length > 0
     : hasMore;
   const olderAlertCursor = hasOlder && olderCursor ? olderCursor.join("~") : null;
   let newerAlertCursor = null;
-  if (paging && (!paging.newer || hasMore)) {
+  if (paging && (!newer || hasMore)) {
     if (page[0]) {
       const newerCursor = cursorFor(page[0]);
-      if (paging.newer || (await readPage(true, 1, newerCursor)).length > 0) {
+      if (newer || (await readPage(true, 1, newerCursor)).length > 0) {
         newerAlertCursor = newerCursor.join("~");
       }
-    } else {
+    } else if (!paging.durable) {
       const [, , time, sequence, position] = paging.cursor;
       // Start after the preceding position so the return page includes a live boundary alert.
       // Each position in a receipt can identify at most one alert.
@@ -412,6 +422,7 @@ async function listHerdrAttention(
     }
   }
   return {
+    restarted,
     attention: page.map(({ receiptId, agentSessionId, agentType, observedAt }) => ({
       receiptId,
       agentSessionId,

@@ -12,7 +12,8 @@ BEGIN
             LOCK TABLE "HerdrDevice" IN ACCESS EXCLUSIVE MODE;
             LOCK TABLE "HerdrSubmission" IN ACCESS EXCLUSIVE MODE NOWAIT;
             LOCK TABLE "HerdrAssociation" IN SHARE ROW EXCLUSIVE MODE NOWAIT;
-            -- The outer transaction keeps all three locks through COMMIT.
+            LOCK TABLE "HerdrCoverage" IN ACCESS EXCLUSIVE MODE NOWAIT;
+            -- The outer transaction keeps all locks through COMMIT.
             RETURN;
         EXCEPTION WHEN lock_not_available OR deadlock_detected THEN
             -- Roll back this attempt and release its locks before sleeping.
@@ -20,7 +21,7 @@ BEGIN
         END;
         PERFORM pg_sleep(0.15);
     END LOOP;
-    RAISE EXCEPTION 'Could not lock the Herdr device, submission and association tables within 20 seconds'
+    RAISE EXCEPTION 'Could not lock the Herdr device, submission, association and coverage tables within 20 seconds'
         USING ERRCODE = '55P03';
 END;
 $locks$;
@@ -45,6 +46,7 @@ CREATE UNIQUE INDEX "HerdrAgentSession_open_slot"
 
 -- Constant defaults leave existing rows in legacy mode without a rewrite.
 ALTER TABLE "HerdrDevice" ADD COLUMN "storedSessions" integer NOT NULL DEFAULT 0;
+ALTER TABLE "HerdrCoverage" ADD COLUMN "carryUntil" timestamptz(3);
 ALTER TABLE "HerdrSubmission"
     ADD COLUMN "durableSessions" boolean NOT NULL DEFAULT false,
     ADD COLUMN "endedSessionIds" uuid[] NOT NULL DEFAULT '{}',
@@ -93,6 +95,16 @@ BEGIN
     IF EXISTS (
         SELECT FROM "HerdrCoverage" c WHERE c."workspaceId" = NEW."workspaceId"
             AND c."deviceId" = NEW."deviceId" AND NEW."sentAt" < c."deviceTimeHighWaterAt"
+    ) THEN RETURN NULL; END IF;
+
+    -- Enforce observation order even without the optional bound header.
+    IF NOT NEW."gapBeforeBaseline" AND EXISTS (
+        SELECT FROM "HerdrCoverage" c
+        JOIN "HerdrAgentState" a USING ("workspaceId", "deviceId", "periodSequence")
+        JOIN jsonb_array_elements(NEW.observations) r ON a."agentSessionId" = r->>'agentSessionId'
+        WHERE c."workspaceId" = NEW."workspaceId" AND c."deviceId" = NEW."deviceId"
+            AND c."heartbeatReceivedAt" IS NOT NULL AND a."latestReading" ? 'slotId'
+            AND a."maxObservedAt" = NEW."sentAt" AND r->>'status' NOT IN ('unknown', a.status)
     ) THEN RETURN NULL; END IF;
 
     -- An exit refers to a run this device has already submitted. Repeating an exit is safe.
@@ -168,6 +180,9 @@ BEGIN
             "streamId" = excluded."streamId", "baselineReceivedAt" = excluded."baselineReceivedAt",
             "periodSequence" = 0,
             "startedAt" = greatest(excluded."startedAt", previous."deviceTimeHighWaterAt"),
+            "carryUntil" = CASE WHEN receipt."durableSessions" AND NOT receipt."gapBeforeBaseline"
+                AND previous."heartbeatReceivedAt" > receipt."receivedAt" - interval '90 seconds'
+                THEN previous."heartbeatReceivedAt" + interval '90 seconds' END,
             "needsRenewal" = false, "heartbeatReceivedAt" = NULL, "heartbeatObservedAt" = NULL;
     END IF;
 
@@ -187,6 +202,19 @@ BEGIN
         coverage."needsRenewal" := true;
         coverage."heartbeatReceivedAt" := NULL;
         coverage."heartbeatObservedAt" := NULL;
+    END IF;
+    -- An inventory change cannot extend the prior heartbeat. If it expired,
+    -- only the new baseline can supply evidence. Historical markers stay put.
+    IF coverage."carryUntil" IS NOT NULL AND receipt.kind IN ('heartbeat', 'gap') THEN
+        IF receipt."receivedAt" >= coverage."carryUntil" THEN
+            UPDATE "HerdrAgentState" SET
+                "attentionReceiptId" = NULL, "attentionAt" = NULL, "attentionReceivedAt" = NULL,
+                "attentionSequence" = NULL, "attentionPosition" = NULL,
+                "workingSince" = CASE WHEN "workingSince" IS NOT NULL THEN "maxObservedAt" END
+            WHERE "workspaceId" = receipt."workspaceId" AND "deviceId" = receipt."deviceId"
+                AND ("attentionAt" IS NOT NULL OR "workingSince" < "maxObservedAt");
+        END IF;
+        coverage."carryUntil" := NULL;
     END IF;
     IF receipt.kind = 'heartbeat' THEN
         IF coverage."needsRenewal" THEN
@@ -301,12 +329,12 @@ BEGIN
         "periodSequence" = coverage."periodSequence", "startedAt" = coverage."startedAt",
         "deviceTimeHighWaterAt" = coverage."deviceTimeHighWaterAt", "needsRenewal" = coverage."needsRenewal",
         "heartbeatReceivedAt" = coverage."heartbeatReceivedAt",
-        "heartbeatObservedAt" = coverage."heartbeatObservedAt"
+        "heartbeatObservedAt" = coverage."heartbeatObservedAt", "carryUntil" = coverage."carryUntil"
     WHERE "workspaceId" = receipt."workspaceId" AND "deviceId" = receipt."deviceId"
         AND ("periodSequence", "startedAt", "deviceTimeHighWaterAt", "needsRenewal",
-            "heartbeatReceivedAt", "heartbeatObservedAt") IS DISTINCT FROM
+            "heartbeatReceivedAt", "heartbeatObservedAt", "carryUntil") IS DISTINCT FROM
             (coverage."periodSequence", coverage."startedAt", coverage."deviceTimeHighWaterAt", coverage."needsRenewal",
-            coverage."heartbeatReceivedAt", coverage."heartbeatObservedAt");
+            coverage."heartbeatReceivedAt", coverage."heartbeatObservedAt", coverage."carryUntil");
     RETURN positions;
 END;
 $$;

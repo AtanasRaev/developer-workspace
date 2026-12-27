@@ -1871,6 +1871,71 @@ it("pages through 51 carried alerts in both directions and reports a lost bounda
     ),
   );
   expect((await page(second.newerAlertCursor, true)).attention).toEqual(first.attention.slice(1));
-  await open(6, true, true);
-  expect((await page(first.olderAlertCursor, false, true)).attention).toEqual([]);
+  const pending = durableBaseline(ids, start + 6000);
+  for (const r of pending.observations) r.status = "blocked";
+  await submit(credential, pending);
+  expect((await page(first.olderAlertCursor)).attention).toEqual([]);
+  await submit(credential, { ...herdrSignal(pending, 1), sentAt: pending.sentAt });
+  expect((await page(first.olderAlertCursor)).attention).toEqual(second.attention);
+  await open(7, true, true);
+  expect((await page(first.olderAlertCursor)).attention).toEqual([]);
 });
+
+it.each([51, 91])(
+  "returns adjacent live rows when an older page empties among %i alerts",
+  async (count) => {
+    const { credential } = await device();
+    const ids = Array.from({ length: count }, () => randomUUID());
+    const start = Date.now() - 10000;
+    const base = durableBaseline(ids, start);
+    for (const r of base.observations) r.status = "working";
+    await submit(credential, base);
+    await submit(credential, { ...herdrSignal(base, 1), sentAt: base.sentAt });
+    const change = async (seq: number, from: number, to: number, status: "idle" | "blocked") =>
+      submit(
+        credential,
+        herdrObservationBatch(
+          base,
+          base.observations.slice(from, to),
+          seq,
+          status,
+          new Date(start + seq * 1000).toISOString(),
+        ),
+      );
+    await change(2, 0, count, "blocked");
+    const principal = { authMethod: "session", userId, sessionId: randomUUID() } as const;
+    const page = async (cursor?: string | null, newer = false, restart = false) => {
+      const query = HerdrMonitoringQuery.parse(
+        cursor ? { [newer ? "newerAlerts" : "olderAlerts"]: cursor } : {},
+      );
+      const result = await getHerdrMonitoringPageData(principal, workspaceId, query);
+      HerdrMonitoringDetailResponse.parse({ data: result.data });
+      const device = result.data.devices[0]!;
+      expect(result.restartedAlerts).toBe(restart ? device.id : undefined);
+      return device;
+    };
+    let before = await page();
+    for (let remaining = count - 20; remaining > 31; remaining -= 20)
+      before = await page(before.olderAlertCursor);
+    expect(before.attention.at(-1)?.agentSessionId).toBe(ids[31]);
+    const border = await page(before.olderAlertCursor);
+    expect(border.attention.at(-1)?.agentSessionId).toBe(ids[11]);
+    if (count === 91) {
+      // Clear all newer rows while a full page and an older page remain.
+      await change(3, 31, count, "idle");
+      const newest = await page(border.newerAlertCursor, true, true);
+      expect(newest.attention).toEqual(border.attention);
+      expect((await page(newest.olderAlertCursor)).attention).toHaveLength(11);
+      await change(4, 31, count, "blocked");
+      before = await page(border.newerAlertCursor, true);
+    }
+    const sequence = count === 91 ? 5 : 3;
+    await change(sequence, 0, 11, "idle");
+    const returned = await page(border.olderAlertCursor);
+    expect(returned.attention).toEqual(border.attention);
+    expect(returned.olderAlertCursor).toBeNull();
+    expect((await page(returned.newerAlertCursor, true)).attention).toEqual(before.attention);
+    await change(sequence + 1, 31, count, "idle");
+    expect((await page(border.newerAlertCursor, true, true)).attention).toEqual(border.attention);
+  },
+);

@@ -3450,7 +3450,7 @@ async function exerciseHerdrUpgrade(
     // the installation between trials. Keep every accepted receipt.
     for (let trial = 0; trial < 20; trial++) {
       const spare = await enroll();
-      const child = trial % 2 === 0 ? "HerdrSubmission" : "HerdrAssociation";
+      const child = ["HerdrSubmission", "HerdrAssociation", "HerdrCoverage"][trial % 3];
       await writer.query("BEGIN");
       await writer.query(`LOCK TABLE "${child}" IN ROW EXCLUSIVE MODE`);
       const installing = migrator
@@ -3486,7 +3486,7 @@ async function exerciseHerdrUpgrade(
             select: { id: true },
           }),
           // Exercise a one-second conflict on each child.
-          ...(trial < 2 ? [writer.query("SELECT pg_sleep(1)")] : []),
+          ...(trial < 3 ? [writer.query("SELECT pg_sleep(1)")] : []),
         ]);
         await heartbeat();
       } finally {
@@ -3607,12 +3607,13 @@ it(
         const locks =
           await migrator.query(`SELECT relation::regclass::text AS name,mode FROM pg_locks
           WHERE pid=pg_backend_pid() AND granted AND relation IN
-            ('"HerdrDevice"'::regclass,'"HerdrSubmission"'::regclass,'"HerdrAssociation"'::regclass)`);
+            ('"HerdrDevice"'::regclass,'"HerdrSubmission"'::regclass,'"HerdrAssociation"'::regclass,'"HerdrCoverage"'::regclass)`);
         expect(locks.rows).toEqual(
           expect.arrayContaining([
             { name: '"HerdrDevice"', mode: "AccessExclusiveLock" },
             { name: '"HerdrSubmission"', mode: "AccessExclusiveLock" },
             { name: '"HerdrAssociation"', mode: "ShareRowExclusiveLock" },
+            { name: '"HerdrCoverage"', mode: "AccessExclusiveLock" },
           ]),
         );
         await migrator.query(sql.slice(ddl).replace(/COMMIT;\s*$/, "ROLLBACK;"));
@@ -3704,7 +3705,7 @@ it(
         expect(failure).toMatchObject({
           code: "55P03",
           message:
-            "Could not lock the Herdr device, submission and association tables within 20 seconds",
+            "Could not lock the Herdr device, submission, association and coverage tables within 20 seconds",
         });
         expect(failure!.elapsed).toBeGreaterThanOrEqual(20000);
         expect(failure!.elapsed).toBeLessThan(25000);
@@ -3720,6 +3721,7 @@ it(
             `SELECT table_name FROM information_schema.columns
       WHERE table_schema=$1 AND (table_name='HerdrAgentSession'
         OR (table_name='HerdrDevice' AND column_name='storedSessions')
+        OR (table_name='HerdrCoverage' AND column_name='carryUntil')
         OR (table_name='HerdrSubmission' AND column_name IN ('baselineAttention','durableSessions','endedSessionIds')))`,
             [schema],
           )

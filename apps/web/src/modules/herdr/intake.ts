@@ -112,8 +112,19 @@ export async function receiveHerdrSubmission(request: Request) {
     ) {
       // A new baseline must establish state at or after the previous coverage bound.
       // Read the previous receipt and coverage after taking the device lock.
+      // For a clock rollback, test the proposed inventory at the high water
+      // time itself. Reporting a conflicting tie would force another retry.
+      const tie =
+        input.durableSessions && !input.gapBeforeBaseline
+          ? Prisma.sql`, (SELECT max(a."maxObservedAt") + interval '1 millisecond'
+            FROM jsonb_array_elements(${JSON.stringify(input.observations)}::jsonb) r
+            JOIN "HerdrAgentState" a ON a."agentSessionId" = r->>'agentSessionId'
+            WHERE a."workspaceId" = c."workspaceId" AND a."deviceId" = c."deviceId"
+              AND a."periodSequence" = c."periodSequence" AND c."heartbeatReceivedAt" IS NOT NULL
+              AND a."latestReading" ? 'slotId' AND r->>'status' NOT IN ('unknown', a.status))`
+          : Prisma.empty;
       const [bound] = await tx.$queryRaw<{ minimumBaselineAt: Date }[]>`
-        SELECT greatest(b."sentAt" + interval '1 millisecond', c."deviceTimeHighWaterAt") AS "minimumBaselineAt"
+        SELECT greatest(b."sentAt" + interval '1 millisecond', c."deviceTimeHighWaterAt" ${tie}) AS "minimumBaselineAt"
         FROM "HerdrSubmission" b
         LEFT JOIN "HerdrCoverage" c ON c."workspaceId" = b."workspaceId" AND c."deviceId" = b."deviceId"
         WHERE b."workspaceId" = ${workspaceId}::uuid AND b."deviceId" = ${deviceId}::uuid

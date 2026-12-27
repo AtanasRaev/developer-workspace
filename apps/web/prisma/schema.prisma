@@ -1145,6 +1145,7 @@ model HerdrCoverage {
   needsRenewal          Boolean
   heartbeatReceivedAt   DateTime? @db.Timestamptz(3)
   heartbeatObservedAt   DateTime? @db.Timestamptz(3)
+  carryUntil            DateTime? @db.Timestamptz(3) @ignore
 
   device HerdrDevice       @relation(fields: [workspaceId, deviceId], references: [workspaceId, id], onDelete: Cascade, onUpdate: Restrict, map: "HerdrCoverage_device_fkey")
   agents HerdrAgentState[]
