@@ -15,7 +15,7 @@ import { requirePageSession } from "@/lib/page-session";
 import { listTeamMembers } from "@/modules/workspaces/members";
 import { WORKSPACE_ROLE_LABELS } from "@/components/app/workspace-role-labels";
 
-export const metadata: Metadata = { title: "Team members · Developer Workspace" };
+export const metadata: Metadata = { title: "Team members · DevAxis" };
 
 interface TeamMembersPageProps {
   params: Promise<{ workspaceId: string }>;

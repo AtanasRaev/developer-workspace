@@ -35,7 +35,7 @@ test("downloads the personal and workspace ZIP files from settings", async ({ pa
   await expect(page.getByRole("heading", { name: "Account settings" })).toBeVisible();
   await checkDownload("personal");
   await page.goto("/app");
-  await page.getByRole("link", { name: "Workspace settings" }).click();
+  await page.getByRole("main").getByRole("link", { name: "Workspace settings" }).click();
   await expect(page.getByRole("heading", { name: "Workspace settings" })).toBeVisible();
   await checkDownload("workspace");
 

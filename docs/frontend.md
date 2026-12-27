@@ -4,16 +4,16 @@ This document describes the web user interface of `apps/web`. The security rules
 
 ## Pages (Implemented, v0.0.5)
 
-| Path       | File                         | Access          | Content                                                                                    |
-| ---------- | ---------------------------- | --------------- | ------------------------------------------------------------------------------------------ |
-| `/`        | `src/app/page.tsx`           | All             | Product name and links to sign-in and sign-up. With a valid session: a link to `/app`.     |
-| `/sign-up` | `src/app/sign-up/page.tsx`   | All             | Registration form for your name and email address. With a valid session: a link to `/app`. |
-| `/sign-in` | `src/app/sign-in/page.tsx`   | All             | Sign-in form (email, password). With a valid session: a link to `/app`.                    |
-| `/app`     | `src/app/(app)/app/page.tsx` | Signed-in users | User name, workspaces and roles, and the Personal workspace dashboard                      |
-| Unknown    | `src/app/not-found.tsx`      | All             | "Page not found" (`404`) and a link to `/`                                                 |
+| Path       | File                                    | Access          | Content                                                                                    |
+| ---------- | --------------------------------------- | --------------- | ------------------------------------------------------------------------------------------ |
+| `/`        | `src/app/page.tsx`                      | All             | Product name and links to sign-in and sign-up. With a valid session: a link to `/app`.     |
+| `/sign-up` | `src/app/sign-up/page.tsx`              | All             | Registration form for your name and email address. With a valid session: a link to `/app`. |
+| `/sign-in` | `src/app/sign-in/page.tsx`              | All             | Sign-in form (email, password). With a valid session: a link to `/app`.                    |
+| `/app`     | `src/app/(app)/app/(overview)/page.tsx` | Signed-in users | User name, workspaces and roles, and the Personal workspace dashboard                      |
+| Unknown    | `src/app/not-found.tsx`                 | All             | "Page not found" (`404`) and a link to `/`                                                 |
 
-- The `(app)` layout (`src/app/(app)/layout.tsx`) checks the session on the server. Without a valid session, it redirects to `/sign-in`. The layout shows the product name, the name of the user and a sign-out button.
-- `src/app/(app)/loading.tsx` shows a loading state. `src/app/(app)/error.tsx` and `src/app/error.tsx` show a generic message and a retry button. They never show the error message. The heading of the error page is its `h1`. The root `error.tsx` is necessary because the `error.tsx` of a segment does not catch errors from the layout of the same segment.
+- The layout for `/app` (`src/app/(app)/app/layout.tsx`) checks the session on the server. Without a valid session, it redirects to `/sign-in`. The admin layout checks platform access.
+- The overview, workspace, settings, invitations and admin layouts show the application frame. The app pages show a loading message. The server sends the admin content in the first response so that you can read it without JavaScript. Each segment has a page error and a page for missing records. The frame stays available in each state. A frame error shows **Try again**, **Overview** and **Sign out**. Error pages do not show internal error details.
 - The first page of the overview lists the 20 newest workspaces. Select **Next workspace page** to see more workspaces. On a later page, select **First workspace page** to return to the start. Your Personal workspace appears first on each page.
 
 ## Team workspace creation (Implemented, v0.4)
@@ -155,26 +155,38 @@ The platform admin user page shows the source of each grant and labels the reser
 - After registration, the browser opens **Check your email**. The verification link opens **Set password**. After sign-in, the browser goes to `/app`. After sign-out, it goes to `/sign-in`.
 - (From v0.0.6) Each form has `method="post"` and the path of its page as `action`. Without JavaScript, a submission thus fails safely: the page shows again with empty fields, and the credentials are not in the URL. The form shows a `<noscript>` notice that JavaScript is necessary. Refer to "Forms without JavaScript" in [docs/security.md](security.md).
 
-## Components (Implemented, v0.0.5)
+## Application frame (Implemented, U1)
 
-- `src/components/ui/`: `button` (variants `default` and `outline`), `input`, `label`, `card` (without a footer) and `alert` (variant `destructive`). They use the shadcn style (`base-nova` in `components.json`, theme tokens in `src/app/globals.css`) on native HTML elements. They contain only the parts that the pages use.
-- `src/components/auth/`: the sign-in and sign-up forms.
-- `src/components/app/`: `SessionKeepAlive` and `SignOutButton`.
-- The only new dependency is `class-variance-authority` 0.7.1 (button and alert variants).
+Select **DevAxis** or **Overview** to open the overview. On a narrow screen, select **Open menu** first. On a wide screen, select **Collapse sidebar** to show only the icons. Move the pointer to an icon or use Tab to see its label. Select **Expand sidebar** to show all labels. The [sidebar cookie](security.md#sidebar-preference-implemented-u1) keeps this setting on page loads.
 
-## Accessibility and layout (Implemented, v0.0.5)
+You can follow navigation links before JavaScript starts. On a narrow screen, select the area outside the menu to close it. If the browser does not support popovers, the navigation stays on the page. **Sign out** and **Collapse sidebar** stay disabled until JavaScript is ready. **Send feedback** appears when the form is ready.
 
-- Each page has one `h1`, also the 404 page and the error page. `<html lang="en">` is set.
-- Focus rings are visible. They use the solid `--ring` colour (light: `oklch(0.556 0 0)`, dark: `oklch(0.708 0 0)`). The contrast to the background is 4.73:1 in light mode and 6.91:1 in dark mode (minimum 3:1). Sign-in works with the keyboard only (Tab and Enter).
-- The pages have no horizontal scroll at a width of 320 px.
-- On `/app`, the user name in the heading and the workspace names can break at any character (`wrap-anywhere`). The grid columns use `minmax(0,1fr)`. Thus a long name without spaces does not make the page wider. The header shows the user name on one line and cuts it with an ellipsis (`truncate`).
-- The v0.0.5 browser check (Playwright, production build, test database) covered these points. From v0.0.6, `apps/web/tests/e2e/layout.spec.ts` checks the 320 px width with a name of 200 characters. Refer to [docs/testing.md](testing.md).
+Open the workspace switch below the logo. **Personal** opens the overview. Each Team link shows your role and opens the Team project list. Select **More Teams** to load the next page. After the last page, **All Teams shown** replaces the button. **Team invitations** opens the inbox. **Create Team** moves focus to **Team workspaces** above the form on the overview.
+
+When the workspace switch is open, a press outside its list closes only the switch. This applies to touch, mouse and pen input. On a narrow screen, the navigation menu stays open. Press again to use a link or control behind the switch.
+
+A tap can activate only the control that you touched first. A press on **Loading…** does nothing. If you use the keyboard to load more Teams, focus moves to the first new Team or to **All Teams shown**. If you use the keyboard to retry the first page and there are no Teams, focus moves to **Personal**. You can cancel this focus change with a key, a pointer, the scroll wheel or a change of focus.
+
+The server checks membership before it builds the workspace links. A Team Member sees **Projects**, **Work status**, and **Online presence**. The project page still has the timer, tasks, and received reports. The owner also has links to **Time overview**, clients, the cost report, members and workspace settings. A Team administrator has a link to workspace settings. Each page and API operation checks access separately.
+
+The header shows the page title, workspace name, **Beta**, and **Send feedback**. The bottom of the sidebar has **Account settings**, **Help / Get started**, your profile, and **Sign out**.
+
+## Components and accessibility (Implemented, U1)
+
+- The Tailwind tokens in `src/app/globals.css` use the system color scheme. The root element can set `data-theme` to `light` or `dark`. The app does not save a choice. Print uses light colors.
+- The controls in `src/components/ui` use native HTML. Give each field a label. Use a link with `aria-current="page"` for the active page tab. Give a dialog an accessible name. Open it with `showModal()` so the browser restores focus when it closes.
+- `src/lib/project-mark.ts` defines the eight colors, ten icons, and the default for a project ID. Keep the order and calculation stable. Show the project name with the mark.
+- The skip link moves focus to the main content. Escape closes the workspace switch first. Press Escape again to close the narrow menu. The sidebar shortens long names on one line. The overview shows the full names.
 
 ## Logs (Implemented, v0.0.5)
 
 Server components run outside the `/api/v1` handler and outside a request context. Their log lines have no `requestId`.
 
 An unexpected error in the page data loading is logged as `page.unhandled_error` with `error: { name, code }` only. The page then throws a generic error (`Page request failed`) and the error page shows. Refer to "Server component errors" in [docs/security.md](security.md).
+
+If a frame read fails, the server logs only the error class and safe code as `page.unhandled_error`. The server returns HTTP 200 so that you can read the error and select **Try again** without JavaScript.
+
+After a frame read error, the **Try again** link keeps focus when JavaScript starts. You can then use the link to reload the full address. Before startup, the link keeps the path and query parameters. The browser does not send the fragment (for example, `#main-content`) to the server. The link cannot restore it.
 
 ## Deviations from the plan
 

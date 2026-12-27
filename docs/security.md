@@ -8,7 +8,7 @@ The main plan put this document in v0.0.7. It starts in v0.0.3 because v0.0.3 im
 
 | Item            | Value                                                                                        |
 | --------------- | -------------------------------------------------------------------------------------------- |
-| Library         | Better Auth 1.7.30                                                                           |
+| Library         | Better Auth 1.7.31                                                                           |
 | Sign-in methods | Email and password only (`emailAndPassword`). No social providers. No magic links.           |
 | Password hash   | scrypt (Better Auth default). `Account.password` holds the hash.                             |
 | Password length | 15 to 128 characters (`minPasswordLength: 15`, `maxPasswordLength: 128`)                     |
@@ -68,8 +68,8 @@ Next.js answers some requests before the route handler runs:
 - The proxy removes a trailing slash with a `308` response and applies the security headers. Next.js handles repeated slashes before the proxy. The auth handler checks the new request as usual. If the path is enabled, Better Auth counts it.
 - The `OPTIONS` response from Next.js and the `405` response for `HEAD /get-session` do not write a `RateLimit` row.
 - A request that gets `404` or `405` from this check does not go to Better Auth. Thus it does not go through the rate limiter, and it does not write a `RateLimit` row. The server does not log these requests.
-- The other endpoints of Better Auth 1.7.30 are in `DISABLED_AUTH_PATHS`. The static paths are also in the Better Auth option `disabledPaths`. This is a second check.
-- `/get-session` accepts `GET` and `POST` in Better Auth. But Better Auth 1.7.30 rejects `POST` with `405 METHOD_NOT_ALLOWED_DEFER_SESSION_REQUIRED` when `session.deferSessionRefresh` is off. Thus only `GET` is enabled. `GET /get-session` does not change user data. But it can write to the `Session` table: it extends the expiry of a session (see "Sessions") and it deletes an expired session.
+- The other endpoints of Better Auth 1.7.31 are in `DISABLED_AUTH_PATHS`. The static paths are also in the Better Auth option `disabledPaths`. This is a second check.
+- `/get-session` accepts `GET` and `POST` in Better Auth. But Better Auth 1.7.31 rejects `POST` with `405 METHOD_NOT_ALLOWED_DEFER_SESSION_REQUIRED` when `session.deferSessionRefresh` is off. Thus only `GET` is enabled. `GET /get-session` does not change user data. But it can write to the `Session` table: it extends the expiry of a session (see "Sessions") and it deletes an expired session.
 - `apps/web/tests/unit/auth-endpoints.test.ts` compares the Better Auth router with the two lists. The test fails when a Better Auth upgrade adds an endpoint that is in neither list. It also makes sure that each enabled method is a method of the Better Auth endpoint.
 - `apps/web/tests/integration/auth-endpoints.test.ts` makes sure that disabled endpoints and 40 different unknown paths return `404`, that wrong methods return `405`, and that these requests write no `RateLimit` row.
 
@@ -94,11 +94,17 @@ The refresh occurs only on requests that can send the new cookie (from v0.0.5):
 
 Server components read the session with `refresh: false`. They never extend the session in the database.
 
-Sign-out deletes the `Session` row. After sign-out, the old cookie does not give a session. A changed (tampered) cookie or an expired session also gives no session.
+The browser disables **Sign out** until JavaScript is ready. The button sends a JSON request to `POST /api/auth/sign-out`. The authentication route checks the origin and the rate limit. On success, the browser opens `/sign-in`.
+
+Better Auth tries to delete the `Session` row and clears the session cookie. If deletion fails, Better Auth can still report success. A copy of the old cookie can then give access until the session expires or the server deletes it. A changed or expired cookie gives no session.
 
 Sign-in and `/get-session` also return the session token in the JSON response body (`token`, `session.token`). This is the design of Better Auth. The token is the same as the token in the cookie. Clients must keep the token secret.
 
 **Risk:** `HttpOnly` does not protect the token from a script on the same origin. A script that an attacker puts into the page (XSS) can read the token from `/get-session`. Content Security Policy and output encoding are thus important. Both are implemented from v0.0.5 (refer to "Content Security Policy").
+
+### Sidebar preference (Implemented, U1)
+
+The first-party session cookie `devaxis-sidebar` contains only `collapsed` or `expanded`. The server uses the expanded sidebar for a missing or invalid value. The cookie has `Path=/` and `SameSite=Lax`. HTTPS also sets `Secure`. The browser sets the cookie without a domain or a user identifier. The setting controls only the sidebar width. It gives no access rights.
 
 ## Origin and CSRF checks (Implemented, v0.0.3)
 
@@ -116,7 +122,7 @@ Better Auth checks `POST` requests. It does not check `GET`, `HEAD` or `OPTIONS`
 | Without a cookie and without `Origin`, `Referer` and `Sec-Fetch-*` headers                                                            | Permitted (non-browser client)            |
 | `callbackURL` that is not on the trusted origin                                                                                       | `403 INVALID_CALLBACK_URL`                |
 
-The integration tests cover all rows except the two `Sec-Fetch-*` rows (`apps/web/tests/integration/auth-origin.test.ts`). The independent v0.0.4 verification saw the `Sec-Fetch-Mode: cors` row against `next start`: the Node.js `fetch` function sends this header. The rule is in `validateFormCsrf` of Better Auth 1.7.30 (`api/middlewares/origin-check.mjs`).
+The integration tests cover all rows except the two `Sec-Fetch-*` rows (`apps/web/tests/integration/auth-origin.test.ts`). The independent v0.0.4 verification saw the `Sec-Fetch-Mode: cors` row against `next start`: the Node.js `fetch` function sends this header. The rule is in `validateFormCsrf` of Better Auth 1.7.31 (`api/middlewares/origin-check.mjs`).
 
 For `Origin: null` with `Sec-Fetch-Site: same-origin`, Better Auth can read the origin from the request URL. It checks that origin against the same trusted origin list.
 
@@ -256,7 +262,7 @@ Rule: logs contain only fixed messages, fixed event names, status numbers, durat
 
 Next.js writes an error that a server component throws to stderr. That output contains the error message, the `cause` chain and the stack. A database error message can contain the database host. Thus:
 
-- `toPageFailure` and `withPageErrors` in `apps/web/src/lib/page-errors.ts` catch the errors of the page data loading: the session read in `readPageSession`, and `getMe` and `listWorkspacesForUser` in the `(app)` layout and the overview.
+- `toPageFailure` and `withPageErrors` in `apps/web/src/lib/page-errors.ts` catch the errors of the page data loading: the session read in `readPageSession`, and `getMe` and `listWorkspacesForUser` on the overview.
 - They log `page.unhandled_error` with `error: { name, code }` only. Then they throw a new error with the fixed message `Page request failed` and no `cause`.
 - They throw the Next.js control-flow errors (`redirect()`, `notFound()`, dynamic rendering signals) again without a change (`unstable_rethrow`).
 - `apps/web/tests/unit/page-errors.test.ts` and `apps/web/tests/integration/page-session.test.ts` cover this.
@@ -318,7 +324,7 @@ Server components cannot set cookies. A session refresh in a server component wo
 
 - Server components read the session through `getPageSession` and `requirePageSession` in `apps/web/src/lib/page-session.ts`. These functions call `requireAuth(headers, { refresh: false })`. Better Auth then reads the session without a refresh (`disableRefresh`). Personal setup repair runs by default. The shared app and workspace layouts and both Herdr pages use `requirePageSession({ readOnly: true })` to skip repair. The app layout reads only the user name.
 - `getPageSession` returns `null` when there is no valid session. `requirePageSession` redirects to `/sign-in`. Other errors go to the error page (`500`). The log has only the class name and the code of the error (refer to "Server component errors").
-- The `(app)` layout (`apps/web/src/app/(app)/layout.tsx`) has the component `SessionKeepAlive`. It sends one `GET /api/v1/me` request after the page loads and reads the response body to its end, so that the request finishes. This route refreshes the session when `updateAge` has passed and sends the new cookie. A `401` response sends the browser to `/sign-in`.
+- The layout for `/app` (`apps/web/src/app/(app)/app/layout.tsx`) has the component `SessionKeepAlive`. It sends one `GET /api/v1/me` request after the page loads and reads the response body to its end, so that the request finishes. This route refreshes the session when `updateAge` has passed and sends the new cookie. A `401` response sends the browser to `/sign-in`.
 - The project does not use the Better Auth plugin `nextCookies`. On a full page load (a document request without the `RSC` header), this plugin lets Better Auth extend the session in the database. It then cannot set the cookie, and it ignores the error. The database expiry and the cookie expiry would then be different.
 - `apps/web/tests/integration/authorization.test.ts` makes sure that `refresh: false` does not change `expiresAt` and gives no `set-cookie` header. `apps/web/tests/integration/page-session.test.ts` makes sure that `readPageSession` does not change `expiresAt`, and that it returns `null` for a missing, changed, expired or deleted session.
 
@@ -327,7 +333,7 @@ Server components cannot set cookies. A session refresh in a server component wo
 ### Proxy session check (Implemented, v0.0.5)
 
 - The proxy checks for the session cookie name that matches the configured origin on `/app` and `/app/*`. Without the cookie, it redirects to `/sign-in` on `BETTER_AUTH_URL` (`307`). It does not read the database.
-- The `(app)` layout does the real session check with `requirePageSession`. A cookie that is not valid (for example, the session is deleted) gets a redirect to `/sign-in` from the layout.
+- The layout for `/app` checks the session with `requirePageSession`. A cookie that is not valid (for example, the session is deleted) gets a redirect to `/sign-in` from the layout.
 - The proxy does not send `/sign-in` or `/sign-up` to `/app` when a cookie exists. A stale cookie would then cause a redirect loop. The sign-in page, the sign-up page and the landing page show a link to `/app` when the session is valid. They do not redirect.
 
 ## Browser authentication client (Implemented, v0.0.5)
@@ -364,15 +370,15 @@ The forms send the credentials only with `fetch` (refer to "Browser authenticati
 
 Result of a native submission (Next.js 16.4.6, verified with `next start`):
 
-| Item                     | Result                                                                                                                                                                                                                                                                                                                           |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Request                  | `POST /sign-in` or `POST /sign-up`. The values are only in the request body. The URL has no query string.                                                                                                                                                                                                                        |
-| Server action            | None. Next.js treats a URL-encoded `POST` without `Next-Action` as a possible form action. The app has no server actions, and Next.js does not support URL-encoded actions. Thus `handleAction` returns without a read of the body (`next/dist/server/app-render/action-handler.js`), and Next.js renders the page as for `GET`. |
-| Response                 | `200` with the page HTML, without a redirect and without a `Location` header. The proxy runs: the response has the CSP with a new nonce.                                                                                                                                                                                         |
-| Form fields              | Empty. The page does not put the submitted values into the HTML.                                                                                                                                                                                                                                                                 |
-| Account, session, cookie | None. No application code reads or parses the body. `/api/auth` gets no request.                                                                                                                                                                                                                                                 |
-| Logs                     | Next.js and the app write no line for a body of 10 MB or less. Refer to "Request body in memory" for a larger body.                                                                                                                                                                                                              |
-| What the user sees       | Scripts off: the empty form and the notice. Before hydration: the empty form. When the scripts load, the form works normally.                                                                                                                                                                                                    |
+| Item                     | Result                                                                                                                                                                                                                                                                                                                                              |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Request                  | `POST /sign-in` or `POST /sign-up`. The values are only in the request body. The URL has no query string.                                                                                                                                                                                                                                           |
+| Server action            | None. Next.js treats a URL-encoded `POST` without `Next-Action` as a possible form action. The sign-in and sign-up forms have no server actions. Next.js does not support URL-encoded actions. Thus `handleAction` returns without a read of the body (`next/dist/server/app-render/action-handler.js`), and Next.js renders the page as for `GET`. |
+| Response                 | `200` with the page HTML, without a redirect and without a `Location` header. The proxy runs: the response has the CSP with a new nonce.                                                                                                                                                                                                            |
+| Form fields              | Empty. The page does not put the submitted values into the HTML.                                                                                                                                                                                                                                                                                    |
+| Account, session, cookie | None. No application code reads or parses the body. `/api/auth` gets no request.                                                                                                                                                                                                                                                                    |
+| Logs                     | Next.js and the app write no line for a body of 10 MB or less. Refer to "Request body in memory" for a larger body.                                                                                                                                                                                                                                 |
+| What the user sees       | Scripts off: the empty form and the notice. Before hydration: the empty form. When the scripts load, the form works normally.                                                                                                                                                                                                                       |
 
 - Do not change the `encType` to `multipart/form-data`. Next.js then tries to find a server action. A test with `next start` gave `409` ("Server Action unavailable.") and an error with a stack in the server output (without the submitted values).
 - With JavaScript, the `submit` handler calls `preventDefault()`. The browser does not send the native request, and the forms work as before.

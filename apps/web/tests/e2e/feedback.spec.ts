@@ -493,7 +493,7 @@ test("a user sees saved feedback and two admin tabs preserve its latest status",
   await expect(page).toHaveURL("/app/settings/feedback?fixture=discard#discard");
   await expect(page.getByRole("listitem").filter({ hasText: message })).toContainText("NEW");
   // The refreshed list can appear before Next.js restores the page title.
-  await expect.soft(page).toHaveTitle("My feedback · Developer Workspace");
+  await expect.soft(page).toHaveTitle("My feedback · DevAxis");
   expect(await scanAccessibility(page)).toEqual([]);
 
   const {
@@ -532,8 +532,9 @@ test("a user sees saved feedback and two admin tabs preserve its latest status",
     await setE2ePlatformRole("ADMIN", E2E_USERS.feedbackAdmin.email);
     await admin.goto("/admin");
     await admin.getByRole("link", { name: "Feedback", exact: true }).click();
+    await expect(admin).toHaveTitle("Feedback · DevAxis");
     await admin.getByLabel("Status").selectOption("NEW");
-    await admin.getByLabel("Category").selectOption("IDEA");
+    await admin.getByRole("main").getByLabel("Category").selectOption("IDEA");
     await admin.getByRole("button", { name: "Apply filters" }).click();
     await expect(admin.getByRole("listitem")).toHaveCount(1);
     expect(await scanAccessibility(admin)).toEqual([]);
@@ -542,6 +543,7 @@ test("a user sees saved feedback and two admin tabs preserve its latest status",
     const detailPath = (await link.getAttribute("href"))!;
     const detailResponse = await admin.goto(detailPath);
     await expectPageCsp(admin, detailResponse);
+    await expect(admin).toHaveTitle("Feedback details · DevAxis");
     await expect(admin.getByText(message, { exact: true })).toBeVisible();
     await expect(admin.getByText(E2E_USERS.feedbackUser.email, { exact: false })).toBeVisible();
     await expect(admin.getByText("/app/settings/feedback", { exact: true })).toBeVisible();

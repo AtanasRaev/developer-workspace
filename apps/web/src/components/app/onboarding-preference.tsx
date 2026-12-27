@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
 
 async function setHidden(hidden: boolean) {
@@ -14,81 +14,25 @@ async function setHidden(hidden: boolean) {
   if (!response.ok || result.data?.hidden !== hidden) throw new Error();
 }
 
-export function GetStartedLink() {
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState(false);
-  const href = "/app?help=get-started#get-started";
-
-  return (
-    <div className="shrink-0 text-sm">
-      <a
-        id="menu-get-started"
-        href={href}
-        aria-disabled={pending || undefined}
-        className="underline underline-offset-4"
-        onClick={async (event) => {
-          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-          event.preventDefault();
-          if (pending) return;
-          const heading = document.getElementById("get-started");
-          if (heading) {
-            heading.focus();
-            return;
-          }
-          setPending(true);
-          setError(false);
-          try {
-            await setHidden(false);
-            // Read the saved preference on a fresh page, including after a browser history change.
-            const target = new URL(href, window.location.origin);
-            if (
-              window.location.pathname === target.pathname &&
-              window.location.search === target.search
-            ) {
-              window.location.hash = target.hash;
-              window.location.reload();
-            } else {
-              window.location.assign(target);
-            }
-          } catch {
-            setError(true);
-            setPending(false);
-          }
-        }}
-      >
-        Help / Get started
-      </a>
-      {error && <p role="alert">Could not show Get started. Try again.</p>}
-    </div>
-  );
-}
-
-export function GetStartedHeading({ focus }: { focus: boolean }) {
-  const heading = useRef<HTMLHeadingElement>(null);
-
-  useEffect(() => {
-    if (focus) heading.current?.focus();
-  }, [focus]);
-
-  return (
-    <h2 ref={heading} id="get-started" tabIndex={-1} className="text-xl font-semibold">
-      Get started
-    </h2>
-  );
-}
-
 function subscribeToHydration() {
   return () => {};
 }
 
-export function DismissOnboarding() {
+export function DismissOnboarding({ restore }: { restore: boolean }) {
   const router = useRouter();
   const ready = useSyncExternalStore(
     subscribeToHydration,
     () => true,
     () => false,
   );
-  const [pending, setPending] = useState(false);
+  const [pending, setPending] = useState(restore);
+  const [restoreFailed, setRestoreFailed] = useState(false);
+  useEffect(() => {
+    if (restore)
+      void setHidden(false)
+        .catch(() => setRestoreFailed(true))
+        .finally(() => setPending(false));
+  }, [restore]);
   const [error, setError] = useState(false);
 
   async function dismiss() {
@@ -100,7 +44,8 @@ export function DismissOnboarding() {
       url.searchParams.delete("help");
       url.hash = "";
       window.history.replaceState(null, "", url);
-      document.getElementById("menu-get-started")?.focus();
+      const trigger = document.getElementById("open-menu");
+      (trigger?.offsetHeight ? trigger : document.getElementById("menu-get-started"))?.focus();
       router.refresh();
     } catch {
       setError(true);
@@ -123,6 +68,7 @@ export function DismissOnboarding() {
       >
         Hide checklist
       </Button>
+      {restoreFailed && <p role="alert">Could not save your checklist preference.</p>}
       {error && <p role="alert">Could not hide Get started. Try again.</p>}
     </div>
   );

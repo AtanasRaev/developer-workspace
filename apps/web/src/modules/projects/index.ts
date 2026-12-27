@@ -22,6 +22,7 @@ import { getDb } from "@/lib/db";
 import { isUniqueViolation } from "@/lib/prisma-errors";
 import { lockWorkspaceForTimeWrite, timeWriteTransaction } from "@/modules/time-tracking/locks";
 import { type Principal, requireWorkspaceMember } from "@/modules/workspaces/authorization";
+import { getWorkspaceSummary } from "@/modules/workspaces/queries";
 import { requireTeamOwner, requireWorkspaceOwner } from "@/modules/workspaces/team-owner";
 
 type ProjectDb = Pick<Prisma.TransactionClient, "project" | "projectRate">;
@@ -38,14 +39,12 @@ async function requireProjectWorkspace(
   requestedWorkspaceId: string,
   db: ProjectReadDb = getDb(),
 ) {
-  const { workspaceId, role } = await requireWorkspaceMember(principal, requestedWorkspaceId, db);
-  const workspace = await db.workspace.findUnique({
-    where: { id: workspaceId },
-    select: { name: true, ownerId: true, type: true },
-  });
-  const isOwner = role === "OWNER" && workspace?.ownerId === principal.userId;
-  if (workspace?.type === "PERSONAL" && role !== "OWNER") throw new ApiError("FORBIDDEN");
-  if (!workspace || (workspace.type === "PERSONAL" && !isOwner)) {
+  const access = await requireWorkspaceMember(principal, requestedWorkspaceId, db);
+  const { workspaceId, role } = access;
+  const workspace = await getWorkspaceSummary(access, db);
+  const isOwner = role === "OWNER" && workspace.ownerId === principal.userId;
+  if (workspace.type === "PERSONAL" && role !== "OWNER") throw new ApiError("FORBIDDEN");
+  if (workspace.type === "PERSONAL" && !isOwner) {
     throw new ApiError("WORKSPACE_NOT_FOUND");
   }
   return { workspaceId, type: workspace.type, name: workspace.name, role, isOwner };

@@ -13,7 +13,7 @@ import { getProjectDetail } from "@/modules/projects";
 import { getTimeEntry } from "@/modules/time-tracking";
 import { loadProjectPage } from "../../../page-data";
 
-export const metadata: Metadata = { title: "Time entry · Developer Workspace" };
+export const metadata: Metadata = { title: "Time entry · DevAxis" };
 
 interface TimeEntryPageProps {
   params: Promise<{ workspaceId: string; projectId: string; entryId: string }>;

@@ -7,7 +7,7 @@ import { requirePageSession } from "@/lib/page-session";
 import { readAccountEmailStatus } from "@/modules/identity/email-verification";
 import { listIncomingTeamInvitations } from "@/modules/workspaces/invitations";
 
-export const metadata: Metadata = { title: "Team invitations · Developer Workspace" };
+export const metadata: Metadata = { title: "Team invitations · DevAxis" };
 
 export default async function TeamInvitationsPage() {
   const principal = await requirePageSession();

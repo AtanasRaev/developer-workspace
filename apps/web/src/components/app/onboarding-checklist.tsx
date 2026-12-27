@@ -1,17 +1,19 @@
 import type { deriveOnboardingSteps } from "@/modules/onboarding/steps";
-import { DismissOnboarding, GetStartedHeading } from "./onboarding-preference";
+import { DismissOnboarding } from "./onboarding-preference";
 
 export function OnboardingChecklist({
   steps,
-  focusHeading,
+  restore,
 }: {
+  restore: boolean;
   steps: ReturnType<typeof deriveOnboardingSteps>;
-  focusHeading: boolean;
 }) {
   return (
     <section aria-labelledby="get-started" className="grid gap-4 rounded-lg border p-4">
       <header className="grid gap-1">
-        <GetStartedHeading focus={focusHeading} />
+        <h2 id="get-started" tabIndex={-1} className="text-xl font-semibold">
+          Get started
+        </h2>
         <p className="text-sm text-muted-foreground">Start work in your Personal workspace.</p>
         <a href="/getting-started" className="w-fit text-sm underline underline-offset-4">
           Read the getting started guide
@@ -31,7 +33,7 @@ export function OnboardingChecklist({
           </li>
         ))}
       </ol>
-      <DismissOnboarding />
+      <DismissOnboarding restore={restore} />
     </section>
   );
 }

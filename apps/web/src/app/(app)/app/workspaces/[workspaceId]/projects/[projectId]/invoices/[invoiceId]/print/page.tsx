@@ -6,7 +6,7 @@ import { getInvoice } from "@/modules/invoices";
 import { loadProjectPage } from "../../../../page-data";
 import { InvoiceDocument } from "../invoice-document";
 
-export const metadata: Metadata = { title: "Print invoice · Developer Workspace" };
+export const metadata: Metadata = { title: "Print invoice · DevAxis" };
 
 export default async function PrintInvoicePage({
   params,

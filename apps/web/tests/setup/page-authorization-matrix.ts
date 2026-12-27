@@ -1,6 +1,6 @@
 // Routes relative to src/app. Keep the route group and parameter names from the file system.
 export const pageAuthorizationMatrix = {
-  "(app)/app": "account",
+  "(app)/app/(overview)": "account",
   "(app)/app/invitations": "account",
   "(app)/app/settings": "account",
   "(app)/app/settings/feedback": "account",
@@ -24,8 +24,8 @@ export const pageAuthorizationMatrix = {
   "(app)/app/workspaces/[workspaceId]/settings": "workspaceExport",
   "(app)/app/workspaces/[workspaceId]/time": "owner",
   "(app)/app/workspaces/[workspaceId]/work-status": "teamMember",
-  admin: "platformAdmin",
-  "admin/feedback": "platformAdmin",
-  "admin/feedback/[feedbackId]": "platformAdmin",
-  "admin/users/[userId]": "platformAdmin",
+  "(app)/admin": "platformAdmin",
+  "(app)/admin/feedback": "platformAdmin",
+  "(app)/admin/feedback/[feedbackId]": "platformAdmin",
+  "(app)/admin/users/[userId]": "platformAdmin",
 } as const;

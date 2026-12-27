@@ -6,6 +6,8 @@ import { withPageErrors } from "@/lib/page-errors";
 import { listAdminFeedback } from "@/modules/feedback/queries";
 import { requireAdminPage } from "../require-admin-page";
 
+export const metadata = { title: "Feedback · DevAxis" };
+
 function pageLink(category?: string, status?: string, cursor?: string, limit?: number) {
   const params = new URLSearchParams();
   if (category) params.set("category", category);
