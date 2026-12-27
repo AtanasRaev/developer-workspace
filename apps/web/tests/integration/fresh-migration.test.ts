@@ -2766,6 +2766,7 @@ it(
           "needsBaseline",
           "revokedAt",
           "sequence",
+          "storedSessions",
           "streamId",
           "userId",
           "workspaceId",
@@ -3436,27 +3437,46 @@ it(
         },
       });
       const sql = await readFile(join("prisma/migrations", migration, "migration.sql"), "utf8");
-      await writer.query("BEGIN");
-      await append(2);
-      const installing = migrator.query(sql);
-      try {
-        await expect
-          .poll(
-            async () =>
-              (
-                await writer.query(
-                  "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE pg_backend_pid()=ANY(pg_blocking_pids(pid))) AS waiting",
-                )
-              ).rows[0].waiting,
-            { timeout: 1500, interval: 25 },
-          )
-          .toBe(true);
-      } finally {
+      // A child-first writer (for example a cascade) must never wait in a cycle.
+      for (const table of ["HerdrSubmission", "HerdrAssociation"]) {
+        await writer.query("BEGIN");
+        await writer.query(`LOCK TABLE "${table}" IN ROW EXCLUSIVE MODE`);
+        await expect(migrator.query(sql)).rejects.toMatchObject({
+          code: "55P03",
+          message: `could not obtain lock on relation "${table}"`,
+        });
+        await migrator.query("ROLLBACK");
         await writer.query("COMMIT");
-        await installing;
       }
-      await append(3);
-      expect(await ownerDb.herdrSubmission.count()).toBe(4);
+      // Run the same upgrade twice. Roll back only the first installation so
+      // both schedules start on the old schema with real committed receipts.
+      for (const sequence of [2, 3]) {
+        await writer.query("BEGIN");
+        await writer.query('SELECT id FROM "HerdrDevice" WHERE id=$1 FOR UPDATE', [deviceId]);
+        if (sequence === 3) await append(sequence);
+        const installing = migrator.query(
+          sequence === 2 ? sql.replace(/COMMIT;\s*$/, "ROLLBACK;") : sql,
+        );
+        try {
+          await expect
+            .poll(
+              async () =>
+                (
+                  await writer.query(`SELECT EXISTS (SELECT FROM pg_locks
+              WHERE relation = '"HerdrDevice"'::regclass AND mode = 'AccessExclusiveLock'
+                AND NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid))) AS waiting`)
+                ).rows[0].waiting,
+              { timeout: 1500, interval: 25 },
+            )
+            .toBe(true);
+          if (sequence === 2) await append(sequence);
+        } finally {
+          await writer.query("COMMIT");
+          await installing;
+        }
+      }
+      await append(4);
+      expect(await ownerDb.herdrSubmission.count()).toBe(5);
       expect(await ownerDb.herdrAgentSession.count()).toBe(0);
       const result = await getHerdrMonitoringForUpgrade();
       expect(result.associations).toMatchObject([

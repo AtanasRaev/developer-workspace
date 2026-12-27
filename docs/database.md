@@ -445,43 +445,43 @@ The link guard checks the current stream under the same device lock. For a durab
 
 Apply the SQL first. It sets a two-second lock timeout. Constant defaults keep earlier receipts in legacy mode. There is no receipt rewrite, backfill or new index on an existing table. Install the new server before enabling durable submissions. For rollback, stop durable submissions first. Restore the earlier server and use legacy submissions. Keep the migration and data. The earlier server shows links under their saved streams and counts each stream separately.
 
+### Lock order and recovery (Implemented)
+
+The migration first requests `ACCESS EXCLUSIVE` on `HerdrDevice`. This lets an intake transaction that already holds the device lock finish its receipt insert and update the device. It also lets a transaction that has inserted its receipt commit. Link creation takes a shared device lock before it inserts the link. Enrollment, rename and revocation write the device. Transfer changes owner access. The migration takes no lock on user, membership, project or workspace rows.
+
+Account and workspace deletion can cascade to the device and its child records. Link removal can lock the association without locking the device. After the device lock, the migration requests the receipt and association locks with `NOWAIT`. If a child lock conflicts, the migration stops immediately. This prevents a wait in reverse order. A device lock wait stops after two seconds.
+
+The development and production workflows stop on a migration failure. The self-host command also stops before it changes the runtime role. None resolves the failed entry automatically. A plain Prisma retry with an unresolved entry stops with `P3009`.
+
+1. Keep the previous application in service. Wait for the failed process to stop.
+2. Follow the [migration recovery procedure](deployment.md). Check the target, failed entry, checksum and lock error in private. Confirm the transaction rolled back. The session table, device counter and new receipt columns must be absent.
+3. After owner approval, run `pnpm --filter @devws/web exec prisma migrate resolve --rolled-back 20261227020000_herdr_agent_sessions` against that same database.
+4. When the conflicting transaction finishes, use the approved deployment procedure to run `pnpm --filter @devws/web db:deploy` again. Check the migration ledger before the server upgrade.
+
 ### Local read and write measurements (Implemented)
 
-PostgreSQL 17.12 ran on loopback. Each device had one synthetic Codex agent, one baseline, 480 state changes and 960 heartbeats over eight hours. The test measured an authenticated one-reading submission and the full owner monitor read for all devices. The figures include application processing. They exclude HTTP transport and page rendering. Each figure is the median of 11 calls after two warmup calls. The comparison used separate databases and the same server. It used asynchronous commits to reduce disk wait variation.
+PostgreSQL 17.11 ran on loopback with asynchronous commits and fsync off. Each device had one durable Codex run, one baseline, 480 changes and 960 heartbeats over eight hours. Each value is the median of seven calls after two warmup calls. The test measured an authenticated one-reading request and the complete unfiltered owner monitor read. It excludes network and browser time. The large session table had 65,536 sessions on the submitting device, including 65,535 ended sessions. Other devices had one session each.
 
-| Devices | Operation    | 586f64a, legacy | B2, durable |
-| ------- | ------------ | --------------: | ----------: |
-| 1       | Submit       |         6.92 ms |     5.03 ms |
-| 1       | Read monitor |        18.05 ms |    15.54 ms |
-| 20      | Submit       |         4.38 ms |     5.37 ms |
-| 20      | Read monitor |       123.59 ms |   130.42 ms |
+| Devices | Stored on submitting device | Submit, ms | Read monitor, ms |
+| ------: | --------------------------: | ---------: | ---------------: |
+|       1 |                           1 |       5.45 |            15.69 |
+|       1 |                      65,536 |       3.25 |            14.00 |
+|      20 |                           1 |       5.23 |           109.46 |
+|      20 |                      65,536 |       3.59 |           112.07 |
+|      40 |                           1 |       3.15 |           197.52 |
+|      40 |                      65,536 |       3.03 |           214.19 |
 
-An earlier run with synchronous commits gave submission times of 45.02 and 219.44 ms for one device and 77.21 and 183.63 ms for 20 devices. Monitor times were 13.20 and 14.20 ms for one device and 101.83 and 116.22 ms for 20 devices. Disk waits and other work on the host can affect these results. These samples do not predict hosted latency.
+The previous comparison on PostgreSQL 17.12 used 11 measured calls. With one device, main (`586f64a`) took 6.92 ms for intake and 18.05 ms for monitoring. The first B2 version took 5.03 and 15.54 ms. With 20 devices, main took 4.38 and 123.59 ms. The first B2 version took 5.37 and 130.42 ms. Host load, disk waits and cache state affect these figures.
 
-The following excerpts show the executed plan nodes from `auto_explain` with nested statements and execution statistics. Each line shows the rows per loop. The one-device monitor included the extra submission samples. The 20-device plan shows the average per device.
+Nested `auto_explain` plans showed one history index row for the provider and one sequence index row for the baseline mode on each submission. The state check used the current device and agent. The following monitor plans show rows per device for the small and large session tables respectively. The recent counts include the extra submission samples.
 
-```text
-586f64a and B2, submission
-  Index Scan HerdrSubmission_history_idx                     rows=1 loops=1
-B2, additional stream and session checks
-  Index Scan HerdrSubmission_deviceId_streamId_sequence_key  rows=1 loops=1
-  Index Scan HerdrAgentState_pkey                            rows=1 loops=1
+| Devices | Recent receipts              | History             | Earlier changes            | First heartbeat   |
+| ------: | ---------------------------- | ------------------- | -------------------------- | ----------------- |
+|       1 | Bitmap index scan, 193 / 203 | Index scan, 51 / 51 | Sequential scan, 420 / 420 | Index scan, 1 / 1 |
+|      20 | Index scan, 184 / 184        | Index scan, 51 / 51 | Index scan, 420 / 420      | Index scan, 1 / 1 |
+|      40 | Index scan, 182 / 182        | Index scan, 51 / 51 | Index scan, 421 / 421      | Index scan, 1 / 1 |
 
-586f64a, one device, earlier changes and first heartbeat
-  Seq Scan HerdrSubmission                                   rows=419 loops=1
-  Seq Scan HerdrSubmission                                   rows=1 loops=1
-B2, one device
-  Bitmap Index Scan HerdrSubmission_recent_idx               rows=198 loops=1
-  Index Scan HerdrSubmission_history_idx                     rows=51 loops=1
-  Bitmap Index Scan HerdrSubmission_history_idx              rows=419 loops=1
-  Bitmap Index Scan HerdrSubmission_deviceId_streamId_sequence_key rows=2 loops=1
-586f64a and B2, 20 devices
-  Index Scan HerdrSubmission_recent_idx                      rows=185 loops=20
-  Index Scan HerdrSubmission_history_idx                     rows=51 loops=20
-  Index Scan HerdrSubmission_history_idx                     rows=419 loops=20
-```
-
-For the earlier activity query the monitor sets `enable_seqscan` to `off` in its transaction. The setting ends at transaction completion. The history index skips heartbeat rows. The A4 limits on earlier evidence, recent receipts and readings still apply.
+The planner chose one sequential scan for earlier changes on the small receipt table. Larger tables used `HerdrSubmission_history_idx`. The recent range used `HerdrSubmission_recent_idx`. The continuous path reused the sequence-one lookup on `HerdrSubmission_deviceId_streamId_sequence_key`. The separate replay range did not execute. Replay requires a cutoff of at most 4,096 receipts. Earlier changes and readings each have a limit of 2,048. Earlier evidence can supply time only. Neither alert marker array adds a count from before the hour. The monitor leaves planner settings unchanged.
 
 ## Herdr stream provider (Implemented, A2 part 1)
 

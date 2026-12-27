@@ -508,3 +508,66 @@ it("clips a fast reading at the check time before revocation", () => {
     { observations: 1, observedMilliseconds: { working: 10000, idle: 0 } },
   ]);
 });
+
+it("matches independent legacy session maps with offsets, reversals, gaps and expiry (61401)", () => {
+  let seed = 61401;
+  const pick = (n: number) =>
+    Math.floor(((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32) * n);
+  const agents = [agent, randomUUID()];
+  for (let trial = 0; trial < 320; trial++) {
+    const rows: Row[] = [];
+    const expected = new Map();
+    for (let i = 0; i < 3; i++) {
+      const stream = randomUUID();
+      const start = i * 240;
+      const skew = [-8, 0, 4][pick(3)]!;
+      const beat = start + 10 + pick(10);
+      const change = beat + 20 + pick(10);
+      const renewed = change + 10;
+      const end = renewed + 20 + pick(30);
+      const gap = pick(2) === 1;
+      const statuses = ["idle", "blocked", "done"] as const;
+      const status = statuses[pick(statuses.length)]!;
+      const baseline = row("baseline", start, "working", start + skew, stream);
+      baseline.sentAt = at(start + skew);
+      const update = row("observations", change, status, change + skew, stream);
+      update.sentAt = at(change + skew);
+      const late = row("observations", renewed + 5, undefined, undefined, stream);
+      for (const [index, id] of agents.entries()) {
+        const reversed = pick(2) === 0;
+        if (index) {
+          for (const batch of [baseline, update])
+            batch.observations.push({ ...(batch.observations[0] as object), agentSessionId: id });
+        }
+        if (status === "blocked") update.attentionPositions.push(index + 1);
+        if (reversed)
+          late.observations.push({
+            ...(update.observations[index] as object),
+            observedAt: at(change + skew - 1).toISOString(),
+          });
+        // Evaluate each closed interval directly. A reversed reading invalidates
+        // only the open interval. Without an explicit gap the last heartbeat expires.
+        const duration = { working: (change + skew - beat) * 1000, idle: 0, blocked: 0, done: 0 };
+        if (!reversed)
+          duration[status] =
+            ((gap ? end + Math.min(0, skew) : renewed + 90) - change - skew) * 1000;
+        expected.set(`${stream}:${id}:codex`, {
+          agentType: "codex",
+          sessions: 1,
+          observations: reversed ? 3 : 2,
+          attentionEvents: status === "blocked" ? 1 : 0,
+          observedMilliseconds: duration,
+        });
+      }
+      rows.push(
+        baseline,
+        row("heartbeat", beat, undefined, beat, stream),
+        update,
+        row("heartbeat", renewed, undefined, renewed, stream),
+        late,
+      );
+      if (gap) rows.push({ ...row("gap", end, undefined, end, stream), sentAt: at(end + skew) });
+    }
+    expect(summarizeHerdrActivity(rows, at(-10), at(720)).sessions).toEqual(expected);
+  }
+});

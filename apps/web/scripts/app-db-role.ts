@@ -143,6 +143,7 @@ export const runtimeGrants: Grant[] = [
       "revokedAt",
       "freshAt",
       "needsBaseline",
+      "storedSessions",
       "streamId",
       "sequence",
     ],

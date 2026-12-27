@@ -15,6 +15,7 @@ import {
   type WorkspaceAccess,
 } from "@/modules/workspaces/authorization";
 import {
+  alertCursorScope,
   groupDeviceRows,
   readInitialHerdrAlerts,
   readRecentHerdrRows,
@@ -83,7 +84,8 @@ async function listDevices(
   const historyFetchLimit = historyLimit + 1;
 
   const selected = devices.slice(0, deviceLimit);
-  if (!selected.length) return { items: [], truncated };
+  let restartedAlerts: string | undefined;
+  if (!selected.length) return { items: [], truncated, restartedAlerts };
   const deviceIds = selected.map(({ id }) => id).join(",");
   const liveDeviceIds = selected
     .filter(({ coverage, streamId }) => coverage === "current" && streamId !== null)
@@ -169,17 +171,23 @@ async function listDevices(
         if (row.kind === "gap" || row.gapBeforeBaseline) history.push({ kind: "gap", ...marker });
         if (history.length > historyLimit) break;
       }
+      const liveStream = device.coverage === "current" ? device.streamId : null;
+      const scope =
+        cursor && cursor[0] === device.id
+          ? await alertCursorScope(db, workspaceId, liveStream, checkedAt, cursor)
+          : undefined;
+      if (scope === "restart") restartedAlerts = device.id;
       const recent = await summarizeRecentHerdrActivity(
         db,
         workspaceId,
         device.id,
-        device.coverage === "current" ? device.streamId : null,
+        liveStream,
         checkedAt,
         associations,
         recentRows.get(device.id) ?? [],
         alerts.get(device.id) ?? [],
-        cursor && cursor[0] === device.id && cursor[1] === device.streamId
-          ? { cursor, newer: newerAlerts !== undefined }
+        cursor && scope && scope !== "restart"
+          ? { cursor, newer: newerAlerts !== undefined, durable: scope === "durable" }
           : undefined,
       );
       return {
@@ -192,7 +200,7 @@ async function listDevices(
       };
     }),
   );
-  return { items, truncated };
+  return { items, truncated, restartedAlerts };
 }
 
 async function loadHerdrMonitoring(
@@ -239,7 +247,7 @@ async function loadHerdrMonitoring(
             associations.flatMap(({ id, agentType }) => (agentType ? [[id, agentType]] : [])),
           )
         : {};
-      return { data, linkAgentTypes };
+      return { data, linkAgentTypes, restartedAlerts: devices.restartedAlerts };
     },
     { isolationLevel: "RepeatableRead" },
   );

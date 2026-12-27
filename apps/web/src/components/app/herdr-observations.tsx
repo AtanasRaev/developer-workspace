@@ -122,9 +122,11 @@ function DeviceAlerts({
 export function HerdrObservations({
   data,
   names,
+  restartedAlerts,
   deviceFilter,
 }: {
   data: MonitoringData;
+  restartedAlerts?: string;
   names: ReadonlyMap<string, string | null>;
   deviceFilter: DeviceFilter;
 }) {
@@ -188,14 +190,18 @@ export function HerdrObservations({
             </p>
           )}
           {device.readingsTruncated && <p>Shows the first 256 observed agents.</p>}
+          {restartedAlerts === device.id && (
+            <p role="status">The alert list starts again at the newest alerts.</p>
+          )}
           <DeviceAlerts device={device} deviceFilter={deviceFilter} />
           <details>
             <summary className="cursor-pointer">Recent observed activity</summary>
             <div className="mt-2 grid gap-2">
               <h4 className="font-semibold">Activity by agent type</h4>
               <p>
-                Last hour. Gaps and incomplete intervals can reduce coverage. Earlier connectors
-                count a session again when a new stream starts.
+                Last hour. Gaps and incomplete intervals can reduce coverage. The current connector
+                counts a run again when a new stream starts. This can happen when another agent
+                starts or stops.
               </p>
               {device.activity.limited && (
                 <p>

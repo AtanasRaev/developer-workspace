@@ -1202,3 +1202,172 @@ it("checks provider values under the runtime role before it updates coverage", a
     sequence: 2,
   });
 });
+
+function durableInventory(ids: string[], ms: number, status: "working" | "blocked" = "working") {
+  const base = herdrBaseline(ids, reviewTime(ms));
+  base.durableSessions = true;
+  for (const [i, r] of base.observations.entries()) {
+    r.slotId = i.toString(16).padStart(64, "0");
+    r.status = status;
+  }
+  return base;
+}
+
+it.each([2, 5, 30])("keeps the start and alerts once after %i quiet minutes", async (minutes) => {
+  const ids = [randomUUID(), randomUUID()];
+  const base = durableInventory(ids, 0);
+  const { id, submit, monitor } = await startReviewStream(base);
+  const end = minutes * 60000;
+  let seq = 0;
+  for (let t = 1000; t < end; t += 30000) await submit(timedSignal(base, ++seq, t), reviewTime(t));
+  const [a, b] = base.observations;
+  await submit(timedReading(base, b!, ++seq, "working", end), reviewTime(end));
+  const state = await runtime.herdrAgentState.findFirstOrThrow({
+    where: { workspaceId, deviceId: id, agentSessionId: ids[1]! },
+  });
+  expect(state.workingSince?.toISOString()).toBe(base.sentAt);
+  const alert = await submit(
+    timedReading(base, a!, ++seq, "blocked", end + 1),
+    reviewTime(end + 1),
+  );
+  expect(alert.attentionPositions).toEqual([1]);
+  const next = durableInventory([ids[0]!], end + 2000, "blocked");
+  await submit(next, next.sentAt);
+  await submit(timedSignal(next, 1, end + 3000), reviewTime(end + 3000));
+  const current = await monitor(reviewTime(end + 4000));
+  expect(current.attention).toMatchObject([
+    { receiptId: alert.id, observedAt: reviewTime(end + 1) },
+  ]);
+  expect(current.activity.byAgentType).toMatchObject([{ attentionEvents: 1 }]);
+});
+
+it.each(["idle", "blocked"] as const)(
+  "preserves an alert and its deadline after late %s evidence",
+  async (status) => {
+    const ids = [randomUUID()];
+    const base = durableInventory(ids, 0);
+    const { submit, monitor } = await startReviewStream(base);
+    await submit(timedSignal(base, 1, 3000), reviewTime(3000));
+    const a = base.observations[0]!;
+    const event = await submit(timedReading(base, a, 2, "blocked", 23000), reviewTime(23000));
+    await submit(timedReading(base, a, 3, status, 20000, 28000), reviewTime(28000));
+    const before = await monitor(reviewTime(30000));
+    expect(before.attention).toMatchObject([{ receiptId: event.id }]);
+    const next = durableInventory([...ids, randomUUID()], 45000, "blocked");
+    await submit(next, next.sentAt);
+    await submit(timedSignal(next, 1, 46000), reviewTime(46000));
+    const after = await monitor(reviewTime(112999));
+    expect(after.attention).toEqual(before.attention);
+    expect(after.activity.byAgentType).toMatchObject([{ attentionEvents: 1 }]);
+    expect((await monitor(reviewTime(113000))).attention).toEqual([]);
+  },
+);
+
+it.each(["working", "idle"] as const)(
+  "requires ordered evidence for a new baseline alert after late %s",
+  async (status) => {
+    const ids = [randomUUID()];
+    const base = durableInventory(ids, 0);
+    const { submit, monitor } = await startReviewStream(base);
+    await submit(timedSignal(base, 1, 1000), reviewTime(1000));
+    await submit(timedReading(base, base.observations[0]!, 2, "working", 20000), reviewTime(20000));
+    await submit(
+      timedReading(
+        base,
+        base.observations[0]!,
+        3,
+        status,
+        status === "idle" ? 20000 : 19000,
+        22000,
+      ),
+      reviewTime(22000),
+    );
+    const next = durableInventory([...ids, randomUUID()], 24000, "blocked");
+    await submit(next, next.sentAt);
+    await submit(timedSignal(next, 1, 25000), reviewTime(25000));
+    expect(await monitor(reviewTime(26000))).toMatchObject({
+      attention: [],
+      activity: { byAgentType: [{ attentionEvents: 0 }] },
+    });
+  },
+);
+
+it.each(["before", "at", "after"] as const)(
+  "alerts once when the agent set changes %s Blocked",
+  async (when) => {
+    const ids = [randomUUID()];
+    const base = durableInventory(ids, 0);
+    const { submit, monitor } = await startReviewStream(base);
+    await submit(timedSignal(base, 1, 1000), reviewTime(1000));
+    const next = durableInventory(
+      [...ids, randomUUID()],
+      10000,
+      when === "before" ? "working" : "blocked",
+    );
+    if (when === "after")
+      await submit(timedReading(base, base.observations[0]!, 2, "blocked", 5000), reviewTime(5000));
+    await submit(next, next.sentAt);
+    await submit(timedSignal(next, 1, 11000), reviewTime(11000));
+    if (when === "before")
+      await submit(
+        timedReading(next, next.observations[0]!, 2, "blocked", 15000),
+        reviewTime(15000),
+      );
+    expect(await monitor(reviewTime(16000))).toMatchObject({
+      attention: [
+        {
+          agentSessionId: ids[0],
+          observedAt: reviewTime(when === "after" ? 5000 : when === "at" ? 10000 : 15000),
+        },
+      ],
+      activity: { byAgentType: [{ attentionEvents: 1 }] },
+    });
+  },
+);
+
+it("keeps the legacy age limit for quiet Working and Blocked readings", async () => {
+  const base = herdrBaseline([randomUUID(), randomUUID()], reviewTime(0));
+  base.observations[1]!.status = "working";
+  const { id, submit, monitor } = await startReviewStream(base);
+  for (const [seq, at] of [
+    [1, 1000],
+    [2, 60000],
+    [3, 110000],
+  ] as const)
+    await submit(timedSignal(base, seq, at), reviewTime(at));
+  await submit(timedReading(base, base.observations[0]!, 4, "working", 120000), reviewTime(120000));
+  await submit(timedReading(base, base.observations[1]!, 5, "blocked", 120000), reviewTime(120000));
+  const state = await runtime.herdrAgentState.findFirstOrThrow({
+    where: { workspaceId, deviceId: id, agentSessionId: base.observations[0]!.agentSessionId },
+  });
+  expect(state.workingSince?.toISOString()).toBe(reviewTime(120000));
+  expect(await monitor(reviewTime(121000))).toMatchObject({
+    attention: [],
+    activity: { byAgentType: [{ attentionEvents: 0 }] },
+  });
+});
+
+it("restarts at live alerts when the durable cursor expires", async () => {
+  const ids = Array.from({ length: 22 }, () => randomUUID());
+  const base = durableInventory(ids, 0);
+  const { submit, monitor } = await startReviewStream(base);
+  await submit(timedSignal(base, 1, 1000), reviewTime(1000));
+  const blocked = durableInventory(ids, 2000, "blocked");
+  blocked.observations[0]!.status = "working";
+  await submit(blocked, blocked.sentAt);
+  await submit(timedSignal(blocked, 1, 3000), reviewTime(3000));
+  const first = await monitor(reviewTime(4000));
+  const cursor = HerdrMonitoringQuery.parse({ olderAlerts: first.olderAlertCursor });
+  const carried = durableInventory(ids, 30000, "blocked");
+  await submit(carried, carried.sentAt);
+  await submit(timedSignal(carried, 1, 31000), reviewTime(31000));
+  expect((await monitor(reviewTime(91999), undefined, cursor)).attention).toMatchObject([
+    { agentSessionId: ids[1] },
+  ]);
+  const reset = await monitor(reviewTime(92000), undefined, cursor);
+  expect(reset).toMatchObject({
+    attention: [{ agentSessionId: ids[0] }],
+    newerAlertCursor: null,
+    olderAlertCursor: null,
+  });
+});

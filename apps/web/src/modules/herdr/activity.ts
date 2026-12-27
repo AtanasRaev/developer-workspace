@@ -16,7 +16,7 @@ type AlertPage = Pick<
   Device,
   "attention" | "attentionTruncated" | "olderAlertCursor" | "newerAlertCursor"
 >;
-type AlertPaging = { cursor: HerdrAlertCursor; newer: boolean };
+type AlertPaging = { cursor: HerdrAlertCursor; newer: boolean; durable: boolean };
 
 const freshnessMs = 90_000;
 const receiptClockSkewMs = 5_000;
@@ -318,6 +318,37 @@ export async function readInitialHerdrAlerts(
   );
 }
 
+// Only a live, carried boundary can move a cursor between durable streams.
+// The origin baseline rules out an unrelated older stream on the same device.
+export async function alertCursorScope(
+  db: Prisma.TransactionClient,
+  workspaceId: string,
+  currentStream: string | null,
+  checkedAt: Date,
+  cursor: HerdrAlertCursor,
+) {
+  const [device, stream, time, sequence, position, agent] = cursor;
+  const [source] = await db.$queryRaw<{ durableSessions: boolean; live: boolean }[]>`
+    SELECT b."durableSessions", EXISTS (
+      SELECT FROM "HerdrAgentState" a
+      JOIN "HerdrCoverage" c USING ("workspaceId", "deviceId", "periodSequence")
+      JOIN "HerdrSubmission" r ON r."workspaceId" = a."workspaceId"
+        AND r."deviceId" = a."deviceId" AND r.id = a."attentionReceiptId"
+      JOIN "HerdrSubmission" origin ON origin."workspaceId" = r."workspaceId"
+        AND origin."deviceId" = r."deviceId" AND origin."streamId" = r."streamId" AND origin.sequence = 0
+      WHERE a."workspaceId" = b."workspaceId" AND a."deviceId" = b."deviceId"
+        AND c."streamId" = ${currentStream}::uuid AND origin."durableSessions" AND origin."sentAt" <= b."sentAt"
+        AND a."agentSessionId" = ${agent} AND a."attentionReceivedAt" = ${new Date(time)}
+        AND a."attentionSequence" = ${sequence} AND a."attentionPosition" = ${position}
+        AND a."attentionAt" > ${new Date(checkedAt.getTime() - freshnessMs)} AND a."attentionAt" <= ${checkedAt}
+    ) AS live
+    FROM "HerdrSubmission" b WHERE b."workspaceId" = ${workspaceId}::uuid
+      AND b."deviceId" = ${device}::uuid AND b."streamId" = ${stream}::uuid AND b.sequence = 0
+  `;
+  if (source?.durableSessions) return source.live ? "durable" : "restart";
+  return stream === currentStream ? "legacy" : "restart";
+}
+
 async function listHerdrAttention(
   db: Prisma.TransactionClient,
   workspaceId: string,
@@ -331,7 +362,7 @@ async function listHerdrAttention(
   const readPage = (newer: boolean, limit: number, cursor: HerdrAlertCursor) =>
     readAlerts(db, workspaceId, deviceId, checkedAt, newer, limit, cursor);
   const rows = paging ? await readPage(paging.newer, attentionLimit + 1, paging.cursor) : initial;
-  if (paging?.newer && rows.length < attentionLimit) {
+  if (paging?.newer && !paging.durable && rows.length < attentionLimit) {
     return listHerdrAttention(db, workspaceId, deviceId, streamId, checkedAt, initial);
   }
   const page = rows.slice(0, attentionLimit);
@@ -490,6 +521,7 @@ export async function readRecentHerdrRows(
   // Read the prefix once per device. The partial history index skips all
   // heartbeats. Period zero proves continuity from the baseline if receipt
   // one was a heartbeat. Otherwise replay the heartbeat receipts too.
+  // Evidence supplies durations only. Neither alert array contributes counts.
   const cutoffs = starts.map(
     (row) => Prisma.sql`(
     ${row.deviceId}::uuid, ${row.streamId}::uuid, ${row.sequence}::int,
@@ -497,9 +529,6 @@ export async function readRecentHerdrRows(
     ${row.startedAt}::timestamptz, ${row.coveredThrough}::timestamptz
   )`,
   );
-  // For a small database the planner can scan all receipts twice for this prefix.
-  // Prefer the history and sequence indexes only in this monitor transaction.
-  await db.$executeRaw`SET LOCAL enable_seqscan = off`;
   const earlier = await db.$queryRaw<RecentRow[]>`
     SELECT f."deviceId", f."streamId", p.*, true AS evidence,
       CASE WHEN p.sequence = 0 THEN coalesce(f.start_time, prior.high) END AS "startedAt",
@@ -542,13 +571,15 @@ export async function readRecentHerdrRows(
       SELECT *, NULL::timestamptz AS "coveredThrough" FROM changes
       WHERE (SELECT sum(jsonb_array_length(observations)) FROM changes) <= ${readingLimit}
       UNION ALL
-      SELECT id, sequence, kind, "sentAt", "receivedAt", observations, "attentionPositions",
-        CASE WHEN sequence = 1 THEN (SELECT last_heartbeat FROM continuous) END
+      SELECT h.id, h.sequence, h.kind, h."sentAt", h."receivedAt", h.observations,
+        h."attentionPositions", last_heartbeat FROM continuous WHERE f.cutoff > 1
+      UNION ALL
+      SELECT id, sequence, kind, "sentAt", "receivedAt", observations, "attentionPositions", NULL::timestamptz
       FROM "HerdrSubmission"
       WHERE "workspaceId" = ${workspaceId}::uuid AND "deviceId" = f."deviceId"
         AND "streamId" = f."streamId" AND kind = 'heartbeat'
-        AND sequence < CASE WHEN EXISTS (SELECT FROM continuous) THEN least(2, f.cutoff)
-          WHEN f.cutoff <= ${coverageLimit} THEN f.cutoff ELSE 0 END
+        AND NOT EXISTS (SELECT FROM continuous)
+        AND f.cutoff <= ${coverageLimit} AND sequence < f.cutoff
     ) p
     ORDER BY f."deviceId", p.sequence
   `;
