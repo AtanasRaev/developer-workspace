@@ -25,3 +25,5 @@ export const reason = {
   suspended: "GitHub suspended an installation. Ask the installation owner to check it.",
   below_write: "Ask the repository owner to check your GitHub role.",
 };
+export const branchWarning =
+  "If someone deletes the branch and creates it again with the same name, the link can point to other work.";

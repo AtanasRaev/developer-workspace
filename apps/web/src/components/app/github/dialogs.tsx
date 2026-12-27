@@ -1,5 +1,6 @@
+import { branchWarning } from "./status";
 import type { CompletedTimerSessionItem, TaskListItem } from "@devws/contracts";
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, SidePanel } from "@/components/ui/surfaces";
 import { TASK_STATUS_LABELS } from "../tasks/task-labels";
@@ -11,8 +12,6 @@ import { request, message, Failure } from "./request";
 type Props = { row: Row; api: string; userId: string; owner: boolean; revision: number };
 type Choice = TaskListItem | CompletedTimerSessionItem;
 type Result = { item: Choice; text: string; retry?: string; error?: boolean };
-const warning =
-  "If someone deletes the branch and creates it again with the same name, the link can point to other work.";
 function WorkName({ item }: { item: Choice }) {
   return "title" in item ? (
     <>
@@ -86,7 +85,7 @@ function Picker({
         body: { ...target(row), connectionRevision: revision, creationKey: key },
       });
       if (!data.id) throw new Error();
-      result = { item, text: "Saved. Already linked." };
+      result = { item, text: "Saved." };
       changed();
     } catch (e) {
       const uncertain = !(e instanceof Failure) || e.status >= 500;
@@ -153,15 +152,17 @@ function Picker({
                   ? "Already linked"
                   : occupied
                     ? "This session already has a pull request."
-                    : !results[item.id] && (
-                        <Button
-                          disabled={pending}
-                          variant="outline"
-                          onClick={() => void save(item)}
-                        >
-                          Link {tasks ? "task" : "session"}
-                        </Button>
-                      )}
+                    : results[item.id] && !results[item.id]!.error
+                      ? "Already linked"
+                      : !results[item.id] && (
+                          <Button
+                            disabled={pending}
+                            variant="outline"
+                            onClick={() => void save(item)}
+                          >
+                            Link {tasks ? "task" : "session"}
+                          </Button>
+                        )}
               </li>
             );
           })}
@@ -233,13 +234,13 @@ export default function Dialogs({
   const { row, api } = props;
   const [editing, edit] = useState(link);
   const [removed, remove] = useState<string[]>([]);
-  const dirty = useRef(false);
+  const [dirty, setDirty] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const { tasks, sessions, hasMoreTasks, hasMoreSessions } = row.linkedWork;
   const pr = "draft" in row;
   const canLink = linkable(row);
   const Container = editing ? Dialog : SidePanel;
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = dialog.current!;
     element.showModal();
     return () => element.close();
@@ -252,7 +253,7 @@ export default function Dialogs({
       className="w-[30rem] max-w-[94vw] p-5 text-sm wrap-anywhere"
       onCancel={(e) => {
         e.preventDefault();
-        close(dirty.current);
+        close(dirty);
       }}
     >
       <div className="grid min-w-0 gap-4">
@@ -260,7 +261,7 @@ export default function Dialogs({
           <h2 id="github-detail" className="text-lg font-semibold">
             {editing ? "Link DevAxis work" : "GitHub details"}
           </h2>
-          <Button variant="outline" onClick={() => close(dirty.current)}>
+          <Button variant="outline" onClick={() => close(dirty)}>
             Close
           </Button>
         </div>
@@ -273,7 +274,7 @@ export default function Dialogs({
         )}
         {"name" in row && (
           <>
-            <p>{warning}</p>
+            <p>{branchWarning}</p>
             {!editing && commitBranch(row.name) && (
               <Button
                 onClick={() => {
@@ -332,7 +333,7 @@ export default function Dialogs({
                     label="Remove link"
                     confirm={!canLink}
                     onRemoved={() => {
-                      dirty.current = true;
+                      setDirty(true);
                       remove((ids) => [...ids, item.linkId]);
                     }}
                   />
@@ -342,14 +343,14 @@ export default function Dialogs({
           })}
         {hasMoreTasks && <p>More tasks are linked.</p>}
         {hasMoreSessions && <p>More sessions are linked.</p>}
-        {!tasks.length && !sessions.length && <p>No linked work.</p>}
+        {!dirty && !tasks.length && !sessions.length && <p>No linked work.</p>}
         {canLink &&
           (editing ? (
             <Picker
               {...props}
               removed={removed}
               changed={() => {
-                dirty.current = true;
+                setDirty(true);
               }}
             />
           ) : (

@@ -22,13 +22,6 @@
 .row:hover {
   background: var(--color-muted);
 }
-.row > div:before {
-  content: attr(data-label);
-  display: block;
-  font-size: 0.75rem;
-  color: var(--color-muted-foreground);
-  margin-bottom: 0.2rem;
-}
 @container (min-width: 29rem) {
   .row {
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -61,7 +54,12 @@
   .row > div:first-child {
     grid-column: auto;
   }
-  .row > div:before {
-    display: none;
+}
+@container (min-width: 17rem) and (max-width: 28.99rem) {
+  .row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .row > div:first-child {
+    grid-column: 1/-1;
   }
 }

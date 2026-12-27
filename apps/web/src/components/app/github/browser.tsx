@@ -1,6 +1,6 @@
 import type { GitHubRepositoryState, GitHubCiStatus } from "@devws/contracts";
 import { useSearchParams } from "next/navigation";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input, Search, Select } from "@/components/ui/input";
 import { Tabs } from "@/components/ui/surfaces";
@@ -67,6 +67,7 @@ function useList(path: string, view: View, revision: number) {
 }
 
 export function Browser({ state, ...props }: Props) {
+  const loadButton = useRef<HTMLButtonElement>(null);
   const current = readView(new URLSearchParams(useSearchParams()));
   const { view, page, branch, state: filter } = current;
   const path = props.api + "/github-repository/" + view + "?" + query(current, state.revision);
@@ -83,7 +84,8 @@ export function Browser({ state, ...props }: Props) {
       ? ""
       : list?.items.length
         ? name + " page " + page
-        : "No " +
+        : (empty ? "" : name + " page " + page + ". ") +
+          "No " +
           (view === "pull-requests" && filter !== "all" ? filter + " " : "") +
           name.toLowerCase() +
           (empty
@@ -129,6 +131,7 @@ export function Browser({ state, ...props }: Props) {
           {view === "commits" && <BranchFilter key={branch} branch={branch} />}
           <Button
             variant="outline"
+            ref={loadButton}
             aria-disabled={pending}
             onClick={() => {
               if (!pending) {
@@ -140,7 +143,8 @@ export function Browser({ state, ...props }: Props) {
             {error ? "Retry loading " + name.toLowerCase() : "Load " + name.toLowerCase()}
           </Button>
           <span className="text-xs text-muted-foreground">
-            Live view. Items can move between pages.
+            {view === "branches" && "Compared with the default branch. "}Live view. Items can move
+            between pages.
           </span>
         </div>
         {permission && permission !== "available" && (
@@ -167,7 +171,10 @@ export function Browser({ state, ...props }: Props) {
             ci={ci}
             view={view}
             revision={state.revision}
-            reload={reload}
+            reload={() => {
+              loadButton.current?.focus();
+              reload();
+            }}
           />
         )}
         <nav

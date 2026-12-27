@@ -2,8 +2,7 @@ import Link from "next/link";
 import type { attachmentList } from "@/modules/github-repositories/attachments";
 import { Remove } from "./remove";
 
-export const branchWarning =
-  "If someone deletes the branch and creates it again with the same name, the link can point to other work.";
+import { branchWarning } from "./status";
 export function Saved({
   list,
   path,

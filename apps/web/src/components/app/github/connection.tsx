@@ -147,7 +147,7 @@ export function Connection({ api, archived, owner, userId, sharing, callback }: 
   const [pending, setPending] = useState(true);
   const [generation, reload] = useState(0);
   const [returned, setReturned] = useState(callback);
-  const trigger = useRef<HTMLButtonElement | null>(null);
+  const trigger = useRef<"preview" | "change" | "disconnect">("preview");
   const lock = useRef(false);
   useEffect(() => {
     const url = new URL(location.href);
@@ -194,7 +194,7 @@ export function Connection({ api, archived, owner, userId, sharing, callback }: 
     setPending(true);
     setError("");
     setPreview(undefined);
-    const changing = asking === "change";
+
     ask(undefined);
     try {
       const isFlow = input.action === "start" || input.action === "choose";
@@ -212,7 +212,6 @@ export function Connection({ api, archived, owner, userId, sharing, callback }: 
         if (!data.preview?.name || !data.preview.confirmation) throw new Error();
         setPreview(data.preview);
       } else {
-        if (changing) setReturned(undefined);
         refresh();
         return;
       }
@@ -236,7 +235,7 @@ export function Connection({ api, archived, owner, userId, sharing, callback }: 
   function cancel() {
     ask(undefined);
     setPreview(undefined);
-    requestAnimationFrame(() => trigger.current?.focus());
+    requestAnimationFrame(() => document.getElementById("gh-" + trigger.current)?.focus());
   }
   return (
     <>
@@ -293,8 +292,9 @@ export function Connection({ api, archived, owner, userId, sharing, callback }: 
                     {state.canVerify && (
                       <Button
                         variant="outline"
-                        onClick={(e) => {
-                          trigger.current = e.currentTarget;
+                        id="gh-preview"
+                        onClick={() => {
+                          trigger.current = "preview";
                           void save({ action: "preview", revision: state.revision });
                         }}
                       >
@@ -318,8 +318,9 @@ export function Connection({ api, archived, owner, userId, sharing, callback }: 
                       <Button
                         variant="outline"
                         disabled={pending}
-                        onClick={(e) => {
-                          trigger.current = e.currentTarget;
+                        id="gh-change"
+                        onClick={() => {
+                          trigger.current = "change";
                           ask("change");
                         }}
                       >
@@ -329,8 +330,9 @@ export function Connection({ api, archived, owner, userId, sharing, callback }: 
                     <Button
                       disabled={pending}
                       variant="outline"
-                      onClick={(e) => {
-                        trigger.current = e.currentTarget;
+                      id="gh-disconnect"
+                      onClick={() => {
+                        trigger.current = "disconnect";
                         ask("disconnect");
                       }}
                     >
@@ -422,7 +424,7 @@ export function Connection({ api, archived, owner, userId, sharing, callback }: 
               : "GitHub did not confirm repository access."}
           </EmptyState>
         )}
-        {disconnected && !archived && !flow && !pending && (
+        {disconnected && !archived && !disabled && !error && !flow && !pending && (
           <EmptyState>
             {owner
               ? "Connect a repository to see its pull requests, commits, branches and issues."

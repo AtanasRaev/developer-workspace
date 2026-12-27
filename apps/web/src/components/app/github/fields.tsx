@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { GitHubLinkedWork, GitHubPullRequestItem } from "@devws/contracts";
 import { Avatar, Badge } from "@/components/ui/surfaces";
-import { title, updated, type Row, type View, type CI } from "./model";
+import { linkable, title, updated, type Row, type View, type CI } from "./model";
 
 export const columns = {
   "pull-requests": [
@@ -164,8 +164,10 @@ function Review({ row, detail }: { row: GitHubPullRequestItem; detail: boolean }
         : unknown}
       {detail && review && (
         <p>
-          {review.approvals} approvals · {review.changesRequested} change requests ·{" "}
-          {review.totalCount} reviews
+          {review.approvals} {review.approvals === 1 ? "approval" : "approvals"} ·{" "}
+          {review.changesRequested}{" "}
+          {review.changesRequested === 1 ? "change request" : "change requests"} ·{" "}
+          {review.totalCount} {review.totalCount === 1 ? "review" : "reviews"}
         </p>
       )}
     </>
@@ -229,35 +231,45 @@ export function Fields({
           target="_blank"
           rel="noreferrer"
           referrerPolicy="no-referrer"
-          aria-label={"sha" in row ? "Open commit on GitHub: " + row.sha.slice(0, 7) : title(row)}
+          aria-label={
+            "sha" in row
+              ? "Open commit on GitHub: " + row.sha.slice(0, 7)
+              : "Open on GitHub: " + title(row)
+          }
           className="w-fit text-xs text-accent-foreground hover:underline"
         >
-          Open on GitHub ↗
+          {"sha" in row ? "Open commit on GitHub" : "Open on GitHub"}{" "}
+          <span aria-hidden="true">↗</span>
         </a>
       )}
     </div>
   );
-  const work = open ? (
-    <button
-      className="grid gap-1 text-left text-accent-foreground hover:underline"
-      onClick={() => open(true)}
-    >
-      {tasks.slice(0, 1).map((t) => (
-        <bdi key={t.id}>{t.title}</bdi>
-      ))}
-      {(tasks.length > 1 || hasMoreTasks) && <span>More tasks</span>}
-      {sessions.length > 0 && (
-        <span>
-          {sessions.length}
-          {hasMoreSessions ? "+" : ""}{" "}
-          {sessions.length === 1 && !hasMoreSessions ? "session" : "sessions"}
-        </span>
-      )}
-      <span className="font-medium">
-        {tasks.length || sessions.length ? "Manage links" : "Link work"}
+  const work =
+    open && !linkable(row) && !tasks.length && !sessions.length ? (
+      <span>
+        {"draft" in row ? "Only open pull requests can have new links." : "Linking unavailable"}
       </span>
-    </button>
-  ) : null;
+    ) : open ? (
+      <button
+        className="grid gap-1 text-left text-accent-foreground hover:underline"
+        onClick={() => open(true)}
+      >
+        {tasks.slice(0, 1).map((t) => (
+          <bdi key={t.id}>{t.title}</bdi>
+        ))}
+        {(tasks.length > 1 || hasMoreTasks) && <span>More tasks</span>}
+        {sessions.length > 0 && (
+          <span>
+            {sessions.length}
+            {hasMoreSessions ? "+" : ""}{" "}
+            {sessions.length === 1 && !hasMoreSessions ? "session" : "sessions"}
+          </span>
+        )}
+        <span className="font-medium">
+          {tasks.length || sessions.length ? "Manage links" : "Link work"}
+        </span>
+      </button>
+    ) : null;
   const date = (
     <>
       {view === "commits" && <span className="sr-only">Committed </span>}
@@ -272,12 +284,16 @@ export function Fields({
       ? [
           main,
           author,
-          <People
-            key="reviewers"
-            items={row.reviewers}
-            total={row.reviewerCount}
-            detail={detail}
-          />,
+          !row.review && !row.reviewerCount ? (
+            unknown
+          ) : (
+            <People
+              key="reviewers"
+              items={row.reviewers}
+              total={row.reviewerCount}
+              detail={detail}
+            />
+          ),
           <Review key="decision" row={row} detail={detail} />,
           checks,
           work,
@@ -332,8 +348,16 @@ export function Fields({
       {fields.map(
         (field, i) =>
           field && (
-            <div key={i} data-label={columns[view][i]}>
-              {detail && <p className="mb-1 text-xs text-muted-foreground">{columns[view][i]}</p>}
+            <div key={i}>
+              <p
+                className={
+                  detail
+                    ? "mb-1 text-xs text-muted-foreground"
+                    : "mb-1 text-xs text-muted-foreground @min-[52rem]:sr-only"
+                }
+              >
+                {columns[view][i]}
+              </p>
               {field}
             </div>
           ),
@@ -345,6 +369,7 @@ export function Fields({
       )}
       {detail && "draft" in row && (
         <>
+          <p>Labels</p>
           <Labels row={row} />
           <p>Head commit {row.headSha ?? unknown}</p>
           {row.state === "merged" && (
