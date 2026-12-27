@@ -106,6 +106,15 @@ export class HerdrDelivery {
   get sessions() {
     return this.#sessions;
   }
+  beforeInventory() {
+    // Reserve both three-attempt exchanges before using any continuity evidence.
+    if (
+      this.#sessions &&
+      this.#lastBeat !== undefined &&
+      this.#clock.monotonicNow() - this.#lastBeat + 32000 >= 90000
+    )
+      this.interrupt(true);
+  }
   reconciled(unchanged: boolean) {
     if (!this.#refresh || !this.#stream || !unchanged) return false;
     this.#refresh = false;
@@ -118,6 +127,7 @@ export class HerdrDelivery {
   interrupt(gap = false) {
     this.#gap ||= gap || this.#stream !== undefined;
     this.#stream = undefined;
+    this.#lastBeat = undefined;
     this.#sessions?.interrupt();
   }
 
@@ -222,12 +232,9 @@ export class HerdrDelivery {
       const plan = book?.plan();
       if (plan?.endedSessionIds.length) this.inventoryChanged();
       if (!this.#stream) {
-        // Each request has three five-second attempts plus backoff.
-        if (book && this.#lastBeat !== undefined && monotonic - this.#lastBeat + 32000 >= 90000)
-          this.#gap = true;
-        // A queue loss or a late exchange can become known after identification.
-        // Re-read before publishing an ID based only on uninterrupted observation.
-        if (this.#gap && book?.continuedTemporary()) {
+        // Appending changes can itself overflow the queue. Never publish a
+        // held status or a continued temporary ID from before that loss.
+        if (this.#gap && book?.usesContinuity) {
           this.interrupt(true);
           this.#refresh = true;
           return;

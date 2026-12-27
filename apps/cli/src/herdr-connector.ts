@@ -411,6 +411,7 @@ export class HerdrConnector implements AgentProvider {
           return;
         }
         const book = this.#delivery?.sessions;
+        this.#delivery?.beforeInventory();
         const pending = new Map<string, number>();
         for (const reading of readings)
           if (book ? book.uncertain(reading) : !reading.session)
@@ -729,6 +730,7 @@ export class HerdrConnector implements AgentProvider {
       if (endpointIdentity(endpoint) !== identity) throw new Error("HERDR_ENDPOINT_CHANGED");
       if (!checkContinuity()) continue;
       const book = this.#delivery?.sessions;
+      this.#delivery?.beforeInventory();
       const next = book
         ? JSON.stringify(agents.map((a) => [occupantIdentity(a), a.agent_status]))
         : "";

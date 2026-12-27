@@ -206,6 +206,7 @@ export class Sessions {
   // Temporary evidence lives for one uninterrupted series of inventories.
   readonly #temporary = new Map<string, { client: string; type: AgentType; id: string }>();
   readonly #provisional = new Map<string, Run>();
+  #continued = false;
   readonly #sent = new Map<string, AgentStatus>();
   readonly #retry = new Set<string>();
   readonly #present = new Map<string, Run>();
@@ -307,6 +308,7 @@ export class Sessions {
     if (changed) this.#save(approval);
   }
   startInventory() {
+    this.#continued = false;
     for (const slot of this.#temporary.keys())
       if (!this.#present.has(slot) && !this.#retry.has(slot)) this.forget(slot);
     this.#retry.clear();
@@ -320,17 +322,15 @@ export class Sessions {
     const { slotId, agentSessionId, agentType } = run;
     const status = this.#sent.get(agentSessionId);
     if (!status) return;
+    this.#continued = true;
     this.#present.set(slot, run);
     return { slotId, agentSessionId, agentType, status };
   }
   forget(slot: string) {
     this.#temporary.delete(slot);
   }
-  continuedTemporary() {
-    return this.#data.open.some(
-      (run) =>
-        this.#temporary.get(run.slotId)?.id === run.agentSessionId && this.#present.has(run.slotId),
-    );
+  get usesContinuity() {
+    return this.#continued;
   }
   interrupt() {
     this.#temporary.clear();
@@ -373,6 +373,7 @@ export class Sessions {
     const temporary = this.#temporary.get(slot);
     const identity = client ?? session ?? source ?? "";
     const continued = !proof && temporary?.type === agentType && temporary.client === identity;
+    this.#continued ||= continued;
     const agentSessionId = same ? same.agentSessionId : continued ? temporary.id : randomUUID();
     if (proof) this.forget(slot);
     else this.#temporary.set(slot, { client: identity, type: agentType, id: agentSessionId });
