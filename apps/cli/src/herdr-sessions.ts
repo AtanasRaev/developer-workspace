@@ -119,7 +119,8 @@ export class Sessions {
     this.#check = seal(data);
     this.#data = data;
     this.#boot = boot;
-    this.#restoreOwners();
+    this.#restoreOwners(this.#data);
+    if (this.pending?.after) this.#restoreOwners(this.pending.after);
   }
   static withoutApproval(state: HerdrLocalState, approval: Approval) {
     const data = read(state);
@@ -168,9 +169,9 @@ export class Sessions {
     this.#data.mode = mode;
     this.#save(approval);
   }
-  #restoreOwners() {
-    if (this.#boot && this.#boot === this.#data.boot)
-      for (const run of this.#data.open) {
+  #restoreOwners(update: Update) {
+    if (this.#boot && this.#boot === update.boot)
+      for (const run of update.open) {
         const owner = run.proof ?? run.owner;
         if (run.source && owner && run.since !== undefined)
           this.owners.set(run.source, { session: owner, time: run.since });
@@ -184,7 +185,9 @@ export class Sessions {
   }
   rememberReports(approval: Approval) {
     let changed = false;
-    for (const run of this.#data.open) {
+    // A staged baseline can already be on the server. Update both possible
+    // maps before retrying it. Only the local plan changes, never the body.
+    for (const run of [...this.#data.open, ...(this.pending?.after?.open ?? [])]) {
       const owner = run.source && this.owners.get(run.source);
       if (owner && owner.session === (run.proof ?? run.owner) && owner.time !== run.since) {
         run.since = owner.time;
@@ -327,7 +330,7 @@ export class Sessions {
             this.#provisional.delete(run.slotId);
         for (const id of this.#finished)
           if (!this.#data.open.some((r) => r.agentSessionId === id)) this.#finished.delete(id);
-        this.#restoreOwners();
+        // The live owner can already be newer than the accepted plan.
       }
       minimum = Date.parse(accepted.sentAt) + (accepted.kind === "heartbeat" ? 0 : 1);
     }

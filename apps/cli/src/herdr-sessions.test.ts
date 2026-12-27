@@ -537,3 +537,62 @@ test("an unchanged report first seen during missing evidence cannot pass to Bash
     }
   }
 });
+
+test("the pending plan preserves newer report ownership without changing the saved bytes", async (t) => {
+  for (const row of [{ ...native(), address: "t1" }, container("codex"), container("bash")]) {
+    const { load, list, approval, stage } = await setup(t);
+    const book = load();
+    const first = list(book, [row]);
+    const body = stage(book, first);
+    const missing = { ...row, status_ms: 2000, foreground: null };
+    assert.deepEqual(list(book, [missing]), []);
+    book.rememberReports(approval);
+    const restored = load();
+    assert.equal(restored.pending!.body, body);
+    assert.equal(restored.pending!.after!.open[0]!.since, 2000);
+    assert.deepEqual(restored.owners, book.owners);
+    const shell = { ...missing, foreground: { pid: 22, name: "bash", argv: ["bash"] } };
+    assert.deepEqual(list(restored, [shell]), []);
+    accept(restored, approval);
+    for (const current of [restored, load()]) {
+      assert.deepEqual(list(current, [shell]), []);
+      assert.deepEqual(current.plan().endedSessionIds, []);
+      assert.notEqual(
+        list(current, [{ ...shell, status_ms: 2001 }])[0]!.agentSessionId,
+        first[0]!.agentSessionId,
+      );
+    }
+  }
+});
+
+test("accepting a pending replacement cannot rewind a later report or its owner", async (t) => {
+  const { load, list, approval, stage } = await setup(t);
+  const book = load();
+  const first = native("codex", 11, 1000);
+  stage(book, list(book, [first]));
+  accept(book, approval);
+  const second = native("codex", 12, 2000);
+  stage(book, list(book, [second]));
+  const restarted = load();
+  assert.deepEqual(list(restarted, [native("codex", 11, 2000)]), []);
+  list(restarted, [{ ...second, status_ms: 3000, foreground: null }]);
+  restarted.rememberReports(approval);
+  const third = native("codex", 13, 4000);
+  list(restarted, [third]);
+  accept(restarted, approval);
+  assert.deepEqual(list(restarted, [native("codex", 12, 4000)]), []);
+  assert.deepEqual(list(load(), [native("codex", 11, 3000)]), []);
+});
+
+test("a report during missing evidence still belongs to the pending run after a clock rollback", async (t) => {
+  const { load, list, approval, stage } = await setup(t);
+  const book = load();
+  const future = Date.now() + 60000;
+  const row = native("codex", 11, future);
+  stage(book, list(book, [row]));
+  list(book, [{ ...row, foreground: null, status_ms: future - 5000 }]);
+  book.rememberReports(approval);
+  const restarted = load();
+  accept(restarted, approval);
+  assert.deepEqual(list(load(), [native("codex", 22, future - 5000, "bash")]), []);
+});

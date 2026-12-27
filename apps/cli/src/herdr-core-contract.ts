@@ -276,7 +276,8 @@ export function readCoreTerminals(
       }
     }
     // A report first seen without process data predates any later foreground change.
-    if (finished && owner && !session && !client && status_ms > owner.time) owner.time = status_ms;
+    if (finished && owner && !session && !client && (status_ms > owner.time || owner.time > now()))
+      owner.time = status_ms;
     readings.push({
       slot,
       session,
