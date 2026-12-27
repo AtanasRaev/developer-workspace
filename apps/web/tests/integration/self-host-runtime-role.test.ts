@@ -13,6 +13,12 @@ import { POST as submitFeedback } from "@/app/api/v1/feedback/route";
 import { GET as personalExport } from "@/app/api/v1/account/export.zip/route";
 import { GET as workspaceExport } from "@/app/api/v1/workspaces/[id]/export.zip/route";
 import { POST as intake } from "@/app/api/v1/herdr/intake/route";
+import { POST as createProfile } from "@/app/api/v1/workspaces/[id]/herdr-profiles/route";
+import { POST as changeAssignments } from "@/app/api/v1/workspaces/[id]/herdr-profiles/assignments/route";
+import {
+  PATCH as updateProfile,
+  DELETE as deleteProfile,
+} from "@/app/api/v1/workspaces/[id]/herdr-profiles/[profileId]/route";
 import { POST as enrollDevice } from "@/app/api/v1/workspaces/[id]/herdr-devices/route";
 import { PATCH as renameDevice } from "@/app/api/v1/workspaces/[id]/herdr-devices/[deviceId]/route";
 import { POST as createClient } from "@/app/api/v1/workspaces/[id]/clients/route";
@@ -211,6 +217,29 @@ it("uses the restricted login for registration, project work, time tracking and 
   expect(await db.herdrAgentSession.count({ where })).toBe(1);
   await expect(db.herdrAgentSession.updateMany({ where, data: { ended: true } })).rejects.toThrow();
 
+  const profile = await write(createProfile, "/herdr-profiles", { name: "Pilot" }, 201);
+  const params = { profileId: profile.id };
+  await write(
+    changeAssignments,
+    "/herdr-profiles/assignments",
+    {
+      action: "assign",
+      ...params,
+      deviceId: device.id,
+      firstStreamId: baseline.streamId,
+      agentSessionId: baseline.observations[0]!.agentSessionId,
+      assignmentRevision: 0,
+    },
+    200,
+  );
+  const pathProfile = "/herdr-profiles/" + profile.id;
+  await write(updateProfile, pathProfile, { revision: 1, archived: true }, 200, params, "PATCH");
+  await write(deleteProfile, pathProfile, { revision: 2 }, 200, params, "DELETE");
+  await expect(
+    db.herdrAgentProfile.create({
+      data: { id: randomUUID(), workspaceId: id, userId, name: "No", role: "WORKER" },
+    }),
+  ).rejects.toThrow();
   const client = await write(createClient, "/clients", { name: "Synthetic client" }, 201);
   const project = await write(
     createProject,

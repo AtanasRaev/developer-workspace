@@ -384,6 +384,7 @@ describe("fresh migration", () => {
           .filter((line) => line && !line.startsWith("--")),
       ).toEqual([
         `ALTER TABLE "Feedback" ALTER COLUMN "status" SET DEFAULT 'NEW'::"FeedbackStatus";`,
+        'ALTER TABLE "HerdrAgentProfile" ALTER COLUMN "revision" SET DEFAULT 1;',
         'ALTER TABLE "HerdrDevice" ALTER COLUMN "needsBaseline" SET DEFAULT true;',
         `ALTER TABLE "User" ALTER COLUMN "platformRole" SET DEFAULT 'USER'::"PlatformRole";`,
         'ALTER TABLE "UserPreferences" ALTER COLUMN "onboardingHidden" SET DEFAULT false;',
@@ -392,6 +393,12 @@ describe("fresh migration", () => {
         'ALTER COLUMN "shareWorkProject" SET DEFAULT false;',
       ]);
 
+      expect(
+        await db.$queryRaw`
+        SELECT column_default FROM information_schema.columns
+        WHERE table_schema = ${SCHEMA} AND table_name = 'HerdrAgentProfile' AND column_name = 'revision'
+      `,
+      ).toEqual([{ column_default: "1" }]);
       const routines = await db.$queryRaw<{ name: string; config: string[] | null }[]>`
         SELECT proname AS name, proconfig AS config FROM pg_proc
         WHERE pronamespace = ${SCHEMA}::regnamespace
@@ -428,6 +435,7 @@ describe("fresh migration", () => {
           "Invoice",
           "InvoiceLine",
           "HerdrAgentIdentity",
+          "HerdrAgentProfile",
           "HerdrAgentSession",
           "HerdrAgentState",
           "HerdrAssociation",
@@ -2751,6 +2759,26 @@ it(
       expect(guardAccess.rows).toEqual([
         { reader: false, runtime: false, readerAttention: false, runtimeAttention: false },
       ]);
+      const profileGrants = await connection.query(
+        `
+      SELECT has_table_privilege($1,'"HerdrAgentProfile"','SELECT,INSERT,UPDATE,DELETE') AS reader,
+       has_function_privilege($1,'guard_herdr_profile_owner()','EXECUTE') AS callable,
+       has_column_privilege('devws_app_runtime','"HerdrAgentSession"','profileId','UPDATE') AS assign,
+       has_column_privilege('devws_app_runtime','"HerdrAgentSession"','ended','UPDATE') AS close,
+       has_column_privilege('devws_app_runtime','"HerdrAgentProfile"','userId','UPDATE') AS transfer,
+       has_column_privilege('devws_app_runtime','"HerdrAgentProfile"','revision','INSERT') AS initial`,
+        [reader],
+      );
+      expect(profileGrants.rows).toEqual([
+        {
+          reader: false,
+          callable: false,
+          assign: true,
+          close: false,
+          transfer: false,
+          initial: false,
+        },
+      ]);
       const stateGrants = await connection.query(`
         SELECT c.relname, a.attname, op
         FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid
@@ -3631,6 +3659,80 @@ it(
       expect(result.associations).toMatchObject([
         { id: link.id, agent: { deviceId, streamId: base.streamId } },
       ]);
+      // Exercise the next upgrade on these same streams. A B2 writer can
+      // already have an open durable run and hold a session table lock.
+      const durable = herdrBaseline([randomUUID()], new Date(Date.now() - 1000).toISOString());
+      durable.observations[0]!.slotId = "b".repeat(64);
+      const oldDevice = await ownerDb.herdrDevice.create({
+        data: { workspaceId, userId, credentialDigest: Buffer.alloc(32) },
+        select: { id: true },
+      });
+      const sendOld = async (sequence: number) => {
+        const saved = await writer.query(
+          `INSERT INTO "HerdrSubmission" ("workspaceId","deviceId","submissionId","streamId",sequence,kind,"sentAt",digest,observations,"gapBeforeBaseline","durableSessions")
+        VALUES ($1,$2,gen_random_uuid(),$3,$4,$5,$6,decode(repeat('00',32),'hex'),$7,false,$8)`,
+          [
+            workspaceId,
+            oldDevice.id,
+            durable.streamId,
+            sequence,
+            sequence ? "heartbeat" : "baseline",
+            sequence ? new Date() : durable.sentAt,
+            JSON.stringify(sequence ? [] : durable.observations),
+            sequence === 0,
+          ],
+        );
+        expect(saved.rowCount).toBe(1);
+      };
+      await sendOld(0);
+      const profileMigration = "20261227070000_herdr_profiles";
+      const profiles = await readFile(
+        join("prisma/migrations", profileMigration, "migration.sql"),
+        "utf8",
+      );
+      const pid = (await migrator.query("SELECT pg_backend_pid() AS pid")).rows[0].pid;
+      await writer.query("BEGIN");
+      await writer.query('LOCK TABLE "HerdrAgentSession" IN ACCESS SHARE MODE');
+      const installing = migrator.query(profiles);
+      try {
+        await expect
+          .poll(
+            async () =>
+              (
+                await ownerDb.$queryRaw<{ held: number }[]>`
+        SELECT count(*)::int AS held FROM pg_locks WHERE pid=${pid}::int AND locktype='relation' AND granted
+        HAVING EXISTS (SELECT FROM pg_stat_activity WHERE pid=${pid}::int AND wait_event='PgSleep')`
+              )[0]?.held,
+            { interval: 15, timeout: 3000 },
+          )
+          .toBe(0);
+        await sendOld(1);
+      } finally {
+        await writer.query("COMMIT");
+        await installing;
+      }
+      let sequence = 2;
+      for (const migration of [
+        "20261227071000_herdr_live_profile",
+        "20261227072000_herdr_profile_history",
+        "20261227073000_herdr_slot_history",
+      ]) {
+        const index = await readFile(join("prisma/migrations", migration, "migration.sql"), "utf8");
+        expect(index.trim()).toMatch(/^CREATE (UNIQUE )?INDEX CONCURRENTLY [^;]+;$/);
+        await Promise.all([migrator.query(index), sendOld(sequence++)]);
+      }
+      await sendOld(sequence);
+      expect(await ownerDb.herdrAgentSession.findMany()).toMatchObject([
+        {
+          agentSessionId: durable.observations[0]!.agentSessionId,
+          profileId: null,
+          assignmentRevision: 0,
+          suggestionDismissed: false,
+        },
+      ]);
+      expect(await ownerDb.herdrSubmission.count({ where: { deviceId: oldDevice.id } })).toBe(
+        sequence + 1,
+      );
       async function getHerdrMonitoringForUpgrade() {
         const mock = vi.spyOn(database, "getDb").mockReturnValue(ownerDb);
         try {

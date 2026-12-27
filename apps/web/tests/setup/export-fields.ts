@@ -73,7 +73,7 @@ export function expectExportFields(
   for (const files of archives) {
     const entities = Object.keys(keys);
     if (scope === "workspace" && JSON.parse(files["workspace.json"]!)[0].type === "PERSONAL") {
-      entities.push("githubAttachments");
+      entities.push("githubAttachments", "herdrProfiles", "herdrProfileCounts");
     }
     expect(Object.keys(files).sort()).toEqual(
       ["manifest.json", ...csvFiles, ...entities.map((entity) => `${entity}.json`)].sort(),

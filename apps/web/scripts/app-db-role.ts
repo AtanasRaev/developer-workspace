@@ -32,6 +32,7 @@ const appTables = {
   GitHubPause: "SELECT, INSERT, DELETE",
   GitHubAppPullRequestMerge: "SELECT",
   GitHubPullRequestMerge: "SELECT",
+  HerdrAgentProfile: "SELECT, DELETE",
   HerdrAgentSession: "SELECT",
   HerdrAgentState: "SELECT",
   HerdrAssociation: "SELECT, DELETE",
@@ -101,6 +102,21 @@ const connectionFields = [
 ];
 const connectionInsert = ["workspaceId", "projectId", ...connectionFields];
 export const runtimeGrants: Grant[] = [
+  {
+    table: "HerdrAgentProfile",
+    privilege: "INSERT",
+    columns: ["workspaceId", "userId", "name", "role"],
+  },
+  {
+    table: "HerdrAgentProfile",
+    privilege: "UPDATE",
+    columns: ["name", "role", "archivedAt", "revision"],
+  },
+  {
+    table: "HerdrAgentSession",
+    privilege: "UPDATE",
+    columns: ["profileId", "assignmentRevision", "suggestionDismissed"],
+  },
   { table: "GitHubPause", privilege: "UPDATE", columns: ["deadline", "count"] },
   { table: "GitHubConnectionFlow", privilege: "UPDATE", columns: ["stateHash", "result"] },
   {

@@ -950,6 +950,7 @@ model WorkspaceMember {
   assignments       TeamTaskAssignment[]
   activeTimers      TeamProjectTimer[]
   herdrDevices      HerdrDevice[]
+  herdrProfiles     HerdrAgentProfile[]
   githubConnections ProjectGitHubRepository[]
   githubFlows       GitHubConnectionFlow[]
 
@@ -1067,7 +1068,28 @@ model HerdrDevice {
   @@index([userId])
 }
 
+model HerdrAgentProfile {
+  workspaceId String    @db.Uuid
+  userId      String    @db.Uuid
+  id          String    @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name        String
+  role        String
+  createdAt   DateTime  @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(3)
+  archivedAt  DateTime? @db.Timestamptz(3)
+  revision    Int       @default(dbgenerated("1"))
+
+  member   WorkspaceMember     @relation(fields: [workspaceId, userId], references: [workspaceId, userId], onDelete: Cascade, onUpdate: Restrict)
+  sessions HerdrAgentSession[]
+
+  @@id([workspaceId, id])
+}
+
 model HerdrAgentSession {
+  profileId           String?            @db.Uuid
+  assignmentRevision  Int                @default(0)
+  suggestionDismissed Boolean            @default(false)
+  profile             HerdrAgentProfile? @relation(fields: [workspaceId, profileId], references: [workspaceId, id], onDelete: NoAction, onUpdate: Restrict)
+
   workspaceId    String  @db.Uuid
   deviceId       String  @db.Uuid
   agentSessionId String  @db.Uuid
@@ -1080,6 +1102,7 @@ model HerdrAgentSession {
   device HerdrDevice @relation(fields: [workspaceId, deviceId], references: [workspaceId, id], onDelete: Cascade, onUpdate: Restrict, map: "HerdrAgentSession_device_fkey")
 
   @@id([workspaceId, deviceId, agentSessionId])
+  @@index([workspaceId, deviceId, slotId])
 }
 
 model HerdrSubmission {

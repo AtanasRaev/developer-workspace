@@ -6,7 +6,7 @@ import {
   herdrMonitoringHistoryLimit as historyLimit,
   herdrMonitoringLinkLimit,
 } from "@devws/contracts/herdr-monitoring";
-import { HERDR_MAX_BATCH as agentLimit } from "@devws/contracts/herdr-values";
+import { HERDR_MAX_BATCH as agentLimit, HerdrId } from "@devws/contracts/herdr-values";
 import { Prisma } from "@/generated/prisma/client";
 import { getDb } from "@/lib/db";
 import {
@@ -22,6 +22,7 @@ import {
   readings,
   summarizeRecentHerdrActivity,
 } from "./activity";
+import { monitorProfiles } from "./profiles";
 import { listAssociations } from "./associations";
 
 type Device = HerdrMonitoring["devices"][number];
@@ -72,12 +73,13 @@ function deviceStatus(device: Awaited<ReturnType<typeof listDeviceRows>>[number]
 
 async function listDevices(
   db: Prisma.TransactionClient,
-  { workspaceId }: WorkspaceAccess,
+  access: WorkspaceAccess,
   checkedAt: Date,
   associations: Awaited<ReturnType<typeof listAssociations>>,
   query: HerdrMonitoringQuery,
   devices: Awaited<ReturnType<typeof listDeviceRows>>,
 ) {
+  const { workspaceId } = access;
   const { olderAlerts, newerAlerts, deviceLimit } = query;
   const cursor = olderAlerts ?? newerAlerts;
   const truncated = deviceLimit !== undefined && devices.length > deviceLimit;
@@ -157,6 +159,47 @@ async function listDevices(
   ]);
   const currentByDevice = groupDeviceRows(currentRows);
   const historyByDevice = groupDeviceRows(historyRows);
+  // A legacy stream can reuse a durable UUID. Only enrich readings with slot proof.
+  const keys = new Map<string, { deviceId: string; agentSessionId: string }>();
+  function collect(deviceId: string, value: unknown) {
+    if (
+      value &&
+      typeof value === "object" &&
+      "slotId" in value &&
+      "agentSessionId" in value &&
+      typeof value.agentSessionId === "string" &&
+      HerdrId.safeParse(value.agentSessionId).success
+    ) {
+      keys.set(deviceId + value.agentSessionId, { deviceId, agentSessionId: value.agentSessionId });
+    }
+  }
+  if (query.profiles) {
+    for (const row of currentRows) collect(row.deviceId, row.value);
+    // Include the last partial batch in full, but skip older batches.
+    for (const rows of historyByDevice.values()) {
+      let count = 0;
+      for (const row of rows) {
+        for (const value of row.observations) collect(row.deviceId, value);
+        count += row.observations.length;
+        if (count >= historyLimit) break;
+      }
+    }
+  }
+  const profiles = await monitorProfiles(db, access, [...keys.values()]);
+  function displayReadings(deviceId: string, values: unknown[]) {
+    if (!query.profiles) return readings(values);
+    return values.flatMap((value) =>
+      readings([value]).map((reading) => {
+        const run =
+          value && typeof value === "object" && "slotId" in value
+            ? profiles.get(deviceId + reading.agentSessionId)
+            : undefined;
+        if (!run) return { ...reading, profile: null, suggestion: null };
+        const { profile, suggestion, firstStreamId, assignmentRevision } = run;
+        return { ...reading, profile, suggestion, firstStreamId, assignmentRevision };
+      }),
+    );
+  }
   const items = await Promise.all(
     selected.map(async (device): Promise<Device> => {
       const current =
@@ -165,7 +208,7 @@ async function listDevices(
       for (const row of historyByDevice.get(device.id) ?? []) {
         const marker = { streamId: row.streamId, receivedAt: row.receivedAt.toISOString() };
         if (row.kind === "baseline") history.push({ kind: "baseline", ...marker });
-        for (const observation of readings(row.observations).reverse()) {
+        for (const observation of displayReadings(device.id, row.observations).reverse()) {
           history.push({ kind: "observation", streamId: row.streamId, ...observation });
         }
         if (row.kind === "gap" || row.gapBeforeBaseline) history.push({ kind: "gap", ...marker });
@@ -194,7 +237,10 @@ async function listDevices(
       return {
         ...deviceStatus(device),
         ...recent,
-        readings: readings(current.slice(0, agentLimit).map(({ value }) => value)),
+        readings: displayReadings(
+          device.id,
+          current.slice(0, agentLimit).map(({ value }) => value),
+        ),
         readingsTruncated: current.length > agentLimit,
         history: history.slice(0, historyLimit),
         historyTruncated: history.length > historyLimit,

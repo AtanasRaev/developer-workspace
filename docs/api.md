@@ -420,6 +420,38 @@ HTTP 400 indicates an invalid format. HTTP 409 indicates a conflict with stored 
 
 Submit links with the current stream ID. On a later stream the monitor returns the current stream ID for the same present session. For an absent or ended durable session it returns the first stream ID. A stale write can give HTTP 409. Refresh the monitor before another attempt. The monitor never returns a slot ID.
 
+## Agent profiles (Implemented, B3)
+
+Use a verified Personal owner web session. The routes start with `/api/v1/workspaces/{id}/herdr-profiles`. Team workspaces, other accounts and missing workspaces give HTTP 404 `WORKSPACE_NOT_FOUND`. A missing profile or device gives HTTP 404 `NOT_FOUND`. Write requests require the permitted Origin and a JSON body. GET requests do not refresh the session or repair the Personal setup.
+
+- `GET` lists profiles by name without regard to case. The ID breaks ties. Use `archived=false` (default), `true` or `all`. To filter by role, set `role`. Each item has `id`, `name`, `role`, `revision`, `createdAt`, `archivedAt` and `liveSession`. The last field contains `deviceId` and `agentSessionId` or is null.
+- `POST` creates a profile. Send `{"name":"Sol","role":"WORKER"}`. The role can be `ORCHESTRATOR`, `WORKER`, `REVIEWER` or `UNSPECIFIED` (default). Use the device name rules. Active names must be unique in the workspace without regard to case. The limits are 100 active profiles and 500 profiles in all. HTTP 201 returns the profile.
+- `PATCH /{profileId}` requires the last `revision` and at least one of `name`, `role` and `archived`. Set `archived` to true to archive. Set it to false to restore. HTTP 200 returns the profile with a new revision. Archive removes the open assignment. It keeps all ended assignments. Restore checks the name and active limit.
+- `DELETE /{profileId}` requires `{"revision":1}` with the current revision. HTTP 200 returns the ID. A profile with any assigned session requires archive.
+- `GET /{profileId}/sessions` lists assigned sessions by first baseline time, newest first. Device and session IDs break ties. Each item includes the assignment fields, provider, agent type, start time and `ended`. Both lists return `items` and `hasMore`. Use `page=1` for the first 20 items. Increase the page number by one for the next page.
+
+### Session assignments (Implemented, B3)
+
+The device list includes `profileSessions` when a device has open durable sessions. Use `GET /api/v1/workspaces/{id}/herdr-monitoring?profiles=true` to add profile data to readings and history observations. Do not combine this option with `deviceLimit`. Without it, the monitor keeps the installed MCP format. A null `profile` means unassigned. A profile contains its ID, name and role. A null `suggestion` means no suggestion. Legacy readings have neither a first stream ID nor an assignment revision.
+
+Send `POST /assignments` with the current `deviceId`, `agentSessionId`, `firstStreamId` and `assignmentRevision` of the durable session. Use one of these actions.
+
+- Set `action` to `assign`. Include the active `profileId`. This replaces any assignment on that session. To move from another open session, include `moveFrom` with that session's `deviceId` and `agentSessionId`. A move removes its assignment in the same transaction.
+- Set `action` to `remove` to clear the assignment.
+- Set `action` to `dismiss` to hide the suggestion for this session permanently.
+- For one to ten confirmations, send `{"action":"confirm","items":[...]}`. Put the four session fields in each item. Add `profileId` from `suggestion.profile.id`, `profileRevision` and `previousSessionId` from the suggestion. Compare `previousAgentType` with `agentType` before confirmation. If any suggestion changed, the server refuses the complete request.
+
+HTTP 200 returns `items` in request order. Each result includes the four session fields with the new assignment revision and a nullable `profileId`. HTTP 409 `CONFLICT` returns the reason in `error.details[0].code`.
+
+| Code                                                                  | Action                                                                                                 |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `profile_in_use`                                                      | Read `error.details[0].path` as `["moveFrom", deviceId, agentSessionId]`. Ask the owner before a move. |
+| `durable_session_required`                                            | Select a durable session with its original first stream ID. A legacy session cannot have a profile.    |
+| `stale_profile`, `stale_assignment`, `stale_move`, `stale_suggestion` | Read the current data again.                                                                           |
+| `profile_name_taken`                                                  | Select another name.                                                                                   |
+| `active_profile_limit`, `profile_limit`                               | Archive an active profile or delete an unused profile as applicable.                                   |
+| `profile_archived`, `profile_has_sessions`                            | Restore before assignment. Archive a profile with history.                                             |
+
 ## Herdr monitoring routes (Implemented, v0.7 slices 4–5)
 
 Each route starts with `/api/v1/workspaces/{id}/herdr-monitoring`. Use a browser session with current Personal owner access. Write requests require the permitted Origin. GET requests do not extend the session or repair the Personal setup. A missing workspace or membership gives `404 WORKSPACE_NOT_FOUND`. A member without the Owner role gets `403 FORBIDDEN`. These checks also apply to the device list.

@@ -435,6 +435,18 @@ Authentication runs the bootstrap after each session creation. The first verifie
 
 Migration `20261226190000_herdr_device_names` adds a nullable text column without a default. Existing rows have a null name. The `NOT VALID` check applies to each insert and update without a scan of old rows. The migration sets a two-second lock timeout. It grants the runtime role `SELECT`, `INSERT` and `UPDATE` on the new column only. The previous application can still enroll and revoke devices. Keep the column if you roll back the application.
 
+## Herdr agent profiles (Implemented, B3)
+
+Migration `20261227070000_herdr_profiles` adds `HerdrAgentProfile`. The membership foreign key and Personal owner check bind each profile to its workspace and user. A partial unique index uses the lowercase name with the ICU locale `und-x-icu` for active profiles. The server checks the limits under a membership lock. The role is a label.
+
+Each `HerdrAgentSession` has a nullable profile ID, an assignment revision and a dismissal flag. Constant defaults keep old sessions unassigned. The `NOT VALID` foreign key checks new writes without a table scan. Its composite key excludes profiles from other workspaces. The deferred delete check allows the membership cascades to finish in either order. Device deletion removes its sessions. Membership deletion removes both devices and profiles. This applies when the owner account or workspace is removed.
+
+Profile writes lock the owner membership and check the workspace owner. Assignment requests then lock the devices in ID order. Intake must finish its baseline before the assignment check or wait for the change. Archive updates only open session rows. If an exit holds the row lock first, PostgreSQL checks the end flag again after the wait. The assignment then stays in history. Reads use one repeatable snapshot.
+
+The migration waits up to 500 ms for `SHARE ROW EXCLUSIVE` on `WorkspaceMember`. It requests the same lock on `HerdrDevice` and `ACCESS EXCLUSIVE` on `HerdrAgentSession` with `NOWAIT`. A failed attempt releases all locks before a 150 ms delay. After 20 seconds the migration stops. Use the B2 lock recovery procedure with the B3 migration name after you verify the lock failure and the rollback.
+
+The next three migrations build indexes concurrently. The unique index on workspace and profile permits only one open session per profile. The other indexes support history by profile and by device slot. Check that all three indexes are valid before the server upgrade. If a concurrent build fails, check for an invalid index before you resolve the ledger entry. For an application rollback, keep the B3 migrations, migration image and runtime grants. The earlier web application ignores the new fields. Its role setup expects the earlier grants.
+
 ## Durable Herdr sessions (Implemented, B2 part 1)
 
 Migration `20261227020000_herdr_agent_sessions` adds `HerdrAgentSession`. The primary key contains the workspace ID, device ID and random agent session UUID. The partial unique index allows one open run per slot on each device. The device counter limits all runs to 65,536. An exit or replacement closes a run permanently. An absent run keeps its slot until an exit or replacement. The limit of 256 open runs includes absent runs. The membership and device foreign keys remove the records on deletion.

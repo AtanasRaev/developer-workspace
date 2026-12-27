@@ -4,6 +4,12 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Agent profiles (Implemented, B3)
+
+- The Personal owner can [create and edit profiles](docs/api.md#agent-profiles-implemented-b3), assign durable sessions and confirm or dismiss suggestions. Replacements start unassigned. The workspace export includes profiles and session counts by device and profile. The profile pages are planned.
+
+<!-- api-breaking-change-approved: sha256:35cb60429038481ae0d6992223c207551b13a93f54dbd111e144e4346c9cb9a5 Only optional reading fields changed inside the monitor response union. The server sends them only with profiles=true. Existing requests and MCP responses keep their original format. -->
+
 ### Added
 
 - The [Herdr server](docs/api.md#durable-agent-sessions-implemented-b2-part-1) can keep one session and its links across streams. Existing connectors still use stream IDs. New device names must contain a visible character. Continuous heartbeats keep durable alerts and the start of Working valid between readings. The first new heartbeat must arrive before the previous coverage expires. A conflicting known state needs a later observation time. Alert pages can continue across a stream change and show the adjacent alerts when a page clears. The account export includes the stored session count for each eligible device.

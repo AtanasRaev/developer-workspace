@@ -1,3 +1,17 @@
+import {
+  CreateHerdrProfile,
+  DeleteHerdrProfile,
+  DeletedHerdrProfile,
+  HerdrAssignmentInput,
+  HerdrAssignmentResults,
+  HerdrProfile,
+  HerdrProfileList,
+  HerdrProfileQuery,
+  HerdrSessionList,
+  HerdrSessionQuery,
+  UpdateHerdrProfile,
+  HerdrDeviceWithProfiles,
+} from "./herdr-profiles";
 import { GitHubCallback, GitHubFlow, GitHubFlowWrite, GitHubFlowResult } from "./github-flow";
 import {
   CreateGitHubAttachmentInput,
@@ -294,7 +308,12 @@ const components = {
   TerminalTimerEnvelope: dataEnvelope(TerminalTimerSnapshot),
   TerminalStartEnvelope: dataEnvelope(TerminalStartResult),
   TerminalControlEnvelope: dataEnvelope(TerminalControlResult),
-  HerdrDeviceListEnvelope: dataEnvelope(HerdrDeviceItem.array()),
+  HerdrProfileListEnvelope: dataEnvelope(HerdrProfileList),
+  HerdrProfileEnvelope: dataEnvelope(HerdrProfile),
+  DeletedHerdrProfileEnvelope: dataEnvelope(DeletedHerdrProfile),
+  HerdrSessionListEnvelope: dataEnvelope(HerdrSessionList),
+  HerdrAssignmentResultsEnvelope: dataEnvelope(HerdrAssignmentResults),
+  HerdrDeviceListEnvelope: dataEnvelope(HerdrDeviceWithProfiles.array()),
   HerdrDeviceEnvelope: dataEnvelope(HerdrDeviceItem.omit({ name: true })),
   RenamedHerdrDeviceEnvelope: dataEnvelope(HerdrDeviceItem),
   HerdrEnrollmentEnvelope: dataEnvelope(HerdrDeviceItem.extend({ credential: HerdrCredential })),
@@ -312,6 +331,10 @@ const components = {
 } as const;
 
 const writeSchemas = {
+  CreateHerdrProfile,
+  UpdateHerdrProfile,
+  DeleteHerdrProfile,
+  HerdrAssignmentInput,
   ReportInput,
   ReportStatusInput,
   HerdrSubmissionInput,
@@ -586,6 +609,12 @@ const MACHINE_ERRORS = {
   "409": errorResponse("The request conflicts with saved data."),
   "413": payloadTooLarge,
   ...INTERNAL_ERROR,
+};
+const profileIdParameter = {
+  name: "profileId",
+  in: "path",
+  required: true,
+  schema: parameterSchema(HerdrId),
 };
 const HERDR_ERRORS = {
   ...PROJECT_ERRORS,
@@ -2613,6 +2642,98 @@ export function buildOpenApiDocument(sessionCookieName: string) {
               },
             },
             "429": errorResponse("The intake limit was reached."),
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/herdr-profiles": {
+        get: {
+          operationId: "listHerdrProfiles",
+          summary: "List Personal agent profiles.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, ...queryParameters(HerdrProfileQuery.shape)],
+          responses: {
+            "200": successResponse("List Personal agent profiles.", "HerdrProfileListEnvelope"),
+            ...HERDR_ERRORS,
+          },
+        },
+        post: {
+          operationId: "createHerdrProfile",
+          summary: "Create an agent profile.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, originParameter],
+          requestBody: writeBody("CreateHerdrProfile"),
+          responses: {
+            "201": successResponse("Create an agent profile.", "HerdrProfileEnvelope"),
+            ...HERDR_WRITE_ERRORS,
+            "409": errorResponse("The profile or session conflicts with saved data."),
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/herdr-profiles/{profileId}": {
+        patch: {
+          operationId: "updateHerdrProfile",
+          summary: "Edit, archive or restore an agent profile.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, profileIdParameter, originParameter],
+          requestBody: writeBody("UpdateHerdrProfile"),
+          responses: {
+            "200": successResponse(
+              "Edit, archive or restore an agent profile.",
+              "HerdrProfileEnvelope",
+            ),
+            ...HERDR_WRITE_ERRORS,
+            "409": errorResponse("The profile or session conflicts with saved data."),
+          },
+        },
+        delete: {
+          operationId: "deleteHerdrProfile",
+          summary: "Delete a profile without sessions.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, profileIdParameter, originParameter],
+          requestBody: writeBody("DeleteHerdrProfile"),
+          responses: {
+            "200": successResponse(
+              "Delete a profile without sessions.",
+              "DeletedHerdrProfileEnvelope",
+            ),
+            ...HERDR_WRITE_ERRORS,
+            "409": errorResponse("The profile or session conflicts with saved data."),
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/herdr-profiles/{profileId}/sessions": {
+        get: {
+          operationId: "listHerdrProfileSessions",
+          summary: "List the sessions of one agent profile.",
+          security: SESSION_SECURITY,
+          parameters: [
+            workspaceIdParameter,
+            profileIdParameter,
+            ...queryParameters(HerdrSessionQuery.shape),
+          ],
+          responses: {
+            "200": successResponse(
+              "List the sessions of one agent profile.",
+              "HerdrSessionListEnvelope",
+            ),
+            ...HERDR_ERRORS,
+          },
+        },
+      },
+      "/api/v1/workspaces/{id}/herdr-profiles/assignments": {
+        post: {
+          operationId: "changeHerdrAssignments",
+          summary: "Assign, move or remove a profile, dismiss a suggestion or confirm suggestions.",
+          security: SESSION_SECURITY,
+          parameters: [workspaceIdParameter, originParameter],
+          requestBody: writeBody("HerdrAssignmentInput"),
+          responses: {
+            "200": successResponse(
+              "Assign, move or remove a profile, dismiss a suggestion or confirm suggestions.",
+              "HerdrAssignmentResultsEnvelope",
+            ),
+            ...HERDR_WRITE_ERRORS,
+            "409": errorResponse("The profile or session conflicts with saved data."),
           },
         },
       },
