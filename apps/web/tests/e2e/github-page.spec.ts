@@ -787,8 +787,12 @@ test("Team choice, consent, Member visibility, revoked assignment and ownership 
       const replies = [];
       for (const workspaceId of [personal, randomUUID()]) {
         const response = await off.goto(path.replace(workspace, workspaceId));
-        await expect(off.getByText("Enable JavaScript to use DevAxis.")).toBeVisible();
-        const text = (await off.locator("body").innerText()).trim();
+        const notice = off.locator('noscript [data-slot="alert"]');
+        await expect(notice).toBeVisible();
+        await expect(notice).toHaveText("Enable JavaScript to use DevAxis.");
+        const text = (await off.locator("body").innerText())
+          .replace(/^Skip to main content/, "")
+          .trim();
         expect(text).toBe("Enable JavaScript to use DevAxis.");
         replies.push([response?.status(), text]);
       }
@@ -1642,7 +1646,10 @@ test("Browser history discards pending writes and reads the list on return", asy
     }
     await expect(page).toHaveURL(destination + "&page=1");
     await expect(dialog).toHaveCount(0);
-    await expect(page.getByRole("alert")).toHaveCount(0);
+    await expect(page.getByRole("alert").filter({ hasNotText: /^GitHub · DevAxis$/ })).toHaveCount(
+      0,
+    );
+    await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
     await expect(page.getByText("Saved.", { exact: true })).toHaveCount(0);
     expect(reads).toBe(before + 1);
   }
