@@ -486,20 +486,21 @@ it("reports a saved oversized day without detail or invented zero coverage", asy
 it("does not queue a second save ahead of an assignment and reads pending evidence while the writer runs", async () => {
   const base = await start();
   const p = await profile();
-  await db.$transaction(async (writer) => {
-    await writer.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('herdr-history:' || (${deviceId}::uuid)::text, 0))`;
-    await writer.$queryRaw`SELECT id FROM "HerdrDevice" WHERE id=${deviceId}::uuid FOR SHARE`;
-    const second = saveFinishedDays(deviceId, workspaceId);
-    let returned = false;
-    void second.then(() => {
-      returned = true;
-    });
+  let first: Promise<number> | undefined;
+  await db.$transaction(async (blocker) => {
+    await blocker.$executeRaw`LOCK TABLE "HerdrHistorySession" IN SHARE MODE`;
+    first = saveFinishedDays(deviceId, workspaceId);
     await vi.waitFor(async () => {
-      const [row] = await writer.$queryRaw<
-        [{ waiting: boolean }]
-      >`SELECT EXISTS (SELECT FROM pg_stat_activity WHERE pg_backend_pid()=ANY(pg_blocking_pids(pid))) AS waiting`;
-      expect(returned || row.waiting).toBe(true);
+      const [row] = await blocker.$queryRaw<[{ waiting: boolean }]>`
+        SELECT EXISTS (
+          SELECT FROM pg_locks WHERE relation='"HerdrHistorySession"'::regclass
+            AND mode='RowExclusiveLock' AND NOT granted
+        ) AS waiting`;
+      expect(row.waiting).toBe(true);
     });
+    // This lock permits assignments but blocks the device lock of a save.
+    await blocker.$queryRaw`SELECT id FROM "HerdrDevice" WHERE id=${deviceId}::uuid FOR SHARE`;
+    expect(await saveFinishedDays(deviceId, workspaceId)).toBe(0);
     const response = await apiRequest(
       assign,
       "/workspaces/" + workspaceId + "/herdr-profiles/assignments",
@@ -519,10 +520,10 @@ it("does not queue a second save ahead of an assignment and reads pending eviden
       },
     );
     expect(response.status).toBe(200);
-    expect(await second).toBe(0);
     expect((await read(detail)).lanes).toMatchObject([{ profile: { id: p.id } }]);
-    expect(await writer.herdrHistoryDay.count()).toBe(0);
+    expect(await blocker.herdrHistoryDay.count()).toBe(0);
   });
+  expect(await first).toBe(1);
   expect((await read(day)).totals.workingMs).toBe(90000);
 });
 
