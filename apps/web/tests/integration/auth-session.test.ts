@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/lib/db";
 import {
   authRequest,
@@ -161,5 +161,87 @@ describe("sign-out", () => {
     const after = await getSession(cookie);
     expect(after.status).toBe(200);
     expect(await after.json()).toBeNull();
+  });
+
+  const signOut = (cookie?: string) =>
+    authRequest("/sign-out", { cookie, origin: BASE_URL, ip: nextIp() });
+
+  /** Runs `work` while PostgreSQL refuses to delete a Session row. */
+  async function withRefusedDeletion(work: () => Promise<void>) {
+    await db.$executeRaw`CREATE FUNCTION refuse_sign_out() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'refused'; END $$`;
+    try {
+      await db.$executeRaw`CREATE TRIGGER refuse_sign_out BEFORE DELETE ON "Session"
+        FOR EACH ROW EXECUTE FUNCTION refuse_sign_out()`;
+      await work();
+    } finally {
+      await db.$executeRaw`DROP FUNCTION refuse_sign_out() CASCADE`;
+    }
+  }
+
+  it("reports an error and keeps the cookie while the session is still active", async () => {
+    await signUpOwner();
+    const cookie = await signInCookie();
+    const active = await db.session.count();
+    await withRefusedDeletion(async () => {
+      const res = await signOut(cookie);
+      expect(res.status).toBe(500);
+      expect(res.headers.getSetCookie()).toEqual([]);
+      expect(await res.json()).not.toHaveProperty("success");
+      expect(await db.session.count()).toBe(active);
+      expect(await (await getSession(cookie)).json()).not.toBeNull();
+    });
+
+    // The same cookie ends the session when the database accepts the deletion again.
+    const retry = await signOut(cookie);
+    expect(retry.status).toBe(200);
+    expect(retry.headers.getSetCookie().join()).toContain("Max-Age=0");
+    expect(await db.session.count()).toBe(active - 1);
+    expect(await (await getSession(cookie)).json()).toBeNull();
+  });
+
+  it("reports an error when it cannot check the session, and a retry succeeds", async () => {
+    await signUpOwner();
+    const cookie = await signInCookie();
+    const check = vi.spyOn(db.session, "count").mockRejectedValueOnce(new Error("unavailable"));
+    try {
+      const res = await signOut(cookie);
+      expect(check).toHaveBeenCalledOnce();
+      expect(res.status).toBe(500);
+      expect(res.headers.getSetCookie()).toEqual([]);
+    } finally {
+      check.mockRestore();
+    }
+    expect((await signOut(cookie)).status).toBe(200);
+    expect(await (await getSession(cookie)).json()).toBeNull();
+  });
+
+  it("gives the same success without an active session, also while deletion is refused", async () => {
+    await signUpOwner();
+    const cookie = await signInCookie();
+    const ended = await signInCookie();
+    expect((await signOut(ended)).status).toBe(200);
+    const token = decodeURIComponent(cookie.slice(SESSION_COOKIE.length + 1)).split(".")[0]!;
+    const forged = `${SESSION_COOKIE}=${encodeURIComponent(`${token}.${randomBytes(32).toString("base64")}`)}`;
+    await withRefusedDeletion(async () => {
+      for (const value of [undefined, ended, forged]) {
+        const res = await signOut(value);
+        expect(res.status).toBe(200);
+        expect(await res.json()).toEqual({ success: true });
+      }
+      await db.session.updateMany({
+        where: { token },
+        data: { expiresAt: new Date(Date.now() - 60_000) },
+      });
+      expect((await signOut(cookie)).status).toBe(200);
+    });
+  });
+
+  it("accepts two sign-outs of one session at the same time", async () => {
+    await signUpOwner();
+    const cookie = await signInCookie();
+    const both = await Promise.all([signOut(cookie), signOut(cookie)]);
+    expect(both.map((res) => res.status)).toEqual([200, 200]);
+    expect(await (await getSession(cookie)).json()).toBeNull();
   });
 });

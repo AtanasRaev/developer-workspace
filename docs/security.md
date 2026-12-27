@@ -96,7 +96,9 @@ Server components read the session with `refresh: false`. They never extend the 
 
 The browser disables **Sign out** until JavaScript is ready. The button sends a JSON request to `POST /api/auth/sign-out`. The authentication route checks the origin and the rate limit. On success, the browser opens `/sign-in`.
 
-Better Auth tries to delete the `Session` row and clears the session cookie. If deletion fails, Better Auth can still report success. A copy of the old cookie can then give access until the session expires or the server deletes it. A changed or expired cookie gives no session.
+Better Auth 1.7.31 can report success after a database error during sign-out. The server reads the signed session cookie with the same function as Better Auth. After Better Auth reports success, the server checks the `Session` table for that token. An absent or expired session permits success. A missing cookie or an invalid signature gives the same success response. On success, the browser clears the cookie.
+
+If the session is still active or the server cannot check it, the server returns `500 INTERNAL_SERVER_ERROR`. It discards the cookie headers from Better Auth. The old cookie can still give access. The browser stays on the page and shows an error. Select **Sign out** again to retry with the same cookie. The same action is available on the frame error page.
 
 Sign-in and `/get-session` also return the session token in the JSON response body (`token`, `session.token`). This is the design of Better Auth. The token is the same as the token in the cookie. Clients must keep the token secret.
 
