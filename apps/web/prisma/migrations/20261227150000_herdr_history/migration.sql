@@ -26,11 +26,12 @@ CREATE TABLE "HerdrHistoryDay" (
     "deviceId" uuid NOT NULL,
     "startAt" timestamptz(3) NOT NULL,
     "endAt" timestamptz(3) NOT NULL,
+    complete boolean NOT NULL DEFAULT true,
     date date NOT NULL,
     "timeZone" text NOT NULL,
     "savedAt" timestamptz(3) NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY ("workspaceId", "deviceId", "startAt"),
-    CONSTRAINT "HerdrHistoryDay_bounds" UNIQUE ("workspaceId", "deviceId", "startAt", "endAt"),
+    CONSTRAINT "HerdrHistoryDay_bounds" UNIQUE ("workspaceId", "deviceId", "startAt", "endAt", complete),
     CONSTRAINT "HerdrHistoryDay_device_fkey" FOREIGN KEY ("workspaceId", "deviceId")
         REFERENCES "HerdrDevice" ("workspaceId", id) ON DELETE CASCADE ON UPDATE RESTRICT,
     CHECK ("startAt" < "endAt" AND "endAt" <= "savedAt" - interval '10 minutes')
@@ -42,6 +43,7 @@ CREATE TABLE "HerdrHistorySession" (
     "deviceId" uuid NOT NULL,
     "startAt" timestamptz(3) NOT NULL,
     "endAt" timestamptz(3) NOT NULL,
+    complete boolean NOT NULL DEFAULT true CHECK (complete),
     durable boolean NOT NULL,
     "streamId" uuid,
     "agentSessionId" uuid NOT NULL,
@@ -59,8 +61,8 @@ CREATE TABLE "HerdrHistorySession" (
     "lastAt" timestamptz(3) NOT NULL,
     CONSTRAINT "HerdrHistorySession_identity" UNIQUE NULLS NOT DISTINCT
         ("workspaceId", "deviceId", "startAt", durable, "streamId", "agentSessionId", "agentType", part),
-    CONSTRAINT "HerdrHistorySession_day_fkey" FOREIGN KEY ("workspaceId", "deviceId", "startAt", "endAt")
-        REFERENCES "HerdrHistoryDay" ("workspaceId", "deviceId", "startAt", "endAt")
+    CONSTRAINT "HerdrHistorySession_day_fkey" FOREIGN KEY ("workspaceId", "deviceId", "startAt", "endAt", complete)
+        REFERENCES "HerdrHistoryDay" ("workspaceId", "deviceId", "startAt", "endAt", complete)
         ON DELETE CASCADE ON UPDATE RESTRICT,
     CHECK (durable = ("streamId" IS NULL) AND part IN (0, 1) AND (durable OR part = 0)),
     CHECK (least(working, blocked, idle, done, "noData", "finishedTurns", "attentionEvents", observations) >= 0),

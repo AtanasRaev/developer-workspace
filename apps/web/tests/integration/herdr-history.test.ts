@@ -65,15 +65,18 @@ type Receipt = Pick<
   "sentAt" | "receivedAt" | "sequence" | "streamId" | "kind" | "observations" | "durableSessions"
 > & { gapBeforeBaseline?: boolean; endedSessionIds?: string[] };
 
-async function insert(r: Receipt) {
-  const count = await db.$executeRaw`
+function submit(r: Receipt) {
+  return db.$executeRaw`
     INSERT INTO "HerdrSubmission" ("workspaceId","deviceId","submissionId","streamId",
       sequence,kind,"sentAt",digest,observations,"gapBeforeBaseline","durableSessions","endedSessionIds")
     SELECT ${workspaceId}::uuid,${deviceId}::uuid,gen_random_uuid(),${r.streamId}::uuid,
       ${r.sequence},${r.kind},${r.sentAt},${Buffer.alloc(32)},${JSON.stringify(r.observations)}::jsonb,
       ${r.gapBeforeBaseline ?? false},${r.durableSessions},${r.endedSessionIds ?? []}::uuid[]
     FROM set_config('herdr_test.received_at', ${r.receivedAt.toISOString()}, true)`;
-  expect(count).toBe(1);
+}
+
+async function insert(r: Receipt) {
+  expect(await submit(r)).toBe(1);
 }
 
 function base(receivedAt: Date, durableSessions = true, agent = randomUUID()) {
@@ -460,9 +463,240 @@ it.each([true, false])(
   },
 );
 
+it("returns without waiting while another save owns the device advisory lock", async () => {
+  await insert(base(at(1)));
+  await db.$transaction(async (writer) => {
+    await writer.$executeRaw`
+      SELECT pg_advisory_xact_lock(hashtextextended('herdr-history:' || (${deviceId}::uuid)::text, 0))`;
+    expect(await save()).toBe(0);
+    expect(await days()).toHaveLength(0);
+  });
+  expect(await save()).toBe(1);
+  expect(await days()).toMatchObject([{ complete: true }]);
+});
+
+it("waits for the pending profile release before calculating the split", async () => {
+  const first = base(at(1));
+  await insert(first);
+  await insert({
+    ...first,
+    kind: "heartbeat",
+    sequence: 1,
+    durableSessions: false,
+    observations: [],
+    sentAt: at(2),
+    receivedAt: at(2),
+  });
+  const profile = await db.herdrAgentProfile.create({
+    data: { workspaceId, userId, name: "Pending", role: "WORKER" },
+  });
+  let pending: Promise<number> | undefined;
+  await db.$transaction(async (writer) => {
+    await writer.$queryRaw`SELECT id FROM "HerdrDevice" WHERE id = ${deviceId}::uuid FOR SHARE`;
+    await writer.herdrAgentSession.updateMany({
+      where: { deviceId },
+      data: { profileId: profile.id, releasedAt: at(10) },
+    });
+    pending = save();
+    await vi.waitFor(async () => {
+      const [row] = await writer.$queryRaw<[{ waiting: boolean }]>`
+        SELECT EXISTS (SELECT FROM pg_stat_activity
+          WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))) AS waiting`;
+      expect(row.waiting).toBe(true);
+    });
+  });
+  expect(await pending).toBe(1);
+  expect(await sessions()).toMatchObject([
+    { part: 0, working: 8000 },
+    { part: 1, working: 82000 },
+  ]);
+});
+
+it.each([true, false])(
+  "matches full SQL replay through ties, reversals and renewals (seed 700, durable=%s)",
+  async (durable) => {
+    let seed = 700;
+    const pick = <T>(values: readonly T[]) => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return values[Math.floor((seed / 2 ** 32) * values.length)]!;
+    };
+    const agent = randomUUID();
+    const other = randomUUID();
+    const count = 12;
+    for (let i = 0; i < count; i++) {
+      const batch: Receipt[] = [];
+      const time = (offset: number) => at(i * 2 * 86400 + offset);
+      const initial = (offset: number) => {
+        const first = base(time(offset), durable, agent);
+        first.observations.push({
+          ...first.observations[0]!,
+          agentSessionId: other,
+          observationId: randomUUID(),
+          order: 2,
+          slotId: durable ? "b".repeat(64) : undefined,
+        });
+        return first;
+      };
+      const prior = initial(-610);
+      batch.push(prior);
+      batch.push({
+        ...prior,
+        sequence: 1,
+        kind: "heartbeat",
+        observations: [],
+        durableSessions: false,
+        receivedAt: time(-601),
+        sentAt: time(durable ? -600 : -596),
+      });
+      const first = initial(-600);
+      batch.push(first);
+      let sequence = 0;
+      const receipt = (when: number, sent = when) => ({
+        streamId: first.streamId,
+        sequence: ++sequence,
+        sentAt: time(sent),
+        receivedAt: time(when),
+        durableSessions: false,
+      });
+      const beat = (when: number, sent = when) =>
+        batch.push({ ...receipt(when, sent), kind: "heartbeat", observations: [] });
+      type Reading = (typeof first.observations)[number];
+      const read = (
+        when: number,
+        sent: number,
+        observed: number,
+        status: Reading["status"],
+        index = 0,
+        agentType: Reading["agentType"] = "codex",
+      ) =>
+        batch.push({
+          ...receipt(when, sent),
+          kind: "observations",
+          observations: [
+            {
+              ...first.observations[index]!,
+              observedAt: time(observed).toISOString(),
+              observationId: randomUUID(),
+              status,
+              agentType,
+            },
+          ],
+        });
+      const status = () => pick(["working", "idle", "done", "blocked"] as const);
+      beat(-590);
+      for (let t = -580; t < -390; t += 20) {
+        read(t, t, t - pick([0, 5, 40, 60]), status(), pick([0, 1]));
+      }
+      // Expire exactly at 90 s, on each side of the SQL cutoff. The fastest
+      // send has an old observation. It must still exclude the next reading.
+      const renewal = i % 2 ? -120 : -210;
+      beat(-350);
+      if (renewal === -120) beat(-280);
+      beat(renewal - 90);
+      read(renewal - 6, renewal - 1, renewal - 30, "idle");
+      read(renewal - 6, renewal - 4, renewal - 4, "done");
+      beat(renewal, renewal - 60);
+      read(renewal + 2, renewal - 2, renewal - 2, "working");
+      read(renewal + 6, renewal + 6, renewal + 6, status(), 1);
+      const type = !durable && i % 3 ? "claude" : "codex";
+      const peak = renewal + pick([10, 20, 40, 50]);
+      read(peak, peak, peak, "working", 1, type);
+      if (i % 3 === 0) read(peak, peak, peak, "unknown", 1, type);
+      if (i % 3 === 1) read(peak, peak - 5, peak - 5, "idle", 1);
+      beat(renewal + 60);
+      if (renewal === -210) beat(-90);
+      beat(-30);
+      beat(0);
+      read(20, 20, pick([-1, 0, 20]), status());
+      batch.push({ ...receipt(30), kind: "gap", observations: [] });
+      expect(await db.$transaction(batch.map(submit))).toEqual(batch.map(() => 1));
+    }
+    const raw = await db.$queryRaw<HistoryRow[]>`
+      SELECT * FROM "HerdrSubmission" WHERE "deviceId" = ${deviceId}::uuid`;
+    const replay = vi.spyOn(history, "summarizeHerdrDay");
+    try {
+      expect(await save(count * 2)).toBe(count * 2);
+      const calls = replay.mock.calls.slice();
+      const results = replay.mock.results.slice();
+      expect(calls).toHaveLength(count * 2);
+      for (const [i, [rows, bounds, checkedAt]] of calls.entries()) {
+        expect(results[i]!.value, "day " + i).toEqual(readDay(raw, bounds, checkedAt));
+        if (i % 2) {
+          const old = rows.filter(
+            (r) =>
+              r.kind === "observations" &&
+              +r.receivedAt < +bounds.start - history.historyLookaheadMs,
+          );
+          expect(old.length).toBeLessThanOrEqual(5);
+          const beats = rows.filter((r) => r.kind === "heartbeat" && r.coveredThrough);
+          expect(beats).toHaveLength(2);
+        }
+      }
+    } finally {
+      replay.mockRestore();
+    }
+  },
+);
+
 it(
-  "refuses more than 20000 receipts in the day or its retained prefix",
-  { timeout: 30000 },
+  "marks an oversized day once and saves the next dates in the same and a new stream",
+  { timeout: 90000 },
+  async () => {
+    const first = base(at(-80040));
+    await insert(first);
+    await heartbeats(first, 40000, 2000);
+    await insert({
+      ...first,
+      kind: "heartbeat",
+      sequence: 40001,
+      observations: [],
+      durableSessions: false,
+      receivedAt: at(0),
+      sentAt: at(0),
+    });
+    await insert(base(at(86400)));
+    const log = vi.spyOn(process.stdout, "write");
+    try {
+      expect(await save()).toBe(2);
+      expect(await save()).toBe(1);
+      expect(await save()).toBe(0);
+      expect(JSON.stringify(log.mock.calls).match(/HERDR_HISTORY_TOO_LARGE/g)).toHaveLength(1);
+    } finally {
+      log.mockRestore();
+    }
+    expect(await days()).toMatchObject([
+      { startAt: yesterday.start, complete: false },
+      { startAt: today.start, complete: true },
+      { startAt: today.end, complete: true },
+    ]);
+    const totals = await sessions();
+    expect(totals).toHaveLength(2);
+    expect(totals).toContainEqual(
+      expect.objectContaining({ startAt: today.start, working: 90000 }),
+    );
+    expect(totals).toContainEqual(expect.objectContaining({ startAt: today.end, observations: 1 }));
+    // Reject both a false child flag and a true flag that disagrees with the day.
+    for (const complete of [false, true]) {
+      await expect(
+        db.herdrHistorySession.create({
+          data: {
+            ...totals[0]!,
+            id: randomUUID(),
+            startAt: yesterday.start,
+            endAt: yesterday.end,
+            firstAt: at(-20),
+            lastAt: at(-10),
+            complete,
+          },
+        }),
+      ).rejects.toThrow();
+    }
+  },
+);
+
+it(
+  "marks a day with too much evidence in the midnight window and continues",
+  { timeout: 60000 },
   async () => {
     const first = base(at(-100));
     await insert(first);
@@ -476,30 +710,22 @@ it(
       receivedAt: at(0),
       sentAt: at(0),
     });
+    await insert(base(at(86400)));
+    expect(await save(1)).toBe(1);
     const log = vi.spyOn(process.stdout, "write");
     try {
-      expect(await save()).toBe(0);
-      expect(JSON.stringify(log.mock.calls)).toContain("HERDR_HISTORY_TOO_LARGE");
-      expect(await days()).toHaveLength(0);
-
-      // Advance the fixture cursor. All earlier receipts fall inside the
-      // midnight window, so they still exceed the limit after compression.
-      await db.herdrHistoryDay.create({
-        data: {
-          workspaceId,
-          deviceId,
-          startAt: yesterday.start,
-          endAt: today.start,
-          date: yesterday.start,
-          timeZone: "UTC",
-        },
-      });
-      log.mockClear();
-      expect(await save()).toBe(0);
-      expect(JSON.stringify(log.mock.calls)).toContain("HERDR_HISTORY_TOO_LARGE");
-      expect(await days()).toHaveLength(1);
+      expect(await save()).toBe(2);
+      expect(JSON.stringify(log.mock.calls).match(/HERDR_HISTORY_TOO_LARGE/g)).toHaveLength(1);
     } finally {
       log.mockRestore();
     }
+    expect(await days()).toMatchObject([
+      { complete: true },
+      { complete: false },
+      { complete: true },
+    ]);
+    expect(await db.herdrHistorySession.count({ where: { deviceId, startAt: today.start } })).toBe(
+      0,
+    );
   },
 );

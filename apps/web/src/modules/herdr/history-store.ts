@@ -12,7 +12,8 @@ import {
   summarizeHerdrDay,
 } from "./history-day";
 
-const maxReceipts = 20_000;
+const maxReceipts = 40_000;
+const maxPrefix = 20_000;
 const graceMs = 10 * 60_000;
 
 type Device = { workspaceId: string; deviceId: string };
@@ -94,7 +95,6 @@ function tooLarge() {
     { event: "HERDR_HISTORY_TOO_LARGE" },
     "Herdr history exceeds the receipt limit",
   );
-  return false;
 }
 
 async function readEvidence(
@@ -118,11 +118,19 @@ async function readEvidence(
   const collapseBefore = new Date(startAt.getTime() - historyLookaheadMs);
   const stream = baseline?.streamId ?? null;
 
-  // Keep the preceding stream's send times for the baseline clock. Within
-  // this stream a gap ends intake. A renewal after expiry has a later send
-  // than any omitted beat (90 s exceeds the 60 s delay plus 5 s skew).
-  // Early coverage can affect an old interval end, so keep the entire
-  // midnight window intact. No omitted heartbeat can reach the new day.
+  // Keep the baseline, gaps, preceding stream clock evidence and the full
+  // midnight window. Older marks and closed intervals cannot reach the day.
+  // The last heartbeat period supplies coverage. Its predecessor preserves
+  // the expiry at renewal, which clears all earlier open states.
+  //
+  // Within a stream the first maximum observedAt replaces the session state.
+  // Keep it and every later batch for ties, unknown, type changes and clock
+  // reversals. A maximum below the period start cannot affect that period.
+  // Intake uses fixed-width UTC timestamps. The state key excludes the type.
+  //
+  // Keep the maximum send before the last period and before the uncompressed
+  // tail for renewal. Each send covers its observations. At renewal, omitted
+  // beats are too old to raise the clock (90 s > 60 s delay + 5 s skew).
   return tx.$queryRaw<HistoryRow[]>`
     WITH beats AS (
       SELECT sequence, "receivedAt", lag("receivedAt") OVER (ORDER BY sequence) AS prior
@@ -137,18 +145,39 @@ async function readEvidence(
       FROM beats
     ), periods AS (
       SELECT min(sequence) AS sequence, max("receivedAt") AS "coveredThrough"
-      FROM numbered GROUP BY period
+      FROM numbered GROUP BY period ORDER BY period DESC LIMIT 2
+    ), batches AS MATERIALIZED (
+      SELECT sequence, "sentAt", observations FROM "HerdrSubmission"
+      WHERE "workspaceId" = ${workspaceId}::uuid AND "deviceId" = ${deviceId}::uuid
+        AND "streamId" = ${stream}::uuid AND kind = 'observations'
+        AND "receivedAt" >= ${from} AND "receivedAt" < ${collapseBefore}
+    ), readings AS MATERIALIZED (
+      SELECT sequence, reading->>'agentSessionId' AS agent,
+        (reading->>'observedAt') COLLATE "C" AS observed
+      FROM batches CROSS JOIN LATERAL jsonb_array_elements(observations) reading
+    ), peaks AS (
+      SELECT DISTINCT ON (agent) agent, sequence AS first_maximum
+      FROM readings ORDER BY agent, observed DESC, sequence
+    ), retained AS (
+      SELECT readings.sequence FROM readings JOIN peaks USING (agent) WHERE sequence >= first_maximum
+      UNION ALL
+      (SELECT sequence FROM batches ORDER BY "sentAt" DESC LIMIT 1)
+      UNION ALL
+      (SELECT sequence FROM batches WHERE sequence < (SELECT max(sequence) FROM periods)
+       ORDER BY "sentAt" DESC LIMIT 1)
     ), prefix AS MATERIALIZED (
       SELECT s.id, s."streamId", s.sequence, s.kind, s."sentAt", s."receivedAt", s.observations,
         s."durableSessions", s."attentionPositions", s."baselineAttention", s."finishedPositions",
         p."coveredThrough"
       FROM "HerdrSubmission" s
       LEFT JOIN periods p ON s."streamId" = ${stream}::uuid AND s.sequence = p.sequence
+      LEFT JOIN (SELECT DISTINCT sequence FROM retained) r ON s.sequence = r.sequence
       WHERE s."workspaceId" = ${workspaceId}::uuid AND s."deviceId" = ${deviceId}::uuid
         AND s."receivedAt" >= ${from} AND s."receivedAt" < ${startAt}
-        AND (s.kind <> 'heartbeat' OR s."streamId" IS DISTINCT FROM ${stream}::uuid
-          OR s."receivedAt" >= ${collapseBefore} OR p.sequence IS NOT NULL)
-      LIMIT ${maxReceipts + 1}
+        AND (s.kind IN ('baseline', 'gap') OR s."streamId" IS DISTINCT FROM ${stream}::uuid
+          OR s."receivedAt" >= ${collapseBefore} OR p.sequence IS NOT NULL
+          OR r.sequence IS NOT NULL)
+      LIMIT ${maxPrefix + 1}
     ), evidence AS (
       SELECT * FROM prefix
       UNION ALL
@@ -161,16 +190,17 @@ async function readEvidence(
     )
     SELECT * FROM evidence
     -- The day has at least one receipt. Return no payload on prefix overflow.
-    WHERE (SELECT count(*) FROM prefix) <= ${maxReceipts}
+    WHERE (SELECT count(*) FROM prefix) <= ${maxPrefix}
   `;
 }
 
 async function saveNext(tx: Prisma.TransactionClient, device: Device, checkedAt: Date) {
   const { workspaceId, deviceId } = device;
-  // Serialize only writers of history. Read the cursor after the previous writer commits.
-  await tx.$executeRaw`
-    SELECT pg_advisory_xact_lock(hashtextextended('herdr-history:' || (${deviceId}::uuid)::text, 0))
+  // A second writer must not occupy a pool connection while the first saves.
+  const [writer] = await tx.$queryRaw<[{ locked: boolean }]>`
+    SELECT pg_try_advisory_xact_lock(hashtextextended('herdr-history:' || (${deviceId}::uuid)::text, 0)) AS locked
   `;
+  if (!writer.locked) return false;
   const previous = await tx.herdrHistoryDay.findFirst({
     where: device,
     orderBy: { startAt: "desc" },
@@ -201,9 +231,11 @@ async function saveNext(tx: Prisma.TransactionClient, device: Device, checkedAt:
     skip: maxReceipts,
     select: { receivedAt: true },
   });
-  if (overflow) return tooLarge();
-  const rows = await readEvidence(tx, device, startAt, end);
-  if (!rows.length) return tooLarge();
+  const rows = overflow ? [] : await readEvidence(tx, device, startAt, end);
+  if (!rows.length) {
+    await tx.herdrHistoryDay.create({ data: { ...day, date, timeZone, complete: false } });
+    return "incomplete";
+  }
   const releases = await tx.herdrAgentSession.findMany({
     where: { ...device, releasedAt: { gte: startAt, lt: end } },
     select: { agentSessionId: true, releasedAt: true },
@@ -222,18 +254,18 @@ async function saveNext(tx: Prisma.TransactionClient, device: Device, checkedAt:
   );
   await tx.herdrHistoryDay.create({ data: { ...day, date, timeZone } });
   if (data.length) await tx.herdrHistorySession.createMany({ data });
-  return true;
+  return "complete";
 }
 
 // Call with the authorized workspace and device before reading history.
 export async function saveFinishedDays(deviceId: string, workspaceId: string, limit = 2) {
   const db = getDb();
-  // This single statement waits for any intake already in flight, then releases
-  // the device lock. Intake sets receivedAt under that lock from the database
-  // clock and rejects a decrease. New receipts are beyond end + 125 seconds.
+  // Wait for pending intake and profile releases. The device lock ends here.
+  // Intake assigns database time under this lock and rejects decreases per
+  // device. Unless the clock steps back, new receipts are beyond end + 125 s.
   const [clock] = await db.$queryRaw<{ checkedAt: Date }[]>`
     SELECT statement_timestamp() AS "checkedAt" FROM "HerdrDevice"
-    WHERE "workspaceId" = ${workspaceId}::uuid AND id = ${deviceId}::uuid FOR SHARE
+    WHERE "workspaceId" = ${workspaceId}::uuid AND id = ${deviceId}::uuid FOR NO KEY UPDATE
   `;
   if (!clock) return 0;
   let saved = 0;
@@ -242,6 +274,7 @@ export async function saveFinishedDays(deviceId: string, workspaceId: string, li
       saveNext(tx, { workspaceId, deviceId }, clock.checkedAt),
     );
     if (!added) break;
+    if (added === "incomplete") tooLarge();
     saved++;
   }
   return saved;

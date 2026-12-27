@@ -1078,6 +1078,7 @@ model HerdrHistoryDay {
   deviceId    String   @db.Uuid
   startAt     DateTime @db.Timestamptz(3)
   endAt       DateTime @db.Timestamptz(3)
+  complete    Boolean  @default(true)
   date        DateTime @db.Date
   timeZone    String
   savedAt     DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(3)
@@ -1086,7 +1087,7 @@ model HerdrHistoryDay {
   sessions HerdrHistorySession[]
 
   @@id([workspaceId, deviceId, startAt])
-  @@unique([workspaceId, deviceId, startAt, endAt], map: "HerdrHistoryDay_bounds")
+  @@unique([workspaceId, deviceId, startAt, endAt, complete], map: "HerdrHistoryDay_bounds")
 }
 
 model HerdrHistorySession {
@@ -1095,6 +1096,7 @@ model HerdrHistorySession {
   deviceId        String   @db.Uuid
   startAt         DateTime @db.Timestamptz(3)
   endAt           DateTime @db.Timestamptz(3)
+  complete        Boolean  @default(true)
   durable         Boolean
   streamId        String?  @db.Uuid
   agentSessionId  String   @db.Uuid
@@ -1111,7 +1113,7 @@ model HerdrHistorySession {
   firstAt         DateTime @db.Timestamptz(3)
   lastAt          DateTime @db.Timestamptz(3)
 
-  day HerdrHistoryDay @relation(fields: [workspaceId, deviceId, startAt, endAt], references: [workspaceId, deviceId, startAt, endAt], onDelete: Cascade, onUpdate: Restrict, map: "HerdrHistorySession_day_fkey")
+  day HerdrHistoryDay @relation(fields: [workspaceId, deviceId, startAt, endAt, complete], references: [workspaceId, deviceId, startAt, endAt, complete], onDelete: Cascade, onUpdate: Restrict, map: "HerdrHistorySession_day_fkey")
 
   // The SQL constraint treats null stream IDs as equal for durable sessions.
   @@unique([workspaceId, deviceId, startAt, durable, streamId, agentSessionId, agentType, part], map: "HerdrHistorySession_identity")
