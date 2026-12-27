@@ -6,7 +6,7 @@ import {
   herdrMonitoringHistoryLimit as historyLimit,
   herdrMonitoringLinkLimit,
 } from "@devws/contracts/herdr-monitoring";
-import { HERDR_MAX_BATCH as agentLimit } from "@devws/contracts/herdr-values";
+import { HERDR_MAX_BATCH as agentLimit, HerdrSlotId } from "@devws/contracts/herdr-values";
 import { Prisma } from "@/generated/prisma/client";
 import { getDb } from "@/lib/db";
 import {
@@ -22,6 +22,7 @@ import {
   readings,
   summarizeRecentHerdrActivity,
 } from "./activity";
+import { monitorProfiles } from "./profiles";
 import { listAssociations } from "./associations";
 
 type Device = HerdrMonitoring["devices"][number];
@@ -72,12 +73,13 @@ function deviceStatus(device: Awaited<ReturnType<typeof listDeviceRows>>[number]
 
 async function listDevices(
   db: Prisma.TransactionClient,
-  { workspaceId }: WorkspaceAccess,
+  access: WorkspaceAccess,
   checkedAt: Date,
   associations: Awaited<ReturnType<typeof listAssociations>>,
   query: HerdrMonitoringQuery,
   devices: Awaited<ReturnType<typeof listDeviceRows>>,
 ) {
+  const { workspaceId } = access;
   const { olderAlerts, newerAlerts, deviceLimit } = query;
   const cursor = olderAlerts ?? newerAlerts;
   const truncated = deviceLimit !== undefined && devices.length > deviceLimit;
@@ -157,6 +159,33 @@ async function listDevices(
   ]);
   const currentByDevice = groupDeviceRows(currentRows);
   const historyByDevice = groupDeviceRows(historyRows);
+  // A legacy stream can reuse a durable UUID. Only enrich readings with slot proof.
+  const runs = new Map<
+    string,
+    { deviceId: string; agentSessionId: string; rows: Device["readings"] }
+  >();
+  function displayReadings<T extends object>(deviceId: string, values: unknown[], fields: T) {
+    return values.flatMap((value) =>
+      readings([value]).map((reading) => {
+        const row = { ...fields, ...reading };
+        if (!query.profiles) return row;
+        Object.assign(row, { profile: null, suggestion: null });
+        if (
+          value &&
+          typeof value === "object" &&
+          "slotId" in value &&
+          HerdrSlotId.safeParse(value.slotId).success
+        ) {
+          const { agentSessionId } = reading;
+          const key = deviceId + agentSessionId;
+          const run = runs.get(key);
+          if (run) run.rows.push(row);
+          else runs.set(key, { deviceId, agentSessionId, rows: [row] });
+        }
+        return row;
+      }),
+    );
+  }
   const items = await Promise.all(
     selected.map(async (device): Promise<Device> => {
       const current =
@@ -165,9 +194,12 @@ async function listDevices(
       for (const row of historyByDevice.get(device.id) ?? []) {
         const marker = { streamId: row.streamId, receivedAt: row.receivedAt.toISOString() };
         if (row.kind === "baseline") history.push({ kind: "baseline", ...marker });
-        for (const observation of readings(row.observations).reverse()) {
-          history.push({ kind: "observation", streamId: row.streamId, ...observation });
-        }
+        history.push(
+          ...displayReadings(device.id, row.observations, {
+            kind: "observation" as const,
+            streamId: row.streamId,
+          }).reverse(),
+        );
         if (row.kind === "gap" || row.gapBeforeBaseline) history.push({ kind: "gap", ...marker });
         if (history.length > historyLimit) break;
       }
@@ -194,13 +226,29 @@ async function listDevices(
       return {
         ...deviceStatus(device),
         ...recent,
-        readings: readings(current.slice(0, agentLimit).map(({ value }) => value)),
+        readings: displayReadings(
+          device.id,
+          current.slice(0, agentLimit).map(({ value }) => value),
+          {},
+        ),
         readingsTruncated: current.length > agentLimit,
         history: history.slice(0, historyLimit),
         historyTruncated: history.length > historyLimit,
       };
     }),
   );
+  const keys = [...runs.values()].map(({ deviceId, agentSessionId }) => ({
+    deviceId,
+    agentSessionId,
+  }));
+  const profiles = await monitorProfiles(db, access, keys);
+  for (const [key, { rows }] of runs) {
+    const run = profiles.get(key);
+    if (!run) continue;
+    const { profile, releasedAt, suggestion, firstStreamId, assignmentRevision } = run;
+    for (const row of rows)
+      Object.assign(row, { profile, releasedAt, suggestion, firstStreamId, assignmentRevision });
+  }
   return { items, truncated, restartedAlerts };
 }
 
