@@ -159,9 +159,9 @@ The platform admin user page shows the source of each grant and labels the reser
 
 Select **DevAxis** or **Overview** to open the overview. On a narrow screen, select **Open menu** first. On a wide screen, select **Collapse sidebar** to show only the icons. Move the pointer to an icon or use Tab to see its label. Select **Expand sidebar** to show all labels. The [sidebar cookie](security.md#sidebar-preference-implemented-u1) keeps this setting on page loads.
 
-You can follow navigation links before JavaScript starts. On a narrow screen, select the area outside the menu to close it. If the browser does not support popovers, the navigation stays on the page. **Sign out** stays disabled until JavaScript is ready. **Send feedback** appears when the form is ready.
+You can follow navigation links before JavaScript starts. On a narrow screen, select the area outside the menu to close it. If the browser does not support popovers, the navigation stays on the page. **Sign out** and **Collapse sidebar** stay disabled until JavaScript is ready. **Send feedback** appears when the form is ready.
 
-Open the workspace switch below the logo. **Personal** opens the overview. Each Team link shows your role and opens the Team project list. Select **More Teams** to load the next page. **Team invitations** opens the inbox. **Create Team** moves focus to **Team workspaces** above the form on the overview.
+Open the workspace switch below the logo. **Personal** opens the overview. Each Team link shows your role and opens the Team project list. Select **More Teams** to load the next page. After the last page, **All Teams shown** replaces the button. **Team invitations** opens the inbox. **Create Team** moves focus to **Team workspaces** above the form on the overview.
 
 The server checks membership before it builds the workspace links. A Team Member sees **Projects**, **Work status**, and **Online presence**. The project page still has the timer, tasks, and received reports. The owner also has links to **Time overview**, clients, the cost report, members and workspace settings. A Team administrator has a link to workspace settings. Each page and API operation checks access separately.
 
@@ -179,6 +179,8 @@ The header shows the page title, workspace name, **Beta**, and **Send feedback**
 Server components run outside the `/api/v1` handler and outside a request context. Their log lines have no `requestId`.
 
 An unexpected error in the page data loading is logged as `page.unhandled_error` with `error: { name, code }` only. The page then throws a generic error (`Page request failed`) and the error page shows. Refer to "Server component errors" in [docs/security.md](security.md).
+
+If a frame read fails, the server logs only the error class and safe code as `page.unhandled_error`. The server returns HTTP 200 so that you can read the error and select **Try again** without JavaScript.
 
 ## Deviations from the plan
 

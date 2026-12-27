@@ -780,6 +780,9 @@ test("navigation and the open switch pass accessibility checks in both themes", 
       ).toHaveCount(20);
       await expectNoHorizontalScroll(page);
       expect(await scanAccessibility(page)).toEqual([]);
+      await page.getByRole("button", { name: "More Teams" }).press("Enter");
+      await expect(page.getByText("All Teams shown")).toBeFocused();
+      expect(await scanAccessibility(page)).toEqual([]);
     }
   }
 });
@@ -1075,6 +1078,10 @@ test.describe("paging the workspace switch", () => {
   test("a press keeps its Team across the next response", async ({ page }) => {
     await signUp(page, E2E_USERS.shellPaging);
     await seedWorkspacePageTeams("shellPaging", "Collection", 45);
+    let requests = 0;
+    page.on("request", (request) => {
+      if (request.url().includes("/api/v1/workspaces?")) requests++;
+    });
     const session = await page.context().newCDPSession(page);
     const list = page.locator("details[open] > div");
     const more = list.getByRole("button", { name: "More Teams" });
@@ -1092,7 +1099,7 @@ test.describe("paging the workspace switch", () => {
           await page.goto("/app/settings");
           if (width === 390) await page.locator("#open-menu").click();
           await workspaceSwitch(page).click();
-          // The second response keeps the button. The last response removes it.
+          // The last response replaces the button with text.
           if (last) {
             await more.scrollIntoViewIfNeeded();
             const top = await list.evaluate((el) => el.scrollTop);
@@ -1131,21 +1138,17 @@ test.describe("paging the workspace switch", () => {
                 await page.mouse.move(x, y);
                 await page.mouse.down();
               } else await touchAt("touchStart", x, y);
-              const done = page.waitForResponse(/\/api\/v1\/workspaces\?.*cursor=/);
-              release();
-              await (await done).finished();
-              await page.evaluate(
-                () =>
-                  new Promise<void>((resolve) =>
-                    requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-                  ),
-              );
               await expect(loading).toBeVisible();
               expect(await loading.boundingBox()).toEqual(box);
+              const count = requests;
+              release();
+              await expect(list.locator("a[id]")).toHaveCount(40);
+              expect(await list.evaluate((el) => el.scrollTop)).toBe(bottom);
               if (mode === "mouse") await page.mouse.up();
               else await touchAt("touchEnd");
               await expect(list.locator("a[id]")).toHaveCount(40);
               await expect(page).toHaveURL("/app/settings");
+              expect(requests).toBe(count);
               continue;
             }
             if (scroll) {

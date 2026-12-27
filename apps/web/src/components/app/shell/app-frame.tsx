@@ -126,12 +126,24 @@ export async function AppFrame({
         brand={brand}
         toggle={<Icon name="panel" />}
       >
-        <WorkspaceSwitch name={workspace?.name}>
-          <Icon name={team ? "team" : "person"} />
-          <span className="sidebar-label min-w-0 flex-1 truncate">
-            {workspace?.name ?? "Workspaces"}
-          </span>
-          <Icon name="switch" className="sidebar-detail text-muted-foreground" />
+        <WorkspaceSwitch
+          summary={
+            <summary
+              aria-label={"Switch workspace" + (workspace?.name ? " · " + workspace.name : "")}
+              className="flex min-h-11 list-none items-center gap-2 rounded-lg border border-input bg-popover px-3 font-medium hover:bg-muted [&::-webkit-details-marker]:hidden"
+            >
+              <Icon name={team ? "team" : "person"} />
+              <span className="sidebar-label min-w-0 flex-1 truncate">
+                {workspace?.name ?? "Workspaces"}
+              </span>
+              <Icon name="switch" className="sidebar-detail text-muted-foreground" />
+            </summary>
+          }
+        >
+          <a href="/app">Personal</a>
+          <a href="/app/invitations">Team invitations</a>
+          <a href="/app?help=team-workspaces">Create Team</a>
+          <hr />
         </WorkspaceSwitch>
         <nav aria-label="Workspace navigation" className="grid gap-1">
           <NavigationLink href="/app">

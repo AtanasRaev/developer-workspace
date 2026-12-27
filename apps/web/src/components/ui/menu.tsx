@@ -3,12 +3,10 @@ import { type ReactNode, useEffect, useEffectEvent, useRef } from "react";
 
 // A native disclosure keeps links in the normal Tab order.
 export function Menu({
-  label,
   summary,
   onToggle,
   children,
 }: {
-  label: string;
   summary: ReactNode;
   onToggle: (open: boolean) => void;
   children: ReactNode;
@@ -20,17 +18,45 @@ export function Menu({
   });
   useEffect(() => {
     restore();
-    function dismiss(event: Event) {
-      const element = menu.current;
-      if (element?.open && event.target instanceof Node && !element.contains(event.target))
-        element.open = false;
+    const element = menu.current!;
+    const events = new AbortController();
+    const options = { capture: true, signal: events.signal };
+    // A disabled control cannot start an action, even if it becomes enabled.
+    const presses = new Map<number, Element | null>();
+    let last: number;
+    function control(event: MouseEvent) {
+      return (event.target as Element).closest?.("a,button,summary");
     }
-    document.addEventListener("pointerdown", dismiss);
-    document.addEventListener("focusin", dismiss);
-    return () => {
-      document.removeEventListener("pointerdown", dismiss);
-      document.removeEventListener("focusin", dismiss);
-    };
+    function dismiss(event: Event) {
+      if (!element.contains(event.target as Node)) element.open = false;
+    }
+    document.addEventListener("focusin", dismiss, options);
+    document.addEventListener(
+      "pointerdown",
+      (event) => {
+        dismiss(event);
+        last = event.pointerId;
+        presses.delete(last);
+        const start = control(event);
+        if (start && element.contains(start))
+          presses.set(last, start.getAttribute("aria-disabled") === "true" ? null : start);
+      },
+      options,
+    );
+    document.addEventListener("pointercancel", (event) => presses.delete(event.pointerId), options);
+    // A touch can produce a click on a different control after the disclosure closes.
+    function activate(event: PointerEvent) {
+      if (!event.detail) return;
+      const id = event.pointerId ?? last;
+      const start = presses.get(id);
+      if (presses.delete(id) && (!start || start !== control(event))) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+    }
+    document.addEventListener("click", activate, options);
+    document.addEventListener("auxclick", activate, options);
+    return () => events.abort();
   }, []);
   return (
     <details
@@ -53,16 +79,9 @@ export function Menu({
         }
       }}
     >
-      <summary
-        aria-label={label}
-        className="flex min-h-11 list-none items-center gap-2 rounded-lg border border-input bg-popover px-3 font-medium hover:bg-muted [&::-webkit-details-marker]:hidden"
-      >
-        {summary}
-      </summary>
+      {summary}
       {/* On wide screens the layer is fixed beside the sidebar. */}
-      <div className="absolute top-full right-0 left-10 z-20 mt-1 grid max-h-[min(50dvh,100dvh-9rem)] auto-rows-max gap-1 overflow-y-auto overscroll-contain rounded-lg border bg-popover p-2 shadow-lg [overflow-anchor:none] lg:fixed lg:top-16 lg:right-auto lg:left-[var(--switch-left,var(--spacing-sidebar))] lg:max-h-[calc(100dvh-5rem)] lg:w-72">
-        {children}
-      </div>
+      <div className="workspace-list">{children}</div>
     </details>
   );
 }

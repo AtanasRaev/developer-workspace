@@ -5,14 +5,18 @@ import { Menu } from "@/components/ui/menu";
 import { WORKSPACE_ROLE_LABELS } from "../workspace-role-labels";
 
 type Choice = Pick<WorkspaceListItem, "id" | "name" | "role" | "type">;
-const link = "block rounded-md px-2 py-2 wrap-anywhere hover:bg-muted focus-visible:bg-muted";
 
-export function WorkspaceSwitch({ name, children }: { name?: string; children: ReactNode }) {
+export function WorkspaceSwitch({
+  summary,
+  children,
+}: {
+  summary: ReactNode;
+  children: ReactNode;
+}) {
   const request = useRef<AbortController | null>(null);
   const [items, setItems] = useState<Choice[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
-  const [status, setStatus] = useState<"idle" | "loading" | "error">("idle");
-  const release = useRef<Promise<void> | undefined>(undefined);
+  const [status, setStatus] = useState<"idle" | "loading" | "error" | "end">("idle");
   const focusTarget = useRef<string | null>(null);
   useEffect(() => () => request.current?.abort(), []);
   useLayoutEffect(() => {
@@ -23,6 +27,7 @@ export function WorkspaceSwitch({ name, children }: { name?: string; children: R
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
+    const active = document.activeElement;
     const top = button?.parentElement?.scrollTop;
     if (button) {
       const cancel = () => {
@@ -48,19 +53,13 @@ export function WorkspaceSwitch({ name, children }: { name?: string; children: R
       if (!response.ok) throw new Error();
       const { data, pagination }: { data: Choice[]; pagination: Pagination } =
         await response.json();
-      await release.current;
       if (controller.signal.aborted) return;
       const next = data.filter((item) => item.type === "TEAM");
       setItems(after ? [...items, ...next] : next);
       setCursor(pagination.nextCursor);
-      setStatus("idle");
-      if (
-        button &&
-        document.activeElement === button &&
-        button.parentElement?.scrollTop === top &&
-        next[0]
-      )
-        focusTarget.current = "choice-" + next[0].id;
+      setStatus(after && !pagination.nextCursor ? "end" : "idle");
+      if (button && document.activeElement === active && button.parentElement?.scrollTop === top)
+        focusTarget.current = next[0] ? "choice-" + next[0].id : "teams-end";
     } catch {
       if (!controller.signal.aborted) setStatus("error");
     }
@@ -73,57 +72,35 @@ export function WorkspaceSwitch({ name, children }: { name?: string; children: R
         setCursor(null);
         if (open) void load(null);
       }}
-      label={"Switch workspace" + (name ? " · " + name : "")}
-      summary={children}
+      summary={summary}
     >
-      <a className={link} href="/app">
-        Personal
-      </a>
-      <a className={link} href="/app/invitations">
-        Team invitations
-      </a>
-      <a className={link} href="/app?help=team-workspaces">
-        Create Team
-      </a>
-      <hr />
+      {children}
       {items.map((team) => (
-        <a
-          id={"choice-" + team.id}
-          key={team.id}
-          href={"/app/workspaces/" + team.id + "/projects"}
-          className={link}
-        >
+        <a id={"choice-" + team.id} key={team.id} href={"/app/workspaces/" + team.id + "/projects"}>
           {team.name}{" "}
           <span className="block text-xs text-muted-foreground">
             Team · {WORKSPACE_ROLE_LABELS[team.role]}
           </span>
         </a>
       ))}
-      {(cursor || status !== "idle") && (
-        <button
-          className={link + " text-left text-accent-foreground"}
-          type="button"
-          aria-disabled={status === "loading"}
-          onPointerDown={(event) => {
-            // Keep the loading row under a second press until the browser finishes the tap.
-            if (status !== "loading") return;
-            const row = event.currentTarget;
-            row.setPointerCapture(event.pointerId);
-            release.current = new Promise((resolve) => {
-              row.addEventListener(
-                "lostpointercapture",
-                () => requestAnimationFrame(() => resolve()),
-                { once: true },
-              );
-            });
-          }}
-          onClick={(event) =>
-            status !== "loading" &&
-            void load(cursor, event.detail === 0 ? event.currentTarget : undefined)
-          }
-        >
-          {status === "loading" ? "Loading…" : cursor ? "More Teams" : "Retry"}
-        </button>
+      {status === "end" ? (
+        <p id="teams-end" tabIndex={-1} className="px-2 py-2">
+          All Teams shown
+        </p>
+      ) : (
+        (cursor || status !== "idle") && (
+          <button
+            className="text-left text-accent-foreground"
+            type="button"
+            aria-disabled={status === "loading"}
+            onClick={(event) =>
+              status !== "loading" &&
+              void load(cursor, event.detail === 0 ? event.currentTarget : undefined)
+            }
+          >
+            {status === "loading" ? "Loading…" : cursor ? "More Teams" : "Retry"}
+          </button>
+        )
       )}
       {status === "error" && <p role="alert">Could not load Teams. Try again.</p>}
     </Menu>
