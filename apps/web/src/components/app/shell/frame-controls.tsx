@@ -119,7 +119,7 @@ export function Sidebar({
       id="server-menu"
       popover="auto"
       ref={panel}
-      className="static m-0 block w-full max-w-none shrink-0 border-0 bg-transparent p-0 text-foreground lg:sticky lg:top-0 lg:h-dvh lg:w-auto print:hidden"
+      className="static m-0 block w-full max-w-none shrink-0 border-0 bg-transparent p-0 text-foreground lg:sticky lg:top-0 lg:h-dvh lg:w-auto"
       onClick={(event) => {
         if (
           !event.defaultPrevented &&

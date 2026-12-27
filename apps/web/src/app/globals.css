@@ -123,8 +123,22 @@
   }
 }
 
-html:has(.side-panel:modal, #server-menu:popover-open) {
-  overflow: hidden;
+@media screen {
+  html:has(.side-panel:modal) {
+    overflow: hidden;
+  }
+  html:has(#server-menu:popover-open) {
+    overflow: hidden;
+  }
+}
+
+@media print {
+  #server-menu,
+  dialog,
+  #server-menu::backdrop,
+  dialog::backdrop {
+    display: none;
+  }
 }
 
 @media (width >= 64rem) {

@@ -155,7 +155,34 @@ test("the owner prepares billing from saved time and reconciles the report", asy
     await expect(page.getByRole("listitem").filter({ hasText: "18.1234" })).toHaveText(
       /18\.1234\s*3 s · 0\.02 EUR/,
     );
-    await page.emulateMedia({ media: "screen" });
+    await page.emulateMedia({ media: null });
+    const invoiceText = async () => {
+      const pdf = await page.pdf({ format: "A4" });
+      return (await extractText(new Uint8Array(pdf), { mergePages: true })).text;
+    };
+    const closed = await invoiceText();
+    expect(closed).toContain("Draft invoice");
+    await page.getByRole("button", { name: "Open menu" }).click();
+    const menu = page.getByRole("dialog", { name: "Navigation" });
+    await expect(menu).toBeVisible();
+    await expect(menu).toContainText(E2E_USERS.invoiceOwner.name);
+    await expect(menu).toContainText("E2E Invoice Team");
+    await expect(page.locator("html")).toHaveCSS("overflow", "hidden");
+    const printed = await invoiceText();
+    expect(printed).toEqual(closed);
+    expect(printed).not.toContain(E2E_USERS.invoiceOwner.name);
+    expect(printed).not.toMatch(
+      /Owner|E2E Invoice Team|DevAxis|Overview|Projects|Account settings|Sign out/i,
+    );
+    await page.emulateMedia({ media: "print" });
+    await expect(page.locator("html")).not.toHaveCSS("overflow", "hidden");
+    await expect(menu).toBeHidden();
+    await page.emulateMedia({ media: null });
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Send feedback" }).click();
+    await expect(page.getByRole("dialog", { name: "Send feedback" })).toBeVisible();
+    expect(await invoiceText()).toEqual(closed);
+    await page.keyboard.press("Escape");
     const printPath = new URL(page.url()).pathname;
 
     await expect((await teammate.request.get(project.path)).text()).resolves.not.toContain(
