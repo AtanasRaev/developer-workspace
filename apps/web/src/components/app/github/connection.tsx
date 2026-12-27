@@ -230,7 +230,7 @@ export function Connection({ api, archived, owner, userId, sharing, callback }: 
     reload((n) => n + 1);
   }
   async function save(input: GitHubFlowWrite | GitHubRepositoryWrite) {
-    if (!owner || action.current || pending) return;
+    if (!owner || action.current || pending || changing) return;
     const controller = new AbortController();
     action.current = controller;
     authorization.current = input.action === "start";
@@ -417,6 +417,7 @@ export function Connection({ api, archived, owner, userId, sharing, callback }: 
             </p>
             <div className="flex flex-wrap gap-2">
               <Button
+                disabled={changing}
                 ref={(node) => {
                   node?.focus();
                 }}

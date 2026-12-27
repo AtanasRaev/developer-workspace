@@ -112,7 +112,7 @@ export default function Browser({
   const changes = useChanges(() => {
     if (
       loadButton.current?.closest("section")?.contains(document.activeElement) &&
-      document.activeElement?.closest("li,[data-retry]")
+      document.activeElement?.closest("ul > li")
     )
       loadButton.current.focus();
     reload();
@@ -247,7 +247,6 @@ export default function Browser({
               <>
                 <p className="wrap-anywhere">{changes.outcome.retry.description}</p>
                 <Button
-                  data-retry
                   onClick={() => {
                     loadButton.current?.focus();
                     void changes.send(changes.outcome!.retry!);
