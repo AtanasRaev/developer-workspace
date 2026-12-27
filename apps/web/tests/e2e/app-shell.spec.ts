@@ -731,6 +731,9 @@ test.describe("narrow navigation", () => {
       await expect(signOut).toBeDisabled();
       await expect(signOut).toHaveJSProperty("form", null);
       await expect(open).toBeFocused();
+      // The server can send the menu before the overview content.
+      await expect(page.locator("main")).toBeAttached();
+      await expect(page.getByText("Loading…", { exact: true })).toHaveCount(0);
       await checkTree(false);
     } finally {
       release();
@@ -915,6 +918,11 @@ test("a sign-out that the server cannot confirm stays on the page and can be rep
   const control = (await button.boundingBox())!;
   expect(hint.x).toBeGreaterThanOrEqual(control.x + control.width);
   expect(await scanAccessibility(page)).toEqual([]);
+
+  const cookie = (await page.context().cookies()).find(({ name }) => name === "devaxis-sidebar");
+  expect(cookie?.value).toBe("collapsed");
+  await page.reload();
+  await expect(page.locator("aside")).toHaveCSS("width", "70px");
 
   await page.unroute(path);
   await button.click();
