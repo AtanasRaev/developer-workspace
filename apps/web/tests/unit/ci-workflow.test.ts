@@ -387,6 +387,33 @@ describe("ci.yml", () => {
     }
   });
 
+  it.each(["integration", "e2e"])(
+    "covers each %s file once with the real test lists",
+    { timeout: 30_000 },
+    (kind) => {
+      const browser = kind === "e2e";
+      const cwd = join(WORKFLOWS, "../../apps/web");
+      const env = {
+        ...process.env,
+        // Playwright validates the URL on --list. This command makes no connection.
+        TEST_DATABASE_URL:
+          process.env.TEST_DATABASE_URL ?? workflow.toJS().jobs.e2e.env.TEST_DATABASE_URL,
+        DEVWS_E2E_BILLING_ENABLED: "0",
+      };
+      const list = (command: string, args: string[]) =>
+        JSON.parse(execFileSync(command, args, { cwd, env, encoding: "utf8" }));
+      const report = browser
+        ? list("playwright", ["test", "--list", "--reporter=json"]).suites
+        : list("vitest", ["list", "--project", "integration", "--filesOnly", "--json"]);
+      const expected = report.map(({ file }: { file: string }) => file).sort();
+      const shards = list("node", ["../../.github/scripts/integration-shard.mjs", "--list", kind]);
+      expect(shards).toHaveLength(browser ? 3 : 4);
+      const files = shards.flatMap(({ files }: { files: string[] }) => files);
+      expect(new Set(files).size).toBe(files.length);
+      expect(files.sort()).toEqual(expected);
+    },
+  );
+
   it("reads each Verify input from its own dependency", () => {
     expect(workflow.toJS().jobs.verify.steps[0].env).toEqual({
       CHANGES: "${{ needs.changes.result }}",
@@ -398,6 +425,9 @@ describe("ci.yml", () => {
       SHARD_3: "${{ needs.integration.outputs.shard_3 }}",
       SHARD_4: "${{ needs.integration.outputs.shard_4 }}",
       E2E: "${{ needs.e2e.result }}",
+      E2E_1: "${{ needs.e2e.outputs.shard_1 }}",
+      E2E_2: "${{ needs.e2e.outputs.shard_2 }}",
+      E2E_3: "${{ needs.e2e.outputs.shard_3 }}",
       COMPOSE: "${{ needs.compose-smoke.result }}",
     });
   });
@@ -417,6 +447,9 @@ describe("ci.yml", () => {
       SHARD_2: "success",
       SHARD_3: "success",
       SHARD_4: "success",
+      E2E_1: "success",
+      E2E_2: "success",
+      E2E_3: "success",
     };
     const check = (env: Record<string, string>) =>
       spawnSync("bash", ["-c", script], {
@@ -444,10 +477,14 @@ describe("ci.yml", () => {
       SHARD_2: "",
       SHARD_3: "",
       SHARD_4: "",
+      E2E_1: "",
+      E2E_2: "",
+      E2E_3: "",
     };
     for (const key of Object.keys(shards)) {
       expect(check({ [key]: "" })).toBe(1);
       expect(check({ [key]: "failure" })).toBe(1);
+      expect(check({ [key]: "skipped" })).toBe(1);
       expect(check({ ...docs, [key]: "success" })).toBe(1);
     }
     expect(check(docs)).toBe(0);
@@ -456,14 +493,19 @@ describe("ci.yml", () => {
     expect(check({ ...docs, E2E: "failure" })).toBe(1);
   });
 
-  it("starts a guarded database before migrations in all four shards and E2E", () => {
+  it("starts a guarded database before migrations in all integration and E2E shards", () => {
     expect(workflow.toJS().jobs.integration.strategy).toEqual({
       "fail-fast": false,
       matrix: { shard: [1, 2, 3, 4] },
     });
+    expect(workflow.toJS().jobs.e2e.strategy).toEqual({
+      "fail-fast": false,
+      matrix: { shard: [1, 2, 3] },
+    });
     for (const name of ["integration", "e2e"]) {
       const suite = job(name);
       if (!isMap(suite)) throw new Error("Expected a test job");
+      expect(suite.get("runs-on")).toBe("ubuntu-24.04");
       expect(suite.has("services")).toBe(false);
       expect(suite.getIn(["env", "TEST_DATABASE_URL"])).toMatch(/_test$/);
       expect(suite.get("timeout-minutes")).toBe(45);
@@ -476,6 +518,13 @@ describe("ci.yml", () => {
         new URL(String(suite.getIn(["env", "TEST_DATABASE_URL"]))).password,
       );
       expect(commands[start + 1]).toBe("pnpm --filter @devws/web db:test:deploy");
+      expect(steps.getIn([start, "if"])).toBeUndefined();
+      expect(steps.getIn([start + 1, "if"])).toBeUndefined();
+      const testStep = name === "e2e" ? "E2E tests" : "Run the integration shard";
+      const index = steps.items.findIndex(
+        (step) => isMap(step) && String(step.get("name")).startsWith(testStep),
+      );
+      expect(start + 1).toBeLessThan(index);
     }
   });
 
@@ -487,17 +536,64 @@ describe("ci.yml", () => {
     expect(commands[2]).toMatch(/^docker compose build /);
   });
 
-  it("runs the enabled billing browser test after the default E2E suite", () => {
-    const steps = ci.split("\n      - name: ");
-    const regular = steps.findIndex((step) => step.startsWith("E2E tests (after"));
-    const billing = steps.findIndex((step) => step.startsWith("E2E billing controls"));
-    expect(regular).toBeGreaterThanOrEqual(0);
-    expect(billing).toBe(regular + 1);
-    expect(steps[regular]).toContain('DEVWS_E2E_BILLING_ENABLED: "0"');
-    expect(steps[billing]).toContain('DEVWS_E2E_BILLING_ENABLED: "1"');
-    expect(steps[billing]).toContain("pnpm test:e2e billing.spec.ts");
-    expect(steps[billing]).not.toMatch(/^\s*if:/m);
-  });
+  it(
+    "runs billing once and reports each E2E shard only after its tests pass",
+    { timeout: 30_000 },
+    () => {
+      const steps = ci.split("\n      - name: ");
+      const regular = steps.findIndex((step) => step.startsWith("E2E tests (after"));
+      const billing = steps.findIndex((step) => step.startsWith("E2E billing controls"));
+      expect(regular).toBeGreaterThanOrEqual(0);
+      expect(billing).toBe(regular + 1);
+      expect(steps[regular]).toContain('DEVWS_E2E_BILLING_ENABLED: "0"');
+      expect(steps[billing]).toContain('DEVWS_E2E_BILLING_ENABLED: "1"');
+      expect(steps[billing]).toContain("pnpm test:e2e billing.spec.ts");
+      const e2e = workflow.toJS().jobs.e2e;
+      expect(e2e.name).toBe("E2E ${{ matrix.shard }}/3");
+      expect(
+        e2e.steps.filter(
+          (step: { env?: { DEVWS_E2E_BILLING_ENABLED?: string } }) =>
+            step.env?.DEVWS_E2E_BILLING_ENABLED === "1",
+        ),
+      ).toHaveLength(1);
+      const run = e2e.steps.find((step: { name: string }) =>
+        step.name.startsWith("E2E tests (after"),
+      );
+      expect(e2e["continue-on-error"]).toBeUndefined();
+      expect(e2e.steps.filter((step: { id?: string }) => step.id === "tests")).toHaveLength(1);
+      const enabled = e2e.steps[e2e.steps.indexOf(run) + 1];
+      const output = e2e.steps[e2e.steps.indexOf(run) + 2];
+      expect(run.if).toBeUndefined();
+      expect(run.env.SHARD).toBe("${{ matrix.shard }}");
+      expect(run.run).toBe(
+        'node apps/web/scripts/with-font-fixture.ts pnpm --filter @devws/web exec node ../../.github/scripts/integration-shard.mjs "$SHARD" e2e',
+      );
+      expect(enabled.if).toBe("matrix.shard == 1");
+      expect(enabled.run).toBe(
+        "node apps/web/scripts/with-font-fixture.ts pnpm test:e2e billing.spec.ts",
+      );
+      expect(output.id).toBe("tests");
+      expect(e2e.steps.indexOf(output)).toBe(e2e.steps.length - 2);
+      expect(output.if).toBeUndefined();
+      expect(output.env.SHARD).toBe("${{ matrix.shard }}");
+      for (const step of [run, enabled, output]) expect(step["continue-on-error"]).toBeUndefined();
+      expect(e2e.steps.at(-1).with.name).toBe("playwright-results-${{ matrix.shard }}");
+      const dir = mkdtempSync(join(tmpdir(), "devws-ci-e2e-"));
+      try {
+        for (const shard of [1, 2, 3]) {
+          expect(e2e.outputs[`shard_${shard}`]).toBe(`\${{ steps.tests.outputs.shard_${shard} }}`);
+          const file = join(dir, String(shard));
+          const result = spawnSync("bash", ["-ec", output.run], {
+            env: { NODE_ENV: "test", SHARD: String(shard), GITHUB_OUTPUT: file },
+          });
+          expect(result.status).toBe(0);
+          expect(readFileSync(file, "utf8")).toBe(`shard_${shard}=success\n`);
+        }
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("limits E2E to 45 minutes and installs only the Chromium headless shell with its dependencies", () => {
     const e2e = job("e2e");
