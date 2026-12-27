@@ -1,3 +1,4 @@
+import { HerdrProfileSession } from "./herdr-profiles.ts";
 import { z } from "zod";
 import { herdrTargetLabelMaxLength, herdrTargetSearchMaxLength } from "./herdr-target-values.ts";
 import {
@@ -85,6 +86,7 @@ export type HerdrAlertCursor = z.output<typeof AlertCursorQuery>;
 
 export const HerdrMonitoringQuery = z
   .strictObject({
+    profiles: z.literal("true").optional(),
     olderAlerts: AlertCursorQuery.optional(),
     newerAlerts: AlertCursorQuery.optional(),
     deviceId: HerdrId.optional(),
@@ -92,6 +94,7 @@ export const HerdrMonitoringQuery = z
       .meta({ pattern: "^(?:[1-9]|1[0-9]|20)$" })
       .optional(),
   })
+  .refine(({ profiles, deviceLimit }) => !profiles || deviceLimit === undefined)
   .refine(({ olderAlerts, newerAlerts }) => !olderAlerts || !newerAlerts)
   .refine(({ deviceId, deviceLimit }) => !deviceId || deviceLimit === undefined);
 export type HerdrMonitoringQuery = z.infer<typeof HerdrMonitoringQuery>;
@@ -112,7 +115,17 @@ const milliseconds = z.record(
 // The server rejects extra fields. Clients discard them before they build MCP results.
 function monitoringSchemas(strict: boolean) {
   const object = strict ? z.strictObject : z.object;
-  const reading = strict ? HerdrReading.strict() : HerdrReading;
+  const reading = strict
+    ? HerdrReading.strict().extend(
+        HerdrProfileSession.pick({
+          firstStreamId: true,
+          assignmentRevision: true,
+          profile: true,
+          releasedAt: true,
+          suggestion: true,
+        }).partial().shape,
+      )
+    : HerdrReading;
   const HerdrAssociation = object({
     id: HerdrId,
     agent: strict ? HerdrAgentIdentity : HerdrAgentIdentity.strip(),

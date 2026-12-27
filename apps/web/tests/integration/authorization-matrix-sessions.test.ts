@@ -9,6 +9,7 @@ import { getDb } from "@/lib/db";
 import { uuidv7 } from "@/lib/uuidv7";
 import {
   createPersonalResources,
+  profileFixture,
   createWorkspaceFixture,
   date,
   expectDenied,
@@ -395,7 +396,12 @@ async function prepare(operation: Operation, principal: Principal, allowed: bool
   // Personal-only child records cannot exist in a Team workspace. Use a saved Personal
   // record when the request targets the unsupported workspace type.
   const extended = "agent" in base ? base : personal;
+  const assignment =
+    apiAuthorizationMatrix[op]!.session === "profileOwner"
+      ? await profileFixture(personalId, people.personalOwner)
+      : undefined;
   const params = {
+    profileId: assignment?.profileId ?? fixtureId,
     id,
     projectId,
     taskId,
@@ -658,6 +664,10 @@ async function prepare(operation: Operation, principal: Principal, allowed: bool
         observations: [],
       },
     },
+    createHerdrProfile: { body: { name: "Matrix profile" }, status: 201 },
+    updateHerdrProfile: { body: { revision: 1, role: "WORKER" } },
+    deleteHerdrProfile: { body: { revision: 1 } },
+    changeHerdrAssignments: { body: assignment },
     enrollHerdrDevice: { body: { enroll: true }, status: 201 },
     renameHerdrDevice: { body: { name: "Desk" } },
     revokeHerdrDevice: { body: {} },
@@ -714,9 +724,9 @@ async function validateSuccess(operation: Operation, response: Response, status:
 }
 
 it("has one case per published operation and session principal", () => {
-  expect(operations).toHaveLength(115);
+  expect(operations).toHaveLength(121);
   expect(principals).toHaveLength(10);
-  expect(cases).toHaveLength(1150);
+  expect(cases).toHaveLength(1210);
   expect(
     new Set(cases.map(({ operationId, principal }) => `${operationId}:${principal}`)).size,
   ).toBe(cases.length);

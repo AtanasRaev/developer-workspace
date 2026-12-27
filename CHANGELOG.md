@@ -4,6 +4,12 @@ All notable changes to this project are in this file. The format is based on [Ke
 
 ## [Unreleased]
 
+### Agent profiles (Implemented, B3)
+
+- The Personal owner can [create and edit profiles](docs/api.md#agent-profiles-implemented-b3), assign durable sessions and confirm or dismiss suggestions. Replacements start unassigned. A move or archive keeps the previous label up to the release time. The workspace export includes profiles and session counts by device and profile. The API returns all matching profiles in one response. Session history uses cursor pagination. The profile pages are planned.
+
+<!-- api-breaking-change-approved: sha256:ad934c227f40ecfc933ad528aa26b1844611f3f5a4f75cde0b9f81e26d37c2cc Only the optional fields profile, releasedAt, suggestion, firstStreamId and assignmentRevision changed inside the monitor response union. The server sends them only with profiles=true. Existing requests and MCP responses keep their original format. -->
+
 ### Added
 
 - The [project GitHub page](docs/frontend.md#project-github-page-implemented-u2) shows pull requests, commits, branches and issues. Personal and Team users can link these items to tasks and completed sessions. Task details and the Time page show saved attachments. The Owner can manage the connection from the GitHub page.
