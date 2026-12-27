@@ -47,44 +47,45 @@ function directCommand(argv: string[], client: string, app: AgentType) {
     )
       return false;
   }
-  const action = argv[index++];
-  if (action !== "exec" && action !== "run") return false;
+  if (argv[index++] !== "exec") return false;
   const values = ["-e", "--env", "-u", "--user", "-w", "--workdir"];
   const flags = ["-i", "--interactive"];
   if (compose) {
     flags.push("-T", "--no-TTY");
-    if (action === "exec") values.push("--index");
+    values.push("--index");
   } else {
     flags.push("-t", "-it", "-ti", "--tty");
     values.push("--env-file");
-  }
-  if (action === "run") {
-    flags.push("--rm");
-    values.push("--name", "-v", "--volume", "-p", "--publish");
-    if (compose) flags.push("--no-deps", "--service-ports");
   }
   if (!options(values, flags)) return false;
   const target = argv[index++];
   if (!target || target.startsWith("-") || /\s/.test(target)) return false;
   const command = argv[index];
-  return !!command && !/^[-]|[=\s\0]/.test(command) && program(command) === app;
+  return !!command && !/^[-]|[=\s\0]/.test(command) && allowed(app, program(command));
 }
 
-// Only the result of the classification survives this call. In particular,
-// no command argument is part of a client or process fingerprint.
-export function proofLevel(app: AgentType, name: string, argv: string[], start?: string) {
-  if (!start || app === "unknown") return "occupant";
+function allowed(app: AgentType, name: string) {
+  return app !== "unknown" && (name === app || (app === "claude" && name === "claude-code"));
+}
+
+// Use only fixed program names in the fingerprint. Never include a path or argument.
+export function classify(app: AgentType, name: string, argv: string[], start?: string) {
+  if (!start) return { level: "occupant", program: "" };
   const client = program(name);
   const executable = program(argv[0] ?? "");
-  if (
-    [client, executable].some(
-      (value) =>
-        shells.has(value) || value.endsWith(".sh") || value === "docker-compose" || value === "env",
-    )
-  )
-    return "occupant";
-  if (!clients.has(client) && !clients.has(executable)) return "process";
-  return clients.has(client) && client === executable && directCommand(argv, client, app)
-    ? "direct"
-    : "occupant";
+  const names = [client, executable];
+  const container = names.find((value) => clients.has(value));
+  if (container) {
+    const direct = client === executable && app !== "unknown" && directCommand(argv, client, app);
+    return { level: direct ? "direct" : "occupant", program: container };
+  }
+  const shell = names.find((value) => shells.has(value) || value === "env");
+  if (shell) return { level: "occupant", program: shell };
+  const runtime = names.find((value) => value === "node" || value === "bun");
+  const candidate = runtime
+    ? program(argv[1]?.startsWith("-") ? "" : (argv[1] ?? ""))
+    : names.find((value) => allowed(app, value));
+  if (candidate && allowed(app, candidate))
+    return { level: "process", program: runtime ? runtime + "/" + candidate : candidate };
+  return { level: "occupant", program: runtime ?? "" };
 }

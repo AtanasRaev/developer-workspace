@@ -15,6 +15,7 @@ type Run = {
   agentSessionId: string;
   agentType: AgentType;
   proof: string | null;
+  owner?: string;
   source?: string;
   since?: number;
 };
@@ -94,6 +95,7 @@ export class Sessions {
   readonly #finished = new Set<string>();
   // Temporary evidence lives for one uninterrupted series of inventories.
   readonly #temporary = new Map<string, { client: string; type: AgentType; id: string }>();
+  readonly #provisional = new Map<string, Run>();
   readonly #retry = new Set<string>();
   readonly #present = new Map<string, Run>();
   readonly owners: CoreKeys["owners"] = new Map();
@@ -168,9 +170,27 @@ export class Sessions {
   #restoreOwners() {
     if (this.#boot && this.#boot === this.#data.boot)
       for (const run of this.#data.open) {
-        if (run.source && run.proof && run.since !== undefined)
-          this.owners.set(run.source, { session: run.proof, time: run.since });
+        const owner = run.proof ?? run.owner;
+        if (run.source && owner && run.since !== undefined)
+          this.owners.set(run.source, { session: owner, time: run.since });
       }
+  }
+  uncertain({ session, client, slot }: CoreReading) {
+    return (
+      (!session && !client) ||
+      (!this.#boot && !!this.#data.boot && this.#data.open.some((run) => run.slotId === slot))
+    );
+  }
+  rememberReports(approval: Approval) {
+    let changed = false;
+    for (const run of this.#data.open) {
+      const owner = run.source && this.owners.get(run.source);
+      if (owner && owner.session === (run.proof ?? run.owner) && owner.time !== run.since) {
+        run.since = owner.time;
+        changed = true;
+      }
+    }
+    if (changed) this.#save(approval);
   }
   startInventory() {
     for (const slot of this.#temporary.keys())
@@ -194,6 +214,7 @@ export class Sessions {
     this.#temporary.clear();
   }
   finish(slot: string) {
+    this.#provisional.delete(slot);
     this.forget(slot);
     for (const run of [...this.#data.open, ...(this.pending?.after?.open ?? [])])
       if (run.slotId === slot) this.#finished.add(run.agentSessionId);
@@ -213,28 +234,34 @@ export class Sessions {
   }: Pick<CoreReading, "slot" | "session" | "agentType" | "source" | "since" | "client">) {
     if (this.#present.has(slot))
       throw new SessionError("Duplicate terminal slots. Check the local provider.");
-    const previous = this.#data.open.find((r) => r.slotId === slot);
     const proof = this.#boot ? session : null;
+    const match = (run: Run) =>
+      run.slotId === slot &&
+      run.proof === proof &&
+      run.agentType === agentType &&
+      !this.#finished.has(run.agentSessionId);
+    const pending = this.pending?.after;
+    const provisional = this.#provisional.get(slot);
     const same =
-      previous &&
       proof &&
-      this.#boot === this.#data.boot &&
-      previous.proof === proof &&
-      previous.agentType === agentType &&
-      !this.#finished.has(previous.agentSessionId);
+      ((provisional && match(provisional) ? provisional : undefined) ??
+        (pending?.boot === this.#boot ? pending.open.find(match) : undefined) ??
+        (this.#data.boot === this.#boot ? this.#data.open.find(match) : undefined));
     const temporary = this.#temporary.get(slot);
     const identity = client ?? session ?? source ?? "";
     const continued = !proof && temporary?.type === agentType && temporary.client === identity;
-    const agentSessionId = same ? previous.agentSessionId : continued ? temporary.id : randomUUID();
+    const agentSessionId = same ? same.agentSessionId : continued ? temporary.id : randomUUID();
     if (proof) this.forget(slot);
     else this.#temporary.set(slot, { client: identity, type: agentType, id: agentSessionId });
-    this.#present.set(slot, {
+    const run = {
       slotId: slot,
       agentSessionId,
       agentType,
       proof,
-      ...(proof ? { source, since: Date.parse(since) } : {}),
-    });
+      ...(source ? { source, since: Date.parse(since), owner: proof ? undefined : client } : {}),
+    };
+    this.#present.set(slot, run);
+    if (proof && !same) this.#provisional.set(slot, run);
     return { slotId: slot, agentSessionId };
   }
   plan() {
@@ -257,7 +284,7 @@ export class Sessions {
     }
     if (open.length > HERDR_MAX_BATCH) throw new SessionError(occupied);
     if (stored > 65536) throw new SessionError(full);
-    return { endedSessionIds, after: { open, stored, boot: this.#boot } };
+    return { endedSessionIds, after: { open, stored, boot: this.#boot ?? this.#data.boot } };
   }
   stage(approval: Approval, body: string, after?: Update) {
     if (this.pending || Buffer.byteLength(body) > HERDR_MAX_BODY_BYTES)
@@ -270,18 +297,25 @@ export class Sessions {
     this.#data.pending = { body, approvalId: approval.id, after };
     this.#save(approval);
   }
-  resolve(approval: Approval, accepted: boolean, minimum = 0, firstHeartbeat?: string) {
+  resolve(
+    approval: Approval,
+    accepted: HerdrSubmissionInput | false,
+    minimum = 0,
+    firstHeartbeat?: string,
+  ) {
     const pending = this.pending;
     if (!pending) throw new SessionError(lost);
     if (accepted) {
-      const input = HerdrSubmissionInput.parse(JSON.parse(pending.body));
       if (pending.after) {
         Object.assign(this.#data, pending.after);
+        for (const run of this.#data.open)
+          if (this.#provisional.get(run.slotId)?.agentSessionId === run.agentSessionId)
+            this.#provisional.delete(run.slotId);
         for (const id of this.#finished)
           if (!this.#data.open.some((r) => r.agentSessionId === id)) this.#finished.delete(id);
         this.#restoreOwners();
       }
-      minimum = Date.parse(input.sentAt) + (input.kind === "heartbeat" ? 0 : 1);
+      minimum = Date.parse(accepted.sentAt) + (accepted.kind === "heartbeat" ? 0 : 1);
     }
     this.#data.minimum = Math.max(this.minimum, minimum);
     if (firstHeartbeat) this.#data.pending = { body: firstHeartbeat, approvalId: approval.id };

@@ -41,6 +41,7 @@ export function checkHerdrCredential(deviceId: string, saved: string) {
 export class HerdrDelivery {
   readonly #expected?: string;
   #sessions?: Sessions;
+  #supported = false;
   #refresh = false;
   #lastBeat?: number;
   #conflicts = 0;
@@ -94,12 +95,12 @@ export class HerdrDelivery {
       return;
     }
     const book = new Sessions(this.#state, this.#binding, provider, this.#expected);
-    const supported = await supportsSessions(this.#url, signal);
+    this.#supported = await supportsSessions(this.#url, signal);
     if (signal.aborted) return;
     // Never replay an upload after withdrawal or a change of scope.
     if (book.pending && book.pending.approvalId !== approval.id) book.resolve(approval, false);
-    this.#sessions = supported || book.pending ? book : undefined;
-    book.mode(approval, this.#sessions ? "durable" : "legacy");
+    this.#sessions = this.#supported || book.pending ? book : undefined;
+    book.mode(approval, this.#supported ? "durable" : "legacy");
     if (book.minimum) this.#gap = true;
   }
   get sessions() {
@@ -213,10 +214,7 @@ export class HerdrDelivery {
       if (book?.pending) {
         // A saved baseline and its first beat form a barrier. A restart can
         // find either half here, even if the server saved it before the crash.
-        while (book.pending) {
-          const input = HerdrSubmissionInput.parse(JSON.parse(book.pending.body));
-          await this.#submit(approval, input, signal, permitted);
-        }
+        while (book.pending) await this.#submit(approval, undefined, signal, permitted);
         this.interrupt(true);
         this.#refresh = true;
         return;
@@ -267,6 +265,8 @@ export class HerdrDelivery {
           },
           signal,
           permitted,
+          3,
+          plan?.after,
         );
       } else {
         const observations = records.filter(
@@ -344,6 +344,11 @@ export class HerdrDelivery {
       if (!this.#blocked && !signal.aborted && permitted()) {
         this.#retryAt = this.#clock.monotonicNow() + 8_000;
       }
+    } finally {
+      if (!this.#supported && book && !book.pending) {
+        this.#sessions = undefined;
+        this.#refresh = true;
+      }
     }
   }
 
@@ -360,18 +365,18 @@ export class HerdrDelivery {
 
   async #submit(
     approval: Approval,
-    input: HerdrSubmissionInput,
+    next: HerdrSubmissionInput | undefined,
     signal: AbortSignal,
     permitted: () => boolean,
     attempts = 3,
+    after?: ReturnType<Sessions["plan"]>["after"],
   ) {
     const book = this.#sessions;
-    const body = book?.pending?.body ?? JSON.stringify(HerdrSubmissionInput.parse(input));
-    // On the first beat use the saved envelope, including its original send time.
-    if (book?.pending) input = HerdrSubmissionInput.parse(JSON.parse(body));
+    const saved = book?.pending?.body;
+    const input = HerdrSubmissionInput.parse(saved ? JSON.parse(saved) : next);
+    const body = saved ?? JSON.stringify(input);
     if (Buffer.byteLength(body) > HERDR_MAX_BODY_BYTES) throw new Error("HERDR_INTAKE_LIMIT");
-    if (book && !book.pending)
-      book.stage(approval, body, input.kind === "baseline" ? book.plan().after : undefined);
+    if (book && !saved) book.stage(approval, body, after);
     const sentAt = Date.parse(input.sentAt);
     const minimum = sentAt + (input.kind === "baseline" ? 1 : 0);
     for (let attempt = 0; attempt < attempts; attempt++) {
@@ -410,7 +415,7 @@ export class HerdrDelivery {
                   kind: "heartbeat",
                 })
               : undefined;
-          book.resolve(approval, true, 0, beat);
+          book.resolve(approval, input, 0, beat);
           this.#conflicts = 0;
         } else this.#state.confirmDelivery(approval, this.#binding, minimum);
         this.#baselineConflictBackoffMs = 0;

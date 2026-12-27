@@ -4,19 +4,36 @@ import { readFileSync, statSync, writeFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import {
-  agent,
+  agent as report,
   address,
   CORE_ID,
   foreground,
   temporaryRuntime,
   PLANTED,
 } from "./fixtures/herdr-core-server.ts";
+import { HerdrSubmissionInput } from "@devws/contracts/herdr-values";
 import { readCoreTerminals } from "./herdr-core-contract.ts";
-import { proofLevel } from "./herdr-proof.ts";
+import { classify } from "./herdr-proof.ts";
 import { processStart } from "./herdr-core-ipc.ts";
 import { HerdrLocalState } from "./herdr-local-state.ts";
 import { Sessions, bindingFor, bootIdentity, sessionStatus } from "./herdr-sessions.ts";
 
+function agent(slot: string, state = "working", app = "claude-code", pid = 101) {
+  return { ...report(slot, state, app, pid), foreground: { ...foreground(pid), name: app } };
+}
+function accept(book: Sessions, approval: Parameters<Sessions["resolve"]>[0]) {
+  book.resolve(approval, HerdrSubmissionInput.parse(JSON.parse(book.pending!.body)));
+}
+function proofLevel(...args: Parameters<typeof classify>) {
+  return classify(...args).level;
+}
+function native(app = "codex", pid = process.pid, time = 1000, program = app) {
+  return {
+    ...agent("t2", "working", app, pid),
+    status_ms: time,
+    foreground: { ...foreground(pid), name: program, argv: [program, PLANTED] },
+  };
+}
 async function setup(t: TestContext) {
   const { runtime, endpoint } = await temporaryRuntime(t);
   const state = new HerdrLocalState(runtime, Date.now, {}, "herdr-core");
@@ -37,12 +54,18 @@ async function setup(t: TestContext) {
         processStart: () => start,
         finished: (s) => sessions.finish(s),
       },
-    ).readings.map((r) => ({
-      ...sessions.identify(r),
-      agentType: r.agentType,
-      status: r.status,
-      provider: "herdr-core" as const,
-    }));
+    )
+      .readings.filter((r) => {
+        if (!sessions.uncertain(r)) return true;
+        sessions.retry(r.slot);
+        return false;
+      })
+      .map((r) => ({
+        ...sessions.identify(r),
+        agentType: r.agentType,
+        status: r.status,
+        provider: "herdr-core" as const,
+      }));
   };
   function stage(sessions: Sessions, rows: ReturnType<typeof list>) {
     const sentAt = new Date().toISOString();
@@ -75,7 +98,7 @@ test("only complete matching process proof survives a restart and an ambiguous s
   const start = processStart(process.pid)!;
   assert.ok(start);
   const session = load();
-  const row = agent("t2", "working", "codex", process.pid);
+  const row = native();
   const first = list(session, [row], start);
   const { slotId, agentSessionId } = first[0]!;
   assert.equal(
@@ -88,22 +111,25 @@ test("only complete matching process proof survives a restart and an ambiguous s
   assert.equal(statSync(file).mode & 0o777, 0o600);
   assert.ok(!readFileSync(file, "utf8").includes(PLANTED));
   assert.equal(load().pending?.body, bytes);
-  load().resolve(approval, true);
+  accept(load(), approval);
   assert.deepEqual(list(load(), [row], start), first);
   for (const [book, other, time] of [
     [load("restart"), row, start],
-    [load(null), row, start],
-    [load(), row, start + "1"],
-    [load(), agent("t2", "working", "pi", process.pid), start],
-    [load(), agent("t2", "working", "codex", process.pid + 1), start],
-    [load(), { ...row, foreground: { ...foreground(process.pid), name: "docker" } }, start],
-    [load(), { ...row, foreground: null }, start],
+
+    [load(), native("codex", process.pid, 1001), start + "1"],
+    [load(), native("pi"), start],
+    [load(), native("codex", process.pid + 1, 1001), start],
+    [load(), native("codex", process.pid, 1001, "docker"), start],
   ] as const) {
     const next = list(book, [other], time)[0]!;
     assert.equal(next.slotId, slotId);
     assert.notEqual(next.agentSessionId, agentSessionId);
     assert.deepEqual(book.plan().endedSessionIds, [agentSessionId]);
   }
+  const unavailable = load(null);
+  assert.deepEqual(list(unavailable, [row], start), []);
+  assert.deepEqual(unavailable.plan().endedSessionIds, []);
+  assert.equal(unavailable.plan().after.boot, "boot");
   assert.notEqual(list(load(), [row], start, "another")[0]!.slotId, slotId);
   assert.deepEqual(load("new boot").plan().endedSessionIds, [agentSessionId]);
   const local = load();
@@ -132,7 +158,7 @@ test("absence alone keeps the slot, exits cover accepted runs only", async (t) =
   const book = load();
   const first = list(book, [agent("t1"), agent("t2")]);
   stage(book, first);
-  book.resolve(approval, true);
+  accept(book, approval);
   list(book, [agent("t3")]);
   list(book, [{ address: "t3", state: "finished" }]);
   assert.deepEqual(book.plan().endedSessionIds, []);
@@ -141,7 +167,7 @@ test("absence alone keeps the slot, exits cover accepted runs only", async (t) =
   assert.equal(book.plan().endedSessionIds.length, 1);
   assert.ok(first.some((r) => r.agentSessionId === present[0]!.agentSessionId));
   stage(book, present);
-  book.resolve(approval, true);
+  accept(book, approval);
   assert.equal(load().plan().after.open.length, 1);
 });
 test("an exit during an outage cannot end the next run in the same slot", async (t) => {
@@ -149,21 +175,21 @@ test("an exit during an outage cannot end the next run in the same slot", async 
   const book = load();
   const first = list(book, [agent("t1")]);
   stage(book, first);
-  book.resolve(approval, true);
+  accept(book, approval);
   list(book, [{ address: "t1", state: "finished" }]);
   const next = list(book, [agent("t1")]);
   assert.notDeepEqual(next, first);
   stage(book, next);
-  book.resolve(approval, true);
+  accept(book, approval);
   assert.deepEqual(list(book, [agent("t1")]), next);
   assert.deepEqual(book.plan().endedSessionIds, []);
 });
 test("a restart remembers the time of the latest report before an incremental upload", async (t) => {
   const { load, list, approval, stage } = await setup(t);
   const book = load();
-  const row = agent("t1");
+  const row = report("t1");
   stage(book, list(book, [row]));
-  book.resolve(approval, true);
+  accept(book, approval);
   list(book, [{ ...row, status_ms: Number(row.status_ms) + 1 }]);
   book.stage(approval, JSON.stringify({ kind: "observations" }));
   assert.deepEqual(load().owners, book.owners);
@@ -202,18 +228,18 @@ test("256 present and 256 exits fit one receipt, a missing slot and the history 
   book.mode(approval, "durable");
   const terminals = Array.from({ length: 256 }, (_, i) => agent(address(i + 1)));
   stage(book, list(book, terminals));
-  book.resolve(approval, true);
+  accept(book, approval);
   assert.match(sessionStatus(state), /256/);
   list(book, [agent(address(257))]);
   assert.throws(() => book.plan(), /256/);
   const replacements = list(
     book,
-    terminals.map((r) => ({ ...r, status: { app: "pi", state: "idle" } })),
+    terminals.map((_, i) => agent(address(i + 1), "idle", "pi")),
   );
   assert.equal(book.plan().endedSessionIds.length, 256);
   const body = stage(book, replacements);
   assert.ok(Buffer.byteLength(body) <= 96 * 1024);
-  book.resolve(approval, true);
+  accept(book, approval);
   assert.throws(() => book.stage(approval, "x".repeat(96 * 1024 + 1)));
   const saved = JSON.parse(readFileSync(file, "utf8"));
   saved.data.stored = 65536;
@@ -221,7 +247,7 @@ test("256 present and 256 exits fit one receipt, a missing slot and the history 
   writeFileSync(file, JSON.stringify(saved));
   assert.match(sessionStatus(state), /65,536/);
   const atLimit = load();
-  list(atLimit, [{ ...terminals[0], status: { app: "pi", state: "working" } }]);
+  list(atLimit, [agent(address(1), "working", "pi")]);
   assert.equal(atLimit.plan().after.stored, 65536);
   list(atLimit, [terminals[0]]);
   assert.throws(() => atLimit.plan(), /65,536/);
@@ -232,20 +258,36 @@ test("only an attached client with the agent at the command position proves its 
     direct: [
       "docker compose --project-directory /invented/repo -f /invented/dev.yaml --env-file /invented/env exec -u dev -w /invented/repo app codex --sandbox read-only",
       "/usr/bin/docker compose -p demo --profile dev exec -T --index 2 x /bin/codex",
-      "docker compose run --rm x codex",
-      "docker compose --file=codex run --rm --no-deps -e TEST=1 x codex",
       "docker exec -it x codex",
       "docker exec -ti --user=dev -- x /opt/bin/codex",
       "docker --context dev exec -e codex x codex",
-      "docker run --rm -it -v left:right image codex",
       "docker exec -- x codex -d",
       "docker compose exec -- x codex",
       "podman exec -it x codex",
-      "podman run --name demo --rm demo /opt/codex",
       "nerdctl exec x codex",
-      "nerdctl run --rm image codex",
     ],
+    process: ["codex", "/bin/codex", "node /bin/codex", "bun /bin/codex"],
     occupant: [
+      "vim",
+      "ssh box",
+      "tmux attach",
+      "python codex",
+      "node helper.js codex",
+      "bun --eval codex",
+      "node --require=/bin/codex",
+      "node /bin/codex.js",
+      "claude",
+      "docker run image codex",
+      "docker compose run x codex",
+      "podman run x codex",
+      "nerdctl run x codex",
+      "docker run --rm image codex",
+      "docker compose run --rm x codex",
+      "docker compose --file=codex run --rm --no-deps -e TEST=1 x codex",
+      "docker run --rm -it -v left:right image codex",
+      "podman run --name demo --rm demo /opt/codex",
+      "nerdctl run --rm image codex",
+
       "docker exec -it x bash",
       "docker exec -it x sh -c codex",
       "docker compose exec x env codex",
@@ -283,6 +325,10 @@ test("only an attached client with the agent at the command position proves its 
       const argv = line.split(" ");
       assert.equal(proofLevel("codex", argv[0]!, argv, "1"), level, line);
     }
+  assert.equal(proofLevel("claude", "/usr/lib/claude-code/claude", ["other"], "1"), "process");
+  assert.equal(proofLevel("claude", "other", ["/usr/lib/claude-code/claude"], "1"), "process");
+  assert.equal(proofLevel("claude", "node", ["node", "/bin/claude-code"], "1"), "process");
+  assert.equal(proofLevel("codex", "node", ["codex", "other"], "1"), "occupant");
   assert.equal(proofLevel("claude", "docker", ["docker", "exec", "x", "claude"], "1"), "direct");
   assert.equal(
     proofLevel("unknown", "docker", ["docker", "exec", "x", "unknown"], "1"),
@@ -310,15 +356,18 @@ test("a direct client survives connector restart, never client, boot, PID or app
   const book = load();
   const first = list(book, [container("codex")]);
   stage(book, first);
-  book.resolve(approval, true);
+  accept(book, approval);
   assert.deepEqual(list(load(), [container("/opt/codex", 21, "codex", "different")]), first);
+  const stale = load();
+  assert.deepEqual(list(stale, [container("bash")]), []);
+  assert.deepEqual(stale.plan().endedSessionIds, []);
   assert.ok(!readFileSync(file, "utf8").includes(PLANTED));
   for (const [row, start, boot] of [
     [container("codex", 22), "10", "boot"],
     [{ ...container("codex"), status_ms: 2000 }, "11", "boot"],
     [container("codex"), "10", "reboot"],
     [container("claude", 21, "claude"), "10", "boot"],
-    [container("bash"), "10", "boot"],
+    [{ ...container("bash"), status_ms: 2000 }, "10", "boot"],
   ] as const) {
     const next = load(boot);
     assert.notEqual(list(next, [row], start)[0]!.agentSessionId, first[0]!.agentSessionId);
@@ -332,7 +381,7 @@ test("temporary runs last only through uninterrupted inventories with the same c
   const row = container("bash");
   const first = list(book, [row]);
   stage(book, first);
-  book.resolve(approval, true);
+  accept(book, approval);
   assert.equal(JSON.parse(readFileSync(file, "utf8")).data.open[0].proof, null);
   assert.ok(!readFileSync(file, "utf8").includes(PLANTED));
   for (let n = 0; n < 200; n++) {
@@ -360,11 +409,131 @@ test("temporary runs last only through uninterrupted inventories with the same c
   list(book, [{ address: "t1", state: "finished" }]);
   changed();
   changed(container("bash", 23));
-  changed(container("bash", 23), "11");
+  changed({ ...container("bash", 23), status_ms: 2000 }, "11");
   changed(container("bash", 23, "pi"), "11");
-  for (const unknown of [{ ...row, foreground: null }, container("codex", 21, "unknown-app")]) {
+  for (const unknown of [container("codex", 21, "unknown-app")]) {
     const a = list(book, [unknown]);
     assert.deepEqual(list(book, [unknown]), a);
     assert.notDeepEqual(list(load(), [unknown]), a);
+  }
+});
+
+test("complete proof keeps provisional IDs while the first baseline is pending", async (t) => {
+  const { list, load, stage, approval } = await setup(t);
+  const book = load();
+  const rows = [native(), container("codex")];
+  const initial = list(book, rows);
+  stage(book, initial);
+  for (const current of [book, load()]) {
+    for (let n = 0; n < 4; n++) assert.deepEqual(list(current, rows), initial);
+    assert.deepEqual(current.plan().endedSessionIds, []);
+  }
+  const more = [...rows, agent("t3")];
+  const expanded = list(book, more);
+  accept(book, approval);
+  assert.deepEqual(list(book, more), expanded);
+  assert.deepEqual(list(book, rows), initial);
+});
+
+test("same-PID exec needs a fresh report and a new identity for each known program", async (t) => {
+  for (const [from, to] of [
+    ["claude", "claude-code"],
+    ["docker", "claude"],
+    ["docker", "podman"],
+    ["docker", "vim"],
+    ["bash", "docker"],
+    ["codex", "node"],
+  ]) {
+    const { list, load, stage, approval } = await setup(t);
+    const book = load();
+    const app = from === "codex" ? "codex" : "claude";
+    const row = (name: string, time: number) => ({
+      ...native(app, 42, time),
+      foreground: {
+        pid: 42,
+        name,
+        argv: [name, ...(name === "node" ? [app] : ["exec", "x", app]), PLANTED],
+      },
+    });
+    const first = list(book, [row(from!, 1)]);
+    stage(book, first);
+    accept(book, approval);
+    for (const current of [book, load()]) {
+      assert.deepEqual(list(current, [row(to!, 1)]), []);
+      assert.deepEqual(current.plan().endedSessionIds, []);
+      assert.notEqual(list(current, [row(to!, 2)])[0]!.agentSessionId, first[0]!.agentSessionId);
+      assert.deepEqual(current.plan().endedSessionIds, [first[0]!.agentSessionId]);
+    }
+  }
+});
+
+// Each row starts with one accepted run. A return follows an omitted terminal.
+for (const level of ["a", "b", "c"] as const)
+  for (const restart of [false, true])
+    test(`next readings at level ${level}, ${restart ? "restarted" : "running"}`, async (t) => {
+      const { list, load, stage, approval } = await setup(t);
+      const row =
+        level === "a"
+          ? { ...native("codex", 21), address: "t1" }
+          : container(level === "b" ? "codex" : "bash");
+      const original = load();
+      const first = list(original, [row]);
+      stage(original, first);
+      accept(original, approval);
+      const id = first[0]!.agentSessionId;
+      const same = restart && level === "c" ? "new" : "same";
+      const shell = { ...row, foreground: { pid: 21, name: "bash", argv: ["bash", "-i"] } };
+      for (const [event, rows, result] of [
+        ["same", [row], same],
+        ["missing foreground", [{ ...row, foreground: null }], "omit"],
+        ["missing start", [row], "omit"],
+        ["other foreground, old report", [shell], "omit"],
+        ["other foreground, new report", [{ ...shell, status_ms: 2000 }], "new"],
+        ["other app", [container("pi", 21, "pi")], "new"],
+        ["finished", [{ address: "t1", state: "finished" }], "end"],
+        ["terminal gone", [], "omit"],
+        ["terminal back", [row], level === "c" ? "new" : "same"],
+      ] as const) {
+        const book = load();
+        if (!restart) {
+          // Model a live connector by accepting a fresh run in the same journal.
+          const base = list(book, [row]);
+          stage(book, base);
+          accept(book, approval);
+        }
+        const before = book.plan().after.open[0]!.agentSessionId;
+        if (restart) assert.equal(before, id);
+        if (event === "terminal back") list(book, []);
+        const next = list(book, [...rows], event === "missing start" ? "" : "10");
+        assert.equal(next.length, Number(result === "new" || result === "same"), event);
+        if (next.length) assert.equal(next[0]!.agentSessionId === before, result === "same", event);
+        assert.deepEqual(
+          book.plan().endedSessionIds,
+          result === "end" || result === "new" ? [before] : [],
+          event,
+        );
+        if (result === "omit" && event !== "terminal gone") {
+          assert.equal(book.plan().after.open[0]!.agentSessionId, before);
+          assert.equal(list(book, [row])[0]!.agentSessionId === before, same === "same", event);
+        }
+      }
+    });
+
+test("an unchanged report first seen during missing evidence cannot pass to Bash", async (t) => {
+  for (const row of [{ ...native(), address: "t1" }, container("codex"), container("bash")]) {
+    const { load, list, stage, approval } = await setup(t);
+    const book = load();
+    const first = list(book, [row]);
+    stage(book, first);
+    accept(book, approval);
+    const blocked = { ...row, status_ms: 2000, status: { state: "blocked", app: "codex" } };
+    assert.deepEqual(list(book, [{ ...blocked, foreground: null }]), []);
+    book.rememberReports(approval);
+    for (const current of [book, load()]) {
+      const shell = { ...blocked, foreground: { pid: 22, name: "bash", argv: ["bash", "-i"] } };
+      assert.deepEqual(list(current, [shell]), []);
+      assert.deepEqual(current.plan().endedSessionIds, []);
+      assert.equal(list(current, [{ ...shell, status_ms: 2001 }]).length, 1);
+    }
   }
 });

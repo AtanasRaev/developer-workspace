@@ -47,8 +47,14 @@ const schema = {
     },
   },
 };
-const alice = (status = "working") => agent("t1", status, "claude-code", process.pid);
-const bob = agent("t2", "idle", "codex", process.pid);
+const alice = (status = "working") => ({
+  ...agent("t1", status, "claude-code", process.pid),
+  foreground: { pid: process.pid, name: "claude", argv: ["/usr/lib/claude-code/claude", PLANTED] },
+});
+const bob = {
+  ...agent("t2", "idle", "codex", process.pid),
+  foreground: { pid: process.pid, name: "codex", argv: ["codex", PLANTED] },
+};
 const skip = process.platform !== "linux" || process.geteuid?.() === 0;
 async function setup(
   t: TestContext,
@@ -640,3 +646,105 @@ for (const direct of [true, false])
       }
     },
   );
+
+test(
+  "an old server can acknowledge a pending heartbeat without confirming support",
+  { skip },
+  async (t) => {
+    const { open, control, clock, baselines, bodies, status } = await setup(t);
+    control.hold = "heartbeat";
+    const connector = await open();
+    await until(() => !!control.held);
+    const pending = bodies[1];
+    await connector.close();
+    control.hold = "";
+    control.old = true;
+    clock.advance(3000);
+    await open();
+    await until(() => baselines().length === 2);
+    assert.equal(bodies[2], pending);
+    assert.equal(control.checks, 2);
+    assert.doesNotMatch(bodies[3]!, /slotId|durableSessions|endedSessionIds/);
+    assert.match(await status(), /Legacy mode. The server did not confirm support/);
+  },
+);
+
+test(
+  "repeated lists during a baseline outage keep just two provisional records",
+  { skip },
+  async (t) => {
+    const { core, open, control, clock, requests, change, bodies } = await setup(t);
+    core.terminals = [
+      alice(),
+      {
+        ...bob,
+        foreground: {
+          pid: process.pid,
+          name: "docker",
+          argv: ["docker", "compose", "exec", "x", "codex"],
+        },
+      },
+    ];
+    control.status = 503;
+    const connector = await open();
+    for (const ms of [250, 500]) {
+      await until(() => clock.waits().includes(ms));
+      clock.advance(ms);
+    }
+    await until(() => requests.length === 3);
+    const lists = t.mock.method(Sessions.prototype, "startInventory");
+    for (let i = 1; i <= 4; i++) {
+      change(...core.terminals);
+      await until(() => lists.mock.callCount() === i);
+    }
+    assert.deepEqual(bodies, [bodies[0], bodies[0], bodies[0]]);
+    const first = requests[0]!;
+    assert.ok(first.kind === "baseline");
+    assert.deepEqual(
+      connector.pending().map((r) => ("kind" in r ? r.kind : r.agentSessionId)),
+      first.observations.map((r) => r.agentSessionId),
+    );
+  },
+);
+
+for (const command of ["codex", "docker compose exec x codex", "docker exec x bash"])
+  test("missing evidence gets two retries before omission for " + command, { skip }, async (t) => {
+    const { core, open, clock, requests, change, baselines } = await setup(t);
+    const argv = command.split(" ");
+    const row = { ...bob, foreground: { pid: process.pid, name: argv[0]!, argv } };
+    core.terminals = [row];
+    const seen = t.mock.method(HerdrDelivery.prototype, "reconciled");
+    const lists = t.mock.method(Sessions.prototype, "rememberReports");
+    const settled = async (n: number) =>
+      until(() => baselines().length === n && seen.mock.calls.at(-1)?.result === true);
+    await open();
+    await settled(1);
+    const id = baselines()[0]!.observations[0]!.agentSessionId;
+    const before = lists.mock.callCount();
+    const missing = { ...row, foreground: null };
+    const saved = core.answer;
+    core.answer = (req, socket) => {
+      if (req.method === "terminal.list" && lists.mock.callCount() > before) core.terminals = [row];
+      return saved?.(req, socket) ?? false;
+    };
+    change(missing);
+    await until(() => lists.mock.callCount() >= before + 2);
+    assert.equal(requests.length, 2);
+    core.answer = saved;
+    for (const other of [
+      missing,
+      { ...row, foreground: { pid: process.pid, name: "bash", argv: ["bash", "-i"] } },
+    ]) {
+      const count = lists.mock.callCount();
+      const n = baselines().length;
+      change(other);
+      await settled(n + 1);
+      assert.equal(lists.mock.callCount() - count, 4);
+      assert.deepEqual(baselines()[n]!.observations, []);
+      assert.deepEqual(baselines()[n]!.endedSessionIds, []);
+      clock.advance(10);
+      change(row);
+      await settled(n + 2);
+      assert.equal(baselines()[n + 1]!.observations[0]!.agentSessionId, id);
+    }
+  });

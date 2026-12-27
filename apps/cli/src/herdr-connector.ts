@@ -411,6 +411,18 @@ export class HerdrConnector implements AgentProvider {
           return;
         }
         const book = this.#delivery?.sessions;
+        const pending = new Map<string, number>();
+        for (const reading of readings)
+          if (book ? book.uncertain(reading) : !reading.session)
+            pending.set(reading.slot, (retries.get(reading.slot) ?? 0) + 1);
+        book?.rememberReports(approval);
+        retries = pending;
+        const retry = [...pending.values()].some((count) => count <= 2);
+        // Wait for the two confirmation lists before changing a durable inventory.
+        if (book && retry) {
+          refresh = 0;
+          return;
+        }
         const next = book ? JSON.stringify(readings) : "";
         if (
           book &&
@@ -422,15 +434,12 @@ export class HerdrConnector implements AgentProvider {
         signature = next;
         book?.startInventory();
         const current = new Map<string, AgentObservation["status"]>();
-        const pending = new Map<string, number>();
         const inventory: Sample[] = [];
         for (const reading of readings) {
           const { slot, session, agentType, status } = reading;
-          if (session === null && !reading.client) {
-            // Retry twice without an event. Never use a slot as a session.
-            const attempts = (retries.get(slot) ?? 0) + 1;
-            pending.set(slot, attempts);
-            if (attempts <= 2) book?.retry(slot);
+          if (pending.has(slot)) {
+            // Omission leaves the accepted run open, including a temporary occupant.
+            book?.retry(slot);
             continue;
           }
           const durable = book?.identify(reading);
@@ -465,7 +474,6 @@ export class HerdrConnector implements AgentProvider {
           ({ agentSessionId, status }) => previous.get(agentSessionId) !== status,
         );
         previous = current;
-        retries = pending;
         const records = this.#state.queue(approval, changes);
         if (this.#health !== "current") this.#notice?.("Reading herdr-core on this machine.");
         this.#health = "current";
@@ -477,7 +485,7 @@ export class HerdrConnector implements AgentProvider {
           () => permitted() && !clockChanged(),
         );
         refresh = Math.min(refreshMs, this.#delivery?.baselineRetryDelay ?? refreshMs);
-        if (clockChanged() || [...pending.values()].some((count) => count <= 2)) refresh = 0;
+        if (clockChanged() || retry) refresh = 0;
       },
     });
     const stop = () => reader.stop();

@@ -1,4 +1,4 @@
-import { proofLevel, shells } from "./herdr-proof.ts";
+import { classify, shells } from "./herdr-proof.ts";
 import { createHmac } from "node:crypto";
 import type { AgentStatus, AgentType } from "./agent-observation.ts";
 import { CliError } from "./error.ts";
@@ -127,7 +127,7 @@ export type CoreReading = Readonly<{
   /** Null if the running process cannot be proven. */
   session: string | null;
   source?: string;
-  /** Only for unproven clients. Never part of the journal. */
+  /** Temporary client identity. Only the report owner survives a restart. */
   client?: string;
   agentType: AgentType;
   status: AgentStatus;
@@ -252,23 +252,17 @@ export function readCoreTerminals(
     let session: string | null = null;
     const type = agentTypes.get(app) ?? "unknown";
     let client: string | undefined;
+    const owner = owners.get(source);
     if (foreground !== undefined && foreground !== null) {
       if (!isObject(foreground) || !isCount(foreground.pid) || !foreground.pid) unusable();
       const shell = interactiveShell(foreground);
       const start = shell && !finished ? undefined : processStart(foreground.pid);
-      const proof = hash("session", slot, app, String(foreground.pid), start ?? "");
-      const level = finished
-        ? proofLevel(
-            type,
-            foreground.name as string,
-            foreground.argv as string[],
-            shell ? undefined : start,
-          )
-        : "process";
-      if (level === "occupant") client = proof;
-      else if (start) {
+      if (start) {
+        const { level, program } = finished
+          ? classify(type, foreground.name as string, foreground.argv as string[], start)
+          : { level: "process", program: "" };
+        const proof = hash("session", slot, app, String(foreground.pid), start, level, program);
         // A foreground change alone cannot transfer the last report to another process.
-        const owner = owners.get(source);
         if (
           !owner ||
           owner.session === proof ||
@@ -276,10 +270,13 @@ export function readCoreTerminals(
           (owner.time > now() && status_ms !== owner.time)
         ) {
           owners.set(source, { time: status_ms, session: proof });
-          session = proof;
+          if (level === "occupant") client = proof;
+          else session = proof;
         }
       }
-    } else if (finished) client = source;
+    }
+    // A report first seen without process data predates any later foreground change.
+    if (finished && owner && !session && !client && status_ms > owner.time) owner.time = status_ms;
     readings.push({
       slot,
       session,
