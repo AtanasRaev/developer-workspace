@@ -298,6 +298,34 @@ test("the owner prepares billing from saved time and reconciles the report", asy
     await expect(reportTab.getByText("0.01 EUR", { exact: true })).toHaveCount(2);
     await expectNoHorizontalScroll(reportTab);
 
+    const cutoff = reportTab.locator("main time");
+    const end = await reportTab.getByLabel("End date (UTC)").inputValue();
+    await expect(cutoff).toHaveText(end);
+    await expect(cutoff).toHaveAttribute("datetime", end);
+    await expect(payments.locator("time")).toHaveCount(2);
+    for (const width of [320, 360, 390]) {
+      for (const tab of [page, reportTab]) {
+        await tab.setViewportSize({ width, height: 640 });
+        await expectNoHorizontalScroll(tab);
+      }
+      for (const field of ["Start date (UTC)", "End date (UTC)"]) {
+        const input = reportTab.getByLabel(field);
+        expect(await input.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      }
+      for (const date of [cutoff, ...(await payments.locator("time").all())]) {
+        await expect(date).toHaveCSS("white-space", "nowrap");
+        expect(
+          await date.evaluate((el) => {
+            const range = document.createRange();
+            range.selectNodeContents(el);
+            return range.getClientRects().length;
+          }),
+        ).toBe(1);
+      }
+    }
+    await page.setViewportSize({ width: 320, height: 640 });
+    await reportTab.setViewportSize({ width: 320, height: 640 });
+
     const query = new URL(reportTab.url()).search;
     const reportPath = `/app/workspaces/${workspaceId}/development-cost-report${query}`;
     const reportApi = `${workspaceApi}/development-cost-report${query}`;

@@ -163,11 +163,17 @@ export function InvoicePayments({
               </p>
               {row.kind === "payment" ? (
                 <p>
-                  Payment date <time dateTime={row.paymentDate}>{row.paymentDate}</time>
+                  Payment date{" "}
+                  <time className="whitespace-nowrap" dateTime={row.paymentDate}>
+                    {row.paymentDate}
+                  </time>
                 </p>
               ) : null}
               <p>
-                Recorded <time dateTime={row.recordedAt}>{row.recordedAt.replace("T", " ")}</time>
+                Recorded{" "}
+                <time className="whitespace-nowrap" dateTime={row.recordedAt}>
+                  {row.recordedAt.replace("T", " ")}
+                </time>
               </p>
               {row.kind === "payment" && reversed.has(row.id) ? <p>Reversed</p> : null}
               {row.kind === "payment" && !reversed.has(row.id) && target?.id !== row.id ? (

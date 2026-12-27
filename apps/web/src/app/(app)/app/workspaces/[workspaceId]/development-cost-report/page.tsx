@@ -70,8 +70,11 @@ export default async function DevelopmentCostReportPage({
         <>
           <p className="text-sm text-muted-foreground">
             Both dates are included. Time uses the saved entry start date. Balances cover only
-            invoices finalized in this range. They include payments dated through {report.end} and
-            reversals recorded by the end of that UTC date.
+            invoices finalized in this range. They include payments dated through{" "}
+            <time className="whitespace-nowrap" dateTime={report.end}>
+              {report.end}
+            </time>{" "}
+            and reversals recorded by the end of that UTC date.
           </p>
           {report.projects.length ? (
             <ul className="grid min-w-0 gap-4">
