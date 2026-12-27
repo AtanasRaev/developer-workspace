@@ -305,6 +305,7 @@ test("page failures keep navigation and frame failures keep recovery controls", 
   await withFailedShellRead("Project", async () => {
     await page.goto(path);
     await expect(failure).toBeVisible();
+    await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
     await scanFrame(page, "error");
     await expect(workspaceSwitch(page)).toBeVisible();
     await page.getByRole("button", { name: "Send feedback" }).click();
@@ -330,22 +331,38 @@ test("page failures keep navigation and frame failures keep recovery controls", 
   await signIn(page, E2E_USERS.shellFailures.email);
   await expect(page).toHaveURL("/app");
   await setE2ePlatformRole("ADMIN", E2E_USERS.shellFailures.email);
-  await withFailedShellRead("Workspace", async () => {
-    const off = await browser.newPage({
-      baseURL: BASE_URL,
-      storageState: await page.context().storageState(),
-      javaScriptEnabled: false,
+  const off = await browser.newPage({
+    baseURL: BASE_URL,
+    storageState: await page.context().storageState(),
+    javaScriptEnabled: false,
+  });
+  try {
+    const address = "/admin?search=studio";
+    const collapse = off.getByRole("button", { name: "Collapse sidebar" });
+    await off.goto(address);
+    await expect(collapse).toBeVisible();
+    await expect(collapse).toBeDisabled();
+    let loads = 0;
+    off.on("request", (request) => {
+      if (request.isNavigationRequest() && request.url() === BASE_URL + address) loads++;
     });
-    try {
-      for (const url of [path, "/app/settings", "/admin"]) {
-        await off.goto(url);
+    await withFailedShellRead("Workspace", async () => {
+      for (const url of [path, "/app/settings", "/admin", address]) {
+        expect((await off.goto(url))!.status()).toBe(200);
         await expect(off.getByRole("heading", { name: "Something went wrong" })).toBeVisible();
         await expect(off.getByRole("link", { name: "Overview" })).toHaveAttribute("href", "/app");
         await expect(off.getByRole("button", { name: "Sign out" })).toBeDisabled();
       }
-    } finally {
-      await off.close();
-    }
+    });
+    expect(loads).toBe(1);
+    await off.getByRole("link", { name: "Try again" }).click();
+    await expect(off).toHaveURL(address);
+    await expect(collapse).toBeDisabled();
+    expect(loads).toBe(2);
+  } finally {
+    await off.close();
+  }
+  await withFailedShellRead("Workspace", async () => {
     await page.route("**/*.js*", (route) => route.abort());
     await page.goto("/app/settings");
     await expect(failure).toBeVisible();
@@ -355,6 +372,7 @@ test("page failures keep navigation and frame failures keep recovery controls", 
     await page.goto(path);
     await expect(failure).toBeVisible();
     await scanFrame(page, "frame-error");
+    await expect(page.getByRole("link", { name: "Try again" })).toBeVisible();
     await expect(page.getByRole("main").getByRole("link", { name: "Overview" })).toHaveAttribute(
       "href",
       "/app",
