@@ -96,7 +96,7 @@ export function Sidebar({
     first.autofocus = true;
     function modal(open: boolean) {
       for (const element of document.querySelectorAll<HTMLElement>(
-        "body > a, #open-menu, #server-menu + div",
+        "body > a, next-route-announcer, #open-menu, #server-menu + div",
       ))
         element.inert = open;
       menu.role = open ? "dialog" : null;
@@ -136,6 +136,13 @@ export function Sidebar({
     menu.addEventListener("beforetoggle", toggle, options);
     narrow.addEventListener("change", reset, options);
     window.addEventListener("pagehide", reset, options);
+    window.addEventListener(
+      "pageshow",
+      (event) => {
+        if (event.persisted) reset();
+      },
+      options,
+    );
     window.addEventListener("popstate", reset, options);
     return () => {
       events.abort();

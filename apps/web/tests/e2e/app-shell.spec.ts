@@ -661,6 +661,27 @@ test.describe("narrow navigation", () => {
     await expect(feedback).toBeVisible();
     await expect(open).toBeFocused();
     await checkTree(false);
+    // Inspect the state in the same task as the native open and close.
+    expect(
+      await page.evaluate(() => {
+        const menu = document.getElementById("server-menu")!;
+        const trigger = document.getElementById("open-menu")!;
+        const state = () => [
+          menu.role,
+          menu.ariaModal,
+          trigger.inert,
+          document.querySelector("main")!.closest("[inert]") !== null,
+          menu.contains(document.activeElement),
+        ];
+        trigger.click();
+        const opened = state();
+        menu.hidePopover();
+        return [opened, state()];
+      }),
+    ).toEqual([
+      ["dialog", "true", true, true, true],
+      [null, null, false, false, false],
+    ]);
     expect(await open.boundingBox()).toEqual(position);
     const fallback = await browser.newPage({
       baseURL: BASE_URL,
@@ -869,7 +890,7 @@ test.describe("navigation during hydration", () => {
       window.matchMedia = (query) => (query === media.media ? media : match(query));
     });
     await page.goto("/app/settings");
-    for (const action of ["resize", "back", "previous page"]) {
+    for (const action of ["resize", "restore", "back", "previous page"]) {
       if (action === "back") await page.evaluate(() => history.pushState(null, "", "#menu"));
       await page.locator("#open-menu").tap();
       await workspaceSwitch(page).tap();
@@ -887,6 +908,13 @@ test.describe("navigation during hydration", () => {
         });
         await expect(page.getByRole("dialog", { name: "Navigation" })).toBeVisible();
         await page.keyboard.press("Escape");
+      } else if (action === "restore") {
+        await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow")));
+        await expect(page.getByRole("dialog", { name: "Navigation" })).toBeVisible();
+        await page.evaluate(() =>
+          window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })),
+        );
+        await expect(page.locator("#open-menu")).toBeFocused();
       } else {
         await page.goBack();
         await expect(page).toHaveURL(action === "back" ? "/app/settings" : "/app");
