@@ -216,8 +216,11 @@ it.each([false, true])(
       profile: { id: profile.id },
       firstStreamId: first.firstStreamId,
     });
-    const next = (await start(device, [1], { core, claude: true }))[0]!;
-    const elsewhere = (await start(other, [1], { core, ids: [next.agentSessionId] }))[0]!;
+    // Interleave the same slot on another device. Its unassigned run must
+    // neither inherit the suggestion nor hide the real predecessor.
+    const shared = randomUUID();
+    const elsewhere = (await start(other, [1], { core, ids: [shared] }))[0]!;
+    const next = (await start(device, [1], { core, claude: true, ids: [shared] }))[0]!;
     expect(await current(elsewhere)).toMatchObject({ profile: null, suggestion: null });
     expect(await current(next)).toMatchObject({
       profile: null,
