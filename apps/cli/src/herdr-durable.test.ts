@@ -4,7 +4,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { PassThrough } from "node:stream";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -12,7 +12,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { getCACertificates, setDefaultCACertificates } from "node:tls";
 import { HerdrSubmissionInput } from "@devws/contracts/herdr-values";
 import fixture from "./fixtures/herdr-0.9.5.json" with { type: "json" };
-import { agent, fakeHerdrCore, PLANTED } from "./fixtures/herdr-core-server.ts";
+import { address, agent, fakeHerdrCore, PLANTED } from "./fixtures/herdr-core-server.ts";
 import { syntheticHttps } from "./fixtures/herdr-https.ts";
 import { manualClock } from "./fixtures/herdr-manual-clock.ts";
 import { fakeHerdr, reply } from "./fixtures/herdr-server.ts";
@@ -21,7 +21,7 @@ import { HerdrDelivery } from "./herdr-delivery.ts";
 import { HerdrConnector, LostApprovalError } from "./herdr-connector.ts";
 import { HerdrLocalState } from "./herdr-local-state.ts";
 import { runService } from "./herdr-service.ts";
-import { Sessions, SessionError, bindingFor } from "./herdr-sessions.ts";
+import { Sessions, SessionError, SessionWriteError, bindingFor } from "./herdr-sessions.ts";
 
 async function until(test: () => boolean) {
   const end = performance.now() + 8000;
@@ -30,24 +30,38 @@ async function until(test: () => boolean) {
     await sleep(5);
   }
 }
-const schema = {
+const schema = (projects: boolean) => ({
   components: {
     schemas: {
       HerdrSubmissionInput: {
         oneOf: [
+          // A marker on another variant cannot enable proposals.
+          {
+            properties: {
+              kind: { const: "observations" },
+              observations: { items: { properties: { projectId: { type: "string" } } } },
+            },
+          },
           {
             properties: {
               kind: { const: "baseline" },
               durableSessions: { const: true },
               endedSessionIds: { type: "array" },
-              observations: { items: { properties: { slotId: { type: "string" } } } },
+              observations: {
+                items: {
+                  properties: {
+                    slotId: { type: "string" },
+                    ...(projects ? { projectId: { type: "string", format: "uuid" } } : {}),
+                  },
+                },
+              },
             },
           },
         ],
       },
     },
   },
-};
+});
 const alice = (status = "working") => ({
   ...agent("t1", status, "claude-code", process.pid),
   foreground: { pid: process.pid, name: "claude", argv: ["/usr/lib/claude-code/claude", PLANTED] },
@@ -76,6 +90,7 @@ async function setup(
   const state = new HerdrLocalState(directory, clock.now, {}, provider);
   const control = {
     old: false,
+    projects: false,
     checks: 0,
     status: 204,
     hold: "",
@@ -87,7 +102,7 @@ async function setup(
       assert.equal(req.url, "/api/v1/openapi.json");
       assert.equal(req.headers.authorization, undefined);
       control.checks++;
-      return res.end(JSON.stringify(control.old ? {} : schema));
+      return res.end(JSON.stringify(control.old ? {} : schema(control.projects)));
     }
     assert.equal(req.url, "/api/v1/herdr/intake");
     assert.equal(req.headers.authorization, "Bearer " + token);
@@ -103,7 +118,9 @@ async function setup(
           /SENSITIVE|PLANTED|default\.sock|Bearer b2\./,
         );
         if (value.kind === "baseline" && value.durableSessions) {
-          const file = JSON.parse(readFileSync(join(directory, "sessions.json"), "utf8"));
+          const journal = readFileSync(join(directory, "sessions.json"), "utf8");
+          assert.doesNotMatch(journal, /PLANTED/);
+          const file = JSON.parse(journal);
           assert.equal(file.data.pending.body, body);
         }
         requests.push(value);
@@ -1135,3 +1152,372 @@ test(
     );
   },
 );
+
+const where = PLANTED + "_space / " + PLANTED + "_tab";
+const mapped = (value: string, projectId: string) => ({ kind: "tab", value, projectId });
+const saveMap = (directory: string, ...rules: unknown[]) =>
+  writeFileSync(join(directory, "project-map.json"), JSON.stringify(rules), { mode: 0o600 });
+
+test(
+  "a running connector uses a confirmed rule only for a new worker, across streams and restart",
+  { skip },
+  async (t) => {
+    const { open, control, directory, change, clock, baselines, messages, requests, bodies } =
+      await setup(t);
+    const reconciled = t.mock.method(HerdrDelivery.prototype, "reconciled");
+    const processed = (n: number) => until(() => reconciled.mock.callCount() >= n);
+    control.projects = true;
+    const connector = await open();
+    await processed(2);
+    assert.match(messages.join(" "), /Project rules are missing/);
+    const project = randomUUID();
+    const input = Object.assign(new PassThrough(), { isTTY: true });
+    input.end("yes\n");
+    const stderr = Object.assign(new PassThrough(), { isTTY: true });
+    await runHerdrCommand(
+      ["map", "add", "--state", directory, "--tab", where, "--project", project],
+      () => {},
+      { input, stderr, stdout: stderr },
+    );
+    assert.equal(control.checks, 1);
+    change(alice());
+    await processed(3);
+    assert.equal(baselines().length, 1);
+    const worker = {
+      ...bob,
+      labels: { where },
+      foreground: { ...bob.foreground, cwd: "/" + PLANTED + "/running" },
+    };
+    control.hold = "baseline";
+    change(alice(), worker);
+    await until(() => !!control.held);
+    const second = baselines()[1]!.observations;
+    assert.equal(second.find((r) => r.agentType === "codex")!.projectId, project);
+    assert.equal(second.find((r) => r.agentType === "claude")!.projectId, undefined);
+    assert.doesNotMatch(readFileSync(join(directory, "queue.json"), "utf8"), /PLANTED|projectId/);
+    const saved = bodies.at(-1);
+    await connector.close();
+    saveMap(directory, mapped(where, randomUUID()), mapped(PLANTED + "_rule", randomUUID()));
+    control.hold = "";
+    clock.advance(3000);
+    await open();
+    await until(() => baselines().length === 4 && requests.at(-1)?.kind === "heartbeat");
+    assert.equal(bodies.filter((body) => body === saved).length, 2);
+    assert.deepEqual(
+      baselines()[3]!.observations.map((r) => r.agentSessionId),
+      second.map((r) => r.agentSessionId),
+    );
+    assert.ok(baselines()[3]!.observations.every((r) => !("projectId" in r)));
+    change(alice("blocked"), worker);
+    await until(() => requests.at(-1)?.kind === "observations");
+    assert.doesNotMatch(bodies.at(-1)!, /projectId/);
+    assert.doesNotMatch(JSON.stringify(messages), /PLANTED/);
+  },
+);
+
+test(
+  "shared folders do not merge tabs and conflicting nested folders give no proposal",
+  { skip },
+  async (t) => {
+    const { open, control, directory, core, baselines } = await setup(t);
+    control.projects = true;
+    const a = randomUUID(),
+      b = randomUUID();
+    const folder = "/" + PLANTED;
+    saveMap(
+      directory,
+      mapped(where, a),
+      mapped(where + "2", b),
+      { kind: "folder", value: folder + "/root", projectId: a },
+      { kind: "folder", value: folder + "/root/nested", projectId: b },
+    );
+    core.terminals = [
+      { ...alice(), labels: { where }, foreground: { ...alice().foreground, cwd: folder } },
+      { ...bob, labels: { where: where + "2" }, foreground: { ...bob.foreground, cwd: folder } },
+      {
+        ...bob,
+        address: "t3",
+        labels: null,
+        foreground: { ...bob.foreground, cwd: folder + "/root/nested" },
+      },
+      { ...alice(), address: "t4", labels: { where: {} }, cwd: folder + "/root/sub" },
+    ];
+    await open();
+    await until(() => baselines().length === 1);
+    const rows = baselines()[0]!.observations;
+    assert.deepEqual(
+      rows.filter((r) => r.agentType === "claude").map((r) => r.projectId),
+      [a, a],
+    );
+    assert.deepEqual(
+      rows
+        .filter((r) => r.agentType === "codex")
+        .map((r) => r.projectId)
+        .sort(),
+      [b, undefined],
+    );
+  },
+);
+
+for (const mode of ["missing", "damaged", "unsafe", "unreadable"]) {
+  test(mode + " rule file gives one private notice and readings continue", { skip }, async (t) => {
+    const { open, control, directory, change, messages, baselines, core } = await setup(t);
+    const file = join(directory, "project-map.json");
+    control.projects = true;
+    if (mode !== "missing") saveMap(directory, mapped(where, randomUUID()));
+    if (mode === "damaged") saveMap(directory, mapped(where, randomUUID()), mapped("bad", PLANTED));
+    if (mode === "unsafe") chmodSync(file, 0o644);
+    if (mode === "unreadable") chmodSync(file, 0);
+    await open();
+    await until(() => core.count("terminal.list") >= 2);
+    change(alice(), bob);
+    await until(() => baselines().length === 2);
+    assert.ok(baselines().every((b) => b.observations.every((r) => !("projectId" in r))));
+    assert.equal(messages.filter((line) => line.includes("Project rules")).length, 1);
+    assert.doesNotMatch(JSON.stringify(messages), /PLANTED|devws-core-/);
+  });
+}
+
+for (const mode of ["no durable sessions", "no project field", "legacy login"]) {
+  test("no project proposal with " + mode, { skip }, async (t) => {
+    const { directory, open, control, baselines } = await setup(
+      t,
+      "herdr-core",
+      mode !== "legacy login",
+    );
+    control.old = mode === "no durable sessions";
+    control.projects = mode !== "no project field";
+    saveMap(directory, mapped(where, randomUUID()));
+    await open();
+    await until(() => baselines().length === 1);
+    assert.equal(!!baselines()[0]!.durableSessions, mode === "no project field");
+    assert.equal(baselines()[0]!.observations[0]!.projectId, undefined);
+  });
+}
+
+test(
+  "a replacement of 256 mapped runs drops every proposal before staging the oversized baseline",
+  { skip },
+  async (t) => {
+    const { open, control, directory, core, change, baselines, bodies } = await setup(t);
+    control.projects = true;
+    const project = randomUUID();
+    saveMap(directory, mapped(where, project));
+    // Replace all occupants in place. Each replacement reports an exit in the same plan.
+    const rows = Array.from({ length: 256 }, (_, i) => address(i + 1));
+    core.terminals = rows.map((address) => ({ ...alice(), address }));
+    await open();
+    await until(() => core.count("terminal.list") >= 2);
+    assert.equal(baselines()[0]!.observations.length, 256);
+    assert.ok(baselines()[0]!.observations.every((r) => r.projectId === project));
+    change(
+      ...rows.map((address) => ({ ...bob, address, status: { state: "working", app: "codex" } })),
+    );
+    await until(() => baselines().length === 2);
+    const second = baselines()[1]!;
+    assert.equal(second.endedSessionIds?.length, 256);
+    assert.equal(second.observations.length, 256);
+    assert.ok(second.observations.every((r) => !("projectId" in r)));
+    assert.ok(Buffer.byteLength(bodies[2]!) <= 96 * 1024);
+  },
+);
+
+for (const withdrawn of [true, false]) {
+  test(
+    "Herdr 0.9.5 preserves a failed resolve with " +
+      (withdrawn ? "withdrawn" : "unreadable") +
+      " approval",
+    { skip },
+    async (t) => {
+      const { open, control, messages } = await setup(t, "herdr");
+      const fake = await fakeHerdr(t);
+      control.hold = "baseline";
+      const connector = await open(fake.endpoint);
+      const subscribe = { type: "subscription_started" };
+      for (const [i, value] of [
+        fixture.ping.result,
+        subscribe,
+        fixture.inventory.result,
+        subscribe,
+        fixture.inventory.result,
+      ].entries()) {
+        await until(() => fake.calls.length > i);
+        reply(fake.calls[i]!, value, value === subscribe);
+      }
+      await until(() => !!control.held);
+      t.mock.method(HerdrLocalState.prototype, "writeSessions", function (this: HerdrLocalState) {
+        if (withdrawn) this.stop();
+        else
+          t.mock.method(this, "permits", () => {
+            throw new Error(PLANTED);
+          });
+        throw new Error(PLANTED);
+      });
+      control.held!.writeHead(204).end();
+      await assert.rejects(connector.finished(), (error: Error) => {
+        assert.doesNotMatch(error.message + messages.join(""), /PLANTED/);
+        return withdrawn
+          ? error instanceof LostApprovalError && error.cause instanceof SessionWriteError
+          : error instanceof SessionWriteError;
+      });
+    },
+  );
+}
+
+test(
+  "run keeps private terminal and rule text out of output, errors, queue and journal",
+  { skip },
+  async (t) => {
+    const { directory, core, control, credential, origin, deviceId, baselines, messages } =
+      await setup(t);
+    fakeLogin(t, credential);
+    control.projects = true;
+    const project = randomUUID();
+    saveMap(directory, mapped(where, project), mapped(PLANTED + "_rule", randomUUID()));
+    core.terminals = [
+      { ...alice(), foreground: { ...alice().foreground, cwd: "/" + PLANTED + "/running" } },
+    ];
+    const run = runHerdrCommand(
+      [
+        "run",
+        "--provider",
+        "herdr-core",
+        "--server",
+        origin,
+        "--device",
+        deviceId,
+        "--state",
+        directory,
+        "--endpoint",
+        core.endpoint,
+      ],
+      (s) => messages.push(s),
+    );
+    try {
+      await until(() => baselines().length === 1);
+      assert.equal(baselines()[0]!.observations[0]!.projectId, project);
+      for (const name of ["queue.json", "sessions.json"])
+        assert.doesNotMatch(readFileSync(join(directory, name), "utf8"), /PLANTED/);
+      core.terminals = [{ ...alice(), status: { state: PLANTED } }];
+      core.event("status");
+      await assert.rejects(run, (error: Error) => {
+        assert.match(error.message, /unknown state/);
+        assert.doesNotMatch(error.stack + messages.join(""), /PLANTED/);
+        return true;
+      });
+    } finally {
+      if (core.connections()) process.emit("SIGINT");
+      await run.catch(() => {});
+    }
+  },
+);
+
+for (const statusCode of [204, 400]) {
+  test(
+    "a rejected saved proposal gets one fresh durable baseline before HTTP " + statusCode,
+    { skip },
+    async (t) => {
+      const { directory, control, open, baselines, bodies, clock, core, requests, status } =
+        await setup(t);
+      control.projects = true;
+      const project = randomUUID();
+      saveMap(directory, mapped(where, project));
+      control.hold = "baseline";
+      const first = await open();
+      await until(() => !!control.held);
+      assert.equal(baselines()[0]!.observations[0]!.projectId, project);
+      await first.close();
+      const previous = control.held;
+      control.projects = false;
+      clock.advance(180000);
+      core.terminals = [alice(), bob];
+      await open();
+      await until(() => control.held !== previous);
+      assert.equal(bodies[1], bodies[0]);
+      control.hold = "";
+      control.status = statusCode;
+      control.held!.writeHead(400).end();
+      await until(() => requests.at(-1)?.kind === "heartbeat");
+      const fresh = baselines()[2]!;
+      assert.equal(fresh.durableSessions, true);
+      assert.notEqual(fresh.submissionId, baselines()[0]!.submissionId);
+      assert.equal(fresh.observations.length, 2);
+      assert.ok(fresh.observations.every((r) => r.slotId && !("projectId" in r)));
+      assert.equal(baselines().length, statusCode === 204 ? 3 : 4);
+      if (statusCode === 400) assert.equal(baselines()[3]!.durableSessions, undefined);
+      assert.match(await status(), statusCode === 204 ? /Durable mode/ : /Legacy mode/);
+    },
+  );
+}
+
+for (const statusCode of [204, 400]) {
+  test(
+    "a saved replacement preserves the end after the terminal closes and the retry gets HTTP " +
+      statusCode,
+    { skip },
+    async (t) => {
+      const { directory, control, open, baselines, change, clock, core, requests } = await setup(t);
+      const journal = () => JSON.parse(readFileSync(join(directory, "sessions.json"), "utf8")).data;
+      control.projects = true;
+      const first = await open();
+      await until(() => requests.length === 2 && !journal().pending);
+      const original = baselines()[0]!.observations[0]!;
+      const project = randomUUID();
+      saveMap(directory, mapped(where, project));
+      control.hold = "baseline";
+      change({
+        ...agent("t1", "working", "codex", process.ppid),
+        foreground: { ...bob.foreground, pid: process.ppid },
+      });
+      await until(() => !!control.held);
+      const saved = baselines()[1]!;
+      assert.equal(saved.observations[0]!.projectId, project);
+      assert.deepEqual(saved.endedSessionIds, [original.agentSessionId]);
+      await first.close();
+
+      core.terminals = [bob];
+      control.projects = false;
+      clock.advance(180000);
+      const previous = control.held;
+      const second = await open();
+      await until(() => control.held !== previous);
+      assert.deepEqual(baselines()[2], saved);
+      control.hold = "";
+      control.status = statusCode;
+      control.held!.writeHead(400).end();
+      await until(() => requests.at(-1)?.kind === "heartbeat");
+      const fresh = baselines()[3]!;
+      assert.equal(fresh.durableSessions, true);
+      if (statusCode === 400) {
+        assert.equal(baselines()[4]!.durableSessions, undefined);
+        await second.close();
+        clock.advance(3000);
+        control.status = 204;
+        await open();
+        await until(() => baselines().length === 6 && requests.at(-1)?.kind === "heartbeat");
+        assert.deepEqual(baselines()[5]!.endedSessionIds, [original.agentSessionId]);
+      }
+      assert.deepEqual(fresh.endedSessionIds, [original.agentSessionId]);
+      assert.deepEqual(journal().finished, []);
+      assert.deepEqual(
+        journal().open.map((run: { agentSessionId: string }) => run.agentSessionId),
+        [baselines().at(-1)!.observations[0]!.agentSessionId],
+      );
+    },
+  );
+}
+
+test("legacy fallback stops reading project rules", { skip }, async (t) => {
+  const { directory, control, open, change, baselines, requests, messages } = await setup(t);
+  control.projects = true;
+  control.status = 400;
+  saveMap(directory, mapped(where, randomUUID()));
+  await open();
+  await until(() => requests.at(-1)?.kind === "heartbeat");
+  assert.ok(baselines()[0]!.observations[0]!.projectId);
+  assert.equal(baselines()[1]!.durableSessions, undefined);
+  saveMap(directory, PLANTED);
+  change(alice(), bob);
+  await until(() => baselines().length === 3);
+  assert.ok(!messages.some((line) => line.includes("Project rules")));
+});

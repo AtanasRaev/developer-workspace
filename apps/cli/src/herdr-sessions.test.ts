@@ -869,6 +869,29 @@ test("a private owner survives an incremental upload only as an opaque token", a
   assert.notEqual([...restored.owners.values()][0]!.session, owner.session);
 });
 
+test("one journal write clears a rejected replacement and keeps both confirmed ends", async (t) => {
+  const { load, list, stage, approval, state } = await setup(t);
+  const book = load();
+  const runs = list(book, [native("codex", 11), agent("t3")]);
+  stage(book, runs);
+  accept(book, approval);
+  const replacement = list(book, [native("codex", 12, 2000)]);
+  const { endedSessionIds } = JSON.parse(stage(book, replacement));
+  const slot = replacement[0]!.slotId;
+  assert.deepEqual(endedSessionIds, [runs.find((run) => run.slotId === slot)!.agentSessionId]);
+  book.finish(runs.find((run) => run.slotId !== slot)!.slotId, approval);
+  const saved = load();
+  const writes = t.mock.method(state, "writeSessions");
+  saved.reject(approval, endedSessionIds);
+  assert.equal(writes.mock.callCount(), 1);
+  const next = load();
+  assert.equal(next.pending, undefined);
+  assert.deepEqual(
+    next.plan().endedSessionIds,
+    runs.map((run) => run.agentSessionId),
+  );
+});
+
 test("an exit event before the next list survives a restart and applies only to accepted IDs", async (t) => {
   for (const outcome of ["accepted", "rejected", "withdrawn"]) {
     const { load, list, stage, approval, state } = await setup(t);

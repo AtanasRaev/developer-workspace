@@ -455,6 +455,9 @@ export class Sessions {
     if (proof && !same) this.#provisional.set(slot, run);
     return { slotId: slot, agentSessionId };
   }
+  accepted(id: string) {
+    return this.#data.open.some((run) => run.agentSessionId === id);
+  }
   plan() {
     const endedSessionIds: string[] = [];
     const open = [...this.#present.values()];
@@ -482,6 +485,11 @@ export class Sessions {
       throw new SessionError(lost);
     this.#data.pending = { body, approvalId: approval.id, after };
     this.#save(approval);
+  }
+  reject(approval: Approval, endedSessionIds: string[] = []) {
+    // The pending baseline can be the only record that a replacement ended a run.
+    this.#data.finished = [...new Set([...this.#data.finished, ...endedSessionIds])];
+    this.resolve(approval, false);
   }
   resolve(
     approval: Approval,

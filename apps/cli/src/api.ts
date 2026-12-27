@@ -119,7 +119,10 @@ function requestBoundedJson(
 }
 
 // Check the public schema without the device credential or any provider data.
-export async function supportsSessions(origin: URL, signal: AbortSignal) {
+export async function supportsSessions(
+  origin: URL,
+  signal: AbortSignal,
+): Promise<boolean | "projects"> {
   const result = await requestBoundedJson(
     new URL("/api/v1/openapi.json", origin),
     undefined,
@@ -131,19 +134,19 @@ export async function supportsSessions(origin: URL, signal: AbortSignal) {
   if (result?.status !== 200) return false;
   const schema = field(field(field(result.body, "components"), "schemas"), "HerdrSubmissionInput");
   const variants = field(schema, "oneOf");
-  return (
-    Array.isArray(variants) &&
-    variants.some((variant: unknown) => {
-      const props = field(variant, "properties");
-      const reading = field(field(field(props, "observations"), "items"), "properties");
-      return (
-        field(field(props, "kind"), "const") === "baseline" &&
-        field(field(props, "durableSessions"), "const") === true &&
-        field(field(reading, "slotId"), "type") === "string" &&
-        field(field(props, "endedSessionIds"), "type") === "array"
-      );
-    })
-  );
+  if (!Array.isArray(variants)) return false;
+  for (const variant of variants) {
+    const props = field(variant, "properties");
+    const reading = field(field(field(props, "observations"), "items"), "properties");
+    if (
+      field(field(props, "kind"), "const") === "baseline" &&
+      field(field(props, "durableSessions"), "const") === true &&
+      field(field(reading, "slotId"), "type") === "string" &&
+      field(field(props, "endedSessionIds"), "type") === "array"
+    )
+      return field(field(reading, "projectId"), "type") === "string" ? "projects" : true;
+  }
+  return false;
 }
 
 export function field(value: unknown, key: string): unknown {

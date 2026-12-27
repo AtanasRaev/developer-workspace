@@ -17,12 +17,12 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { herdrConsent } from "@devws/contracts/herdr-consent";
 import { HerdrId } from "@devws/contracts/herdr-values";
 import { createHerdrCredentialStore } from "./credential-store.ts";
+import { confirmYes } from "./prompt.ts";
 import { CliError } from "./error.ts";
 import { HerdrConnector, LostApprovalError } from "./herdr-connector.ts";
 import { CoreReadError } from "./herdr-core-contract.ts";
@@ -557,16 +557,11 @@ export async function installService(
   } catch {
     throw new CliError(login);
   }
-  stderr.write(
+  const confirmed = await confirmYes(
+    io,
     `Provider herdr-core on this machine\nServer ${settings.server}\nDevice ${settings.deviceId}\n\n${herdrConsent}\n\nThe connector starts now and at every login of this user. Installation replaces the entire managed unit, including your edits. Use workspace herdr service stop to stop collection.\nType yes to install or replace the service: `,
   );
-  const lines = createInterface({ input, terminal: false });
-  try {
-    const answer = await lines[Symbol.asyncIterator]().next();
-    if (answer.value !== "yes") throw new CliError("Service installation cancelled.");
-  } finally {
-    lines.close();
-  }
+  if (!confirmed) throw new CliError("Service installation cancelled.");
   try {
     new HerdrLocalState(settings.directory, Date.now, {}, "herdr-core").approval();
   } catch {

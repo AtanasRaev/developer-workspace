@@ -420,7 +420,7 @@ HTTP 400 indicates an invalid format. HTTP 409 indicates a conflict with stored 
 
 ## Agent session links (Implemented, C server)
 
-Check the baseline alternative in `components.schemas.HerdrSubmissionInput.oneOf`. Require both `properties.durableSessions` and `properties.observations.items.properties.projectId` before sending a proposal. On older servers, omit the proposal. Set `durableSessions` to true. Each baseline reading can include one optional `projectId` (UUID). Omit it for ambiguous matches and incremental readings. Send no local selection data. Repeat the exact request on a retry.
+Check the baseline alternative in `components.schemas.HerdrSubmissionInput.oneOf`. Require both `properties.durableSessions` and `properties.observations.items.properties.projectId` before sending a proposal. On older servers, omit the proposal. Set `durableSessions` to true. Each baseline reading can include one optional `projectId` (UUID). Omit it for ambiguous matches and incremental readings. Send no local selection data. Check the size of the serialized baseline. If it exceeds 96 KiB, remove all proposals before you save the request for retry. Keep all readings and exits. Repeat the exact request on a retry.
 
 Only a new session can receive an automatic link. The project must be open in the device owner's Personal workspace. If the project is unavailable or locked, intake returns the usual acknowledgment. It gives no selection result. The first manual link replaces the automatic link. A duplicate manual link gives HTTP 409. Removal is permanent for automatic selection.
 

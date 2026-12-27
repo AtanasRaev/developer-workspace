@@ -1,3 +1,4 @@
+import { createInterface } from "node:readline";
 import { CliError } from "./error.ts";
 import type { Readable, Writable } from "node:stream";
 
@@ -12,7 +13,7 @@ export function promptToken(label = "Project token", io?: { input: Readable; std
     const wasRaw = stdin.isRaw;
     let value = "";
 
-    function finish(cancelled: boolean) {
+    function finish(cancelled: boolean, reason = "Token entry was cancelled.") {
       stdin.removeListener("data", read);
       stdin.removeListener("end", cancel);
       stdin.removeListener("error", cancel);
@@ -21,7 +22,7 @@ export function promptToken(label = "Project token", io?: { input: Readable; std
       stdin.setRawMode(wasRaw);
       stdin.pause();
       stderr.write("\n");
-      if (cancelled) reject(new CliError("Token entry was cancelled."));
+      if (cancelled) reject(new CliError(reason));
       else resolve(value);
     }
 
@@ -34,8 +35,14 @@ export function promptToken(label = "Project token", io?: { input: Readable; std
         if (byte === 3 || byte === 4) return cancel();
         if (byte === 10 || byte === 13) return finish(false);
         if (byte === 8 || byte === 127) value = value.slice(0, -1);
-        else if (byte >= 32 && byte < 127 && value.length < 100) value += String.fromCharCode(byte);
-        else return cancel();
+        else if (byte < 32 || byte >= 127)
+          return finish(
+            true,
+            "Token entry was cancelled because a key is not accepted. Use only letters, digits and symbols on a standard US keyboard. Do not use arrow keys, Esc, Tab or other keyboard layouts.",
+          );
+        else if (value.length >= 100)
+          return finish(true, "Token entry was cancelled. The limit is 100 characters.");
+        else value += String.fromCharCode(byte);
       }
     }
 
@@ -48,4 +55,20 @@ export function promptToken(label = "Project token", io?: { input: Readable; std
     stdin.on("data", read);
     stdin.resume();
   });
+}
+
+export async function confirmYes(
+  { input, stderr }: { input: Readable; stderr: Writable },
+  message: string,
+) {
+  if (!(input as NodeJS.ReadStream).isTTY || !(stderr as NodeJS.WriteStream).isTTY)
+    throw new CliError("Use an interactive terminal to confirm.");
+  stderr.write(message);
+  const lines = createInterface({ input, terminal: false });
+  try {
+    const answer = await lines[Symbol.asyncIterator]().next();
+    return answer.value === "yes";
+  } finally {
+    lines.close();
+  }
 }

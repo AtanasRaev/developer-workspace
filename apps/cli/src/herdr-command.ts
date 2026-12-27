@@ -9,6 +9,7 @@ import { HerdrLocalState } from "./herdr-local-state.ts";
 import { HerdrConnector, LostApprovalError } from "./herdr-connector.ts";
 import { coreEndpoint, runHerdrCoreCheck } from "./herdr-core-check.ts";
 import { checkHerdrCredential } from "./herdr-delivery.ts";
+import { mapUsage, runMapCommand } from "./herdr-map-command.ts";
 import { readHerdrHooks } from "./herdr-hooks.ts";
 import {
   collectionStatus,
@@ -29,6 +30,7 @@ const usage = `Use workspace herdr with one of these commands.
   workspace herdr login|logout [--provider herdr-core] --server <https-origin> --device <id>
   workspace herdr run --server <https-origin> --device <id> --state <directory> --endpoint <socket> --scope <session|workspace-ids> [--hooks]
   workspace herdr run --provider herdr-core --server <https-origin> --device <id> --state <directory> [--endpoint <socket>]
+${mapUsage}
   workspace herdr service install --provider herdr-core --server <https-origin> --device <id> --state <directory> [--endpoint <socket>]
   workspace herdr service start|stop|status|remove
   workspace herdr mcp --server <loopback-origin> --workspace <id>
@@ -113,6 +115,10 @@ export async function runHerdrCommand(
   io: ProtocolIO = { input: process.stdin, stdout: process.stdout, stderr: process.stderr },
 ) {
   const [verb, ...values] = args;
+  if (verb === "map") {
+    requirePrivateDiagnostics();
+    return runMapCommand(values, output, io);
+  }
   if (verb === "status") {
     if (
       values.length &&

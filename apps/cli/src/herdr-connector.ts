@@ -9,6 +9,7 @@ import {
 import type { AgentProvider } from "./agent-provider.ts";
 import { CliError } from "./error.ts";
 import { CoreReadError } from "./herdr-core-contract.ts";
+import { readRules } from "./herdr-project-rules.ts";
 import { checkCoreEndpoint } from "./herdr-core-ipc.ts";
 import { HerdrCoreProvider, type defaults } from "./herdr-core-reader.ts";
 import { parseAgentList, parsePong, type InventoryAgent } from "./herdr-discovery-contract.ts";
@@ -333,6 +334,7 @@ export class HerdrConnector implements AgentProvider {
           reconcileClockChange,
         );
       } catch (error) {
+        if (error instanceof SessionWriteError) throw error;
         if (!permitted()) break;
         if (error instanceof SessionError) throw error;
         providerRejected = error instanceof Error && error.message === "HERDR_PROVIDER_ERROR";
@@ -381,7 +383,22 @@ export class HerdrConnector implements AgentProvider {
     let retries = new Map<string, number>();
     let refresh = refreshMs;
     let first = true;
+    let warned = false;
     const reader = new HerdrCoreProvider(approval.endpoint, {
+      projects: () => {
+        if (!this.#delivery?.supportsProjects) return;
+        try {
+          const rules = readRules(this.#state);
+          if (rules) return { rules };
+        } catch {
+          // A rule file is optional. Never report its path or contents.
+        }
+        if (!warned)
+          this.#notice?.(
+            "Project rules are missing or unavailable. Monitoring continues without project proposals.",
+          );
+        warned = true;
+      },
       limits: this.#coreLimits,
       durable: () => {
         const book = this.#delivery?.sessions;
@@ -411,7 +428,7 @@ export class HerdrConnector implements AgentProvider {
             : "herdr-core connection gap. Waiting for a new reading.",
         );
       },
-      onReading: async ({ readings }, segment): Promise<void> => {
+      onReading: async ({ readings, proposals }, segment): Promise<void> => {
         permitted();
         first = false;
         const book = this.#delivery?.sessions;
@@ -494,6 +511,7 @@ export class HerdrConnector implements AgentProvider {
           inventory,
           segment,
           () => permitted() && !clockChanged(),
+          proposals,
         );
         refresh = Math.min(refreshMs, this.#delivery?.baselineRetryDelay ?? refreshMs);
         if (clockChanged() || retry) refresh = 0;

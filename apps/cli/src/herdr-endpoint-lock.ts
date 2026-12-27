@@ -6,7 +6,6 @@ import { isObject } from "./herdr-discovery-contract.ts";
 import { checkPrivateDirectory } from "./herdr-ipc.ts";
 
 export function lockHerdrEndpoint(endpoint: string): () => void {
-  let fd: number | undefined;
   try {
     if (process.platform !== "linux") throw new Error();
     // Use one directory for the user, independent of the process environment.
@@ -19,12 +18,20 @@ export function lockHerdrEndpoint(endpoint: string): () => void {
     checkPrivateDirectory(directory);
     // Endpoint validation only permits canonical paths. Keep one inode across server replacements.
     const key = createHash("sha256").update(endpoint).digest("hex");
-    const handle = openSync(
-      join(directory, key),
-      constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-      0o600,
-    );
-    fd = handle;
+    return lockHerdrFile(join(directory, key));
+  } catch (error) {
+    if (error instanceof Error && error.message === "HERDR_CONNECTOR_ACTIVE") throw error;
+    throw new Error("HERDR_ENDPOINT_LOCK_UNAVAILABLE");
+  }
+}
+
+export function lockHerdrFile(path: string, wait = false) {
+  const handle = openSync(
+    path,
+    constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    0o600,
+  );
+  try {
     const stat = fstatSync(handle);
     if (
       !stat.isFile() ||
@@ -34,19 +41,18 @@ export function lockHerdrEndpoint(endpoint: string): () => void {
     ) {
       throw new Error();
     }
-    lockHerdrHandle(handle);
+    lockHerdrHandle(handle, wait);
     // Keep the file in place. The kernel releases the lock on close or process exit.
     return () => closeSync(handle);
   } catch (error) {
-    if (fd !== undefined) closeSync(fd);
-    if (error instanceof Error && error.message === "HERDR_CONNECTOR_ACTIVE") throw error;
-    throw new Error("HERDR_ENDPOINT_LOCK_UNAVAILABLE");
+    closeSync(handle);
+    throw error;
   }
 }
 
-export function lockHerdrHandle(handle: number) {
+export function lockHerdrHandle(handle: number, wait = false) {
   // The child locks the inherited open file description. This process keeps it open.
-  const lock = spawnSync("/usr/bin/flock", ["-n", "-E", "75", "3"], {
+  const lock = spawnSync("/usr/bin/flock", [...(wait ? ["-w", "5"] : ["-n"]), "-E", "75", "3"], {
     stdio: ["ignore", "ignore", "ignore", handle],
     env: {},
   });

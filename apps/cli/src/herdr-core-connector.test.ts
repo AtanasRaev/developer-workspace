@@ -542,6 +542,10 @@ test("the login prompt and the keyring select exactly one provider", options, as
   );
   const prompt = io.stderr.read().toString();
   assert.match(prompt, /Provider herdr-core on this machine/);
+  assert.match(
+    prompt,
+    /approve a local rule.*tab name or folder on this device.*only the project ID.*new agent run/,
+  );
   assert.match(prompt, /It never sends them.*[\s\S]*Enter the device credential to agree/);
   const store = createHerdrCredentialStore();
   await store.save(old, credential);
